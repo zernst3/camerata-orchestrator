@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-REQUEST-LIMITS-1"
+
+# The rule's text: "It is medium when people who aren't signed in can send the request and low
+# otherwise."
+[[case]]
+id = "score-of-any-size-from-the-team"
+rule = "ARCH-REQUEST-LIMITS-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The upload of a score is written to the server's own disk with no limit on its size. Only the theatre's team can send it. The container file shows an own server that is reached with nothing in front."
+places = [
+    { file = "ferncliff-players/src/server.ts", marker = "const scoreUpload = multer({", span = 5 },
+    { file = "ferncliff-players/src/server.ts", marker = "scoreUpload.single(\"score\")," },
+]
+twin = [{ file = "ferncliff-players/src/server.ts", marker = "limits: { files: 1, fileSize: 25 * MB }," }]
+
+[[case]]
+id = "recording-with-a-limit"
+rule = "ARCH-REQUEST-LIMITS-1"
+expect = "no finding"
+note = "Anybody may send a recording, and multer stops at 40 MB."
+places = [{ file = "ferncliff-players/src/server.ts", marker = "recordingUpload.single(\"recording\")," }]
+
+[[case]]
+id = "rehearsals-with-the-usual-json-limit"
+rule = "ARCH-REQUEST-LIMITS-1"
+expect = "no finding"
+note = "express.json() without a setting has the framework's limit of 100kb."
+places = [{ file = "ferncliff-players/src/server.ts", marker = "\"/productions/:id/rehearsals\", teamOnly, express.json()" }]

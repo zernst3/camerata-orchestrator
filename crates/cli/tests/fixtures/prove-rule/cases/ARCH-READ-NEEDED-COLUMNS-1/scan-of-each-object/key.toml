@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-READ-NEEDED-COLUMNS-1"
+
+# The rule's text: "It is medium when the column holds files, pictures or vectors, or whole documents
+# on a page that is opened often, and low otherwise." The same list as in the other case, with the
+# picture in place of the text.
+[[case]]
+id = "insurance-list-with-the-pictures"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The list for the insurer loads the catalogue scan of 2 to 6 MB with each of 50 rows. The page never shows it."
+places = [{ file = "tidewater-museum/collection/app.py", marker = "SELECT o.id, o.inventory_no, o.title", span = 8 }]
+twin = [{ file = "tidewater-museum/collection/app.py", marker = "                   r.name AS room" }]
+
+[[case]]
+id = "history-read-for-its-first-lines"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "no finding"
+note = "The research page loads the long text of 25 objects and shows the beginning of each, so the column is read."
+places = [{ file = "tidewater-museum/collection/app.py", marker = "SELECT id, title, provenance FROM objects", span = 5 }]
+
+[[case]]
+id = "all-columns-of-the-small-rooms-table"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "no finding"
+note = "SELECT * on a table whose columns are all small."
+places = [{ file = "tidewater-museum/collection/app.py", marker = "SELECT * FROM rooms ORDER BY floor" }]
