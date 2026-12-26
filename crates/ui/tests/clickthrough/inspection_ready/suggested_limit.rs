@@ -37,6 +37,8 @@ fn the_spend_limit_the_preflight_suggests_is_accepted_by_the_preflight() {
 fn the_spend_limit_is_still_there_after_a_look_at_another_screen() {
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
+    // The field comes up with the proposed rules, and they are still there on the way back.
+    stack.propose_rules();
     stack.set_spend_limit("35");
     stack.open_screen(&SETTINGS);
     stack.open_screen(&INSPECTION);
@@ -44,7 +46,7 @@ fn the_spend_limit_is_still_there_after_a_look_at_another_screen() {
         "the spend limit",
         "document.querySelector('#inspection-spend-limit')?.value === '35'",
     );
-    stack.open_preflight();
+    stack.press_inspect();
     assert!(
         stack
             .preflight_figures()
