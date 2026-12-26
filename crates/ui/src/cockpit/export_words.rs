@@ -10,12 +10,15 @@ use camerata_api_types::review_view::{ClientTextChoice, ClientTextsReq, WordToCh
 use camerata_ui_core::export_panel as words;
 use dioxus::prelude::*;
 
-use super::tree::ShellRefresh;
+use super::tree::{run_to_the_end_of, LeftBehind, ShellRefresh};
 use camerata_ui::app_folder::use_app_folder;
 use camerata_ui::review_io::ReviewApi;
 
 /// The element id of the window, which takes the keyboard when it opens.
 pub(crate) const WINDOW_ID: &str = "export-words-window";
+
+/// What a write of the window was about, for a reviewer who has left it.
+const PLACE: &str = "The texts of the export";
 
 /// The marks of the controls. As constants, not as texts in the markup: a fixed text there is part
 /// of the template, which the click tests never see.
@@ -83,27 +86,36 @@ pub(crate) fn ExportButton(
         asked.set(false);
         export.call(());
     });
+    let left_behind = use_hook(LeftBehind::here);
+    // An export reads these texts, so the write runs to its end and an export waits for it.
     let choose = Callback::new(move |texts: Vec<ClientTextChoice>| {
         let api = api.clone();
         working.set(true);
         error.set(None);
-        spawn(async move {
-            let req = ClientTextsReq {
-                texts,
-                by: String::new(),
-            };
-            match api.writes.post_client_texts(req).await {
-                Ok(left) => {
-                    waiting.set(left.words_to_change);
-                    // The table shows a changed text too.
-                    if let Some(mut refresh) = refresh {
-                        refresh.0 += 1;
+        let req = ClientTextsReq {
+            texts,
+            by: String::new(),
+        };
+        run_to_the_end_of(
+            &project_id,
+            async move { api.writes.post_client_texts(req).await },
+            move |answer| {
+                match answer {
+                    Ok(left) => {
+                        waiting.set(left.words_to_change);
+                        // The table shows a changed text too.
+                        if let Some(mut refresh) = refresh {
+                            refresh.0 += 1;
+                        }
                     }
+                    Err(e) => error.set(Some(e.message)),
                 }
-                Err(e) => error.set(Some(e.message)),
-            }
-            working.set(false);
-        });
+                working.set(false);
+            },
+            move |answer| {
+                left_behind.hear(PLACE, answer.map(|_| ()).map_err(|e| e.message));
+            },
+        );
     });
     let count = waiting.read().len();
     rsx! {
@@ -128,7 +140,7 @@ pub(crate) fn ExportButton(
                     button {
                         class: "btn-edit-sm export-words-anyway",
                         "data-control": control::ANYWAY,
-                        disabled: busy,
+                        disabled: busy || working(),
                         onclick: move |_| go.call(()),
                         "Export anyway"
                     }

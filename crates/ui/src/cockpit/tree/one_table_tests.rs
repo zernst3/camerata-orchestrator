@@ -14,7 +14,7 @@ use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSe
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::state::{TreeRef, TreeState};
-use camerata_ui_core::tree::views::{Chip, StateTab};
+use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
 use dioxus::prelude::*;
 
 use super::super::one_table::{KeptTable, ReviewPage, ViewControl, ENGINE_CHIP, HELD_SWITCH};
@@ -1110,4 +1110,45 @@ async fn another_inspection_starts_with_no_filter_and_no_prompt_of_the_one_befor
     });
     assert!(on.kept(|k| k.prompt.peek().is_none() && k.undo.peek().is_none()));
     assert!(on.state(|s| s.view.is_default() && s.open.is_empty()));
+}
+
+/// The words of the empty table with `narrow` on.
+async fn empty_words(data: ReviewDataSet, narrow: impl FnOnce(&mut ViewState)) -> String {
+    let mut on = Page::over(data, None).await;
+    let mut state = on.kept(|k| k.state);
+    on.page.vdom.in_scope(ScopeId::APP, || {
+        narrow(&mut state.write().view);
+    });
+    on.page
+        .until("no row", |h| {
+            h.contains("review-shown") && rows_shown(h).0 == 0
+        })
+        .await
+}
+
+/// The filters take the rows out before the table holds them, so it said "Nothing to show here
+/// yet." for a search without a hit and for Unresolved when all is decided.
+#[tokio::test(flavor = "current_thread")]
+async fn a_filter_that_lets_no_row_through_says_so() {
+    let no_match = "No rows match the current filter.";
+    let not_yet = "Nothing to show here yet.";
+
+    let html = empty_words(dataset_base(), |v| v.query = "zzqqxx".to_string()).await;
+    assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
+
+    let mut decided = dataset_base();
+    let decision = decided
+        .rows
+        .iter()
+        .find_map(|r| {
+            r.decision
+                .clone()
+                .filter(|d| d.state == DecisionState::Confirmed)
+        })
+        .expect("a confirmed row");
+    for row in &mut decided.rows {
+        row.decision = Some(decision.clone());
+    }
+    let html = empty_words(decided, |v| v.tab = StateTab::Unresolved).await;
+    assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
 }

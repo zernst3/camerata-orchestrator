@@ -90,6 +90,7 @@ impl TreeIndex {
             run_id: String::new(),
             group_reviewed: true,
             nodes,
+            fix_names: Default::default(),
         })
     }
 

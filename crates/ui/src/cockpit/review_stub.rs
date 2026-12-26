@@ -144,6 +144,7 @@ pub(crate) fn tree(rows: &[SiteRow]) -> TreeView {
         run_id: RUN.to_string(),
         group_reviewed: true,
         nodes,
+        fix_names: Default::default(),
     }
 }
 

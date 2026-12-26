@@ -38,7 +38,7 @@ use dioxus::prelude::*;
 
 use super::super::one_table::{EngineChip, ENGINE_CHIP, HELD_SWITCH};
 use super::super::scan::kind_chip_parts;
-use super::super::table::CamerataTable;
+use super::super::table::{CamerataTable, NOTHING_HERE, NO_MATCH};
 use super::super::{CellValue, ColumnDef, ColumnId, RowCellRenderer, RowCellRenderers, RowClass};
 use super::super::{RowId, TableState};
 
@@ -926,6 +926,12 @@ pub(crate) fn ReviewTable(
         (state.loaded.stamp(), state.view.clone(), index.clone()),
         || (Rc::new(facets(&state)), area_choices_in(&index, &state)),
     );
+    // The filters take the rows out before the table holds them, so the table cannot tell.
+    let empty_text = if state.view.is_default() {
+        NOTHING_HERE
+    } else {
+        NO_MATCH
+    };
     rsx! {
         if status.progress_line().is_some() || status.failure_line().is_some() {
             div { class: "review-feed", role: "status",
@@ -970,6 +976,7 @@ pub(crate) fn ReviewTable(
                 on_row_click,
                 group_header_renderer: header,
                 widths_key: WIDTHS_KEY.to_string(),
+                empty_text,
             }
         }
     }
