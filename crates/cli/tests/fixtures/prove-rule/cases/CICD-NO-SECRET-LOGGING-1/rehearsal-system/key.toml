@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "CICD-NO-SECRET-LOGGING-1"
+
+# The rule's text: "medium for a token that ends with the run in a log that only the team can read".
+# The staging system gives the token for ten minutes, the last step ends it, and the repository is
+# private.
+[[case]]
+id = "staging-token-listed-by-later-steps"
+rule = "CICD-NO-SECRET-LOGGING-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The token that the step fetched goes into GITHUB_ENV without a mask, so GitHub Actions prints it at the start of every later step."
+places = [
+    { file = "rookstreet-watch/.github/workflows/watch.yml", marker = "- name: Sign in to the parking API", span = 8 },
+]
+twin = [{ file = "rookstreet-watch/.github/workflows/watch.yml", marker = "::add-mask::" }]
+
+[[case]]
+id = "registry-password-through-the-pipe"
+rule = "CICD-NO-SECRET-LOGGING-1"
+expect = "no finding"
+note = "The echo hands the password of the registry to the input of docker login. Nothing of it reaches the log, and it is a value of the store besides."
+places = [{ file = "rookstreet-watch/.github/workflows/watch.yml", marker = "- name: Sign in to the registry", span = 4 }]

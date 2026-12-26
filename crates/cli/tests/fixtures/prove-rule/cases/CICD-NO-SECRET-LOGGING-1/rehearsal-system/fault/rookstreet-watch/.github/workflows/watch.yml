@@ -1,0 +1,74 @@
+name: Morning watch
+
+# The repository is private, so the runs count against the minutes of the team's plan.
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install uv==0.9.18
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run pytest
+
+  # The screen in the office takes the newest image by itself.
+  image:
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      IMAGE: registry.rookstreet.example/operations/watch
+    steps:
+      - uses: actions/checkout@v6
+      - name: Sign in to the registry
+        env:
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: echo "$REGISTRY_PASSWORD" | docker login registry.rookstreet.example --username watch --password-stdin
+      - run: docker build --tag "$IMAGE:$GITHUB_SHA" --tag "$IMAGE:latest" .
+      - run: docker push --all-tags "$IMAGE"
+
+  bookings:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      API: https://api.staging.rookstreet.example
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install uv==0.9.18
+      - run: uv sync --locked --no-dev
+      - name: Sign in to the parking API
+        env:
+          WATCH_PASSWORD: ${{ secrets.WATCH_PASSWORD }}
+        run: |
+          token=$(jq -n '{name: "watch", password: env.WATCH_PASSWORD, minutes: 10}' \
+            | curl -sSf --max-time 20 --json @- "$API/sessions" | jq -er .token)
+          echo "API_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Look for car parks that are sold too often
+        run: uv run python -m watch.bookings
+      - name: Keep the state of the API with the run
+        if: always()
+        run: curl -sSf --max-time 20 "$API/status" | jq '{version, bookingsOpen}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign out
+        if: always()
+        run: |
+          curl -sSf --max-time 20 -X DELETE -H "Authorization: Bearer $API_TOKEN" "$API/sessions/current"

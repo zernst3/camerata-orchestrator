@@ -1,0 +1,26 @@
+{
+  "name": "tidewheel",
+  "version": "1.6.2",
+  "description": "High and low water between two known tides, by the rule of twelfths",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./dist/tides.js",
+  "types": "./dist/tides.d.ts",
+  "files": ["dist"],
+  "engines": { "node": ">=22" },
+  "repository": { "type": "git", "url": "git+https://github.com/tidewheel/tidewheel.git" },
+  "scripts": {
+    "build": "tsc -p .",
+    "docs": "typedoc --out site src/tides.ts",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.0.0",
+    "typedoc": "^0.28.0",
+    "typescript": "^6.0.0",
+    "typescript-eslint": "^8.50.0",
+    "vitest": "^5.1.2"
+  }
+}
