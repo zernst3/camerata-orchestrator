@@ -59,6 +59,7 @@ pub mod source;
 pub mod stack;
 pub mod table_widths;
 pub mod test_support;
+pub mod theme_values;
 pub mod transcript;
 pub mod tree;
 pub mod triage;
