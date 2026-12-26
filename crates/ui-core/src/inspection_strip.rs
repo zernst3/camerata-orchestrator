@@ -1,0 +1,369 @@
+//! What the strip of the Inspection screen, the run chip and the notice line say (#1597, #1514,
+//! navigation plan A4).
+//!
+//! The strip has four slots, always in this order: Status, Cost, Start and Export. Everything here
+//! is worked out from plain facts the screen hands in, so the slots, the chip and the notice line
+//! cannot disagree. What a slot or a button opens is for the screen that draws it.
+
+use crate::readiness::ProjectReadiness;
+use crate::scan::inspection_run::{ChecksToRun, RunFigure, DETERMINISTIC_ONLY_ESTIMATE};
+use crate::source::format_date;
+use crate::tree::thousands;
+
+mod notices;
+
+pub use notices::{in_order, notice_line, Notice, NoticeLine};
+
+/// How far a run is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub done: usize,
+    /// 0 while the run has not said how many parts it has.
+    pub total: usize,
+}
+
+impl Parts {
+    /// "14 of 40 parts", or `None` while the total is not known.
+    fn text(self) -> Option<String> {
+        (self.total > 0).then(|| {
+            format!(
+                "{} of {}",
+                thousands(self.done.min(self.total)),
+                count(self.total, "part", "parts")
+            )
+        })
+    }
+
+    /// The width of the bar, or `None` while the total is not known. Only a run with every part
+    /// done fills it.
+    fn percent(self) -> Option<u8> {
+        let share = (self.done.min(self.total) * 100).checked_div(self.total)?;
+        u8::try_from(share).ok()
+    }
+}
+
+/// The inspection on screen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Run {
+    /// The project has no inspection yet.
+    NotRun,
+    Running {
+        parts: Parts,
+        spent_usd: f64,
+        /// The limit this run was started with. `None` is no limit.
+        limit_usd: Option<f64>,
+    },
+    /// Stopped at its spend limit, waiting for a person.
+    Paused {
+        parts: Parts,
+        spent_usd: f64,
+        limit_usd: Option<f64>,
+    },
+    /// Ended without a result.
+    Failed {
+        /// `None` when the run recorded no cost.
+        cost_usd: Option<f64>,
+    },
+    /// Ended with a result.
+    Finished {
+        /// When it ended (RFC 3339).
+        at: String,
+        cost_usd: Option<f64>,
+        completeness: Completeness,
+        /// How many decisions the client package still waits for. `None` when that could not be
+        /// read.
+        held: Option<usize>,
+    },
+}
+
+/// Whether an inspection did everything it was started for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completeness {
+    Complete,
+    /// Something did not run. No client package can be built from it.
+    Incomplete {
+        /// The parts that did not finish. 0 when what is missing is not counted in parts.
+        missing_parts: usize,
+        total_parts: usize,
+    },
+}
+
+/// Something that has to be done before an inspection can start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    NoRepository,
+    NotLinked,
+    SourceDeleted,
+    /// A line in Excluded by agreement matches no file or cannot be checked.
+    Exclusions,
+    NoRules,
+}
+
+impl Hold {
+    /// What is missing, for the slot.
+    fn missing(self) -> &'static str {
+        match self {
+            Self::NoRepository => "a repository",
+            Self::NotLinked => "every repository linked",
+            Self::SourceDeleted => "source code",
+            Self::Exclusions => "a look at the excluded files",
+            Self::NoRules => "rules",
+        }
+    }
+
+    /// What to do about it, for the list of holds.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NoRepository => "Add a repository.",
+            Self::NotLinked => "Link every repository to its folder on this machine.",
+            Self::SourceDeleted => "The source of a repository was deleted. Fetch it again.",
+            Self::Exclusions => {
+                "A line in Excluded by agreement matches no file or cannot be checked. Correct it."
+            }
+            Self::NoRules => "Choose at least one rule.",
+        }
+    }
+}
+
+/// What decides whether an inspection can start.
+#[derive(Clone, Copy, Debug)]
+pub struct StartFacts {
+    pub repos: usize,
+    pub readiness: ProjectReadiness,
+    /// A repository to inspect has no source on this machine any more
+    /// ([`scan_block_for`](crate::readiness::scan_block_for)).
+    pub source_deleted: bool,
+    /// The check of the excluded files holds the start
+    /// ([`OverLimitBlock::blocks`](crate::readiness::OverLimitBlock::blocks)).
+    pub exclusions_hold: bool,
+    /// How many rules are chosen.
+    pub rules: usize,
+}
+
+/// Everything that holds the start, in the order a person would put it right.
+pub fn holds(facts: &StartFacts) -> Vec<Hold> {
+    let has_repos = facts.repos > 0;
+    [
+        (!has_repos, Hold::NoRepository),
+        (has_repos && facts.readiness.is_paused(), Hold::NotLinked),
+        (has_repos && facts.source_deleted, Hold::SourceDeleted),
+        (has_repos && facts.exclusions_hold, Hold::Exclusions),
+        (facts.rules == 0, Hold::NoRules),
+    ]
+    .into_iter()
+    .filter_map(|(holds, hold)| holds.then_some(hold))
+    .collect()
+}
+
+/// What the four slots are worked out from.
+#[derive(Clone, Debug)]
+pub struct StripFacts<'a> {
+    pub run: &'a Run,
+    /// The inspection on screen is an earlier one, opened read only.
+    pub read_only: bool,
+    /// What the next run is expected to cost. `None` until it is worked out.
+    pub estimate: Option<RunFigure>,
+    /// The checks the next run makes.
+    pub checks: ChecksToRun,
+    /// The spend limit of the next run. `None` is no limit.
+    pub limit_usd: Option<f64>,
+    /// What holds the next run ([`holds`]).
+    pub holds: &'a [Hold],
+}
+
+/// One slot: what it says and the smaller line under it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub value: String,
+    pub detail: Option<String>,
+}
+
+impl Slot {
+    fn new(value: impl Into<String>, detail: Option<String>) -> Self {
+        Self {
+            value: value.into(),
+            detail,
+        }
+    }
+}
+
+/// The strip, left to right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Strip {
+    pub status: Slot,
+    /// The bar in the Status slot, in percent, while a run is going or paused.
+    pub progress: Option<u8>,
+    pub cost: Slot,
+    pub start: Slot,
+    pub export: Slot,
+}
+
+/// The four slots.
+pub fn strip(facts: &StripFacts) -> Strip {
+    Strip {
+        status: status(facts.run),
+        progress: match facts.run {
+            Run::Running { parts, .. } | Run::Paused { parts, .. } => parts.percent(),
+            Run::NotRun | Run::Failed { .. } | Run::Finished { .. } => None,
+        },
+        cost: cost(facts),
+        start: start(facts),
+        export: export(facts.run),
+    }
+}
+
+/// The chip on every screen while an inspection runs, waits at its spend limit or failed (#1514).
+pub fn run_chip(run: &Run) -> Option<String> {
+    match run {
+        Run::Running { parts, .. } => Some(match parts.text() {
+            Some(parts) => format!("Inspection running: {parts}"),
+            None => "Inspection starting".to_string(),
+        }),
+        Run::Paused { .. } => Some(PAUSED.to_string()),
+        Run::Failed { .. } => Some("Inspection failed".to_string()),
+        Run::NotRun | Run::Finished { .. } => None,
+    }
+}
+
+/// The Status slot and the chip say this in the same words.
+const PAUSED: &str = "Paused at the spend limit";
+
+fn status(run: &Run) -> Slot {
+    match run {
+        Run::NotRun => Slot::new("Not run yet", None),
+        Run::Running { parts, .. } => match parts.text() {
+            Some(parts) => Slot::new(format!("Running, {parts}"), None),
+            None => Slot::new("Starting", None),
+        },
+        Run::Paused { parts, .. } => Slot::new(PAUSED, parts.text()),
+        Run::Failed { .. } => Slot::new("Failed", None),
+        Run::Finished {
+            at, completeness, ..
+        } => match *completeness {
+            Completeness::Complete => {
+                Slot::new("Finished", Some(format_date(at)).filter(|d| !d.is_empty()))
+            }
+            Completeness::Incomplete {
+                missing_parts,
+                total_parts,
+            } => Slot::new(
+                "Incomplete",
+                (missing_parts > 0).then(|| {
+                    format!(
+                        "{} of {} missing",
+                        thousands(missing_parts),
+                        count(total_parts.max(missing_parts), "part", "parts")
+                    )
+                }),
+            ),
+        },
+    }
+}
+
+fn cost(facts: &StripFacts) -> Slot {
+    match facts.run {
+        Run::NotRun if !facts.checks.uses_a_model() => Slot::new(DETERMINISTIC_ONLY_ESTIMATE, None),
+        Run::NotRun => Slot::new(
+            facts.estimate.map_or_else(
+                || "No estimate yet".to_string(),
+                |figure| capitalized(&figure.words()),
+            ),
+            Some(capitalized(&limit(facts.limit_usd))),
+        ),
+        Run::Running {
+            spent_usd,
+            limit_usd,
+            ..
+        }
+        | Run::Paused {
+            spent_usd,
+            limit_usd,
+            ..
+        } => Slot::new(
+            format!("{} spent", money(*spent_usd)),
+            Some(capitalized(&limit(*limit_usd))),
+        ),
+        Run::Failed { cost_usd } | Run::Finished { cost_usd, .. } => {
+            Slot::new(cost_usd.map_or("Not recorded".to_string(), money), None)
+        }
+    }
+}
+
+fn start(facts: &StripFacts) -> Slot {
+    if facts.read_only {
+        return Slot::new("Read only", Some("An earlier inspection".to_string()));
+    }
+    let button = match facts.run {
+        Run::Running { .. } => return Slot::new("Running", None),
+        Run::Paused { .. } => return Slot::new("Paused", None),
+        Run::NotRun => "Inspect",
+        Run::Failed { .. } | Run::Finished { .. } => "Inspect again",
+    };
+    if !facts.holds.is_empty() {
+        let missing: Vec<&str> = facts.holds.iter().map(|h| h.missing()).collect();
+        return Slot::new(
+            count(missing.len(), "hold", "holds"),
+            Some(capitalized(&missing.join(", "))),
+        );
+    }
+    let checks = facts.checks.label();
+    let this_run = if facts.checks.uses_a_model() {
+        format!("{checks}, {}", limit(facts.limit_usd))
+    } else {
+        checks.to_string()
+    };
+    Slot::new(button, Some(this_run))
+}
+
+fn export(run: &Run) -> Slot {
+    match run {
+        Run::NotRun | Run::Failed { .. } => Slot::new("Nothing to export yet", None),
+        Run::Running { .. } | Run::Paused { .. } => Slot::new("After the run", None),
+        Run::Finished {
+            completeness, held, ..
+        } => {
+            // Clear only when it is certain: complete, read and nothing waiting.
+            let incomplete = matches!(completeness, Completeness::Incomplete { .. })
+                .then(|| "The inspection is incomplete".to_string());
+            match held {
+                Some(0) if incomplete.is_none() => Slot::new("Clear", None),
+                Some(0) => Slot::new("Held", incomplete),
+                Some(n) => Slot::new(format!("{} held", thousands(*n)), incomplete),
+                None => Slot::new(
+                    "Not known",
+                    Some("The held work could not be read".to_string()),
+                ),
+            }
+        }
+    }
+}
+
+/// "limit $50.00" or "no limit".
+fn limit(usd: Option<f64>) -> String {
+    usd.map_or("no limit".to_string(), |usd| {
+        format!("limit {}", money(usd))
+    })
+}
+
+fn money(usd: f64) -> String {
+    if usd > 0.0 && usd < 0.01 {
+        "<$0.01".to_string()
+    } else {
+        format!("${usd:.2}")
+    }
+}
+
+/// "1 part", "1,204 parts".
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n), if n == 1 { one } else { many })
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
+#[cfg(test)]
+mod tests;
