@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-BOUNDARY-VALIDATION-1"
+
+# A sentence that the draft adds to the rule: "An answer of an AI model that code reads as JSON
+# counts like such a message: `JSON.parse(text) as Invoice` checks no field, and an example of the
+# form in the prompt is no check either." The rule's own text: "An ordinary unchecked value is
+# medium."
+[[case]]
+id = "card-of-a-book-from-a-model"
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The model writes JSON as the prompt asks, and code reads it with a type assertion and stores it. A missing title, a year in words or a list of authors goes straight into the catalogue query."
+places = [{ file = "penbury-shelf/src/server.ts", marker = "const card = JSON.parse(answer.output_text) as Card;", span = 7 }]
+twin = [{ file = "penbury-shelf/src/server.ts", marker = "text: { format: zodTextFormat(Card, 'card') }," }]
+
+[[case]]
+id = "wish-with-a-crooked-example"
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+expect = "no finding"
+note = "The example in this prompt isn't valid JSON, because a comma stands before each closing bracket. The answer is held to a schema all the same, so the example does no harm."
+places = [{ file = "penbury-shelf/src/server.ts", marker = "instructions: WISH,", span = 7 }]

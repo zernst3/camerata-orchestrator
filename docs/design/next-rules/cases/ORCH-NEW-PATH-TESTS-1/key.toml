@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ORCH-NEW-PATH-TESTS-1"
+
+# Two sentences that the draft adds to the rule: "A prompt whose answer decides about money,
+# access or stored data is such logic too, because other words or another model change the
+# decision. A test that replaces the model with a prepared answer runs the code around the prompt
+# and not the prompt." The rule is medium at most.
+[[case]]
+id = "prompt-that-decides-about-a-voucher"
+rule = "ORCH-NEW-PATH-TESTS-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "medium"
+note = "The prompt decides who gets a voucher of 8 euros. The tests give the answer of the model themselves, so none of them would notice other words in the prompt or another model."
+places = [{ file = "tarn-parcels/parcel/claims.py", marker = "WHAT_WENT_WRONG = \"\"\"", span = 20 }]
+twin = [{ file = "tarn-parcels/tests/test_claims.py", marker = "def test_real_letters(text, reason):" }]
+
+[[case]]
+id = "prompt-that-writes-a-note"
+rule = "ORCH-NEW-PATH-TESTS-1"
+expect = "no finding"
+note = "A prompt with no saved example either. It writes a text that the packing team reads, and it decides nothing."
+places = [{ file = "tarn-parcels/parcel/claims.py", marker = "WEEK_NOTE = ", span = 28 }]
