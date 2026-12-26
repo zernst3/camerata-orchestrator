@@ -1,123 +1,14 @@
-//! #800: the Queue's group headers, clicked through in a real browser. A zero-token inspection
-//! lands on its results; the Queue tab shows one line per rule, and the header's own controls,
-//! the Rule options view and the keyboard path (G to a header, Esc back to the grid) are used the
-//! way a reviewer uses them.
+//! #800: what is on the old Queue's group headers alone, clicked through in a real browser: the
+//! header's own buttons and the Option popover. They go with the old screens. What a header does
+//! that the one table does too is in `one_table_groups.rs`.
 
 use serde_json::json;
 
 use super::support::{Seed, SeededProject, Stack};
 
-/// Open the seeded project, run the zero-token inspection and open the Queue kind tab.
-fn open_queue() -> Stack {
-    let stack = Stack::open_app(Seed::Inspect);
-    stack.wait_text(".pg-card-name", "Acme Portal");
-    stack.open_project("Acme Portal", &super::full_app::INSPECTION);
-    stack.propose_rules();
-    stack.press_inspect();
-    stack.wait_for_start_on();
-    stack.press_start();
-    stack.open_queue_tab();
-    stack
-}
-
-/// The id of the focused element, or "" when nothing is.
-fn focused(stack: &Stack) -> String {
-    stack.js_string("document.activeElement ? document.activeElement.id : ''")
-}
-
-#[test]
-fn the_queue_shows_one_header_line_per_rule_with_its_controls() {
-    let stack = open_queue();
-    stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
-    // The header is the rule id button, the sentence slot and the count, on one line, and the
-    // old workarounds are gone: no bar above the table, no hidden grouping column.
-    assert!(stack.js_bool(
-        "!!document.querySelector('.queue-hdr > button.queue-hdr-rule[title^=\"Everything this inspection knows about\"]')"
-    ));
-    assert!(stack.js_bool("!!document.querySelector('.queue-hdr > .queue-hdr-count')"));
-    assert!(stack.js_bool("T.count('.deviation-bulk-bar, .deviation-bulk-group') === 0"));
-    // One line: the header's height is one control's, whatever the window.
-    assert!(
-        stack.js_bool("document.querySelector('.queue-hdr').getBoundingClientRect().height < 48"),
-        "the header does not wrap"
-    );
-    // This seed has no rule with alternatives, so there is no Rule options view to open.
-    assert!(stack.js_bool("T.count('[data-control=\"rule-options-tab\"]') === 0"));
-    stack.assert_no_model_calls();
-}
-
-#[test]
-fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
-    let stack = open_queue();
-    stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
-    // Open the first group and put the cursor on its first row, as a reviewer does.
-    // The rule's group opens onto its file's group, which opens onto the rows.
-    stack.click(
-        "tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle",
-        "",
-    );
-    stack.wait_for(
-        "the file group",
-        "T.count('.queue-split-table .chorale-group-toggle') > 1",
-    );
-    stack.click(
-        "tr.chorale-group-header[aria-level=\"2\"] .chorale-group-toggle",
-        "",
-    );
-    stack.wait_for(
-        "a data row",
-        "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
-    );
-    stack.click(
-        ".queue-split-table tbody tr:not(.chorale-group-header) td:nth-child(3)",
-        "",
-    );
-    stack.key("g");
-    stack.wait_for(
-        "the focus on the header's rule id",
-        "document.activeElement && document.activeElement.id.startsWith('queue-hdr-rule-')",
-    );
-    // The rule the cursor was in: the first group, opened above.
-    assert_eq!(focused(&stack), "queue-hdr-rule-SEC-NO-HARDCODED-SECRETS-1");
-    stack.key("Escape");
-    stack.wait_for(
-        "the focus back on the grid",
-        "document.activeElement && /^chorale-scroll-.*-kb$/.test(document.activeElement.id)",
-    );
-    assert!(!focused(&stack).starts_with("queue-hdr-rule-"));
-    stack.assert_no_model_calls();
-}
-
-#[test]
-fn collapse_all_closes_every_group_and_expand_all_opens_them() {
-    let stack = open_queue();
-    stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
-    stack.js("[...document.querySelectorAll('.chorale-group-expand-all')].filter(e => e.getBoundingClientRect().y >= 0)[0].click()");
-    stack.wait_for(
-        "the groups open",
-        "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') > 0",
-    );
-    assert_eq!(
-        stack.js_string("[...document.querySelectorAll('.chorale-group-expand-all')].filter(e => e.getBoundingClientRect().y >= 0)[0].title"),
-        "Collapse all groups"
-    );
-    stack.js("[...document.querySelectorAll('.chorale-group-expand-all')].filter(e => e.getBoundingClientRect().y >= 0)[0].click()");
-    stack.wait_for(
-        "every group shut",
-        "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') === 0",
-    );
-    stack.assert_no_model_calls();
-}
-
-// ── The moved controls, on a seeded inspection that has them ─────────────────────────────────
-//
-// The zero-token inspection above finds only defects and no rule with alternatives, so the
-// header's rule-level buttons, the Option popover and the Rule options view are driven on a
-// saved inspection: the project's onboarding draft is written with a report that holds one
-// deviation rule (three sites), one defect, and two rules with alternatives, one of which no
-// finding violates. The app opens it as it opens any saved inspection.
-
-/// The seed: the base project plus a saved inspection with the controls above.
+/// The seed: the base project plus a saved inspection of one deviation rule (three sites), one
+/// defect, and two rules with alternatives, one of which no finding violates. The app opens it as
+/// it opens any saved inspection.
 pub const QUEUE_CONTROLS: Seed = Seed::variant("base").then(save_the_inspection);
 
 fn save_the_inspection(project: &SeededProject) {
@@ -171,17 +62,14 @@ fn save_the_inspection(project: &SeededProject) {
 
 /// Open the saved inspection's Queue.
 pub(super) fn open_saved_queue() -> Stack {
-    open_queue_of(Stack::open_app(QUEUE_CONTROLS))
-}
-
-/// Open the Queue of the saved inspection in `stack`, from the Projects home.
-fn open_queue_of(stack: Stack) -> Stack {
+    let stack = Stack::open_app(QUEUE_CONTROLS);
     reach_saved_queue(&stack);
     stack
 }
 
-/// From the Projects home (the first load, or a reload), open the saved inspection's Queue.
+/// From the Projects home (the first load, or a reload), open the saved inspection's old Queue.
 pub(super) fn reach_saved_queue(stack: &Stack) {
+    stack.show_old_screens();
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
@@ -322,7 +210,7 @@ fn the_popover_opens_upward_for_a_header_near_the_bottom_of_the_window() {
 }
 
 #[test]
-fn the_popover_change_and_the_rule_options_view_stage_overrides() {
+fn the_popover_change_stages_an_override() {
     let stack = open_saved_queue();
     click_option(&stack);
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
@@ -332,151 +220,6 @@ fn the_popover_change_and_the_rule_options_view_stage_overrides() {
     stack.wait_for(
         "the staged override's re-run bar",
         "document.body.innerText.includes('Re-run inspection for 1 changed rule')",
-    );
-    stack.js("document.querySelector('.queue-opt-backdrop').click()");
-    // The Rule options view lists both rules, the one nothing violates included, and its
-    // Change stages another override.
-    stack.click("[data-control=\"rule-options-tab\"]", "");
-    stack.wait_for(
-        "the view",
-        "T.count('[data-control=\"rule-options-view\"]') > 0",
-    );
-    let view = stack.text("[data-control=\"rule-options-view\"]");
-    assert!(view.contains("API-1") && view.contains("CLEAN-1"), "{view}");
-    stack.js(
-        "(() => { const s = document.querySelector('[data-control=\"rule-options-change\"][data-rule=\"CLEAN-1\"]'); s.value = 'header'; s.dispatchEvent(new Event('change', { bubbles: true })); })()",
-    );
-    stack.wait_for(
-        "two changed rules",
-        "document.body.innerText.includes('Re-run inspection for 2 changed rules')",
-    );
-    // Only one view button is lit while the view is open.
-    let lit = stack.js_string(
-        "[...document.querySelectorAll('.triage-switch .triage-tab.active')].map(e => e.textContent.trim()).join(' | ')",
-    );
-    assert_eq!(
-        lit.matches('|').count(),
-        0,
-        "one view button lit, not: {lit}"
-    );
-}
-
-/// The Rule options table has a fixed row height (virtual scrolling assumes it), so a rule with
-/// evidence must not draw a taller row: the evidence is its own one-line column.
-#[test]
-fn an_evidenced_rule_option_row_is_as_tall_as_one_without_evidence() {
-    let stack = open_saved_queue();
-    stack.click("[data-control=\"rule-options-tab\"]", "");
-    stack.wait_for(
-        "the view",
-        "T.count('[data-control=\"rule-options-view\"]') > 0",
-    );
-    let row = |rule: &str| {
-        format!(
-            "(() => {{ const v = document.querySelector('[data-control=\"rule-options-view\"]'); const r = [...v.querySelectorAll('tr')].find(t => t.querySelector('td') && t.textContent.includes('{rule}')); return r ? String(r.getBoundingClientRect().height) : 'none'; }})()"
-        )
-    };
-    let api = stack.js_string(&row("API-1"));
-    let clean = stack.js_string(&row("CLEAN-1"));
-    assert_ne!(api, "none", "the API-1 row is drawn");
-    // Equal to the pixel: Chrome reports a row's height at a fractional offset to half a pixel.
-    let (api_h, clean_h): (f64, f64) = (api.parse().unwrap(), clean.parse().unwrap());
-    assert!(
-        (api_h - clean_h).abs() < 1.0,
-        "CLEAN-1 (with evidence, {clean_h}) is as tall as API-1 ({api_h})"
-    );
-    assert!(
-        stack.js_bool(
-            "(() => { const e = [...document.querySelectorAll('.rule-options-evidence')].find(x => x.textContent === 'src/api/v1.rs:3'); if (!e) return false; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); const at = document.elementFromPoint(r.x + Math.min(r.width / 2, 20), r.y + r.height / 2); return !!at && (at === e || e.contains(at)); })()"
-        ),
-        "the evidence text is visible at its own point: {}",
-        stack.page_text()
-    );
-}
-
-#[test]
-fn false_positive_all_asks_for_a_reason_before_anything_moves() {
-    let stack = open_saved_queue();
-    stack.click(
-        "[data-control=\"queue-hdr-false-positive-all\"]:not([disabled])",
-        "",
-    );
-    stack.wait_for("the reason prompt", "T.count('textarea') > 0");
-    stack.assert_no_model_calls();
-}
-
-#[test]
-fn review_stacked_opens_the_stack_and_esc_closes_it() {
-    let stack = open_saved_queue();
-    stack.click("[data-control=\"queue-hdr-stack\"]", "");
-    stack.wait_for("the stacked view", "T.count('.sk-panel') > 0");
-    stack.key("Escape");
-    stack.wait_for("the stacked view closed", "T.count('.sk-panel') === 0");
-}
-
-#[test]
-fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
-    let stack = open_saved_queue();
-    confirm_all(&stack);
-    stack.assert_no_model_calls();
-}
-
-/// The decision store answers late: the reviewer's first possible **Confirm all** is stored and
-/// stays on the screen, never undone by that answer.
-#[test]
-fn confirm_all_is_kept_and_stored_when_the_decision_store_answers_late() {
-    let late = std::time::Duration::from_secs(2);
-    let stack = open_queue_of(Stack::open_app_holding(QUEUE_CONTROLS, "/decisions", late));
-    confirm_all(&stack);
-    stack.wait_for_store("the three decisions", "decisions", |held| {
-        held["decisions"].as_array().is_some_and(|all| {
-            all.iter()
-                .filter(|d| {
-                    d["state"] == "confirmed"
-                        && d["key"].as_str().is_some_and(|k| k.contains("src/api.rs"))
-                })
-                .count()
-                == 3
-        })
-    });
-    assert!(
-        stack.js_bool("document.body.innerText.includes('Confirmed 3')"),
-        "the decisions stay on the screen: {}",
-        stack.page_text()
-    );
-    stack.assert_no_model_calls();
-}
-
-/// #1394: the active project's read lands late (here 8 seconds, as on the loaded test container),
-/// so the results screen draws before the app knows the project's id. The release gate must still
-/// be read for the project once the id is known, so that Confirm all (off until the gate has
-/// answered) comes on and works.
-#[test]
-fn confirm_all_works_when_the_active_project_read_lands_late() {
-    let stack = open_queue_of(Stack::open_app_holding_first(
-        QUEUE_CONTROLS,
-        "projects/active",
-        std::time::Duration::from_secs(8),
-    ));
-    confirm_all(&stack);
-    stack.assert_no_model_calls();
-}
-
-/// Press **Confirm all** on the API-1 header, once the release gate has answered (the button is
-/// off until then), and wait for its three rows to be in Confirmed.
-fn confirm_all(stack: &Stack) {
-    stack.click(
-        "[data-control=\"queue-hdr-confirm-all\"]:not([disabled])",
-        "",
-    );
-    stack.wait_for(
-        "the rule's rows left Unresolved",
-        "T.count('.queue-hdr[data-rule=\"API-1\"]') === 0",
-    );
-    // They are in Confirmed, and the button that undoes it is up.
-    stack.wait_for(
-        "the Confirmed view to count the three rows",
-        "document.body.innerText.includes('Confirmed 3')",
     );
 }
 

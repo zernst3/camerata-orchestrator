@@ -169,6 +169,21 @@ pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
         .collect()
 }
 
+/// What the page takes from the table's own keyboard handling: [`claimed_keys`], and every letter and
+/// digit. The digits press the page's buttons, `S` opens the settings and the letter after `E`
+/// names a field, and none of them is a command of the table. After a click on a row the table has
+/// the keyboard and kept them all for itself.
+pub fn heard_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
+    let mut keys = claimed_keys(focus, at);
+    if tree_keys_armed(focus) {
+        let rest = ('0'..='9').chain('a'..='z').chain('A'..='Z');
+        keys.extend(rest.map(String::from));
+        keys.sort_unstable();
+        keys.dedup();
+    }
+    keys
+}
+
 /// Whether the lane's keys will fire under this focus, for the armed or off indicator. Defined as
 /// "would `Down` produce a command", so what the reviewer is told and what the handler does
 /// cannot drift apart.
@@ -180,7 +195,7 @@ pub fn tree_keys_armed(focus: PaneFocus) -> bool {
 /// the stacked view, and E, M, A and U open the site detail's forms.
 pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     if armed {
-        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack"
+        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack \u{b7} S settings"
     } else if prompt_open {
         "Keys are off while you type. Enter commits, Esc cancels."
     } else {
@@ -200,6 +215,26 @@ pub fn keys_hint_texts() -> Vec<(bool, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    /// The digits of the buttons, `S` and the letters after `E` worked until a row was clicked.
+    #[test]
+    fn the_page_hears_every_letter_and_digit_the_table_would_keep() {
+        use super::*;
+        assert!(heard_keys(PaneFocus::Elsewhere, CursorKind::Site).is_empty());
+        for at in [CursorKind::Node, CursorKind::Site, CursorKind::LeftSite] {
+            let heard = heard_keys(PaneFocus::Cursor, at);
+            for view in crate::inspection_views::InspectionView::ALL {
+                assert!(heard.contains(&view.digit().to_string()), "{view:?}");
+            }
+            for key in ["s", "S", "h", "d", "x", "r", "k", "g", "ArrowDown"] {
+                assert!(heard.iter().any(|k| k == key), "{key}");
+            }
+            for key in claimed_keys(PaneFocus::Cursor, at) {
+                assert!(heard.contains(&key), "{key}");
+            }
+            assert!(!heard.iter().any(|k| k == "Tab" || k == "Escape"));
+        }
+    }
+
     #[test]
     fn the_claimed_keys_are_exactly_the_keys_the_key_map_acts_on() {
         use super::*;

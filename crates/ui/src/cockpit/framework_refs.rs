@@ -200,6 +200,18 @@ pub(crate) fn SiteFrameworkRefs(site_key: String) -> Element {
     rsx! { FrameworkRefs { shown, modal: true } }
 }
 
+/// The block of a row of the one table: the references the row carries. A row with none is
+/// unmapped, unless the inspection's references could not be read: then it says that.
+#[component]
+pub(crate) fn RowFrameworkRefs(own: Option<FrameworkReferencesView>) -> Element {
+    let unread = match use_snapshot_refs() {
+        SnapshotState::Unreadable(reason) => RefsShown::Unreadable(reason),
+        _ => RefsShown::Nothing,
+    };
+    let shown = own.map_or(unread, RefsShown::Block);
+    rsx! { FrameworkRefs { shown } }
+}
+
 /// The block of the rule `rule_id`, from the screen's snapshot view (the Rule Hub).
 #[component]
 pub(crate) fn RuleFrameworkRefs(rule_id: String) -> Element {

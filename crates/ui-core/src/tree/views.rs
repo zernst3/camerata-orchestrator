@@ -5,14 +5,19 @@
 //! tab or a filter that hides it. Nothing here draws.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use camerata_api_types::areas;
 use camerata_api_types::decisions::DecisionState;
 use camerata_api_types::review_view::{Marker, SiteRow};
 
-use super::state::TreeIndex;
+use crate::triage::{surface_of_kind, KindSurface};
 
-/// One tab: a decision state, or Held, or every row.
+use super::kind_tag_of;
+use super::state::{TreeIndex, TreeState};
+
+/// One tab: a decision state, or every row. Held is not one of them: it is a filter of its own
+/// ([`ViewState::held`]), so "held and unresolved" can be asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum StateTab {
     /// Every row.
@@ -26,13 +31,11 @@ pub enum StateTab {
     FalsePositive,
     TechDebt,
     Merged,
-    /// The release gate refuses these until they are decided.
-    Held,
 }
 
 impl StateTab {
     /// Every tab, in the order they are drawn.
-    pub const ALL: [StateTab; 8] = [
+    pub const ALL: [StateTab; 7] = [
         Self::All,
         Self::Unresolved,
         Self::Confirmed,
@@ -40,7 +43,6 @@ impl StateTab {
         Self::FalsePositive,
         Self::TechDebt,
         Self::Merged,
-        Self::Held,
     ];
 
     pub fn label(self) -> &'static str {
@@ -52,7 +54,6 @@ impl StateTab {
             Self::FalsePositive => "False positive",
             Self::TechDebt => "Tech debt",
             Self::Merged => "Merged",
-            Self::Held => "Held",
         }
     }
 
@@ -66,7 +67,6 @@ impl StateTab {
             Self::FalsePositive => "false-positive",
             Self::TechDebt => "tech-debt",
             Self::Merged => "merged",
-            Self::Held => "held",
         }
     }
 
@@ -74,14 +74,12 @@ impl StateTab {
     pub fn holds(self, row: &SiteRow) -> bool {
         match self {
             Self::All => true,
-            Self::Held => row.held.is_some(),
             other => other == tab_of(row),
         }
     }
 }
 
-/// The state tab a row sits under by its own decision (never Held or All: Held is a second
-/// way to find a row, not a state of it).
+/// The state tab a row sits under by its own decision (never All).
 pub fn tab_of(row: &SiteRow) -> StateTab {
     match row.decision.as_ref().map(|d| &d.state) {
         None | Some(DecisionState::EngineRestored) => StateTab::Unresolved,
@@ -98,14 +96,17 @@ pub fn tab_of(row: &SiteRow) -> StateTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Chip {
     Escalated,
+    /// A candidate for the reviewer's attention that the budget left below the line.
+    Candidate,
     Outlier,
     PossibleDuplicate,
     PossibleFalsePositive,
 }
 
 impl Chip {
-    pub const ALL: [Chip; 4] = [
+    pub const ALL: [Chip; 5] = [
         Self::Escalated,
+        Self::Candidate,
         Self::Outlier,
         Self::PossibleDuplicate,
         Self::PossibleFalsePositive,
@@ -114,6 +115,7 @@ impl Chip {
     pub fn label(self) -> &'static str {
         match self {
             Self::Escalated => "Escalated",
+            Self::Candidate => "Below the line",
             Self::Outlier => "Outliers",
             Self::PossibleDuplicate => "Possible duplicates",
             Self::PossibleFalsePositive => "Possible false positives",
@@ -123,6 +125,7 @@ impl Chip {
     pub fn slug(self) -> &'static str {
         match self {
             Self::Escalated => "escalated",
+            Self::Candidate => "below-the-line",
             Self::Outlier => "outlier",
             Self::PossibleDuplicate => "duplicate",
             Self::PossibleFalsePositive => "false-positive",
@@ -132,6 +135,7 @@ impl Chip {
     fn marker(self) -> Marker {
         match self {
             Self::Escalated => Marker::Escalated,
+            Self::Candidate => Marker::Candidate,
             Self::Outlier => Marker::Outlier,
             Self::PossibleDuplicate => Marker::PossibleDuplicate,
             Self::PossibleFalsePositive => Marker::PossibleFalsePositive,
@@ -154,13 +158,57 @@ pub struct ViewState {
     pub query: String,
     /// The node id of the one area shown (`cat:ai`), or every area.
     pub area: Option<String>,
+    /// The kinds of rows the table is over: what the button above it says (#1624). `None` is
+    /// every row of the inspection (a table with no buttons above it). It is not a filter the
+    /// reviewer set in the table, so Clear filters keeps it and it does not narrow the view.
+    pub surface: Option<KindSurface>,
+    /// Only the rows the release gate refuses until they are decided, whatever their status.
+    pub held: bool,
+    /// Only the rows of this severity (`high`).
+    pub severity: Option<String>,
+    /// Only the rows of this kind, by its tag (`defect`, `unspecified`).
+    pub kind: Option<String>,
+    /// Only the rows of this Engine Check sample, by site key.
+    pub engine_check: Option<Arc<BTreeSet<String>>>,
 }
 
 impl ViewState {
+    /// A view of one kind of rows, with nothing narrowed.
+    pub fn over(surface: KindSurface) -> Self {
+        Self {
+            surface: Some(surface),
+            ..Self::default()
+        }
+    }
+
     /// Nothing narrows the view.
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        *self == self.cleared()
     }
+
+    /// The view with every filter off, over the same rows.
+    pub fn cleared(&self) -> Self {
+        Self {
+            surface: self.surface,
+            ..Self::default()
+        }
+    }
+
+    /// Whether `row` is of the kind the table is over.
+    pub fn is_over(&self, row: &SiteRow) -> bool {
+        self.surface.is_none_or(|s| surface_of_row(row) == s)
+    }
+
+    /// Whether a filter is on whose rows only the server can release: the hold, a chip's mark and
+    /// the sample are its to change, not the decision's.
+    pub fn follows_the_server(&self) -> bool {
+        self.held || self.engine_check.is_some() || !self.chips.is_empty()
+    }
+}
+
+/// The button a row belongs under, by its kind and nothing else.
+pub fn surface_of_row(row: &SiteRow) -> KindSurface {
+    surface_of_kind(row.kind.as_ref())
 }
 
 /// One area of the tree, as the table's area filter shows it.
@@ -191,6 +239,29 @@ pub fn area_choices(index: &TreeIndex) -> Vec<AreaChoice> {
         .collect()
 }
 
+/// [`area_choices`] over the rows of the button that is on: the rows read that belong under
+/// another button are taken out of the server's counts, so an area's number is the number of open
+/// rows the table has for it.
+pub fn area_choices_in(index: &TreeIndex, state: &TreeState) -> Vec<AreaChoice> {
+    let mut choices = area_choices(index);
+    if state.view.surface.is_none() {
+        return choices;
+    }
+    for row in state.loaded.values().flat_map(|l| l.rows.iter()) {
+        if state.view.is_over(row) {
+            continue;
+        }
+        let area = row.group_path.first();
+        if let Some(choice) = choices.iter_mut().find(|c| Some(&c.node) == area) {
+            choice.sites = choice.sites.saturating_sub(1);
+            choice.open = choice
+                .open
+                .saturating_sub(usize::from(row.decision.is_none()));
+        }
+    }
+    choices
+}
+
 /// Whether `row` is in the area with the node id `area`.
 fn in_area(row: &SiteRow, area: &str) -> bool {
     row.group_path.first().is_some_and(|node| node == area)
@@ -210,35 +281,91 @@ pub fn matches_query(row: &SiteRow, query: &str) -> bool {
     words.iter().all(|w| hay.contains(w.as_str()))
 }
 
+/// One filter of the view, for the judgments that ask which of them hides a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    Status,
+    Held,
+    Chips,
+    Severity,
+    Kind,
+    EngineCheck,
+    Search,
+    Area,
+}
+
+/// The filters of `view` that `row` does not pass. A row on another button's list is not asked
+/// here ([`ViewState::is_over`]).
+pub fn filters_against(view: &ViewState, row: &SiteRow) -> Vec<Filter> {
+    [
+        (Filter::Status, view.tab.holds(row)),
+        (Filter::Held, !view.held || row.held.is_some()),
+        (Filter::Chips, view.chips.iter().all(|c| c.holds(row))),
+        (
+            Filter::Severity,
+            view.severity.as_ref().is_none_or(|s| *s == row.severity),
+        ),
+        (
+            Filter::Kind,
+            view.kind.as_deref().is_none_or(|k| k == kind_tag_of(row)),
+        ),
+        (
+            Filter::EngineCheck,
+            view.engine_check
+                .as_ref()
+                .is_none_or(|keys| keys.contains(&row.site_key)),
+        ),
+        (
+            Filter::Area,
+            view.area.as_deref().is_none_or(|area| in_area(row, area)),
+        ),
+        (Filter::Search, matches_query(row, &view.query)),
+    ]
+    .into_iter()
+    .filter(|(_, passes)| !passes)
+    .map(|(filter, _)| filter)
+    .collect()
+}
+
 /// Whether `view` shows `row`.
 pub fn visible_in(view: &ViewState, row: &SiteRow) -> bool {
-    view.tab.holds(row)
-        && view.chips.iter().all(|c| c.holds(row))
-        && matches_query(row, &view.query)
+    // The same tests as `filters_against`, cheapest first and stopping at the first that fails:
+    // this runs for every row of the inspection on every draw.
+    view.is_over(row)
+        && view.tab.holds(row)
+        && (!view.held || row.held.is_some())
+        && view.severity.as_ref().is_none_or(|s| *s == row.severity)
+        && view.kind.as_deref().is_none_or(|k| k == kind_tag_of(row))
         && view.area.as_deref().is_none_or(|area| in_area(row, area))
+        && view.chips.iter().all(|c| c.holds(row))
+        && view
+            .engine_check
+            .as_ref()
+            .is_none_or(|keys| keys.contains(&row.site_key))
+        && matches_query(row, &view.query)
 }
 
 /// The view a jump to `row` should land on: `view` itself when it already shows the row, else the
-/// least change that does. A tab that hides the row becomes the row's own tab; a chip the row
-/// does not carry, a search that does not match it and another area are cleared. Returns the new view and
-/// whether anything changed.
+/// least change that does. A tab that hides the row becomes the row's own tab; every other filter
+/// the row does not pass is cleared. Returns the new view and whether anything changed. A row of
+/// another button's list has no such view: ask [`ViewState::is_over`] first.
 pub fn reveal(view: &ViewState, row: &SiteRow) -> (ViewState, bool) {
     if visible_in(view, row) {
         return (view.clone(), false);
     }
     let mut next = view.clone();
-    if !next.tab.holds(row) {
-        next.tab = if StateTab::Held == next.tab {
-            StateTab::All
-        } else {
-            tab_of(row)
-        };
+    for filter in filters_against(view, row) {
+        match filter {
+            Filter::Status => next.tab = tab_of(row),
+            Filter::Held => next.held = false,
+            Filter::Chips => next.chips.retain(|c| c.holds(row)),
+            Filter::Severity => next.severity = None,
+            Filter::Kind => next.kind = None,
+            Filter::EngineCheck => next.engine_check = None,
+            Filter::Search => next.query.clear(),
+            Filter::Area => next.area = None,
+        }
     }
-    next.chips.retain(|c| c.holds(row));
-    if !matches_query(row, &next.query) {
-        next.query.clear();
-    }
-    next.area = next.area.filter(|area| in_area(row, area));
     (next, true)
 }
 
@@ -267,7 +394,7 @@ mod tests {
         for r in rows() {
             let under: Vec<_> = StateTab::ALL
                 .iter()
-                .filter(|t| !matches!(t, StateTab::All | StateTab::Held) && t.holds(&r))
+                .filter(|t| !matches!(t, StateTab::All) && t.holds(&r))
                 .collect();
             assert_eq!(under.len(), 1, "{} sits under {under:?}", r.site_key);
         }
@@ -283,11 +410,98 @@ mod tests {
         assert!(!visible_in(&unresolved, &decided));
         let held = row_where(|r| r.held.is_some());
         let held_view = ViewState {
-            tab: StateTab::Held,
+            held: true,
             ..ViewState::default()
         };
         assert!(visible_in(&held_view, &held));
         assert!(!visible_in(&held_view, &decided));
+    }
+
+    /// Held is a filter beside the status, so the two can be asked together (#1624).
+    #[test]
+    fn held_goes_together_with_a_status() {
+        let held_open = row_where(|r| r.held.is_some() && r.decision.is_none());
+        let open_only = row_where(|r| r.held.is_none() && r.decision.is_none());
+        let both = ViewState {
+            tab: StateTab::Unresolved,
+            held: true,
+            ..ViewState::default()
+        };
+        assert!(visible_in(&both, &held_open));
+        assert!(!visible_in(&both, &open_only));
+        let elsewhere = ViewState {
+            tab: StateTab::Confirmed,
+            ..both
+        };
+        assert!(!visible_in(&elsewhere, &held_open));
+    }
+
+    #[test]
+    fn severity_kind_and_the_sample_each_show_only_their_own_rows() {
+        let all = rows();
+        let high = row_where(|r| r.severity == "high");
+        let by_severity = ViewState {
+            severity: Some("high".into()),
+            ..ViewState::default()
+        };
+        assert!(all
+            .iter()
+            .all(|r| visible_in(&by_severity, r) == (r.severity == "high")));
+        // A row that came with no kind can be asked for by name.
+        let mut no_kind = high.clone();
+        no_kind.kind = None;
+        let by_kind = ViewState {
+            kind: Some("unspecified".into()),
+            ..ViewState::default()
+        };
+        assert!(visible_in(&by_kind, &no_kind));
+        let defect = row_where(|r| kind_tag_of(r) == "defect");
+        assert!(!visible_in(&by_kind, &defect));
+        let sample = ViewState {
+            engine_check: Some(Arc::new([high.site_key.clone()].into())),
+            ..ViewState::default()
+        };
+        assert!(all
+            .iter()
+            .all(|r| visible_in(&sample, r) == (r.site_key == high.site_key)));
+    }
+
+    /// What the button above the table says is not a filter of the table: it stays when the
+    /// filters are cleared, and it alone does not make the table "narrowed".
+    #[test]
+    fn the_button_above_the_table_is_kept_when_the_filters_are_cleared() {
+        let queue = ViewState::over(KindSurface::Queue);
+        assert!(queue.is_default());
+        let mut narrowed = queue.clone();
+        narrowed.query = "words".into();
+        narrowed.held = true;
+        assert!(!narrowed.is_default());
+        assert_eq!(narrowed.cleared(), queue);
+    }
+
+    #[test]
+    fn every_row_is_under_exactly_one_button() {
+        for r in rows() {
+            let under = KindSurface::all()
+                .into_iter()
+                .filter(|s| visible_in(&ViewState::over(*s), &r))
+                .count();
+            assert_eq!(under, 1, "{}", r.site_key);
+        }
+    }
+
+    #[test]
+    fn a_view_shows_a_row_exactly_when_no_filter_is_against_it() {
+        let outlier = row_where(|r| r.markers.contains(&Marker::Outlier));
+        let view = ViewState {
+            tab: tab_of(&outlier),
+            chips: [Chip::Outlier].into(),
+            severity: Some(outlier.severity.clone()),
+            ..ViewState::default()
+        };
+        for r in rows() {
+            assert_eq!(visible_in(&view, &r), filters_against(&view, &r).is_empty());
+        }
     }
 
     #[test]
@@ -334,6 +548,11 @@ mod tests {
             chips: [Chip::Escalated].into(),
             query: "zzzz-not-here".into(),
             area: Some("cat:not-its-area".into()),
+            held: true,
+            kind: Some("no-such-kind".into()),
+            severity: Some("no-such-severity".into()),
+            engine_check: Some(Arc::new(BTreeSet::new())),
+            ..ViewState::default()
         };
         assert!(!visible_in(&hiding, &decided));
         let (next, changed) = reveal(&hiding, &decided);
@@ -424,14 +643,15 @@ mod tests {
     }
 
     #[test]
-    fn a_jump_out_of_the_held_tab_goes_to_all_so_the_row_still_shows() {
+    fn a_jump_to_a_row_that_is_not_held_turns_held_off_and_keeps_the_status() {
         let plain = row_where(|r| r.held.is_none());
-        let held_tab = ViewState {
-            tab: StateTab::Held,
+        let held = ViewState {
+            held: true,
             ..ViewState::default()
         };
-        let (next, _) = reveal(&held_tab, &plain);
+        let (next, _) = reveal(&held, &plain);
         assert!(visible_in(&next, &plain));
+        assert!(!next.held);
         assert_eq!(next.tab, StateTab::All);
     }
 

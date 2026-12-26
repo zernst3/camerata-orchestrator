@@ -109,6 +109,28 @@ async fn the_latest_inspection_shows_no_read_only_banner() {
     assert_eq!(shell_reads(&server).await, vec![String::new()]);
 }
 
+/// #1592: the settings are no tab. The gear opens them over the table and Close puts them away,
+/// and the table is on the page the whole time.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_gear_opens_the_settings_over_the_table_and_close_puts_them_away() {
+    use super::{REVIEW_SETTINGS, REVIEW_SETTINGS_CLOSE, REVIEW_SETTINGS_PANEL};
+    let server = server().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(the_latest);
+    let panel = format!("data-control=\"{REVIEW_SETTINGS_PANEL}\"");
+    let html = page
+        .until("the gear", |h| h.contains(REVIEW_SETTINGS))
+        .await;
+    assert!(!html.contains(&panel), "closed at first: {html}");
+    assert!(!html.contains("role=\"tablist\""), "no lane tabs: {html}");
+    page.click(REVIEW_SETTINGS);
+    let html = page.until("the settings", |h| h.contains(&panel)).await;
+    assert!(html.contains("tree-lane"), "the table stays: {html}");
+    page.click(REVIEW_SETTINGS_CLOSE);
+    page.until("no settings", |h| !h.contains(&panel)).await;
+}
+
 /// The shell's answers to its reads in turn: held, held (late), then nothing held.
 struct ShellTurns(std::sync::atomic::AtomicUsize, ReviewShellView);
 
@@ -168,4 +190,50 @@ async fn the_strip_stays_on_its_newest_read() {
         !html.contains("Held 7"),
         "the older counts came back: {html}"
     );
+}
+
+/// The page of the results: what it keeps of its table, and a button that takes the table off the
+/// page and puts it back, as another button of the row does.
+fn the_table_goes_and_comes_back() -> Element {
+    use_context_provider(crate::cockpit::one_table::KeptTable::new);
+    let mut on = use_signal(|| true);
+    let mut project = use_signal(|| "p1");
+    let (switch, other) = ("switch", "other-project");
+    rsx! {
+        button { "data-control": switch, onclick: move |_| on.toggle() }
+        button { "data-control": other, onclick: move |_| project.set("p2") }
+        if on() {
+            ReviewShellHost { project_id: project().to_string() }
+        }
+    }
+}
+
+/// The server goes away while another button is on. The strip comes back with its last numbers,
+/// and they are never shown for another project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_strips_numbers_come_back_with_the_table_while_the_server_is_away() {
+    let server = server().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(the_table_goes_and_comes_back);
+    page.until("the strip", |h| h.contains("review-strip"))
+        .await;
+    page.click("switch");
+    page.until("no strip", |h| !h.contains("review-strip"))
+        .await;
+    server.reset().await;
+    page.click("switch");
+    page.pump(400).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert!(html.contains("review-strip"), "{html}");
+
+    page.click("switch");
+    page.until("no strip", |h| !h.contains("review-strip"))
+        .await;
+    page.click("other-project");
+    page.pump(50).await;
+    page.click("switch");
+    page.pump(400).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert!(!html.contains("review-strip"), "{html}");
 }

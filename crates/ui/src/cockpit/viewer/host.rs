@@ -20,6 +20,15 @@ pub(in crate::cockpit) fn focus_element(id: &str) {
     ));
 }
 
+/// [`focus_element`] that leaves the page where it is scrolled.
+pub(in crate::cockpit) fn focus_element_in_place(id: &str) {
+    #[cfg(test)]
+    FOCUS_LOG.with(|l| l.borrow_mut().push(id.to_string()));
+    dioxus::document::eval(&format!(
+        "var el=document.getElementById('{id}');if(el)el.focus({{preventScroll:true}});"
+    ));
+}
+
 /// Put the page's focus back on the viewer root (after a prompt closes).
 fn focus_viewer() {
     focus_element(VIEWER_ID);

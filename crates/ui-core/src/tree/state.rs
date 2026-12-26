@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::review_view::{
-    SiteRow, SitesPage, TreeLevel, TreeNodeView, TreeView, SITES_PAGE_SIZE,
+    NodeCountsView, SiteRow, SitesPage, TreeLevel, TreeNodeView, TreeView, SITES_PAGE_SIZE,
 };
 
 use crate::triage::FocusMove;
@@ -49,6 +49,51 @@ impl TreeIndex {
         }
     }
 
+    /// The same tree with `less` taken off the counts of the nodes it names. A node whose sites
+    /// come down to none is left out, with what is under it.
+    pub fn with_counts_less(&self, less: &BTreeMap<String, NodeCountsView>) -> Self {
+        let nodes = self
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                let Some(l) = less.get(&node.id) else {
+                    return Some(node.clone());
+                };
+                if node.counts.sites <= l.sites {
+                    return None;
+                }
+                let mut node = node.clone();
+                let c = &mut node.counts;
+                c.sites = c.sites.saturating_sub(l.sites);
+                c.escalated = c.escalated.saturating_sub(l.escalated);
+                c.below_the_line = c.below_the_line.saturating_sub(l.below_the_line);
+                c.outliers = c.outliers.saturating_sub(l.outliers);
+                c.new_since_decision = c.new_since_decision.saturating_sub(l.new_since_decision);
+                c.stale = c.stale.saturating_sub(l.stale);
+                c.held = c.held.saturating_sub(l.held);
+                c.decided = c.decided.saturating_sub(l.decided);
+                c.open = c.open.saturating_sub(l.open);
+                Some(node)
+            })
+            .collect::<Vec<_>>();
+        // A node whose parent is gone would become a top level node of its own.
+        let ids: BTreeSet<String> = nodes.iter().map(|n| n.id.clone()).collect();
+        let nodes = nodes
+            .into_iter()
+            .filter(|n| {
+                n.parent
+                    .as_ref()
+                    .is_none_or(|p| ids.contains(p) || !self.by_id.contains_key(p))
+            })
+            .collect();
+        Self::new(&TreeView {
+            run_id: String::new(),
+            group_reviewed: true,
+            nodes,
+            fix_names: Default::default(),
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -59,6 +104,13 @@ impl TreeIndex {
 
     pub fn node(&self, id: &str) -> Option<&TreeNodeView> {
         self.by_id.get(id).map(|&i| &self.nodes[i])
+    }
+
+    /// The group whose decision in force is the record `decision_id`.
+    pub fn decided_by(&self, decision_id: &str) -> Option<&TreeNodeView> {
+        self.nodes
+            .iter()
+            .find(|n| n.decision.as_ref().is_some_and(|d| d.id == decision_id))
     }
 
     /// The top level nodes, in tree order.
@@ -253,12 +305,15 @@ impl TreeRef {
 pub struct TreeState {
     /// Node ids that are open, ancestors included.
     pub open: BTreeSet<String>,
-    pub loaded: BTreeMap<String, LoadedSites>,
+    pub loaded: super::loaded::LoadedGroups,
     pub cursor: Option<TreeRef>,
     /// Outlier site keys the reviewer ticked into a batch (spec section 5, "Tick an outlier").
     pub ticked: BTreeSet<String>,
     /// Rows decided and not read again since: see [`super::after_decision`].
     pub settling: BTreeSet<String>,
+    /// Rows whose last decision, or its undo, the server has not taken yet, each with the reason
+    /// when the server refused it.
+    pub waiting: BTreeMap<String, Option<String>>,
     /// Carried rules the reviewer unticked out of the next place decision (D2).
     pub place_unticked: BTreeSet<String>,
     /// A sub-group the reviewer asked to enter with Enter before its first page was in: the
@@ -351,10 +406,10 @@ impl TreeState {
             .find(|s| matches!(s, TreeRef::Site { node: n, .. } if index.is_under(n, node)))
     }
 
-    /// The flat order's stops: every loaded row in tree order, whether its group is open or not
-    /// (the rows the flat table draws).
+    /// The stops of an order without group rows: every loaded row in that order, whether its group
+    /// is open or not (the rows the table draws).
     fn flat_stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
-        let mut out = Vec::new();
+        let mut out: Vec<(String, &std::sync::Arc<SiteRow>)> = Vec::new();
         let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
         stack.reverse();
         while let Some(id) = stack.pop() {
@@ -365,10 +420,7 @@ impl TreeState {
                             .rows
                             .iter()
                             .filter(|r| !filtered || super::views::visible_in(&self.view, r))
-                            .map(|r| TreeRef::Site {
-                                node: id.clone(),
-                                key: r.site_key.clone(),
-                            }),
+                            .map(|r| (id.clone(), r)),
                     );
                 }
             } else {
@@ -376,7 +428,13 @@ impl TreeState {
                 stack.extend(kids.into_iter().rev());
             }
         }
-        out
+        self.order.sort_rows(&mut out, |(_, r)| &***r);
+        out.into_iter()
+            .map(|(node, r)| TreeRef::Site {
+                node,
+                key: r.site_key.clone(),
+            })
+            .collect()
     }
 
     pub fn is_open(&self, id: &str) -> bool {

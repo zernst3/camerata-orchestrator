@@ -201,24 +201,23 @@ fn the_pane_cites_the_rules_standard() {
 }
 
 #[test]
-fn the_palette_sets_the_order_and_the_flat_view_lane_shows_the_flat_order() {
+fn the_palette_sets_the_order_and_brings_the_groups_back() {
     let stack = Stack::open(Seed::Base);
-    stack.click(".triage-tab", "Tree");
     wait_for_table(&stack);
 
     stack.ctrl_key("k");
     stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
-    stack.type_into(".pal-input", "", "order the table");
+    stack.type_into(".pal-input", "", "order the table: flat");
     stack.wait_for("one line", "T.count('.pal-row') === 1");
     assert!(stack.text(".pal-row").contains("Order the table: Flat"));
     stack.key("Enter");
     stack.wait_for("the palette to close", "T.count('.pal-overlay') === 0");
     wait_flat(&stack);
 
-    // The palette now offers the other order.
+    // The palette now offers the other orders.
     stack.ctrl_key("k");
     stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
-    stack.type_into(".pal-input", "", "order the table");
+    stack.type_into(".pal-input", "", "order the table: area");
     stack.wait_for(
         "the other order",
         "T.count('.pal-row') === 1 && T.has('.pal-row', 'Area first')",
@@ -228,18 +227,5 @@ fn the_palette_sets_the_order_and_the_flat_view_lane_shows_the_flat_order() {
         "the group rows back",
         &format!("{ORDER} === 'category-first' && {GROUP_ROWS} > 0"),
     );
-
-    // The Flat view lane no longer sends anyone to the Queue: its button shows the flat order.
-    stack.click(".triage-tab", "Flat view");
-    stack.wait_for(
-        "the pointer",
-        "T.count('[data-control=\"flat-lane-pointer\"]') === 1",
-    );
-    assert!(!stack
-        .text("[data-control=\"flat-lane-pointer\"]")
-        .contains("Queue"));
-    stack.click("[data-control=\"show-flat\"]", "Show the flat list");
-    wait_for_table(&stack);
-    wait_flat(&stack);
     stack.assert_no_model_calls();
 }

@@ -21,6 +21,8 @@ const ACCEPT: &str = "/api/projects/p-1/accept-alternatives";
 const CONTRACT: &str = camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID;
 /// A rule of a language whose rules are off (#1787).
 const OF_GO: &str = "GO-1";
+/// The page's **Rule options** button (#1624).
+const RULE_OPTIONS_BUTTON: &str = "kind-tab-Rule options";
 const GO_DIRECTIVE: &str = "Go handlers stay thin";
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -285,26 +287,33 @@ fn inspected_go_app() -> Value {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_earlier_inspection_keeps_the_text_and_the_options_of_a_rule_that_is_off_now() {
-    let server = server(inspected_go_app()).await;
+    use crate::cockpit::review_stub;
+    let draft = inspected_go_app();
+    let mut found = draft["audit"]["findings"].clone();
+    let server = server(draft).await;
+    let found = found.as_array_mut().expect("the findings");
+    for (at, finding) in found.iter_mut().enumerate() {
+        finding["site_key"] = json!(format!("row-{at}"));
+    }
+    let found = found.clone();
+    review_stub::serve(&server, move || review_stub::rows(&found, &[])).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
-    let start = Instant::now();
-    while !screen.html().contains(GO_DIRECTIVE) {
-        assert!(start.elapsed() < PATIENCE, "the rule's text is not shown");
-        if screen.html().contains("title=\"Expand all groups\"") {
-            screen.click_title("Expand all groups");
-        }
-        screen.pump(50).await;
-    }
-    let button = format!("data-control=\"queue-hdr-option\" data-rule=\"{OF_GO}\"");
-    until(&mut screen, "the Option button", |h| h.contains(&button)).await;
-    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    until(&mut screen, "the table", |h| {
+        review_stub::under(h, "all").is_some_and(|n| n > 1)
+    })
+    .await;
+    review_stub::go_to(&screen.vdom, "row-1", OF_GO);
+    until(&mut screen, "the rule's text", |h| h.contains(GO_DIRECTIVE)).await;
+    screen.click_control(RULE_OPTIONS_BUTTON);
     until(&mut screen, "the view", |h| {
         h.contains(CTRL_RULE_OPTIONS_ACCEPT)
     })
     .await;
-    assert!(
-        screen.html().contains(">(2)<"),
+    let button = format!("data-control=\"{RULE_OPTIONS_BUTTON}\"");
+    assert_eq!(
+        review_stub::number_on(&screen.html(), &button),
+        Some(2),
         "a row for R-1 and one for the Go rule"
     );
 }
@@ -419,11 +428,11 @@ async fn accept_asks_which_option_to_keep_and_sends_the_answer() {
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
-    until(&mut screen, "the rule options tab", |h| {
-        h.contains(CTRL_RULE_OPTIONS_TAB)
+    until(&mut screen, "the rule options button", |h| {
+        h.contains(RULE_OPTIONS_BUTTON)
     })
     .await;
-    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    screen.click_control(RULE_OPTIONS_BUTTON);
     until(&mut screen, "the view", |h| {
         h.contains(CTRL_RULE_OPTIONS_ACCEPT)
     })
@@ -470,11 +479,11 @@ async fn accept_waits_until_the_last_change_is_saved() {
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
-    until(&mut screen, "the rule options tab", |h| {
-        h.contains(CTRL_RULE_OPTIONS_TAB)
+    until(&mut screen, "the rule options button", |h| {
+        h.contains(RULE_OPTIONS_BUTTON)
     })
     .await;
-    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    screen.click_control(RULE_OPTIONS_BUTTON);
     until(&mut screen, "the view", |h| {
         h.contains(CTRL_RULE_OPTIONS_ACCEPT)
     })
@@ -503,10 +512,12 @@ async fn accept_waits_until_the_last_change_is_saved() {
     assert!(!screen.html().contains(WAITS_FOR_THE_DRAFT));
 }
 
-/// The fix beside the table is the one of the row's own repository.
+/// The fix beside the old Queue's table is the one of the row's own repository. The one table's
+/// pane has no fix text yet (part 2 of #1624 brings it, and this test with it).
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_fix_of_the_row_in_focus_is_asked_for_with_its_repository() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let server = server(inspected()).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
@@ -538,11 +549,11 @@ async fn an_accepted_option_the_server_skipped_is_picked_in_the_draft_and_not_ma
     let server = server(inspected()).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
-    until(&mut screen, "the rule options tab", |h| {
-        h.contains(CTRL_RULE_OPTIONS_TAB)
+    until(&mut screen, "the rule options button", |h| {
+        h.contains(RULE_OPTIONS_BUTTON)
     })
     .await;
-    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    screen.click_control(RULE_OPTIONS_BUTTON);
     until(&mut screen, "the view", |h| {
         h.contains(CTRL_RULE_OPTIONS_ACCEPT)
     })

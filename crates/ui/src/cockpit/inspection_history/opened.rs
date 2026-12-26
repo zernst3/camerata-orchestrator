@@ -27,11 +27,6 @@ use crate::cockpit::tree::{DoorRequest, ShellRefresh};
 use crate::cockpit::viewer::{ViewerHubOpen, ViewerRoot, ViewerSlot};
 use crate::toast::Toast;
 
-/// What the flat-view lane shows here: the Queue belongs to the results screen of a new
-/// inspection, not to this one.
-const FLAT_VIEW_NOTE: &str =
-    "The flat view is the Queue of a new inspection. This screen shows the review lanes of a saved inspection.";
-
 /// One saved inspection, open. `on_back` returns to the list.
 #[component]
 pub(super) fn OpenedInspection(
@@ -90,9 +85,7 @@ pub(super) fn OpenedInspection(
                     if kind == "earlier" { "Earlier inspection, read only" } else { "Latest inspection" }
                 }
             }
-            ReviewShellHost { project_id: project_id.clone(),
-                div { class: "pane-empty", "{FLAT_VIEW_NOTE}" }
-            }
+            ReviewShellHost { project_id: project_id.clone() }
             // The export panel acts on the inspection the lanes show: drawn afresh when **Open
             // latest** changes it, so its gate and its export never hold the other one's.
             for shown in std::iter::once(opened.read().clone()) {

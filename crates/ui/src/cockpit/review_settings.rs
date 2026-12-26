@@ -27,6 +27,8 @@ use camerata_ui_core::review_settings::{
 };
 use dioxus::prelude::*;
 
+use super::tree::{run_to_the_end, LeftBehind};
+
 use camerata_ui::review_io::{ReviewApi, ReviewWrites};
 use camerata_ui::review_source::ReviewSource;
 
@@ -326,26 +328,32 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                 match field_action(&key, &state) {
                     FieldAction::Apply if field == Field::Sample => {
                         let source = source.clone();
-                        spawn(async move {
-                            saving.set(true);
-                            save_error.set(None);
-                            match save_sample(
-                                source.reads.as_ref(),
-                                source.writes.as_ref(),
-                                &current_view,
-                                &current,
-                                run_in_flight,
-                            )
-                            .await
-                            {
-                                Ok(reloaded) => {
-                                    draft.set(Some(SettingsDraft::from_view(&reloaded)));
-                                    view.set(Some(reloaded));
+                        saving.set(true);
+                        save_error.set(None);
+                        let left = LeftBehind::here();
+                        run_to_the_end(
+                            async move {
+                                save_sample(
+                                    source.reads.as_ref(),
+                                    source.writes.as_ref(),
+                                    &current_view,
+                                    &current,
+                                    run_in_flight,
+                                )
+                                .await
+                            },
+                            move |saved| {
+                                match saved {
+                                    Ok(reloaded) => {
+                                        draft.set(Some(SettingsDraft::from_view(&reloaded)));
+                                        view.set(Some(reloaded));
+                                    }
+                                    Err(message) => save_error.set(Some(message)),
                                 }
-                                Err(message) => save_error.set(Some(message)),
-                            }
-                            saving.set(false);
-                        });
+                                saving.set(false);
+                            },
+                            move |saved| left.hear(SETTINGS, saved.map(|_| ())),
+                        );
                     }
                     FieldAction::Apply => {
                         apply(
@@ -458,33 +466,43 @@ fn apply(
     on_applied: EventHandler<EscalationBudgetOutcome>,
 ) {
     let source = source.clone();
-    spawn(async move {
-        saving.set(true);
-        save_error.set(None);
-        match apply_formula(
-            source.reads.as_ref(),
-            source.writes.as_ref(),
-            &current_view,
-            &current,
-            run_in_flight,
-        )
-        .await
-        {
-            Ok((outcome, reloaded)) => {
-                // The typed sample size stays as typed; the formula comes back as saved.
-                let mut next = SettingsDraft::from_view(&reloaded);
-                next.sample.clone_from(&current.sample);
-                draft.set(Some(next));
-                view.set(Some(reloaded));
-                preview.set(None);
-                on_applied.call(outcome);
+    saving.set(true);
+    save_error.set(None);
+    let left = LeftBehind::here();
+    let sample = current.sample.clone();
+    run_to_the_end(
+        async move {
+            apply_formula(
+                source.reads.as_ref(),
+                source.writes.as_ref(),
+                &current_view,
+                &current,
+                run_in_flight,
+            )
+            .await
+        },
+        move |applied| {
+            match applied {
+                Ok((outcome, reloaded)) => {
+                    // The typed sample size stays as typed; the formula comes back as saved.
+                    let mut next = SettingsDraft::from_view(&reloaded);
+                    next.sample = sample;
+                    draft.set(Some(next));
+                    view.set(Some(reloaded));
+                    preview.set(None);
+                    on_applied.call(outcome);
+                }
+                // The fields keep the typed values; the reason shows in the banner.
+                Err(message) => save_error.set(Some(message)),
             }
-            // The fields keep the typed values; the reason shows in the banner.
-            Err(message) => save_error.set(Some(message)),
-        }
-        saving.set(false);
-    });
+            saving.set(false);
+        },
+        move |applied| left.hear(SETTINGS, applied.map(|_| ())),
+    );
 }
+
+/// What a message about the settings calls them when they are not open any more.
+const SETTINGS: &str = "Review settings";
 
 #[cfg(test)]
 mod tests;

@@ -109,6 +109,29 @@ async fn a_server_that_is_not_there_is_named() {
     );
 }
 
+/// A server that takes a write and never answers: every write gives up in time, or it would hold
+/// back every export (third look at PR 1846). What became of it is not known.
+#[tokio::test]
+async fn a_text_and_apply_to_them_too_do_not_wait_for_ever() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(120)))
+        .mount(&server)
+        .await;
+    let api = http(&server);
+    let edit = NewEditReq {
+        key: "sub:R-A/1".to_string(),
+        field: EditField::Summary,
+        new: "The versions are in the address.".to_string(),
+        reason: "it named another rule".to_string(),
+        by: String::new(),
+        run_id: "insp-1".to_string(),
+    };
+    let (text, applied) = tokio::join!(api.post_edit(edit), api.apply_to_kept("dec-1"));
+    assert!(text.expect_err("no answer").outcome_unknown());
+    assert!(applied.expect_err("no answer").outcome_unknown());
+}
+
 #[tokio::test]
 async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
     let server = MockServer::start().await;
@@ -1020,4 +1043,156 @@ async fn a_review_write_names_the_folder_the_window_was_opened_on() {
     let api = ReviewApi::http_for(&other.uri(), "p1".to_string(), None, folder);
     let refused = api.writes.revoke_decision("d1").await.unwrap_err();
     assert_eq!(refused.message, "Another data folder.");
+}
+
+/// A queue with one decision that waited on the row `a` and has left it: `stored` is its record
+/// when the queue stored it, `None` when it gave way to another window's.
+#[derive(Default)]
+struct Queue {
+    project: &'static str,
+    waits: bool,
+    stored: Option<String>,
+    kept: Cell<usize>,
+}
+
+impl WaitingDecisions for Queue {
+    fn is_of(&self, project_id: &str) -> bool {
+        self.project == project_id
+    }
+    fn keep(&self, _: &NewDecisionReq, _: bool) -> bool {
+        self.kept.set(self.kept.get() + 1);
+        true
+    }
+    fn keep_undo(&self, _: &str) -> bool {
+        self.kept.set(self.kept.get() + 1);
+        true
+    }
+    fn undo(&self, _: &str) {}
+    fn unresolve(&self, _: &str) {}
+    fn rows(&self) -> camerata_ui_core::tree::after_decision::Waits {
+        let mut waits = camerata_ui_core::tree::after_decision::Waits::default();
+        if self.waits {
+            waits.rows.insert("a".to_string(), None);
+        }
+        waits
+    }
+    fn decided(&self, _: &str) -> bool {
+        false
+    }
+    fn stored_on(&self, _: &str) -> Option<String> {
+        self.stored.clone()
+    }
+    fn busy(&self) -> bool {
+        false
+    }
+    fn read_soon(&self) {}
+}
+
+fn over(server: &MockServer, queue: Queue) -> (HttpReviewSource, Rc<Queue>) {
+    let queue = Rc::new(queue);
+    (http(server).keeping(Some(queue.clone())), queue)
+}
+
+/// The decision of the row `a`, pressed on a row that shows the one that waited.
+fn pressed_on_the_waiting_one() -> NewDecisionReq {
+    let state = DecisionState::Confirmed;
+    let mut req = camerata_ui_core::tree::batch::site_decision_request("a", state, "", "insp-1");
+    req.seen_decision = Some(camerata_ui_core::decision_queue::waiting_id("a"));
+    req
+}
+
+/// Second look at PR 1846. The waiting decision gave way to one of another window, and the row on
+/// the screen does not show that yet. A press on it, or its Undo, went to the other window's
+/// decision, which nobody had seen here. Neither is sent.
+#[tokio::test]
+async fn a_press_on_a_decision_that_gave_way_never_reaches_the_newer_one() {
+    let server = MockServer::start().await;
+    let gone = Queue {
+        project: "p1",
+        ..Queue::default()
+    };
+    let (source, queue) = over(&server, gone);
+    let changed = camerata_api_types::decisions::DECISION_CHANGED_MESSAGE;
+    let press = source.post_decision(pressed_on_the_waiting_one()).await;
+    assert_eq!(press.unwrap_err().message, changed);
+    let id = camerata_ui_core::decision_queue::waiting_id("a");
+    let undo = source.revoke_decision(&id).await;
+    assert_eq!(undo.unwrap_err().message, changed);
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert_eq!(queue.kept.get(), 0);
+}
+
+/// The queue stored it itself: the press and the Undo are about that record.
+#[tokio::test]
+async fn a_press_on_a_decision_the_queue_has_stored_is_about_its_record() {
+    let server = MockServer::start().await;
+    let (source, _) = over(
+        &server,
+        Queue {
+            project: "p1",
+            stored: Some("dec-7".to_string()),
+            ..Queue::default()
+        },
+    );
+    let _ = source.post_decision(pressed_on_the_waiting_one()).await;
+    let id = camerata_ui_core::decision_queue::waiting_id("a");
+    let _ = source.revoke_decision(&id).await;
+    let asked = server.received_requests().await.unwrap();
+    let asked: Vec<_> = asked
+        .iter()
+        .filter(|r| r.url.path().contains("/decisions"))
+        .collect();
+    let body: serde_json::Value = serde_json::from_slice(&asked[0].body).unwrap();
+    assert_eq!(body["seen_decision"], "dec-7");
+    assert_eq!(
+        asked[1].url.path(),
+        "/api/projects/p1/decisions/dec-7/revoke"
+    );
+}
+
+/// The queue is of another project than the table: nothing of the table waits there, and nothing
+/// that waits there is on the table.
+#[tokio::test]
+async fn a_queue_of_another_project_takes_nothing_and_shows_nothing() {
+    let nowhere = HttpReviewSource::new("http://127.0.0.1:9", "p1".to_string());
+    let queue = Rc::new(Queue {
+        project: "p2",
+        waits: true,
+        ..Queue::default()
+    });
+    let source = nowhere.keeping(Some(queue.clone()));
+    let state = DecisionState::Confirmed;
+    let req = camerata_ui_core::tree::batch::site_decision_request("a", state, "", "insp-1");
+    assert!(source.post_decision(req).await.unwrap_err().unanswered);
+    assert!(source.revoke_decision("dec-1").await.is_err());
+    assert_eq!(queue.kept.get(), 0);
+    let mut row = dataset_base().rows[0].clone();
+    row.site_key = "a".to_string();
+    let before = row.clone();
+    source.with_waiting([&mut row]);
+    assert_eq!(row, before);
+}
+
+/// A server that could not store something and says why has answered: nothing is unknown.
+#[tokio::test]
+async fn a_failure_with_a_reason_is_not_an_unknown_outcome() {
+    let server = MockServer::start().await;
+    for (body, unknown) in [
+        (serde_json::json!({ "message": "The disk is full." }), false),
+        (serde_json::json!({ "message": " " }), true),
+        (serde_json::Value::Null, true),
+    ] {
+        server.reset().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503).set_body_json(&body))
+            .mount(&server)
+            .await;
+        let failed = http(&server).apply_to_kept("dec-1").await.unwrap_err();
+        assert!(
+            failed.unanswered,
+            "{body}: a row's decision waits all the same"
+        );
+        assert_eq!(failed.outcome_unknown(), unknown, "{body}");
+        assert_eq!(failed.message.contains("The disk is full."), !unknown);
+    }
 }
