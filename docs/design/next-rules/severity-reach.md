@@ -34,8 +34,8 @@ Two test files in `crates/cli/tests/` stay red until the new cases are in, as se
 1. For each row of the three tables below: raise it as proposed or leave it. I changed none of them. Most urgent are the
    14 rules with several ways whose text names high or critical. As soon as most of the app does it right, a fault under
    them counts as a departure and ends at medium, and under JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1 and
-   JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1 even at low. I propose a `deviation_ceiling` at the highest severity each text
-   names. The CORS clamp in the third table is a case of the same kind.
+   JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1 even at low. I propose a `deviation_ceiling` at the highest severity each
+   text names. The CORS clamp in the third table is a case of the same kind.
 2. When an app takes two ways under one of the eight style rules, the export still waits for a person to choose one.
    That is the owner's ruling of November 20, 2026 for every rule with a choice, so I left it. Since these rules only
    note, I propose to leave them out of it.
