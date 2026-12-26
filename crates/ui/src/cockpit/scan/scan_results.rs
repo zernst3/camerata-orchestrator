@@ -607,6 +607,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // On mount, rehydrate this scan's audit / selection / dispositions / view from the saved
     // draft (only when it's the SAME scan). The `draft_loaded` gate keeps the save effect from
     // overwriting the draft with initial (un-rehydrated) state before the restore runs.
+    // A report that takes the place of the one shown (Run what remains) can have other rows: the
+    // one table reads them from the server and must be told.
+    let mut had_report = use_signal(|| false);
+    use_effect(move || {
+        let has = audit.read().is_some();
+        if has && *had_report.peek() {
+            review_refresh += 1;
+        }
+        had_report.set(has);
+    });
+
     let mut audit_w = audit;
     let mut repo_selection_w = repo_selection;
     let mut chosen_w = chosen;
@@ -645,6 +656,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
     // The sites in words (`path:line`), for those errors.
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
+    // The one table hands a decision the server did not answer to the same desk, and says on the
+    // row that it is not stored yet.
+    let waiting_changed = use_signal(|| 0u32);
+    let table_desk = use_hook(TableDesk::default);
+    use_context_provider(|| super::one_table::Waiting {
+        store: std::rc::Rc::new(table_desk.clone()),
+        changed: waiting_changed,
+    });
     let desk_screen = DeskScreen {
         dispositions,
         availability: decision_availability,
@@ -656,6 +675,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         replaced: replaced_keys,
         stored: bridge_tick,
         refresh: review_refresh,
+        waiting: waiting_changed,
         toasts,
     };
     use_drop(move || {
@@ -682,6 +702,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             let (scan, shown) = (scan.clone(), shown.clone());
             let review_restore = review_restore.clone();
             let desks = desks.clone();
+            let table_desk = table_desk.clone();
             async move {
                 let draft = match read_onboarding_draft(&folder, draft_waits).await {
                     Ok(draft) => draft,
@@ -760,6 +781,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     DecisionDesk::open(desks, &folder, &project, desk_screen).await
                 };
                 desk.set(Some(opened.clone()));
+                table_desk.set(&opened);
                 opened.read(&draft_queue).await;
                 draft_loaded.set(true);
             }
@@ -1241,6 +1263,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
     };
 
+    let project_missing = project_id.is_empty();
     rsx! {
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
         // toast, because it stays true for as long as the screen is open.
@@ -1260,15 +1283,21 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 button {
                     class: "btn-run",
                     "data-control": DECISIONS_RETRY_CONTROL,
-                    onclick: {
-                        move |_| {
-                            let desk = desk.peek().clone();
-                            spawn(async move {
-                                if let Some(desk) = desk {
-                                    desk.read(&Default::default()).await;
-                                }
-                            });
+                    onclick: move |_| {
+                        let desk = desk.peek().clone();
+                        // The project was asked for while the server was away: without it there is
+                        // no table to read.
+                        if project_missing {
+                            let mut project = active_project_res;
+                            project.restart();
                         }
+                        spawn(async move {
+                            if let Some(desk) = desk {
+                                desk.read(&Default::default()).await;
+                            }
+                            // The table and its counts are read again with it.
+                            review_refresh += 1;
+                        });
                     },
                     "Retry"
                 }

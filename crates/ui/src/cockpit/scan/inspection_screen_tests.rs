@@ -19,7 +19,7 @@ use super::*;
 // ── The mounted screen and what it has told us about its elements ─────────────────────────────
 
 pub(super) struct Screen {
-    vdom: VirtualDom,
+    pub(super) vdom: VirtualDom,
     by_html_id: HashMap<String, ElementId>,
     tours: Vec<(String, ElementId)>,
     listeners: Vec<(String, ElementId)>,

@@ -2,13 +2,13 @@
 //! out of the view is never decided again by a key pressed for the next one, and a row whose
 //! decision is still being saved takes no second one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use camerata_api_types::decisions::Decision;
 use camerata_api_types::review_view::DecisionView;
 
-use super::state::{TreeRef, TreeState};
+use super::state::{Load, TreeRef, TreeState};
 use super::views::visible_in;
 use crate::triage::TriageState;
 
@@ -103,6 +103,60 @@ impl TreeState {
         self.untick_hidden();
     }
 
+    /// Whether `waiting` says something else of a held row than the row does.
+    pub fn would_show_waiting(&self, waiting: &HashMap<String, Option<DecisionView>>) -> bool {
+        self.waiting.len() != waiting.len()
+            || self.waiting.iter().any(|k| !waiting.contains_key(k))
+            || (!waiting.is_empty()
+                && self
+                    .loaded
+                    .values()
+                    .flat_map(|l| l.rows.iter())
+                    .any(|r| waiting.get(&r.site_key).is_some_and(|d| *d != r.decision)))
+    }
+
+    /// The decisions the server has not taken yet: each is on its row, and the row says that it is
+    /// not stored.
+    ///
+    /// The answer is whether a row waits no longer. It was stored, taken back, or gave way to a
+    /// newer decision, and the tree cannot say so: for the server nothing may have changed. Its
+    /// group is marked to be read again ([`super::table::first_pages_to_read`]); until then a row
+    /// that `decided` does not name shows no decision.
+    pub fn show_waiting(
+        &mut self,
+        waiting: &HashMap<String, Option<DecisionView>>,
+        decided: impl Fn(&str) -> bool,
+    ) -> bool {
+        let mut left = std::mem::take(&mut self.waiting);
+        left.retain(|key| !waiting.contains_key(key));
+        self.waiting = waiting.keys().cloned().collect();
+        if !left.is_empty() {
+            for held in self.loaded.values_mut() {
+                let mut any = false;
+                for row in held.rows.iter_mut().filter(|r| left.contains(&r.site_key)) {
+                    any = true;
+                    if row.decision.is_some() && !decided(&row.site_key) {
+                        Arc::make_mut(row).decision = None;
+                    }
+                }
+                if any {
+                    // A read that is out may be from before the decision was stored.
+                    held.overtaken |= held.load == Load::Loading;
+                    held.stale = true;
+                }
+            }
+        }
+        for held in self.loaded.values_mut() {
+            for row in &mut held.rows {
+                if let Some(d) = waiting.get(&row.site_key).filter(|d| **d != row.decision) {
+                    Arc::make_mut(row).decision.clone_from(d);
+                }
+            }
+        }
+        self.untick_hidden();
+        !left.is_empty()
+    }
+
     /// A tick on a row the view hides would go into the next batch unseen: untick it.
     pub(super) fn untick_hidden(&mut self) {
         if self.ticked.is_empty() {
@@ -119,9 +173,10 @@ impl TreeState {
     }
 }
 
-/// The rows whose decision has been sent and not answered yet, with the state sent.
+/// What the table has sent and has no answer to yet: the rows, each with the state sent, and the
+/// groups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Saving(BTreeMap<String, TriageState>);
+pub struct Saving(BTreeMap<String, TriageState>, BTreeSet<String>);
 
 impl Saving {
     /// Send `state` for the row `key`. `Err` when the row's last decision is still on its way:
@@ -140,9 +195,16 @@ impl Saving {
         }
     }
 
+    /// Send the group `node` a decision or a text. `false` when its last one is still on its way:
+    /// Enter pressed twice on a slow server would write two records, and one Undo takes back one.
+    pub fn begin_once(&mut self, node: &str) -> bool {
+        self.1.insert(node.to_string())
+    }
+
     /// The server answered, with a record or a refusal.
     pub fn done(&mut self, key: &str) {
         self.0.remove(key);
+        self.1.remove(key);
     }
 }
 

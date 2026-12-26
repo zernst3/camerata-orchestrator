@@ -363,9 +363,7 @@ pub(crate) fn SiteDetailView(
             }
             // #762: the framework references the client reads under this finding, with the
             // disclaimer. Read only; an unmapped row draws nothing here.
-            if row.framework_references.is_some() {
-                super::framework_refs::FrameworkRefs { shown: super::framework_refs::RefsShown::of(row.framework_references.clone()) }
-            }
+            super::framework_refs::RowFrameworkRefs { own: row.framework_references.clone() }
             FieldRow { kept: gone.stale_edit(EditField::FixType), state: fix_type, editable: !thrown_out, on_event }
             if has_form(EditField::FixType) {
                 EditFormFor { field: EditField::FixType, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
@@ -622,6 +620,7 @@ pub(crate) fn SiteDetailView(
                         button {
                             key: "{state.label()}",
                             id: "{decide_button_id(state)}",
+                            "data-control": "{decide_button_id(state)}",
                             class: "btn-edit-sm pane-dispose",
                             onclick: move |_| on_event.call(DetailEvent::Decide(state)),
                             "{state.label()}"
@@ -1394,6 +1393,8 @@ pub(crate) struct DetailCtl {
     notice: Signal<Option<DetailNotice>>,
     now_ms: Signal<u64>,
     epoch: std::time::Instant,
+    /// Who hears of a write whose answer came after the pane had gone.
+    left: LeftBehind,
     /// Something was written: the lane reads the tree and the shell again.
     on_changed: Callback<()>,
     /// The form closed: the lane takes the keyboard back.
@@ -1406,6 +1407,49 @@ pub(crate) struct DetailCtl {
     /// The row the undo bar's decision was written on, with the moment the bar was armed, so its
     /// undo can take the row out of the timer's log.
     timed_undo: Signal<Option<(u64, String)>>,
+}
+
+/// Hears of a write whose answer came when the pane was not on the page any more: another button
+/// was pressed, or another inspection opened. Without it the write would end with the pane.
+#[derive(Clone, Copy)]
+struct LeftBehind {
+    refresh: Option<super::tree::ShellRefresh>,
+    toasts: Option<Signal<Vec<crate::toast::Toast>>>,
+}
+
+impl LeftBehind {
+    /// The answer to a write about `place`: the page reads again, or says what was not written.
+    fn hear(self, place: &str, answer: Result<(), String>) {
+        match (answer, self.refresh, self.toasts) {
+            (Ok(()), Some(mut refresh), _) if refresh.0.try_peek().is_ok() => refresh.0 += 1,
+            (Err(why), _, Some(toasts)) => crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Error,
+                format!("{place}: {why}"),
+            ),
+            _ => {}
+        }
+    }
+}
+
+/// Run `write` to its end whatever is on the page. `here` takes the answer while the pane that
+/// asked is there, `gone` when it is not.
+fn run_to_the_end<T: 'static>(
+    write: impl std::future::Future<Output = T> + 'static,
+    here: impl FnOnce(T) + 'static,
+    gone: impl FnOnce(T) + 'static,
+) {
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    dioxus::core::spawn_forever(async move {
+        if let Err(unheard) = answered.send(write.await) {
+            gone(unheard);
+        }
+    });
+    spawn(async move {
+        if let Ok(answer) = answer.await {
+            here(answer);
+        }
+    });
 }
 
 /// What a write the detail posted tells the review timer: the row, when the write is a decision
@@ -1442,6 +1486,10 @@ pub(crate) enum DetailTimed {
 /// a form closes, so the lane can focus its region again.
 pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> DetailCtl {
     let from_context = use_context::<ReviewApi>();
+    let left = LeftBehind {
+        refresh: try_use_context(),
+        toasts: try_use_context(),
+    };
     let api = use_signal(|| from_context.clone());
     let epoch = use_hook(std::time::Instant::now);
     let mode = use_signal(DetailMode::default);
@@ -1472,6 +1520,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         notice,
         now_ms,
         epoch,
+        left,
         on_changed,
         on_closed,
         room,
@@ -1628,9 +1677,11 @@ impl DetailCtl {
         };
         let this = *self;
         let before = row.clone();
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            match run_write(&*writes, write.clone()).await {
+        let place = format!("{}:{}", row.path, row.line);
+        let writes = self.api.peek().writes.clone();
+        let sent = write.clone();
+        let here = move |answer: Result<Posted, String>| {
+            match answer {
                 Ok(posted) => {
                     let mut outcome = after_write(&write, &posted);
                     // A merge over a stale decision replaces it (#798): the bar says so.
@@ -1665,34 +1716,47 @@ impl DetailCtl {
                     mode.set(shown.with_error(message));
                 }
             }
-        });
+        };
+        let gone = move |answer: Result<Posted, String>| this.left.hear(&place, answer.map(|_| ()));
+        run_to_the_end(async move { run_write(&*writes, sent).await }, here, gone);
     }
 
     fn stale_edit(&self, edit_id: &str, action: LineAction) {
-        let this = *self;
         let id = edit_id.to_string();
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            let result = match action {
+        let writes = self.api.peek().writes.clone();
+        self.run_line("The earlier edit", async move {
+            match action {
                 LineAction::Reapply => reapply_stale_edit(&*writes, &id).await,
                 LineAction::Discard => discard_stale_edit(&*writes, &id).await,
-            };
-            this.finish(result);
+            }
         });
     }
 
     fn stale_decision(&self, row: &SiteRow, action: LineAction, run_id: &str) {
-        let this = *self;
+        let place = format!("{}:{}", row.path, row.line);
         let row = row.clone();
         let run = run_id.to_string();
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            let result = match action {
+        let writes = self.api.peek().writes.clone();
+        self.run_line(&place, async move {
+            match action {
                 LineAction::Reapply => reapply_stale_decision(&*writes, &row, &run).await,
                 LineAction::Discard => discard_stale_decision(&*writes, &row).await,
-            };
-            this.finish(result);
+            }
         });
+    }
+
+    fn run_line(
+        &self,
+        place: &str,
+        write: impl std::future::Future<Output = Result<Outcome, String>> + 'static,
+    ) {
+        let this = *self;
+        let place = place.to_string();
+        run_to_the_end(
+            write,
+            move |answer| this.finish(answer),
+            move |answer| this.left.hear(&place, answer.map(|_| ())),
+        );
     }
 
     /// Show the outcome of a stale line's Reapply or Discard, and have the lane read again.
@@ -1736,12 +1800,15 @@ impl DetailCtl {
         undo.set(Some(spent));
         let armed = entry.armed_at_ms;
         let this = *self;
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            let result = match entry.action {
+        let writes = self.api.peek().writes.clone();
+        let write = async move {
+            let done = match entry.action {
                 UndoAction::DiscardEdit(id) => writes.discard_edit(&id).await.map(|_| ()),
                 UndoAction::RevokeDecision(id) => writes.revoke_decision(&id).await.map(|_| ()),
             };
+            done.map_err(|e| e.message)
+        };
+        let here = move |result: Result<(), String>| {
             match result {
                 Ok(()) => {
                     this.time_undo(armed);
@@ -1754,15 +1821,13 @@ impl DetailCtl {
                     }
                     this.on_changed.call(());
                 }
-                Err(e) => {
+                Err(text) => {
                     let mut notice = this.notice;
-                    notice.set(Some(DetailNotice {
-                        warn: true,
-                        text: e.message,
-                    }));
+                    notice.set(Some(DetailNotice { warn: true, text }));
                 }
             }
-        });
+        };
+        run_to_the_end(write, here, move |answer| this.left.hear("Undo", answer));
     }
 
     /// Tell the timer of a decision just written on `row`, and remember the row for its undo bar

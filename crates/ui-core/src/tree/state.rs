@@ -297,12 +297,14 @@ impl TreeRef {
 pub struct TreeState {
     /// Node ids that are open, ancestors included.
     pub open: BTreeSet<String>,
-    pub loaded: BTreeMap<String, LoadedSites>,
+    pub loaded: super::loaded::LoadedGroups,
     pub cursor: Option<TreeRef>,
     /// Outlier site keys the reviewer ticked into a batch (spec section 5, "Tick an outlier").
     pub ticked: BTreeSet<String>,
     /// Rows decided and not read again since: see [`super::after_decision`].
     pub settling: BTreeSet<String>,
+    /// Rows whose last decision, or its undo, the server has not taken yet.
+    pub waiting: BTreeSet<String>,
     /// Carried rules the reviewer unticked out of the next place decision (D2).
     pub place_unticked: BTreeSet<String>,
     /// A sub-group the reviewer asked to enter with Enter before its first page was in: the

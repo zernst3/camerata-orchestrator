@@ -4,7 +4,9 @@
 //!
 //! - The table reads the view the screen shares as context and hands the focused row's block to
 //!   its detail pane.
-//! - The screen reads the view from the server once for the scan run it shows and shares it.
+//! - The screen reads the view from the server once for the scan run it shows and shares it. The
+//!   one table's pane draws the references its row carries, and the shared view says when they
+//!   could not be read.
 //!
 //! Each test fails when its line of wiring is removed.
 
@@ -13,6 +15,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::cockpit::export_gate::HeldRows;
+use crate::cockpit::review_stub;
 use crate::cockpit::scan::{FindingsTable, ScanReportView, ScanResults};
 use crate::cockpit::tree::{DoorRequest, ShellRefresh};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi};
@@ -133,9 +136,10 @@ async fn stub(answer: SnapshotFrameworkReferences) -> wiremock::MockServer {
     let server = MockServer::start().await;
     let mut row = serde_json::to_value(finding()).expect("the finding");
     row["site_key"] = serde_json::json!("site-mapped");
+    let mapped = answer.problem.is_none();
     let audit = serde_json::json!({
         "run_id": "run-1", "repos": ["acme/app"], "files_scanned": 1,
-        "findings": [row], "proposed_rules": [], "gated": false
+        "findings": [row.clone()], "proposed_rules": [], "gated": false
     });
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
@@ -143,8 +147,6 @@ async fn stub(answer: SnapshotFrameworkReferences) -> wiremock::MockServer {
             "scan": { "repos": ["acme/app"], "files_scanned": 1, "findings": [],
                       "proposed_rules": [], "gated": false },
             "audit": audit,
-            // One flat list, so the cursor lands on the row and the pane shows it.
-            "order_preset": "critical_first",
         })))
         .mount(&server)
         .await;
@@ -181,20 +183,41 @@ async fn stub(answer: SnapshotFrameworkReferences) -> wiremock::MockServer {
         .respond_with(ResponseTemplate::new(200).set_body_json(answer))
         .mount(&server)
         .await;
+    review_stub::serve(&server, move || {
+        let mut rows = review_stub::rows(std::slice::from_ref(&row), &[]);
+        rows[0].framework_references = mapped.then(view);
+        rows
+    })
+    .await;
     server
+}
+
+/// The page with the cursor on the mapped row of the one table.
+async fn on_the_row() -> VirtualDom {
+    let mut vdom = VirtualDom::new(screen);
+    vdom.rebuild_in_place();
+    until(&mut vdom, |h| review_stub::under(h, "all") == Some(1)).await;
+    review_stub::go_to(&vdom, "site-mapped", "SEC-NO-RAW-SQL-CONCAT-1");
+    vdom
+}
+
+/// The one table's pane.
+fn site_pane(html: &str) -> &str {
+    let at = html
+        .find("class=\"tree-right\"")
+        .unwrap_or_else(|| panic!("the table's pane is drawn: {html}"));
+    &html[at..]
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_results_screen_reads_the_references_of_its_run_and_the_pane_draws_them() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let server = stub(snapshot()).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-    let mut vdom = VirtualDom::new(screen);
-    vdom.rebuild_in_place();
+    let mut vdom = on_the_row().await;
     let html = until(&mut vdom, |h| h.contains("data-framework-refs")).await;
-    assert_block(pane_of(&html));
+    assert_block(site_pane(&html));
     let asked = server
         .received_requests()
         .await
@@ -208,17 +231,15 @@ async fn the_results_screen_reads_the_references_of_its_run_and_the_pane_draws_t
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_results_screen_says_so_when_the_inspections_rules_cannot_be_used() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let answer = unusable();
     let problem = answer.problem.clone().expect("a problem");
     let server = stub(answer).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-    let mut vdom = VirtualDom::new(screen);
-    vdom.rebuild_in_place();
+    let mut vdom = on_the_row().await;
     let sentence = unreadable_sentence(&problem);
     let html = until(&mut vdom, |h| h.contains(&sentence)).await;
-    let pane = pane_of(&html);
+    let pane = site_pane(&html);
     assert!(pane.contains(&sentence), "the pane says so: {pane}");
     assert!(!pane.contains("data-framework-refs"), "{pane}");
 }

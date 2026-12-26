@@ -448,3 +448,42 @@ fn two_group_decisions_on_closed_headers_end_with_what_the_server_holds() {
         assert!(!st.rereading(), "{order:?}: nothing is left to read");
     }
 }
+
+/// Where the row `key` is held.
+fn held<'a>(st: &'a TreeState, key: &str) -> (&'a crate::tree::state::LoadedSites, usize) {
+    st.loaded
+        .values()
+        .find_map(|l| Some((l, l.rows.iter().position(|r| r.site_key == key)?)))
+        .expect("the row")
+}
+
+/// A decision that waited was taken back in another window: for the server nothing changed, so the
+/// tree names no group to read again and the row said Confirmed for good.
+#[test]
+fn a_row_that_waits_no_longer_is_read_again_and_shows_nothing_the_store_does_not_hold() {
+    let (idx, mut st) = table(StateTab::All, ReviewOrder::CategoryFirst);
+    let (node, key) = sites(&idx, &st)
+        .into_iter()
+        .find(|(node, key)| st.site(node, key).unwrap().decision.is_none())
+        .expect("an undecided row");
+    let shown = view_of(&saved(&key, DecisionState::Confirmed));
+    let waits = HashMap::from([(key.clone(), Some(shown.clone()))]);
+    assert!(st.would_show_waiting(&waits));
+    assert!(!st.show_waiting(&waits, |_| true), "none has left");
+    assert!(!st.would_show_waiting(&waits));
+    assert_eq!(st.site(&node, &key).unwrap().decision, Some(shown.clone()));
+    assert!(!st.rereading());
+
+    let mut stored = st.clone();
+    assert!(stored.show_waiting(&HashMap::new(), |_| true));
+    let (group, at) = held(&stored, &key);
+    assert_eq!(group.rows[at].decision, Some(shown), "stored: it stays");
+    assert!(group.stale, "and is read again");
+    assert_eq!(stored.loaded.values().filter(|l| l.stale).count(), 1);
+
+    assert!(st.show_waiting(&HashMap::new(), |_| false));
+    let (group, at) = held(&st, &key);
+    assert_eq!(group.rows[at].decision, None, "taken back: it goes at once");
+    assert!(group.stale);
+    assert!(st.waiting.is_empty());
+}

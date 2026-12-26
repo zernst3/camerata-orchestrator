@@ -15,12 +15,14 @@
 //! write one [`CellAction`] to a global signal, and the table reads it back and calls its
 //! callbacks.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::facets::{facets, Facets};
+use camerata_ui_core::tree::loaded::Kept;
 use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
@@ -67,6 +69,12 @@ const COL_S2: ColumnId = ColumnId("s2");
 const COL_DECISION: ColumnId = ColumnId("decision");
 const COL_ASK: ColumnId = ColumnId("ask");
 
+/// The `data-control` mark of a row whose decision waits for the server.
+pub(crate) const NOT_STORED: &str = "decision-not-stored";
+/// What it means, on the row's hover and in the side pane.
+pub(crate) const NOT_STORED_TIP: &str =
+    "The server has not taken this yet. Camerata sends it again every few seconds. Keep the app open.";
+
 /// One row of the table: a site, the sub-group it was read under, and what the screen needs to
 /// know about it that is not on the site (is it ticked, is the cursor on it).
 #[derive(Clone, PartialEq, Debug)]
@@ -76,6 +84,8 @@ pub(crate) struct ReviewRow {
     pub row: Arc<SiteRow>,
     pub ticked: bool,
     pub focused: bool,
+    /// The server has not taken the row's last decision, or its undo, yet.
+    pub waiting: bool,
 }
 
 /// The rows of the table, in tree order, from the tree's state.
@@ -90,6 +100,7 @@ pub(crate) fn review_rows(index: &TreeIndex, state: &TreeState) -> Vec<ReviewRow
             path: group_path(index, &node),
             focused: cursor == Some(row.site_key.as_str()),
             ticked: state.ticked.contains(&row.site_key),
+            waiting: state.waiting.contains(&row.site_key),
             node,
             row,
         })
@@ -464,6 +475,9 @@ fn decision_cell_view(r: &ReviewRow) -> Element {
                 "{decision.label}"
             }
         }
+        if r.waiting {
+            span { class: "dec-waiting", "data-control": NOT_STORED, title: "{NOT_STORED_TIP}", "not stored yet" }
+        }
         if decision.inherited {
             span { class: "dec-inherited", "inherited" }
         }
@@ -633,6 +647,13 @@ fn GroupHeaderLine(
             }
         }
     }
+}
+
+/// Put the cursor on a row of the table a test has mounted, as a jump to it does.
+#[cfg(test)]
+pub(crate) fn go_to_row(dom: &VirtualDom, key: &str, rule: &str, node: &str) {
+    let to = CellAction::GoTo(key.to_string(), rule.to_string(), node.to_string());
+    dom.in_scope(ScopeId::APP, || *CELL_ACTION.write() = Some(to));
 }
 
 /// The review table. Props only: it draws `state` and reports what the reviewer does.
@@ -880,7 +901,13 @@ pub(crate) fn ReviewTable(
             .map(|n| group_key_of(&index, n))
             .collect()
     };
-    let facets = Rc::new(facets(&state));
+    // Counted over every row read, and never changed by the cursor: a key press takes them as they
+    // are.
+    let counted = use_hook(|| Rc::new(RefCell::new(Kept::default())));
+    let (facets, areas) = counted.borrow_mut().get(
+        (state.loaded.stamp(), state.view.clone(), index.clone()),
+        || (Rc::new(facets(&state)), area_choices_in(&index, &state)),
+    );
     rsx! {
         if status.progress_line().is_some() || status.failure_line().is_some() {
             div { class: "review-feed", role: "status",
@@ -902,7 +929,7 @@ pub(crate) fn ReviewTable(
             order,
             on_order,
             on_export,
-            areas: area_choices_in(&index, &state),
+            areas,
             view: state.view.clone(),
             shown: rows.len(),
             facets,

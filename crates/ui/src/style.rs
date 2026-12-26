@@ -7341,6 +7341,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .dec-unresolved { color: var(--ink-faint); }
 /* Wraps between words only (#1137); a word is broken only when it is wider than its whole column. */
 .site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
+.dec-waiting { display: block; font-size: 10px; font-weight: 700; color: var(--warning-color); }
 .dec-inherited { display: block; margin-left: 0; font-size: 10px; color: var(--ink-faint); }
 /* The review table's cells (#1137): chorale draws the cell, this is what sits in it. A cell wraps
    between words and shows its second line; a word is broken only when wider than its column. */
@@ -7370,6 +7371,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    ellipsis, with the whole text on hover. The pane names a carried row's carrier in full. */
 .review-table .col-markers .mark-cell > span, .review-table .col-kind .kind-chip, .review-table .col-sev .tree-badge {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+/* The two questions a badge asks are read whole (#1624): they wrap between their words. A carried row's badge names a rule id of any length and stays on one. */
+.review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
+  white-space: normal; padding: 1px 3px; letter-spacing: 0; line-height: 1.15;
 }
 .review-table .col-sev, .review-table .col-kind { display: block; }
 .review-table .col-sev .tree-badge, .review-table .col-kind .kind-chip { display: inline-block; vertical-align: middle; }
@@ -7428,6 +7433,8 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-tab.active, .review-chip.active, .review-area.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .review-area-open, .review-tab-count { font-weight: 700; margin-left: 2px; }
 .batch-major { margin: 6px 0; font-size: 12.5px; color: var(--ink); }
+.tree-kept-offer { flex-wrap: wrap; }
+.tree-kept-offer .batch-major { flex: 1 1 100%; }
 .batch-major ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
 .batch-major li { margin: 0 0 2px; overflow-wrap: anywhere; }
 /* The gear at the end of the strip, and the settings it opens over the table. */

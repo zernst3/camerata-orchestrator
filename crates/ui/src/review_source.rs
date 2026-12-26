@@ -30,6 +30,26 @@ use crate::review_io::{RecordingWrites, ReviewWrites};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSourceError {
     pub message: String,
+    /// The server gave no answer of its own: it is away, it failed, or its answer was lost. What
+    /// was asked may have been done all the same.
+    pub unanswered: bool,
+}
+
+impl ReviewSourceError {
+    /// The server answered and said no.
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            unanswered: false,
+        }
+    }
+
+    pub fn unanswered(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            unanswered: true,
+        }
+    }
 }
 
 impl fmt::Display for ReviewSourceError {
@@ -83,9 +103,9 @@ pub trait ReviewSource {
         _path: &'a str,
         _line: usize,
     ) -> SourceFuture<'a, SourceWindow> {
-        Box::pin(std::future::ready(Err(ReviewSourceError {
-            message: "This version of the app cannot read source here.".to_string(),
-        })))
+        Box::pin(std::future::ready(Err(ReviewSourceError::refused(
+            "This version of the app cannot read source here.".to_string(),
+        ))))
     }
 }
 
@@ -157,9 +177,7 @@ impl FixtureReviewSource {
     ) -> SourceFuture<'a, T> {
         self.log(call);
         let result = match &self.failure {
-            Some(message) => Err(ReviewSourceError {
-                message: message.clone(),
-            }),
+            Some(message) => Err(ReviewSourceError::refused(message.clone())),
             None => f(&mut self.settings.borrow_mut()),
         };
         Box::pin(std::future::ready(result))
@@ -170,9 +188,7 @@ impl FixtureReviewSource {
         f: impl FnOnce(&'a ReviewDataSet) -> Result<T, ReviewSourceError>,
     ) -> SourceFuture<'a, T> {
         let result = match &self.failure {
-            Some(message) => Err(ReviewSourceError {
-                message: message.clone(),
-            }),
+            Some(message) => Err(ReviewSourceError::refused(message.clone())),
             None => f(&self.data),
         };
         Box::pin(std::future::ready(result))
@@ -224,9 +240,7 @@ impl ReviewSource for FixtureReviewSource {
         self.log("sites_page");
         self.read(move |d| {
             d.sites_page(node, cursor, limit)
-                .ok_or_else(|| ReviewSourceError {
-                    message: format!("no such node: {node}"),
-                })
+                .ok_or_else(|| ReviewSourceError::refused(format!("no such node: {node}")))
         })
     }
 
@@ -253,9 +267,7 @@ impl ReviewSource for FixtureReviewSource {
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
         self.log("settings");
         let result = match &self.failure {
-            Some(message) => Err(ReviewSourceError {
-                message: message.clone(),
-            }),
+            Some(message) => Err(ReviewSourceError::refused(message.clone())),
             None => Ok(self.settings.borrow().clone()),
         };
         Box::pin(std::future::ready(result))
@@ -381,7 +393,7 @@ impl ReviewWrites for FixtureReviewSource {
 }
 
 fn refused(message: String) -> ReviewSourceError {
-    ReviewSourceError { message }
+    ReviewSourceError::refused(message)
 }
 
 /// What a budget request would do to the fixture's settings: the line before and after, and how

@@ -12,6 +12,8 @@ use super::*;
 use crate::decision_sync::{OpError, Stored};
 use crate::triage::{TechDebtBucket, TriageState};
 
+mod from_the_table;
+
 const NOW: &str = "2026-12-22T09:00:00Z";
 /// When Review or another window decides.
 const ELSEWHERE: &str = "2026-12-22T09:30:00Z";

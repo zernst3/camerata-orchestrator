@@ -1,13 +1,13 @@
-//! The Queue and the decision store agree: after Review or another window has written to the
-//! store, while a batch is on its way and while the server is away.
+//! The one table and the decision store agree: after another window has written to the store, while a batch is on its way and while the server is away.
 //!
 //! The real screen (`ScanResults`) runs over a stub server that keeps the decisions it takes and
 //! refuses one made over another decision, as the real one does. A test holds its answers back or
 //! takes it away, so nothing here depends on how long anything takes.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use axum07::extract::State;
+use axum07::extract::{Path, Query, State};
 use axum07::http::StatusCode;
 use axum07::routing::{get, post};
 use axum07::{Json, Router};
@@ -21,6 +21,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::click_harness::Mounted;
+use crate::cockpit::review_stub::{self, under};
 
 const RULE: &str = "R-A";
 const EVIDENCE_GONE: &str = "the evidence re-check held 1 finding(s) for review";
@@ -66,6 +67,10 @@ struct Held {
     /// How often **Run what remains** was started, and what the run ends with once it is over.
     resumed: usize,
     resumed_report: Option<Value>,
+    /// The project of every read of the review.
+    reviewed: Vec<String>,
+    /// How often the store's own list was read.
+    store_reads: usize,
     /// No decision is taken, while everything else is answered.
     takes_no_decision: bool,
     /// The row an export's evidence check holds, and whether an export has found it.
@@ -80,6 +85,10 @@ struct Held {
 struct Server {
     held: Arc<Mutex<Held>>,
     answers: Arc<watch::Sender<bool>>,
+    /// The same for a read of the store.
+    store_answers: Arc<watch::Sender<bool>>,
+    /// The same for the question which project is open.
+    project_answers: Arc<watch::Sender<bool>>,
 }
 
 impl Server {
@@ -110,6 +119,8 @@ impl Server {
                 ..Held::default()
             })),
             answers: Arc::new(watch::channel(true).0),
+            store_answers: Arc::new(watch::channel(true).0),
+            project_answers: Arc::new(watch::channel(true).0),
         };
         let app = Router::new()
             .route("/api/onboard/draft", get(draft).post(|| async { "{}" }))
@@ -117,6 +128,8 @@ impl Server {
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
             .route("/api/projects/:id/review/export-gate", get(export_gate))
             .route("/api/projects/:id/product-export", post(export))
+            .route("/api/projects/:id/review", get(review_shell))
+            .route("/api/projects/:id/review/:part", get(review_part))
             .route(
                 "/api/inspections/run-1/plan",
                 get(|| async { Json(json!({ "text": "One part would run.", "refusal": null })) }),
@@ -143,7 +156,7 @@ impl Server {
         self.with(|held| held.gone = gone);
     }
 
-    /// Review, or another window, decides the row.
+    /// Another window decides the row.
     fn decide_elsewhere(&self, line: usize, state: DecisionState, reason: &str) {
         self.with(|held| held.record(&key_of(line), state, reason, "2026-12-22T10:00:00Z"));
     }
@@ -193,6 +206,7 @@ impl Held {
 }
 
 type Answer = Result<Json<Value>, StatusCode>;
+type Review = (StatusCode, Json<Value>);
 
 /// The release gate: clear until an export has found the row whose evidence is gone. No decision
 /// here releases the hold, as in the real one for a decision made before it.
@@ -214,6 +228,32 @@ async fn export_gate(State(server): State<Server>) -> Json<ExportGateView> {
     Json(gate)
 }
 
+async fn review_shell(
+    state: State<Server>,
+    Path(id): Path<String>,
+    asked: Query<BTreeMap<String, String>>,
+) -> Review {
+    review_part(state, Path((id, String::new())), asked).await
+}
+
+/// The review routes, over the rows of the report on screen and the decisions the store holds.
+async fn review_part(
+    State(server): State<Server>,
+    Path((id, part)): Path<(String, String)>,
+    asked: Query<BTreeMap<String, String>>,
+) -> Review {
+    server.with(|held| {
+        held.reviewed.push(id);
+        if held.gone {
+            return (StatusCode::BAD_GATEWAY, Json(Value::Null));
+        }
+        let report = held.resumed_report.as_ref().unwrap_or(&held.draft["audit"]);
+        let findings = report["findings"].as_array().cloned().unwrap_or_default();
+        let rows = review_stub::rows(&findings, &held.records);
+        review_stub::answer(&part, asked, &rows)
+    })
+}
+
 /// A client export: refused, with the hold its evidence check records.
 async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
     server.with(|held| {
@@ -230,6 +270,8 @@ async fn draft(State(server): State<Server>) -> Json<Value> {
 }
 
 async fn active(State(server): State<Server>) -> Answer {
+    let mut answers = server.project_answers.subscribe();
+    let _ = answers.wait_for(|answers| *answers).await;
     server.with(|held| match held.gone {
         true => Err(StatusCode::BAD_GATEWAY),
         false => Ok(Json(
@@ -238,10 +280,10 @@ async fn active(State(server): State<Server>) -> Answer {
     })
 }
 
-async fn decisions(
-    State(server): State<Server>,
-    axum07::extract::Path(id): axum07::extract::Path<String>,
-) -> Answer {
+async fn decisions(State(server): State<Server>, Path(id): Path<String>) -> Answer {
+    server.with(|held| held.store_reads += 1);
+    let mut answers = server.store_answers.subscribe();
+    let _ = answers.wait_for(|answers| *answers).await;
     server.with(|held| match held.gone {
         true => Err(StatusCode::BAD_GATEWAY),
         false => Ok(Json(json!({
@@ -352,20 +394,25 @@ fn project() -> Element {
     }
 }
 
-async fn queue_reads(screen: &mut Mounted, counts: &str) -> String {
-    let counts = counts.to_string();
+/// Wait until the table has read `of` rows of which `undecided` are.
+async fn table_reads(screen: &mut Mounted, undecided: usize, of: usize) -> String {
+    let what = format!("{undecided} undecided of {of}");
     screen
-        .until(&counts.clone(), move |html| html.contains(&counts))
+        .until(&what, move |html| {
+            under(html, "unresolved") == Some(undecided) && under(html, "all") == Some(of)
+        })
         .await
 }
 
-/// Open Review and wait until the Queue is gone.
-async fn open_review(screen: &mut Mounted) {
-    screen.click("review-open");
+/// Press another button of the page and wait until the table is gone.
+async fn leave_the_table(screen: &mut Mounted) {
+    screen.click("kind-tab-Rule options");
     screen
-        .until("Review", |html| !html.contains("Undecided"))
+        .until("another list", |html| under(html, "all").is_none())
         .await;
 }
+
+const BACK_TO_THE_TABLE: &str = "kind-tab-Queue";
 
 /// Pump until the server is where the test wants it.
 async fn until_server(screen: &mut Mounted, what: &str, ready: impl Fn() -> bool) {
@@ -378,54 +425,53 @@ async fn until_server(screen: &mut Mounted, what: &str, ready: impl Fn() -> bool
     panic!("the server never got there: {what}");
 }
 
+/// The rows of the table that say their decision is not stored yet.
+fn rows_that_wait(html: &str) -> usize {
+    html.matches(crate::cockpit::tree::NOT_STORED).count()
+}
+
 fn not_stored(html: &str) -> bool {
     html.contains(&UNSENT_DECISIONS[..40])
 }
 
+/// Another window decides a row while this one looks at another list. Back in the table the row is
+/// decided, and the export line counts it too.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn a_decision_made_in_review_is_decided_in_the_queue_too() {
-    let _old = crate::cockpit::old_screens::for_this_test();
+async fn a_decision_made_in_another_window_is_in_the_table_on_the_way_back() {
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     let mut screen = Mounted::mount_app(project);
-    queue_reads(&mut screen, "Undecided 2 of 2").await;
+    table_reads(&mut screen, 2, 2).await;
 
-    open_review(&mut screen).await;
+    leave_the_table(&mut screen).await;
     server.decide_elsewhere(FIRST, DecisionState::FalsePositive, "a test id");
-    screen.click("kind-tab-Queue");
-    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
-    assert!(html.contains("FP 1"), "{html}");
-
-    // A group action takes what the Queue shows as undecided and leaves Review's decision alone.
-    screen.click(super::queue_table::CONFIRM_ALL_CONTROL);
-    until_server(&mut screen, "the group's decision", || {
-        server.holds(SECOND).0.is_some()
-    })
-    .await;
-    queue_reads(&mut screen, "Undecided 0 of 2").await;
-    assert_eq!(server.holds(SECOND), (Some(DecisionState::Confirmed), 1));
+    screen.click(BACK_TO_THE_TABLE);
+    let html = table_reads(&mut screen, 1, 2).await;
+    assert_eq!(under(&html, "false-positive"), Some(1), "{html}");
     assert_eq!(server.holds(FIRST), (Some(DecisionState::FalsePositive), 1));
 }
 
-/// The server goes away with a decision waiting. The screen says so, also after a visit to Review
-/// that finds it still away, and the decision is stored once it is back.
+/// The server goes away with a decision waiting. The screen and the row say so, also after a look
+/// at another list that finds it still away, and the decision is stored once it is back.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn a_decision_waits_for_the_server_through_a_visit_to_review() {
-    let _old = crate::cockpit::old_screens::for_this_test();
+async fn a_decision_waits_for_the_server_through_a_look_at_another_list() {
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.answers.send_replace(false);
     let mut screen = Mounted::mount_app(project);
     until_server(&mut screen, "the first try", || server.arrived() == 1).await;
+    table_reads(&mut screen, 1, 2).await;
+    open_row(&mut screen, FIRST).await;
     // The first try is lost with the server.
     server.go_away(true);
     server.answers.send_replace(true);
     screen.until("the line", not_stored).await;
 
-    open_review(&mut screen).await;
-    screen.click("kind-tab-Queue");
-    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    leave_the_table(&mut screen).await;
+    screen.click(BACK_TO_THE_TABLE);
+    let html = table_reads(&mut screen, 1, 2).await;
     assert!(not_stored(&html), "still said: {html}");
+    assert_eq!(rows_that_wait(&html), 1, "the row says it: {html}");
     assert!(
         !html.contains("Decisions not loaded"),
         "one line, not two that disagree: {html}"
@@ -433,17 +479,19 @@ async fn a_decision_waits_for_the_server_through_a_visit_to_review() {
 
     server.go_away(false);
     screen
-        .until("the line leaves", |html| !not_stored(html))
+        .until("the line leaves", |html| {
+            !not_stored(html) && rows_that_wait(html) == 0
+        })
         .await;
+    table_reads(&mut screen, 1, 2).await;
     assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
 }
 
-/// A decision waited while the same row was decided in Review: the newer one stands with its
+/// A decision waited while the same row was decided in another window: the newer one stands with its
 /// reason, and the screen names the row.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_waiting_decision_never_replaces_a_newer_one() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.decide_elsewhere(FIRST, DecisionState::FalsePositive, "called by reflection");
     let mut screen = Mounted::mount_app(project);
@@ -456,23 +504,23 @@ async fn a_waiting_decision_never_replaces_a_newer_one() {
         html.contains("src/a.rs:3 was decided again elsewhere and is False positive now"),
         "{html}"
     );
-    queue_reads(&mut screen, "FP 1").await;
+    let html = table_reads(&mut screen, 1, 2).await;
+    assert_eq!(under(&html, "false-positive"), Some(1), "{html}");
     assert_eq!(server.holds(FIRST), (Some(DecisionState::FalsePositive), 1));
 }
 
-/// Review is opened and closed while a batch is being stored: every decision arrives once.
+/// The reviewer looks at another list and comes back while a batch is being stored: every decision arrives once.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn a_visit_to_review_during_a_batch_stores_nothing_twice() {
-    let _old = crate::cockpit::old_screens::for_this_test();
+async fn a_look_at_another_list_during_a_batch_stores_nothing_twice() {
     let lines: Vec<usize> = (1..=12).collect();
     let (server, _env) = Server::start(&lines, &lines).await;
     server.answers.send_replace(false);
     let mut screen = Mounted::mount_app(project);
     until_server(&mut screen, "the first decision", || server.arrived() == 1).await;
 
-    open_review(&mut screen).await;
-    screen.click("kind-tab-Queue");
+    leave_the_table(&mut screen).await;
+    screen.click(BACK_TO_THE_TABLE);
     screen.pump(100).await;
     assert_eq!(server.arrived(), 1, "one request is out at a time");
     server.answers.send_replace(true);
@@ -480,7 +528,8 @@ async fn a_visit_to_review_during_a_batch_stores_nothing_twice() {
         lines.iter().all(|line| server.holds(*line).0.is_some())
     })
     .await;
-    queue_reads(&mut screen, "Confirmed 12").await;
+    let html = table_reads(&mut screen, 0, 12).await;
+    assert_eq!(under(&html, "confirmed"), Some(12), "{html}");
     screen.pump(300).await;
     assert_eq!(server.arrived(), 12);
 }
@@ -490,7 +539,6 @@ async fn a_visit_to_review_during_a_batch_stores_nothing_twice() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn results_opened_without_the_server_keep_the_decision_that_waited() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.go_away(true);
     let mut screen = Mounted::mount_app(project);
@@ -501,7 +549,7 @@ async fn results_opened_without_the_server_keep_the_decision_that_waited() {
         .await;
     server.go_away(false);
     screen.click(DECISIONS_RETRY_CONTROL);
-    queue_reads(&mut screen, "Undecided 1 of 2").await;
+    table_reads(&mut screen, 1, 2).await;
     until_server(&mut screen, "the decision", || {
         server.holds(FIRST).0.is_some()
     })
@@ -513,17 +561,16 @@ async fn results_opened_without_the_server_keep_the_decision_that_waited() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_results_keep_their_project_when_another_window_opens_one() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     server.decide_elsewhere(FIRST, DecisionState::Confirmed, "");
     let mut screen = Mounted::mount_app(project);
-    queue_reads(&mut screen, "Undecided 1 of 2").await;
+    table_reads(&mut screen, 1, 2).await;
 
     server.with(|held| held.active = "p2".to_string());
-    open_review(&mut screen).await;
+    leave_the_table(&mut screen).await;
     server.decide_elsewhere(SECOND, DecisionState::Confirmed, "");
-    screen.click("kind-tab-Queue");
-    queue_reads(&mut screen, "Undecided 0 of 2").await;
+    screen.click(BACK_TO_THE_TABLE);
+    table_reads(&mut screen, 0, 2).await;
 }
 
 /// The reviewer leaves the results with a decision on its way: it is stored all the same, and the
@@ -531,7 +578,6 @@ async fn the_results_keep_their_project_when_another_window_opens_one() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn leaving_the_results_leaves_no_decision_behind() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST, SECOND]).await;
     server.answers.send_replace(false);
     let mut screen = Mounted::mount_app(project);
@@ -546,7 +592,7 @@ async fn leaving_the_results_leaves_no_decision_behind() {
     })
     .await;
     screen.click(LEAVE);
-    queue_reads(&mut screen, "Undecided 0 of 2").await;
+    table_reads(&mut screen, 0, 2).await;
     assert_eq!(server.arrived(), 2);
 }
 
@@ -555,7 +601,6 @@ async fn leaving_the_results_leaves_no_decision_behind() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.with(|held| held.lose_an_answer = true);
     let mut screen = Mounted::mount_app(project);
@@ -563,7 +608,7 @@ async fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
     screen
         .until("the line leaves", |html| !not_stored(html))
         .await;
-    queue_reads(&mut screen, "Undecided 1 of 2").await;
+    table_reads(&mut screen, 1, 2).await;
     assert_eq!(server.arrived(), 1);
     assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
 }
@@ -573,7 +618,6 @@ async fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken_back() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.with(|held| held.lose_an_answer = true);
     let mut screen = Mounted::mount_app(project);
@@ -588,7 +632,7 @@ async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken
         html.contains("src/a.rs:3 was decided again elsewhere and is Unresolved now"),
         "{html}"
     );
-    queue_reads(&mut screen, "Undecided 2 of 2").await;
+    table_reads(&mut screen, 2, 2).await;
     assert_eq!(server.holds(FIRST), (None, 1));
     assert_eq!(server.arrived(), 1);
 }
@@ -599,7 +643,6 @@ async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_again() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.with(|held| held.draft["audit"] = unfinished(&[FIRST, SECOND]));
     server.answers.send_replace(false);
@@ -608,7 +651,7 @@ async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_
         server.arrived() == 1
     })
     .await;
-    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    let html = table_reads(&mut screen, 1, 2).await;
     assert!(html.contains(PART), "{html}");
 
     screen.click(RUN_WHAT_REMAINS_CONTROL);
@@ -620,12 +663,12 @@ async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_
         server.with(|held| held.resumed) == 1
     })
     .await;
-    queue_reads(&mut screen, "Undecided 1 of 2").await;
+    table_reads(&mut screen, 1, 2).await;
 
     // The run ends with a new row, and with the same part failed again.
     server.with(|held| held.resumed_report = Some(unfinished(&[FIRST, SECOND, THIRD])));
-    let html = queue_reads(&mut screen, "Undecided 2 of 3").await;
-    assert!(html.contains("Confirmed 1"), "{html}");
+    let html = table_reads(&mut screen, 2, 3).await;
+    assert_eq!(under(&html, "confirmed"), Some(1), "{html}");
     assert!(html.contains(PART), "still named as not checked: {html}");
     assert_eq!(server.holds(FIRST), (None, 0), "it is still on its way");
 
@@ -634,7 +677,7 @@ async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_
         server.holds(FIRST).0.is_some()
     })
     .await;
-    queue_reads(&mut screen, "Undecided 2 of 3").await;
+    table_reads(&mut screen, 2, 3).await;
     screen.pump(300).await;
     assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
     assert_eq!(server.arrived(), 1, "sent once");
@@ -669,9 +712,10 @@ async fn an_export_is_refused_while_a_decision_waits(gone: usize) {
     });
     let mut screen = Mounted::mount_app(project);
     screen.until("the line", not_stored).await;
-    let decided = |html: &str| html.contains("Undecided 1 of 2") && html.contains("Confirmed 1");
+    let decided =
+        |html: &str| under(html, "unresolved") == Some(1) && under(html, "confirmed") == Some(1);
     let held = |html: &str| html.contains("export-blocked");
-    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    let html = table_reads(&mut screen, 1, 2).await;
     assert!(decided(&html) && !held(&html), "{html}");
 
     screen.click(EXPORT_CONTROL);
@@ -699,7 +743,6 @@ async fn an_export_is_refused_while_a_decision_waits(gone: usize) {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_export_with_a_hold_on_another_row_keeps_the_decision_that_waits() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     an_export_is_refused_while_a_decision_waits(SECOND).await;
 }
 
@@ -708,6 +751,258 @@ async fn a_refused_export_with_a_hold_on_another_row_keeps_the_decision_that_wai
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_export_with_a_hold_on_the_row_that_waits_shows_both() {
-    let _old = crate::cockpit::old_screens::for_this_test();
     an_export_is_refused_while_a_decision_waits(FIRST).await;
+}
+
+/// Put the cursor on the row, in its open group.
+async fn open_row(screen: &mut Mounted, line: usize) {
+    review_stub::go_to(&screen.vdom, &key_of(line), RULE);
+    let place = format!("src/a.rs:{line}");
+    screen
+        .until("the row in the pane", |html| {
+            html.contains(CONFIRMED) && html.contains(&place)
+        })
+        .await;
+}
+
+/// Put the cursor on the row and press **Confirmed**.
+async fn confirm(screen: &mut Mounted, line: usize) {
+    open_row(screen, line).await;
+    screen.click(CONFIRMED);
+    screen.pump(50).await;
+}
+
+const CONFIRMED: &str = "site-detail-decide-confirmed";
+
+/// Review of PR 1846, must-fix 4. A row is decided in the table while the server is away. The
+/// table showed a toast and forgot the decision. It is kept, the row and the line say that it is
+/// not stored, and it is stored once the server is back.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_row_decided_while_the_server_is_away_is_kept_said_and_stored_later() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    open_row(&mut screen, FIRST).await;
+    server.go_away(true);
+    screen.click(CONFIRMED);
+    let html = screen
+        .until("the line and the row", |html| {
+            not_stored(html) && rows_that_wait(html) == 1
+        })
+        .await;
+    assert_eq!(under(&html, "confirmed"), Some(1), "{html}");
+    server.go_away(false);
+    screen
+        .until("both leave", |html| {
+            !not_stored(html) && rows_that_wait(html) == 0
+        })
+        .await;
+    table_reads(&mut screen, 1, 2).await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// The server took the decision and its answer was lost: it is stored once, not twice.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_row_decided_with_its_answer_lost_is_stored_once() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    server.with(|held| held.lose_an_answer = true);
+    confirm(&mut screen, FIRST).await;
+    until_server(&mut screen, "the decision", || server.holds(FIRST).1 == 1).await;
+    screen
+        .until("nothing waits", |html| {
+            !not_stored(html) && rows_that_wait(html) == 0 && under(html, "confirmed") == Some(1)
+        })
+        .await;
+    screen.pump(300).await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// Review of PR 1846, must-fix 1, on the whole page. Another button is pressed while the decision
+/// is on its way: it arrives, and on the way back the row is decided and has its Undo.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_on_its_way_outlives_a_press_on_another_button() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    server.answers.send_replace(false);
+    confirm(&mut screen, FIRST).await;
+    until_server(&mut screen, "the decision", || server.arrived() == 1).await;
+    leave_the_table(&mut screen).await;
+    server.answers.send_replace(true);
+    until_server(&mut screen, "the record", || server.holds(FIRST).1 == 1).await;
+    screen.click(BACK_TO_THE_TABLE);
+    let html = table_reads(&mut screen, 1, 2).await;
+    assert!(
+        html.contains("data-control=\"tree-undo\""),
+        "its Undo is there: {html}"
+    );
+    assert_eq!(server.arrived(), 1);
+}
+
+/// A row was decided in another window after the table read it. The table's own decision is not
+/// put over it unseen: the server refuses it, and the row shows what stands.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_row_decided_over_a_newer_decision_does_not_replace_it() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    server.decide_elsewhere(FIRST, DecisionState::FalsePositive, "called by reflection");
+    confirm(&mut screen, FIRST).await;
+    let html = table_reads(&mut screen, 1, 2).await;
+    assert_eq!(under(&html, "false-positive"), Some(1), "{html}");
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::FalsePositive), 1));
+}
+
+/// The screen reads the store, the project and the rows side by side. A row decided before the
+/// store has answered stays decided, and is stored.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_is_not_undone_by_a_decision_store_that_answers_late() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.store_answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    confirm(&mut screen, FIRST).await;
+    server.store_answers.send_replace(true);
+    until_server(&mut screen, "the decision", || server.holds(FIRST).1 == 1).await;
+    screen.pump(500).await;
+    table_reads(&mut screen, 1, 2).await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// A row decided in an earlier sitting is never offered as undecided, also not while the store is
+/// still being read.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn rows_decided_earlier_are_not_offered_again_when_the_store_answers_late() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.decide_elsewhere(FIRST, DecisionState::Ignored, "earlier");
+    server.store_answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    until_with(
+        &mut screen,
+        "the table",
+        |html| under(html, "unresolved") != Some(2),
+        |html| under(html, "unresolved") == Some(1) && under(html, "ignored") == Some(1),
+    )
+    .await;
+    server.store_answers.send_replace(true);
+    screen.pump(300).await;
+    table_reads(&mut screen, 1, 2).await;
+}
+
+/// The store was out of reach, **Retry** is pressed, and a row is decided while that read is out:
+/// the answer does not undo the decision, and it is stored.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_made_while_retry_reads_the_store_is_kept_and_stored() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.go_away(true);
+    let mut screen = Mounted::mount_app(project);
+    screen
+        .until("the banner", |html| html.contains("Decisions not loaded"))
+        .await;
+    server.go_away(false);
+    server.store_answers.send_replace(false);
+    let before = server.with(|held| held.store_reads);
+    screen.click(DECISIONS_RETRY_CONTROL);
+    table_reads(&mut screen, 2, 2).await;
+    until_server(&mut screen, "the read", || {
+        server.with(|held| held.store_reads) > before
+    })
+    .await;
+    confirm(&mut screen, FIRST).await;
+    server.store_answers.send_replace(true);
+    screen
+        .until("the banner leaves", |html| {
+            !html.contains("Decisions not loaded")
+        })
+        .await;
+    until_server(&mut screen, "the decision", || server.holds(FIRST).1 == 1).await;
+    table_reads(&mut screen, 1, 2).await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// The rows of the inspection land before the open project is known. The table waits for it, and
+/// reads that project and no blank one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_table_waits_for_the_project_when_the_project_is_known_last() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.project_answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    screen.pump(500).await;
+    assert!(under(&dioxus_ssr::render(&screen.vdom), "all").is_none());
+    server.project_answers.send_replace(true);
+    table_reads(&mut screen, 2, 2).await;
+    confirm(&mut screen, FIRST).await;
+    until_server(&mut screen, "the decision", || server.holds(FIRST).1 == 1).await;
+    let read = server.with(|held| held.reviewed.clone());
+    assert!(
+        !read.is_empty() && read.iter().all(|id| id == "p1"),
+        "{read:?}"
+    );
+}
+
+/// With no open project the page says so. No row is offered and nothing is read for a blank one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn with_no_open_project_the_table_says_so() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.with(|held| held.active = String::new());
+    let mut screen = Mounted::mount_app(project);
+    let html = screen
+        .until("the words", |html| {
+            html.contains("Open the project of this inspection")
+        })
+        .await;
+    assert!(under(&html, "all").is_none());
+    assert!(server.with(|held| held.reviewed.is_empty()));
+}
+
+/// An inspection with nothing in it is not "No inspection to review".
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_open_inspection_with_no_findings_says_that_it_has_none() {
+    let (_server, _env) = Server::start(&[], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    screen.pump(1500).await;
+    let html = dioxus_ssr::render(&screen.vdom);
+    assert!(!html.contains("No inspection to review"), "{html}");
+}
+
+/// The rows of two repositories are in the one table, and a decision goes to the row it was made
+/// on, not to its namesake.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_table_over_two_repositories_decides_the_row_of_the_right_one() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let namesake = format!("acme/web\0src/a.rs\0{FIRST:016x}\x000");
+    server.with(|held| {
+        let audit = &mut held.draft["audit"];
+        let mut other = audit["findings"][0].clone();
+        other["repo"] = json!("acme/web");
+        other["site_key"] = json!(namesake);
+        audit["findings"]
+            .as_array_mut()
+            .expect("the rows")
+            .push(other);
+        audit["repos"] = json!(["acme/api", "acme/web"]);
+    });
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 3, 3).await;
+    review_stub::go_to(&screen.vdom, &namesake, RULE);
+    screen
+        .until("the row in the pane", |html| html.contains(CONFIRMED))
+        .await;
+    screen.click(CONFIRMED);
+    table_reads(&mut screen, 2, 3).await;
+    assert_eq!(server.holds(FIRST), (None, 0));
+    assert!(server.with(|held| latest_on_row(&held.records, &namesake).is_some()));
 }

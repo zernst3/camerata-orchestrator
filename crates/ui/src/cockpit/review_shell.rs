@@ -313,11 +313,12 @@ fn ShellOnInspection(
 ) -> Element {
     let folder = use_app_folder();
     let api = use_context_provider(|| {
-        ReviewApi::http_for(
+        ReviewApi::http_keeping(
             &crate::bff_base(),
             project_id.clone(),
             inspection.as_deref(),
             folder,
+            try_consume_context::<super::one_table::Waiting>().map(|w| w.store),
         )
     });
     use_context_provider(|| camerata_ui::review_io::ReviewProject(project_id.clone()));

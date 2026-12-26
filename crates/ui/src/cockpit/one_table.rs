@@ -12,14 +12,17 @@
 //!   Engine Check sample), between the review shell and the table.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{QueueRow, QueueView, TreeView};
+use camerata_ui::review_io::WaitingDecisions;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
 use camerata_ui_core::queue::{
     budget_line, counts_line, has_needed_me_box, needed_me_checked, needed_me_enabled,
     needed_me_line, reason_cell, NEEDED_ME_HINT,
 };
+use camerata_ui_core::tree::after_decision::Saving;
 use camerata_ui_core::tree::batch::TreeUndo;
 use camerata_ui_core::tree::jump::JumpOrigin;
 use camerata_ui_core::tree::state::TreeState;
@@ -40,6 +43,14 @@ pub(crate) struct ViewControl {
     pub queue_rows: Signal<Option<usize>>,
 }
 
+/// Where the table's decisions wait while the server does not answer, and the count of changes
+/// there (the table says on a row that its decision is not stored yet).
+#[derive(Clone)]
+pub(crate) struct Waiting {
+    pub store: Rc<dyn WaitingDecisions>,
+    pub changed: Signal<u32>,
+}
+
 /// The table's state, held by the page.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct KeptTable {
@@ -49,6 +60,14 @@ pub(crate) struct KeptTable {
     pub undo: Signal<Option<TreeUndo>>,
     pub kept_offer: Signal<Option<KeptOffer>>,
     pub jump_origin: Signal<Option<JumpOrigin>>,
+    /// The decisions that are on their way. They are the page's: one that is out when the reviewer
+    /// presses another button is still out when the table is back.
+    pub saving: Signal<Saving>,
+    /// A key asked for the table: it takes the keyboard as soon as it is drawn, so the next arrow
+    /// moves its cursor.
+    pub wants_keyboard: Signal<bool>,
+    /// A table is on the page.
+    pub mounted: Signal<bool>,
     /// The page's count of writes as the table last answered it.
     pub answered: Signal<Option<u32>>,
     /// The start of the undo clock: an undo window goes on running while another button is on.
@@ -69,6 +88,9 @@ impl KeptTable {
             undo: Signal::new(None),
             kept_offer: Signal::new(None),
             jump_origin: Signal::new(None),
+            saving: Signal::new(Saving::default()),
+            wants_keyboard: Signal::new(false),
+            mounted: Signal::new(false),
             answered: Signal::new(None),
             epoch: std::time::Instant::now(),
             scroll: Signal::new((0.0, 0.0)),
@@ -81,7 +103,8 @@ impl KeptTable {
     pub fn take_up(mut self, of: &str, surface: Option<KindSurface>) {
         if self.of.peek().as_deref() == Some(of) {
             self.state.write().resume();
-            // The reads and the writes a prompt waited for ended with the table.
+            // The reads a prompt waited for ended with the table. (A write goes on, and answers in
+            // the prompt.)
             let waits = matches!(
                 self.prompt.peek().as_ref(),
                 Some(TreePrompt::Planning { .. })
@@ -102,11 +125,19 @@ impl KeptTable {
             self.undo.set(None);
             self.kept_offer.set(None);
             self.jump_origin.set(None);
+            self.saving.set(Saving::default());
             self.answered.set(None);
             self.scroll.set((0.0, 0.0));
             self.of.set(Some(of.to_string()));
         }
         self.state.write().view.surface = surface;
+    }
+
+    /// Whether the page is still there and holds the table of `of`.
+    pub fn is_of(&self, of: &str) -> bool {
+        self.of
+            .try_peek()
+            .is_ok_and(|now| now.as_deref() == Some(of))
     }
 
     /// Show the rows of one rule: the search is the rule's id and every other filter is off.

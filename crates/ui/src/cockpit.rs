@@ -75,6 +75,8 @@ mod review;
 mod review_findings;
 pub(crate) mod review_settings;
 pub(crate) mod review_shell;
+#[cfg(test)]
+mod review_stub;
 pub mod rules;
 mod saved_inspections;
 pub mod scan;

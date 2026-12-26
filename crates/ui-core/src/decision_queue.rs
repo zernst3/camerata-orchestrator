@@ -9,23 +9,71 @@
 //!
 //! One request is out at a time. A read of the store takes its turn like any other, so it never
 //! overlaps a change that is being stored and never makes one be sent twice.
+//!
+//! The one table of the Inspection page sends its decisions itself, so that the row shows the
+//! server's own record at once. One that got no answer comes here ([`DecisionQueue::keep`]), and
+//! from then on it is like any other: said on the screen, kept in the saved draft, looked for in
+//! the store and sent again until it is there. The table shows such rows from
+//! [`DecisionQueue::waiting_rows`], under an id of their own ([`waiting_id`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use camerata_api_types::decisions::UnsyncedChange;
+use camerata_api_types::decisions::{Decision, NewDecisionReq, Scope, UnsyncedChange};
+use camerata_api_types::review_view::DecisionView;
 use tokio::sync::Mutex;
 
 use crate::decision_sync::{load_decisions, sync_decisions, DecisionTransport, SyncOutcome};
-use crate::decisions::{changes_since, overlay_pending, Availability, DecisionBridge, DraftQueue};
+use crate::decisions::{
+    asked_for, changes_since, overlay_pending, state_of, Availability, DecisionBridge, DraftQueue,
+};
 use crate::triage::Disposition;
 
 type Shown = HashMap<String, Disposition>;
+
+const WAITING: &str = "waiting:";
+
+/// The id a decision on the row `key` has on the screen while the store has not taken it.
+pub fn waiting_id(key: &str) -> String {
+    format!("{WAITING}{key}")
+}
+
+/// The row of a [`waiting_id`]; `None` for the id of a record of the store.
+pub fn waiting_key(decision_id: &str) -> Option<&str> {
+    decision_id.strip_prefix(WAITING)
+}
+
+/// The record the screen shows for `req` until the store has it.
+pub fn waiting_record(req: &NewDecisionReq) -> Decision {
+    Decision {
+        ruling_scope: None,
+        id: waiting_id(&req.key),
+        key: req.key.clone(),
+        state: req.state.clone(),
+        reason: req.reason.trim().to_string(),
+        scope: Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: req.decided_by.clone(),
+        decided_at: req.decided_at.clone(),
+        run_id: req.run_id.clone(),
+        engine_version: String::new(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    }
+}
 
 #[derive(Default)]
 pub struct DecisionQueue {
     bridge: RefCell<DecisionBridge>,
     wanted: RefCell<Shown>,
+    /// What each row of the table that waits showed before its last decision, for one Undo.
+    before: RefCell<Shown>,
     turn: Mutex<()>,
     /// A read has ended, so the queue holds what waits, also when the store did not answer.
     read_tried: Cell<bool>,
@@ -128,6 +176,94 @@ impl DecisionQueue {
             self.bridge.borrow_mut().lost_touch();
         }
         out
+    }
+
+    /// Take over a row decision the table made. `sent` says that it was sent and not answered, so
+    /// the store may have it: it is looked for there before it is sent again. `false` when it
+    /// cannot wait here: it is no plain decision on one row, or what the store holds was never
+    /// read, so there is nothing to compare it with.
+    pub fn keep(&self, req: &NewDecisionReq, sent: bool) -> bool {
+        let Some(disposition) = asked_for(req) else {
+            return false;
+        };
+        let mut bridge = self.bridge.borrow_mut();
+        if bridge.availability() == Availability::Unknown {
+            return false;
+        }
+        let mut wanted = self.wanted.borrow_mut();
+        let was = wanted.get(&req.key).cloned().unwrap_or_default();
+        self.before.borrow_mut().insert(req.key.clone(), was);
+        if sent {
+            bridge.decision_unanswered(req, &disposition);
+        }
+        wanted.insert(req.key.clone(), disposition);
+        bridge.observe(&wanted, &req.run_id, &req.decided_at);
+        true
+    }
+
+    /// Undo on the decision that waits on the row `key`: the row shows what it showed before.
+    pub fn undo_waiting(&self, key: &str, now: &str) {
+        let was = self.before.borrow_mut().remove(key).unwrap_or_default();
+        self.change(key, was, now);
+    }
+
+    /// Back to Unresolved for the row `key`, whose decision waits.
+    pub fn unresolve_waiting(&self, key: &str, now: &str) {
+        self.before.borrow_mut().remove(key);
+        self.change(key, Disposition::default(), now);
+    }
+
+    fn change(&self, key: &str, to: Disposition, now: &str) {
+        let mut wanted = self.wanted.borrow_mut();
+        if to.state.is_decided() {
+            wanted.insert(key.to_string(), to);
+        } else {
+            wanted.remove(key);
+        }
+        let mut bridge = self.bridge.borrow_mut();
+        let run = bridge.run_id().to_string();
+        bridge.observe(&wanted, &run, now);
+    }
+
+    /// The record in force on the row `key` as far as this queue knows: the answer to a screen
+    /// that still shows the waiting decision the store has taken since.
+    pub fn stored_on(&self, key: &str) -> String {
+        self.bridge.borrow().last_live(key)
+    }
+
+    /// Take over the undo of the record `decision_id`, which was sent and not answered. Answers the
+    /// row, or `None` when the undo cannot wait here: the record is not known as the only one on
+    /// its row, so taking the row back would take back more than was asked.
+    pub fn keep_undo(&self, decision_id: &str) -> Option<String> {
+        let key = self.bridge.borrow_mut().undo_unanswered(decision_id)?;
+        self.wanted.borrow_mut().remove(&key);
+        Some(key)
+    }
+
+    /// The rows the store does not hold as the reviewer left them, each with the decision to show on
+    /// it; `None` for one that was taken back.
+    pub fn waiting_rows(&self) -> HashMap<String, Option<DecisionView>> {
+        let DraftQueue {
+            pending, stamps, ..
+        } = self.draft(&self.wanted.borrow());
+        let view = |key: &str, d: &Disposition| {
+            Some(DecisionView {
+                id: waiting_id(key),
+                state: state_of(d)?,
+                reason: d.reason.trim().to_string(),
+                scope: Scope::Site,
+                inherited_from: None,
+                decided_by: String::new(),
+                decided_at: stamps.get(key).map(|s| s.at.clone()).unwrap_or_default(),
+                needed_me: None,
+                confirmed_by_client: None,
+                replaces: None,
+            })
+        };
+        pending
+            .iter()
+            .map(|(key, d)| (key.clone(), view(key, d)))
+            .collect()
     }
 
     /// Whether a read of the store ended since the app started, with an answer or without.

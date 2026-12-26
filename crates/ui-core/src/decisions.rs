@@ -34,7 +34,20 @@ pub use unanswered::{Sent, Unanswered};
 /// The triage-table disposition a stored decision means. A merge has no triage state of its own
 /// (the merge screen is a later work order), so it maps to none.
 pub fn disposition_of(d: &Decision) -> Option<Disposition> {
-    let (state, bucket) = match &d.state {
+    disposition_for(&d.state, &d.reason)
+}
+
+/// The disposition a request for a plain decision on one row asks for. `None` for any other: a
+/// group's, a merge, a row put back, or one that also answers a question about the engine.
+pub fn asked_for(req: &NewDecisionReq) -> Option<Disposition> {
+    let plain = req.scope == Scope::Site && req.needed_me.is_none() && req.sample_verdict.is_none();
+    plain
+        .then(|| disposition_for(&req.state, req.reason.trim()))
+        .flatten()
+}
+
+fn disposition_for(state: &DecisionState, reason: &str) -> Option<Disposition> {
+    let (state, bucket) = match state {
         DecisionState::Confirmed => (TriageState::Confirmed, TechDebtBucket::Later),
         DecisionState::Ignored => (TriageState::Ignored, TechDebtBucket::Later),
         DecisionState::FalsePositive => (TriageState::FalsePositive, TechDebtBucket::Later),
@@ -44,7 +57,7 @@ pub fn disposition_of(d: &Decision) -> Option<Disposition> {
     };
     Some(Disposition {
         state,
-        reason: d.reason.clone(),
+        reason: reason.to_string(),
         bucket,
     })
 }
@@ -527,7 +540,7 @@ impl DecisionBridge {
     }
 
     /// The record in force on the row as far as this screen knows, blank for none.
-    fn last_live(&self, key: &str) -> String {
+    pub(crate) fn last_live(&self, key: &str) -> String {
         self.live
             .as_ref()
             .and_then(|live| live.get(key)?.last().cloned())
@@ -547,6 +560,43 @@ impl DecisionBridge {
                 looked_for: false,
             }),
         }
+    }
+
+    /// `req`, which another part of the screen sent, got no answer. It waits as the row's change
+    /// from here on, with the moment and the inspection it was made on, and is in doubt.
+    pub fn decision_unanswered(&mut self, req: &NewDecisionReq, disposition: &Disposition) {
+        self.sending(&BridgeOp::Post {
+            key: req.key.clone(),
+            disposition: disposition.clone(),
+            request: Box::new(req.clone()),
+        });
+        let last_live = self.live.is_some().then(|| self.last_live(&req.key));
+        let stamp = Stamp {
+            run_id: req.run_id.clone(),
+            at: req.decided_at.clone(),
+            seen: req.seen_decision.clone().or(last_live),
+        };
+        self.stamps
+            .insert(req.key.clone(), (disposition.clone(), stamp));
+        self.refused.remove(&req.key);
+        self.given_up.remove(&req.key);
+        self.lost_touch();
+    }
+
+    /// An undo of the record `decision_id`, which another part of the screen sent, got no answer.
+    /// It is in doubt, on the row it answers. `None` unless that is the only record on its row.
+    pub fn undo_unanswered(&mut self, decision_id: &str) -> Option<String> {
+        let (key, ids) = self
+            .synced
+            .iter()
+            .find(|(_, s)| s.ids == [decision_id])
+            .map(|(key, s)| (key.clone(), s.ids.clone()))?;
+        self.sending(&BridgeOp::Revoke {
+            key: key.clone(),
+            decision_ids: ids,
+        });
+        self.lost_touch();
+        Some(key)
     }
 
     /// The store answered `op` and did not carry it out.

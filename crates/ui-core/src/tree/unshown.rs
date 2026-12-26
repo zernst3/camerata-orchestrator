@@ -11,10 +11,12 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use camerata_api_types::decisions::Scope;
 use camerata_api_types::review_view::SiteRow;
 
 use super::batch::BatchPlan;
-use super::state::{SitesRequest, TreeIndex, TreeState};
+use super::order::ReviewOrder;
+use super::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
 use super::thousands;
 use super::views::{filters_against, reveal, visible_in, Filter, StateTab, ViewState};
 
@@ -51,8 +53,9 @@ fn sub_of(index: &TreeIndex, node: &str, row: &SiteRow) -> Option<String> {
     }
 }
 
-/// Whether the table has `row` of the group `node` on it now: read, in an open group (or in a
-/// list with no groups) and past every filter.
+/// Whether the table has `row` of the group `node` on it now, as a row of that group: read, in an
+/// open group and past every filter. A list without groups shows no row as one of a group: they
+/// stand between the rows of every other, and nothing says which the decision would cover.
 pub fn is_shown(index: &TreeIndex, state: &TreeState, node: &str, row: &SiteRow) -> bool {
     let Some(sub) = sub_of(index, node, row) else {
         return false;
@@ -60,7 +63,8 @@ pub fn is_shown(index: &TreeIndex, state: &TreeState, node: &str, row: &SiteRow)
     let sub = sub.as_str();
     let read = state.site(sub, &row.site_key);
     read.is_some_and(|r| visible_in(&state.view, r))
-        && (!state.order.grouped() || index.path_to(sub).iter().all(|n| state.is_open(n)))
+        && state.order.grouped()
+        && index.path_to(sub).iter().all(|n| state.is_open(n))
 }
 
 /// The critical, high and unsure rows `plan` would write that are not on the table. `rows` are
@@ -78,8 +82,9 @@ pub fn unshown<'a>(
         .collect()
 }
 
-/// Put `rows` of the group `node` on the table: the filters that hide one are cleared, their groups open, and a row
-/// past the pages read so far is added. Returns the reads the opened groups ask for.
+/// Put the group `node` with `rows` of it on the table: the table goes to the order with groups,
+/// the filters that hide one of the rows are cleared, their groups open, and a row past the pages
+/// read so far is added. Returns the reads the opened groups ask for.
 pub fn show(
     state: &mut TreeState,
     index: &TreeIndex,
@@ -87,7 +92,11 @@ pub fn show(
     rows: &[&SiteRow],
 ) -> Vec<SitesRequest> {
     state.set_view(view_that_shows(&state.view, rows));
-    let mut requests = Vec::new();
+    if !state.order.grouped() {
+        state.set_order(index, ReviewOrder::CategoryFirst);
+    }
+    let mut requests = state.open_path(index, node);
+    state.cursor = Some(TreeRef::Node(node.to_string()));
     for row in rows {
         let Some(sub) = sub_of(index, node, row) else {
             continue;
@@ -120,6 +129,33 @@ fn view_that_shows(view: &ViewState, rows: &[&SiteRow]) -> ViewState {
     next
 }
 
+/// The critical, high and unsure rows of `node` that kept their own decision when the group's was
+/// made: what "Apply to them too" would replace. From the rows read.
+pub fn kept_major(index: &TreeIndex, state: &TreeState, node: &str) -> Vec<MajorRow> {
+    let Some(group) = index.node(node).and_then(|n| n.decision.as_ref()) else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    index
+        .subgroups_under(node)
+        .iter()
+        .filter_map(|sub| state.loaded.get(sub))
+        .flat_map(|held| held.rows.iter())
+        .filter(|r| {
+            let own = r.decision.as_ref();
+            r.needs_own_decision
+                && own.is_some_and(|d| d.scope == Scope::Site && d.decided_at < group.decided_at)
+                && seen.insert(r.site_key.clone())
+        })
+        .map(|r| MajorRow::of(r))
+        .collect()
+}
+
+/// What the reviewer reads when a press on a group in a list without groups showed the group and
+/// decided nothing.
+pub const GROUP_SHOWN_FIRST: &str = "Nothing is decided yet. The table was not in groups. It is \
+     now, and this group is open: read its rows, then press again.";
+
 /// What the reviewer reads when a press showed rows and decided nothing.
 pub fn unshown_line(n: usize) -> String {
     if n == 1 {
@@ -139,7 +175,6 @@ pub fn unshown_line(n: usize) -> String {
 mod tests {
     use super::*;
     use crate::tree::batch::batch_plan;
-    use crate::tree::order::ReviewOrder;
     use crate::tree::tests::data;
     use camerata_api_types::decisions::DecisionState;
 
@@ -234,19 +269,76 @@ mod tests {
         assert!(both.iter().all(|r| visible_in(&next, r)));
     }
 
-    /// In a list without groups every row past the filters is on the table; there is no group to
-    /// open first.
+    /// Review of PR 1846, must-fix 3. In Flat and in Critical first every row read counted as
+    /// shown, so a group was decided at the first press. The table goes to its groups first.
     #[test]
-    fn in_a_flat_list_a_row_read_is_a_row_shown() {
+    fn in_a_list_without_groups_no_row_is_shown_as_one_of_the_group() {
+        let (index, sub, rows) = group();
+        let plan = plan(&sub, &rows);
+        for order in [ReviewOrder::Flat, ReviewOrder::CriticalFirst] {
+            let mut state = TreeState::default();
+            let all: Vec<&SiteRow> = rows.iter().collect();
+            let _ = show(&mut state, &index, &sub, &all);
+            state.set_order(&index, order);
+            assert_eq!(unshown(&index, &state, &rows, &plan).len(), 2, "{order:?}");
+            let _ = show(&mut state, &index, &sub, &all);
+            assert!(state.order.grouped(), "{order:?}");
+            assert_eq!(state.cursor, Some(TreeRef::Node(sub.clone())));
+            assert!(unshown(&index, &state, &rows, &plan).is_empty());
+        }
+    }
+
+    /// A row past the first page read is not on the table, whatever the search says of it.
+    #[test]
+    fn a_row_past_the_first_page_is_shown_with_a_search_on() {
         let (index, sub, rows) = group();
         let plan = plan(&sub, &rows);
         let mut state = TreeState::default();
+        let _ = show(&mut state, &index, &sub, &[&rows[0]]);
+        state.set_view(ViewState {
+            query: rows[0].path.clone(),
+            ..ViewState::default()
+        });
+        let not_shown = unshown(&index, &state, &rows, &plan);
+        assert_eq!(not_shown.len(), 1, "the one no page has brought");
+        assert_eq!(not_shown[0].site_key, rows[1].site_key);
+        let _ = show(&mut state, &index, &sub, &not_shown);
+        assert!(unshown(&index, &state, &rows, &plan).is_empty());
+    }
+
+    /// "Apply to them too" replaced decisions on critical rows and gave only their number.
+    #[test]
+    fn the_major_rows_that_kept_their_own_decision_are_named() {
+        let (_, sub, mut rows) = group();
+        let mut tree = data().tree.clone();
+        let own = data().rows.iter().find_map(|r| r.decision.clone());
+        let mut own = own.expect("a decided row");
+        own.scope = Scope::Site;
+        own.decided_at = "2026-11-04T08:00:00Z".into();
+        let node = tree.nodes.iter_mut().find(|n| n.id == sub);
+        node.expect("the group").decision =
+            Some(camerata_api_types::review_view::NodeDecisionSummary {
+                id: "dec-1".into(),
+                state: DecisionState::Confirmed,
+                reason: "one pattern".into(),
+                decided_at: "2026-11-04T09:00:00Z".into(),
+                covered: 1,
+                left_out: 2,
+                kept_own: 2,
+            });
+        let index = TreeIndex::new(&tree);
+        // One critical row and one that is not kept theirs; another was decided after the group.
+        rows[0].decision = Some(own.clone());
+        rows[2].decision = Some(own.clone());
+        own.decided_at = "2026-11-04T10:00:00Z".into();
+        rows[1].decision = Some(own);
+        let mut state = TreeState::default();
         let all: Vec<&SiteRow> = rows.iter().collect();
         let _ = show(&mut state, &index, &sub, &all);
-        state.collapse_all(&index);
-        assert_eq!(unshown(&index, &state, &rows, &plan).len(), 2);
-        state.set_order(&index, ReviewOrder::Flat);
-        assert!(unshown(&index, &state, &rows, &plan).is_empty());
+        assert_eq!(
+            kept_major(&index, &state, &sub),
+            vec![MajorRow::of(&rows[0])]
+        );
     }
 
     #[test]

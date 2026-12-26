@@ -15,10 +15,10 @@ fn scan_with(findings: &serde_json::Value) -> serde_json::Value {
 fn findings() -> serde_json::Value {
     serde_json::json!([
         { "repo": "me/api", "path": "src/z.rs", "line": 40, "rule_id": "R-A",
-          "severity": "high", "snippet": "z", "detail": "d", "status": "active",
+          "site_key": "z",          "severity": "high", "snippet": "z", "detail": "d", "status": "active",
           "kind": "defect" },
         { "repo": "me/api", "path": "src/a.rs", "line": 9, "rule_id": "R-B",
-          "severity": "critical", "snippet": "a", "detail": "d", "status": "active",
+          "site_key": "a",          "severity": "critical", "snippet": "a", "detail": "d", "status": "active",
           "kind": "defect" },
     ])
 }
@@ -44,15 +44,14 @@ async fn pump(vdom: &mut VirtualDom, ms: u64) {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn a_draft_that_names_a_preset_brings_the_queue_back_cut_that_way_and_saves_it_again() {
-    let _old = crate::cockpit::old_screens::for_this_test();
+async fn a_draft_that_names_an_order_brings_the_table_back_in_it_and_saves_it_again() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "scan": scan_with(&serde_json::json!([])),
             "audit": scan_with(&findings()),
-            "order_preset": "by_file",
+            "order_preset": "critical_first",
         })))
         .mount(&server)
         .await;
@@ -68,7 +67,12 @@ async fn a_draft_that_names_a_preset_brings_the_queue_back_cut_that_way_and_save
         })))
         .mount(&server)
         .await;
-    // The decision store answers (the Queue is drawn only while decisions are known).
+    let rows = findings();
+    crate::cockpit::review_stub::serve(&server, move || {
+        let rows = rows.as_array().expect("the findings");
+        crate::cockpit::review_stub::rows(rows, &[])
+    })
+    .await;
     Mock::given(method("GET"))
         .and(path("/api/projects/p1/decisions"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -84,17 +88,19 @@ async fn a_draft_that_names_a_preset_brings_the_queue_back_cut_that_way_and_save
     pump(&mut vdom, 800).await;
     let html = dioxus_ssr::render(&vdom);
 
-    // The select shows the restored cut, and the Queue is grouped by file.
-    let by_file = html
-        .find("<option value=\"by_file\"")
-        .unwrap_or_else(|| panic!("the Queue is not mounted: {html}"));
-    let tag = &html[by_file..by_file + html[by_file..].find('>').unwrap()];
+    // The select shows the restored order, and the table is in it: no group row, the critical one
+    // first.
+    let order = html
+        .find("<option value=\"critical-first\"")
+        .unwrap_or_else(|| panic!("the table is not mounted: {html}"));
+    let tag = &html[order..order + html[order..].find('>').unwrap()];
     assert!(tag.contains("selected"), "{tag}");
-    assert!(html.contains(&OrderPreset::ByFile.sentence()), "{html}");
-    assert!(
-        html.contains("src/a.rs") && html.contains("src/z.rs"),
-        "file groups: {html}"
-    );
+    let at = |place: &str| {
+        html.find(place)
+            .unwrap_or_else(|| panic!("{place}: {html}"))
+    };
+    assert!(at("src/a.rs:9") < at("src/z.rs:40"), "{html}");
+    assert!(!html.contains("tree-node-"), "no group row: {html}");
 
     // And the draft saved after the restore still carries it.
     let saved = server
@@ -106,7 +112,7 @@ async fn a_draft_that_names_a_preset_brings_the_queue_back_cut_that_way_and_save
         .map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap())
         .next_back()
         .expect("the restored view saved the draft");
-    assert_eq!(saved["order_preset"], "by_file", "{saved}");
+    assert_eq!(saved["order_preset"], "critical_first", "{saved}");
 }
 
 /// With the decision store unreachable (or its file damaged: the server answers 503

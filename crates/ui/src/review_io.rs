@@ -14,7 +14,7 @@
 //!
 //! A view never calls any of this; hosts do (the Rust port of "a view never fetches").
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::app_folder::AppFolder;
@@ -37,6 +37,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::review_source::{ReviewSource, ReviewSourceError, SourceFuture, SourceWindow};
+
+mod waiting;
+pub use waiting::{WaitingDecisions, WaitingRows};
 
 // ── The write side ────────────────────────────────────────────────────────────────────────
 
@@ -124,7 +127,7 @@ pub trait ReviewWrites {
 /// A write this side does not make.
 fn unsupported<'a, T: 'a>(what: &str) -> SourceFuture<'a, T> {
     let message = format!("This version of the app cannot do {what} here.");
-    Box::pin(std::future::ready(Err(ReviewSourceError { message })))
+    Box::pin(std::future::ready(Err(ReviewSourceError::refused(message))))
 }
 
 /// The project the review screens are about, provided beside [`ReviewApi`] by the shell host. The
@@ -154,7 +157,20 @@ impl ReviewApi {
         inspection: Option<&str>,
         folder: AppFolder,
     ) -> Self {
-        let mut http = HttpReviewSource::new(base, project_id).for_inspection(inspection);
+        Self::http_keeping(base, project_id, inspection, folder, None)
+    }
+
+    /// [`Self::http_for`], handing the decisions the server does not answer to `waiting`.
+    pub fn http_keeping(
+        base: &str,
+        project_id: String,
+        inspection: Option<&str>,
+        folder: AppFolder,
+        waiting: Option<Rc<dyn WaitingDecisions>>,
+    ) -> Self {
+        let mut http = HttpReviewSource::new(base, project_id)
+            .for_inspection(inspection)
+            .keeping(waiting);
         http.folder = folder;
         let http = Rc::new(http);
         Self {
@@ -184,6 +200,8 @@ pub struct HttpReviewSource {
     inspection: Option<String>,
     folder: AppFolder,
     client: reqwest::Client,
+    /// Where a decision goes that got no answer. `None` where nothing keeps one: the error stands.
+    waiting: Option<Rc<dyn WaitingDecisions>>,
 }
 
 impl HttpReviewSource {
@@ -197,7 +215,16 @@ impl HttpReviewSource {
             inspection: None,
             folder: AppFolder::default(),
             client: reqwest::Client::new(),
+            waiting: None,
         }
+    }
+
+    /// The same source, handing decisions without an answer to `waiting`. An earlier inspection is
+    /// read only, so nothing is ever kept for one.
+    #[must_use]
+    pub fn keeping(mut self, waiting: Option<Rc<dyn WaitingDecisions>>) -> Self {
+        self.waiting = waiting.filter(|_| self.inspection.is_none());
+        self
     }
 
     /// The same source opened on the inspection `inspection` (#790); `None` is the latest.
@@ -249,12 +276,24 @@ impl HttpReviewSource {
         path: &str,
         body: &B,
     ) -> Result<T, ReviewSourceError> {
-        let request = self
-            .client
+        self.ask(self.post(path, body)).await
+    }
+
+    fn post<B: Serialize>(&self, path: &str, body: &B) -> reqwest::RequestBuilder {
+        self.client
             .post(self.url(path))
             .query(&self.inspection_query())
-            .json(body);
-        self.ask(request).await
+            .json(body)
+    }
+
+    /// [`Self::post_json`], giving up on an answer after `limit`.
+    async fn post_json_within<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        limit: std::time::Duration,
+    ) -> Result<T, ReviewSourceError> {
+        self.ask(self.post(path, body).timeout(limit)).await
     }
 
     /// Send `request` for the window's data folder: what is read here is decided on and edited, so a
@@ -275,28 +314,39 @@ impl HttpReviewSource {
 }
 
 fn unreachable_error(base: &str, e: &reqwest::Error) -> ReviewSourceError {
-    ReviewSourceError {
-        message: format!(
-            "The review service did not answer at {base}. Check that it is running. ({e})"
-        ),
-    }
+    ReviewSourceError::unanswered(format!(
+        "The review service did not answer at {base}. Check that it is running. ({e})"
+    ))
 }
 
 /// Read a reply: the body as `T` on success; on a refusal the server's own reason (the review,
 /// decision and edit routes all answer `{ ok: false, code, message }`).
 async fn read_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, ReviewSourceError> {
     let status = resp.status();
-    let bytes = resp.bytes().await.map_err(|e| ReviewSourceError {
-        message: format!("The reply could not be read: {e}"),
-    })?;
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| ReviewSourceError::unanswered(format!("The reply could not be read: {e}")))?;
     if status.is_success() {
-        return serde_json::from_slice(&bytes).map_err(|e| ReviewSourceError {
-            message: format!("The reply was not what this version of the app expects: {e}"),
+        return serde_json::from_slice(&bytes).map_err(|e| {
+            ReviewSourceError::unanswered(format!(
+                "The reply was not what this version of the app expects: {e}"
+            ))
         });
     }
+    // A server that failed, or one on another data folder, has not decided anything about what
+    // was asked: this window's own server has yet to answer.
+    let other_folder = code_of(&bytes).as_deref() == Some(camerata_api_types::OTHER_DATA_FOLDER);
     Err(ReviewSourceError {
         message: refusal_message(status.as_u16(), &bytes),
+        unanswered: status.is_server_error() || other_folder,
     })
+}
+
+/// The `code` of a refusal's body.
+fn code_of(body: &[u8]) -> Option<String> {
+    let value = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    Some(value.get("code")?.as_str()?.to_string())
 }
 
 /// What the review says when a decision names a Fix that was split per repository.
@@ -307,17 +357,13 @@ pub const FIX_WAS_SPLIT_MESSAGE: &str =
 pub fn refusal_message(status: u16, body: &[u8]) -> String {
     // A stale tab decided a Fix that has since been split per repository (#612). Every route's
     // error body has the same `code`, so this is read before the shapes below.
-    if serde_json::from_slice::<serde_json::Value>(body)
-        .is_ok_and(|v| v.get("code").and_then(|c| c.as_str()) == Some("fix_was_split"))
-    {
+    let code = code_of(body);
+    if code.as_deref() == Some("fix_was_split") {
         return FIX_WAS_SPLIT_MESSAGE.to_string();
     }
     // The row's stale decision changed since it was read (#798): the lanes know these words and
     // read the row again, so they are the shared ones whatever the body says.
-    if serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
-        v.get("code").and_then(|c| c.as_str())
-            == Some(camerata_api_types::decisions::REPLACES_CHANGED_CODE)
-    }) {
+    if code.as_deref() == Some(camerata_api_types::decisions::REPLACES_CHANGED_CODE) {
         return camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE.to_string();
     }
     if let Ok(e) = serde_json::from_slice::<ReviewViewError>(body) {
@@ -354,13 +400,12 @@ impl HttpReviewSource {
             .await
             .map_err(|e| unreachable_error(&self.base, &e))?;
         let status = resp.status();
-        let bytes = resp.bytes().await.map_err(|e| ReviewSourceError {
-            message: format!("The reply could not be read: {e}"),
-        })?;
-        let value: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| ReviewSourceError {
-                message: refusal_message(status.as_u16(), &bytes),
-            })?;
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| ReviewSourceError::refused(format!("The reply could not be read: {e}")))?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| ReviewSourceError::refused(refusal_message(status.as_u16(), &bytes)))?;
         window_of(&value)
     }
 }
@@ -390,9 +435,7 @@ fn window_of(reply: &serde_json::Value) -> Result<SourceWindow, ReviewSourceErro
         .and_then(serde_json::Value::as_str)
         .filter(|m| !m.is_empty())
         .unwrap_or("The code at that line could not be read.");
-    Err(ReviewSourceError {
-        message: message.to_string(),
-    })
+    Err(ReviewSourceError::refused(message.to_string()))
 }
 
 impl ReviewSource for HttpReviewSource {
@@ -425,7 +468,11 @@ impl ReviewSource for HttpReviewSource {
             query.push(("cursor", c.to_string()));
         }
         query.push(("limit", limit.to_string()));
-        Box::pin(self.get_json("review/sites", query))
+        Box::pin(async move {
+            let mut page: SitesPage = self.get_json("review/sites", query).await?;
+            self.with_waiting(page.rows.iter_mut());
+            Ok(page)
+        })
     }
 
     fn queue(
@@ -438,7 +485,10 @@ impl ReviewSource for HttpReviewSource {
         query.push(("show_below", show_below.to_string()));
         query.push(("below_offset", below_offset.to_string()));
         query.push(("below_limit", below_limit.to_string()));
-        Box::pin(self.get_json("review/queue", query))
+        Box::pin(async move {
+            let view = self.get_json("review/queue", query).await?;
+            Ok(self.queue_with_waiting(view))
+        })
     }
 
     fn engine_check(&self) -> SourceFuture<'_, EngineCheckLane> {
@@ -460,15 +510,11 @@ impl ReviewSource for HttpReviewSource {
 
 impl ReviewWrites for HttpReviewSource {
     fn post_decision(&self, req: NewDecisionReq) -> SourceFuture<'_, DecisionRecorded> {
-        Box::pin(async move { self.post_json("decisions", &req).await })
+        Box::pin(self.decide(req))
     }
 
     fn revoke_decision<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
-        Box::pin(async move {
-            let body = camerata_api_types::decisions::RevokeReq::default();
-            self.post_json(&format!("decisions/{decision_id}/revoke"), &body)
-                .await
-        })
+        Box::pin(self.take_back(decision_id))
     }
 
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded> {
@@ -590,14 +636,14 @@ pub(crate) fn step_models_outcome(reply: &serde_json::Value) -> Result<(), Revie
     if reply.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         return Ok(());
     }
-    Err(ReviewSourceError {
-        message: reply
+    Err(ReviewSourceError::refused(
+        reply
             .get("message")
             .and_then(serde_json::Value::as_str)
             .filter(|m| !m.is_empty())
             .unwrap_or("The model was not saved.")
             .to_string(),
-    })
+    ))
 }
 
 // ── The fake write side ───────────────────────────────────────────────────────────────────
@@ -647,22 +693,43 @@ pub struct RecordingWrites {
     /// How many rows a group decision it records says replaced a stale decision (#798). A site
     /// decision answers with the link its request named, as the server does.
     pub replaced: RefCell<usize>,
+    /// The answers to a decision and to an undo wait for as long as this is set.
+    pub held_back: Cell<bool>,
+    /// No decision and no undo is answered.
+    pub away: Cell<bool>,
 }
 
 impl RecordingWrites {
+    /// `answer`, once the answers are not held back any more.
+    fn in_time<T>(&self, answer: Result<T, ReviewSourceError>) -> SourceFuture<'_, T>
+    where
+        T: 'static,
+    {
+        Box::pin(async move {
+            while self.held_back.get() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            answer
+        })
+    }
+
     fn refused(&self) -> Option<ReviewSourceError> {
+        if self.away.get() {
+            return Some(ReviewSourceError::unanswered("The server is away."));
+        }
         if let Some(m) = self.refuse.borrow().as_ref() {
-            return Some(ReviewSourceError { message: m.clone() });
+            return Some(ReviewSourceError::refused(m.clone()));
         }
         self.refuse_after
             .borrow()
             .filter(|n| self.log.borrow().len() >= *n)
-            .map(|_| ReviewSourceError {
-                message: self
-                    .refuse_after_message
-                    .borrow()
-                    .clone()
-                    .unwrap_or_else(|| "The place was refused.".to_string()),
+            .map(|_| {
+                ReviewSourceError::refused(
+                    self.refuse_after_message
+                        .borrow()
+                        .clone()
+                        .unwrap_or_else(|| "The place was refused.".to_string()),
+                )
             })
     }
 
@@ -712,7 +779,7 @@ impl ReviewWrites for RecordingWrites {
                 })
             }
         };
-        Box::pin(std::future::ready(result))
+        self.in_time(result)
     }
 
     fn apply_to_kept<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
@@ -766,7 +833,7 @@ impl ReviewWrites for RecordingWrites {
                 })
             }
         };
-        Box::pin(std::future::ready(result))
+        self.in_time(result)
     }
 
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded> {

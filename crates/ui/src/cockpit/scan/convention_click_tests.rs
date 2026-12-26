@@ -983,76 +983,36 @@ async fn withdrawing_a_ruling_on_a_split_returns_it_to_no_choice_yet() {
     );
 }
 
-// ── Test 23, the whole of it: accept on a split, and the Queue lane shows the departures ──────
-
-/// Answers the Queue lane's read: the rows as the scan held them until a ruling is stored, then the
-/// reviewed rows with the departure the ruling made.
-struct QueueAnswer {
-    before: Value,
-    after: Value,
-}
-
-impl wiremock::Respond for QueueAnswer {
-    fn respond(&self, _: &Request) -> ResponseTemplate {
-        let decided = !RULINGS.lock().expect("rulings").is_empty();
-        ResponseTemplate::new(200).set_body_json(if decided { &self.after } else { &self.before })
-    }
-}
+// ── Test 23, the whole of it: accept on a split, and the table shows the departures ──────
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn accepting_on_a_split_posts_the_ruling_and_the_queue_lane_shows_the_departures() {
-    use camerata_ui_core::test_support::review_fixtures::{build, Params};
+async fn accepting_on_a_split_posts_the_ruling_and_the_table_shows_the_departures() {
+    use crate::cockpit::review_stub;
     let server = stub_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    // The review views: the shell, and the Queue lane before and after the ruling.
-    let ds = build(&Params::base(7));
-    let mut before = ds.queue(false, 0, 20);
-    before.escalated.truncate(1);
-    let mut after = before.clone();
-    let mut departure = after.escalated[0].clone();
-    departure.site.path = "src/departed-place.ts".into();
-    departure.site.line = 11;
-    departure.site.rule_id = "ARCH-PAR-1".into();
-    departure.site.site_key = "departure-key".into();
-    departure.candidate.key = "departure-key".into();
-    after.escalated.push(departure);
-    assert!(
-        !serde_json::to_string(&before)
-            .unwrap_or_default()
-            .contains("departed-place"),
-        "anti-vacuity"
-    );
-    Mock::given(method("GET"))
-        .and(path("/api/projects/p1/review"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&ds.shell))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/projects/p1/review/queue"))
-        .respond_with(QueueAnswer {
-            before: serde_json::to_value(&before).expect("json"),
-            after: serde_json::to_value(&after).expect("json"),
-        })
-        .mount(&server)
-        .await;
-    let _old = crate::cockpit::old_screens::for_this_test();
+    // The rows as the inspection held them until the ruling is stored, then with the departure
+    // the ruling made.
+    review_stub::serve(&server, || {
+        let place = |key: &str, path: &str, rule: &str| {
+            json!({ "repo": "me/api", "path": path, "line": 11, "rule_id": rule, "kind": "defect",
+                    "severity": "medium", "snippet": "s", "detail": "d", "site_key": key })
+        };
+        let mut found = vec![place("a-row", "src/a-row.ts", "R-A")];
+        if !RULINGS.lock().expect("rulings").is_empty() {
+            found.push(place(
+                "departure-key",
+                "src/departed-place.ts",
+                "ARCH-PAR-1",
+            ));
+        }
+        review_stub::rows(&found, &[])
+    })
+    .await;
     set_inspection(&split_report_json());
     let mut m = Mounted::mount(screen);
-    m.pump(700).await;
-    // The Review lanes, on the Queue lane.
-    m.click("id=review-open");
-    m.until("the review shell is up", |h| {
-        h.contains("review-strip") || h.contains("Review progress")
-    })
-    .await;
-    m.until("the lane tabs are drawn", |h| {
-        h.contains("review-lane-escalations")
-    })
-    .await;
-    m.click("id=review-lane-escalations");
-    m.pump(400).await;
-    assert!(!m.html().contains("departed-place"), "{}", m.html());
+    m.until("the table", |h| review_stub::under(h, "all") == Some(1))
+        .await;
     // The hub on the split, and Accept.
     m.forget();
     let hub = m.context::<crate::cockpit::viewer::ViewerHubOpen>();
@@ -1066,14 +1026,19 @@ async fn accepting_on_a_split_posts_the_ruling_and_the_queue_lane_shows_the_depa
     m.until("the hub shows the split", |h| h.contains("rule-hub-modal"))
         .await;
     m.click("data-control=accept");
-    let html = m
-        .until("the Queue shows the departure", |h| {
-            h.contains("departed-place")
-        })
-        .await;
+    m.until("the table has the departure", |h| {
+        review_stub::under(h, "all") == Some(2)
+    })
+    .await;
     let sent = posts(&server, "/api/projects/p1/standards").await;
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["choice"], json!({"accept": {"option_id": "par"}}));
+    review_stub::go_to(&m.vdom, "departure-key", "ARCH-PAR-1");
+    let html = m
+        .until("the departure in the pane", |h| {
+            h.contains("src/departed-place.ts:11")
+        })
+        .await;
     assert!(
         !html.contains("split rule needs a decision"),
         "the line no longer says the rule needs a decision: {html}"

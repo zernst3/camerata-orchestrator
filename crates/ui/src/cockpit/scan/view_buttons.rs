@@ -17,6 +17,7 @@ pub(in crate::cockpit) fn ViewButtons(
     table_id: Option<String>,
     on_pick: Callback<InspectionView>,
 ) -> Element {
+    let table = try_use_context::<crate::cockpit::one_table::KeptTable>();
     rsx! {
         div {
             class: "kind-switch",
@@ -29,6 +30,10 @@ pub(in crate::cockpit) fn ViewButtons(
                     || m.contains(Modifiers::META);
                 if let Some(next) = view_for_key(&e.key().to_string(), claimed, false, &counts) {
                     on_pick.call(next);
+                    // A press on `1` is a wish to work in the table: the arrows are its own now.
+                    if let (InspectionView::Queue, Some(mut table)) = (next, table) {
+                        table.wants_keyboard.set(true);
+                    }
                 }
             },
             for (view , count) in view_buttons(&counts) {

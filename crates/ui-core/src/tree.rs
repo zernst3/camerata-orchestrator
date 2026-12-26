@@ -23,6 +23,7 @@ pub mod facets;
 pub mod feed;
 pub mod jump;
 pub mod keys;
+pub mod loaded;
 pub mod order;
 pub mod place;
 pub mod resume;

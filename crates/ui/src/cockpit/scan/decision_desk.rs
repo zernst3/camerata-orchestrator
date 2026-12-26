@@ -10,6 +10,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use camerata_api_types::decisions::NewDecisionReq;
+use camerata_ui::review_io::{WaitingDecisions, WaitingRows};
 use camerata_ui_core::decision_queue::DecisionQueue;
 use camerata_ui_core::decision_sync::SyncOutcome;
 use camerata_ui_core::decisions::{Availability, DraftQueue};
@@ -54,6 +56,8 @@ pub(super) struct DeskScreen {
     pub(super) stored: Signal<u32>,
     /// Bumped when the store changed, so the counts and the release gate are read again.
     pub(super) refresh: Signal<u32>,
+    /// Bumped when what waits may have changed, so the one table says it on the rows.
+    pub(super) waiting: Signal<u32>,
     pub(super) toasts: Signal<Vec<crate::toast::Toast>>,
 }
 
@@ -141,6 +145,7 @@ impl DecisionDesk {
                 screen.stored += 1;
                 screen.refresh += 1;
             }
+            screen.waiting += 1;
         }
         self.tell_gave_way(&read.gave_way);
     }
@@ -179,7 +184,29 @@ impl DecisionDesk {
             }
             desk.tell_unsent(false);
             desk.sending.set(false);
+            // The table left its reading to this: the pages it asked for meanwhile found no server.
+            if let Some(mut screen) = desk.screen.get() {
+                screen.refresh += 1;
+                screen.waiting += 1;
+            }
         });
+    }
+
+    /// The queue changed the row `key` for the one table: the screen's copy follows, and the
+    /// change is sent.
+    fn follow(&self, key: &str) {
+        if let Some(mut screen) = self.screen.get() {
+            if self.shows.get() {
+                let now = self.queue.shows(key);
+                let mut shown = screen.dispositions.write();
+                match now {
+                    Some(d) => shown.insert(key.to_string(), d),
+                    None => shown.remove(key),
+                };
+            }
+            screen.waiting += 1;
+        }
+        self.store_what_waits();
     }
 
     /// Send what waits now. `false` when the store did not answer.
@@ -276,5 +303,79 @@ impl DecisionDesk {
                 None => self.unread.borrow_mut().push(text),
             }
         }
+    }
+}
+
+/// The desk of the screen that is up, for the one table's decisions without an answer. It outlives
+/// the screen like the desk does: a request that is still out when the reviewer leaves the results
+/// hands its decision to the desk all the same.
+#[derive(Clone, Default)]
+pub(super) struct TableDesk(Rc<RefCell<Option<DecisionDesk>>>);
+
+impl TableDesk {
+    pub(super) fn set(&self, desk: &DecisionDesk) {
+        self.0.replace(Some(desk.clone()));
+    }
+
+    fn desk(&self) -> Option<DecisionDesk> {
+        self.0.borrow().clone()
+    }
+
+    fn change(&self, key: &str, change: impl Fn(&DecisionQueue, &str)) {
+        if let Some(desk) = self.desk() {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            change(&desk.queue, &now);
+            desk.follow(key);
+        }
+    }
+}
+
+impl WaitingDecisions for TableDesk {
+    fn keep(&self, req: &NewDecisionReq, sent: bool) -> bool {
+        let desk = self.desk().filter(|desk| desk.queue.keep(req, sent));
+        if let Some(desk) = &desk {
+            desk.follow(&req.key);
+        }
+        desk.is_some()
+    }
+
+    fn keep_undo(&self, decision_id: &str) -> bool {
+        let Some(desk) = self.desk() else {
+            return false;
+        };
+        let key = desk.queue.keep_undo(decision_id);
+        if let Some(key) = &key {
+            desk.follow(key);
+        }
+        key.is_some()
+    }
+
+    fn undo(&self, key: &str) {
+        self.change(key, |queue, now| queue.undo_waiting(key, now));
+    }
+
+    fn unresolve(&self, key: &str) {
+        self.change(key, |queue, now| queue.unresolve_waiting(key, now));
+    }
+
+    fn rows(&self) -> WaitingRows {
+        self.desk()
+            .map(|desk| desk.queue.waiting_rows())
+            .unwrap_or_default()
+    }
+
+    fn decided(&self, key: &str) -> bool {
+        self.desk()
+            .is_some_and(|desk| desk.queue.shows(key).is_some())
+    }
+
+    fn stored_on(&self, key: &str) -> String {
+        self.desk()
+            .map(|desk| desk.queue.stored_on(key))
+            .unwrap_or_default()
+    }
+
+    fn busy(&self) -> bool {
+        self.desk().is_some_and(|desk| desk.sending.get())
     }
 }
