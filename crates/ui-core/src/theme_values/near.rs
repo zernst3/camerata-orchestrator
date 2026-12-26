@@ -6,7 +6,7 @@ use super::Near;
 
 /// Over every row, so that a change by hand is noticed.
 #[cfg(test)]
-pub const CHECKSUM: u64 = 0x9cd02300be28f8a4;
+pub const CHECKSUM: u64 = 0x3d230481eea067cc;
 
 const fn near(name: &'static str, of: &'static str, today: &'static str) -> Near {
     Near { name, of, today }
@@ -49,7 +49,6 @@ pub const NEAR: &[Near] = &[
     near("panel-solid-near-18", "panel-solid", "#1a1917"),
     near("panel-solid-near-19", "panel-solid", "#1b1813"),
     near("panel-solid-near-20", "panel-solid", "#1d1913"),
-    near("well-near-1", "well", "#121110"),
     near("well-near-2", "well", "#15140f"),
     near("well-near-3", "well", "#111110"),
     near("well-near-4", "well", "#16130f"),

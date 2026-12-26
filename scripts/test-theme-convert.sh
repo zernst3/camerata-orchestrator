@@ -32,12 +32,14 @@ for kind in ("good", "warn", "danger", "info", "question"):
 today = {"text": "#f1ede9", "action-line": "#ca8a04", "selected": "#ca8a04", "hover-outline": "#ca8a04",
          "focus": "#ca8a04", "danger": "#f87171", "size-body": "13px", "space-4": "8px",
          "corner-small": "5px", "time-hover": "0.25s", "badge-special": "#f87171",
+         "window": "radial-gradient(circle,#242220 0%,#121110 100%)",
          "raise-control": "0 2px 6px rgba(0,0,0,0.4)", "selected-fill-low": "rgba(80,50,0,0.6)",
          "selected-low": "#ca8a04"}
-kinds = {"size-body": "TextSize", "space-4": "Space"}
+kinds = {"window": "Paint", "size-body": "TextSize", "space-4": "Space"}
+rules = {"badge-special": {"rule": [".badge.special", "color"]}, "window": {"rule": [".stage", "background"]}}
 names |= set(today)
 json.dump({"values": [{"name": n, "css": f"--cam-{n}", "group": "All", "kind": kinds.get(n, "Color"),
-                       "what": n, "source": {"rule": [".badge.special", "color"]} if n == "badge-special" else {},
+                       "what": n, "source": rules.get(n, {}),
                        "today": today.get(n, f"none-{n}")} for n in sorted(names)], "near": []},
           open(sys.argv[2], "w", encoding="utf-8"))
 PY
@@ -177,6 +179,10 @@ printf '%s\n' "$root .a { color: #f00a; }" > "$T/odd.css"
 run "$T/odd.css" convert --out "$T/none.rs" && fail "a new value was accepted"
 has "$T/out" '#ff0000aa  (would be danger-near-'
 lacks "$T/out" Traceback
+
+scenario="a whole shading with a name goes as one"
+accepted '.stage { background: var(--cam-window); }' \
+  "$root .stage { background: radial-gradient(circle, #242220 0%, #121110 100%); }"
 
 scenario="a fixed amber on something selected means the selection"
 accepted '.pick.on { background: linear-gradient(var(--cam-selected-fill-low), ' \

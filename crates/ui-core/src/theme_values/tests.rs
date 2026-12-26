@@ -44,7 +44,7 @@ fn pair(text: &str, on: &[&'static str], least: f64) -> Pair {
 /// the window, because the 3D background can put either behind it.
 fn pairs() -> Vec<Pair> {
     let mut all = Vec::new();
-    for window in ["window", "window-brightest"] {
+    for window in ["window", "window-brightest", "window-darkest"] {
         let page = [window, "page-tint"];
         let panel = [window, "page-tint", "panel"];
         for text in [
@@ -790,7 +790,7 @@ const NOT_IN_THE_PREVIEW: &str = "\
     selected-low severity-critical-edge severity-critical-row severity-high-edge \
     severity-info-edge severity-low-edge severity-medium-edge shade sheen side-tint size-field \
     size-figure size-mark size-title space-1 time-move time-touch warn-solid warn-strong \
-    window-brightest";
+    window-brightest window-darkest";
 
 #[test]
 fn the_preview_shows_every_value() {

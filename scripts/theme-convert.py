@@ -675,6 +675,11 @@ class Converter:
         return True
 
     def colours(self, d, whole, place):
+        # A whole shading that has a name goes as one: its ends alone would say less.
+        name = self.names.explicit(d, whole)
+        if name and self.names.values[name]["kind"] == "Paint":
+            self.put(d, 0, len(whole), self.names.name(name, whole))
+            return
         seen = readable(whole)
         # A colour behind the comma of a variable that is set is never used, and goes with it.
         old = [(m.start(), m.end(), m[1]) for m in VAR.finditer(seen)

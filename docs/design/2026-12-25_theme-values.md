@@ -7,7 +7,7 @@ the selector). Nothing in the running app uses any of it yet.
 
 | What | Where |
 |---|---|
-| The values: 232 names, each with today's, the sci-fi and the light value | `crates/ui-core/src/theme_values/` |
+| The values: 240 names, each with today's, the sci-fi and the light value | `crates/ui-core/src/theme_values/` |
 | Their tests | `theme_values/tests.rs`, `theme_values/style_source_tests.rs` |
 | The converter and its test | `scripts/theme-convert.py`, `scripts/test-theme-convert.sh` |
 | The comparison in a real browser | `scripts/theme-compare.cjs` |
@@ -20,31 +20,57 @@ the selector). Nothing in the running app uses any of it yet.
   around what isn't selected, light from the left, orange only for the selection, small spaced
   headings, a screen that steps back under an overlay. Names, pictures, sounds and fonts of any
   existing work are not used.
-- **Cantus Works** takes 108 of its 232 values from the brand guide in this repository
+- **Cantus Works** takes 111 of its 240 values from the brand guide in this repository
   (`2026-10-27_pdf-brand-guide.md`). Each names its brand colour in the code, and a test looks it up
-  in the guide. The other 124 are marked as a proposal there, because a guide for a printed report
+  in the guide. The other 129 are marked as a proposal there, because a guide for a printed report
   says nothing about hover, warnings or a table.
 - **A theme changes only the look.** Text sizes and spacing are the same in all three, and a test
   holds that. In the preview only the width of a word and its button differs, by the font.
 
 ## 2. What the tests hold, and one place where the answer is no
 
-Every look has every name. In the two new looks all text, every severity, every decision and every
-marker reaches the contrast of WCAG AA (4.5 for text, 3 for lines and signs that carry a meaning), on
-a line at rest, pointed at and selected. Severities also differ by a sign and by the word.
+Every look has every name. In the two new looks **every pair of names the tests know** reaches the
+contrast of WCAG AA: 4.5 for text, 3 for lines and signs that carry a meaning. The pairs are the texts,
+severities, decisions and markers on the page, on a panel, on a panel in a panel, on an overlay, and on
+a table line at rest, pointed at, selected, held and carried, over the darkest and the brightest
+background. Severities also differ by a sign and by the word.
 
-**Today's look does not reach AA in 38 places.** It is kept as it is, so the test lists these places
-and fails when one is added. The clear ones: the decision words on the selected table line (2.2 to
-2.6), white on the amber button (2.9) and on the green one (3.3), and the red "held" word on the
-selected line (1.8). Step 3 of the plan repairs them, if the owner agrees.
+**That is not yet "all text in the app".** Which names really meet on a screen is only seen there. The
+review measured 16,086 texts on the gallery pages with an earlier state of these values: 8 to 24 per
+run were too faint in the sci-fi look and 56 in the light one, mostly the carried lines at 65%
+opacity. Those have their own colour now, and the pairs behind the rest were added. It was not measured
+again. Steps 5 and 9 measure it on the pages themselves.
+
+- Words of a control that is switched off are left out, as WCAG allows. So is the soft ring outside the
+  focus line: the line itself reaches 3 wherever the keyboard can be.
+- **A selected line one points at shows only the light of the selection.** Both lights together would
+  bring some words down to 3.0. The preview does it that way, and step 6 has to.
+
+**Today's look does not reach AA for 51 pairs of names.** It is kept as it is, so the test lists them
+and fails when one is added. A pair is no place: the review counted about 900 texts on the gallery pages
+that are too faint today, and some are on no list, such as the count on the active tab (2.2), "4 held"
+(2.3) and "164 sites" (2.9) on a group line. An empty list would not mean that everything is readable.
+The clear ones: the decision words on the selected table line (2.2 to 2.6), white on the amber button
+(2.9) and on the green one (3.3), and the red "held" word on the selected line (1.8). Step 3 repairs
+them, if the owner agrees.
+
+The tests also notice when a severity looks like a graver one, two decisions share a colour, the light
+of the selection, the pointer or the keyboard is gone, today's table differs from the library's dark
+style, a near duplicate is changed by hand, or the preview loses a rule.
 
 What the drawn background adds behind today's text while it turns was not measured. For the 3D
-background there is a value, `window-brightest`: the background may never be lighter than that
-behind text.
+background there are two values: behind text it may never be lighter than `window-brightest` nor
+darker than `window-darkest`. The first matters in a dark look, the second in the light one.
 
 If another change edits a value of `style.rs` that has a name here, the test
 `today_is_what_the_stylesheet_says` fails and says which. The repair is one line: write the new value
-into the table. New colours without a name break nothing before the conversion.
+into the table. New colours without a name break nothing before the conversion. After it,
+`scripts/theme-convert.py left` finds them.
+
+**For whoever merges second, this branch or the 3D machine** (`claude/bombe-3d`): three rows in
+`motion.rs`, `machine-cabinet`, `machine-drum-face` and `machine-shadow`, name rules of the drawn
+machine as their source, and the 3D machine deletes those rules. The test above then fails. The repair:
+write the three as `new_here(...)` with the values the 3D machine starts with.
 
 ## 3. What the reading of `style.rs` turned up
 
@@ -59,7 +85,7 @@ into the table. New colours without a name break nothing before the conversion.
 4. **Leftovers of an old light look:** pale grounds such as `#fef2f2`, `#fffbeb` and `#eef6f0` with
    dark text on a dark page. In the new looks they fall into the message colours.
 5. **All decisions share one green.** To give each its own colour, the table needs one class per
-   decision (step 5).
+   decision (step 4).
 6. **Most values are near duplicates.** 348 colours are used 953 times, among them 12 reds for the
    same kind of text and 21 faint reds behind it.
 
@@ -87,66 +113,115 @@ It reads what each place is for: which property, whether the rule is about point
 a selection, whether it is a button or a panel. So the one amber of today becomes `action`,
 `hover-outline`, `focus` or `selected`, which are four different colours in the sci-fi look. A value
 that is close to a named one becomes a near duplicate: exact today, the named value in the new looks.
-It writes nothing when a value has no name yet or when a single declaration says something else than
-before.
+The stripes of a held line, the light that runs over a loading line and the ground of something
+selected keep names of their own.
+
+It writes nothing and says why when
+
+- a value has no name yet, or a single declaration says something else than before;
+- an old variable such as `--accent` is also set inside a rule, or in a second `:root` for narrow
+  windows: one value cannot stand for both;
+- a value has a slip in it, such as `color: #dc2626 foo`. The browser ignores it today and would not
+  any more once a variable stands in it.
+
+Quoted text and addresses in `url()` are never touched. `scripts/theme-convert.py left` says whether
+anything is left to convert and fails if so. `theme-compare.cjs` now also puts an element for every
+selector on one page and compares it under the whole stylesheet, wide, and narrow with reduced motion:
+only there does one rule override another.
 
 **Proven on a copy** of `style.rs` as of `ab166bff0`:
 
 - 5,885 places changed, every declaration says the same with the variables written out;
-- in Chromium all 2,761 rules, laid on an element, and all 42,787 elements of 110 gallery pages
-  compute to the same styles;
-- a second run changes nothing, and an older `style.rs` converts as well (it needed one new name);
+- in Chromium all 2,761 rules, each laid on an element, 2,750 elements under the whole stylesheet, and
+  all 42,787 elements of 110 gallery pages compute to the same styles. For 7 selectors no element was
+  made, those with `:has()`, `:nth-child()` or `:not(:last-child)`; the first comparison covers them;
+- a second run changes nothing, and the `style.rs` of `feat/one-singular-table` and of
+  `claude/bombe-3d` need no new name;
+- the tests of `ui-core` pass before and after the conversion;
 - with the sci-fi and the light values put into the converted copy, the triage tree and the findings
   screen already show the new looks, except for the tables (finding 1, step 2).
 
-**Left as it is, on purpose:** widths, heights and places, 24 animations by name, the 105 colours of
-the drawn machine (the 3D background replaces it) and the table names outside `:root`. The terminal's
-colours are in `terminal.rs`, not in `style.rs`.
+**Left as it is, on purpose:** widths, heights and places, 24 animations by name, 10 negative margins,
+16 lengths in `calc()`, the 105 colours of the drawn machine (the 3D background replaces it) and the
+table names outside `:root`. Also left, though `style.rs` has none today: colours by name such as
+`red`, `hsl()` and its like, and numbers with their unit in capitals. The script counts what it leaves
+and says so. The terminal's colours are in `terminal.rs`, not in `style.rs`.
 
 ## 5. The build plan
 
-After the first version and the new navigation. One pull request each, in this order. Every step
+After the first version and story E4 of the new navigation, the last one. Step 1 waits until no open
+branch edits `style.rs`: it touches almost every line. One pull request each, in this order. Every step
 runs format, clippy, the tests of `ui-core` and `ui`, and the image tests at 1440 and 1000 wide, as
 [#1661](https://github.com/zernst3/camerata-orchestrator/issues/1661) asks.
 
+**What the navigation already builds:** story E1 the row of keys, story E2 the sliding screens, the
+overlay that lets the screen step back, and reduced motion for them. This plan builds none of it again,
+it only turns their fixed values into the shared ones.
+
 | Step | What it does | How it proves itself |
 |---|---|---|
-| 1. Convert | Run `names`, look at the new ones, run `convert --in-place`. Tests that search for text in the stylesheet (24 files mention it) look for the names instead. | `check` and `theme-compare` find no difference. **No picture changes.** |
-| 2. Tables | Tables take our values through the library's custom theme, and the `!important` rule goes. Today's values are the ones seen now. | No picture changes. A test that a table has every `--chorale-*` name from our set. Click-through: hover, selection, keyboard. |
-| 3. Calm and contrast | "Reduce motion" stops every animation. The 38 faint places of today's look are repaired. | A test with the setting on finds nothing running. The list of faint places is empty. The changed pictures are shown. |
-| 4. Selector and light look | Settings gets the choice, kept per person. The window carries `data-look`. The Cantus Works look is the first to choose from. | Every image test runs in both looks. Click-through: choose, restart, still chosen; a damaged setting falls back to today. |
-| 5. Decisions and signs | Each decision and each severity takes its own value and its sign. | Today's pictures stay. A picture of all badges on the three kinds of line, in every look. |
-| 6. The light on a line | One band across the whole line. The library paints the selected ground on every cell again, so a band that fades out needs a hook there: first an issue in the library. The column names stay nearly solid, because lines scroll under them. | Pictures of hover and selection in every look; the table's click-through with each look on. |
-| 7. Screens and overlays | A screen slides in, and only an overlay tints, blurs and lets the screen step back. All times are values. | Click-through by mouse and keyboard: open, close, the keyboard returns. With reduced motion nothing moves. |
-| 8. Background | The one 3D machine ([#1176](https://github.com/zernst3/camerata-orchestrator/issues/1176)) takes the four values: cabinet, drum face, light, shadow strength. | A picture in every look. A measurement that it stays under `window-brightest`, also while it turns. |
-| 9. Sci-fi look | It appears in the selector. The row of keys and the menu's light are already there from the navigation; the look only colours them. | Every image test in all three looks. The same click-throughs pass with each look on. Positions of the main parts are equal in all three. |
+| 1. Convert | Run `names`, look at the new ones, run `convert --in-place`. Five tests of `ui` search for the old text and look for the names instead: `gallery/export_states`, `gallery/tree_states`, `review_settings` and `scan/held_rows_tests.rs` hold them. | `check` and `theme-compare` find no difference, and `left` finds nothing left; it runs with the script tests from then on. **No picture changes.** |
+| 2. Tables | Tables take our values through the library's custom theme, and the `!important` rule goes. Today's values are the ones seen now. A carried line gets the rule for `row-carried-text`. | No picture changes. A test that a table has every `--chorale-*` name from our set. Click-through: hover, selection, keyboard. |
+| 3. Calm and contrast | The 24 animations that go by name stop with reduced motion too. The faint texts of today's look are repaired. | A test with the setting on finds nothing running. The faint texts are measured on the gallery pages, not only on the list of pairs. The changed pictures are shown. |
+| 4. Decisions and signs | Each decision takes its own value, and each severity and decision its sign. The nine signs for decisions are not among the values yet and are added here. | Today's pictures stay. A picture of all badges on every kind of line, in every look, also as people with red-green blindness see it. |
+| 5. Selector and light look | Settings gets the choice, kept per person. `<html>` carries `data-look`, see below. The Cantus Works look is the first to choose from. Until step 8 it shows no machine, because the drawn one is dark. | Every image test runs in both looks. The contrast of every text is measured on the gallery pages. Click-through: choose, restart, still chosen; a damaged setting falls back to today. |
+| 6. The light on a line | One band across the whole line. The library paints the selected ground on every cell again, so a band that fades out needs a hook there: first an issue in the library. Pointing at a selected line adds no second light. The column names stay nearly solid, because lines scroll under them. | Pictures of hover, selection and both at once in every look; the table's click-through with each look on. |
+| 7. Screens and overlays | The times, distances and tints story E2 wrote become values. | No picture changes in today's look. With reduced motion nothing moves, in every look. |
+| 8. Background | The one 3D machine ([#1176](https://github.com/zernst3/camerata-orchestrator/issues/1176)) takes the four values: cabinet, drum face, light, shadow strength. The light look gets its machine. | A picture in every look. A measurement that it stays between `window-darkest` and `window-brightest`, also while it turns. |
+| 9. Sci-fi look | It appears in the selector. The row of keys and the menu's light are already there from the navigation; the look only colours them. | Every image test in all three looks, and the contrast measured as in step 5. The same click-throughs pass with each look on. Positions of the main parts are equal in all three. |
 | 10. Tidy up | Near duplicates that nobody can tell apart become one value in today's look too. The terminal takes the shared values. | The changed pictures are shown side by side. |
 
-Steps 5 to 8 can go side by side once 4 is in. The number of image tests grows with every look, so
-step 4 also measures how long they take and splits them if needed.
+**`data-look` has to stand on `<html>`.** About 1,250 places read an old name such as `--ink`, and those
+are worked out on `:root`. With `data-look` on a `div` inside the page they keep today's colours, and a
+chip of the light look has nearly white words on white. `css_variables` says so, and the preview's
+blocks are written for `:root[data-look="..."]`, so they do nothing anywhere else.
+
+**Why the signs come before the light look:** its medium, low and info share one text colour, and
+"tech debt now" and "out of date" are both brown. In the sci-fi look "false positive" and "put back" meet
+for people with red-green blindness. A sign settles all of these.
+
+Steps 6 to 8 can go side by side once 5 is in. The number of image tests grows with every look, so
+step 5 also measures how long they take and splits them if needed.
 
 ## 6. Questions for the owner
 
 1. **In the menu: does the light fade in on the line one points at, or does a bar slide along?** Both
    are in the preview, at the top. *Recommendation: fade.* It is the same everywhere, in the menu,
    the table and overlays, and nothing runs across the screen when the mouse crosses the menu.
-2. **High findings are orange today. May they be yellow in the sci-fi look?** Orange means "selected"
-   there and nothing else. *Recommendation: yes.* Critical stays red, medium becomes light blue.
-3. **In the light look, are critical findings the bright blue of the client report, or red?** The
-   brand guide has one strong colour, and the report uses that blue. *Recommendation: the blue*, so
-   that app and report say the same; the sign and the word help.
-4. **Which font for the sci-fi look?** Nothing is downloaded, so it uses the narrow fonts a computer
-   already has, and looks a little different on each system. *Recommendation: start like that* and
-   decide on a font of our own after seeing it in the app.
+2. **In the sci-fi look orange means "selected" and nothing else. May high findings be yellow there,
+   and the escalated marker light blue?** Today both are orange or amber. If both turn yellow, yellow
+   means too much. *Recommendation: yes to both.* The preview still shows escalated in yellow.
+3. **In the light look, are critical findings red, or the bright blue of the client report?**
+   *Recommendation: red.* The blue is also the colour of the line around what the keyboard is on, and a
+   critical line would have a blue badge beside the red bar of a held one. The preview still shows the
+   blue, because the brand guide has no red.
+4. **Held lines have red stripes today. Do they keep them in the new looks?** *Recommendation: yes,
+   fainter,* as in the preview. They tell a held line without colour.
 5. **May today's look change a little for readability (step 3)?** *Recommendation: yes*, as a step of
    its own with pictures of before and after.
+
+Each answer changes only values in `crates/ui-core/src/theme_values/findings.rs`, followed by the
+command that writes the preview again:
+
+| Answer | What to write |
+|---|---|
+| Escalated in light blue, sci-fi | `marker-escalated-fill` and `marker-escalated-edge`: `#8fcaff` |
+| Critical in red, light | `severity-critical` and `-edge`: `#A3262A`; `-fill`: `#FAECEC`; `-line`: `rgba(163,38,42,0.45)`; `-row`: `rgba(163,38,42,0.03)`; each as `proposal(...)` |
+| No stripes | `row-held-stripe` and `row-held-stripe-low`: `transparent` in the new looks, and take the first out of the test of what has to show |
+
+The first two were tried with the tests, and every pair stays readable.
+
+Decided here unless the owner objects: the light look waits until every severity and decision has its
+sign, and the sci-fi look starts with the narrow fonts a computer already has. Nothing is downloaded, so
+it looks a little different on each system. A font of our own can be chosen after seeing it in the app.
 
 ## 7. What was not checked
 
 - The app itself was not run with a new look. The trial used the gallery pages with the converted
   copy, in Chromium on Linux. The app's own window on a Mac draws with another engine.
-- The tests of `crates/ui` were not run against a converted `style.rs`. Step 1 will have to change
-  some that search for exact text.
+- The tests of `crates/ui` were not run here against a converted `style.rs`. The review ran them: five
+  fail, only because they search for the old text (step 1).
+- The contrast of the texts on the gallery pages was not measured again after the last changes.
 - The narrow fonts of the sci-fi look are not on the machine that made the pictures, so the preview
   was seen with a wider font than it will have on a Mac.
 - The background in the preview is a flat stand-in for the 3D machine.
@@ -181,13 +256,14 @@ same purpose.
 | `text-disabled` | The words of a control that is switched off. | `#8c8075` | 0 |  |
 | `text-on-solid` | Words on a filled button or a filled message. | `#fff` | 30 | `#1a1816` 1 |
 | `ground` | The lowest layer of a page and what sits directly on it. | `#1a1816` | 1 |  |
-| `window` | The whole window, behind everything. | `radial-gradient(circle at center, #242220 0%, #121110 100%)` | 0 |  |
-| `window-brightest` | The brightest the background may get behind text. The 3D background has to stay under it, also while it runs. | `#242220` | 1 |  |
+| `window` | The whole window, behind everything. | `radial-gradient(circle at center, #242220 0%, #121110 100%)` | 1 |  |
+| `window-brightest` | The brightest the background may get behind text. The 3D background has to stay under it, also while it runs. | `#242220` | 0 |  |
+| `window-darkest` | The darkest the background may get behind text, which is what matters in a light look. | `#121110` | 0 |  |
 | `page-tint` | One layer over the background so that text on a page can be read. | `rgba(20,18,17,0.66)` | 1 |  |
 | `side-tint` | The denser layer under a side panel. | `rgba(20,18,17,0.92)` | 2 | `rgba(26,24,22,0.78)` 4, `rgba(26,24,22,0.5)` 3, `rgba(20,18,17,0.97)` 2, `rgba(26,24,22,0.55)` 2, `rgba(16,13,11,0.1)` 1, `rgba(22,20,18,0.65)` 1, `rgba(26,24,22,0.72)` 1, `rgba(26,24,22,0.92)` 1 |
 | `panel` | A group of things that belong together, on the page. | `rgba(26,24,22,0.78)` | 114 |  |
 | `panel-solid` | Something that lies over the page and must not show it: a menu, a small dialog. | `#16130f` | 1 | `#2e2a25` 5, `#1d1913` 4, `#57534e` 4, `#fef2f2` 3, `#fffbeb` 3, `#1b1a18` 2, `#f0fdf4` 2, `#1a1715` 1, `#1a1917` 1, `#1b1813` 1, `#2c2a24` 1, `#e2e8f0` 1, `#e2f1e7` 1, `#e8f5e9` 1, `#ece9e3` 1, `#eef4fb` 1, `#eef6f0` 1, `#f0faf3` 1, `#fff5f5` 1, `#ffffff` 1 |
-| `well` | Set into the page: code, a log, the inside of a field. | `#11100f` | 10 | `#16130f` 5, `#120f0c` 2, `#111110` 1, `#121110` 1, `#15140f` 1 |
+| `well` | Set into the page: code, a log, the inside of a field. | `#11100f` | 10 | `#16130f` 5, `#120f0c` 2, `#111110` 1, `#15140f` 1 |
 | `control` | A button at rest, and the lighter end of its shading. | `#2a2825` | 7 | `#242220` 4, `#333028` 4, `#2e2d2a` 3, `#2f1a1a` 2, `#3a3834` 1 |
 | `control-low` | The darker end of a button's shading. | `#1c1a18` | 7 | `#1f1010` 2, `#11100f` 1, `#1b1a18` 1 |
 | `control-quiet` | A chip, a tab or a small choice at rest. | `rgba(26,24,22,0.78)` | 36 |  |
@@ -199,6 +275,8 @@ same purpose.
 | `divider-soft` | A line between two rows of the same list. | `#252220` | 1 |  |
 | `shade` | The dark side of something that stands out. | `rgba(0,0,0,0.5)` | 0 | `rgba(0,0,0,0.22)` 2, `rgba(0,0,0,0.25)` 2, `#00000033` 1, `rgba(0,0,0,0.02)` 1, `rgba(0,0,0,0.08)` 1, `rgba(0,0,0,0.18)` 1, `rgba(0,0,0,0.2)` 1, `rgba(0,0,0,0.35)` 1, `rgba(0,0,0,0.4)` 1, `rgba(0,0,0,0.55)` 1, `rgba(0,0,0,0.7)` 1, `rgba(0,0,0,0.75)` 1 |
 | `sheen` | The thin light on the upper edge of something that stands out. | `rgba(255,255,255,0.04)` | 6 | `rgba(255,255,255,0)` 6, `rgba(255,255,255,0.1)` 3, `rgba(255,255,255,0.05)` 2, `rgba(255,255,255,0.25)` 2, `rgba(255,255,255,0.06)` 1, `rgba(255,255,255,0.07)` 1, `rgba(255,255,255,0.08)` 1, `rgba(255,255,255,0.12)` 1, `rgba(255,255,255,0.35)` 1 |
+| `loading` | A row that is still loading. | `rgba(140,128,117,.10)` | 2 |  |
+| `loading-light` | The light that runs over a row while it loads. | `rgba(140,128,117,.22)` | 1 |  |
 | `key-text` | A key in the row of keys at the bottom. | `#c2b7ad` | 0 |  |
 | `key-line` | The edge around a key in the row of keys. | `#2e2a25` | 0 |  |
 
@@ -211,7 +289,7 @@ same purpose.
 | `action-text` | Words that do something or stand out: a link, a count. | `#ca8a04` | 24 |  |
 | `action-text-low` | The quieter form of such words. | `#b07803` | 55 |  |
 | `action-line` | A line that points something out without selecting it. | `#ca8a04` | 55 | `#b07803` 7, `#efd9d0` 6, `#e5c9bd` 4 |
-| `action-fill` | A faint ground that points something out. | `rgba(202,138,4,0.12)` | 73 | `rgba(202,138,4,0.3)` 2, `rgba(200,105,74,0.22)` 1, `rgba(200,105,74,0.28)` 1, `rgba(200,105,74,0.34)` 1, `rgba(202,138,4,0.35)` 1, `rgba(202,138,4,0.55)` 1, `rgba(202,138,4,0.7)` 1 |
+| `action-fill` | A faint ground that points something out. | `rgba(202,138,4,0.12)` | 73 | `rgba(202,138,4,0.3)` 2, `rgba(200,105,74,0.22)` 1, `rgba(200,105,74,0.28)` 1, `rgba(200,105,74,0.34)` 1, `rgba(202,138,4,0.35)` 1 |
 | `hover-action` | The filled button while one points at it. | `#b07803` | 13 | `#dba012` 4 |
 | `hover-text` | Words while one points at them. | `#b07803` | 19 | `#ca8a04` 3 |
 | `hover-outline` | The edge of a control while one points at it. | `#ca8a04` | 33 | `#b07803` 9 |
@@ -220,12 +298,13 @@ same purpose.
 | `focus` | The line around what the keyboard is on. | `#ca8a04` | 13 | `#4a90e2` 5, `#b07803` 2, `#ea580c` 1 |
 | `focus-ring` | The soft ring outside that line. | `rgba(202,138,4,0.12)` | 9 | `rgba(234,88,12,0.35)` 1 |
 | `selected` | The ground of the one thing that is selected, where it is a button or a tab. | `#ca8a04` | 15 |  |
-| `selected-low` | The same ground where it has to be one colour, because it is one end of a shading. | `#ca8a04` | 1 |  |
+| `selected-low` | The same ground where it has to be one colour, because it is one end of a shading. | `#ca8a04` | 0 |  |
+| `selected-fill-low` | The faint ground of what is selected where it is one end of a shading. | `rgba(80,50,0,0.6)` | 1 | `rgba(202,138,4,0.12)` 4, `rgba(202,138,4,0.55)` 1, `rgba(202,138,4,0.7)` 1, `rgba(30,20,0,0.55)` 1, `rgba(40,25,0,0.35)` 1, `rgba(40,25,0,0.5)` 1, `rgba(60,40,0,0.65)` 1, `rgba(80,50,0,0.45)` 1 |
 | `selected-text` | Words on that ground. | `#fff` | 15 |  |
-| `selected-fill` | The ground of the selected line of a list. | `rgba(202,138,4,0.12)` | 8 |  |
+| `selected-fill` | The ground of the selected line of a list. | `rgba(202,138,4,0.12)` | 8 | `rgba(202,138,4,0.18)` 1, `rgba(217,158,22,0.18)` 1, `rgba(40,32,0,0.65)` 1 |
 | `selected-ink` | Words of the selected thing where it has no ground of its own. | `#ca8a04` | 2 | `#b07803` 4 |
-| `selected-outline` | The edge all the way around what is selected. | `#ca8a04` | 26 | `#b07803` 1 |
-| `selected-edge` | The bar on one side of what is selected. | `#ca8a04` | 6 | `rgba(202,138,4,0.12)` 4 |
+| `selected-outline` | The edge all the way around what is selected. | `#ca8a04` | 28 | `#b07803` 1 |
+| `selected-edge` | The bar on one side of what is selected. | `#ca8a04` | 5 | `#d99e16` 1, `#ea580c` 1 |
 | `selected-glow` | Light around the bar of what is selected. | `none` | 0 |  |
 | `good` | Words that say something is right or done. | `#4ade80` | 14 | `#2f8f5b` 12, `#166534` 3, `#15803d` 2, `#2e7d32` 2, `#14532d` 1, `#2f7d3f` 1, `#86efac` 1, `#99f6e4` 1 |
 | `good-strong` | The stronger form, for a sign or a bar. | `#16a34a` | 20 | `#2f8f5b` 5, `#14532d` 1, `#22c55e` 1 |
@@ -233,14 +312,14 @@ same purpose.
 | `good-fill` | The faint ground under such words. | `rgba(22,163,74,0.18)` | 7 | `rgba(22,163,74,0.1)` 4, `rgba(22,163,74,0.12)` 2, `#bbf7d0` 1, `#dcfce7` 1, `rgba(22,163,74,0.08)` 1, `rgba(22,163,74,0.15)` 1, `rgba(22,163,74,0.35)` 1, `rgba(22,163,74,0.6)` 1, `rgba(34,139,87,0.18)` 1, `rgba(34,197,94,0.08)` 1, `rgba(60,138,76,0.1)` 1, `rgba(92,138,92,0.32)` 1 |
 | `good-line` | The edge of such a message. | `rgba(22,163,74,0.35)` | 3 | `rgba(22,163,74,0.4)` 2, `#166534` 1, `#86efac` 1, `#a3d9b1` 1, `#a5d6a7` 1, `#bbf7d0` 1, `#c5e3ce` 1, `rgba(22,163,74,0.28)` 1, `rgba(22,163,74,0.3)` 1, `rgba(34,197,94,0.35)` 1, `rgba(60,138,76,0.4)` 1 |
 | `warn` | Words that ask for attention. | `#fbbf24` | 18 | `#92400e` 10, `#b45309` 7, `#b8860b` 3, `#854d0e` 2, `#78350f` 1, `#7a5b00` 1, `#8a4f1d` 1, `#a86a12` 1, `#b06a2e` 1, `#b07d22` 1 |
-| `warn-strong` | The stronger form, for a sign or a bar. | `#ea580c` | 21 | `#d4a017` 2, `#d9a441` 2, `#b45309` 1, `#c08a2e` 1, `#d99e16` 1, `rgba(202,138,4,0.3)` 1, `rgba(202,138,4,0.35)` 1 |
-| `warn-solid` | A filled button or badge that asks for attention. | `#d9a441` | 2 | `#fde68a` 6, `#ea580c` 4, `#c98a1a` 1, `#ca8a04` 1, `#d97a06` 1 |
-| `warn-fill` | The faint ground under such words. | `rgba(202,138,4,0.10)` | 9 | `rgba(202,138,4,0.14)` 4, `rgba(202,138,4,0.08)` 3, `rgba(202,138,4,0.18)` 3, `rgba(217,158,22,0.18)` 3, `rgba(202,138,4,0.22)` 2, `#fef3c7` 1, `#fef9c3` 1, `rgba(192,138,46,0.14)` 1, `rgba(201,138,26,0.1)` 1, `rgba(202,138,4,0.05)` 1, `rgba(202,138,4,0.06)` 1, `rgba(202,138,4,0.12)` 1, `rgba(202,138,4,0.15)` 1, `rgba(202,138,4,0.3)` 1, `rgba(217,119,6,0.1)` 1, `rgba(217,119,6,0.18)` 1, `rgba(217,158,22,0.1)` 1, `rgba(234,88,12,0.15)` 1, `rgba(253,230,138,0.28)` 1, `rgba(30,20,0,0.55)` 1, `rgba(40,25,0,0.35)` 1, `rgba(40,25,0,0.5)` 1, `rgba(40,32,0,0.65)` 1, `rgba(60,40,0,0.65)` 1, `rgba(80,50,0,0.45)` 1, `rgba(80,50,0,0.6)` 1 |
+| `warn-strong` | The stronger form, for a sign or a bar. | `#ea580c` | 21 | `#d4a017` 2, `#d9a441` 2, `#b45309` 1, `#c08a2e` 1, `rgba(202,138,4,0.3)` 1, `rgba(202,138,4,0.35)` 1 |
+| `warn-solid` | A filled button or badge that asks for attention. | `#d9a441` | 2 | `#fde68a` 6, `#ea580c` 3, `#c98a1a` 1, `#ca8a04` 1, `#d97a06` 1 |
+| `warn-fill` | The faint ground under such words. | `rgba(202,138,4,0.10)` | 9 | `rgba(202,138,4,0.14)` 4, `rgba(202,138,4,0.08)` 3, `rgba(202,138,4,0.18)` 2, `rgba(202,138,4,0.22)` 2, `rgba(217,158,22,0.18)` 2, `#fef3c7` 1, `#fef9c3` 1, `rgba(192,138,46,0.14)` 1, `rgba(201,138,26,0.1)` 1, `rgba(202,138,4,0.05)` 1, `rgba(202,138,4,0.06)` 1, `rgba(202,138,4,0.12)` 1, `rgba(202,138,4,0.15)` 1, `rgba(202,138,4,0.3)` 1, `rgba(217,119,6,0.1)` 1, `rgba(217,119,6,0.18)` 1, `rgba(217,158,22,0.1)` 1, `rgba(234,88,12,0.15)` 1, `rgba(253,230,138,0.28)` 1 |
 | `warn-line` | The edge of such a message. | `rgba(202,138,4,0.35)` | 6 | `#fde68a` 5, `rgba(202,138,4,0.3)` 5, `rgba(202,138,4,0.4)` 4, `rgba(202,138,4,0.45)` 4, `rgba(202,138,4,0.5)` 3, `#fcd34d` 2, `#c98a1a` 1, `#f59e0b` 1, `rgba(202,138,4,0.28)` 1, `rgba(217,119,6,0.4)` 1, `rgba(217,158,22,0.45)` 1, `rgba(234,88,12,0.4)` 1 |
 | `danger` | Words that say something is wrong or cannot be undone. | `#f87171` | 13 | `#c0392b` 12, `#b91c1c` 4, `#9a3526` 3, `#7f1d1d` 2, `#b0432e` 2, `#d4332b` 2, `#ef4444` 2, `#b3261e` 1, `#b42318` 1, `#b4452f` 1, `#fca5a5` 1 |
 | `danger-strong` | The stronger form, for a sign or a bar. | `#dc2626` | 37 | `#d4332b` 3, `#8f1d1d` 2, `#b4452f` 2, `rgba(220,38,38,0.5)` 2, `#450a0a` 1, `#b0432e` 1, `rgba(100,10,10,0.7)` 1, `rgba(80,10,10,0.6)` 1 |
 | `danger-solid` | A filled button that cannot be undone. | `#b91c1c` | 2 | `#dc2626` 6, `#991b1b` 3, `#7f1d1d` 2, `#c0392b` 2, `#d4332b` 2 |
-| `danger-fill` | The faint ground under such words. | `rgba(220,38,38,0.10)` | 5 | `rgba(220,38,38,0.08)` 5, `rgba(176,67,46,0.2)` 3, `rgba(176,67,46,0.12)` 2, `rgba(212,51,43,0.08)` 2, `rgba(220,38,38,0.14)` 2, `#3f0f0a` 1, `#fecaca` 1, `#fee2e2` 1, `rgba(154,53,38,0.12)` 1, `rgba(176,67,46,0.14)` 1, `rgba(176,67,46,0.18)` 1, `rgba(176,67,46,0.22)` 1, `rgba(185,28,28,0.45)` 1, `rgba(192,57,43,0.1)` 1, `rgba(212,51,43,0.1)` 1, `rgba(220,38,38,0.06)` 1, `rgba(220,38,38,0.12)` 1, `rgba(220,38,38,0.15)` 1, `rgba(220,38,38,0.22)` 1, `rgba(220,38,38,0.26)` 1 |
+| `danger-fill` | The faint ground under such words. | `rgba(220,38,38,0.10)` | 4 | `rgba(220,38,38,0.08)` 5, `rgba(176,67,46,0.2)` 3, `rgba(176,67,46,0.12)` 2, `rgba(212,51,43,0.08)` 2, `rgba(220,38,38,0.14)` 2, `#3f0f0a` 1, `#fecaca` 1, `#fee2e2` 1, `rgba(154,53,38,0.12)` 1, `rgba(176,67,46,0.14)` 1, `rgba(176,67,46,0.18)` 1, `rgba(176,67,46,0.22)` 1, `rgba(185,28,28,0.45)` 1, `rgba(192,57,43,0.1)` 1, `rgba(212,51,43,0.1)` 1, `rgba(220,38,38,0.06)` 1, `rgba(220,38,38,0.12)` 1, `rgba(220,38,38,0.15)` 1, `rgba(220,38,38,0.22)` 1 |
 | `danger-line` | The edge of such a message. | `rgba(220,38,38,0.4)` | 2 | `#c0392b` 7, `#b91c1c` 3, `#d4332b` 3, `#e3b7ac` 3, `#fecaca` 2, `#b42318` 1, `#d9b3ad` 1, `#dc2626` 1, `#f5c0c0` 1, `#fca5a5` 1, `rgba(154,53,38,0.45)` 1, `rgba(176,67,46,0.3)` 1, `rgba(185,28,28,0.4)` 1, `rgba(185,28,28,0.5)` 1, `rgba(212,51,43,0.45)` 1, `rgba(220,38,38,0.28)` 1, `rgba(220,38,38,0.45)` 1 |
 | `info` | Words that only tell. | `#7ca8e0` | 6 | `#2f5f9e` 2, `#60a5fa` 2, `#1e3a8a` 1, `#1e40af` 1, `#2563eb` 1, `#334155` 1, `#4a5da0` 1, `#93c5fd` 1 |
 | `info-solid` | A filled sign or bar that only tells. | `#4a90e2` | 1 |  |
@@ -259,6 +338,10 @@ same purpose.
 | `severity-critical-line` | The edge of a critical badge. | `rgba(220,38,38,.5)` | 1 |  |
 | `severity-critical-edge` | The bar at the start of a critical row. | `#dc2626` | 0 |  |
 | `severity-critical-row` | The faint ground of a critical row. | `rgba(212,51,43,0.06)` | 1 |  |
+| `row-held-stripe` | The stronger stripe across a row held from the export. | `rgba(220,38,38,0.26)` | 1 |  |
+| `row-held-stripe-low` | The fainter stripe between two of those. | `rgba(220,38,38,0.10)` | 1 |  |
+| `row-carried-opacity` | How much of a carried row is left. | `.65` | 1 |  |
+| `row-carried-text` | The words of a carried row. | `#d4d4d4` | 0 |  |
 | `severity-critical-sign` | The sign before the word. | `""` | 0 |  |
 | `severity-high` | The word on a high badge. | `#fdba74` | 1 |  |
 | `severity-high-fill` | The ground of a high badge. | `rgba(234,88,12,.18)` | 1 |  |
@@ -280,7 +363,7 @@ same purpose.
 | `severity-info-line` | The edge of a badge that only informs. | `#2e2a25` | 0 |  |
 | `severity-info-edge` | The bar of a finding that only informs. | `#8c8075` | 0 |  |
 | `severity-info-sign` | The sign before the word. | `""` | 0 |  |
-| `badge-fill` | The ground of a badge that says nothing special. | `rgba(140,128,117,0.18)` | 3 | `rgba(140,128,117,0.1)` 3, `rgba(140,128,117,0.22)` 1, `rgba(200,190,180,0.5)` 1 |
+| `badge-fill` | The ground of a badge that says nothing special. | `rgba(140,128,117,0.18)` | 3 | `rgba(140,128,117,0.1)` 1, `rgba(200,190,180,0.5)` 1 |
 | `decision-undecided` | No decision yet. | `#8c8075` | 0 |  |
 | `decision-confirmed` | Confirmed. | `#16a34a` | 1 |  |
 | `decision-ignored` | Ignored. | `#16a34a` | 0 |  |
