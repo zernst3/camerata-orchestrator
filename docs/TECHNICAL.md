@@ -16169,6 +16169,7 @@ and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-T
 | Call | What it does | Focus returned |
 |---|---|---|
 | `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers what opened the first overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlays. | what opened the first overlay when one closed, the main screen's place for Back |
+| `show_another(row)` | Another item on the sub-screen showing, such as a second earlier inspection. Closes the overlays, and Back then lands on `row`. Nothing on the main screen. | none |
 | `open_overlay(o, from)` | Opens `o` over the screen. One opened from another takes its place. Opening one that is open already goes back to it. | none |
 | `close_overlay()` | Closes the overlay showing and brings back the one it was opened from; nothing when none is open. | what opened it |
 | `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen: the level above is `AppNav`'s. | the tile or menu item left from |

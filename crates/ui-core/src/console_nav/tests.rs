@@ -67,6 +67,28 @@ fn back_from_an_earlier_inspection_returns_to_its_row() {
 }
 
 #[test]
+fn back_from_a_second_earlier_inspection_returns_to_the_row_of_the_second() {
+    let row = |id: &str| FocusTarget::new(id);
+    let first = InspectionNav::new()
+        .open_screen(Sc::EarlierInspection, Some(row("row-first")))
+        .nav;
+    for from in [
+        first.clone(),
+        first.open_overlay(Ov::Status, at("slot-status")).nav,
+    ] {
+        let second = from.show_another(row("row-second"));
+        assert_eq!(second.nav.screen(), Sc::EarlierInspection);
+        assert_eq!(second.nav.overlay(), None);
+        assert_eq!(second.focus, None, "the new item takes the focus");
+        let back = second.nav.back();
+        assert_eq!(back.nav, InspectionNav::new());
+        assert_eq!(back.focus, Some(row("row-second")));
+    }
+    let main = InspectionNav::new().show_another(row("row-second"));
+    assert_eq!((main.nav, main.focus), (InspectionNav::new(), None));
+}
+
+#[test]
 fn back_on_the_main_screen_does_nothing() {
     let moved = InspectionNav::new().back();
     assert_eq!(moved.nav, InspectionNav::new());

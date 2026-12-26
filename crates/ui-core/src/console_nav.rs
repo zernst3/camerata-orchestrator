@@ -178,6 +178,17 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
         self.stay()
     }
 
+    /// Show another item on the sub-screen showing, for example a second earlier inspection straight
+    /// from the first. `row` is what stands for the new item on the main screen: Back lands there,
+    /// not on the item before it. Every open overlay closes. On the main screen nothing changes.
+    pub fn show_another(mut self, row: FocusTarget) -> Moved<S, O> {
+        if !self.on_main() {
+            self.overlays.clear();
+            self.screen_return = Some(row);
+        }
+        self.stay()
+    }
+
     /// Open `overlay` over the screen showing. `from` is the tile or control that opened it.
     ///
     /// Opened from another overlay it takes that one's place, and closing it brings the first one
