@@ -89,16 +89,27 @@ fn defect_headline_does_not_truncate_at_a_vs_abbreviation() {
 }
 
 #[test]
-fn defect_headline_caps_by_length_with_an_ellipsis_when_no_real_sentence_boundary_exists() {
-    let run_on = "a".repeat(250);
-    let headline = defect_headline(&run_on, "fallback");
-    assert!(
-        headline.ends_with("..."),
-        "a boundary-less run-on must be capped with an ellipsis: {headline}"
+fn a_headline_without_a_sentence_end_is_never_cut_inside_a_sentence() {
+    let run_on = "a word ".repeat(60).trim().to_string();
+    assert!(run_on.len() > HEADLINE_LENGTH_CAP);
+    // Nothing to end at: the whole text.
+    assert_eq!(defect_headline(&run_on, "fallback"), format!("{run_on}."));
+    // A long text ends at its first line, or at a period before a small letter.
+    assert_eq!(
+        defect_headline(&format!("Two calls share one key\n{run_on}"), "fallback"),
+        "Two calls share one key."
     );
-    assert!(
-        headline.chars().count() <= HEADLINE_LENGTH_CAP + 3,
-        "the capped headline must not exceed the length cap plus the ellipsis: {headline}"
+    assert_eq!(
+        defect_headline(
+            &format!("`a. b` is never read (e.g. x. y). eslint says {run_on}"),
+            "fallback"
+        ),
+        "`a. b` is never read (e.g. x. y)."
+    );
+    // A short one stands as it is.
+    assert_eq!(
+        defect_headline("the key is shared. eslint says so", "fallback"),
+        "the key is shared. eslint says so."
     );
 }
 

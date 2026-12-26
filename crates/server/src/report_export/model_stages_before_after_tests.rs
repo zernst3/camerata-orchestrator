@@ -26,6 +26,109 @@ const SAVED_RUNS: &str =
 const BEFORE_EXPORT: &str =
     include_str!("../../tests/fixtures/model_stages_before_after/before_export.json");
 
+/// The fault of the one problem of each saved run, which titles its Task.
+const FAULT: &str = "detail for SEC-1";
+
+/// The columns no row of a saved run has a value for, by sheet.
+const LEFT_OUT: [&str; 12] = [
+    "Fix plan: Same change in",
+    "All problems: Also found at",
+    "All problems: Carried from",
+    "All problems: Merged into",
+    "Needs a decision: Also found at",
+    "Needs a decision: Carried from",
+    "Needs a decision: Merged into",
+    "Your conventions: Also found at",
+    "All source rows: Also found at",
+    "All source rows: Carried from",
+    "All source rows: Merged into",
+    "Reviewer decisions: Merged into",
+];
+
+fn column_number(letters: &str) -> usize {
+    letters
+        .bytes()
+        .fold(0, |n, b| n * 26 + usize::from(b - b'A') + 1)
+}
+
+fn column_letters(mut n: usize) -> String {
+    let mut out = String::new();
+    while n > 0 {
+        out.insert(0, char::from(b'A' + ((n - 1) % 26) as u8));
+        n = (n - 1) / 26;
+    }
+    out
+}
+
+/// The cells of each row of a sheet, each with its column's letters.
+fn cells_of(sheet: &mut Value) -> impl Iterator<Item = &mut Vec<Value>> {
+    let rows = sheet["rows"].as_array_mut().into_iter().flatten();
+    rows.filter_map(Value::as_array_mut)
+}
+
+/// Leave the columns of `workbook` out that a sheet prints only when a row has a value for them
+/// and move the columns behind each one place to the left. Returns what was left out, as
+/// "sheet: header".
+fn leave_out_unused_columns(workbook: &mut Value) -> Vec<String> {
+    use crate::xlsx_export::vocabulary as v;
+    let mut out = Vec::new();
+    for sheet in workbook.as_array_mut().expect("sheets") {
+        let name = sheet["name"].as_str().unwrap_or_default().to_string();
+        if name == GLOSSARY {
+            continue;
+        }
+        for header in [
+            v::H_ALSO_FOUND_AT,
+            v::H_CARRIED_FROM,
+            v::H_MERGED_INTO,
+            v::H_SAME_CHANGE_IN,
+        ] {
+            let cells: Vec<Value> = cells_of(sheet).flat_map(|r| r.clone()).collect();
+            let Some(at) = cells.iter().find(|c| c[1] == header) else {
+                continue;
+            };
+            let at = at[0].as_str().unwrap_or_default().to_string();
+            // A row above the header (a note over the table) stands in the first column.
+            if cells.iter().filter(|c| c[0] == at.as_str()).count() > 1 {
+                continue;
+            }
+            for cells in cells_of(sheet) {
+                cells.retain(|c| c[0] != at.as_str());
+                for cell in cells {
+                    let n = column_number(cell[0].as_str().unwrap_or_default());
+                    if n > column_number(&at) {
+                        cell[0] = column_letters(n - 1).into();
+                    }
+                }
+            }
+            out.push(format!("{name}: {header}"));
+        }
+    }
+    out
+}
+
+/// Give the Task cells of `after` the title they had `before`, after checking the new one.
+fn name_tasks_as_before(after: &mut Value, before: &Value) {
+    use crate::xlsx_export::vocabulary as v;
+    let sheets = after.as_array_mut().expect("sheets");
+    for (sheet, old) in sheets.iter_mut().zip(before.as_array().expect("sheets")) {
+        if ![v::TASKS, v::FIX_PLAN].contains(&sheet["name"].as_str().unwrap_or_default()) {
+            continue;
+        }
+        let mut named = 0;
+        for (r, row) in cells_of(sheet).enumerate() {
+            for (c, cell) in row.iter_mut().enumerate() {
+                let was = &old["rows"][r][c][1];
+                if cell[1] == FAULT && *was != FAULT {
+                    cell[1] = was.clone();
+                    named += 1;
+                }
+            }
+        }
+        assert_eq!(named, 1, "one Task cell on {}", old["name"]);
+    }
+}
+
 /// The rows the Start here sheet gains: the heading (with the note in column B when there is
 /// one), then one row per stage.
 fn section_rows(stages: &ModelStagesJson) -> Vec<Value> {
@@ -195,6 +298,15 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .as_array_mut()
             .expect("what was not done");
         assert_eq!(not_done.remove(1), legal, "{name}: the legal line");
+        // The Task is titled by the fault of its one Fix, no longer by the name of the rule.
+        for at in [
+            "/pdf/tasks/groups/0/lines/0/title",
+            "/inspection/tasks/0/title",
+        ] {
+            let title = after.pointer_mut(at).expect("a Task's title");
+            assert_eq!(title, FAULT, "{name}: {at}");
+            *title = was.pointer(at).expect("the old title").clone();
+        }
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -469,9 +581,9 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         for row in renamed {
             row[0] = serde_json::json!(["A", "Generated"]);
         }
-        // #333: the Reviewer decisions sheet gains Ruling scope and Carrier after Revoked, which
-        // moves the way back and the technical band two columns right. Set aside the two new
-        // columns and shift the rest back; every other cell is as it was.
+        // #333: the Reviewer decisions sheet gains Ruling scope after Revoked (and Carrier, when a
+        // row has one), which moves the way back and the technical band one column right. Set
+        // aside the new column and shift the rest back; every other cell is as it was.
         let sheet = sheets
             .iter_mut()
             .find(|s| s["name"] == REVIEWER_DECISIONS)
@@ -484,13 +596,13 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             for cell in cells.drain(..) {
                 let col = cell[0].as_str().expect("a column").to_string();
                 assert_eq!(col.len(), 1, "{name}: a single-letter column");
-                if col == "H" || col == "I" {
+                if col == "H" {
                     removed.push(cell);
                     continue;
                 }
                 let mut out = cell;
-                if col.as_bytes()[0] >= b'J' {
-                    out[0] = Value::String(((col.as_bytes()[0] - 2) as char).to_string());
+                if col.as_bytes()[0] >= b'I' {
+                    out[0] = Value::String(((col.as_bytes()[0] - 1) as char).to_string());
                 }
                 kept.push(out);
             }
@@ -498,11 +610,8 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         }
         assert_eq!(
             removed,
-            vec![
-                serde_json::json!(["H", H_RULING_SCOPE]),
-                serde_json::json!(["I", H_CARRIER]),
-            ],
-            "{name}: the two new Reviewer decisions headers"
+            vec![serde_json::json!(["H", H_RULING_SCOPE])],
+            "{name}: the new Reviewer decisions header; no row has a Carrier, so it is left out"
         );
         // #1772: the same high problem says so in its "What to do" cells, which were left out.
         let mut said: Vec<String> = Vec::new();
@@ -583,9 +692,11 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 }
             }
         }
-        assert_eq!(
-            after["workbook"], was["workbook"],
-            "{name}: the rest of the workbook"
-        );
+        // The columns no row has a value for are left out.
+        let mut old = was["workbook"].clone();
+        let left_out = leave_out_unused_columns(&mut old);
+        assert_eq!(left_out, LEFT_OUT, "{name}: the columns left out");
+        name_tasks_as_before(&mut after["workbook"], &old);
+        assert_eq!(after["workbook"], old, "{name}: the rest of the workbook");
     }
 }

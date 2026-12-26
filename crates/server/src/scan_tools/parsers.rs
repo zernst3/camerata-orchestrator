@@ -415,6 +415,16 @@ pub fn parse_clippy_json(repo: &str, ndjson: &str) -> anyhow::Result<Vec<Finding
     Ok(out)
 }
 
+/// `message` with a full stop, when it does not end a sentence itself.
+fn as_a_sentence(message: &str) -> String {
+    let message = message.trim_end();
+    if message.ends_with(['.', '!', '?']) {
+        message.to_string()
+    } else {
+        format!("{message}.")
+    }
+}
+
 /// Build one preview [`Finding`] with the shared shape: `preview = true`, the
 /// tool recorded, a snippet that names the tool/rule honestly, and a client-readable
 /// detail (never internal gate vocabulary) so it is honest wherever it surfaces.
@@ -441,14 +451,12 @@ pub(super) fn preview_finding(
     let severity = severity.as_str();
     let detail = if message.is_empty() {
         format!(
-            "Found by {tool_name} during this inspection ({rule_id}). This check has not yet been \
-             added to the CI pipeline, so it does not block builds on its own yet."
+            "Found by {tool_name} during this inspection: {}.",
+            crate::client_text::plain_rule_name(rule_id)
         )
     } else {
-        format!(
-            "{message} (found by {tool_name} during this inspection; not yet part of the CI \
-             pipeline)."
-        )
+        // Who found it is the row's `preview_tool`, which the Source column prints.
+        as_a_sentence(&crate::client_text::without_engine_words(message))
     };
     let mut finding = Finding {
         repo: repo.to_string(),

@@ -207,7 +207,7 @@ pub(crate) fn resolve_citation(
         // `xlsx_export::provenance` computation this label feeds.
         return CitationJson {
             kind: "preview".to_string(),
-            label: format!("Preview check by {tool} ({rule_id}); not yet part of the CI pipeline"),
+            label: format!("Check by {tool}"),
             sources: Vec::new(),
         };
     }
@@ -871,7 +871,10 @@ pub(crate) fn client_headline_and_detail(
     (
         crate::client_text::without_hedge_label(&crate::report_export::client_prose(&headline))
             .into_owned(),
-        crate::report_export::client_prose(&detail),
+        // No file sets the code of a detail apart, so its backticks would print as they are. A
+        // headline keeps them: the PDF sets that code in mono.
+        crate::client_text::without_code_marks(&crate::report_export::client_prose(&detail))
+            .into_owned(),
     )
 }
 

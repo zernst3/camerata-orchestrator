@@ -5164,8 +5164,7 @@ pub fn report_filename_stem_for(
     let repo_slug = report
         .repos
         .first()
-        .cloned()
-        .unwrap_or_else(|| "repo".to_string())
+        .map_or("repo", |r| report_export::repo_names::client_repo_name(r))
         .replace('/', "-");
     let short_sha = report
         .provenance
@@ -5196,11 +5195,16 @@ fn slugify_for_filename(text: &str) -> String {
 }
 
 /// The owner every `owner/repo` in `repos` shares, slugified, when there is one.
+/// A local folder has no owner, whatever Camerata files it under.
 fn shared_owner_slug(repos: &[String]) -> Option<String> {
-    let mut owners = repos.iter().filter_map(|r| r.split('/').next());
-    let first = owners.next()?;
+    let mut owners = repos.iter().map(|r| {
+        report_export::repo_names::client_repo_name(r)
+            .split_once('/')
+            .map(|(owner, _)| owner)
+    });
+    let first = owners.next()??;
     owners
-        .all(|o| o == first)
+        .all(|o| o == Some(first))
         .then(|| slugify_for_filename(first))
         .filter(|s| !s.is_empty())
 }
@@ -5891,10 +5895,7 @@ impl ManifestProvenance {
     /// caller, so it cannot drift from the binary that built the package. A build outside a git
     /// checkout records no commit, and the version then names the package version alone.
     pub fn engine_version(&self) -> String {
-        match ENGINE_COMMIT {
-            Some(commit) => format!("camerata {} (commit {commit})", env!("CARGO_PKG_VERSION")),
-            None => format!("camerata {}", env!("CARGO_PKG_VERSION")),
-        }
+        self.package_built_with().engine_version()
     }
 
     /// The `manifest.json` `inspection` block. An absent optional value is an explicit JSON

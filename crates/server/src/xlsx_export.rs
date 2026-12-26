@@ -87,6 +87,7 @@ use crate::report_export::{
     provenance_tier_rank, resolve_citation, resolve_effort, sanitize_report_findings,
     title_for_finding, Disposition, ReportOptions, ReviewedReport,
 };
+use crate::report_export::{ToolNote, ToolNoteKind};
 
 // ── Row model (the intermediate shape shared by every findings-style sheet) ────────
 
@@ -2980,10 +2981,16 @@ pub fn build_workbook_with_counts(
     let sorted_deps = sheets::sorted_deps(&dep_rows);
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
-    let mut tool_coverage_notes =
+    let mut tool_coverage_notes: Vec<ToolNote> =
         crate::report_export::tool_not_run::ToolLines::of(&report.failed_passes, &report.ledger)
-            .print();
-    tool_coverage_notes.extend(crate::report_export::tool_coverage_disclosures_for(
+            .print()
+            .into_iter()
+            .map(|text| ToolNote {
+                kind: ToolNoteKind::DidNotRun,
+                text,
+            })
+            .collect();
+    tool_coverage_notes.extend(crate::report_export::tool_coverage_notes_for(
         report,
         &report.ledger,
     ));
@@ -3132,6 +3139,10 @@ pub fn build_workbook_with_counts(
         &dep_rows,
         opts.internal,
     ));
+
+    for table in &mut tables {
+        table.leave_out_unused();
+    }
 
     // What Start here says each sheet holds.
     let mut counts: Vec<(String, usize)> = vec![
@@ -3825,6 +3836,10 @@ mod coverage_not_read_tests;
 
 #[cfg(test)]
 mod listed_cell_tests;
+
+/// Columns without a value are left out, and the places of one review level are one number.
+#[cfg(test)]
+mod empty_columns_tests;
 
 #[cfg(test)]
 mod tests {

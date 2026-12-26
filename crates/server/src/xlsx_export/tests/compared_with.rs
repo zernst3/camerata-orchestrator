@@ -43,7 +43,12 @@ async fn outputs(sealed: &SealedReport) -> (Vec<(&'static str, String)>, serde_j
         ),
         (
             "workbook",
-            cell_by_header(&book, "All problems", "Also found at", 1),
+            // The column is there only when a row has a value for it.
+            if table_grid(&book, "All problems")[0].contains(&"Also found at".to_string()) {
+                cell_by_header(&book, "All problems", "Also found at", 1)
+            } else {
+                String::new()
+            },
         ),
         ("tickets", String::from_utf8(tickets).unwrap()),
         (

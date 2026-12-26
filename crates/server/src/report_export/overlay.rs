@@ -197,7 +197,46 @@ impl ReviewedReport {
     pub(crate) fn printed(&self) -> SealedReport {
         self.report.in_todays_words().overlaid(|r| {
             crate::client_wording::put_problem_places(r, &self.client_texts);
+            crate::client_wording::drop_engine_words(r);
         })
+    }
+
+    /// This report and `options` with the names a client knows its repositories by
+    /// ([`super::repo_names`]). `None` when every repository is on GitHub, the common case. The
+    /// decisions are filed under the keys of the rows, which keep the full name.
+    pub(crate) fn with_client_repo_names(
+        &self,
+        options: &super::ReportOptions,
+    ) -> anyhow::Result<Option<(ReviewedReport, super::ReportOptions)>> {
+        use super::repo_names::{client_repo_name, has_other_names, renamed};
+        if !has_other_names(&self.report) {
+            return Ok(None);
+        }
+        let mut report = self.report.as_scan_report().clone();
+        for f in &mut report.findings {
+            f.site_key = super::finding_key(f);
+        }
+        let named: crate::onboard::ScanReport = renamed(&report)?;
+        let report = self.report.overlaid(|r| {
+            *r = named;
+            // The ledger's count of these rows is worked out and never saved.
+            restate_not_reviewed_rows(r, &self.dispositions);
+        });
+        let options = super::ReportOptions {
+            chosen_options: options
+                .chosen_options
+                .iter()
+                .map(|(key, option)| (client_repo_name(key).to_string(), option.clone()))
+                .collect(),
+            ..options.clone()
+        };
+        let reviewed = ReviewedReport {
+            report,
+            standards: renamed(&self.standards)?,
+            rule_outcomes: std::sync::OnceLock::new(),
+            ..self.clone()
+        };
+        Ok(Some((reviewed, options)))
     }
 
     /// What the reviewer decided about texts that would sound like a certificate.

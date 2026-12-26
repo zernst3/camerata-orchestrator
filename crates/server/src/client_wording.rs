@@ -328,6 +328,9 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
                 }
             }
         };
+        for site in &mut f.also_locations {
+            put(&mut site.headline);
+        }
         let own = [
             EditField::Headline,
             EditField::Detail,
@@ -352,6 +355,17 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
             business.into_iter().for_each(put);
         }
     }
+}
+
+/// Every text of `report` a client's file prints, without the engine's own notes
+/// ([`crate::client_text::without_engine_words`]). Called on the copy an export reads, so an
+/// inspection saved before those notes were gone reads the same way.
+pub(crate) fn drop_engine_words(report: &mut ScanReport) {
+    each_text(report, &mut |_, text, _| {
+        if let Cow::Owned(new) = crate::client_text::without_engine_words(text) {
+            *text = new;
+        }
+    });
 }
 
 /// `src/a.ts:12`, or the path alone for a whole file.

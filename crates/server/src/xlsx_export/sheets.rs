@@ -36,6 +36,7 @@ use super::{
     Formats, KindSheet, NotAssessedRow, RulesAppliedRow, SiteParent, SiteRow,
 };
 use crate::report_export::Disposition;
+use crate::report_export::{ToolNote, ToolNoteKind};
 use crate::review_tree::{place_list, FixClass, Listed, Standing};
 
 // ── Which rows are problems, and in what order ──────────────────────────────────────────
@@ -615,7 +616,7 @@ fn problem_cols(lay: &Layout, waiting: bool) -> Vec<Col> {
         Col::plain(v::H_MORE_DETAIL, 60.0),
         Col::plain(v::H_FIX, 36.0),
         Col::plain(v::H_PLACES, 8.0),
-        Col::plain(v::H_ALSO_FOUND_AT, 44.0),
+        Col::plain(v::H_ALSO_FOUND_AT, 44.0).only_when_used(),
         Col::plain(v::H_SEVERITY_NOTE, 44.0),
     ]);
     cols.extend([
@@ -624,9 +625,9 @@ fn problem_cols(lay: &Layout, waiting: bool) -> Vec<Col> {
         Col::technical(v::H_RULE_IDS, 30.0),
         Col::technical(v::H_KIND, 18.0),
         Col::technical(v::H_STATUS, 18.0),
-        Col::technical(v::H_CARRIED_FROM, 14.0),
+        Col::technical(v::H_CARRIED_FROM, 14.0).only_when_used(),
         Col::technical(v::H_REVIEW_LEVEL, 30.0),
-        Col::technical(v::H_MERGED_INTO, 18.0),
+        Col::technical(v::H_MERGED_INTO, 18.0).only_when_used(),
         Col::technical(v::H_REVIEWER_EDITED, 10.0),
         Col::technical(v::H_EDIT_IDS, 22.0),
         Col::technical(v::H_CITATION_LINKS, 34.0),
@@ -1099,7 +1100,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_REVIEWED_BY, 36.0),
             Col::plain(v::H_DECISION_SO_FAR, 36.0),
             Col::plain(v::H_SHARES_PLACES_WITH, 36.0),
-            Col::plain(v::H_SAME_CHANGE_IN, 36.0),
+            Col::plain(v::H_SAME_CHANGE_IN, 36.0).only_when_used(),
             Col::plain(v::H_GO_TO_PLACES, 16.0),
             Col::technical(v::H_FIX_ID, 20.0),
             Col::technical(v::H_TASK_ID, 20.0),
@@ -1112,14 +1113,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
     for (i, g) in lay.plan.iter().enumerate() {
         // The Task of the Fix: a link to its row on the Tasks sheet.
         let task = lay.task_of_fix.get(&g.id).map(|t| (*t, &lay.tasks[*t]));
-        let reviewed: Vec<String> = g
-            .review_levels
-            .iter()
-            .filter_map(|(level, n)| {
-                let label = v::review_level_words(level).to_lowercase();
-                (!label.is_empty()).then(|| format!("{n} {label}"))
-            })
-            .collect();
+        let reviewed = reviewed_by_cell(&g.review_levels);
         let go = match lay.first_problem_of_fix.get(&g.id) {
             Some(row) => Cell::link(v::ALL_PROBLEMS, *row, v::places_count(g.to_do_places.len())),
             None => match lay.first_dep_of_fix.get(&g.id) {
@@ -1170,7 +1164,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                 )),
             )
             .put(v::H_FOLDERS, Cell::wrap(g.folders.join("\n")))
-            .put(v::H_REVIEWED_BY, Cell::wrap(reviewed.join(", ")))
+            .put(v::H_REVIEWED_BY, Cell::wrap(reviewed))
             .put(v::H_DECISION_SO_FAR, Cell::wrap(&g.decision))
             .put(v::H_SHARES_PLACES_WITH, Cell::wrap(g.shares.join("\n")))
             .put(v::H_SAME_CHANGE_IN, Cell::wrap(g.siblings.join("\n")))
@@ -1191,6 +1185,29 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
         });
     }
     table
+}
+
+/// How the places of a Fix were reviewed: each review level in words with its number of places,
+/// the strongest first. The rule group a place was reviewed with is part of its level's own name,
+/// so the places of several groups are one number.
+pub(super) fn reviewed_by_cell(levels: &BTreeMap<String, usize>) -> String {
+    let mut counts: Vec<(u8, &str, usize)> = Vec::new();
+    for (level, n) in levels {
+        let words = v::review_level_words(level);
+        if words.is_empty() {
+            continue;
+        }
+        match counts.iter_mut().find(|(_, w, _)| *w == words) {
+            Some((_, _, total)) => *total += n,
+            None => counts.push((super::subgroups::level_strength(level), words, *n)),
+        }
+    }
+    counts.sort_by_key(|(strength, _, _)| std::cmp::Reverse(*strength));
+    counts
+        .iter()
+        .map(|(_, words, n)| format!("{n} {}", words.to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The Tasks sheet (#690): one row for each Task, in the order of the plan, with the Fixes it
@@ -1298,7 +1315,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
         Col::plain(v::H_PLACES_LOOKED_AT, 10.0),
         Col::plain(v::H_RULE, 40.0),
         Col::plain(v::H_MORE_DETAIL, 60.0),
-        Col::plain(v::H_ALSO_FOUND_AT, 36.0),
+        Col::plain(v::H_ALSO_FOUND_AT, 36.0).only_when_used(),
     ];
     if lay.multi_repo {
         cols.push(Col::plain(v::H_REPO, 30.0));
@@ -1794,7 +1811,7 @@ pub(super) fn ruled_out_table(
 pub(super) struct NotChecked<'a> {
     pub not_assessed: &'a [NotAssessedRow],
     pub rules_not_run: &'a [crate::report_export::rule_results::RuleGap],
-    pub tool_notes: &'a [String],
+    pub tool_notes: &'a [ToolNote],
     pub dependency_notes: &'a [String],
     pub excluded_mechanical: &'a [String],
     pub gaps: &'a crate::report_export::CoverageGapsJson,
@@ -1865,7 +1882,12 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         );
     }
     for note in n.tool_notes {
-        push(v::GAP_TOOL_NOTE, note, "", "", "", "", "");
+        let kind = match note.kind {
+            ToolNoteKind::DidNotRun => v::GAP_TOOL_NOTE,
+            ToolNoteKind::LeftPlacesOut => v::GAP_PLACES_LEFT_OUT,
+            ToolNoteKind::Coverage => v::GAP_TOOL_COVERAGE,
+        };
+        push(kind, &note.text, "", "", "", "", "");
     }
     for note in n.dependency_notes {
         push(v::GAP_DEPENDENCY, note, "", "", "", "", "");

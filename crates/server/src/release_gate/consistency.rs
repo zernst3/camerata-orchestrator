@@ -1864,11 +1864,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
                     }
                 }
             }
-            let named = match &package.commit {
-                Some(commit) => format!("camerata {} (commit {commit})", package.version),
-                None => format!("camerata {}", package.version),
-            };
-            if manifest_str(manifest, "engine_version") != Some(named) {
+            if manifest_str(manifest, "engine_version") != Some(package.engine_version()) {
                 mismatch("Engine version");
             }
             if parsed.engine_version.is_some() {

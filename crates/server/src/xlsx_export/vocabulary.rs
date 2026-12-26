@@ -604,6 +604,10 @@ pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
 pub const GAP_RULE_SCOPE: &str = "Rule checked the files in its scope";
 pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
+/// The tools ran, and the row says which places they left out.
+pub const GAP_PLACES_LEFT_OUT: &str = "Tools ran, places left out";
+/// What a check covers or could not tell, with no tool that failed.
+pub const GAP_TOOL_COVERAGE: &str = "What the tools covered";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
 pub const GAP_LEFT_TO_CI: &str = "Rule left out of this inspection";
@@ -859,6 +863,15 @@ pub fn lint_task_what_to_do(tool: &str, command: &str) -> String {
         "Apply the {tool} configuration and run its auto-fix ({command}) in the repo, then \
          review the diff and commit it. Every rule of the Fixes listed for this {TASK} is one \
          {tool} rewrites by itself."
+    )
+}
+
+/// The title of a Task whose problems have different headlines: the worst one's, and how many
+/// other problems there are.
+pub(crate) fn and_other_problems(worst: &str, others: usize) -> String {
+    format!(
+        "{worst}, and {}",
+        crate::report_export::counts_prose::noun(others, "similar problem", "similar problems")
     )
 }
 

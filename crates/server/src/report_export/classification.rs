@@ -804,38 +804,51 @@ pub(crate) fn defect_headline(detail: &str, fallback: &str) -> String {
     // REAL sentence-boundary scan: a '.' only counts when it is outside an open `(...)`
     // parenthetical, not immediately preceded by a known abbreviation, and followed by
     // whitespace+an uppercase letter (or end of string). When no such boundary exists at all
-    // (a single long run-on sentence with no real ending in sight), the headline is capped by
-    // LENGTH with an ellipsis instead of truncating at an arbitrary/wrong character — never an
-    // unbounded wall of text standing in for a "headline".
-    match sentence_boundary(trimmed) {
-        Some(end) => {
-            let mut headline = trimmed[..end].trim().to_string();
-            if !headline.ends_with('.') {
-                headline.push('.');
-            }
-            headline
+    // (a single long run-on sentence with no real ending in sight), a long text ends at its first
+    // line or its first period, and is printed whole when it has neither: a headline that stops
+    // inside a sentence tells the reader less than a long one.
+    let end = match sentence_boundary(trimmed) {
+        Some(end) => end,
+        None if trimmed.chars().count() > HEADLINE_LENGTH_CAP => {
+            soft_boundary(trimmed).unwrap_or(trimmed.len())
         }
-        None => {
-            if trimmed.chars().count() > HEADLINE_LENGTH_CAP {
-                let capped: String = trimmed.chars().take(HEADLINE_LENGTH_CAP).collect();
-                format!("{}...", capped.trim_end())
-            } else {
-                // Short enough to use whole (no ellipsis needed) — same trailing-period
-                // normalization as the real-boundary branch above, for a consistent
-                // headline-reads-like-a-sentence shape either way.
-                let mut headline = trimmed.to_string();
-                if !headline.ends_with('.') {
-                    headline.push('.');
-                }
-                headline
-            }
-        }
+        None => trimmed.len(),
+    };
+    let mut headline = trimmed[..end].trim().to_string();
+    if !headline.ends_with(['.', '!', '?']) {
+        headline.push('.');
     }
+    headline
 }
 
-/// Headline length cap (characters), only ever applied when `detail` has no real sentence
-/// boundary at all within that many characters — see `defect_headline`'s doc comment.
+/// The length from which a text without a real sentence end is no headline as it stands: it then
+/// ends at its first [`soft_boundary`]. With none of those either it is printed whole: a headline
+/// is never cut inside a sentence.
 pub(crate) const HEADLINE_LENGTH_CAP: usize = 200;
+
+/// Where a long text without a real sentence end can still end: the first line break, or the first
+/// period followed by a space outside code and brackets, whatever the next word starts with.
+fn soft_boundary(s: &str) -> Option<usize> {
+    let mut paren_depth: i32 = 0;
+    let mut in_code = false;
+    for (i, c) in s.char_indices() {
+        match c {
+            '\n' => return Some(i),
+            '`' => in_code = !in_code,
+            '(' if !in_code => paren_depth += 1,
+            ')' if !in_code => paren_depth = (paren_depth - 1).max(0),
+            '.' if !in_code
+                && paren_depth == 0
+                && s[i + 1..].starts_with(char::is_whitespace)
+                && !ends_with_known_abbreviation(&s[..=i]) =>
+            {
+                return Some(i + 1)
+            }
+            _ => {}
+        }
+    }
+    None
+}
 
 /// Known sentence-internal abbreviations whose own period must never be mistaken for a
 /// sentence-ending period, GENERAL across any `detail` text (not keyed to one rule/fixture) —

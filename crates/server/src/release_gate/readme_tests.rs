@@ -113,7 +113,7 @@ fn an_internal_readme_carries_the_provenance_lines_and_the_disclaimer() {
     for expected in [
         "Model backend: api\n",
         "Model (the inspection): claude-sonnet-5\n",
-        "Package built with: Camerata ",
+        "Package built with: Camerata",
         "Scanned with: not recorded\n",
         "Release checks: ",
         "Repos inspected: ",

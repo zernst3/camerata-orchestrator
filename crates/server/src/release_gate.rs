@@ -63,7 +63,7 @@ mod secrets;
 pub mod split_rules;
 mod sweeps;
 mod tasks_check;
-mod text_style;
+pub(crate) mod text_style;
 pub mod tool_claim;
 pub mod unsynced;
 
@@ -268,6 +268,14 @@ pub async fn build_product_package_with_stem(
     // And no package that cannot be dated (#780): the inspection date is read from the report,
     // never from the clock at export time.
     require_inspection_date(report)?;
+    // A repository outside GitHub reads by its own name in every file. Changed after the checks
+    // above, which compare the report with the project by the full name.
+    let named = reviewed.with_client_repo_names(options)?;
+    let (reviewed, options) = named
+        .as_ref()
+        .map_or((reviewed, options), |(reviewed, options)| {
+            (reviewed, options)
+        });
     // The counts are worked out ONCE here and handed to the report builder by reference.
     let counts = crate::report_export::report_counts(reviewed, corpus, options);
     let report_json =

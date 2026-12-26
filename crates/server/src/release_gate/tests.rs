@@ -840,7 +840,7 @@ fn provenance_check_flags_a_readme_manifest_mismatch() {
     // names another build than its `package_built_with`.
     assert!(readme.contains("Scanned with: not recorded\n"), "{readme}");
     let wrong_build = readme.replace(
-        "Package built with: Camerata ",
+        "Package built with: Camerata",
         "Package built with: Camerata 9",
     );
     assert_ne!(wrong_build, readme, "the tamper applies");

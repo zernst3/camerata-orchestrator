@@ -278,14 +278,17 @@ pub(crate) fn strip_zero_width(s: &str) -> std::borrow::Cow<'_, str> {
 /// The reason the reviewer typed for a ruling, as a client file prints it
 /// ([`client_prose`]). The record in the store keeps what was typed.
 pub(crate) fn client_reason(wire: Option<&DispositionWire>) -> String {
-    wire.map(|d| client_prose(&d.reason)).unwrap_or_default()
+    wire.map(|d| crate::client_text::without_code_marks(&client_prose(&d.reason)).into_owned())
+        .unwrap_or_default()
 }
 
 /// Model-written (or reviewer-written) prose as a client reads it: no em dash, no en dash, no
-/// multiplication sign ([`crate::client_text::plain`]) and no "line 0" for a problem in a whole
-/// file ([`crate::client_text::whole_file_places`]).
+/// multiplication sign ([`crate::client_text::plain`]), no "line 0" for a problem in a whole
+/// file ([`crate::client_text::whole_file_places`]) and none of the engine's own notes
+/// ([`crate::client_text::without_engine_words`]).
 pub(crate) fn client_prose(text: &str) -> String {
-    crate::client_text::whole_file_places(&crate::client_text::plain(text)).into_owned()
+    let text = crate::client_text::without_engine_words(text);
+    crate::client_text::whole_file_places(&crate::client_text::plain(&text)).into_owned()
 }
 
 /// A finding's `detail` as a client reads it. The parser joins a title to its explanation with
@@ -2409,6 +2412,22 @@ pub(crate) fn first_sentences_raw(
     cut_segments(segs, sentences, max_chars)
 }
 
+/// The "What to do" text a list of the PDF prints for a problem of `severity`, from RAW fix text.
+/// Whole for a critical or high problem, on one line: it is what the reader acts on. Shorter, by
+/// [`first_sentences_raw`], for any other.
+pub(crate) fn what_to_do_runs(
+    raw: &str,
+    severity: &str,
+    sentences: usize,
+    max_chars: usize,
+) -> Vec<fix_text::Seg> {
+    if matches!(severity.to_ascii_lowercase().as_str(), "critical" | "high") {
+        fix_text::segments(&raw.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        first_sentences_raw(raw, sentences, max_chars)
+    }
+}
+
 /// The cut of a LITERAL fix text (the ambiguity rule's one prose run), for the PDF card only: the
 /// workbook keeps the full text. The code between the first and the last backtick is never cut
 /// inside, and no more than twice the cap is ever emitted.
@@ -3033,6 +3052,7 @@ pub mod model_stages;
 pub use model_stages::{model_stages, ModelStageJson, ModelStagesJson};
 pub mod overlay;
 pub mod prose_checks;
+pub(crate) mod repo_names;
 pub mod row_facts;
 pub mod tree_view;
 pub mod unfold;

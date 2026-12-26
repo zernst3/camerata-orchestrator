@@ -802,7 +802,7 @@ fn effort_rank(effort: &str) -> u8 {
     }
 }
 
-fn level_strength(level: &str) -> u8 {
+pub(super) fn level_strength(level: &str) -> u8 {
     if level == "personally_reviewed" {
         3
     } else if level.starts_with("reviewed_as_pattern") {
@@ -1473,9 +1473,9 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
         // rule asks for is not under this heading, but where the heading may be about that rule:
         // then both stand here and each names its problem (#1772).
         let what_to_do_segments = if head.fixes_in_doubt.is_empty() {
-            crate::report_export::first_sentences_raw(head.own_fix_raw(), 2, 400)
+            crate::report_export::what_to_do_runs(head.own_fix_raw(), &head.severity, 2, 400)
         } else {
-            crate::report_export::heading_fix::short_in_doubt(&head.fixes_in_doubt)
+            crate::report_export::heading_fix::short_in_doubt(&head.fixes_in_doubt, &head.severity)
         };
         out.push(crate::report_export::EscalatedSiteJson {
             site_id: head.facts.site_id.clone(),
@@ -1589,7 +1589,8 @@ pub(crate) fn pdf_sections(
         if entry.what_to_do.is_empty() {
             let text = borrowed_fix(entry, &rows, corpus)
                 .unwrap_or_else(|| vocabulary::NO_FIX_WRITTEN.to_string());
-            entry.what_to_do_segments = crate::report_export::first_sentences_raw(&text, 2, 400);
+            entry.what_to_do_segments =
+                crate::report_export::what_to_do_runs(&text, &entry.severity, 2, 400);
             entry.what_to_do =
                 crate::report_export::fix_text::join_plain(&entry.what_to_do_segments);
         }
