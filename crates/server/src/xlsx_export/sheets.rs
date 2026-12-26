@@ -1453,7 +1453,15 @@ pub(super) fn dependencies_table(
             .put(v::H_REPO, Cell::text(&row.repo))
             .put(
                 v::H_FIXED_IN,
-                Cell::text(row.fixed_version.as_deref().unwrap_or("(no patch yet)")),
+                Cell::text(
+                    row.fixed_version
+                        .as_deref()
+                        .unwrap_or(if row.fixed_unknown {
+                            "(see the advisory)"
+                        } else {
+                            "(no patch yet)"
+                        }),
+                ),
             )
             .put(v::H_WHAT_TO_DO, Cell::wrap(dep_action(row)))
             .put(v::H_FILE, Cell::text(&row.path))
