@@ -639,6 +639,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
+        carried_by_package: String::new(),
         stage1,
         stage2,
         markers: Vec::new(),
@@ -698,6 +699,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
+        carried_by_package: String::new(),
         stage1: Stage1View {
             severity: "low".to_string(),
             ..Stage1View::default()

@@ -520,6 +520,11 @@ pub struct SiteRow {
     /// The row that carries this one, when another row at the same place does.
     #[serde(default)]
     pub carried_by: Option<CarriedByView>,
+    /// The package and version the carrying row is about (`lodash 4.17.20`), when it is a
+    /// dependency: its rule and its file are the same for every package, so only this says what is
+    /// decided along with it. Empty for any other carrier and for a row nothing carries.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub carried_by_package: String,
     pub stage1: Stage1View,
     pub stage2: Option<Stage2View>,
     /// Every marker the row has, in [`Marker::PRECEDENCE`] order.

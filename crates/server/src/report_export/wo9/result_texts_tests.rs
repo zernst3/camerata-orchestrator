@@ -353,3 +353,61 @@ fn a_fix_is_named_with_its_code_beside_it() {
         );
     }
 }
+
+// ── carried by a dependency ────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_row_carried_by_a_dependency_names_the_package() {
+    let dependency = Finding {
+        snippet: "@acme/ui@4.17.20".to_string(),
+        severity: "high".to_string(),
+        kind: Some(camerata_api_types::audit::FindingKind::Defect),
+        ..dependency_row()
+    };
+    // Another rule at the same file and line, carried by the dependency.
+    let beside = Finding {
+        needs_review: true,
+        confidence: Some("needs-review".to_string()),
+        ..layering_row("package.json", 1)
+    };
+    let sealed = loaded(saved(vec![dependency, beside]));
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let rows: Vec<SiteRow> = compose(&reviewed, &Stores::default(), |c| {
+        let mut rows = Vec::new();
+        for n in c.tree().nodes {
+            rows.extend(
+                c.sites_page(&n.id, None, 500)
+                    .into_iter()
+                    .flat_map(|p| p.rows),
+            );
+        }
+        rows
+    });
+    let carried = rows
+        .iter()
+        .find(|r| r.carried_by.is_some())
+        .expect("a carried row");
+    let by = carried.carried_by.as_ref().expect("its carrier");
+    assert_eq!(by.rule_id, crate::dep_audit::DEP_AUDIT_RULE_ID);
+    assert_eq!(carried.carried_by_package, "@acme/ui 4.17.20");
+    let carrier = rows.iter().find(|r| r.site_key == by.site_key).expect("it");
+    assert_eq!(
+        carrier.carried_by_package, "",
+        "nothing carries the carrier"
+    );
+}
+
+/// A carrier that is no dependency has no package to name.
+#[test]
+fn a_row_carried_by_another_rule_names_no_package() {
+    let sealed = loaded(saved(vec![
+        row("SEC-A", "src/a.rs", 10, "high"),
+        row("SEC-B", "src/a.rs", 10, "low"),
+    ]));
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let page = compose(&reviewed, &Stores::default(), |c| {
+        c.sites_page("rule:SEC-B", None, 500).expect("a page")
+    });
+    assert!(page.rows[0].carried_by.is_some());
+    assert_eq!(page.rows[0].carried_by_package, "");
+}

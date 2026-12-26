@@ -11080,7 +11080,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   open members and a closed one is carried by nothing. While the stored carrier heads the place it
   carries every other member, a rule ruled out alone included ("+N also match" counts it). The queue
   row, the carrier's `carries` and the carried rows' `carried_by` all read it, so the queue, the
-  tree's sites and the site detail agree. `review_view/promoted_tests.rs` pins the queue's answer in
+  tree's sites and the site detail agree. When the carrier is a dependency, whose rule and file are the
+  same for every package, `carried_by_package` names its package and version. `review_view/promoted_tests.rs` pins the queue's answer in
   `tests/fixtures/promoted_place_queue.json` (rewrite with `UPDATE_PROMOTED_QUEUE=1`), the file the
   app's queue test (`cockpit/queue/ruling_tests.rs`) drives.
 - **Exports** (`report_export/row_facts.rs`, `xlsx_export/sheets.rs::place_rows`): a row under a

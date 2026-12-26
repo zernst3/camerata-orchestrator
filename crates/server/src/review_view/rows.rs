@@ -381,6 +381,7 @@ impl<'a> ReviewComposer<'a> {
         let standing = self.index.standings.get(key);
         let edits: Vec<EditView> = self.edits_of(key).map(|e| self.edit_view(e, f)).collect();
         let has_stale_edit = edits.iter().any(|e| e.stale);
+        let carried_by = self.carried_by_view(key);
         let fix = self
             .tree
             .zip(f.group_path.get(2))
@@ -424,7 +425,12 @@ impl<'a> ReviewComposer<'a> {
                 })
                 .unwrap_or_default(),
             carries: self.carried_rule_views(key),
-            carried_by: self.carried_by_view(key),
+            carried_by_package: carried_by
+                .as_ref()
+                .and_then(|by| self.row(&by.site_key))
+                .and_then(package_named)
+                .unwrap_or_default(),
+            carried_by,
             stage1: self.stage1_view(f),
             stage2: self.stage2_view(f),
             markers: self.markers_of(f, has_stale_edit),
