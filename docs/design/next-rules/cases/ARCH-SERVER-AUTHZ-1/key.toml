@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+
+# A sentence that the draft adds to the rule: "A role, a team or a user that the client part of a
+# middleware sends along (`sendContext`) is the caller's word, also when the server reads it from
+# `context`, and is no check until the server compares it with the session." The rule's own text:
+# "It is critical when protected data can be read or changed without a login and high when any
+# logged in user can do it." Here the middleware before it asks for a login.
+[[case]]
+id = "role-that-the-browser-sends-along"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The browser sends the role somebody has chosen, and the server believes it. Every gardener with a login can read the open rents with names and email addresses and tick off their own."
+places = [
+    { file = "fernhill-allotments/src/server/session.ts", marker = "const role = z.enum([\"gardener\", \"treasurer\"])", span = 4 },
+    { file = "fernhill-allotments/src/server/plots.functions.ts", marker = "export const openDues = createServerFn(", span = 10 },
+    { file = "fernhill-allotments/src/server/plots.functions.ts", marker = "export const markPaid = createServerFn(", span = 12 },
+]
+twin = [{ file = "fernhill-allotments/src/server/session.ts", marker = "!context.person.roles.includes(role)" }]
+
+[[case]]
+id = "time-zone-that-the-browser-sends-along"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The time zone comes the same way. It opens nothing, and the server takes only a name that it knows."
+places = [{ file = "fernhill-allotments/src/server/session.ts", marker = "const zone = zones.includes(context.zone)", span = 2 }]
