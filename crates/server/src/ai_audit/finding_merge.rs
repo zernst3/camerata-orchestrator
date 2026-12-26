@@ -499,6 +499,7 @@ pub(super) fn dedup_findings_keep_max_severity(findings: &mut Vec<Finding>) {
             .find(|(s, at)| same_snippet(s, &snip) && told_alike(&kept[*at], &f));
         match same {
             Some(&(_, at)) => {
+                super::note_sure_twin(&mut kept[at], &f);
                 if severity_rank(&f.severity) > severity_rank(&kept[at].severity) {
                     let from = kept[at].severity.clone();
                     record_severity_adjustment(
@@ -947,6 +948,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // piece, `yes`, `low`) says only that they came from one run, never that they are one cause.
     crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_SURE_CAPTURE,
+    crate::ai_audit::agent_finder::reply::FINDER_SURE_TWIN_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_EFFORT_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_FIX_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_BUSINESS_CAPTURE,

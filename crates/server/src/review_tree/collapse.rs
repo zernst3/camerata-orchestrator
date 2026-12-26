@@ -453,6 +453,7 @@ fn collapse(
                 }
                 carry_stage1_record(&mut row, &src);
                 super::check_and_reviewer::carry_words(&mut row, &src);
+                crate::ai_audit::note_sure_twin(&mut row, &src);
                 // A source nobody doubted folded into a doubted survivor, or a survivor nobody
                 // doubted that took a doubted source's record, makes the row undoubted for
                 // severity (the raise below stands) and holds it (R-7).
