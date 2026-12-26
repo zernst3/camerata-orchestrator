@@ -16,7 +16,7 @@ AI-APP-SEARCH-SCOPED-1	defect	yes	yes	high	critical	-	*searches-are-limited-to-t
 AI-APP-THREE-RISKS-APART-1	defect	yes	yes	high	critical	-	*the-three-risks-stay-apart !the-three-risks-meet
 AI-APP-TOOLS-ACT-AS-USER-1	defect	yes	yes	high	critical	-	*tools-check-the-users-own-rights !tools-run-with-full-rights
 AI-APP-TOOLS-ASK-FIRST-1	defect	yes	yes	medium	high	-	*risky-tools-wait-for-a-person !risky-tools-run-at-once
-ARCH-API-DTOS-1	decision_with_floor	yes	yes	medium	-	-	api-request-and-response-types-are-dtos-never-do endpoints-return-domain-types-directly-in-the-re the-project-uses-a-single-shared-model-type-acro !a-request-body-is-written-into-the-record-unfiltered
+ARCH-API-DTOS-1	decision_with_floor	yes	yes	medium	-	high	api-request-and-response-types-are-dtos-never-do endpoints-return-domain-types-directly-in-the-re the-project-uses-a-single-shared-model-type-acro !a-request-body-is-written-into-the-record-unfiltered
 ARCH-API-VERSIONING-1	decision	-	yes	-	-	-	api-versions-live-in-the-url-prefix-changes-within-a-version-are-additive-only the-api-version-is-selected-by-a-request-header the-api-version-is-selected-by-a-query-parameter clients-pin-to-a-release-date-via-a-version-header-date-pinned-versioning the-api-has-no-version-segment-at-all-and-evolves-in-place the-api-exposes-multiple-representations-of-each
 ARCH-APP-DATABASE-AGREE-1	defect	-	yes	-	high	-	*queries-match-the-schema !queries-name-what-the-schema-lacks !models-claim-rules-the-schema-lacks
 ARCH-APP-SERVER-AGREE-1	defect	-	yes	-	high	-	*every-own-api-call-matches-its-route !call-without-a-matching-route-method-or-field
@@ -33,7 +33,7 @@ ARCH-CURSOR-PAGINATION-1	decision (note only)	-	yes	-	-	-	list-endpoints-paginat
 ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	-	yes	medium	high	high	*connections-come-from-one-limited-pool !connections-are-opened-per-request
 ARCH-DEAD-CODE-1	defect	-	yes	-	low	-	*every-source-file-is-reachable !unreachable-files-are-kept
 ARCH-DEPENDENCY-VERSIONS-FIXED-1	defect	-	yes	medium	medium	-	*versions-are-fixed-in-the-repository !each-build-takes-what-is-newest
-ARCH-DESTRUCTIVE-MIGRATION-1	default_with_exceptions	-	yes	medium	high	-	*data-is-kept-or-moved-first !changes-throw-data-away
+ARCH-DESTRUCTIVE-MIGRATION-1	default_with_exceptions	-	yes	medium	high	high	*data-is-kept-or-moved-first !changes-throw-data-away
 ARCH-ERROR-REPORTING-1	default_with_exceptions	-	yes	-	medium	-	*errors-reach-someone !errors-reach-nobody
 ARCH-EXACT-DECIMALS-1	defect	-	yes	medium	-	-	*monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats !monetary-and-quantity-values-are-represented-in monetary-values-are-represented-in-code-as-integ !monetary-and-quantity-values-are-represented-as
 ARCH-EXPAND-CONTRACT-1	decision_with_floor	-	yes	-	-	high	*expand-then-contract-for-breaking-schema-changes breaking-schema-changes-drop-rename-not-null-add !a-breaking-schema-change-ships-in-one-release-while-the-app-is-in-use
@@ -41,7 +41,7 @@ ARCH-EXTERNAL-EFFECT-RECORDED-1	defect	-	yes	medium	high	-	*the-intent-is-saved-
 ARCH-EXTERNAL-SERVICE-ONE-PLACE-1	default_with_exceptions	-	yes	-	low	-	*each-service-is-set-up-in-one-place !the-same-service-is-set-up-in-many-ways
 ARCH-FAILED-CALL-HANDLED-1	defect	-	yes	-	high	-	*every-failed-call-is-noticed !failed-calls-go-unnoticed
 ARCH-FETCH-THEN-AUTHORIZE-1	defect	yes	yes	high	-	-	*fetch-then-authorize !request-only-authz
-ARCH-FILTER-IN-DATABASE-1	default_with_exceptions	-	yes	-	high	-	*the-database-filters-and-adds-up !the-code-loads-the-rows-and-works-on-them
+ARCH-FILTER-IN-DATABASE-1	default_with_exceptions	-	yes	-	high	high	*the-database-filters-and-adds-up !the-code-loads-the-rows-and-works-on-them
 ARCH-GENERATED-CODE-1	defect	-	yes	-	low	-	*generated-files-come-from-their-tool !generated-files-are-edited-or-out-of-date
 ARCH-GRACEFUL-SHUTDOWN-1	default_with_exceptions	-	yes	-	medium	-	*running-requests-finish-before-the-stop !the-server-stops-in-the-middle-of-its-work
 ARCH-HOT-READ-CACHE-1	defect	yes	yes	-	-	-	*hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation hot-reads-run-directly-against-the-database-with hot-reads-sit-behind-a-ttl-cache-with-no-write-s hot-reads-sit-behind-a-cache-with-explicit-write !changing-data-is-cached-with-nothing-that-renews-it
@@ -96,7 +96,7 @@ ARCH-SERVICE-DI-1	decision_with_floor	-	yes	-	low	-	*inject-abstractions import-
 ARCH-SHARED-CONSTANT-1	defect	-	yes	-	low	-	*domain-literals-have-one-exported-home !domain-literals-are-repeated-as-bare-values
 ARCH-SINGLE-SOURCE-LOGIC-1	defect	-	yes	-	high	-	*each-decision-is-implemented-once !the-same-decision-is-written-in-several-places
 ARCH-SLOW-WORK-OUT-OF-REQUEST-1	default_with_exceptions	-	yes	-	medium	-	*slow-work-runs-outside-the-request !slow-work-runs-before-the-answer
-ARCH-STATUS-TRANSITION-1	default_with_exceptions	yes	yes	low	high	-	*status-changes-follow-listed-steps !any-status-can-be-set-from-any-other
+ARCH-STATUS-TRANSITION-1	default_with_exceptions	yes	yes	low	high	high	*status-changes-follow-listed-steps !any-status-can-be-set-from-any-other
 ARCH-STRICT-LAYERING-1	default_with_exceptions	-	yes	-	-	high	*strict-layering-services-orchestrate-repositories-own-data-access controllers-services-and-repositories-are-not-se !has-layers-and-goes-around-them vertical-slice-architecture-organize-by-feature
 ARCH-STRUCTURED-ERRORS-1	default_with_exceptions	-	yes	-	-	high	*error-responses-use-a-structured-envelope-with-stable-machine-readable-codes !error-responses-are-plain-strings-or-contain-onl !error-responses-use-only-the-http-status-code-wi !each-endpoint-defines-its-own-custom-error-respo rfc9457-problem-details !failures-are-answered-as-success
 ARCH-TOKEN-REFRESH-ROTATION-1	defect	yes	yes	-	-	-	*short-access-token-rotating-refresh-with-reuse-detection !single-long-lived-access-token-as-the-session !non-rotating-refresh-token-reused-indefinitely
@@ -105,9 +105,9 @@ ARCH-TRUNK-SYNC-1	decision_with_floor	-	yes	-	medium	-	*one-merge-commit-after-t
 ARCH-TYPED-PATH-PARAMS-1	decision_with_floor	-	yes	-	medium	-	*typed-extraction parse-in-handler !raw-strings-throughout
 ARCH-TYPES-SAY-WHAT-1	defect	-	yes	-	high	-	*values-are-used-for-what-they-are !values-are-used-in-place-of-another-kind
 ARCH-UTC-TIMESTAMPS-1	decision_with_floor	-	yes	-	-	high	*domain-timestamps-are-anchored-to-utc the-domain-holds-timestamps-as-offset-bearing-va !the-domain-holds-timestamps-as-naive-timezone-le the-domain-holds-timestamps-as-raw-integers-epoc
-ARCH-WEBHOOK-EVENT-DEDUP-1	default_with_exceptions	-	yes	-	-	-	*dedupe-by-provider-event-id-before-applying-effect !apply-the-effect-unconditionally-on-every-delivery !non-atomic-check-then-insert-dedup
+ARCH-WEBHOOK-EVENT-DEDUP-1	default_with_exceptions	-	yes	-	-	high	*dedupe-by-provider-event-id-before-applying-effect !apply-the-effect-unconditionally-on-every-delivery !non-atomic-check-then-insert-dedup
 ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1	defect	yes	yes	high	-	-	*verify-signature-before-processing !trust-any-request-shaped-like-a-provider-event
-ARCH-WORKFLOW-ONE-PATH-1	decision_with_floor	-	yes	-	-	-	*workflows-live-in-functions-that-handlers-call logic-in-the-handlers logic-with-the-data !code-goes-around-the-workflow
+ARCH-WORKFLOW-ONE-PATH-1	decision_with_floor	-	yes	-	-	high	*workflows-live-in-functions-that-handlers-call logic-in-the-handlers logic-with-the-data !code-goes-around-the-workflow
 CICD-BUILD-PROVENANCE-1	decision	-	opt-in	-	-	-	signed-provenance-attestation-on-every-published-artifact publish-artifacts-with-no-provenance-attestation
 CICD-CODEQL-SECURITY-SCAN-1	decision	-	opt-in	-	-	-	codeql-public-free codeql-ghas-paid
 CICD-DEPENDENCY-AUDIT-1	decision	-	opt-in	-	-	-	dep-audit-weekly-ci dep-audit-per-pr dep-audit-every-pass dep-audit-manual
@@ -115,7 +115,7 @@ CICD-LEAST-PRIVILEGE-TOKEN-1	defect	yes	yes	-	-	-	*explicit-least-privilege-perm
 CICD-NO-SECRET-LOGGING-1	defect	yes	yes	medium	-	-	*no-env-dumps-explicit-masking-no-debug-tracing-around-secrets !env-dumps-for-debugging-no-masking-no-trace-discipline !rely-on-automatic-platform-redaction-only
 CICD-NO-SECRETS-ON-FORK-PR-1	defect	yes	yes	high	-	-	*never-combine-fork-checkout-with-secrets-on-pull-request-target !pull-request-target-checks-out-and-executes-fork-head-with-secrets
 CICD-PIN-THIRD-PARTY-ACTIONS-1	defect	yes	yes	-	-	-	*pin-third-party-actions-to-full-commit-sha !reference-actions-by-mutable-tag-or-branch
-CICD-PRIVILEGED-DEPLOY-GATE-1	decision_with_floor	yes	yes	medium	-	-	*protected-environment-with-required-reviewers production-jobs-run-by-themselves-after-their-checks !privileged-job-runs-unconditionally-on-its-trigger
+CICD-PRIVILEGED-DEPLOY-GATE-1	decision_with_floor	yes	yes	medium	-	high	*protected-environment-with-required-reviewers production-jobs-run-by-themselves-after-their-checks !privileged-job-runs-unconditionally-on-its-trigger
 CICD-SECRETS-VIA-SECRETS-STORE-1	defect	yes	yes	medium	-	-	*secrets-store-reference-scoped-to-needing-jobs !secret-literal-in-workflow-yaml !secrets-store-reference-but-unscoped-workflow-wide
 CICD-SEMGREP-SECURITY-SCAN-1	decision	-	opt-in	-	-	-	semgrep-community-edition semgrep-appsec-platform-pro
 CSHARP-ASPNETCORE-ASYNC-ACTIONS-1	default_with_exceptions	-	yes	-	-	-	*async-task-actions !sync-actions-blocking sync-actions-no-async-dependencies !async-void-handlers
@@ -243,12 +243,12 @@ JAVASCRIPT-ASYNC-REJECTION-HANDLED-1	defect	-	yes	medium	high	-	*async-handlers-
 JAVASCRIPT-CONST-DEFAULT-1	decision	-	yes	-	low	-	*const-is-the-default-binding-let-only-when-the-binding-is-reassigned let-is-used-as-the-default-binding-keyword-for-u
 JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1	default_with_exceptions	-	yes	-	-	high	*errors-flow-to-one-central-error-handling-middleware each-route-handles-its-own-errors-with-local-try !errors-in-a-route-leave-the-request-without-an-answer
 JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1	defect	yes	yes	-	medium	-	*a-security-headers-middleware-is-mounted-app-wide !protective-response-headers-are-set-ad-hoc-or-le
-JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1	default_with_exceptions	yes	yes	-	-	-	*dtos-with-validation-pipe manual-validation-in-controllers !request-values-are-used-without-a-check-that-runs
-JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1	decision_with_floor	yes	yes	medium	-	-	*global-guard-with-public-decorator-opt-out guards-for-auth-and-authz auth-logic-in-controllers !a-route-that-is-not-public-has-no-check
+JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1	default_with_exceptions	yes	yes	-	-	high	*dtos-with-validation-pipe manual-validation-in-controllers !request-values-are-used-without-a-check-that-runs
+JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1	decision_with_floor	yes	yes	medium	-	critical	*global-guard-with-public-decorator-opt-out guards-for-auth-and-authz auth-logic-in-controllers !a-route-that-is-not-public-has-no-check
 JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1	decision_with_floor	yes	yes	-	-	low	*interceptors-for-cross-cutting cross-cutting-logic-in-controllers !cached-answers-of-one-user-go-to-another
 JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1	default_with_exceptions	-	yes	-	medium	medium	*modules-providers-di !manual-service-instantiation
 JAVASCRIPT-NEXT-DUAL-API-1	default_with_exceptions	-	yes	-	low	-	*two-sanctioned-api-helpers-client-vs-server-only !a-single-isomorphic-api-helper-covers-both-brows !api-calls-are-made-via-raw-fetch-at-each-call-si client-code-calls-its-own-routes-with-nothing-to-add
-JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1	decision_with_floor	yes	yes	-	-	-	*app-router-pages-live-under-the-gated-route-grou pages-live-anywhere-under-app-that-is-convenient !private-pages-are-protected-only-by-a-layout-or-folder
+JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1	decision_with_floor	yes	yes	-	-	critical	*app-router-pages-live-under-the-gated-route-grou pages-live-anywhere-under-app-that-is-convenient !private-pages-are-protected-only-by-a-layout-or-folder
 JAVASCRIPT-NO-VAR-1	default_with_exceptions	-	yes	-	low	-	*bindings-are-declared-with-const-or-let-var-is-forbidden !var-remains-permitted-alongside-const-and-let-le
 JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1	defect	yes	yes	-	-	-	*public-prefix-reserved-for-non-secret-values !secret-shaped-value-assigned-a-public-prefixed-variable
 JAVASCRIPT-REACT-EFFECT-CLEANUP-1	defect	-	yes	medium	medium	-	*effects-return-a-cleanup-for-what-they-start !effects-start-work-they-never-stop
@@ -309,13 +309,13 @@ PROCESS-CONVENTIONAL-COMMIT-1	decision	-	opt-in	-	-	-	enforce-conventional-commi
 PYTHON-DJANGO-CSRF-AUTH-1	defect	yes	yes	medium	-	-	*login-required-plus-csrf-middleware !private-view-without-a-gate !remove-csrf-middleware
 PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1	defect	-	yes	-	-	-	*makemigrations-committed !migrations-gitignored !manual-ddl
 PYTHON-EXPLICIT-IMPORTS-1	defect	-	yes	-	medium	-	*explicit-imports !permissive-imports
-PYTHON-FASTAPI-AUTH-DEPENDENCY-1	decision_with_floor	yes	yes	medium	-	-	*auth-dependency in-handler-auth-check !protected-endpoint-checks-nobody
+PYTHON-FASTAPI-AUTH-DEPENDENCY-1	decision_with_floor	yes	yes	medium	-	critical	*auth-dependency in-handler-auth-check !protected-endpoint-checks-nobody
 PYTHON-FASTAPI-DI-SESSION-1	decision_with_floor	-	yes	-	-	high	*inject-per-request-session session-in-handler !global-session !session-is-never-closed
 PYTHON-FASTAPI-PYDANTIC-MODELS-1	defect	yes	yes	-	-	-	*explicit-pydantic-schemas !raw-dict-bodies
 PYTHON-FLASK-APP-FACTORY-1	decision	-	yes	-	-	-	*app-factory-plus-blueprints global-app-instance flask-class-based-views-only
 PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1	defect	yes	yes	medium	-	-	*decorator-or-before-request-hook !manual-check-in-route-body !no-auth-assumed-from-frontend
 PYTHON-FLASK-ERROR-HANDLERS-1	defect	-	yes	-	-	-	*registered-error-handlers !try-except-per-route !flask-default-error-pages
-PYTHON-NO-BARE-EXCEPT-1	default_with_exceptions	-	yes	-	-	-	*catch-specific !allow-broad-catch
+PYTHON-NO-BARE-EXCEPT-1	default_with_exceptions	-	yes	-	-	high	*catch-specific !allow-broad-catch
 PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	-	medium	-	*async-or-offload !blocking-in-async
 PYTHON-TESTING-FILE-NAMING-1	decision_with_floor	-	yes	-	medium	-	*test-prefix-convention custom-naming !tests-that-are-never-collected
 PYTHON-TESTING-FIXTURES-CONFTEST-1	decision_with_floor	-	yes	-	medium	-	*fixtures-in-conftest setup-teardown-methods !module-globals

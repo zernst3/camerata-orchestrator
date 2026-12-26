@@ -6416,13 +6416,15 @@ mod tests {
             ),
             // Sounds like ARCH-REPO-RETURNS-DOMAIN-1. Its directive and `why` are about the API
             // serialization boundary ("forces every API response through an explicit DTO plus
-            // mapper"), which is ARCH-API-DTOS-1's axis — and that spine rule has no ceiling.
+            // mapper"), which is ARCH-API-DTOS-1's axis, not a spine concept.
             (
                 "RUST-ENTITIES-2",
                 "HTTP/serialization boundary, not the repository boundary",
             ),
             // Same reason, and this is W8-Q2's ruling preserved: both of these guard the HTTP
-            // boundary, so they mirror ARCH-API-DTOS-1, which carries no ceiling.
+            // boundary, so they mirror ARCH-API-DTOS-1. Its ceiling comes from its own text (see the
+            // test below). These two need none: the first names no severity, and the second is a
+            // defect rule, whose findings never count as a departure.
             (
                 "JAVA-SPRING-DTO-BOUNDARY-1",
                 "HTTP boundary, not the repository boundary",
@@ -6465,14 +6467,9 @@ mod tests {
                 "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1",
                 "where authz is declared, not fetch/authz order",
             ),
-            (
-                "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
-                "where authn is declared, not fetch/authz order",
-            ),
-            (
-                "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
-                "where authn is declared, not fetch/authz order",
-            ),
+            // JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1 and PYTHON-FASTAPI-AUTH-DEPENDENCY-1 mirror no
+            // spine rule for the same reason. They left this list with the owner's decision of
+            // December 26, 2026: their own texts name critical, see the test below.
             (
                 "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
                 "where authn is declared, not fetch/authz order",
@@ -6509,6 +6506,34 @@ mod tests {
             .directive
             .contains("It is high when requests share one session")));
         assert_eq!(rule.deviation_ceiling.as_deref(), Some("high"));
+    }
+
+    /// The owner's decision of December 26, 2026: these rules mirror no spine rule. Their own text
+    /// names the severity, and a departure from the app's usual way can reach it.
+    #[tokio::test]
+    async fn twelve_rules_can_reach_the_severity_of_their_text_as_a_departure() {
+        let set = load_corpus(&corpus_path()).await.expect("corpus loads");
+        for (id, highest) in [
+            ("ARCH-API-DTOS-1", "high"),
+            ("ARCH-DESTRUCTIVE-MIGRATION-1", "high"),
+            ("ARCH-FILTER-IN-DATABASE-1", "high"),
+            ("ARCH-STATUS-TRANSITION-1", "high"),
+            ("ARCH-WEBHOOK-EVENT-DEDUP-1", "high"),
+            ("ARCH-WORKFLOW-ONE-PATH-1", "high"),
+            ("CICD-PRIVILEGED-DEPLOY-GATE-1", "high"),
+            ("JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1", "high"),
+            ("JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1", "critical"),
+            ("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1", "critical"),
+            ("PYTHON-FASTAPI-AUTH-DEPENDENCY-1", "critical"),
+            ("PYTHON-NO-BARE-EXCEPT-1", "high"),
+        ] {
+            let rule = set.get_by_id(id).expect("the rule is in the library");
+            assert!(
+                rule.options.iter().any(|o| o.directive.contains(highest)),
+                "{id}: the text names {highest}"
+            );
+            assert_eq!(rule.deviation_ceiling.as_deref(), Some(highest), "{id}");
+        }
     }
 
     // ── applies_to (token-efficiency rank 7) ──────────────────────────────────
