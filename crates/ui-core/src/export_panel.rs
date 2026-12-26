@@ -158,6 +158,11 @@ pub fn marked<'a>(text: &'a str, word: &str) -> Vec<(&'a str, bool)> {
     out
 }
 
+/// Why nothing was exported while a decision of the table is on its way to the server.
+pub const STILL_SAVING: &str =
+    "A decision is still being saved. Nothing was exported. Look in the \
+     Queue that it is there, then export again.";
+
 /// The short message of a refused export. The whole answer stands under the button.
 pub const REFUSED_TOAST: &str = "The export was refused. The reasons are under the export button.";
 

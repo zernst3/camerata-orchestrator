@@ -2,14 +2,14 @@
 //! out of the view is never decided again by a key pressed for the next one, and a row whose
 //! decision is still being saved takes no second one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use camerata_api_types::decisions::Decision;
-use camerata_api_types::review_view::DecisionView;
+use camerata_api_types::review_view::{DecisionView, SiteRow};
 
-use super::state::{TreeRef, TreeState};
-use super::views::{visible_in, StateTab};
+use super::state::{Load, TreeRef, TreeState};
+use super::views::visible_in;
 use crate::triage::TriageState;
 
 /// What a decision key says when the row under the cursor has left the table.
@@ -52,11 +52,11 @@ impl TreeState {
         }
     }
 
-    /// The decision is on the row, but the hold and the marks that keep it under the Held tab or a
-    /// chip are the server's to change. Under a state tab, or with nothing narrowed, the decision
+    /// The decision is on the row, but the hold and the marks that keep it under the Held filter or
+    /// a chip are the server's to change. Under a state tab, or with nothing narrowed, the decision
     /// alone says whether the row stays.
     fn cursor_row_settling(&self) -> bool {
-        (self.view.tab == StateTab::Held || !self.view.chips.is_empty())
+        self.view.follows_the_server()
             && matches!(&self.cursor, Some(TreeRef::Site { key, .. }) if self.settling.contains(key))
     }
 
@@ -103,6 +103,67 @@ impl TreeState {
         self.untick_hidden();
     }
 
+    /// Whether `waits` says something else of a held row than the row does.
+    pub fn would_show_waiting(&self, waits: &Waits) -> bool {
+        self.waiting.len() != waits.rows.len()
+            || self.waiting.iter().any(|(k, refused)| {
+                !waits.rows.contains_key(k) || waits.refused.get(k) != refused.as_ref()
+            })
+            || (!waits.rows.is_empty()
+                && self.loaded.values().flat_map(|l| l.rows.iter()).any(|r| {
+                    waits
+                        .rows
+                        .get(&r.site_key)
+                        .is_some_and(|d| *d != r.decision)
+                }))
+    }
+
+    /// The decisions the server has not taken yet: each is on its row, and the row says that it is
+    /// not stored.
+    ///
+    /// The answer is whether a row waits no longer. It was stored, taken back, or gave way to a
+    /// newer decision, and the tree cannot say so: for the server nothing may have changed. Its
+    /// group is marked to be read again ([`super::table::first_pages_to_read`]); until then a row
+    /// that `decided` does not name shows no decision.
+    pub fn show_waiting(&mut self, waits: &Waits, decided: impl Fn(&str) -> bool) -> bool {
+        let mut left = std::mem::take(&mut self.waiting);
+        left.retain(|key, _| !waits.rows.contains_key(key));
+        self.waiting = waits
+            .rows
+            .keys()
+            .map(|k| (k.clone(), waits.refused.get(k).cloned()))
+            .collect();
+        if !left.is_empty() {
+            for held in self.loaded.values_mut() {
+                let mut any = false;
+                let rows = held.rows.iter_mut();
+                for row in rows.filter(|r| left.contains_key(&r.site_key)) {
+                    any = true;
+                    if row.decision.is_some() && !decided(&row.site_key) {
+                        Arc::make_mut(row).decision = None;
+                    }
+                }
+                if any {
+                    // A read that is out may be from before the decision was stored.
+                    held.overtaken |= held.load == Load::Loading;
+                    held.stale = true;
+                }
+            }
+        }
+        for held in self.loaded.values_mut() {
+            for row in &mut held.rows {
+                let Some(d) = waits.rows.get(&row.site_key) else {
+                    continue;
+                };
+                if *d != row.decision {
+                    put_waiting(Arc::make_mut(row), d);
+                }
+            }
+        }
+        self.untick_hidden();
+        !left.is_empty()
+    }
+
     /// A tick on a row the view hides would go into the next batch unseen: untick it.
     pub(super) fn untick_hidden(&mut self) {
         if self.ticked.is_empty() {
@@ -119,9 +180,50 @@ impl TreeState {
     }
 }
 
-/// The rows whose decision has been sent and not answered yet, with the state sent.
+/// The decisions that wait for the server.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Waits {
+    /// The decision to show on each row; `None` for a row that was taken back.
+    pub rows: HashMap<String, Option<DecisionView>>,
+    /// The ones the server refused, with its reason: they are not sent again by themselves.
+    pub refused: HashMap<String, String>,
+}
+
+/// Put the waiting decision `d` on `row`. The reviewer decided it on the row itself, and a group
+/// decision must know that also while the server does not.
+pub fn put_waiting(row: &mut SiteRow, d: &Option<DecisionView>) {
+    row.decision.clone_from(d);
+    row.decided_alone |= d.is_some();
+}
+
+/// What was sent for a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupSent {
+    /// A decision and its reason.
+    Decision(TriageState, String),
+    /// A text of the group: its summary, or why it matters.
+    Text(String),
+    /// Its decision is taken back.
+    TakenBack,
+}
+
+impl GroupSent {
+    fn still(&self) -> String {
+        let what = match self {
+            Self::Decision(state, _) => {
+                format!("This group is still being saved as {}.", state.label())
+            }
+            Self::Text(_) => "A text of this group is still being saved.".to_string(),
+            Self::TakenBack => "The group decision is still being taken back.".to_string(),
+        };
+        format!("{what} Nothing else was saved on it.")
+    }
+}
+
+/// What the table has sent and has no answer to yet: the rows, each with the state sent, and the
+/// groups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Saving(BTreeMap<String, TriageState>);
+pub struct Saving(BTreeMap<String, TriageState>, BTreeMap<String, GroupSent>);
 
 impl Saving {
     /// Send `state` for the row `key`. `Err` when the row's last decision is still on its way:
@@ -140,9 +242,24 @@ impl Saving {
         }
     }
 
+    /// Send `what` for the group `node`. `Err` while its last write is on its way, with the
+    /// sentence to show, or `None` when it is the same again: Enter pressed twice on a slow server
+    /// would write two records, and one Undo takes back one.
+    pub fn begin_group(&mut self, node: &str, what: GroupSent) -> Result<(), Option<String>> {
+        match self.1.get(node) {
+            None => {
+                self.1.insert(node.to_string(), what);
+                Ok(())
+            }
+            Some(sent) if *sent == what => Err(None),
+            Some(sent) => Err(Some(sent.still())),
+        }
+    }
+
     /// The server answered, with a record or a refusal.
     pub fn done(&mut self, key: &str) {
         self.0.remove(key);
+        self.1.remove(key);
     }
 }
 

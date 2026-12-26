@@ -4,7 +4,6 @@
 
 use camerata_ui_core::test_support::review_fixtures::{fixture, Body};
 use camerata_ui_core::tree::export::held_keys;
-use camerata_ui_core::tree::shell::Lane;
 use dioxus::prelude::*;
 
 use crate::cockpit::export_gate::ExportGate;
@@ -32,7 +31,7 @@ pub(super) fn ExportPage(props: PageProps) -> Element {
     }
     let table_keys: std::collections::HashSet<String> = keys.into_iter().collect();
     rsx! {
-        ReviewShell { status: (&fx.shell).into(), active: Lane::Tree,
+        ReviewShell { status: (&fx.shell).into(),
             div { class: "audit-export-panel",
                 // The real panel's heading row: the title and the "?" help button.
                 div { class: "export-heading",

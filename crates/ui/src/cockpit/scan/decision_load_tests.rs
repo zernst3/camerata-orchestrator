@@ -1,9 +1,9 @@
-//! A decision made while the results screen is still reading is never lost.
+//! The old Queue's rule header waits for the release gate before it offers a group decision.
 //!
-//! The results screen makes its reads side by side: the saved review, the open project, the
-//! decision store and the release gate. Their answers land in any order, so each test here holds
-//! one of them back and decides (or tries to) meanwhile. The real screen (`ScanResults`) runs over
-//! a stub server that records every decision posted to it: what the store holds is the truth.
+//! Only the old screens have that header. The one table asks the gate nothing: every row the
+//! server sends says itself whether it is held and whether it needs a decision of its own, and a
+//! group decision is planned from those rows. What was here about the decision store answering
+//! late, Retry and the project is in `decision_store_agreement_tests`, over the one table.
 
 use super::*;
 use crate::click_harness::Mounted;
@@ -224,134 +224,12 @@ fn can_confirm(html: &str) -> bool {
     confirm_tag(html).is_some_and(|tag| !tag.contains("disabled"))
 }
 
-/// How many rows the triage tab `label` counts.
-fn tab_count(html: &str, label: &str) -> Option<usize> {
-    let at = html.find(&format!("{label} <span class=\"triage-tab-count\">"))?;
-    let rest = &html[at..];
-    let from = rest.find('>')? + 1;
-    let to = from + rest[from..].find('<')?;
-    rest[from..to].parse().ok()
-}
-
-/// The first press of **Confirm all** the screen allows, however early, reaches the store and
-/// stays on the screen, though the decision store answers last.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn a_decision_is_not_undone_by_a_decision_store_that_answers_late() {
-    let stub = Stub::start(Duration::ZERO).await;
-    answer(
-        &stub.server,
-        "GET",
-        DECISIONS,
-        store_of(&[]).set_delay(HELD),
-    )
-    .await;
-    answer(&stub.server, "GET", GATE, gate()).await;
-    let mut page = Mounted::mount_app(screen);
-    page.until("Confirm all can be pressed", can_confirm).await;
-    // The release gate has answered by now, so the press is not refused for want of it.
-    page.pump(300).await;
-    page.click(CONFIRM_ALL);
-    // Well past the store's late answer.
-    page.pump(2 * HELD.as_millis() as u64).await;
-    let html = dioxus_ssr::render(&page.vdom);
-    assert_eq!(stub.stored(), keys(&LINES), "every decision is stored");
-    assert_eq!(tab_count(&html, "Confirmed"), Some(3), "{html}");
-    assert_eq!(tab_count(&html, "Unresolved"), Some(0), "{html}");
-}
-
-/// A row decided in an earlier sitting is never offered as undecided while the store is being
-/// read, and is not left in the Unresolved table after.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn rows_decided_earlier_are_not_offered_again_when_the_store_answers_late() {
-    let stub = Stub::start(Duration::ZERO).await;
-    let earlier = [decision("e1", key_of(3), DecisionState::Ignored)];
-    answer(
-        &stub.server,
-        "GET",
-        DECISIONS,
-        store_of(&earlier).set_delay(HELD),
-    )
-    .await;
-    answer(&stub.server, "GET", GATE, gate()).await;
-    let mut page = Mounted::mount_app(screen);
-    let reading = page
-        .until("the Queue or the wait for it", |html| {
-            html.contains("Reading your decisions") || confirm_tag(html).is_some()
-        })
-        .await;
-    page.pump(2 * HELD.as_millis() as u64).await;
-    let html = dioxus_ssr::render(&page.vdom);
-    assert!(!html.contains("Reading your decisions"), "{html}");
-    assert!(
-        html.contains("Confirm all 2"),
-        "the decided row is not in the Unresolved table: {:?}",
-        confirm_tag(&html)
-    );
-    assert!(
-        confirm_tag(&reading).is_none(),
-        "nothing is offered for a decision before the decisions are read"
-    );
-    assert_eq!(tab_count(&html, "Ignored"), Some(1), "{html}");
-}
-
-/// The store was out of reach, **Retry** is pressed, and the reviewer decides while that read is
-/// out: the answer does not undo the decision, and it is stored.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn a_decision_made_while_retry_reads_the_store_is_kept_and_stored() {
-    let stub = Stub::start(Duration::ZERO).await;
-    stub.fail_first(DECISIONS).await;
-    answer(
-        &stub.server,
-        "GET",
-        DECISIONS,
-        store_of(&[]).set_delay(HELD),
-    )
-    .await;
-    answer(&stub.server, "GET", GATE, gate()).await;
-    let mut page = Mounted::mount_app(screen);
-    page.until("the banner and the Queue", |html| {
-        html.contains("Decisions not loaded") && can_confirm(html)
-    })
-    .await;
-    page.pump(300).await;
-    page.click(super::scan_results::DECISIONS_RETRY_CONTROL);
-    page.pump(200).await;
-    page.click(CONFIRM_ALL);
-    page.pump(2 * HELD.as_millis() as u64).await;
-    let html = dioxus_ssr::render(&page.vdom);
-    assert!(!html.contains("Decisions not loaded"), "{html}");
-    assert_eq!(tab_count(&html, "Confirmed"), Some(3), "{html}");
-    assert_eq!(stub.stored(), keys(&LINES), "every decision is stored");
-}
-
-/// The saved review lands before the open project is known. The gate is read for that project
-/// once it is, never for a blank one, and **Confirm all** works.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn the_gate_is_read_for_the_project_when_the_project_is_known_last() {
-    let stub = Stub::start(Duration::from_millis(500)).await;
-    answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
-    answer(&stub.server, "GET", GATE, gate()).await;
-    let mut page = Mounted::mount_app(screen);
-    page.until("Confirm all can be pressed", can_confirm).await;
-    page.click(CONFIRM_ALL);
-    page.pump(1000).await;
-    assert_eq!(stub.stored(), keys(&LINES), "every decision is stored");
-    let reads = stub.gate_reads().await;
-    assert!(
-        !reads.is_empty() && reads.iter().all(|p| p == GATE),
-        "{reads:?}"
-    );
-}
-
 /// Until the gate has answered, the header's group decisions are off and say what they wait for;
 /// the answer turns them on.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_group_decisions_are_off_until_the_release_gate_has_answered() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
     answer(&stub.server, "GET", GATE, gate().set_delay(HELD)).await;
@@ -370,6 +248,7 @@ async fn the_group_decisions_are_off_until_the_release_gate_has_answered() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn after_a_failed_gate_read_trying_again_works() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
     stub.fail_first(GATE).await;
@@ -442,27 +321,4 @@ async fn opening_another_inspection_waits_for_that_inspections_gate() {
     assert!(tag.contains("Waiting for the release gate"), "{tag}");
     page.until("the second gate's answer", can_confirm).await;
     assert_eq!(stub.gate_reads().await.len(), 2);
-}
-
-/// With no open project no gate answer is on its way, so the header does not say it waits for one.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn with_no_open_project_the_group_decisions_say_so() {
-    let stub = Stub::start(Duration::ZERO).await;
-    Mock::given(method("GET"))
-        .and(path("/api/projects/active"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::Value::Null))
-        .with_priority(1)
-        .mount(&stub.server)
-        .await;
-    let mut page = Mounted::mount_app(screen);
-    page.until("the rule's header", |html| confirm_tag(html).is_some())
-        .await;
-    page.pump(HELD.as_millis() as u64).await;
-    let html = dioxus_ssr::render(&page.vdom);
-    let tag = confirm_tag(&html).expect("the header is drawn");
-    assert!(tag.contains("disabled"), "{tag}");
-    assert!(!tag.contains("Waiting for the release gate"), "{tag}");
-    assert!(tag.contains("No open project"), "{tag}");
-    assert!(stub.stored().is_empty() && stub.gate_reads().await.is_empty());
 }

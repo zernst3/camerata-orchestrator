@@ -230,7 +230,7 @@ pub const STEPS: [Step; 12] = [
         screen: Screen::Scan,
         title: "Speed tools",
         body: "Stack a whole group to decide it at once, open the code viewer, or press Cmd+K for every command in one list. This button opens that list.",
-        how_to_get_there: "Run the inspection. The Commands button is in the toolbar above the queue.",
+        how_to_get_there: "Run the inspection. The Commands button is in the progress line above the queue.",
         advance: Advance::Click,
         focus_on_exit: ExitFocus::Control,
     },

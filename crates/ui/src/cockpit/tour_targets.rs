@@ -136,11 +136,25 @@ async fn scan_html() -> String {
         })))
         .mount(&server)
         .await;
+    // The one table reads the inspection's shell and its groups from the server.
+    let ds = camerata_ui_core::test_support::review_fixtures::dataset_base();
+    let whole = serde_json::to_value(&ds.shell).expect("the shell");
+    let tree = serde_json::to_value(&ds.tree).expect("the tree");
+    for (at, answer) in [
+        ("/api/projects/p1/review", whole),
+        ("/api/projects/p1/review/tree", tree),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+    }
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
     let mut vdom = VirtualDom::new(scan_results_screen);
     vdom.rebuild_in_place();
-    let until = tokio::time::Instant::now() + Duration::from_millis(800);
+    let until = tokio::time::Instant::now() + Duration::from_millis(1200);
     while tokio::time::Instant::now() < until {
         let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
         let _ = vdom.render_immediate_to_vec();
@@ -230,7 +244,7 @@ async fn the_start_screens_carry_no_guided_switch_without_a_walkthrough_and_the_
     // above would be absent, and the failure would be about the harness, not a rename.
     let html = scan_html().await;
     assert!(
-        html.contains("findings-toolbar"),
+        html.contains("review-toolbar"),
         "the Queue is not mounted: {html}"
     );
 }

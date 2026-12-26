@@ -126,13 +126,10 @@ fn under_all_a_decided_row_can_be_decided_again() {
 /// row stays on screen until its page is read again. No key decides it a second time meanwhile.
 #[test]
 fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again() {
-    for (tab, chips) in [
-        (StateTab::Held, vec![]),
-        (StateTab::All, vec![Chip::Outlier]),
-    ] {
+    for (held, chips) in [(true, vec![]), (false, vec![Chip::Outlier])] {
         let (idx, mut st) = table(StateTab::All, ReviewOrder::default());
         st.set_view(ViewState {
-            tab,
+            held,
             chips: chips.into_iter().collect(),
             ..ViewState::default()
         });
@@ -141,7 +138,7 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
         st.focus_site(&node, &key);
         assert!(decidable(&st));
         st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
-        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "{tab:?}");
+        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "held {held}");
         assert_eq!(st.why_no_key(), ROW_SAVED);
 
         // Another group's page says nothing about the row; its own page does, whatever it says.
@@ -153,7 +150,7 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
         assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
         let mut read_failed = st.clone();
         st.apply_page(&data().sites_page(&node, None, 500).expect("a page"));
-        assert!(decidable(&st), "{tab:?}: read again and still here");
+        assert!(decidable(&st), "held {held}: read again and still here");
         // A read that failed leaves the row as it was: the reviewer is not locked out.
         read_failed.apply_failure(&node, "down");
         assert!(decidable(&read_failed));
@@ -208,6 +205,42 @@ fn a_row_being_saved_takes_no_second_decision_until_the_answer() {
     );
     saving.done("a");
     assert_eq!(saving.begin("a", TriageState::TechDebt), Ok(()));
+}
+
+/// While a decision of a group is on its way a second Enter is silent, and anything else for the
+/// group is told that the first one is not saved yet.
+#[test]
+fn a_group_being_saved_takes_nothing_else_until_the_answer() {
+    let decision = |state| GroupSent::Decision(state, "one pattern".to_string());
+    let mut saving = Saving::default();
+    assert_eq!(
+        saving.begin_group("g", decision(TriageState::Ignored)),
+        Ok(())
+    );
+    assert_eq!(
+        saving.begin_group("h", decision(TriageState::Ignored)),
+        Ok(())
+    );
+    assert_eq!(
+        saving.begin_group("g", decision(TriageState::Ignored)),
+        Err(None)
+    );
+    let still = "This group is still being saved as Ignored. Nothing else was saved on it.";
+    for other in [
+        decision(TriageState::Confirmed),
+        GroupSent::Text("a summary".into()),
+        GroupSent::TakenBack,
+    ] {
+        assert_eq!(saving.begin_group("g", other), Err(Some(still.into())));
+    }
+    saving.done("g");
+    assert_eq!(
+        saving.begin_group("g", GroupSent::Text("a summary".into())),
+        Ok(())
+    );
+    let said = saving.begin_group("g", decision(TriageState::Confirmed));
+    let said = said.unwrap_err().expect("the words");
+    assert!(said.starts_with("A text of this group is still being saved."));
 }
 
 // ── A read that a write overtook (last review of PR 1683) ─────────────────────────────────
@@ -450,4 +483,58 @@ fn two_group_decisions_on_closed_headers_end_with_what_the_server_holds() {
         }
         assert!(!st.rereading(), "{order:?}: nothing is left to read");
     }
+}
+
+/// Where the row `key` is held.
+fn held<'a>(st: &'a TreeState, key: &str) -> (&'a crate::tree::state::LoadedSites, usize) {
+    st.loaded
+        .values()
+        .find_map(|l| Some((l, l.rows.iter().position(|r| r.site_key == key)?)))
+        .expect("the row")
+}
+
+/// A decision that waited was taken back in another window: for the server nothing changed, so the
+/// tree names no group to read again and the row said Confirmed for good.
+#[test]
+fn a_row_that_waits_no_longer_is_read_again_and_shows_nothing_the_store_does_not_hold() {
+    let (idx, mut st) = table(StateTab::All, ReviewOrder::CategoryFirst);
+    let (node, key) = sites(&idx, &st)
+        .into_iter()
+        .find(|(node, key)| st.site(node, key).unwrap().decision.is_none())
+        .expect("an undecided row");
+    let shown = view_of(&saved(&key, DecisionState::Confirmed));
+    let waits = Waits {
+        rows: HashMap::from([(key.clone(), Some(shown.clone()))]),
+        refused: HashMap::new(),
+    };
+    assert!(st.would_show_waiting(&waits));
+    assert!(!st.show_waiting(&waits, |_| true), "none has left");
+    assert!(!st.would_show_waiting(&waits));
+    let row = st.site(&node, &key).unwrap();
+    assert_eq!(row.decision, Some(shown.clone()));
+    assert!(row.decided_alone, "a group decision leaves it alone");
+    assert!(!st.rereading());
+
+    // The server refuses it: the row has the reason, and waits on.
+    let refused = Waits {
+        refused: HashMap::from([(key.clone(), "The project is locked.".to_string())]),
+        ..waits.clone()
+    };
+    assert!(st.would_show_waiting(&refused));
+    assert!(!st.show_waiting(&refused, |_| true));
+    assert!(!st.would_show_waiting(&refused));
+    assert_eq!(st.waiting[&key].as_deref(), Some("The project is locked."));
+
+    let mut stored = st.clone();
+    assert!(stored.show_waiting(&Waits::default(), |_| true));
+    let (group, at) = held(&stored, &key);
+    assert_eq!(group.rows[at].decision, Some(shown), "stored: it stays");
+    assert!(group.stale, "and is read again");
+    assert_eq!(stored.loaded.values().filter(|l| l.stale).count(), 1);
+
+    assert!(st.show_waiting(&Waits::default(), |_| false));
+    let (group, at) = held(&st, &key);
+    assert_eq!(group.rows[at].decision, None, "taken back: it goes at once");
+    assert!(group.stale);
+    assert!(st.waiting.is_empty());
 }

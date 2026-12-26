@@ -1926,6 +1926,8 @@ pub(in crate::cockpit) fn FindingsTable(
             PaletteAction::GoLane(_)
             | PaletteAction::FirstNeedingDecision
             | PaletteAction::SetTableOrder(_)
+            | PaletteAction::GoView(_)
+            | PaletteAction::OpenReviewSettings
             | PaletteAction::ExportTableCsv => return false,
         }
         true

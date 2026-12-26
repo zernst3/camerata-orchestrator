@@ -1,7 +1,8 @@
 //! The export button against a server: with texts that sound like a certificate it warns first and
 //! never blocks; the window edits and accepts them; without any, it exports at once.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
 use camerata_api_types::review_view::{ClientTextsRecorded, WordToChangeField};
 use wiremock::matchers::{method, path};
@@ -10,6 +11,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::click_harness::Mounted;
 use crate::cockpit::scan::EXPORT_CONTROL;
+use crate::cockpit::tree::WritesOut;
+use crate::toast::Toast;
 
 const ROUTE: &str = "/api/projects/p1/client-texts";
 
@@ -190,5 +193,99 @@ async fn an_edited_text_is_sent_with_the_one_it_replaces_and_a_refusal_is_shown(
             shown: "One compliance.".to_string(),
             new: Some("One review.".to_string()),
         }]
+    );
+}
+
+thread_local! {
+    static OUT: RefCell<Option<WritesOut>> = const { RefCell::new(None) };
+    static TOASTS: RefCell<Option<Signal<Vec<Toast>>>> = const { RefCell::new(None) };
+}
+
+const AWAY: &str = "the-panel";
+
+/// The button on a page that counts the writes that are out. `AWAY` takes the button off the page.
+fn page_with_button() -> Element {
+    let out = use_context_provider(WritesOut::default);
+    OUT.with(|o| *o.borrow_mut() = Some(out));
+    let toasts = use_context_provider(|| Signal::new(Vec::<Toast>::new()));
+    TOASTS.with(|t| *t.borrow_mut() = Some(toasts));
+    let mut on = use_signal(|| true);
+    rsx! {
+        button { "data-control": AWAY, onclick: move |_| on.toggle() }
+        if on() {
+            {button()}
+        }
+    }
+}
+
+fn write_is_out() -> bool {
+    OUT.with(|o| o.borrow().as_ref().expect("the page").any("p1"))
+}
+
+/// Press Accept all in the window over one text, and wait until it is sent.
+async fn accept_all_pressed(server: &MockServer) -> Mounted {
+    let mut page = Mounted::mount_app(page_with_button);
+    page.click(EXPORT_CONTROL);
+    page.until("the warning", |h| h.contains("export-words-review"))
+        .await;
+    page.click(control::REVIEW);
+    page.until("the window", |h| h.contains(WINDOW_ID)).await;
+    assert!(!write_is_out());
+    page.click(control::ACCEPT_ALL);
+    page.pump(150).await;
+    assert_eq!(sent(server).await.len(), 1, "the write is on its way");
+    page
+}
+
+/// Whether the control marked `mark` is off.
+fn is_off(html: &str, mark: &str) -> bool {
+    let at = html.find(&format!("data-control=\"{mark}\"")).expect(mark);
+    let tag = html[..at].rfind('<').expect("its tag");
+    let end = at + html[at..].find('>').expect("its end");
+    html[tag..end].contains("disabled")
+}
+
+/// An export reads these texts, so none may go out while a change of them is on its way.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn export_anyway_is_off_while_a_text_is_being_stored() {
+    let later = json(&waiting(&["Two compliance."])).set_delay(Duration::from_millis(900));
+    let server = server(json(&waiting(&["One compliance."])), later).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = accept_all_pressed(&server).await;
+    assert!(write_is_out(), "an export waits for it");
+    assert!(is_off(&dioxus_ssr::render(&page.vdom), control::ANYWAY));
+    let html = page.until("the answer", |h| h.contains("Two ")).await;
+    assert!(!is_off(&html, control::ANYWAY), "{html}");
+    assert!(!write_is_out());
+}
+
+/// The write ended with the button, and nobody heard that it was refused.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_text_being_stored_runs_to_its_end_when_the_button_is_gone() {
+    let refusal = ResponseTemplate::new(409)
+        .set_body_json(serde_json::json!({
+            "ok": false, "code": "read_only", "message": "This inspection can only be read."
+        }))
+        .set_delay(Duration::from_millis(900));
+    let server = server(json(&waiting(&["One compliance."])), refusal).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = accept_all_pressed(&server).await;
+    page.click(AWAY);
+    let html = page
+        .until("the button to go", |h| !h.contains(WINDOW_ID))
+        .await;
+    assert!(!html.contains(EXPORT_CONTROL), "{html}");
+    assert!(write_is_out(), "the write goes on without the button");
+    page.pump(1500).await;
+    assert!(!write_is_out());
+    let toasts = TOASTS.with(|t| t.borrow().expect("the page"));
+    let said: Vec<String> = page.vdom.in_scope(ScopeId::APP, || {
+        toasts.peek().iter().map(|t| t.message.clone()).collect()
+    });
+    assert_eq!(
+        said,
+        ["The texts of the export: This inspection can only be read."]
     );
 }

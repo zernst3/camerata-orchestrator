@@ -38,10 +38,16 @@ use camerata_ui_core::triage::TriageState;
 use dioxus::prelude::*;
 
 use super::scan::kind_chip_parts;
+use super::tree::{run_to_the_end, LeftBehind};
 use camerata_ui::review_io::{ReviewApi, ReviewWrites};
 
 /// The DOM id of the open form, for a test or a screen reader to find it.
 pub(crate) const DETAIL_FORM_ID: &str = "site-detail-form";
+
+/// The `data-control` marks of a form's text of several lines, its reason and its Commit.
+pub(crate) const EDIT_TEXT: &str = "site-detail-text";
+pub(crate) const EDIT_REASON: &str = "site-detail-reason";
+pub(crate) const EDIT_COMMIT: &str = "site-detail-commit";
 
 // ── What the view reports ─────────────────────────────────────────────────────────────────
 
@@ -77,6 +83,10 @@ pub(crate) enum DetailEvent {
     GoTo(String, String, String),
     /// The add form's "Load code" button.
     LoadSnippet,
+    /// "Move to Unresolved": the lane takes the row's decision back, whenever it was made.
+    BackToUnresolved,
+    /// Tech debt to resolve now (`true`) or later: the lane records the other bucket.
+    DebtNow(bool),
 }
 
 /// The undo bar as drawn.
@@ -213,6 +223,10 @@ pub(crate) fn SiteDetailView(
     /// row (#1588). The queue draws nothing there.
     #[props(default)]
     under_snippet: Option<Element>,
+    /// The lane takes a decision back ("Move to Unresolved") and moves tech debt between now and
+    /// later (#1624). The one table does.
+    #[props(default)]
+    can_reopen: bool,
     /// The lane's reason prompt for a site decision, drawn above the buttons.
     children: Element,
 ) -> Element {
@@ -227,6 +241,16 @@ pub(crate) fn SiteDetailView(
     let outlier = is_outlier(&row);
     let ack = ack_line(&row);
     let ack_who = ack_detail(&row);
+    let reopens = can_reopen && row.decision.is_some();
+    let debt_now = row
+        .decision
+        .as_ref()
+        .filter(|_| can_reopen)
+        .and_then(|d| match d.state {
+            camerata_api_types::decisions::DecisionState::TechDebtNow => Some(true),
+            camerata_api_types::decisions::DecisionState::TechDebtLater => Some(false),
+            _ => None,
+        });
     let needs_ack = matches!(ack_state(&row), AckState::Needed { .. });
     let stage1 = stage1_line(&row);
     let stage2 = stage2_line(&row);
@@ -362,9 +386,7 @@ pub(crate) fn SiteDetailView(
             }
             // #762: the framework references the client reads under this finding, with the
             // disclaimer. Read only; an unmapped row draws nothing here.
-            if row.framework_references.is_some() {
-                super::framework_refs::FrameworkRefs { shown: super::framework_refs::RefsShown::of(row.framework_references.clone()) }
-            }
+            super::framework_refs::RowFrameworkRefs { own: row.framework_references.clone() }
             FieldRow { kept: gone.stale_edit(EditField::FixType), state: fix_type, editable: !thrown_out, on_event }
             if has_form(EditField::FixType) {
                 EditFormFor { field: EditField::FixType, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
@@ -621,9 +643,28 @@ pub(crate) fn SiteDetailView(
                         button {
                             key: "{state.label()}",
                             id: "{decide_button_id(state)}",
+                            "data-control": "{decide_button_id(state)}",
                             class: "btn-edit-sm pane-dispose",
                             onclick: move |_| on_event.call(DetailEvent::Decide(state)),
                             "{state.label()}"
+                        }
+                    }
+                    if let Some(now) = debt_now {
+                        button {
+                            class: "btn-edit-sm",
+                            "data-control": DEBT_BUCKET,
+                            title: if now { "This tech debt is to be resolved now. Plan it for later instead." } else { "This tech debt is planned for later. Resolve it now instead." },
+                            onclick: move |_| on_event.call(DetailEvent::DebtNow(!now)),
+                            if now { "Resolve later" } else { "Resolve now" }
+                        }
+                    }
+                    if reopens {
+                        button {
+                            class: "btn-edit-sm",
+                            "data-control": MOVE_TO_UNRESOLVED,
+                            title: "Take the decision on this row back, whenever it was made. It stays in the record.",
+                            onclick: move |_| on_event.call(DetailEvent::BackToUnresolved),
+                            "Move to Unresolved"
                         }
                     }
                     button {
@@ -659,6 +700,10 @@ pub(crate) fn SiteDetailView(
         }
     }
 }
+
+/// The `data-control` marks of "Resolve now" / "Resolve later" and of "Move to Unresolved".
+pub(crate) const DEBT_BUCKET: &str = "site-detail-debt-bucket";
+pub(crate) const MOVE_TO_UNRESOLVED: &str = "site-detail-unresolved";
 
 /// The DOM id of a decision button, so a test or a click-through can press the real one.
 pub(crate) fn decide_button_id(state: TriageState) -> &'static str {
@@ -812,6 +857,7 @@ fn FieldRow(
             if editable {
                 button {
                     class: "btn-edit-sm site-detail-edit",
+                    "data-control": "edit-{field_label(field).to_lowercase()}",
                     title: "Edit {state.label.to_lowercase()}{letter}",
                     onclick: move |_| on_event.call(DetailEvent::Form(DetailAction::BeginEdit(field))),
                     "edit"
@@ -914,6 +960,7 @@ fn ValueControl(
         Control::Multi => rsx! {
             textarea {
                 class: "addressee-input site-detail-input",
+                "data-control": EDIT_TEXT,
                 rows: "4",
                 value: "{value}",
                 onmounted: move |e| {
@@ -999,6 +1046,7 @@ fn ReasonInput(
     rsx! {
         textarea {
             class: "addressee-input queue-reason-input",
+            "data-control": EDIT_REASON,
             rows: "2",
             placeholder: "{placeholder}",
             value: "{value}",
@@ -1041,6 +1089,7 @@ fn FormFooter(
         div { class: "queue-prompt-actions",
             button {
                 class: "btn-run queue-prompt-commit",
+                "data-control": EDIT_COMMIT,
                 disabled: commit_disabled,
                 onclick: move |_| on_event.call(DetailEvent::Commit),
                 "{commit_label} \u{2192}"
@@ -1371,6 +1420,8 @@ pub(crate) struct DetailCtl {
     notice: Signal<Option<DetailNotice>>,
     now_ms: Signal<u64>,
     epoch: std::time::Instant,
+    /// Who hears of a write whose answer came after the pane had gone.
+    left: LeftBehind,
     /// Something was written: the lane reads the tree and the shell again.
     on_changed: Callback<()>,
     /// The form closed: the lane takes the keyboard back.
@@ -1419,6 +1470,7 @@ pub(crate) enum DetailTimed {
 /// a form closes, so the lane can focus its region again.
 pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> DetailCtl {
     let from_context = use_context::<ReviewApi>();
+    let left = use_hook(LeftBehind::here);
     let api = use_signal(|| from_context.clone());
     let epoch = use_hook(std::time::Instant::now);
     let mode = use_signal(DetailMode::default);
@@ -1449,6 +1501,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         notice,
         now_ms,
         epoch,
+        left,
         on_changed,
         on_closed,
         room,
@@ -1583,6 +1636,8 @@ impl DetailCtl {
             | DetailEvent::OpenCode
             | DetailEvent::OpenStack
             | DetailEvent::TickCarried(_)
+            | DetailEvent::BackToUnresolved
+            | DetailEvent::DebtNow(_)
             | DetailEvent::GoTo(..) => {}
         }
     }
@@ -1603,9 +1658,11 @@ impl DetailCtl {
         };
         let this = *self;
         let before = row.clone();
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            match run_write(&*writes, write.clone()).await {
+        let place = format!("{}:{}", row.path, row.line);
+        let writes = self.api.peek().writes.clone();
+        let sent = write.clone();
+        let here = move |answer: Result<Posted, String>| {
+            match answer {
                 Ok(posted) => {
                     let mut outcome = after_write(&write, &posted);
                     // A merge over a stale decision replaces it (#798): the bar says so.
@@ -1640,34 +1697,47 @@ impl DetailCtl {
                     mode.set(shown.with_error(message));
                 }
             }
-        });
+        };
+        let gone = move |answer: Result<Posted, String>| this.left.hear(&place, answer.map(|_| ()));
+        run_to_the_end(async move { run_write(&*writes, sent).await }, here, gone);
     }
 
     fn stale_edit(&self, edit_id: &str, action: LineAction) {
-        let this = *self;
         let id = edit_id.to_string();
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            let result = match action {
+        let writes = self.api.peek().writes.clone();
+        self.run_line("The earlier edit", async move {
+            match action {
                 LineAction::Reapply => reapply_stale_edit(&*writes, &id).await,
                 LineAction::Discard => discard_stale_edit(&*writes, &id).await,
-            };
-            this.finish(result);
+            }
         });
     }
 
     fn stale_decision(&self, row: &SiteRow, action: LineAction, run_id: &str) {
-        let this = *self;
+        let place = format!("{}:{}", row.path, row.line);
         let row = row.clone();
         let run = run_id.to_string();
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            let result = match action {
+        let writes = self.api.peek().writes.clone();
+        self.run_line(&place, async move {
+            match action {
                 LineAction::Reapply => reapply_stale_decision(&*writes, &row, &run).await,
                 LineAction::Discard => discard_stale_decision(&*writes, &row).await,
-            };
-            this.finish(result);
+            }
         });
+    }
+
+    fn run_line(
+        &self,
+        place: &str,
+        write: impl std::future::Future<Output = Result<Outcome, String>> + 'static,
+    ) {
+        let this = *self;
+        let place = place.to_string();
+        run_to_the_end(
+            write,
+            move |answer| this.finish(answer),
+            move |answer| this.left.hear(&place, answer.map(|_| ())),
+        );
     }
 
     /// Show the outcome of a stale line's Reapply or Discard, and have the lane read again.
@@ -1711,12 +1781,23 @@ impl DetailCtl {
         undo.set(Some(spent));
         let armed = entry.armed_at_ms;
         let this = *self;
-        spawn(async move {
-            let writes = this.api.peek().writes.clone();
-            let result = match entry.action {
-                UndoAction::DiscardEdit(id) => writes.discard_edit(&id).await.map(|_| ()),
-                UndoAction::RevokeDecision(id) => writes.revoke_decision(&id).await.map(|_| ()),
-            };
+        let writes = self.api.peek().writes.clone();
+        let write = async move {
+            match entry.action {
+                UndoAction::DiscardEdit(id) => {
+                    let done = writes.discard_edit(&id).await;
+                    done.map(|_| ()).map_err(|e| e.message)
+                }
+                UndoAction::RevokeDecision(id) => {
+                    let done = writes.revoke_decision(&id).await;
+                    done.map(|_| ()).map_err(|e| match e.unanswered {
+                        true => e.message,
+                        false => camerata_ui_core::decisions::undo_refused(&e.message),
+                    })
+                }
+            }
+        };
+        let here = move |result: Result<(), String>| {
             match result {
                 Ok(()) => {
                     this.time_undo(armed);
@@ -1729,15 +1810,13 @@ impl DetailCtl {
                     }
                     this.on_changed.call(());
                 }
-                Err(e) => {
+                Err(text) => {
                     let mut notice = this.notice;
-                    notice.set(Some(DetailNotice {
-                        warn: true,
-                        text: e.message,
-                    }));
+                    notice.set(Some(DetailNotice { warn: true, text }));
                 }
             }
-        });
+        };
+        run_to_the_end(write, here, move |answer| this.left.hear("Undo", answer));
     }
 
     /// Tell the timer of a decision just written on `row`, and remember the row for its undo bar

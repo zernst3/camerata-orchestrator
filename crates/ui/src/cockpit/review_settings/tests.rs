@@ -493,9 +493,8 @@ impl ReviewWrites for HeldPreview {
         let gate = self.gate.borrow_mut().take();
         Box::pin(async move {
             if let Some(gate) = gate {
-                gate.await.map_err(|_| ReviewSourceError {
-                    message: "the gate was dropped".to_string(),
-                })?;
+                gate.await
+                    .map_err(|_| ReviewSourceError::refused("the gate was dropped".to_string()))?;
             }
             self.inner.preview_budget(req).await
         })

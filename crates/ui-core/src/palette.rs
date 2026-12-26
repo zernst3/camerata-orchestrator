@@ -27,6 +27,7 @@
 //! promise. It is refused over the code viewer and the stacked view too: they are layers that own
 //! the keyboard, and the palette's entries act on the Queue underneath.
 
+use crate::inspection_views::{view_buttons, InspectionView, ViewCounts};
 use crate::order_preset::OrderPreset;
 use crate::tree::order::ReviewOrder;
 use crate::tree::shell::Lane;
@@ -157,6 +158,10 @@ pub enum PaletteAction {
     FirstNeedingDecision,
     /// The one table's Order select, set to this order (#1588).
     SetTableOrder(ReviewOrder),
+    /// Press the button of the Inspection page that shows `view` (#1624).
+    GoView(InspectionView),
+    /// Open the review settings above the table.
+    OpenReviewSettings,
     /// The one table's Export CSV button (#1588).
     ExportTableCsv,
 }
@@ -178,6 +183,8 @@ impl PaletteAction {
             Self::OpenHub | Self::FullDetail | Self::OpenStats | Self::StartWalkthrough => false,
             // A lane takes the keyboard itself, and so does the row the cursor is put on.
             Self::GoLane(_) | Self::FirstNeedingDecision => false,
+            // So do another button's list and the settings.
+            Self::GoView(_) | Self::OpenReviewSettings => false,
             // The table stays where it was; the keyboard goes back to its row.
             Self::SetTableOrder(_) | Self::ExportTableCsv => true,
         }
@@ -413,6 +420,52 @@ pub fn shell_entries() -> Vec<PaletteEntry> {
     out
 }
 
+/// The palette of the Inspection page's one table (#1624): one line for each button above it, the
+/// settings, and the first escalated row that needs a decision. The table's own lines
+/// ([`table_entries`]) follow while it is on. Nothing here acts on a finding.
+pub fn page_entries(counts: &ViewCounts) -> Vec<PaletteEntry> {
+    let mut out: Vec<PaletteEntry> = view_buttons(counts)
+        .into_iter()
+        .map(|(view, _)| PaletteEntry {
+            action: PaletteAction::GoView(view),
+            label: format!("Show {}", view.label()),
+            hint: view.digit().to_string(),
+            keywords: view_keywords(view),
+        })
+        .collect();
+    out.push(entry(
+        PaletteAction::FirstNeedingDecision,
+        "Show the first escalated row that needs a decision",
+        "needed need undecided open pending queue next",
+    ));
+    out.push(entry(
+        PaletteAction::OpenReviewSettings,
+        "Open the review settings",
+        "rate floor formula models sample gear",
+    ));
+    out
+}
+
+/// [`page_entries`] for a table with no buttons above it.
+pub fn table_page_entries() -> Vec<PaletteEntry> {
+    page_entries(&ViewCounts::default())
+        .into_iter()
+        .filter(|e| !matches!(e.action, PaletteAction::GoView(_)))
+        .collect()
+}
+
+/// The words each button's line also answers to.
+fn view_keywords(view: InspectionView) -> &'static str {
+    match view {
+        InspectionView::Queue => "findings review tree table rows triage",
+        InspectionView::Conventions => "standards adopt skip",
+        InspectionView::NoConvention => "split rule ruling recommend",
+        InspectionView::NotAssessed => "could not judge",
+        InspectionView::RuleOptions => "alternatives options",
+        InspectionView::Patterns => "observation repositories",
+    }
+}
+
 /// The lines the Tree lane adds to the shell's palette (#1588): the order the table is not in, and
 /// Export CSV of the rows shown. Nothing here acts on a finding.
 pub fn table_entries(order: ReviewOrder) -> Vec<PaletteEntry> {
@@ -555,19 +608,19 @@ mod shell_tests {
                     _ => None,
                 })
                 .collect();
-            let other = ReviewOrder::ALL.into_iter().find(|o| *o != order).unwrap();
-            assert_eq!(orders, vec![other], "only the order not in use");
-            let flat = filter(&all, "flat");
-            let grouped = filter(&all, "area first");
-            assert_eq!(
-                (flat.len(), grouped.len()),
-                if other == ReviewOrder::Flat {
-                    (1, 0)
-                } else {
-                    (0, 1)
-                },
-                "the line names the order it sets"
-            );
+            let others: Vec<ReviewOrder> = ReviewOrder::ALL
+                .into_iter()
+                .filter(|o| *o != order)
+                .collect();
+            assert_eq!(orders, others, "only the orders not in use");
+            for o in ReviewOrder::ALL {
+                let named = filter(&all, &format!("order the table: {}", o.label()));
+                assert_eq!(
+                    named.len(),
+                    usize::from(o != order),
+                    "the line names the order it sets"
+                );
+            }
             let csv = filter(&all, "csv");
             assert_eq!(csv.len(), 1, "{csv:?}");
             assert_eq!(csv[0].action, PaletteAction::ExportTableCsv);
@@ -579,6 +632,27 @@ mod shell_tests {
                     e.label
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_page_palette_has_a_line_for_each_button_and_none_for_one_that_is_not_there() {
+        let mut counts = ViewCounts::default();
+        for patterns in [None, Some(3)] {
+            counts.patterns = patterns;
+            let all = page_entries(&counts);
+            let views: Vec<InspectionView> = all
+                .iter()
+                .filter_map(|e| match e.action {
+                    PaletteAction::GoView(v) => Some(v),
+                    _ => None,
+                })
+                .collect();
+            let buttons: Vec<InspectionView> =
+                view_buttons(&counts).into_iter().map(|(v, _)| v).collect();
+            assert_eq!(views, buttons);
+            assert_eq!(filter(&all, "settings").len(), 1);
+            assert_eq!(filter(&all, "needed").len(), 1);
         }
     }
 
