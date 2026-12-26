@@ -136,7 +136,7 @@ fn esc_never_goes_back_or_closes_the_overlay_while_a_layer_is_open() {
 #[test]
 fn the_ladder_refuses_to_go_back_while_each_layer_alone_is_open() {
     let nav = InspectionNav::new()
-        .open_screen(Sc::ReviewFindings, None)
+        .open_screen(Sc::EarlierInspection, None)
         .nav;
     let cases = [
         (
@@ -234,12 +234,9 @@ fn press(nav: InspectionNav, layers: &mut Layers) -> (InspectionNav, EscStep, Op
 #[test]
 fn pressing_esc_repeatedly_closes_one_thing_per_press_innermost_first() {
     let mut nav = InspectionNav::new()
-        .open_screen(Sc::ReviewFindings, Some(FocusTarget::new("item-review")))
+        .open_screen(Sc::EarlierInspection, Some(FocusTarget::new("row")))
         .nav
-        .open_overlay(
-            Ov::InspectionSettings,
-            Some(FocusTarget::new("tile-models")),
-        )
+        .open_overlay(Ov::InspectionSettings, Some(FocusTarget::new("gear")))
         .nav;
     let mut layers = Layers {
         text: TextFocus::Elsewhere,
@@ -271,13 +268,7 @@ fn pressing_esc_repeatedly_closes_one_thing_per_press_innermost_first() {
             EscStep::Ignore,
         ]
     );
-    assert_eq!(
-        focus,
-        [
-            FocusTarget::new("tile-models"),
-            FocusTarget::new("item-review")
-        ]
-    );
+    assert_eq!(focus, [FocusTarget::new("gear"), FocusTarget::new("row")]);
     assert_eq!(nav, InspectionNav::new());
     assert_eq!(layers, Layers::default());
 }

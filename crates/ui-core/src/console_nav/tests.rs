@@ -57,6 +57,16 @@ fn back_from_every_sub_screen_returns_to_the_main_screen_and_the_item_left_from(
 }
 
 #[test]
+fn back_from_an_earlier_inspection_returns_to_its_row() {
+    let moved = InspectionNav::new()
+        .open_screen(Sc::EarlierInspection, at("row-2026-12-18"))
+        .nav
+        .back();
+    assert_eq!(moved.nav, InspectionNav::new());
+    assert_eq!(moved.focus, at("row-2026-12-18"));
+}
+
+#[test]
 fn back_on_the_main_screen_does_nothing() {
     let moved = InspectionNav::new().back();
     assert_eq!(moved.nav, InspectionNav::new());
@@ -93,12 +103,12 @@ fn opening_the_main_screen_from_a_sub_screen_is_back() {
 
 #[test]
 fn moving_between_sub_screens_keeps_the_place_left_on_the_main_screen() {
-    let moved = on_screen(Sc::ReviewFindings)
-        .open_screen(Sc::ClientPackage, at("palette-row"))
+    let moved = on_screen(Sc::EarlierInspection)
+        .open_screen(Sc::Schedule, at("palette-row"))
         .nav
         .back();
     assert!(moved.nav.on_main());
-    assert_eq!(moved.focus, at("item-review-findings"));
+    assert_eq!(moved.focus, at("item-earlier-inspection"));
 }
 
 // ── Overlays ─────────────────────────────────────────────────────────────────────────────
@@ -140,50 +150,83 @@ fn closing_with_no_overlay_open_changes_nothing() {
 }
 
 #[test]
-fn a_second_overlay_replaces_the_first_and_focus_still_returns_to_the_first_tile() {
-    let moved = InspectionNav::new()
-        .open_overlay(Ov::ProjectSettings, at("tile-project"))
-        .nav
-        .open_overlay(Ov::InspectionSettings, at("change-link"));
-    assert_eq!(moved.nav.overlay(), Some(Ov::InspectionSettings));
-    let closed = moved.nav.back();
+fn an_overlay_from_an_overlay_returns_to_the_first() {
+    let first = InspectionNav::new()
+        .open_overlay(Ov::ClientPackage, at("slot-export"))
+        .nav;
+    let second = first
+        .clone()
+        .open_overlay(Ov::InspectionSettings, at("change-client-name"));
+    assert_eq!(second.nav.overlay(), Some(Ov::InspectionSettings));
+    let back = second.nav.back();
+    assert_eq!(back.nav, first);
+    assert_eq!(back.focus, at("change-client-name"));
+    let closed = back.nav.back();
     assert_eq!(closed.nav, InspectionNav::new());
-    assert_eq!(closed.focus, at("tile-project"));
+    assert_eq!(closed.focus, at("slot-export"));
+}
+
+#[test]
+fn opening_an_overlay_that_is_open_below_goes_back_to_it() {
+    let first = InspectionNav::new()
+        .open_overlay(Ov::ClientPackage, at("slot-export"))
+        .nav;
+    for again in [
+        first.clone(),
+        first
+            .clone()
+            .open_overlay(Ov::InspectionSettings, at("change"))
+            .nav,
+    ] {
+        let moved = again.open_overlay(Ov::ClientPackage, at("inside"));
+        assert_eq!(moved.nav, first, "two overlays never lead to each other");
+        assert_eq!(moved.nav.back().focus, at("slot-export"));
+    }
+}
+
+#[test]
+fn leaving_the_main_screen_from_the_second_overlay_returns_to_what_opened_the_first() {
+    let back = InspectionNav::new()
+        .open_overlay(Ov::ClientPackage, at("slot-export"))
+        .nav
+        .open_overlay(Ov::InspectionSettings, at("change"))
+        .nav
+        .open_screen(Sc::Schedule, at("palette"))
+        .nav
+        .back();
+    assert_eq!(back.nav, InspectionNav::new());
+    assert_eq!(back.focus, at("slot-export"));
 }
 
 #[test]
 fn opening_a_screen_closes_the_overlay() {
-    let moved = on_screen(Sc::ReviewFindings)
+    let moved = on_screen(Sc::EarlierInspection)
         .open_overlay(Ov::InspectionSettings, at("change"))
         .nav
-        .open_screen(Sc::ClientPackage, at("in-overlay"));
-    assert_eq!(moved.nav.screen(), Sc::ClientPackage);
+        .open_screen(Sc::Schedule, at("in-overlay"));
+    assert_eq!(moved.nav.screen(), Sc::Schedule);
     assert_eq!(moved.nav.overlay(), None);
     let back = moved.nav.back();
     assert!(back.nav.on_main());
-    assert_eq!(back.focus, at("item-review-findings"));
+    assert_eq!(back.focus, at("item-earlier-inspection"));
 }
 
 #[test]
 fn leaving_the_main_screen_from_an_overlay_returns_to_the_tile_under_it() {
     let moved = InspectionNav::new()
-        .open_overlay(Ov::ProjectSettings, at("tile-project"))
+        .open_overlay(Ov::ClientPackage, at("slot-export"))
         .nav
-        .open_screen(Sc::ClientPackage, at("inside-overlay"));
+        .open_screen(Sc::Schedule, at("inside-overlay"));
     assert_eq!(moved.nav.overlay(), None);
     let back = moved.nav.back();
     assert_eq!(back.nav, InspectionNav::new());
-    assert_eq!(
-        back.focus,
-        at("tile-project"),
-        "the overlay's field is gone"
-    );
+    assert_eq!(back.focus, at("slot-export"), "the overlay's field is gone");
 }
 
 #[test]
 fn opening_the_screen_showing_from_an_overlay_closes_it_and_returns_to_its_tile() {
     let moved = on_screen(Sc::Schedule)
-        .open_overlay(Ov::ProjectSettings, at("tile"))
+        .open_overlay(Ov::ClientPackage, at("tile"))
         .nav
         .open_screen(Sc::Schedule, at("inside"));
     assert_eq!(moved.nav, on_screen(Sc::Schedule));
@@ -197,9 +240,7 @@ fn the_breadcrumb_is_the_main_screen_then_the_sub_screen() {
     assert_eq!(InspectionNav::new().breadcrumb(), vec![Sc::Inspection]);
     for screen in sub_screens() {
         assert_eq!(on_screen(screen).breadcrumb(), vec![Sc::Inspection, screen]);
-        let with_overlay = on_screen(screen)
-            .open_overlay(Ov::ProjectSettings, None)
-            .nav;
+        let with_overlay = on_screen(screen).open_overlay(Ov::ClientPackage, None).nav;
         assert_eq!(
             with_overlay.breadcrumb(),
             vec![Sc::Inspection, screen],
@@ -247,7 +288,7 @@ fn legend_text_has_no_em_dash() {
         InspectionNav::new(),
         on_screen(Sc::Schedule),
         InspectionNav::new()
-            .open_overlay(Ov::ProjectSettings, None)
+            .open_overlay(Ov::ClientPackage, None)
             .nav,
     ];
     for nav in navs {
@@ -266,20 +307,28 @@ fn inspection_slugs_are_the_ruled_ones() {
         screens,
         [
             "inspection",
-            "review-findings",
-            "client-package",
-            "saved-inspections",
+            "earlier-inspection",
             "schedule",
-            "choose-rules",
+            "saved-inspections",
         ]
     );
     let overlays: Vec<_> = Ov::ALL.iter().map(|o| o.slug()).collect();
-    assert_eq!(overlays, ["inspection-settings", "project-settings"]);
+    assert_eq!(
+        overlays,
+        [
+            "run-status",
+            "run-cost",
+            "start",
+            "client-package",
+            "inspection-settings",
+            "notices",
+        ]
+    );
     assert_eq!(Sc::MAIN, Sc::Inspection);
 }
 
 #[test]
-fn every_inspection_slug_round_trips() {
+fn every_slug_is_unique_and_kebab_case() {
     for screen in Sc::ALL.iter().copied() {
         assert_eq!(Sc::from_slug(screen.slug()), Some(screen));
     }
@@ -297,10 +346,35 @@ fn an_unknown_slug_is_no_place() {
         "review_findings",
         "rules-and-models",
         "project-settings",
+        "client-package",
+        "choose-rules",
     ] {
         assert_eq!(Sc::from_slug(slug), None, "{slug:?}");
     }
     assert_eq!(Ov::from_slug("inspection"), None);
+}
+
+/// The names of the Inspection places in `docs/NAVIGATION_MAP.md` whose kind is one of `kinds`.
+fn on_the_map(kinds: &[&str]) -> Vec<&'static str> {
+    let map = include_str!("../../../../docs/NAVIGATION_MAP.md");
+    let (_, rest) = map.split_once("\n#### Inspection\n").expect("the section");
+    let (section, _) = rest.split_once("\n#### ").expect("a next section");
+    section
+        .lines()
+        .filter_map(|line| {
+            let mut cells = line.strip_prefix('|')?.split('|').map(str::trim);
+            let (name, kind) = (cells.next()?, cells.next()?);
+            kinds.contains(&kind).then_some(name)
+        })
+        .collect()
+}
+
+#[test]
+fn the_places_match_the_map() {
+    let screens: Vec<_> = Sc::ALL.iter().map(|s| s.title()).collect();
+    let overlays: Vec<_> = Ov::ALL.iter().map(|o| o.title()).collect();
+    assert_eq!(on_the_map(&["main screen", "sub-screen"]), screens);
+    assert_eq!(on_the_map(&["overlay"]), overlays);
 }
 
 #[test]

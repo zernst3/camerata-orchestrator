@@ -16156,9 +16156,9 @@ later crash reopening find places by it (ruling Q6). `check_slugs::<S, O>()` fai
 `SlugProblem` when a slug is not kebab-case, two places share one, a slug does not round-trip or
 the main screen is not listed. Each console's tests call it once.
 
-**State.** `ConsoleNav<S, O>` holds the screen showing, the overlay open over it (at most one) and
-two return targets: where focus goes on the main screen when the sub-screen closes, and where it
-goes on the screen when the overlay closes. A `FocusTarget` is the stable id of the item, tile or
+**State.** `ConsoleNav<S, O>` holds the screen showing, the overlays opened from one another over it
+(only the last one shows) and the return targets: where focus goes on the main screen when the
+sub-screen closes, and where it goes when each overlay closes. A `FocusTarget` is the stable id of the item, tile or
 control the user left from; the core treats it as opaque. The fields are private, so only a
 transition changes the state. The adapter keeps one `ConsoleNav` per console in a shared session
 context, never in a hidden mounted screen (ruling Q5).
@@ -16168,9 +16168,9 @@ and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-T
 
 | Call | What it does | Focus returned |
 |---|---|---|
-| `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers the tile under an open overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlay. | the overlay's tile when one closed, the main screen's place for Back |
-| `open_overlay(o, from)` | Opens `o` over the screen. A second overlay replaces the first and focus still returns to the first one's tile. | none |
-| `close_overlay()` | Closes the overlay; nothing when none is open. | what opened it |
+| `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers what opened the first overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlays. | what opened the first overlay when one closed, the main screen's place for Back |
+| `open_overlay(o, from)` | Opens `o` over the screen. One opened from another takes its place. Opening one that is open already goes back to it. | none |
+| `close_overlay()` | Closes the overlay showing and brings back the one it was opened from; nothing when none is open. | what opened it |
 | `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen (ruling Q8). | the tile or menu item left from |
 
 `breadcrumb()` is the main screen, then the sub-screen when one shows; an overlay is not a level.
@@ -16201,9 +16201,11 @@ and Down skip disabled items and stop at the ends (no wrap); Home and End go to 
 enabled items; Enter opens only an enabled item. `MenuCursor::on(index, &enabled)` puts focus back
 on the item the user left from, or the nearest enabled one when it is gone or disabled.
 
-**Inspection.** The first user: `InspectionScreen` (`inspection`, `review-findings`,
-`client-package`, `saved-inspections`, `schedule`, `choose-rules` interim) and
-`InspectionOverlay` (`inspection-settings`, `project-settings`), with `InspectionNav` the state.
+**Inspection.** The first user: `InspectionScreen` (`inspection`, `earlier-inspection`, `schedule`
+and, until the list is a view of the one table, `saved-inspections`) and `InspectionOverlay`
+(`run-status`, `run-cost`, `start`, `client-package`, `inspection-settings`, `notices`), with
+`InspectionNav` the state. `the_places_match_the_map` reads the Inspection table of
+`docs/NAVIGATION_MAP.md`, so the map and the code cannot disagree.
 
 Tests: `crates/ui-core/src/console_nav/tests.rs` (every transition, Back from every screen and
 overlay, focus return, breadcrumb, legend, slugs and a broken console that `check_slugs`

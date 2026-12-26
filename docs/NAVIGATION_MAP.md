@@ -24,12 +24,13 @@ With the default settings the project menu is: Projects (back), Inspection, Rule
 | **Menu** | The list of choices on a screen. Arrow keys move through it, and Enter opens the choice. |
 | **Main screen** | The first screen of a console. |
 | **Sub-screen** | A screen opened from a console's main screen. |
+| **View** | The one table of a console with other rows and filters. A button chooses it. A view is not a level: Back and Esc do not go through views. |
 
 ## Rules
 
 1. **Four levels at most:** Projects, project menu, console main screen, sub-screen. Anything deeper is a pane or a tab inside the screen or an overlay.
 2. **Back and Esc go up one level** and return you to exactly where you left: search, filters, page, scroll and the selected row.
-3. **One table per console.** List sub-screens show the console's one table in a different view. Lists that can pass a screen get a count, search, filters and paging (DEVELOPMENT_PROCESS section 16 in the internal repo).
+3. **One table per console.** Every list is a view of it, chosen with a button. Lists that can pass a screen get a count, search, filters and paging (DEVELOPMENT_PROCESS section 16 in the internal repo).
 4. **Always visible on every screen:** the breadcrumb, a running inspection's status, the usage meter, chat and the terminal. Docs and Settings are not on every screen; they live on the menus.
 5. **Jump anywhere:** the command palette (Cmd+K) works from every screen and can open any screen on this map.
 6. **Animations:** every screen and overlay animates in and out, and reduced motion turns the animation off.
@@ -64,13 +65,18 @@ Routines is not on the menu (retired; removal is #288).
 
 | Screen | Kind | Holds | Today | Status |
 |---|---|---|---|---|
-| Inspection | main screen | Tiles: Project, Rules (shows the selected count and opens the Rules console), Models, Start. Estimate and preflight. Run progress, the spend checkpoint and Stop. A summary of the last inspection. | The top of the long Inspection page and "2. Inspect" | planned (#1178) |
-| Review findings | sub-screen | The one table in its findings views (Tree, Escalations, Engine check, Flat), triage filters, Patterns across services, the detail pane with "Ask about this finding", conventions and not-assessed panels. | The "Findings" block and the Review shell | planned (#1178) |
-| Client package | sub-screen | Client name (required), title, prepared by, summary override, the export (PDF, workbook, JSON), remediation plan, the advisory Deep security review report, operator files. | Export panels at the bottom of the page | planned (#1178) |
-| Saved inspections | sub-screen | Every inspection of the project, complete ones included, newest first, with a count, search, state and repository filters and paging. Each row: date, state (complete, stopped, failed, running now), repositories, major problems. Open shows one read only with its findings and exports it again with the rules and decisions it had. Also: run what remains, run only these parts, start again on this build, import into a project. | Saved inspections panel, and a list of every inspection under it | component built (#1189), mounted under the Inspection page until #1178 moves it here |
-| Schedule | sub-screen | Schedule health now; scheduled changed-code inspections later (Govern tier). | "Schedule health" toggle | planned |
-| Inspection settings | overlay | Opened from the Models tile: finder and models, where it runs, engagement, each run (checks to run, run mode, spend limit, Deep security review). | "Inspection settings" and "This run" | planned (#1178) |
-| Project quick settings | overlay | Opened from the Project tile: project and source, engagement type, exclusions. | Spread across the page | planned (#1178) |
+| Inspection | main screen | From top to bottom: the strip with four slots (Status, Cost, Start, Export), the notice line, one row of buttons and the one table with its details. Each button shows the table in another view. The page itself never scrolls. | One long Inspection page with several lists | planned (#1178) |
+| Earlier inspection | sub-screen | One saved inspection, read only, in the same table. It exports with the rules and decisions it had. Opened from a row of the view Inspections; Back returns to that row. | Open in the list of saved inspections | planned (#1599) |
+| Schedule | sub-screen | Schedule health now; scheduled changed-code inspections later (Govern tier). Opened from the view Inspections, only while that part is switched on. | "Schedule health" toggle | planned |
+| Saved inspections | sub-screen | Every inspection of the project, complete ones included, newest first, with a count, search, state and repository filters and paging. Each row: date, state (complete, stopped, failed, running now), repositories, major problems. Open shows one read only. Also: run what remains, run only these parts, start again on this build, import into a project. | Saved inspections panel, and a list of every inspection under it | component built (#1189), mounted under the Inspection page until the view Inspections takes its place (#1599) |
+| Status | overlay | From the Status slot and the run chip: progress, repositories, agent activity, the spend checkpoint, Stop, what failed and what is missing. | Progress and banners on the page | planned |
+| Cost | overlay | From the Cost slot: estimate, plan, actual cost, run figures. | Cost panels on the page | planned |
+| Start | overlay | From the Start slot: what holds the start, the "This run" line, the pre-flight and the button that spends money. | "2. Inspect" | planned |
+| Client package | overlay | From the Export slot: what still holds it, client name (required), title, prepared by, summary override and the export. | Export panels at the bottom of the page | planned |
+| Inspection settings | overlay | From the gear in the strip: finder and models, where it runs, engagement, exclusions, this run (checks to run, run mode, spend limit, Deep security review) and the review settings. | "Inspection settings" and "This run" | planned (#1178) |
+| All notices | overlay | From "and N more" in the notice line: every notice with its button. | Banners on the page | planned |
+
+The views of the one table are Queue, Conventions, No convention, Not assessed, Rule options, Patterns, Rules, Repos, Inspections and Process gate, in that order. Buttons that don't fit are under "More". The palette, the rule detail, the stacked view and the code viewer open over any of these places. The full list, with keys, is in [the navigation plan](design/2026-12-25_navigation-plan.md).
 
 Choosing rules and choosing repositories are not part of Inspection. Rules live in the Rules console and repositories in Repository Workspace (#1180).
 
@@ -133,6 +139,11 @@ Every inspection runs the project's selected rules and keeps a frozen copy of th
 | 2026-12-14 | Reopening: after a crash, where you were; after Exit, Projects. Revisit once in use. |
 | 2026-12-14 | Remediation is planned under Governed Development. |
 | 2026-12-15 | Saved inspections lists every inspection of the project, not only the ones left unfinished, and opens any of them read only. A new Propose rules never removes one from the list (#1189). |
+| 2026-12-21 | The Inspection page is one table with switcher buttons. A list is a view of that table, never a sub-screen (#1178). |
+| 2026-12-25 | The client package opens over the table from the Export slot. It is not a screen. |
+| 2026-12-25 | The buttons of the Inspection stay in one row, with the rest under "More". |
+| 2026-12-25 | "Project quick settings" goes. The view Repos holds the repositories until Repository Workspace takes them (#1180). |
+| 2026-12-25 | Esc always goes up one level: from a console to the project menu and from the menu to Projects, after it has closed whatever is open. |
 
 ## Open questions
 

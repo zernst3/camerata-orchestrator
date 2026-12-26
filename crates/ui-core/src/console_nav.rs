@@ -10,7 +10,8 @@
 //!
 //! - A **screen** replaces the current one. A console has one main screen and its sub-screens,
 //!   one level deep (the map's rule 1). Back from a sub-screen returns to the main screen.
-//! - An **overlay** sits over the current screen. At most one is open at a time.
+//! - An **overlay** sits over the current screen. At most one shows at a time. One opened from
+//!   another takes its place, and closing it brings the first one back.
 //! - Each place has a stable kebab-case slug (ruling Q6) that the adapter writes as
 //!   `data-screen` or `data-overlay`; tests, the palette and the walkthrough find places by it.
 //!   [`check_slugs`] proves a console's slugs are well formed.
@@ -81,16 +82,23 @@ impl FocusTarget {
 /// One console's navigation state: the screen showing, the overlay open over it and where focus
 /// returns when each closes.
 ///
-/// Its fields are private so the only way to change it is a transition, which keeps the two
-/// return targets in step with what is open.
+/// Its fields are private so the only way to change it is a transition, which keeps the return
+/// targets in step with what is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsoleNav<S, O> {
     screen: S,
-    overlay: Option<O>,
+    /// The overlays opened from one another, the one showing last. Each stands here once.
+    overlays: Vec<OpenOverlay<O>>,
     /// Where focus returns on the main screen when the current sub-screen closes.
     screen_return: Option<FocusTarget>,
-    /// Where focus returns on the current screen when the open overlay closes.
-    overlay_return: Option<FocusTarget>,
+}
+
+/// An overlay and where focus returns when it closes: on the screen for the first one, inside the
+/// overlay before it for one opened from there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpenOverlay<O> {
+    overlay: O,
+    from: Option<FocusTarget>,
 }
 
 /// The result of a transition: the next state and, when focus must go back to where the user
@@ -124,9 +132,8 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
     pub fn new() -> Self {
         Self {
             screen: S::MAIN,
-            overlay: None,
+            overlays: Vec::new(),
             screen_return: None,
-            overlay_return: None,
         }
     }
 
@@ -135,9 +142,9 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
         self.screen
     }
 
-    /// The overlay open over the screen, if any.
+    /// The overlay showing over the screen, if any.
     pub fn overlay(&self) -> Option<O> {
-        self.overlay
+        self.overlays.last().map(|open| open.overlay)
     }
 
     /// Whether the main screen is showing (an overlay may be open over it).
@@ -147,13 +154,14 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
 
     /// Show `screen`, from the menu, a tile or the palette. `from` is what had focus.
     ///
-    /// Any open overlay closes first. Opening the main screen from a sub-screen is the same as
-    /// Back. Leaving the main screen remembers where focus was on it: the tile under the overlay
-    /// if one was open (what had focus inside the overlay is gone), else `from`. Moving from one
+    /// Every open overlay closes first. Opening the main screen from a sub-screen is the same as
+    /// Back. Leaving the main screen remembers where focus was on it: what opened
+    /// the first overlay if one was open (what had focus inside it is gone), else `from`. Moving from one
     /// sub-screen to another keeps that place, so Back still lands where the user left the main
     /// screen.
     pub fn open_screen(mut self, screen: S, from: Option<FocusTarget>) -> Moved<S, O> {
-        let under_overlay = self.overlay.take().and(self.overlay_return.take());
+        let first_overlay = std::mem::take(&mut self.overlays).into_iter().next();
+        let under_overlay = first_overlay.and_then(|open| open.from);
         if screen == self.screen {
             return Moved {
                 nav: self,
@@ -172,23 +180,25 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
 
     /// Open `overlay` over the screen showing. `from` is the tile or control that opened it.
     ///
-    /// An overlay already open is replaced, and focus still returns to what opened the first
-    /// one: the control that opened the second was inside the first, which is gone.
+    /// Opened from another overlay it takes that one's place, and closing it brings the first one
+    /// back with focus on what opened the second. Opening one that is already open goes back to it
+    /// and closes what was opened from there, so two overlays never lead to each other in a circle.
     pub fn open_overlay(mut self, overlay: O, from: Option<FocusTarget>) -> Moved<S, O> {
-        if self.overlay.is_none() {
-            self.overlay_return = from;
+        match self
+            .overlays
+            .iter()
+            .position(|open| open.overlay == overlay)
+        {
+            Some(at) => self.overlays.truncate(at + 1),
+            None => self.overlays.push(OpenOverlay { overlay, from }),
         }
-        self.overlay = Some(overlay);
         self.stay()
     }
 
-    /// Close the open overlay and return focus to what opened it. Nothing happens when no
-    /// overlay is open.
+    /// Close the overlay showing and return focus to what opened it, on the screen or in the
+    /// overlay before it. Nothing happens when no overlay is open.
     pub fn close_overlay(mut self) -> Moved<S, O> {
-        if self.overlay.take().is_none() {
-            return self.stay();
-        }
-        let focus = self.overlay_return.take();
+        let focus = self.overlays.pop().and_then(|open| open.from);
         Moved { nav: self, focus }
     }
 
@@ -196,7 +206,7 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
     /// screen. On the main screen with nothing open, Back does nothing (ruling Q8: there is no
     /// level above the main screen until the project menu exists).
     pub fn back(mut self) -> Moved<S, O> {
-        if self.overlay.is_some() {
+        if !self.overlays.is_empty() {
             return self.close_overlay();
         }
         if self.on_main() {
@@ -220,7 +230,7 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
     /// The key legend for the place showing. The menu keys are listed on the main screen only
     /// when no overlay is open, and Esc only when it does something.
     pub fn key_legend(&self) -> Vec<LegendLine> {
-        if self.overlay.is_some() {
+        if !self.overlays.is_empty() {
             return vec![LegendLine {
                 keys: "Esc",
                 action: "Close",
