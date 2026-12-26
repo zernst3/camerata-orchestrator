@@ -15846,6 +15846,9 @@ ticked, sets the box's `indeterminate` property as the element mounts, so the bo
 behind each later tick. `CamerataTable` sets it itself after every render (`partly_ticked_boxes`,
 `sync_group_boxes_js`), inside a wrapper with an id of its own so two tables never touch each other.
 
+**A table with no row.** `CamerataTable`'s `empty_text` is what the table says when it holds no row at
+all; "No rows match the current filter" shows only when a filter hides rows.
+
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
 old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto

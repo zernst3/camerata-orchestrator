@@ -3221,8 +3221,10 @@ due) come with the schedule health story.
 The Rules page is **rules-only**: model configuration lives in Settings (§17), not here.
 
 Two tables:
-- **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
-  single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
+- **Project rules**: the rules saved to the project, in one table, **filterable by repo** (a repo
+  single-select), with project-level rules shown too. The rules ticked on the Inspection screen are
+  used for the inspection there and are saved here by **Complete onboarding**; until then the table
+  is empty and says so. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
 - **All rules**: the full corpus (**494 rules across 22 domains** as of 2026-12-23: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the

@@ -1,7 +1,14 @@
 //! What a person reads and ticks once rules are proposed, before anything was inspected.
 
 use super::full_app::INSPECTION;
-use super::support::{Seed, Stack};
+use super::support::{Screen, Seed, Stack};
+
+/// The Rules screen.
+const RULES: Screen = Screen {
+    tab: "Rules",
+    shows: (".h1", "Rules"),
+    boot_reads: &[],
+};
 
 const NAME: &str = "Example Client Ltd rules";
 
@@ -70,5 +77,24 @@ fn the_box_of_a_rule_group_follows_each_rule_at_once() {
     stack.wait_for("every rule on again: the group ticked in full", &all);
     stack.click("[data-test='rule-box']", "");
     stack.wait_for("one rule off again: the group ticked in part", &partly);
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn the_rules_screen_says_why_it_is_empty_and_blames_no_filter() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.create_project(NAME, &INSPECTION);
+    stack.propose_rules();
+    stack.open_screen(&RULES);
+    stack.wait_for(
+        "the empty table of the project's rules to say why",
+        "document.querySelector('.page-wide').textContent\
+         .includes('No rules are saved to this project yet.')",
+    );
+    let page = stack.js_string("document.querySelector('.page-wide').textContent");
+    assert!(
+        !page.contains("No rows match the current filter"),
+        "no filter is set"
+    );
     stack.assert_no_model_calls();
 }

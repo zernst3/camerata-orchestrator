@@ -266,7 +266,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         // Table 1: the project's applied rules, filterable by repo, with
                         // option-edit (via modal) and remove-from-repo actions.
                         p { class: "section-label", "Project rules (applied)" }
-                        p { class: "section-hint", "Rules the project has selected. Filter by repo to focus on one repo\u{2019}s rules. Click a row to edit the chosen option; select rows and use Remove to drop them from a repo. Cross-repo and process rules are project-level (no repo owns them) and always show." }
+                        p { class: "section-hint", "Rules saved to this project. Filter by repo to focus on one repo\u{2019}s rules. Click a row to edit the chosen option; select rows and use Remove to drop them from a repo. Cross-repo and process rules are project-level (no repo owns them) and always show." }
                         // Keyed wrapper divs remount the table components (and their use_hook
                         // row ids) when the ruleset or corpus changes. The key is on the div
                         // itself, which IS the first node of each expression block below.

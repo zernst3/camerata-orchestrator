@@ -163,6 +163,19 @@ fn sync_group_boxes_js(scope: &str, partly: &[String]) -> String {
 /// The next table's number, so each table's group boxes are found inside that table.
 static NEXT_TABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// What a table with no row says unless its screen has better words.
+pub(super) const NOTHING_HERE: &str = "Nothing to show here yet.";
+
+/// The words of a table that shows no row: `empty` when it holds none, else chorale's own
+/// sentence, that no row matches the filter.
+fn table_labels(rows: usize, empty: &str) -> chorale_core::Labels {
+    let mut labels = chorale_core::Labels::default();
+    if rows == 0 {
+        labels.no_rows_label = empty.to_string();
+    }
+    labels
+}
+
 /// The central Camerata table. Wraps chorale's [`Table`] and applies the house
 /// defaults (`Theme::Dark`, `sticky_header`). Pass only what varies per table.
 ///
@@ -230,6 +243,10 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// mounts with the groups the tree has open already open. Ignored unless grouped.
     #[props(default)]
     open_groups: Vec<chorale_core::GroupKey>,
+    /// What the table says when it holds no row at all. A filter hides nothing then, so it never
+    /// says that one does.
+    #[props(default = NOTHING_HERE.to_string())]
+    empty_text: String,
 ) -> Element {
     let table_id = use_hook(|| {
         let n = NEXT_TABLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -305,6 +322,7 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
             let _ = dioxus::document::eval(&write_widths_js(&key, &text));
         });
     }
+    let row_count = handle.signal().read().rows.len();
     let has_dragged = !handle.signal().read().column_widths.is_empty();
 
     rsx! {
@@ -336,6 +354,7 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
                 row_class,
                 on_row_click,
                 group_header_renderer,
+                labels: table_labels(row_count, &empty_text),
                 // House defaults — set in ONE place so every cockpit table matches.
                 sticky_header: true,
                 theme: Theme::Dark,
@@ -427,6 +446,47 @@ mod render_tests {
                 group_by: vec![ColumnId("domain")],
             }
         }
+    }
+
+    /// A table that holds no row, with and without a filter set, and one whose filter hides all.
+    fn words_of(rows: Vec<(RowId, Row)>, filtered: bool) -> String {
+        #[component]
+        fn Harness(rows: Vec<(RowId, Row)>, filtered: bool) -> Element {
+            let handle = use_table(move || TableState::new(rows.clone(), columns()));
+            use_hook(|| {
+                if filtered {
+                    handle.set_filter(
+                        ColumnId("name"),
+                        Some(chorale_core::FilterValue::Text("no such name".into())),
+                    );
+                }
+            });
+            rsx! { CamerataTable { handle, empty_text: "No rules saved yet." } }
+        }
+        let mut vdom = VirtualDom::new_with_props(Harness, HarnessProps { rows, filtered });
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    }
+
+    #[test]
+    fn an_empty_table_never_blames_a_filter() {
+        for filtered in [false, true] {
+            let html = words_of(Vec::new(), filtered);
+            assert!(html.contains("No rules saved yet."), "{html}");
+            assert!(!html.contains("filter."), "{html}");
+        }
+        let hidden = words_of(rows(), true);
+        assert!(
+            hidden.contains("No rows match the current filter."),
+            "{hidden}"
+        );
+        let mut vdom = VirtualDom::new(|| {
+            let handle = use_table(|| TableState::new(Vec::<(RowId, Row)>::new(), columns()));
+            rsx! { CamerataTable { handle } }
+        });
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains(super::NOTHING_HERE), "{html}");
     }
 
     #[test]
