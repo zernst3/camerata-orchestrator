@@ -10,6 +10,10 @@ pub const WINDOW: u32 = 30;
 /// slow drawing after all.
 const PAUSE_MS: f64 = 1000.0;
 
+/// The longest time between two refreshes that is taken for the screen's own: 30 Hz, with some
+/// slack. Anything longer is a computer that is late.
+const SLOWEST_SCREEN_MS: f64 = 34.0;
+
 /// What a running scene may cost.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameBudget {
@@ -56,10 +60,16 @@ impl FrameBudget {
         1000.0 / self.max_fps - 2.0
     }
 
-    /// The mean time between frames that is too slow. A low frame limit makes frames far apart on
-    /// purpose, so the limit's own pace is never held against the scene.
-    fn slow_above_ms(self) -> f64 {
-        self.effects_off_above_ms.max(1200.0 / self.max_fps)
+    /// The mean time between frames that is too slow, on a screen that refreshes every
+    /// `refresh_ms`. A low frame limit makes frames far apart on purpose, and a frame can only come
+    /// on a refresh, so the pace this screen can give, and a fifth more, is never held against the
+    /// scene.
+    fn slow_above_ms(self, refresh_ms: Option<f64>) -> f64 {
+        let limit = 1000.0 / self.max_fps;
+        let pace = refresh_ms.map_or(limit, |refresh| {
+            limit.max((self.min_gap_ms() / refresh).ceil() * refresh)
+        });
+        self.effects_off_above_ms.max(pace * 1.2)
     }
 }
 
@@ -76,6 +86,13 @@ pub struct Tick {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pace {
     last_draw: f64,
+    last_refresh: f64,
+    /// The last refresh was let go by without drawing. The gap after such a one is the screen's
+    /// own; the gap after a drawing also holds the time the drawing took.
+    waited: bool,
+    /// The screen's own gaps in this window: their sum and their number.
+    refreshes_ms: f64,
+    refreshes: u32,
     sum_ms: f64,
     frames: u32,
     after_pause: bool,
@@ -86,6 +103,7 @@ impl Pace {
     pub fn starting(now_ms: f64) -> Self {
         Self {
             last_draw: now_ms,
+            last_refresh: now_ms,
             ..Self::default()
         }
     }
@@ -93,7 +111,13 @@ impl Pace {
     /// The frame due at `now_ms`, or `None` while the budget says to wait.
     pub fn tick(&mut self, now_ms: f64, budget: FrameBudget) -> Option<Tick> {
         let interval_ms = now_ms - self.last_draw;
-        if interval_ms < budget.min_gap_ms() {
+        let refresh_ms = now_ms - std::mem::replace(&mut self.last_refresh, now_ms);
+        if self.waited && refresh_ms <= SLOWEST_SCREEN_MS {
+            self.refreshes_ms += refresh_ms;
+            self.refreshes += 1;
+        }
+        self.waited = interval_ms < budget.min_gap_ms();
+        if self.waited {
             return None;
         }
         self.last_draw = now_ms;
@@ -108,8 +132,7 @@ impl Pace {
     pub fn too_slow(&mut self, interval_ms: f64, budget: FrameBudget) -> bool {
         if interval_ms >= PAUSE_MS && !self.after_pause {
             self.after_pause = true;
-            self.sum_ms = 0.0;
-            self.frames = 0;
+            self.next_window();
             return false;
         }
         self.after_pause = interval_ms >= PAUSE_MS;
@@ -119,9 +142,14 @@ impl Pace {
             return false;
         }
         let mean = self.sum_ms / f64::from(self.frames);
-        self.sum_ms = 0.0;
-        self.frames = 0;
-        mean > budget.slow_above_ms()
+        let refresh = (self.refreshes > 0).then(|| self.refreshes_ms / f64::from(self.refreshes));
+        self.next_window();
+        mean > budget.slow_above_ms(refresh)
+    }
+
+    fn next_window(&mut self) {
+        (self.sum_ms, self.frames) = (0.0, 0);
+        (self.refreshes_ms, self.refreshes) = (0.0, 0);
     }
 }
 
@@ -145,6 +173,70 @@ mod tests {
     fn drops(interval_ms: f64, count: u32, budget: FrameBudget) -> bool {
         let mut pace = Pace::starting(0.0);
         (0..count).any(|_| pace.too_slow(interval_ms, budget))
+    }
+
+    /// Whether the effects go off within a minute on a screen of `hz`, when a frame that is due
+    /// misses `late` refreshes: once in every window, or each time.
+    fn drops_on(hz: f64, max_fps: f64, late: u32, each_time: bool) -> bool {
+        let budget = FrameBudget::from_saved(max_fps, 40.0);
+        let mut pace = Pace::starting(0.0);
+        let (mut refresh, mut frames, mut missed) = (0_u32, 0_u32, 0_u32);
+        let mut drawn_at = 0.0;
+        while f64::from(refresh) < 60.0 * hz {
+            refresh += 1;
+            let now = f64::from(refresh) * 1000.0 / hz;
+            let due = now - drawn_at >= budget.min_gap_ms();
+            if due && missed < late && (each_time || frames % WINDOW == 7) {
+                missed += 1;
+                continue;
+            }
+            if let Some(tick) = pace.tick(now, budget) {
+                (drawn_at, missed) = (now, 0);
+                frames += 1;
+                if pace.too_slow(tick.interval_ms, budget) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// A frame can only come on a refresh of the screen, so 24 a second on a 60 Hz screen are 50 ms
+    /// apart on the fastest computer there is.
+    #[test]
+    fn a_fast_computer_keeps_the_effects_on_every_screen() {
+        for hz in [50.0, 59.94, 60.0, 72.0, 75.0, 100.0, 120.0, 144.0] {
+            for max_fps in [15.0, 24.0, 30.0] {
+                for late in [0, 1] {
+                    assert!(
+                        !drops_on(hz, max_fps, late, false),
+                        "{max_fps} at {hz} Hz, {late} late refresh in each window"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_computer_that_misses_a_refresh_each_time_loses_the_effects() {
+        for (hz, max_fps) in [(59.94, 24.0), (60.0, 30.0), (75.0, 30.0), (50.0, 30.0)] {
+            assert!(drops_on(hz, max_fps, 1, true), "{max_fps} at {hz} Hz");
+        }
+    }
+
+    /// Its frames are held back between two drawings too, which must not pass for a slow screen.
+    #[test]
+    fn a_slow_computer_is_not_taken_for_a_slow_screen() {
+        let budget = FrameBudget::default();
+        let mut pace = Pace::starting(0.0);
+        let mut now = 0.0;
+        assert!((0..2 * WINDOW).any(|_| {
+            now += 20.0;
+            assert_eq!(pace.tick(now, budget), None);
+            now += 45.0;
+            let tick = pace.tick(now, budget).expect("a frame is due");
+            pace.too_slow(tick.interval_ms, budget)
+        }));
     }
 
     #[test]

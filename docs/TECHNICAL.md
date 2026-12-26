@@ -16137,8 +16137,10 @@ is in flight.
 - **Frame budget**: `BombeBudget`, `camerata.bombe.max_fps` (15, 24, 30 or 60; default 30) and
   `camerata.bombe.effects_off_above_ms` (25, 40, 60 or 100; default 40). When the mean time between 30
   frames is above the second number, the shadow filter, the glow and the depth of field go off until
-  the budget is changed or the app starts again (`bombe-scene/src/budget.rs`). A gap of a second or
-  more, such as a hidden window, does not count.
+  the budget is changed or the app starts again (`bombe-scene/src/budget.rs`). A frame can only come
+  on a refresh of the screen, so 24 a second on a 60 Hz screen are 50 ms apart on any computer: the
+  scene measures the screen's own pace and never holds that pace, or a fifth more, against itself. A
+  gap of a second or more, such as a hidden window, does not count.
 
 **The scene** is `crates/ui/bombe-scene`, Rust on the `three-d` crate, compiled to WebAssembly. It is
 not in the app's workspace: the app embeds the built files, `crates/ui/assets/bombe/scene.wasm` and
