@@ -108,7 +108,7 @@ fn words_of(state: Option<camerata_api_types::decisions::DecisionState>) -> &'st
     match state {
         None => v::NOT_INDIVIDUALLY_REVIEWED,
         Some(S::Confirmed) => "Confirmed by the reviewer",
-        Some(S::TechDebtLater) => "Tech debt (later)",
+        Some(S::TechDebtLater) => "Tech debt, planned (resolve later)",
         Some(S::TechDebtNow) => "Tech debt (resolve now)",
         Some(other) => panic!("not in this project: {other:?}"),
     }
@@ -209,12 +209,18 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
     let table = t.table().await;
     assert_eq!(table.len(), 9, "every row and the added one");
 
+    let mut wrong: Vec<String> = Vec::new();
     for shown in &table {
-        let at = format!("{}:{} {}", shown.path, shown.line, shown.headline);
         // The dependency advisories have files and a sheet of their own.
         if shown.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
             continue;
         }
+        let at = format!("{}:{} {}", shown.path, shown.line, shown.headline);
+        let mut check = |same: bool, file: &str, what: &str, row: String| {
+            if !same {
+                wrong.push(format!("{at}: another {what} in {file}: {row}"));
+            }
+        };
         // A row the reviewer wrote, or whose severity they set, is decided without a record.
         let decision = if shown.path == "src/edited.rs" {
             v::SEVERITY_SET_BY_REVIEWER
@@ -223,66 +229,60 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
         } else {
             words_of(shown.decision.as_ref().map(|d| d.state.clone()))
         };
-        for (name, rows) in [
-            ("json/inspection.json", &files.inspection),
-            ("json/all-findings.json", &files.all_findings),
+        let id = crate::report_export::site_id(&shown.site_key);
+        let of_json = |rows: &[Value]| -> Option<BTreeMap<String, String>> {
+            let row = rows.iter().find(|r| r["site_id"] == id.as_str())?;
+            let text = |(k, v): (&String, &Value)| Some((k.clone(), v.as_str()?.to_string()));
+            Some(row.as_object()?.iter().filter_map(text).collect())
+        };
+        for (file, row) in [
+            ("json/inspection.json", of_json(&files.inspection)),
+            ("json/all-findings.json", of_json(&files.all_findings)),
+            (
+                "csv/all-findings.csv",
+                files.csv.iter().find(|r| r["site_id"] == id).cloned(),
+            ),
         ] {
-            let r = rows
-                .iter()
-                .find(|r| r["site_id"] == shown.site_key.as_str())
-                .unwrap_or_else(|| panic!("{at} is not in {name}"));
-            assert_eq!(r["severity"], shown.severity.as_str(), "{at} in {name}");
-            let (headline, detail) = (r["headline"].as_str(), r["detail"].as_str());
-            assert!(
-                same_headline(headline.unwrap(), shown),
-                "{at} in {name}: {r}"
+            let Some(r) = row else {
+                check(false, file, "set of rows", id.clone());
+                continue;
+            };
+            let said = || format!("{r:?}");
+            check(r["severity"] == shown.severity, file, "severity", said());
+            check(
+                same_headline(&r["headline"], shown),
+                file,
+                "headline",
+                said(),
             );
-            assert!(same_detail(detail.unwrap(), shown), "{at} in {name}: {r}");
-            let label = r["disposition_label"].as_str().unwrap();
-            assert!(label.starts_with(decision), "{at} in {name}: {label}");
+            check(same_detail(&r["detail"], shown), file, "text", said());
+            let decided = r["disposition_label"].starts_with(decision);
+            check(decided, file, "decision", said());
         }
-        let r = files
-            .csv
-            .iter()
-            .find(|r| r["site_id"] == shown.site_key)
-            .unwrap_or_else(|| panic!("{at} is not in the CSV"));
-        assert_eq!(r["severity"], shown.severity, "{at} in the CSV");
-        assert!(
-            same_headline(&r["headline"], shown),
-            "{at} in the CSV: {r:?}"
-        );
-        assert!(same_detail(&r["detail"], shown), "{at} in the CSV: {r:?}");
-        assert!(r["disposition_label"].starts_with(decision), "{at}: {r:?}");
 
-        let r = files
-            .problems
-            .iter()
-            .find(|r| r[v::H_FILE] == shown.path)
-            .unwrap_or_else(|| panic!("{at} is not on All problems"));
-        assert_eq!(
-            r[v::H_SEVERITY].to_lowercase(),
-            shown.severity,
-            "{at} in the workbook"
-        );
-        assert!(r[v::H_PROBLEM].contains(&shown.headline), "{at}: {r:?}");
-        assert!(r[v::H_MORE_DETAIL].contains(&shown.detail), "{at}: {r:?}");
-        assert!(
-            r[v::H_DECISION_SO_FAR].contains(decision)
-                || r[v::H_DECISION_SO_FAR].contains(&decision.to_lowercase()),
-            "{at}: {r:?}"
-        );
+        let file = "the workbook";
+        let place = files.problems.iter().find(|r| r[v::H_FILE] == shown.path);
+        let r = place.unwrap_or_else(|| panic!("{at} is not on All problems"));
+        let said = || format!("{r:?}");
+        let severity = r[v::H_SEVERITY].to_lowercase() == shown.severity;
+        check(severity, file, "severity", said());
+        let title = shown.headline.trim_end_matches([':', '.']);
+        check(r[v::H_PROBLEM].contains(title), file, "headline", said());
+        let text = r[v::H_MORE_DETAIL].contains(&shown.detail);
+        check(text, file, "text", said());
+        let decided = r[v::H_DECISION_SO_FAR].to_lowercase();
+        let decided = decided.contains(&decision.to_lowercase());
+        check(decided, file, "decision", said());
 
         let mut printed = Vec::new();
         printed_at(&files.pdf_data, &shown.path, &mut printed);
-        assert!(!printed.is_empty(), "{at} is not in the PDF's data");
-        assert!(
-            printed.iter().any(|p| p["headline"]
-                .as_str()
-                .is_some_and(|h| same_headline(h, shown))
-                && p["severity"]
-                    .as_str()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(&shown.severity))),
-            "{at} in the PDF's data: {printed:?}"
-        );
+        let in_pdf = printed.iter().any(|p| {
+            let has =
+                |field: &str, same: &dyn Fn(&str) -> bool| p[field].as_str().is_some_and(same);
+            has("headline", &|h| same_headline(h, shown))
+                && has("severity", &|s| s.eq_ignore_ascii_case(&shown.severity))
+        });
+        check(in_pdf, "the PDF's data", "row", format!("{printed:?}"));
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
