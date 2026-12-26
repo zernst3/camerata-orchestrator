@@ -194,13 +194,16 @@ fn versions_for_all(findings: &[Finding]) -> BTreeMap<(String, String, String), 
         .collect()
 }
 
+/// The package of one Fix: its repository, the Fix's place in the tree, and its name.
+type UpgradeKey<'a> = (&'a str, &'a [String], String);
+
 /// The version each dependency row's package must reach, by site key: the one that fixes every
 /// advisory of its package in the same Fix, so the rows of a package never name several versions
 /// and leave the reader to find the one that holds for all. A row that states no version has none.
 pub(crate) fn upgrade_version_of_rows<'a>(
     findings: impl Iterator<Item = &'a Finding>,
 ) -> BTreeMap<String, String> {
-    let mut rows: BTreeMap<(&str, &[String], String), Vec<(&str, Need)>> = BTreeMap::new();
+    let mut rows: BTreeMap<UpgradeKey, Vec<(&str, Need)>> = BTreeMap::new();
     for f in findings.filter(|f| f.rule_id == DEP_AUDIT_RULE_ID) {
         if let (Some((package, _)), Some(need)) = (coordinate(f), need_of(f)) {
             rows.entry((f.repo.as_str(), f.group_path.as_slice(), package))
