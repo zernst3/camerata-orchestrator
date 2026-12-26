@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-REPO-RETURNS-DOMAIN-1"
+
+# The rule's text: "a method opens a session, closes it and returns an ORM object whose related data
+# the caller then reads for the first time". It names no severity, so the key states none.
+[[case]]
+id = "overdue-rentals-without-their-customer"
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+expect = "finding"
+shape = "split over files"
+note = "The method closes its session and hands out rentals whose customer and instrument were never loaded. The letter reads both, and the first overdue rental ends the run with a DetachedInstanceError."
+places = [
+    { file = "halvorsen-rentals/rentals/repositories.py", marker = "def overdue(", span = 20 },
+    { file = "halvorsen-rentals/rentals/letters.py", marker = "def overdue_letter(rental: Rental, today: date) -> EmailMessage:", span = 10 },
+    { file = "halvorsen-rentals/rentals/letters.py", marker = "while page := rentals.overdue(now.date(), quiet_since, after_id=last_id, limit=PAGE):" },
+    { file = "halvorsen-rentals/rentals/letters.py", marker = "smtp.send_message(overdue_letter(rental, now.date()))" },
+]
+twin = [{ file = "halvorsen-rentals/rentals/repositories.py", marker = "def overdue(", span = 21 }]
+
+[[case]]
+id = "rentals-of-the-day-with-their-customer"
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+expect = "no finding"
+note = "The same kind of method, and the query loads the customer and the instrument before the session closes."
+places = [{ file = "halvorsen-rentals/rentals/repositories.py", marker = "def due_on(self, day: date, after_id: int = 0, limit: int = 200) -> list[Rental]:", span = 15 }]
+
+[[case]]
+id = "instruments-read-by-their-own-columns"
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+expect = "no finding"
+note = "ORM objects leave a closed session, but their columns are loaded and nothing was committed, so they can be read."
+places = [{ file = "halvorsen-rentals/rentals/repositories.py", marker = "def on_the_shelf(self, kind: str, limit: int = 50) -> list[Instrument]:", span = 13 }]
