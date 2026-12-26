@@ -9,11 +9,10 @@
 /// reference), and what a text of several lines opens with there.
 const LANGUAGES: &[(&[&str], &[&str])] = &[
     (
-        &[
-            "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "astro", "go",
-        ],
+        &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "go"],
         &["`"],
     ),
+    (&["vue", "svelte", "astro"], &["`", "<!--"]),
     (
         &[
             "py", "pyi", "java", "kt", "kts", "scala", "groovy", "gradle", "swift", "dart", "cs",
@@ -113,6 +112,7 @@ impl<'a> Language<'a> {
                     None
                 }
                 "r#\"" => Some("\"#".to_string()),
+                "<!--" => Some("-->".to_string()),
                 quote => Some(quote.to_string()),
             };
         }

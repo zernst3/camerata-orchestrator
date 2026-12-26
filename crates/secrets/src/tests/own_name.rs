@@ -16,9 +16,19 @@ fn host() -> String {
     ["api-2024", "eu-west-1", "weathervendor", "io"].join(".")
 }
 
-/// `HOST`, `SECRET` and `RUN` (a shorter one) in `code` filled in.
+/// `HOST`, `SECRET`, `RUN` (a shorter one) and `UUID` in `code` filled in.
 fn filled(code: &str) -> String {
+    let hex = body(32, "0123456789abcdef", 43);
+    let uuid = [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-");
     code.replace("HOST", &host())
+        .replace("UUID", &uuid)
         .replace("RUN", &body(20, ALNUM, 42))
         .replace("SECRET", &body(32, ALNUM, 41))
 }
@@ -50,6 +60,7 @@ const OTHER_NAMES_VALUE: &[&str] = &[
     "{ apiKey: KEY, authDomain: 'HOST' }",
     "{ apiKey: KEY, dbhost: 'HOST' }",
     "{ apiKey: KEY, baseUrl: 'HOST' }",
+    "{ tokenCount: 128000, model: 'HOST' }",
 ];
 
 /// The text is the credential's value, or the line does not prove that it is not.
@@ -115,6 +126,22 @@ const STAYS: &[&str] = &[
     "// {password: Tr0ub4dor3, host: 'HOST'}",
     "connect(); // password: Tr0ub4dor3, host: 'HOST'",
     "{ apiKey: `${env.KEY || \"hunter2\"}`, host: 'HOST' }",
+    // A default or an item of a list, written in capitals.
+    "connect(password=os.getenv('DB_PASSWORD', 'WINTER24'), host='HOST')",
+    "{ password: env('DB_PASSWORD', 'POSTGRES'), host: 'HOST' }",
+    "{ passwords: ['HUNTER', 'WINTER'], host: 'HOST' }",
+    "{ passwords: ['HUNTER'], host: 'HOST' }",
+    "{ password: ('HUNTER'), host: 'HOST' }",
+    // A number can be the credential.
+    "{ apiKey: 4815162342, host: 'HOST' }",
+    "{ apiKey: env.KEY || 4815162342, host: 'HOST' }",
+    "{ API_KEY_PROD: 4815162342, host: 'HOST' }",
+    // A key under a name that sounds harmless.
+    "{ apiKey: KEY, server: 'SECRET' }",
+    "{ apiKey: KEY, path: 'SECRET' }",
+    "{ apiKey: KEY, name: 'SECRET' }",
+    "{ apiKey: KEY, name: 'UUID' }",
+    "{ apiKey: KEY, host: 'UUID' }",
 ];
 
 /// Files where a bare word is the value itself, and a file nobody knows.
@@ -142,6 +169,7 @@ const BARE_VALUES: &[&str] = &[
     "{password: '${PW}-hunter2', host: 'HOST'}",
     "{password: \"hunter2\", host: 'HOST'}",
     "{token: basic, host: 'HOST'}",
+    "{password: $ecret1, host: 'HOST'}",
 ];
 
 /// Nothing is written out for the credential.
@@ -196,7 +224,8 @@ fn a_bare_word_is_the_value_itself_where_a_file_has_no_variables() {
 #[test]
 fn a_bare_word_in_a_text_of_several_lines_is_the_value_itself() {
     // Terraform clears a text of words and dots, so the host here is one without dots.
-    let line = "  {password: Tr0ub4dor3, host: 'SECRET'}\n";
+    let host = ["api-2024", "eu-west-1", "weathervendor"].join("-");
+    let line = format!("  {{password: Tr0ub4dor3, host: '{host}'}}\n");
     for (path, before, after) in [
         ("src/a.ts", "const compose = `\n", "`;\n"),
         ("app/a.py", "COMPOSE = \"\"\"\n", "\"\"\"\n"),
@@ -204,11 +233,33 @@ fn a_bare_word_in_a_text_of_several_lines_is_the_value_itself() {
         ("app/a.rb", "text = <<~YML\n", "YML\n"),
         ("src/a.rs", "let s = r#\"\n", "\"#;\n"),
         ("src/a.go", "/*\n", "*/\n"),
+        ("src/a.vue", "<div /> <!--\n", "-->\n"),
+        ("src/a.vue", "<!-- not in use\n", "-->\n"),
     ] {
         let inside = format!("{before}{line}{after}");
         assert!(is_reported_in(path, &inside), "{path}: {inside}");
         let behind = format!("{before}{after}{line}");
         assert!(!is_reported_in(path, &behind), "{path}: {behind}");
+    }
+}
+
+#[test]
+fn a_bare_word_in_a_comment_of_a_page_is_the_value_itself() {
+    let code = "<!-- {password: Tr0ub4dor3, host: 'HOST'} -->";
+    assert!(is_reported_in("src/a.vue", code));
+}
+
+/// Only digits between the letters of a long run look random.
+#[test]
+fn a_text_with_a_number_in_it_does_not_look_like_a_key() {
+    for (name, parts) in [
+        ("name", ["WeatherForecast", "Report2024"]),
+        ("table", ["weather_events_", "2024_01_daily"]),
+        ("model", ["forecast-3-5-", "large-20241022"]),
+        ("server", ["a1b2c3d4e5f6a7b8c9", ".cloud.example"]),
+    ] {
+        let code = format!("{{ apiKey: KEY, {name}: '{}' }}", parts.concat());
+        assert!(!is_reported(&code), "{code}");
     }
 }
 

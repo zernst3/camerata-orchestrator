@@ -563,7 +563,12 @@ fn collect(
                     out.retain(|m| {
                         index += 1;
                         index <= from
-                            || !belongs_to_another_name(text, m.start, m.value.start, &mut language)
+                            || !belongs_to_another_name(
+                                text,
+                                m.start,
+                                m.value.clone(),
+                                &mut language,
+                            )
                     });
                 }
                 let from = out.len();

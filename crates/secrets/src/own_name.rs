@@ -17,7 +17,8 @@
 //!
 //! Everything that can't be read this way (a fallback, an argument, a type between name and value,
 //! code inside a text, a `name`/`value` pair, a short text as the credential's own value, a name
-//! nobody listed as harmless) stays a finding. The look of the text itself is never asked.
+//! nobody listed as harmless) stays a finding, and so does a text that looks like a key whatever
+//! its name says ([`looks_like_a_key`]).
 
 use self::language::Language;
 use crate::shapes::re_secret_name;
@@ -119,6 +120,13 @@ const DESCRIPTION_WORDS: &[&str] = &[
     "name", "label", "ref", "field", "header", "env", "var", "kind", "type",
 ];
 
+/// Last words of a name whose number is a count or a limit (`max_tokens: 1024`). Under every other
+/// credential name a number can be the credential.
+const COUNT_WORDS: &[&str] = &[
+    "tokens", "count", "usage", "budget", "limit", "min", "max", "length", "len", "size", "bits",
+    "rounds", "age", "ttl", "expiry", "expires", "timeout", "seconds", "minutes", "hours", "days",
+];
+
 /// Values that say there is none.
 const NO_VALUE_WORDS: &[&str] = &["null", "~", "none", "nil", "undefined"];
 
@@ -149,11 +157,10 @@ impl Entry {
     }
 }
 
-/// A quoted text in front of the one asked about: its content and the bracket it stands in.
+/// The content of a quoted text in front of the one asked about.
 struct Quoted {
     start: usize,
     end: usize,
-    bracket: Option<u8>,
 }
 
 /// A line up to the opening quote of the text asked about.
@@ -167,15 +174,16 @@ struct Line<'a> {
     bare_is_variable: bool,
 }
 
-/// Whether the quoted text whose content starts at `value_start` is shown by its own line to be
-/// the value of another name than the credential names between `name_start` (where the pattern
-/// matched) and the text.
+/// Whether the quoted text with the content `value` is shown by its own line to be the value of
+/// another name than the credential names between `name_start` (where the pattern matched) and the
+/// text.
 pub(crate) fn belongs_to_another_name(
     text: &str,
     name_start: usize,
-    value_start: usize,
+    value: std::ops::Range<usize>,
     language: &mut Language<'_>,
 ) -> bool {
+    let value_start = value.start;
     let line_start = text[..value_start].rfind('\n').map_or(0, |i| i + 1);
     let Some(quote) = value_start.checked_sub(1).filter(|q| *q >= name_start) else {
         return false;
@@ -192,7 +200,7 @@ pub(crate) fn belongs_to_another_name(
     ) else {
         return false;
     };
-    line.text_has_its_own_name()
+    line.text_has_its_own_name(&text[value])
         && re_secret_name()
             .find_iter(&text[name_start..quote])
             .all(|m| line.is_settled(name_start - line_start + m.start()))
@@ -216,17 +224,14 @@ impl<'a> Line<'a> {
             match bytes[i] {
                 quote @ (b'"' | b'\'' | b'`') => {
                     let end = closing_quote(bytes, i + 1, quote)?;
-                    quoted.push(Quoted {
-                        start: i + 1,
-                        end,
-                        bracket: entries[at].bracket,
-                    });
+                    quoted.push(Quoted { start: i + 1, end });
                     step = end + 1 - i;
                 }
                 b'\\' => return None,
                 b'/' if matches!(bytes.get(i + 1), Some(b'/' | b'*')) => bare_is_variable = false,
                 b'#' if bytes.get(i + 1) == Some(&b' ') => bare_is_variable = false,
                 b'-' if bytes[i..].starts_with(b"-- ") => bare_is_variable = false,
+                b'<' if bytes[i..].starts_with(b"<!--") => bare_is_variable = false,
                 bracket @ (b'(' | b'[' | b'{') => {
                     entries.push(Entry::new(i + 1, Some(at), Some(bracket)));
                     open.push(entries.len() - 1);
@@ -282,12 +287,12 @@ impl<'a> Line<'a> {
 
     /// The text is the whole value of a name that is plainly harmless, and does not
     /// stand inside the value of a credential name.
-    fn text_has_its_own_name(&self) -> bool {
+    fn text_has_its_own_name(&self, value: &str) -> bool {
         let entry = &self.entries[self.current];
         let (Some(name), Some((_, after))) = (self.name_of(entry), entry.assign) else {
             return false;
         };
-        if !self.text[after..].trim().is_empty() || !is_harmless_name(name) {
+        if !self.text[after..].trim().is_empty() || !is_harmless(name, value) {
             return false;
         }
         let mut above = entry.parent;
@@ -340,12 +345,13 @@ impl<'a> Line<'a> {
         if !self.bare_is_variable {
             return is_no_text(value);
         }
-        let is_password = is_number(value) && names_a_password(name);
+        let mut words = value.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        let is_a_number = !names_a_count(name) && words.any(is_number);
         // A long bare run with digits is no variable.
         let mut runs = value.split(|c: char| !(c.is_ascii_alphanumeric() || "+/=_-".contains(c)));
         let is_long_run =
             |run: &str| run.len() >= 16 && run.bytes().filter(u8::is_ascii_digit).count() >= 3;
-        if value.is_empty() || is_password || runs.any(is_long_run) {
+        if value.is_empty() || is_a_number || runs.any(is_long_run) {
             return false;
         }
         let mut quoted = self.quoted.iter();
@@ -354,8 +360,19 @@ impl<'a> Line<'a> {
             let inside = start <= q.start && q.end <= end;
             !inside
                 || is_filled_in(content)
-                || (matches!(q.bracket, Some(b'(' | b'[')) && is_variable_name(content))
+                || (self.is_only_argument(q) && is_variable_name(content))
         })
+    }
+
+    /// `env('API_KEY')`, `environ['API_KEY']`: the text is all that is handed to a call or a lookup.
+    /// A second argument is a default, and an item of a list is a value.
+    fn is_only_argument(&self, quoted: &Quoted) -> bool {
+        let before = self.text[..quoted.start - 1].trim_end();
+        let called = before.strip_suffix(['(', '[']).is_some_and(|called| {
+            called.ends_with(|c: char| c.is_ascii_alphanumeric() || "_$)].!".contains(c))
+        });
+        let after = self.text[quoted.end + 1..].trim_start();
+        called && after.starts_with([')', ']'])
     }
 }
 
@@ -367,7 +384,8 @@ fn is_no_text(value: &str) -> bool {
         .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
         .unwrap_or(value)
         .trim();
-    let shell_variable = bare.strip_prefix('$').is_some_and(is_identifier);
+    // In capitals: `$ecret1` is a password in YAML.
+    let shell_variable = bare.strip_prefix('$').is_some_and(is_variable_name);
     NO_VALUE_WORDS.iter().any(|w| bare.eq_ignore_ascii_case(w))
         || shell_variable
         // `{word}` alone is a map in YAML; a placeholder has its `$` or a second brace.
@@ -431,8 +449,9 @@ fn last_words(name: &str) -> Vec<String> {
     identifier_words(last)
 }
 
-/// A name whose value is plainly no credential. Everything else, an unknown name too, is in doubt.
-fn is_harmless_name(name: &str) -> bool {
+/// A name whose value is plainly no credential, with a value that does not look like one.
+/// Everything else, an unknown name too, is in doubt.
+fn is_harmless(name: &str, value: &str) -> bool {
     let words = last_words(name);
     let Some(last) = words.last() else {
         return false;
@@ -441,25 +460,56 @@ fn is_harmless_name(name: &str) -> bool {
     if re_secret_name().is_match(name) {
         return false;
     }
-    HOST_WORDS.contains(&last)
-        || last.ends_with("host")
-        || (HARMLESS_WORDS.contains(&last)
-            && !words
-                .iter()
-                .any(|w| RISKY_PARTS.iter().any(|part| w.contains(part))))
+    if HOST_WORDS.contains(&last) || last.ends_with("host") {
+        // The first label of a cloud host is often random.
+        return is_host_name(value) || !looks_like_a_key(value);
+    }
+    HARMLESS_WORDS.contains(&last)
+        && !words
+            .iter()
+            .any(|w| RISKY_PARTS.iter().any(|part| w.contains(part)))
+        && !looks_like_a_key(value)
+}
+
+/// Lowercase labels with a dot between them, the last one of letters.
+fn is_host_name(value: &str) -> bool {
+    value.rsplit_once('.').is_some_and(|(labels, last)| {
+        last.len() >= 2
+            && last.bytes().all(|b| b.is_ascii_lowercase())
+            && labels
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b))
+    })
+}
+
+/// Digits stand between the letters of a long run, as in a random text (`WeatherReport2024` is a
+/// word with a number behind it), or all of it is hexadecimal with dashes, as in a UUID.
+fn looks_like_a_key(value: &str) -> bool {
+    let has_letter = value.bytes().any(|b| b.is_ascii_alphabetic());
+    let is_mixed = |run: &str| {
+        let digits = run.bytes().filter(u8::is_ascii_digit).count();
+        let between = run.trim_matches(|c: char| c.is_ascii_digit());
+        let has = |test: fn(&u8) -> bool| run.as_bytes().iter().any(test);
+        let cases = has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase);
+        between.bytes().any(|b| b.is_ascii_digit())
+            && ((run.len() >= 16 && digits >= 3) || (run.len() >= 8 && cases))
+    };
+    let is_hex = value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    (is_hex && has_letter && value.bytes().any(|b| b.is_ascii_digit()))
+        || value
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(is_mixed)
 }
 
 fn is_number(value: &str) -> bool {
     value.len() >= 4 && value.bytes().all(|b| b.is_ascii_digit() || b == b'_')
 }
 
-/// `password`, `dbPwd`, `clientSecret`: a number under it is a password, not a count.
-fn names_a_password(name: &str) -> bool {
-    last_words(name).last().is_some_and(|last| {
-        ["pass", "pwd", "secret"]
-            .iter()
-            .any(|part| last.contains(part))
-    })
+/// `max_tokens`, `keyLength`: a number under it says how many.
+fn names_a_count(name: &str) -> bool {
+    last_words(name)
+        .last()
+        .is_some_and(|last| COUNT_WORDS.contains(&last.as_str()))
 }
 
 /// A name that says its value is a credential. Not a bare `key`, which as often names the thing
