@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-API-VERSIONING-1"
 
-# The rule's text: "This is a choice and not a fault. Worth a note is only that endpoints of the same
-# published API carry their version in different ways." It names no severity. The README says who
-# calls the API, so the answer isn't "not determined".
+# The rule's text: "Report it as low, once for the API, when endpoints of the same published API
+# carry their version in different ways and nothing says that the API is moving from one to the
+# other." The README says who calls the API, so the answer isn't "not determined".
 [[case]]
 id = "crossings-with-the-version-in-a-header"
 rule = "ARCH-API-VERSIONING-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
 note = "Four endpoints for partners have the version in the path. The one for crossings reads it from a request header and has none in its path."
 places = [
     { file = "skerry-tides/skerry/api.py", marker = "@app.get(\"/crossings\", dependencies=[Depends(partner)])", span = 4 },

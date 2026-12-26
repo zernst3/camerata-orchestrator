@@ -5,13 +5,13 @@ twin = "right"
 [[rule]]
 id = "TESTING-FAST-UNIT-TESTS-1"
 
-# The rule names one severity, its maximum: "Low at most: it costs time and hides nothing."
+# The rule's text: "The fault is a test in the unit suite that waits with a real sleep of about a
+# second or more, such as a sleep until a cached value has expired". It names no severity.
 [[case]]
 id = "three-seconds-until-the-rates-are-old"
 rule = "TESTING-FAST-UNIT-TESTS-1"
 expect = "finding"
 shape = "plain"
-highest_severity = "low"
 note = "The test sleeps for three real seconds so that the kept rates get old. The class takes a clock that the test could move."
 places = [{ file = "fennel-and-finch-prices/tests/test_rates.py", marker = "def test_old_rates_are_asked_for_again():", span = 9 }]
 twin = [{ file = "fennel-and-finch-prices/tests/test_rates.py", marker = "clock.now += 900" }]

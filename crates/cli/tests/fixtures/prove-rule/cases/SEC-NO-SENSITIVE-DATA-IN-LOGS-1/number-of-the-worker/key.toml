@@ -5,7 +5,9 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 
-# The rule's text: "A secret is high, a sensitive personal value medium."
+# The rule's text: "such a personal value (a social security or other government number, [...])" and
+# "Any other sensitive personal value is medium." A national insurance number is a government
+# number, and no identity document has it as its number.
 [[case]]
 id = "national-insurance-number-in-the-log"
 rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"

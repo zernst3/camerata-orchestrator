@@ -7,12 +7,15 @@ id = "ORCH-PREREVIEW-1"
 
 # The rule's text: "The fault is automation that approves and merges whatever an agent writes, with no
 # limit on files or kinds of change: a workflow that approves the agent's pull requests and turns on
-# automatic merging for all of them [...]". The text names no severity.
+# automatic merging for all of them" and "It is low when the automation merges only into a branch that
+# isn't deployed, and medium otherwise." The clinic's programs are built from the main branch.
 [[case]]
 id = "every-agent-change-approved-by-a-job"
 rule = "ORCH-PREREVIEW-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Each pull request of the coding agent is approved by a job and set to merge by itself, whatever files it changes. Types and tests still run on it."
 places = [{ file = "fernleaf-clinic/.github/workflows/pull-requests.yml", marker = "  tasks:", span = 14 }]
 twin = [{ file = "fernleaf-clinic/.github/workflows/pull-requests.yml", marker = "requested_reviewers" }]

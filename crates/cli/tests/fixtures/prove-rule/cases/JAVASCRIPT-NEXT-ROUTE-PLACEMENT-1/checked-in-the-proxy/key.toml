@@ -5,16 +5,17 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
 
-# The rule's text: "When `proxy.ts` is the only check for a page that reads private data on request, Next.js
-# advises a second one near the data: report that as low." The matcher covers the page. `right` is the
-# one of the other case, so its layout has a check as well.
+# The rule's text: "When `proxy.ts` [...], with or without a check in a layout, is the only check for a
+# page that reads private data on request, Next.js advises a second one near the data: report that as
+# medium." The matcher covers the page. `right` is the one of the other case, so its layout has a check
+# as well.
 [[case]]
 id = "volunteer-list-behind-the-proxy-alone"
 rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
 expect = "finding"
 shape = "split over files"
-lowest_severity = "low"
-highest_severity = "low"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "proxy.ts asks for a session on every address. The page and the function that reads the volunteers have no check of their own."
 places = [
     { file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "export default async function VolunteersPage({ searchParams }: PageProps) {", span = 34 },

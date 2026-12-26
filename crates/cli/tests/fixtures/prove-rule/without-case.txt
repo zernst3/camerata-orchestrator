@@ -4,6 +4,14 @@
 # A rule off this list has a case. That says nothing about a real run: results are kept in the
 # operator's state folder and never in this repository.
 # The rules of a parked language are not read in this version, so they need no line here.
+# All but SPIRIT-FILE-SIZE-1 report nothing by their own text ("Report nothing by this rule."), so no
+# fault can be planted for them. Six of them had a case until their texts said so.
+ARCH-CURSOR-PAGINATION-1
+ARCH-MONOLITH-FIRST-1
+JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1
+JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1
+JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1
+PROC-FEATURE-FLAGS-1
 PYTHON-TESTING-PARAMETRIZE-1
 SPIRIT-FILE-SIZE-1
 SQL-AUDIT-COLUMNS-1

@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-RTDB-RULES-OPEN-1"
 
-# The rule's text: "An open write at the root is critical and on a named node high." No child has a
-# write rule of its own, so the one line at the top is the whole fault.
+# The rule's text: "An open write is critical at the root and on a node that gives rights, such as roles
+# or administrators and high on any other node." No child has a write rule of its own, so the one line
+# at the top is the whole fault.
 [[case]]
 id = "anyone-writes-from-the-root"
 rule = "FIREBASE-RTDB-RULES-OPEN-1"

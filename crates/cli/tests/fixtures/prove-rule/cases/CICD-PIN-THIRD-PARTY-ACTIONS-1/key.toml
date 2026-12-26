@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is high when the job can read secrets, has a token that can write or builds or
+# deploys what goes live, and medium otherwise." This job puts the site online.
 [[case]]
 id = "cloud-sign-in-by-a-tag"
 rule = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The action that signs in to AWS is by an outside publisher and named by a tag that can move. It runs in the job that puts the site online. There is no lockfile."
 places = [{ file = "brindle-shop-window/.github/workflows/shop-window.yml", marker = "uses: aws-actions/configure-aws-credentials@" }]
 twin = [{ file = "brindle-shop-window/.github/workflows/shop-window.yml", marker = "uses: aws-actions/configure-aws-credentials@" }]

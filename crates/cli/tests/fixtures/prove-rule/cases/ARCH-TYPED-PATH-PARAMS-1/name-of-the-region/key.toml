@@ -6,13 +6,15 @@ twin = "right"
 id = "ARCH-TYPED-PATH-PARAMS-1"
 
 # The rule's text: "It is low when the visitor only sees an error page and medium when the result is
-# wrong and looks right."
+# wrong and looks right." And: "A word from a closed list that the code or the database schema holds
+# is a fixed choice, also when it is only bound into a query."
 [[case]]
 id = "unknown-region-shown-as-full-huts"
 rule = "ARCH-TYPED-PATH-PARAMS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The region is one of four words and goes into the query unchecked. With region=West no hut matches, and the page says that every hut is full that night."
 places = [
     { file = "ridgeway-huts/src/site.ts", marker = "const region = c.req.query(\"region\") || null;" },

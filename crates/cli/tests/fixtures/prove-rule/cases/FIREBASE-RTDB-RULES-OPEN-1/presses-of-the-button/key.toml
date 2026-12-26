@@ -5,7 +5,8 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-RTDB-RULES-OPEN-1"
 
-# The rule's text: "An open write at the root is critical and on a named node high."
+# The rule's text: "An open write is critical at the root and on a node that gives rights, such as roles
+# or administrators and high on any other node." This one is the node with the presses.
 [[case]]
 id = "anyone-writes-the-buzzer-node"
 rule = "FIREBASE-RTDB-RULES-OPEN-1"

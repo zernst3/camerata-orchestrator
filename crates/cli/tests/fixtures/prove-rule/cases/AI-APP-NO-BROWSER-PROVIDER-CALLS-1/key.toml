@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
 
-# The rule's text names no severity and what makes one, only its fields do (at least high, at most
-# critical), so none is expected here. "A server route that hands the provider's key itself to the
-# browser is the same fault, whatever the route is called."
+# The rule's text: "A server route that hands the provider's key itself to the browser is the same
+# fault, whatever the route is called." And: "It is critical when anyone can load the code that
+# holds the key, which is so for every public site, also for its pages behind a login and when
+# anyone can create an account." Here anybody can join.
 [[case]]
 id = "provider-key-handed-to-the-page"
 rule = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "critical"
 note = "The route answers with the app's own OpenAI key, and the page builds an OpenAI client with it."
 places = [
     { file = "larkspur-languages/web/practice.ts", marker = "async function remarkOn(sentence: string): Promise<string> {", span = 8 },

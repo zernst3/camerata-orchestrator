@@ -1,0 +1,7 @@
+project_id = "quayside-choir"
+
+[api]
+schemas = ["public"]
+
+[db]
+major_version = 17

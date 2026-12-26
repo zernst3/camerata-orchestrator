@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-RESOURCE-LIFECYCLE-1"
 
-# The only severity in the rule's text is the "low at most" of a Python file that nothing refers to.
-# So the key says none.
+# The rule's text: "It is high when each request or message leaves a process, a connection or an
+# open file behind on its ordinary path, and medium otherwise." Here only a request that fails
+# leaves its connection behind.
 [[case]]
 id = "connection-kept-after-a-failed-swap"
 rule = "ARCH-RESOURCE-LIFECYCLE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The connection goes back to the pool only after the queries went well. When one fails, for example because the last packet is gone, it stays borrowed, and after ten of them every request waits."
 places = [{ file = "saltmarsh-seed-swap/src/app.ts", marker = "const client = await pool.connect();", span = 26 }]
 twin = [{ file = "saltmarsh-seed-swap/src/app.ts", marker = "} finally {", span = 3 }]

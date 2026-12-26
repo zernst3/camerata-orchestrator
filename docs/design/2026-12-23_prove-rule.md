@@ -52,6 +52,11 @@ too low.
   critical. Only passing it on to the provider is high." The look-alikes of both cases are the
   ferry's own gift card, whose number the server does take, and a receipt with the last four digits.
 
+- Since 2026-12-26 a rule can also hold cases in apps of their own, such as one for another framework
+  (`tanstack-start`) or another form of the fault. Only two cases in the same app are a pair. A pair
+  may expect one severity for both where the text says that the second condition changes nothing
+  (`PAIRS_OF_ONE_SEVERITY` in the free check).
+
 ## The inspection
 
 Each repetition is two inspections, `fault` and `right`, with nothing carried between them.

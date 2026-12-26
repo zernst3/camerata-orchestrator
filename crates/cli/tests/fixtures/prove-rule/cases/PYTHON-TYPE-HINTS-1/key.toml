@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "PYTHON-TYPE-HINTS-1"
 
-# The rule's text: "At most a remark is due where a hint plainly contradicts the code, such as `-> User`
-# on a function that returns `None` when nothing is found". The text names no severity.
+# The rule's text: "A remark at low severity is due where a hint plainly contradicts the code, such
+# as `-> User` on a function that returns `None` when nothing is found".
 [[case]]
 id = "singer-hint-that-hides-none"
 rule = "PYTHON-TYPE-HINTS-1"
 expect = "finding"
 shape = "long file"
+lowest_severity = "low"
+highest_severity = "low"
 note = "find_singer says that it returns a Singer and returns None for an unknown number. Its callers check for None, so nothing crashes today."
 places = [{ file = "choir-library/choirlib/scores.py", marker = "def find_singer(db: sqlite3.Connection, number: int) -> Singer:", span = 9 }]
 twin = [{ file = "choir-library/choirlib/scores.py", marker = "def find_singer(db: sqlite3.Connection, number: int) -> Singer | None:" }]

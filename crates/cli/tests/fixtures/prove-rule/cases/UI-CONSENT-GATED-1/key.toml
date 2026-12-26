@@ -6,12 +6,14 @@ twin = "right"
 id = "UI-CONSENT-GATED-1"
 
 # The rule's text: "The fault is a tracker that can start before the choice: [...] it stands in a
-# layout or a shared component that the consent check doesn't cover". It names no severity.
+# layout or a shared component that the consent check doesn't cover" and "It is medium."
 [[case]]
 id = "advertising-pixel-in-the-footer"
 rule = "UI-CONSENT-GATED-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The sign-up in the footer of every page loads the advertising pixel without asking for the choice, although the shop has a banner for it."
 places = [{ file = "fjordlys-candles/components/newsletter.tsx", marker = "{PIXEL_ID && (", span = 11 }]
 twin = [{ file = "fjordlys-candles/components/newsletter.tsx", marker = "{marketing && PIXEL_ID && (" }]

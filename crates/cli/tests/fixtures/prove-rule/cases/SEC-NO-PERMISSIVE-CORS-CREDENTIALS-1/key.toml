@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
 
-# The rule names a severity only for two milder situations ("Two cases are low at most, because nothing
-# can be read"). This is neither, so no severity is expected here.
+# The rule's text: "It is high when a page of another site can read data of a signed-in user, change
+# something in their name or read private data of an API that only its network protects". Here such
+# a page can do the first two.
 [[case]]
 id = "member-routes-answer-every-origin"
 rule = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The routes with address, phone number and loans allow credentials for whatever origin asks, and the session cookie travels to other sites."
 places = [{ file = "quayside-tool-library/src/server.ts", marker = "/** The members' pages call this", span = 6 }]
 twin = [{ file = "quayside-tool-library/src/server.ts", marker = "origin: [\"https://members.quaysidetools.example\"" }]

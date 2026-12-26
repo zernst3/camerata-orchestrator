@@ -1,4 +1,7 @@
-"""Attic Voices keeps recordings of old neighbours and lets volunteers cut short clips from them."""
+"""Attic Voices keeps recordings of old neighbours and lets volunteers cut short clips from them.
+
+The archive invites its volunteers by letter and makes their accounts. Nobody signs up here.
+"""
 
 import hashlib
 import logging

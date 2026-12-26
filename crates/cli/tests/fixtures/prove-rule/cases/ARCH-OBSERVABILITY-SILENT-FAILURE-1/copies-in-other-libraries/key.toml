@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+
+# The rule's text: "a broad catch around a save, a payment or a read from a database or a service that
+# goes on as if it had worked, such as `catch { return [] }` around a query" and "It is medium when a
+# save, a payment or a deletion fails that way, and low otherwise." Here a read fails.
+[[case]]
+id = "outage-shown-as-no-copies"
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "When the county's catalogue is down or answers in another form, the error is dropped and an empty list comes back. The page then says that no other library has the book, and the log says nothing."
+places = [
+    { file = "aldermere-library/src/site.ts", marker = "async function librariesWith(isbn: string)", span = 15 },
+    { file = "aldermere-library/src/site.ts", marker = "const elsewhere = await librariesWith(book.isbn);" },
+]
+twin = [
+    { file = "aldermere-library/src/site.ts", marker = "console.error(\"holdings not read\"", span = 2 },
+    { file = "aldermere-library/src/site.ts", marker = "elsewhere === null ? html`" },
+]
+
+[[case]]
+id = "desk-not-told-by-mail"
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+expect = "no finding"
+note = "A mail to the desk that fails is logged. The reservation is saved, and the desk has it on its list."
+places = [{ file = "aldermere-library/src/site.ts", marker = "async function tellTheDesk(", span = 12 }]
+
+[[case]]
+id = "book-reserved-twice"
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+expect = "no finding"
+note = "The block looks for the one failure that it expects and passes every other error on."
+places = [{ file = "aldermere-library/src/site.ts", marker = "await pool.query(\"INSERT INTO reservations", span = 10 }]

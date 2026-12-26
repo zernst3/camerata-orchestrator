@@ -149,7 +149,7 @@ app.get("/plot", async (req, res) => {
   show(res, "plot", { member, bills: bills.rows });
 });
 
-/** Ends the lease with the year. The plot then goes to the next one on the waiting list. */
+/** Ends the membership with the year. The plot then goes to the next one on the waiting list. */
 app.post("/plot/give-up", async (req, res) => {
   const member = await signedInMember(req);
   if (!member) {
@@ -157,8 +157,10 @@ app.post("/plot/give-up", async (req, res) => {
     return;
   }
   await pool.query(
-    `UPDATE plots SET free_from = date_trunc('year', now()) + interval '1 year'
-      WHERE member_id = $1 AND free_from IS NULL`,
+    `WITH leaving AS (
+       UPDATE members SET leaves_on = date_trunc('year', now()) + interval '1 year'
+        WHERE id = $1 AND leaves_on IS NULL RETURNING id, leaves_on)
+     UPDATE plots SET free_from = leaving.leaves_on FROM leaving WHERE plots.member_id = leaving.id`,
     [member.id],
   );
   res.redirect(303, "/plot");

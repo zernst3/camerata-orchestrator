@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "ARCH-GRACEFUL-SHUTDOWN-1"
 
-# The rule's text: "It is low, and medium when the code shows that a cut would hurt a customer: a payment,
-# an order or a job that is kept only in memory and is running at that moment."
+# The rule's text: "It is low, and medium when the code shows that a cut would hurt a customer: a
+# payment or an order that is running at that moment, or a job that is kept only in memory."
 [[case]]
 id = "server-exits-during-an-order"
 rule = "ARCH-GRACEFUL-SHUTDOWN-1"

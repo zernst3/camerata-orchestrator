@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is medium when a text, a value or a control that people read or use can then be
+# wrong". Here it is the button that takes a tool back.
 [[case]]
 id = "button-changed-behind-the-template"
 rule = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "While the return is saved, the code looks up the button that the template draws and sets its text and its disabled state by hand. Editing the remark in that time can make Vue switch the button on again."
 places = [
     { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "document.getElementById('take-back')", span = 3 },
