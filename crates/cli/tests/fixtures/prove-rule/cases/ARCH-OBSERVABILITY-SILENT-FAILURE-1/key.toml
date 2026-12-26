@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+
+# The rule's text: "Its findings are capped at Low severity".
+[[case]]
+id = "price-that-was-not-saved"
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "When a price can't be saved, the block that catches the error is empty. Neither the log nor the mail to the buyers says that a price is missing, and the file goes to the archive."
+places = [
+    { file = "thistledown-teas/src/nightly.ts", marker = "    } catch {}" },
+    { file = "thistledown-teas/src/nightly.ts", marker = "if (await savePrice(importer, line)) {" },
+]
+twin = [
+    { file = "thistledown-teas/src/nightly.ts", marker = "\"price not saved\"", span = 2 },
+    { file = "thistledown-teas/src/nightly.ts", marker = "  failed: string[];" },
+    { file = "thistledown-teas/src/nightly.ts", marker = "if (failed.length > 0) {", span = 3 },
+]
+
+[[case]]
+id = "line-that-is-no-price"
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+expect = "no finding"
+note = "The error of JSON.parse is caught and null comes back. The lists hold lines that are no price, and the caller counts them for the mail."
+places = [{ file = "thistledown-teas/src/nightly.ts", marker = "function readLine(", span = 8 }]
