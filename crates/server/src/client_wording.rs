@@ -3,20 +3,12 @@
 //! No client file should sound like a certificate. The fixed texts, the templates and the rules
 //! are held to that by the tests of this repository. The AI writes such words by itself, mostly
 //! about a rule of the library ("conformance note"), in texts no test can see, so an export deals
-//! with them here. It never blocks on one (Zach, 2026-12-25):
-//!
-//! 1. A sentence about one of our rules is said in plain words when the AI's reply is read
-//!    ([`camerata_rules::rule_talk_in_plain_words`]), so the reviewer sees the text as it will be
-//!    printed. An export never rewrites one: what the review screens showed is what the client gets.
-//! 2. What is left is listed for the reviewer ([`words_to_change`]), who changes the text or
-//!    accepts it. The choice is kept with the project's edits ([`ClientTexts`]) and holds wherever
-//!    the same text stands.
+//! with them here. It never blocks on one, and never rewords one by itself (Zach, 2026-12-25): each
+//! is listed for the reviewer ([`words_to_change`]), who changes the text or accepts it. The choice is
+//! kept with the project's edits ([`ClientTexts`]) and holds wherever the same text stands.
 //!
 //! A finding's text that speaks of another problem by the number the AI gave it ("problem 9") names
 //! that problem's place instead ([`put_problem_places`]): no client file has those numbers.
-//!
-//! A text the reviewer wrote is never reworded: what sounds like a certificate in it is listed
-//! like the rest.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -28,8 +20,7 @@ use camerata_api_types::review_view::{WordToChange, WordToChangeField};
 use camerata_rules::FrameworkRegistry;
 
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_BUSINESS_CAPTURE, FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE,
-    FINDER_WHY_CAPTURE,
+    FINDER_BUSINESS_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
 };
 use crate::edits::ClientText;
 use crate::onboard::{Finding, ScanReport, SealedReport};
@@ -41,7 +32,7 @@ use crate::report_export::ReviewedReport;
 use crate::review_tree::NodeLevel;
 
 /// The registry the contract reads. `None` when the compiled-in file does not parse: nothing is
-/// rewritten then, and the release gate reports that it could not check the package.
+/// listed then, and the release gate reports that it could not check the package.
 static REGISTRY: LazyLock<Option<FrameworkRegistry>> =
     LazyLock::new(|| FrameworkRegistry::bundled().ok());
 
@@ -49,32 +40,6 @@ static REGISTRY: LazyLock<Option<FrameworkRegistry>> =
 pub(crate) const CLIENT_WORDS_LINE: &str = "Never use the words compliant, compliance, conform, \
     conformance, certified, certification or accredited, in any form: a client's file must not \
     read like a certificate. Of code that does what the rule asks, say that it follows the rule.";
-
-/// `text` with its sentences about a rule of ours in plain words.
-pub(crate) fn rule_talk(text: &str) -> Cow<'_, str> {
-    match REGISTRY.as_ref() {
-        Some(registry) => camerata_rules::rule_talk_in_plain_words(text, registry),
-        None => Cow::Borrowed(text),
-    }
-}
-
-/// The texts of a finding just read from a reply, with their sentences about a rule of ours in plain
-/// words ([`rule_talk`]).
-pub(crate) fn put_reply(f: &mut Finding) {
-    let put = |text: &mut String| {
-        if let Cow::Owned(plain) = rule_talk(text) {
-            *text = plain;
-        }
-    };
-    each_part_of_detail(f, &mut |_, text| put(text));
-    for name in [
-        FINDER_FIX_CAPTURE,
-        FINDER_WHY_CAPTURE,
-        FINDER_BUSINESS_CAPTURE,
-    ] {
-        f.captures.get_mut(name).into_iter().for_each(put);
-    }
-}
 
 /// The client's own names in `report`, which excuse a word they hold: the same names the gate reads
 /// from the package.

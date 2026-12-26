@@ -275,17 +275,17 @@ impl ClaimHit {
 }
 
 /// One word of a text: a run of letters, digits and `_` (so an identifier is one word).
-pub(super) struct Word {
-    pub(super) start: usize,
-    pub(super) end: usize,
-    pub(super) lower: String,
+struct Word {
+    start: usize,
+    end: usize,
+    lower: String,
 }
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-pub(super) fn words_of(text: &str) -> Vec<Word> {
+fn words_of(text: &str) -> Vec<Word> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
     for (at, c) in text.char_indices() {
@@ -376,7 +376,7 @@ fn list_hits(
 
 /// The `(start, end)` of every sentence of `text`. A sentence ends after `.`, `!` or `?` followed
 /// by white space (or the end), or at a blank line. A single line break does not end one.
-pub(super) fn sentences_of(text: &str) -> Vec<(usize, usize)> {
+fn sentences_of(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = 0;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -423,7 +423,7 @@ fn holds_phrase(text: &str, phrase: &str) -> bool {
 
 /// The first framework of `registry` that `sentence` names: by its id, its name or a reference in
 /// one of its forms.
-pub(super) fn framework_named_in<'r>(
+fn framework_named_in<'r>(
     sentence: &str,
     registry: &'r FrameworkRegistry,
 ) -> Option<&'r FrameworkEntry> {

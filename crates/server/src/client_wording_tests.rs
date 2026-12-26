@@ -81,43 +81,6 @@ fn edit(key: &str, field: EditField, new: &str, fingerprint: String) -> Edit {
     }
 }
 
-/// When a reply is read, so the review screens show what the package prints.
-#[test]
-fn a_sentence_about_our_rule_is_said_in_plain_words_when_a_reply_is_read() {
-    let mut f = row(
-        "src/a.ts",
-        3,
-        &format!("Conformance note{SEP}It conforms to the accepted way."),
-    );
-    for (name, text) in [
-        (FINDER_FIX_CAPTURE, "Keep it: it conforms to the rule."),
-        (FINDER_WHY_CAPTURE, "There is no conformance test."),
-        (
-            FINDER_BUSINESS_CAPTURE,
-            "It records conformance rather than a violation.",
-        ),
-    ] {
-        f.captures.insert(name.to_string(), text.to_string());
-    }
-    put_reply(&mut f);
-    assert_eq!(
-        f.detail,
-        format!("Agreement note{SEP}It matches the accepted way.")
-    );
-    assert_eq!(
-        f.captures[FINDER_FIX_CAPTURE],
-        "Keep it: it matches the rule."
-    );
-    assert_eq!(
-        f.captures[FINDER_WHY_CAPTURE],
-        "There is no conformance test."
-    );
-    assert_eq!(
-        f.captures[FINDER_BUSINESS_CAPTURE],
-        "It records agreement with the rule rather than a violation."
-    );
-}
-
 /// An export rewrites no such text by itself: the reviewer sees each one in the list and decides.
 #[test]
 fn an_export_lists_a_text_of_an_older_inspection_and_does_not_reword_it() {

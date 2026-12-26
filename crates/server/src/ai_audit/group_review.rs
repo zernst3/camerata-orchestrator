@@ -436,10 +436,7 @@ fn prose_of(obj: &Obj, key: &str, at: &str) -> Result<String, String> {
     text_of(obj, key, at).map(|text| {
         // Redacted first, then rewritten for the client: no em dash, no en dash, no
         // multiplication sign, and a problem in a whole file is "whole file", not `path:0`.
-        let text =
-            crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(&text));
-        // A sentence about one of our rules without a word the client's file may not use.
-        crate::client_wording::rule_talk(&text).into_owned()
+        crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(&text))
     })
 }
 
@@ -449,9 +446,9 @@ fn optional_prose_of(obj: &Obj, key: &str) -> String {
     obj.get(key)
         .and_then(serde_json::Value::as_str)
         .map(|text| {
-            let text =
-                crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(text));
-            crate::client_wording::rule_talk(text.trim()).into_owned()
+            crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(text))
+                .trim()
+                .to_string()
         })
         .unwrap_or_default()
 }

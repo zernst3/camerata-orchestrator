@@ -2360,19 +2360,13 @@ the rules are held to the contract by the tests of this repository
 (`the_shipped_fixed_texts_hold_no_contract_word`, the corpus test, `unwarned` packages in
 `framework_claims_tests.rs`). What is left at export time is text the AI or the reviewer wrote, which
 no test can see. `CheckId::only_warns` marks the check: its problems are `GateReport::warnings`, never
-`problems`, so the package is released. `crates/server/src/client_wording.rs` deals with the texts:
+`problems`, so the package is released. `crates/server/src/client_wording.rs` deals
+with the texts and never rewords one by itself:
 
-1. `rule_talk_in_plain_words` (`crates/rules/src/frameworks/rule_talk.rs`) says a sentence about code
-   that does what a rule asks in plain words ("conforms to the accepted way" becomes "matches the
-   accepted way"). It runs when a reply of the finder or of the group review is read, never at export:
-   what the review screens showed is what the package prints. It changes nothing in a text
-   that names a framework, a law, a standard, a policy, privacy or an audit, and never touches
-   "certified", "accredited", a negative form or a name such as "conformance test". A text the reviewer
-   wrote is never reworded, and in an older saved inspection such a sentence is listed like the rest.
-2. `words_to_change` lists every other text with such a word: the findings, the rule groups and the
+1. `words_to_change` lists every text with such a word: the findings, the rule groups and the
    reasons of decisions a client reads. The same text in several places is one entry.
    `GET /api/projects/:id/client-texts` answers the list.
-3. `POST /api/projects/:id/client-texts` records what the reviewer decided about each text: a new text,
+2. `POST /api/projects/:id/client-texts` records what the reviewer decided about each text: a new text,
    or accepted as it is. The records (`ClientText`) sit in the project's edit file, append only, keyed by
    the text itself, so one answer holds wherever the text stands and in the next inspection. They are
    not `Edit`s on purpose: an edit counts as a decision on a critical or high finding, a change of words

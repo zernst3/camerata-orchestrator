@@ -955,7 +955,6 @@ pub fn to_findings(
         if !cited.is_empty() {
             c.insert(FINDER_RULES_CAPTURE.to_string(), cited.join(","));
         }
-        crate::client_wording::put_reply(finding);
     }
     (findings, proposed)
 }
