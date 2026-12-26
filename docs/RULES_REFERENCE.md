@@ -1393,9 +1393,10 @@ then never engages.
   (`report_export.rs:2117-2127`). Convention for `finding_detail`: one plain-language
   sentence first (what this means for a non-technical founder), then 1 to 2 sentences of
   what/where/impact (`lib.rs:816-823`).
-- **Never consulted for an AI-tier finding** in practice (invented rule ids never resolve in
-  the corpus), but the code degrades to `None` rather than assuming that
-  (`report_export.rs:2112-2118`).
+- **Never used for a row the agent finder wrote or the reviewer added**, also under a rule of the
+  library: the reviewer read that row's own title and explanation in the table, so the package
+  prints those. The function returns `None` for them, as it does for a rule id the corpus does not
+  know.
 - **The secret kind (`<secret-kind>`).** The secret-shaped floor rules fill a `secret-kind`
   capture (`onboard::audit::enrich_secret_context`, a bare noun phrase with no article; use
   `<a:secret-kind>` for one). `SEC-NO-HARDCODED-SECRETS-1` (version 5) opens its
