@@ -124,6 +124,10 @@ pub struct ReportOptions {
     /// never client-supplied (`serde(skip)`); empty for a caller that knows none.
     #[serde(skip)]
     pub operator_roots: Vec<std::path::PathBuf>,
+    /// The delivered inspection this one continues from, as the package names it (#418).
+    /// Server-populated from the inspection's record, never client-supplied (`serde(skip)`).
+    #[serde(skip)]
+    pub earlier: Option<crate::reinspection::earlier::naming::EarlierNamed>,
 }
 
 /// Env var that makes `camerata inspect` write the operator's triage log beside the export zip

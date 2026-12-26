@@ -17,6 +17,8 @@ use super::delivered::DeliveredRows;
 use crate::client_source::git::is_full_sha;
 use crate::inspections::{InspectionEntry, InspectionKind};
 
+pub mod naming;
+
 /// The id of a completed inspection ([`InspectionEntry::id`]). Internal: no client file names it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

@@ -377,12 +377,15 @@ pub(crate) fn assemble_package(
     // `json/inspection.json`: the machine-readable sibling of the workbook's "All Findings" sheet,
     // built from the SAME reviewed report/corpus pass (and `report_json`'s cover and
     // executive summary), so it can never disagree with the PDF or the workbook.
-    let findings_export = crate::xlsx_export::build_findings_export(
+    let mut findings_export = crate::xlsx_export::build_findings_export(
         reviewed,
         corpus,
         &report_json,
         &options.chosen_options,
     );
+    findings_export
+        .earlier_inspection
+        .clone_from(&options.earlier);
     let mut findings_json = serde_json::to_vec_pretty(&findings_export)
         .map_err(|e| anyhow::anyhow!("could not serialize {INSPECTION_JSON}: {e}"))?;
 
@@ -414,6 +417,7 @@ pub(crate) fn assemble_package(
         .model
         .clone()
         .map(|m| m.with_models_from(&report.provenance));
+    provenance.earlier.clone_from(&options.earlier);
     let client = crate::report_export::clean_client_name(&options.client_name);
     provenance.client_name = (!client.is_empty()).then_some(client);
     // A new report version's seal is the operator's (#646): an internal package only.
@@ -1045,6 +1049,13 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         report.record(
             CheckId::Content,
             fix_heading::problems(archive.entries(), &package.report_json, &package.own_fixes),
+        );
+        report.record(
+            CheckId::Provenance,
+            crate::reinspection::earlier::naming::problems(
+                archive.entries(),
+                package.provenance.earlier.as_ref(),
+            ),
         );
     }
     report.record(

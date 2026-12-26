@@ -3300,6 +3300,10 @@ pub struct FindingsExport {
     /// The Tasks (#690): one thing a developer needs to do, covering one or more Fixes, and one
     /// ticket of `csv/tickets.csv`. Every Fix to do is in exactly one, named by its id in `fix_ids`.
     pub tasks: Vec<tasks::TaskJson>,
+    /// The delivered inspection this one continues from (#418), set by the package assembly.
+    /// Absent for a first inspection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub earlier_inspection: Option<crate::reinspection::earlier::naming::EarlierNamed>,
 }
 
 /// The Row ids of the rows shown as major problems (at critical or high severity, #1133) once the
@@ -3562,6 +3566,7 @@ pub fn build_findings_export(
         shows_framework_references(&findings.iter().collect::<Vec<_>>())
             .then(|| camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string());
     FindingsExport {
+        earlier_inspection: None,
         framework_references_note,
         framework_items,
         tasks,
