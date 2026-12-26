@@ -594,7 +594,7 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
 
     // Back where you were: the Projects home, the project, its saved draft.
     stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
-    stack.wait_text(".rule-modal-head", "Onboarding in progress");
+    stack.wait_text(".rule-modal-head", "This project has an inspection");
     stack.click(
         "[data-test='continue-onboarding']",
         "Continue where you left off",

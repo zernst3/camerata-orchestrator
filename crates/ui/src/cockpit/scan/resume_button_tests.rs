@@ -752,18 +752,18 @@ async fn a_definite_job_unknown_answer_says_the_scan_is_gone_and_clears_the_job(
 
 #[test]
 fn the_live_progress_line_names_the_real_cause_or_none() {
-    let paused = job_progress_label_for(3, 6, 2, 3, NotRunCause::Checkpoint);
+    let paused = job_progress_label_for(3, 6, 2, 3, NotRunCause::Checkpoint, false);
     assert!(
         paused.contains("3 NOT RUN (paused at a cost checkpoint)"),
         "{paused}"
     );
     assert!(!paused.contains("spend limit"), "{paused}");
-    let unknown = job_progress_label_for(3, 6, 2, 3, NotRunCause::Unknown);
+    let unknown = job_progress_label_for(3, 6, 2, 3, NotRunCause::Unknown, false);
     assert!(unknown.contains("3 NOT RUN \u{b7}"), "{unknown}");
     assert!(!unknown.contains("spend limit"), "{unknown}");
-    let limit = job_progress_label_for(3, 6, 2, 3, NotRunCause::SpendLimit);
+    let limit = job_progress_label_for(3, 6, 2, 3, NotRunCause::SpendLimit, false);
     assert!(limit.contains("3 NOT RUN (spend limit)"), "{limit}");
-    let none = job_progress_label_for(3, 6, 2, 0, NotRunCause::Unknown);
+    let none = job_progress_label_for(3, 6, 2, 0, NotRunCause::Unknown, false);
     assert!(!none.contains("NOT RUN"), "{none}");
 }
 

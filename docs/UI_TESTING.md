@@ -408,6 +408,8 @@ seeds the server from `crates/ui/tests/fixtures/<folder>` instead of the review 
 the same four files (`run.json`, `overlays.json`, `moved.json`, `clean.json`). `run.rules_checked` in
 `run.json` names the rules the run checked, for a story that reads "Rules checked" in the package.
 `clickthrough/nine_areas.rs` uses it: one start of the app and one export for all nine areas.
+`clickthrough/result_texts.rs` uses `result-texts`: a linter's row (`tool` and `code` on a site), a
+problem nobody settled, saved with the older headline, and a row with a review flag.
 
 **A lane with its own test binary: the Agent Pack (#773).** The pack's tests live in
 `crates/ui/tests/clickthrough_pack.rs` (target `clickthrough_pack`), which links the same harness

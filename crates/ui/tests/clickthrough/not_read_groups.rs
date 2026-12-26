@@ -1,7 +1,7 @@
 //! The pre-start check names files it will not read (#855, #861): smart contract code, each image,
 //! font or other binary type and a file type nothing recognizes each show as a row of their own,
 //! a row expands to its file paths when clicked, and Start stays on. The seed is the base project
-//! ready for an inspection, with a made up `.sol` contract, `logo.png`, `font.woff2` and a `.zzz`
+//! ready for an inspection, with a made up `.sol` contract, two `.png` images, `font.woff2` and a `.zzz`
 //! file committed to its clone.
 
 use std::process::Command;
@@ -13,11 +13,11 @@ use super::support::{ready_to_inspect, Seed, SeededProject, Stack};
 #[allow(non_upper_case_globals)]
 impl Seed {
     /// The base project, ready to inspect, whose clone also holds `contracts/Token.sol`,
-    /// `logo.png`, `font.woff2` and `notes.zzz`.
+    /// `logo.png`, `icon.png`, `font.woff2` and `notes.zzz`.
     pub const WithNotReadFiles: Seed = Seed::variant("base").then(add_not_read_files);
 }
 
-/// The seed's setup: the inspection set up as a person does, then the four files committed to the
+/// The seed's setup: the inspection set up as a person does, then the five files committed to the
 /// seed's clone (the walk reads what git tracks).
 fn add_not_read_files(project: &SeededProject) {
     ready_to_inspect(project);
@@ -30,6 +30,7 @@ fn add_not_read_files(project: &SeededProject) {
     .expect("a made-up contract");
     std::fs::write(dir.join("notes.zzz"), "made-up notes\n").expect("a made-up file");
     std::fs::write(dir.join("logo.png"), b"\x89PNG\r\n\x1a\n").expect("a made-up image");
+    std::fs::write(dir.join("icon.png"), b"\x89PNG\r\n\x1a\n").expect("a second made-up image");
     std::fs::write(dir.join("font.woff2"), b"wOF2").expect("a made-up font");
     let git = |args: &[&str]| {
         let out = Command::new("git")
@@ -55,7 +56,7 @@ fn add_not_read_files(project: &SeededProject) {
         "commit",
         "-q",
         "-m",
-        "a contract, an image, a font and a file of an unknown type",
+        "a contract, two images, a font and a file of an unknown type",
     ]);
 }
 
@@ -69,6 +70,8 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
 
     // The rows sit in a container that starts closed (#1583 layout): open it first.
     stack.wait_text(".not-read-summary", "Files not read");
+    // The number beside the name counts the files, not the rows: two images share one row.
+    assert_eq!(stack.text(".not-read-count").trim(), "5");
     stack.click(".not-read-summary", "Files not read");
 
     // Every group shows as rows, collapsed: no path is listed yet. The image and the font are
@@ -79,7 +82,7 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
     );
     stack.wait_text(
         ".not-read-row-toggle",
-        "Images, fonts and other binary files (not code) (.png, 1 file)",
+        "Images, fonts and other binary files (not code) (.png, 2 files)",
     );
     stack.wait_text(
         ".not-read-row-toggle",
@@ -88,6 +91,10 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
     stack.wait_text(
         ".not-read-row-toggle",
         "File type not recognized (.zzz, 1 file)",
+    );
+    assert_eq!(
+        stack.js_string("String(T.count('.not-read-row-toggle'))"),
+        "4"
     );
     assert!(
         !stack.js_bool("T.has('.not-read-row-toggle', 'File type not recognized (.png')"),

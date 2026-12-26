@@ -1,0 +1,18 @@
+{
+ "about": "No decision yet.",
+ "settings": {
+  "rate_per_kloc": 0.0,
+  "floor": 0,
+  "sample_size": 0
+ },
+ "decisions": [],
+ "edits": [],
+ "merges": [],
+ "engine_check": [],
+ "expected_held": {
+  "base": [{ "site": "linter", "reason": "unsure_without_decision" }],
+  "moved": [{ "site": "linter", "reason": "unsure_without_decision" }],
+  "clean": [{ "site": "linter", "reason": "unsure_without_decision" }],
+  "moved_clean": [{ "site": "linter", "reason": "unsure_without_decision" }]
+ }
+}

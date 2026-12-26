@@ -33,6 +33,8 @@ fn tree() -> TreeView {
     TreeView {
         run_id: "run".to_string(),
         group_reviewed: true,
+        // The second Fix has no name: an older server sends none.
+        fix_names: [("fix:aaaaaaaaaaaa".to_string(), "Query helpers".to_string())].into(),
         nodes: vec![
             node("cat:security", TreeLevel::Category, None, "Security"),
             node(
@@ -152,7 +154,7 @@ fn held_rows_are_one_tree_area_fix_rule_group_place_row_with_counts() {
         .iter()
         .map(|n| (n.label.as_str(), n.count))
         .collect();
-    assert_eq!(fixes, [("Fix aaaaaaaaaaaa", 3), (NO_FIX, 1)]);
+    assert_eq!(fixes, [("Query helpers (aaaaaaaaaaaa)", 3), (NO_FIX, 1)]);
     let fix = &security.children[0];
     assert_eq!(fix.level, HeldLevel::Fix);
     assert_eq!(
@@ -346,7 +348,7 @@ fn a_fix_across_two_rule_groups_shows_once_with_the_summed_count() {
     all_at(&t, HeldLevel::Fix, &mut fixes);
     let ours: Vec<&&HeldNode> = fixes
         .iter()
-        .filter(|f| f.label == "Fix aaaaaaaaaaaa")
+        .filter(|f| f.label == "Query helpers (aaaaaaaaaaaa)")
         .collect();
     assert_eq!(ours.len(), 1, "the Fix shows once: {t:#?}");
     assert_eq!(ours[0].count, 3, "with every held row of both rule groups");
@@ -355,7 +357,7 @@ fn a_fix_across_two_rule_groups_shows_once_with_the_summed_count() {
         security
             .children
             .iter()
-            .any(|c| c.level == HeldLevel::Fix && c.label == "Fix aaaaaaaaaaaa"),
+            .any(|c| c.level == HeldLevel::Fix && c.label == "Query helpers (aaaaaaaaaaaa)"),
         "the Fix sits right under its Area: {security:#?}"
     );
     let groups: Vec<&str> = ours[0].children.iter().map(|c| c.label.as_str()).collect();

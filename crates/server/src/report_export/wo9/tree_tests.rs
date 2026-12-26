@@ -191,7 +191,8 @@ fn a_summary_with_a_methodology_leak_is_flagged_before_client_output() {
             .find(|r| r[id_col] == "sub:SEC-NO-RAW-SQL-CONCAT-1/0")
             .unwrap();
         assert!(
-            row[flags_col].contains("methodology_leak"),
+            row[flags_col].contains("says how the problem was found")
+                && !row[flags_col].contains("methodology_leak"),
             "{source:?}: {:?}",
             row[flags_col]
         );

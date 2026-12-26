@@ -501,6 +501,12 @@ impl InspectionStore {
             .unwrap_or_default()
     }
 
+    /// Read a project's entries (oldest first) without copying a report. The store waits while
+    /// `read` runs, so it only counts.
+    pub fn read<R>(&self, project_id: &str, read: impl FnOnce(&[InspectionEntry]) -> R) -> R {
+        read(self.lock().get(project_id).map_or(&[], Vec::as_slice))
+    }
+
     /// Replace the latest entry's report in place (an alternatives rescan merges into the
     /// current inspection rather than starting a new one). `Ok(false)` when there is no entry.
     pub fn update_latest_report(

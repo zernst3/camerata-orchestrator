@@ -32,8 +32,8 @@ pub(super) use camerata_ui_core::triage::{
 // surface routing, the Kind badge's wire tag, and the one-rule-one-surface invariant. All pure,
 // all in core; this layer only renders them.
 pub(super) use camerata_ui_core::triage::{
-    findings_on_surface, kind_tag, rules_on_multiple_surfaces, surface_counts,
-    unspecified_kind_count, KindSurface,
+    findings_on_surface, kind_tag, rules_on_multiple_surfaces, surface_conflict_report,
+    surface_counts, unspecified_kind_count, KindSurface, SURFACE_CONFLICT_MEANING,
 };
 
 // Pass 2, design §8: THE RULE HUB. `rule_hub` is the one join — everything this scan knows
@@ -309,6 +309,10 @@ mod start_while_loading_tests;
 /// estimate, the Inspect button and the help behind "?".
 #[cfg(test)]
 mod inspection_screen_tests;
+
+/// The line of numbers above the rules before anything was inspected.
+#[cfg(test)]
+mod numbers_line_tests;
 
 /// The pre-flight before Start (#564): Inspect shows the plan, Start in the panel sends it, and
 /// Start stays off when the server says it would refuse.

@@ -106,9 +106,9 @@ fn a_manifest_that_predates_the_key_never_matches_a_real_one() {
 
 #[test]
 fn the_manifest_version_is_bumped_so_every_old_cache_is_dropped() {
-    assert_eq!(MANIFEST_VERSION, 3);
+    assert_eq!(MANIFEST_VERSION, 4);
     let old = ScanManifest {
-        version: 2,
+        version: 3,
         ..ScanManifest::default()
     };
     assert!(!old.is_current());

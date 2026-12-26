@@ -996,11 +996,23 @@ pub async fn find_repo(
         activity: FINDER_ACTIVITY.try_with(Clone::clone).ok(),
     };
 
+    if let Some(activity) = &shared.activity {
+        activity.planned(works.len());
+    }
+
     // Run the pieces, a few at a time, keeping their order.
     let in_flight = options.pieces_in_flight.max(1);
     let shared_ref = &shared;
     let mut reports: Vec<PieceReport> = futures::stream::iter(works.into_iter().enumerate())
-        .map(|(i, w)| Box::pin(run_work(shared_ref, i, w)))
+        .map(|(i, w)| {
+            Box::pin(async move {
+                let report = run_work(shared_ref, i, w).await;
+                if let Some(activity) = &shared_ref.activity {
+                    activity.piece_ended(&report);
+                }
+                report
+            })
+        })
         .buffered(in_flight)
         .collect()
         .await;
@@ -1029,6 +1041,10 @@ pub async fn find_repo(
     // still become problems needing a decision, and the resume pays for the call once.
     let any_part_failed = !failed.is_empty();
     if reports.len() >= 2 && any_run && !any_part_failed {
+        // The joints are one more part, known only now that every piece ended well.
+        if let Some(activity) = &shared.activity {
+            activity.planned(1);
+        }
         let key = format!("joints:{}", input.digest());
         let stored = stored_lines
             .get(&key)
@@ -1087,6 +1103,9 @@ pub async fn find_repo(
                 }
             }
         };
+        if let Some(activity) = &shared.activity {
+            activity.ended(matches!(&runs, Ok(runs) if runs.is_empty()));
+        }
         match runs {
             Ok(runs) if runs.is_empty() => {
                 unresolved = joints::unresolved_findings(

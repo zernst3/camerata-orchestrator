@@ -74,7 +74,7 @@ impl ViewerFinding {
             rule_id: f.rule_id.clone(),
             severity: f.severity.clone(),
             line: f.line,
-            snippet: f.snippet.clone(),
+            snippet: f.code_shown().to_string(),
             sha7: camerata_ui_core::source::short_sha(sha).to_string(),
             sha_conflict,
         }

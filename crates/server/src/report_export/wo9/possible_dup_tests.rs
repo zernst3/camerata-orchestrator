@@ -190,10 +190,19 @@ fn an_internal_package_carries_the_hint_in_the_workbook_findings_json_and_start_
         .filter(|r| r[file] == "src/orders.rs")
         .map(|r| r[col].as_str())
         .collect();
-    assert!(
-        hinted_cells.iter().all(|c| !c.is_empty()),
-        "{hinted_cells:?}"
-    );
+    // Each cell says what the other fix is about, with its id beside it.
+    assert_eq!(hinted_cells.len(), 2, "{hinted_cells:?}");
+    for id in [&layering_fix, &orders_sql_fix] {
+        let of_it: Vec<&&str> = hinted_cells
+            .iter()
+            .filter(|c| c.contains(id.as_str()))
+            .collect();
+        assert_eq!(of_it.len(), 1, "{hinted_cells:?}");
+        let name = of_it[0]
+            .strip_suffix(&format!(" ({id})"))
+            .unwrap_or_else(|| panic!("the id alone: {hinted_cells:?}"));
+        assert!(name.contains(' ') && !name.starts_with("Fix "), "{name}");
+    }
     assert!(grid[1..]
         .iter()
         .filter(|r| r[file] == "src/alone.rs")

@@ -241,7 +241,14 @@ pub(in crate::cockpit) fn job_progress_label(
     findings: usize,
     not_run: usize,
 ) -> String {
-    job_progress_label_for(done, total, findings, not_run, NotRunCause::SpendLimit)
+    job_progress_label_for(
+        done,
+        total,
+        findings,
+        not_run,
+        NotRunCause::SpendLimit,
+        false,
+    )
 }
 
 /// What is known about why passes did not run, for the live progress line.
@@ -257,14 +264,43 @@ pub(in crate::cockpit) enum NotRunCause {
     Unknown,
 }
 
+/// What Agent activity says while the inspection has no agent to show: the local checks come
+/// before the first one when they are part of the inspection (`local_checks`), and an inspection
+/// without an AI review has none.
+pub(in crate::cockpit) fn no_agents_text(running: bool, local_checks: bool) -> &'static str {
+    match (running, local_checks) {
+        (true, true) => "No agent has started. The local checks run first. With an AI review, its agents show here once it starts.",
+        (true, false) => "No agent has started. With an AI review, its agents show here once it starts.",
+        (false, _) => "This inspection has no agent activity to show.",
+    }
+}
+
+/// Whether a local check of the inspection still has to end. The server declares every local check
+/// of a run at its start and none when they are switched off, so no check here means none runs.
+pub(in crate::cockpit) fn local_checks_running(checks: Option<&DetProgressView>) -> bool {
+    checks.is_some_and(|c| c.done < c.total)
+}
+
+/// How far the job is. Before its number of passes is known there is no count to show ("0/0
+/// passes" would read as nothing going on). The line then says that the local checks are running,
+/// when they are (`local_checks`), and that the inspection has started otherwise; without an AI
+/// review there never are passes.
 pub(in crate::cockpit) fn job_progress_label_for(
     done: usize,
     total: usize,
     findings: usize,
     not_run: usize,
     cause: NotRunCause,
+    local_checks: bool,
 ) -> String {
-    if not_run > 0 {
+    if total == 0 && not_run == 0 {
+        let doing = if local_checks {
+            "The local checks are running"
+        } else {
+            "The inspection has started"
+        };
+        format!("{doing} \u{b7} {findings} finding(s) so far")
+    } else if not_run > 0 {
         let why = match cause {
             NotRunCause::SpendLimit => " (spend limit)",
             NotRunCause::Checkpoint => " (paused at a cost checkpoint)",
@@ -568,34 +604,59 @@ pub(in crate::cockpit) fn AiReviewBlockedBanner(
 /// The one-rule-one-surface invariant, rendered (design §8).
 ///
 /// The pipeline guarantees a rule emits deviations OR a convention row OR one no-convention row
-/// OR a not-assessed row — never two in the same scan. The UI ASSERTS that rather than
-/// defending against it: when it is violated, something upstream is mislabelling rows, and
-/// quietly picking a winner would hide the bug while corrupting the curator's counts. So this
-/// banner names the rule and the surfaces it reached, and nothing else changes — the rows still
-/// render where they routed, because suppressing them would hide evidence too.
+/// OR a not-assessed row, never two in the same scan. When that is violated, something upstream is
+/// mislabelling rows, and quietly picking a winner would hide it. The banner says in plain words
+/// what it means for the numbers and that it is a fault of the app worth reporting, names the rules
+/// with the tabs they are on, and copies them for that report ([`surface_conflict_report`]). No log
+/// is mentioned: a person has none to open. The rows still render where they routed, because suppressing them
+/// would hide evidence too.
 ///
 /// Renders nothing in the healthy case, which is every case.
 #[component]
 pub(in crate::cockpit) fn KindSurfaceConflictBanner(findings: Vec<FindingView>) -> Element {
+    let mut copied = use_signal(|| None::<bool>);
     let conflicts = rules_on_multiple_surfaces(&findings);
     if conflicts.is_empty() {
         return rsx! {};
     }
+    let for_a_report = surface_conflict_report(&conflicts);
+    // A variable, not a literal, so the attribute is set at run time (tests find it).
+    let copy_mark = "kind-conflict-copy";
+    let heading = match conflicts.len() {
+        1 => "1 rule is listed on more than one tab".to_string(),
+        n => format!("{n} rules are listed on more than one tab"),
+    };
     rsx! {
         div { class: "kind-conflict-banner",
-            p { class: "kind-conflict-h",
-                "Pipeline bug: {conflicts.len()} rule(s) reached more than one kind surface in this scan"
-            }
-            p { class: "kind-conflict-b",
-                "A rule emits deviations OR a convention OR one no-convention row OR a not-assessed row \u{2014} never two. The counts below are therefore not trustworthy for these rules. This is an upstream emission bug, not something to triage here."
-            }
+            p { class: "kind-conflict-h", "{heading}" }
+            p { class: "kind-conflict-b", "{SURFACE_CONFLICT_MEANING}" }
             ul { class: "kind-conflict-list",
                 for ((repo , rule_id) , surfaces) in conflicts.iter() {
                     {
                         let names: Vec<&'static str> = surfaces.iter().map(|s| s.label()).collect();
                         rsx! {
-                            li { key: "{repo}\u{0}{rule_id}", "{rule_id} ({repo}) \u{2192} {names.join(\", \")}" }
+                            li { key: "{repo}\u{0}{rule_id}", "{rule_id} in {repo}: {names.join(\", \")}" }
                         }
+                    }
+                }
+            }
+            div { class: "kind-conflict-actions",
+                button {
+                    class: "btn-edit-sm",
+                    r#type: "button",
+                    "data-test": copy_mark,
+                    title: "Copies the rules with their tabs. It names no repository.",
+                    onclick: move |_| {
+                        let text = for_a_report.clone();
+                        spawn(async move {
+                            copied.set(Some(crate::source_ui::copy_to_clipboard(&text).await));
+                        });
+                    },
+                    "Copy for a report"
+                }
+                if let Some(ok) = copied() {
+                    span { class: "onboard-gate-hint",
+                        if ok { "Copied the rules and their tabs." } else { "Could not copy them." }
                     }
                 }
             }

@@ -42,6 +42,33 @@ fn replaced_view(d: &Decision) -> ReplacedDecisionView {
     }
 }
 
+/// Who found a row, as a person reads it after "found by", from its `provenance`.
+fn found_by(provenance: &str) -> String {
+    use crate::report_export::how_checked as h;
+    match provenance.strip_prefix(h::TOOL_PREFIX) {
+        // Our own code's rows for a person to judge carry its name; it is no outside tool.
+        Some(crate::onboard::ARCH_PREVIEW_TOOL) => "a fixed check",
+        Some(tool) => tool,
+        None if provenance == h::DETERMINISTIC => "a fixed check",
+        None if provenance == h::REVIEWER => "the reviewer",
+        None => "the AI reviewer",
+    }
+    .to_string()
+}
+
+/// The package of a dependency row with its version, as a person says it (`lodash 4.17.20`). The
+/// row's snippet is the coordinate `name@version`; a scoped name (`@acme/ui`) keeps its own `@`.
+fn package_named(f: &Finding) -> Option<String> {
+    if f.rule_id != crate::dep_audit::DEP_AUDIT_RULE_ID {
+        return None;
+    }
+    let coordinate = f.snippet.trim();
+    Some(match coordinate.rsplit_once('@') {
+        Some((name, version)) if !name.is_empty() => format!("{name} {version}"),
+        _ => coordinate.to_string(),
+    })
+}
+
 impl<'a> ReviewComposer<'a> {
     /// The view of a live decision record, by id.
     pub(super) fn decision_by_id(&self, id: &str) -> Option<DecisionView> {
@@ -244,14 +271,8 @@ impl<'a> ReviewComposer<'a> {
             .node_at
             .get(link.group_id.as_str())
             .zip(self.tree)
-            .map(|(i, tree)| tree.nodes[*i].label.clone())
-            .filter(|l| !l.trim().is_empty() && !link.group_id.ends_with("/0"));
-        label.unwrap_or_else(|| {
-            self.row(&link.key)
-                .map(crate::ai_audit::finding_headline)
-                .filter(|h| !h.trim().is_empty())
-                .unwrap_or_else(|| link.rule_id.clone())
-        })
+            .map(|(i, tree)| tree.nodes[*i].label.as_str());
+        link.title(label, self.row(&link.key))
     }
 
     /// Where the row was: in the run of the decision that waits on it, so that what is said to be new
@@ -360,6 +381,7 @@ impl<'a> ReviewComposer<'a> {
         let standing = self.index.standings.get(key);
         let edits: Vec<EditView> = self.edits_of(key).map(|e| self.edit_view(e, f)).collect();
         let has_stale_edit = edits.iter().any(|e| e.stale);
+        let carried_by = self.carried_by_view(key);
         let fix = self
             .tree
             .zip(f.group_path.get(2))
@@ -380,7 +402,7 @@ impl<'a> ReviewComposer<'a> {
             why_business: current_value(f, EditField::Business),
             fix: current_value(f, EditField::Fix),
             fix_type: current_value(f, EditField::FixType),
-            snippet: f.snippet.clone(),
+            snippet: crate::scan_tools::code_line::shown_code(f).to_string(),
             group_path: f.group_path.clone(),
             group_primary: f.group_role.is_primary(),
             fix_id: fix.map(|x| x.id.clone()).unwrap_or_default(),
@@ -403,7 +425,12 @@ impl<'a> ReviewComposer<'a> {
                 })
                 .unwrap_or_default(),
             carries: self.carried_rule_views(key),
-            carried_by: self.carried_by_view(key),
+            carried_by_package: carried_by
+                .as_ref()
+                .and_then(|by| self.row(&by.site_key))
+                .and_then(package_named)
+                .unwrap_or_default(),
+            carried_by,
             stage1: self.stage1_view(f),
             stage2: self.stage2_view(f),
             markers: self.markers_of(f, has_stale_edit),
@@ -447,12 +474,13 @@ impl<'a> ReviewComposer<'a> {
                 self.inputs.reviewed,
             ),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
+            found_by: found_by(&self.index.ways_checked.provenance(f)),
             added_by_reviewer: f
                 .captures
                 .get(PROVENANCE_CAPTURE)
                 .is_some_and(|v| v == REVIEWER_PROVENANCE),
             thrown_out_reason: crate::engine_discard::reason_of(f).map(str::to_string),
-            review_flags: crate::review_flags::flags_of(f),
+            review_flags: crate::review_flags::words_of(f),
             possible_false_positive: self.possible_false_positive(f),
             same_place_as: self.same_place_as(f),
             severity_bounds: self.severity_bounds(f),

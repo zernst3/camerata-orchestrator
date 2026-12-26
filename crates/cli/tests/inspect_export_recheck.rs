@@ -188,6 +188,31 @@ async fn a_client_export_holds_a_row_whose_quote_is_not_in_the_file_at_the_commi
     }
 }
 
+/// The client's name goes into the package's punctuation on this route too: a dash in it never
+/// refuses a package after the run was paid for.
+#[tokio::test]
+async fn a_dash_in_the_clients_name_does_not_refuse_the_package() {
+    let (dir, sha) = clone_with_commit();
+    let sealed = report(vec![row("src/db.ts", 1)], &sha);
+    let clones = RepoClones::from_sources([(REPO.to_string(), dir.path().to_path_buf())]);
+    let result = release_product_export(
+        &sealed,
+        None,
+        &Default::default(),
+        None,
+        "Smith\u{2013}Jones \u{d7} Partners",
+        false,
+        &clones,
+        &[],
+    )
+    .await;
+    // A zip, or on a machine without Typst its error: never the check of a client file's text.
+    if let Err(e) = result {
+        let e = e.to_string();
+        assert!(!e.contains("dash") && !e.contains("multiplication"), "{e}");
+    }
+}
+
 #[tokio::test]
 async fn an_internal_export_is_not_rechecked() {
     let (_dir, sha) = clone_with_commit();

@@ -164,6 +164,16 @@ fn row_label(own: &str, fitted: Option<&str>) -> String {
     }
 }
 
+/// What a Fix is called: the name of what it fixes with its code beside it, so the entry can be
+/// read and still be found by its code in the workbook. With no name sent, the code alone.
+fn fix_label(fix: &str, name: Option<&String>) -> String {
+    let code = fix.trim_start_matches("fix:");
+    match name.map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        Some(name) => format!("{name} ({code})"),
+        None => format!("Fix {code}"),
+    }
+}
+
 /// A row's place in a Fix's order: file, then line.
 type PlaceOrder = (String, usize);
 /// An Area as (review tree node id, label).
@@ -283,7 +293,7 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
             (
                 home,
                 p.fix.clone(),
-                format!("Fix {}", p.fix.trim_start_matches("fix:")),
+                fix_label(&p.fix, tree.fix_names.get(&p.fix)),
             )
         };
         let a = root.child(HeldLevel::Area, &area.0, &area.1);

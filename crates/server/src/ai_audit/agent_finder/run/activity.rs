@@ -5,6 +5,8 @@
 //! Nothing here changes what a call sends or what the run does with the answer.
 
 use super::super::{AgentRun, AgentStop};
+use super::piece::PieceReport;
+use crate::jobs::JobStore;
 use crate::transcript::{AgentTranscript, TranscriptStore};
 
 /// The most output text a row keeps for one call.
@@ -16,6 +18,8 @@ const MAX_OUTPUT_CHARS: usize = 20_000;
 pub struct FinderActivity {
     store: TranscriptStore,
     key: String,
+    /// The job whose progress counts the run's parts, with its id. `None` with no job.
+    job: Option<(JobStore, String)>,
 }
 
 impl FinderActivity {
@@ -23,7 +27,39 @@ impl FinderActivity {
         Self {
             store,
             key: key.to_string(),
+            job: None,
         }
+    }
+
+    /// Count the run's parts on this job too, so the screen
+    /// says how many parts there are and how many ended.
+    pub fn counting(mut self, job: Option<(&JobStore, &str)>) -> Self {
+        self.job = job.map(|(store, id)| (store.clone(), id.to_string()));
+        self
+    }
+
+    /// `n` more parts of the run are known.
+    pub(super) fn planned(&self, n: usize) {
+        if let Some((store, id)) = &self.job {
+            store.add_total(id, n);
+        }
+    }
+
+    /// One part ended. A part that failed counts as ended, like a failed pass;
+    /// one the run never started (the spend limit, an outage) counts as not run.
+    pub(super) fn ended(&self, never_started: bool) {
+        if let Some((store, id)) = &self.job {
+            if never_started {
+                store.inc_not_run(id, 1);
+            } else {
+                store.inc_done(id, 1);
+            }
+        }
+    }
+
+    /// [`Self::ended`] for the piece of `report`.
+    pub(super) fn piece_ended(&self, report: &PieceReport) {
+        self.ended(report.runs.is_empty() && report.failures.iter().any(never_started));
     }
 
     /// Open a running row for one call. Secrets are redacted from the prompt.
@@ -84,6 +120,15 @@ impl FinderActivity {
             }
         }
     }
+}
+
+/// Whether the run stopped before this part was sent.
+fn never_started(part: &crate::ai_audit::FailedPass) -> bool {
+    use camerata_llm::failure::FailureClass;
+    matches!(
+        part.class,
+        FailureClass::SpendLimit | FailureClass::OutageStop
+    )
 }
 
 fn clip(text: &str) -> String {

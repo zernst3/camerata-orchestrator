@@ -129,8 +129,24 @@ fn req_pass2_4_conflict_banner_is_silent_when_healthy_and_loud_when_violated() {
         "alarm rendered; html=\n{html}"
     );
     assert!(
-        html.contains("Pipeline bug"),
-        "named as upstream; html=\n{html}"
+        !html.contains("Pipeline bug") && !html.contains("kind surface"),
+        "no technical words; html=\n{html}"
+    );
+    assert!(
+        html.contains("1 rule is listed on more than one tab"),
+        "what it is, in plain words; html=\n{html}"
+    );
+    assert!(
+        html.contains("the numbers of results are right"),
+        "what it means for the numbers; html=\n{html}"
+    );
+    assert!(
+        html.contains("a fault of Camerata") && html.contains("worth reporting"),
+        "whose fault it is and what to do; html=\n{html}"
+    );
+    assert!(
+        html.contains("Copy for a report") && !html.contains("log"),
+        "a way to copy it, and no log nobody can open; html=\n{html}"
     );
     assert!(
         html.contains("API-VERSIONING-1"),

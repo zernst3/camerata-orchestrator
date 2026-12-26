@@ -95,6 +95,38 @@ fn the_job_store_keeps_a_not_checked_tool_with_its_reason() {
     );
 }
 
+/// A declared tool whose step is over without it having started ends too: it never reads as one
+/// that still waits, and the tools that ended or belong to a later step keep their state.
+#[test]
+fn a_declared_tool_that_never_started_does_not_wait_forever() {
+    let jobs = JobStore::new();
+    let id = jobs.create("scan", None);
+    jobs.declare_tools(&id, &["floor", "clippy", "semgrep", "dep-audit"]);
+    jobs.det_tool_done(&id, "floor", 2);
+    jobs.det_tool_running(&id, "semgrep");
+    jobs.settle_unstarted_tools(&id, crate::jobs::NEVER_STARTED, |tool| tool != "dep-audit");
+
+    let progress = jobs.det_progress(&id).unwrap();
+    let states: Vec<(&str, &str)> = progress
+        .tools
+        .iter()
+        .map(|t| (t.tool.as_str(), t.status.as_str()))
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            ("floor", det_status::DONE),
+            ("clippy", det_status::NOT_CHECKED),
+            ("semgrep", det_status::RUNNING),
+            ("dep-audit", det_status::STARTING),
+        ]
+    );
+    assert_eq!(
+        progress.tools[1].reason.as_deref(),
+        Some(crate::jobs::NEVER_STARTED)
+    );
+}
+
 /// The whole app path: an inspection started from the app on a repository with no dependency
 /// file. Its dependency audit checks nothing, and the job's panel says so; before the fix it read
 /// "done, 0 findings", the same as a clean audit.
@@ -135,6 +167,14 @@ fn an_app_inspection_shows_its_dependency_audit_as_not_checked() {
             floor.status,
             det_status::DONE,
             "the floor checked the files"
+        );
+        assert!(
+            job.deterministic
+                .tools
+                .iter()
+                .all(|t| t.status == det_status::DONE || t.status == det_status::NOT_CHECKED),
+            "no check of a finished run still waits: {:?}",
+            job.deterministic
         );
     });
 }

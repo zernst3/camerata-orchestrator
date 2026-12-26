@@ -9,7 +9,7 @@
 //! | Services | the package files and what they say runs ([`services`]) |
 //! | Screens | the folders of the Next.js app and pages routers ([`screens`]) |
 //! | Tables | the migrations, through the Supabase timeline ([`sql`]), and Prisma schemas ([`prisma`]) |
-//! | Buckets | `storage.buckets` in SQL and `supabase/config.toml` ([`sql`]) |
+//! | Buckets | `storage.buckets` in SQL and the Supabase settings: `config.toml`, `config.jsonc` or `config.json` ([`sql`]) |
 //! | Jobs | Vercel, Cloudflare and Postgres schedules ([`jobs`]) |
 //! | Outside services | the libraries a file imports, through one table ([`outside`]) |
 //!
