@@ -1616,6 +1616,13 @@ impl RunStore {
         Self::open_with(run_id, None)
     }
 
+    /// [`Self::open`] for a rerun that answers from the store alone, without the checks of
+    /// [`open_for_rerun`] on the build and the sources.
+    #[cfg(test)]
+    pub(crate) fn open_store_only(run_id: &str) -> Result<Arc<Self>, RunStoreError> {
+        Self::open_with(run_id, Some(store_only::StoreOnlyMisses::new()))
+    }
+
     fn open_with(
         run_id: &str,
         rerun_misses: Option<store_only::StoreOnlyMisses>,

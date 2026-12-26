@@ -19,7 +19,7 @@ use crate::cost_cap::RunControls;
 use crate::llm::{BatchItem, BatchRequestCounts, BatchResultRow, BatchStatus, CacheTtl};
 use crate::llm::{LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::ScanReport;
-use crate::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
+use crate::run_store::{finish_run, ExportRefusal, ModelsRecord, NewRun, RunOrigin, RunStore};
 
 /// How the judge is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,7 +324,12 @@ impl Run {
         mut controls: RunControls,
         job: Option<(&crate::jobs::JobStore, &str)>,
     ) -> (ScanReport, FitSummary) {
-        let store = RunStore::open(&self.id).unwrap();
+        let store = if self.rerun {
+            RunStore::open_store_only(&self.id)
+        } else {
+            RunStore::open(&self.id)
+        }
+        .unwrap();
         controls.stored_spend_usd = store.stored_usd();
         let seam = BatchSeam::new(judge.clone() as Arc<dyn BatchApi>);
         let port: &dyn LlmPort = match self.way {
@@ -355,6 +360,8 @@ impl Run {
             ),
         )
         .await;
+        // The attempt ends as an inspection's does, which sets aside the replies of failed parts.
+        finish_run(&store, &report, false, ExportRefusal::None).unwrap();
         (report, summary)
     }
 }
@@ -722,6 +729,44 @@ async fn a_damaged_reply_is_read_back_from_the_journal_too() {
         assert_eq!(judge.asked(), [vec![run.name(2)]], "{way:?}");
         assert_eq!(report.ledger.rule_fit().tally(), (0, 4, 0), "{way:?}");
         assert_eq!(summary.calls, 1, "{way:?}");
+    }
+}
+
+/// Both calls are cut off, and the second answered part of what it was asked: what either call
+/// paid for is read back from the journal, although the part failed, and one item is asked.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_failed_part_keeps_what_both_calls_answered() {
+    for way in [Way::Cli, Way::Api] {
+        let mut run = Run::new(way, 5);
+        run.checkpoints = false;
+        let judge = Arc::new(Judge::new(|_, items| {
+            // The second half of every list is damaged.
+            list(
+                &items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (n, _))| match i < items.len().div_ceil(2) {
+                        true => no_fit(*n),
+                        false => damaged(*n),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }));
+        let (report, _) = run.attempt(&judge).await;
+        assert_eq!(judge.asked().len(), 2, "{way:?}");
+        assert_eq!(not_judged_names(&report), [run.name(5)], "{way:?}");
+        assert!(failed_part(&report).is_some(), "{way:?}");
+        let estimate = crate::run_store::estimate_resume(&run.id).unwrap();
+        assert!(
+            estimate.calls_to_send_again > 0,
+            "{way:?}: the resume estimate knows a call is owed: {estimate:?}"
+        );
+
+        let judge = Arc::new(Judge::sound());
+        let (report, _) = run.attempt(&judge).await;
+        assert_eq!(judge.asked(), [vec![run.name(5)]], "{way:?}");
+        assert_eq!(report.ledger.rule_fit().tally(), (0, 5, 0), "{way:?}");
     }
 }
 
