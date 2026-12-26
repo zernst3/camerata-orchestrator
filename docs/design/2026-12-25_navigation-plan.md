@@ -153,6 +153,8 @@ Routines has no menu entry (#288). A project without a repository shows the entr
 | **Start** | "Inspect" and the "This run" line. "2 holds" when something is missing | "Running" | "Inspect again" |
 | **Export** | "Nothing to export yet" | "After the run" | "Clear" or "11 held" |
 
+A run the person stopped is not a failed one. **Status** says "Stopped, 14 of 40 parts", **Cost** what it cost, **Start** "Inspect again" and **Export** "Nothing to export yet". The run chip goes.
+
 ### 2.4 Table views
 
 One row of buttons. A press swaps the rows, the filters and the details. It never opens a second list. Each view keeps its search, filters, sort, scroll and selected row.
@@ -512,7 +514,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 **A2. The levels above a console** · pure `ui-core` · clash: none
 - *The owner sees:* nothing.
 - *Files:* new `ui-core/src/app_nav.rs` and its tests, `ui-core/src/console_nav/esc.rs`, `ui-core/src/lib.rs`.
-- *What:* where the person is (Projects, menu, console), one step up, the breadcrumb `Projects / name / console`, the focus to return to, and what to reopen after a crash and after Exit. The Esc ladder gets steps 9 and 10.
+- *What:* where the person is (Projects, menu, console), one step up, the breadcrumb `Projects / name / console`, the focus to return to, and what to reopen after a crash and after Exit. The Esc ladder gets its last two steps.
 - *Tests:* `esc_goes_up_one_level_at_a_time`, `esc_on_projects_does_nothing`, `the_breadcrumb_has_every_level`, `coming_back_focuses_the_entry_that_opened_it`, `after_exit_projects_opens`, `after_a_crash_the_place_opens`.
 - *Depends on:* A1 and decision 4. *Replaces:* a part of #1253 (C5) and of Q8.
 

@@ -29,6 +29,13 @@ fn paused() -> Run {
     }
 }
 
+fn stopped() -> Run {
+    Run::Stopped {
+        parts: PARTS,
+        cost_usd: Some(12.4),
+    }
+}
+
 fn finished(completeness: Completeness, held: Option<usize>) -> Run {
     Run::Finished {
         at: "2026-12-24T10:00:00Z".to_string(),
@@ -101,6 +108,28 @@ fn each_slot_in_each_state() {
                 ("$49.80 spent", "Limit $50.00"),
                 ("Paused", ""),
                 ("After the run", ""),
+            ],
+        ),
+        (
+            stopped(),
+            [
+                ("Stopped, 14 of 40 parts", ""),
+                ("$12.40", ""),
+                ("Inspect again", this_run),
+                ("Nothing to export yet", ""),
+            ],
+        ),
+        (
+            // Stopped before it said how many parts it has.
+            Run::Stopped {
+                parts: Parts { done: 0, total: 0 },
+                cost_usd: None,
+            },
+            [
+                ("Stopped", ""),
+                ("Not recorded", ""),
+                ("Inspect again", this_run),
+                ("Nothing to export yet", ""),
             ],
         ),
         (
@@ -186,6 +215,7 @@ fn the_bar_shows_only_during_a_run_and_never_fills_early() {
     assert_eq!(bar(&paused()), Some(35));
     for run in [
         Run::NotRun,
+        stopped(),
         Run::Failed { cost_usd: None },
         finished(Completeness::Complete, Some(0)),
     ] {
@@ -363,6 +393,7 @@ fn the_chip_says_the_same_as_the_status_slot() {
 fn no_chip_when_no_run_is_going() {
     for run in [
         Run::NotRun,
+        stopped(),
         finished(Completeness::Complete, Some(0)),
         finished(MISSING_3, Some(0)),
     ] {
@@ -601,6 +632,7 @@ fn every_text() -> Vec<String> {
         running(Parts { done: 0, total: 0 }),
         running(PARTS),
         paused(),
+        stopped(),
         Run::Failed { cost_usd: None },
         finished(Completeness::Complete, Some(0)),
         finished(Completeness::Complete, None),

@@ -59,7 +59,13 @@ pub enum Run {
         spent_usd: f64,
         limit_usd: Option<f64>,
     },
-    /// Ended without a result.
+    /// Ended because the person stopped it. What was finished is kept.
+    Stopped {
+        parts: Parts,
+        /// `None` when the run recorded no cost.
+        cost_usd: Option<f64>,
+    },
+    /// Ended without a result, and not because the person stopped it.
     Failed {
         /// `None` when the run recorded no cost.
         cost_usd: Option<f64>,
@@ -204,7 +210,7 @@ pub fn strip(facts: &StripFacts) -> Strip {
         status: status(facts.run),
         progress: match facts.run {
             Run::Running { parts, .. } | Run::Paused { parts, .. } => parts.percent(),
-            Run::NotRun | Run::Failed { .. } | Run::Finished { .. } => None,
+            Run::NotRun | Run::Stopped { .. } | Run::Failed { .. } | Run::Finished { .. } => None,
         },
         cost: cost(facts),
         start: start(facts),
@@ -221,7 +227,7 @@ pub fn run_chip(run: &Run) -> Option<String> {
         }),
         Run::Paused { .. } => Some(PAUSED.to_string()),
         Run::Failed { .. } => Some("Inspection failed".to_string()),
-        Run::NotRun | Run::Finished { .. } => None,
+        Run::NotRun | Run::Stopped { .. } | Run::Finished { .. } => None,
     }
 }
 
@@ -236,6 +242,12 @@ fn status(run: &Run) -> Slot {
             None => Slot::new("Starting", None),
         },
         Run::Paused { parts, .. } => Slot::new(PAUSED, parts.text()),
+        Run::Stopped { parts, .. } => Slot::new(
+            parts
+                .text()
+                .map_or("Stopped".to_string(), |parts| format!("Stopped, {parts}")),
+            None,
+        ),
         Run::Failed { .. } => Slot::new("Failed", None),
         Run::Finished {
             at, completeness, ..
@@ -283,7 +295,9 @@ fn cost(facts: &StripFacts) -> Slot {
             format!("{} spent", money(*spent_usd)),
             Some(capitalized(&limit(*limit_usd))),
         ),
-        Run::Failed { cost_usd } | Run::Finished { cost_usd, .. } => {
+        Run::Stopped { cost_usd, .. }
+        | Run::Failed { cost_usd }
+        | Run::Finished { cost_usd, .. } => {
             Slot::new(cost_usd.map_or("Not recorded".to_string(), money), None)
         }
     }
@@ -297,7 +311,7 @@ fn start(facts: &StripFacts) -> Slot {
         Run::Running { .. } => return Slot::new("Running", None),
         Run::Paused { .. } => return Slot::new("Paused", None),
         Run::NotRun => "Inspect",
-        Run::Failed { .. } | Run::Finished { .. } => "Inspect again",
+        Run::Stopped { .. } | Run::Failed { .. } | Run::Finished { .. } => "Inspect again",
     };
     if !facts.holds.is_empty() {
         let missing: Vec<&str> = facts.holds.iter().map(|h| h.missing()).collect();
@@ -317,7 +331,9 @@ fn start(facts: &StripFacts) -> Slot {
 
 fn export(run: &Run) -> Slot {
     match run {
-        Run::NotRun | Run::Failed { .. } => Slot::new("Nothing to export yet", None),
+        Run::NotRun | Run::Stopped { .. } | Run::Failed { .. } => {
+            Slot::new("Nothing to export yet", None)
+        }
         Run::Running { .. } | Run::Paused { .. } => Slot::new("After the run", None),
         Run::Finished {
             completeness, held, ..
