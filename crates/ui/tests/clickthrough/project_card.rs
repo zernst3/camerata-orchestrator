@@ -18,8 +18,9 @@ fn card(stack: &Stack) -> String {
     ))
 }
 
-#[test]
-fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositories() {
+/// Open the app and make a project that is set up as the seed's own one is: the API backend and no
+/// client engagement, so Start asks for no spend limit.
+fn app_with_a_new_project() -> Stack {
     let stack = Stack::open_app(Seed::Inspect);
     stack.create_project(NAME, &INSPECTION);
     let projects = get_json(&format!("{}/api/projects", stack.server));
@@ -29,8 +30,6 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
         .and_then(|p| p["id"].as_str())
         .expect("the new project")
         .to_string();
-    // As the seed's own project is set up: the API backend and no client engagement, so Start
-    // asks for no spend limit.
     for (what, body) in [
         ("backend", json!({ "backend": "api" })),
         ("client-engagement", json!({ "client_engagement": false })),
@@ -38,6 +37,19 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
         let url = format!("{}/api/projects/{id}/{what}", stack.server);
         assert_eq!(post_json(&url, &body).0, 200, "{what}");
     }
+    stack
+}
+
+/// Inspect the open project up to a Start that can be pressed.
+fn up_to_start(stack: &Stack) {
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
+}
+
+#[test]
+fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositories() {
+    let stack = app_with_a_new_project();
     stack.reload();
     stack.wait_for(
         "the new project's card before its inspection",
@@ -54,9 +66,7 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
 
     // One inspection, to its end.
     stack.open_project(NAME, &INSPECTION);
-    stack.propose_rules();
-    stack.press_inspect();
-    stack.wait_for_start_on();
+    up_to_start(&stack);
     stack.start_and_finish();
 
     // Back on the Projects screen the card says so.
@@ -79,6 +89,14 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
     // anything is thrown away.
     stack.click_in(".pg-card", NAME, "[data-test='open-project']");
     stack.wait_text(".rule-modal-head", "This project has an inspection");
+    let dialog = stack.text(".rule-modal");
+    for part in [
+        "the rules you ticked",
+        "your own rules that are not saved yet",
+        "saved inspections and your decisions stay",
+    ] {
+        assert!(dialog.contains(part), "{part}: {dialog}");
+    }
     let apart = "(() => { const a = document.querySelector('[data-test=start-over]')\
                  .getBoundingClientRect(), b = document.querySelector('[data-test=continue-onboarding]')\
                  .getBoundingClientRect(); return b.left - a.right > 40; })()";
@@ -88,6 +106,44 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
     );
     stack.click("[data-test='start-over']", "Start over");
     stack.wait_text("[data-test='start-over']", "Confirm: clear and start over");
+    stack.click(
+        "[data-test='continue-onboarding']",
+        "Continue where you left off",
+    );
+    stack.wait_for_screen(&INSPECTION);
+    stack.open_review();
+    stack.assert_no_model_calls();
+}
+
+/// While an inspection runs, the dialog over the waiting draft says so instead of speaking of an
+/// onboarding nobody finished.
+#[test]
+fn the_dialog_says_that_an_inspection_runs() {
+    let stack = app_with_a_new_project();
+    stack.reload();
+    stack.open_project(NAME, &INSPECTION);
+    up_to_start(&stack);
+    let held = stack.app_server().finder_gate.hold();
+    stack.press_start();
+    stack.wait_for(
+        "the parts of the running inspection",
+        "/^0\\/[1-9][0-9]* passes/.test((document.querySelector('.job-progress-label') || \
+         { textContent: '' }).textContent.trim())",
+    );
+    stack.click(".cockpit-nav-tab.back", "Projects");
+    stack.wait_for(
+        "the card to say that the inspection runs",
+        &format!(
+            "/inspection running/i.test((T.find('.pg-card', {}) || {{ textContent: '' }}).textContent)",
+            js_str(NAME)
+        ),
+    );
+    stack.click_in(".pg-card", NAME, "[data-test='open-project']");
+    stack.wait_text(".rule-modal-head", "An inspection is running");
+    let dialog = stack.text(".rule-modal");
+    assert!(dialog.contains("running now and goes on"), "{dialog}");
+    assert!(!dialog.contains("you didn't finish"), "{dialog}");
+    drop(held);
     stack.click(
         "[data-test='continue-onboarding']",
         "Continue where you left off",

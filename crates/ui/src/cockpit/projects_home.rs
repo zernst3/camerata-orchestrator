@@ -2,8 +2,8 @@
 
 use super::*;
 use camerata_api_types::limits::ImportedLimits;
-use camerata_ui_core::inspection_history::{HistoryPage, HistoryQuery};
-use camerata_ui_core::project_inspection::{self, InspectionStand};
+use camerata_api_types::project_inspections::InspectionsByProject;
+use camerata_ui_core::project_inspection::{self, DraftDialog, InspectionStand};
 
 /// The `data-control` mark of the Create App name box, which the click test types into.
 pub(super) const MARK_CREATE_APP_NAME: &str = "create-app-name";
@@ -320,36 +320,24 @@ pub(super) fn HomeNav(home_view: Signal<HomeView>) -> Element {
     }
 }
 
-/// What the server answered for each project's inspections, by project id.
-type Inspections = std::collections::HashMap<String, Result<HistoryPage, String>>;
-
-/// The inspections of every project of `ids`, read at once.
-async fn read_inspections(ids: Vec<String>) -> Inspections {
-    let mut reads = tokio::task::JoinSet::new();
-    for id in ids {
-        reads.spawn(async move {
-            let all = HistoryQuery::default();
-            let page = super::inspection_history::fetch_history(&id, &all).await;
-            (id, page)
-        });
-    }
-    let mut out = Inspections::new();
-    while let Some(read) = reads.join_next().await {
-        if let Ok((id, page)) = read {
-            out.insert(id, page);
-        }
-    }
-    out
+/// How far the inspections of every project have come: one request that answers counts only.
+async fn read_inspections() -> Result<InspectionsByProject, ()> {
+    let url = format!("{}/api/projects/inspections", crate::bff_base());
+    let answer = reqwest::get(url)
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(drop)?;
+    answer.json().await.map_err(drop)
 }
 
 /// How many repositories a project's card counts, the words of its badge and the badge's class.
-/// `read` is `None` while the project's inspections are being read.
+/// `read` is `None` while the inspections are being read.
 fn card_words(
     p: &ProjectView,
-    read: Option<&Result<HistoryPage, String>>,
+    read: Option<&Result<InspectionsByProject, ()>>,
 ) -> (usize, String, &'static str) {
-    let page = read.and_then(|r| r.as_ref().ok());
-    let repos = project_inspection::repo_count(p.repos.len(), page);
+    let of = read.and_then(|r| r.as_ref().ok()?.get(&p.id));
+    let repos = project_inspection::repo_count(p.repos.len(), of);
     let n_on = p.onboarded.iter().filter(|r| p.repos.contains(r)).count();
     let total = p.repos.len();
     if total > 0 && n_on == total {
@@ -362,7 +350,7 @@ fn card_words(
             "pg-onboard-badge",
         );
     }
-    match (read, page.and_then(InspectionStand::of)) {
+    match (read, of.and_then(InspectionStand::of)) {
         (_, Some(stand)) => (
             repos,
             stand.badge().to_string(),
@@ -400,17 +388,12 @@ pub(super) fn ProjectsHome() -> Element {
         let _ = refresh();
         async move { fetch_projects().await }
     });
-    // Each project's inspections, all asked for at once: a project holds no repository until its
-    // onboarding is completed, so its card reads what was inspected from here.
-    let inspections = use_resource(move || {
-        let ids: Vec<String> = projects
-            .read()
-            .iter()
-            .flatten()
-            .flatten()
-            .map(|p| p.id.clone())
-            .collect();
-        async move { read_inspections(ids).await }
+    // The inspections of every project: a project holds no repository until its onboarding is
+    // completed, so its card reads what was inspected from here. Read again with the list, and
+    // when a project is opened, so the dialog over its draft says what runs now.
+    let mut inspections = use_resource(move || {
+        let _ = refresh();
+        read_inspections()
     });
     let mut new_name = use_signal(String::new);
     let mut new_app_name = use_signal(String::new);
@@ -518,29 +501,17 @@ pub(super) fn ProjectsHome() -> Element {
                 let continue_mark = "continue-onboarding";
                 let start_over_mark = "start-over";
                 let folder = folder.clone();
-                let inspected = inspections
-                    .read()
-                    .as_ref()
-                    .and_then(|all| all.get(&project)?.as_ref().ok().and_then(InspectionStand::of))
-                    .is_some_and(InspectionStand::has_findings);
+                let dialog = DraftDialog::of(
+                    inspections.read().as_ref().and_then(|all| all.as_ref().ok()?.get(&project)),
+                );
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
                     div { class: "rule-modal-head",
-                        span { class: "rule-modal-id",
-                            if inspected { "This project has an inspection" } else { "Onboarding in progress" }
-                        }
+                        span { class: "rule-modal-id", "{dialog.heading}" }
                     }
-                    p { class: "rule-modal-detail",
-                        if inspected {
-                            "Continue where you left off, with the rules you ticked. Starting \
-                             over clears what stands on the Inspection screen. The inspection \
-                             itself stays in the list of saved inspections."
-                        } else {
-                            "This project has an onboarding you didn't finish. Continue where you \
-                             left off, or start over from a fresh scan?"
-                        }
-                    }
+                    p { class: "rule-modal-detail", "{dialog.stand}" }
+                    p { class: "rule-modal-detail", "{project_inspection::START_OVER}" }
                     div { class: "onboard-leave-actions",
                         button {
                             // Quiet, and apart from the way on: it throws the draft away.
@@ -612,7 +583,7 @@ pub(super) fn ProjectsHome() -> Element {
                                 let has_onboarded = !p.onboarded.is_empty();
                                 let (n_repos, badge, badge_class) = card_words(
                                     p,
-                                    inspections.read().as_ref().and_then(|all| all.get(&p.id)),
+                                    inspections.read().as_ref(),
                                 );
                                 let is_pending = pending_delete().as_deref() == Some(p.id.as_str());
                                 let remove_mark = "remove-from-list";
@@ -707,6 +678,7 @@ pub(super) fn ProjectsHome() -> Element {
                                                             match load_onboarding_draft(&folder).await {
                                                                 Ok(Some(_)) => {
                                                                     start_over_armed.set(false);
+                                                                    inspections.restart();
                                                                     resume_prompt.set(Some(id));
                                                                 }
                                                                 Ok(None) => screen.set(CockpitScreen::InProject),

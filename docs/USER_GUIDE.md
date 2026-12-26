@@ -452,12 +452,17 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Create** a project (just a name to start).
   Each card says where the project stands and how many repositories it has. A project with an
   inspection says so even before its onboarding is completed ("inspected", "inspected in part",
-  "inspection running" or "inspection not finished"), with the number of repositories inspected.
+  "inspection running" or "inspection not finished"), with the number of repositories of that
+  inspection. It names the one that runs now, else the newest complete one, else the newest one that
+  saved findings.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
-  Start over throws away the unfinished draft only, stands apart from the other buttons and asks once
-  more (**Confirm: clear and start over**). The dialog is called **This project has an inspection**
-  when there is one, and **Onboarding in progress** otherwise.
+  Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
+  saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
+  your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  clear and start over**). While an inspection runs the dialog is called **An inspection is running**
+  and still names an earlier one that can be opened. It is called **This project has an inspection**
+  when one can be opened, and **Onboarding in progress** otherwise.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
   Run limits that travel (§17, Limits). It does **not** include local paths, the operator's
@@ -6562,7 +6567,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Projects home | **Create & open**, project name field | 1 |
 | Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
-| Projects home | "Onboarding in progress" or "This project has an inspection": **Continue where you left off**, **Start over** (**Confirm: clear and start over**) | 1, 3 |
+| Projects home | "Onboarding in progress", "This project has an inspection" or "An inspection is running": **Continue where you left off**, **Start over** (**Confirm: clear and start over**) | 1, 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
 | Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
 | Nav row | Usage meter (click to expand), rate-limit badge | 16 |

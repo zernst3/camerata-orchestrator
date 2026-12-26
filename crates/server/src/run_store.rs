@@ -2626,6 +2626,25 @@ pub struct InspectionSummary {
     pub spend_limit_usd: Option<f64>,
 }
 
+/// Every saved run under `root` with where it stands, newest first: the records alone, without the
+/// remaining work and its estimate, for a caller that only counts.
+pub(crate) fn saved_runs_in(root: &Path) -> Vec<(RunRecord, InspectionStatus)> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(RunRecord, InspectionStatus)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let dir = e.path();
+            let record = load_record(&dir).ok()?;
+            let status = InspectionStatus::from(record.state(liveness_of(&dir)));
+            Some((record, status))
+        })
+        .collect();
+    out.sort_by(|(a, _), (b, _)| (&b.created_at, &b.run_id).cmp(&(&a.created_at, &a.run_id)));
+    out
+}
+
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
 /// first. Runs that cannot be read (another layout version) are left out.
 pub fn list_inspections_in(

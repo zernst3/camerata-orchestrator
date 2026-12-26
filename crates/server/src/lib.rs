@@ -147,6 +147,7 @@ pub mod pr;
 pub mod pr_resolve_run;
 pub mod preflight;
 pub mod project;
+pub mod project_inspections;
 /// Delimiting client content for a model with a per-run random token (prompt-injection defense).
 pub mod prompt_frame;
 pub mod provider;
@@ -2465,6 +2466,8 @@ fn router_listening_on(
         .merge(crate::routes::review_routes())
         // The list of a project's saved inspections (#1189): `inspection_history.rs`.
         .merge(crate::inspection_history::routes())
+        // How far every project's inspections have come, in one answer: `project_inspections.rs`.
+        .merge(crate::project_inspections::routes())
         // The operator's rewrite advisory (internal only): `routes/rewrite_advisory_route.rs`.
         .merge(crate::routes::rewrite_advisory_routes())
         // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.

@@ -17257,10 +17257,16 @@ release (the cockpit itself now calls the new ones). The scan screen offers the 
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
 
-**What a project's card says.** The Projects home reads the same list for every project at once
-(`projects_home.rs` `read_inspections`). `ui_core::project_inspection::InspectionStand` turns it into
-the card's words and its number of repositories when the project has inspections and nothing
-onboarded yet; a list that could not be read says so and never reads as "not yet onboarded".
+**What a project's card says.** The Projects home asks once for all projects:
+`GET /api/projects/inspections` (`server/src/project_inspections.rs`) answers by project id the number
+of repositories of the newest inspection of each kind (`running`, `complete`, `in_part`,
+`not_finished`; `api_types::project_inspections`). It reads the folder of runs once and copies no
+saved report (`InspectionStore::read`). The kinds are those of the list below, over every inspection
+and not a page of them; a run whose process works counts as running also when an earlier attempt of
+it saved a report. `ui_core::project_inspection::InspectionStand` turns the counts into the card's
+words and its number of repositories when the project has inspections and nothing onboarded yet;
+counts that could not be read say so and never read as "not yet onboarded". `DraftDialog` gives the
+words of the dialog over a waiting draft; the counts are read again when a project is opened.
 
 **Every inspection of a project, opened again (#1189).** `GET /api/projects/:id/inspection-history`
 (`inspection_history.rs`) answers one page of the project's inspections, newest first: the rows of the

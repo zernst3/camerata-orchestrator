@@ -116,6 +116,7 @@ pub mod package_paths;
 pub mod parked_languages;
 pub mod process_alive;
 pub mod project;
+pub mod project_inspections;
 pub mod rescan;
 pub mod review;
 pub mod review_timing;
