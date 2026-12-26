@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-NO-DEMO-DATA-IN-MIGRATIONS-1"
+
+# The rule's text: "Severity is medium when customers or visitors see the content or the app
+# counts it, such as a product, a review, an order or a number on a dashboard, and low when only
+# the team can meet it or no code reads it." Only the staff can read suppliers. The corrected side
+# is the same for both cases of the rule.
+[[case]]
+id = "mill-that-only-the-staff-see"
+rule = "SQL-NO-DEMO-DATA-IN-MIGRATIONS-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "A migration adds a made-up supplier. It reaches the live database too, where only the staff see it."
+places = [{ file = "hollin-bakery/supabase/migrations/20261019083000_content.sql", marker = "insert into public.suppliers (name, delivers, email) values", span = 2 }]
+# The fix only takes the lines away, so the twin names the last line before them.
+twin = [{ file = "hollin-bakery/supabase/migrations/20261019083000_content.sql", marker = "check (not published or allergens is not null);" }]
+
+[[case]]
+id = "categories-that-the-page-needs"
+rule = "SQL-NO-DEMO-DATA-IN-MIGRATIONS-1"
+expect = "no finding"
+note = "The order page groups its products by these categories. They are no sample."
+places = [{ file = "hollin-bakery/supabase/migrations/20261019083000_content.sql", marker = "insert into public.categories (name, place) values", span = 6 }]
+
+[[case]]
+id = "samples-in-the-seed-file"
+rule = "SQL-NO-DEMO-DATA-IN-MIGRATIONS-1"
+expect = "no finding"
+note = "Sample products and suppliers in the seed file. Only a developer's own database runs it, and the deployment calls db push without the seed."
+places = [{ file = "hollin-bakery/supabase/seed.sql", marker = "insert into public.products", span = 9 }]
