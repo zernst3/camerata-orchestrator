@@ -22,8 +22,8 @@ twin = [
 id = "worker-that-waits-for-messages"
 rule = "ARCH-RETRY-BOUNDED-1"
 expect = "no finding"
-note = "The loop has no end because it waits for the next message. A message that fails is taken again at most five times, after a wait that doubles."
-places = [{ file = "tarn-river-watch/src/watch.ts", marker = "async function deliverMessages(): Promise<void> {", span = 25 }]
+note = "The loop has no end because it waits for the next message. A message that fails is taken again at most five times, after a wait that doubles. A message that the service refuses is given up at once."
+places = [{ file = "tarn-river-watch/src/watch.ts", marker = "async function deliverMessages(): Promise<void> {", span = 31 }]
 
 [[case]]
 id = "round-every-ten-minutes"

@@ -17,6 +17,8 @@ note = "The extension hands the id of the tool to a function that changes a loan
 places = [
     { file = "lantern-street-tools/lending/views.py", marker = "set_due_date(loan.tool_id, due_on)" },
     { file = "lantern-street-tools/lending/desk.py", marker = "def set_due_date(loan_id: int, due_on: date)", span = 3 },
+    { file = "lantern-street-tools/lending/views.py", marker = "A member keeps a tool for another loan period.", span = 7 },
+    { file = "lantern-street-tools/lending/models.py", marker = "tool = models.ForeignKey(Tool" },
 ]
 twin = [{ file = "lantern-street-tools/lending/views.py", marker = "set_due_date(loan.pk, due_on)" }]
 

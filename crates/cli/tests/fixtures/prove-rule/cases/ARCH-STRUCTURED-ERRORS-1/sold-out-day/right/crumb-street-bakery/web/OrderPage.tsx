@@ -86,7 +86,7 @@ export function OrderPage() {
     if (answer?.ok) {
       setReserved(true);
     } else if (answer?.status === 409) {
-      setNotice("Too few loaves are left on that day. Please choose another day.");
+      setNotice("Too little of this bread that day. Please choose another day or another loaf.");
     } else if (answer?.status === 400) {
       setNotice("Please check your name and your phone number.");
     } else {

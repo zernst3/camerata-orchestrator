@@ -39,14 +39,14 @@ await mkdir(scores, { recursive: true });
 /** What singers send in for an audition: one song as a sound file. */
 const recordingUpload = multer({
   dest: recordings,
-  limits: { files: 1 },
+  limits: { files: 1, fields: 3 },
   fileFilter: (_req, file, done) => done(null, /^audio\/(mpeg|mp4|x-m4a)$/.test(file.mimetype)),
 });
 
 /** What the music director puts up for the cast: a score as PDF. */
 const scoreUpload = multer({
   dest: scores,
-  limits: { files: 1, fileSize: 25 * MB },
+  limits: { files: 1, fields: 0, fileSize: 25 * MB },
   fileFilter: (_req, file, done) => done(null, file.mimetype === "application/pdf"),
 });
 

@@ -142,6 +142,9 @@ async function nextMessage(): Promise<Message | undefined> {
   return taken.rows[0];
 }
 
+/** An answer that stays the same however often the message is sent. */
+class Refused extends Error {}
+
 async function sendMessage(message: Message): Promise<void> {
   const answer = await fetch(`${settings.SMS_URL}/messages`, {
     method: "POST",
@@ -157,7 +160,9 @@ async function sendMessage(message: Message): Promise<void> {
     signal: AbortSignal.timeout(10_000),
   });
   if (!answer.ok) {
-    throw new Error(`the SMS service answered ${answer.status}`);
+    const reason = `the SMS service answered ${answer.status}`;
+    const passes = answer.status >= 500 || answer.status === 408 || answer.status === 429;
+    throw passes ? new Error(reason) : new Refused(reason);
   }
 }
 
@@ -173,7 +178,14 @@ async function deliverMessages(): Promise<void> {
         await sendMessage(message);
         await pool.query("UPDATE messages SET sent_at = now() WHERE id = $1", [message.id]);
       } catch (error) {
-        const last = message.tries >= MESSAGE_TRIES;
+        const refused = error instanceof Refused;
+        if (refused) {
+          await pool.query("UPDATE messages SET tries = $2 WHERE id = $1", [
+            message.id,
+            MESSAGE_TRIES,
+          ]);
+        }
+        const last = refused || message.tries >= MESSAGE_TRIES;
         log[last ? "error" : "warn"](
           { message: message.id, tries: message.tries, reason: (error as Error).message },
           last ? "message given up" : "message not sent yet",

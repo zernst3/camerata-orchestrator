@@ -18,7 +18,7 @@ places = [
     { file = "ferncliff-players/src/server.ts", marker = "const recordingUpload = multer({", span = 5 },
     { file = "ferncliff-players/src/server.ts", marker = "recordingUpload.single(\"recording\")," },
 ]
-twin = [{ file = "ferncliff-players/src/server.ts", marker = "limits: { files: 1, fileSize: 40 * MB }," }]
+twin = [{ file = "ferncliff-players/src/server.ts", marker = "limits: { files: 1, fields: 3, fileSize: 40 * MB }," }]
 
 [[case]]
 id = "score-with-a-limit"

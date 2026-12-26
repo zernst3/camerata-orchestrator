@@ -14,6 +14,8 @@ shape = "behind a helper"
 note = "Closing a visit draws a PDF and waits for the mail server before it answers. The answer says only that the visit is closed."
 places = [
     { file = "thornbury-vets/practice/main.py", marker = "    await asyncio.to_thread(mail_summary, visit)" },
+    { file = "thornbury-vets/practice/main.py", marker = "def mail_summary(visit: Visit) -> bool:", span = 20 },
+    { file = "thornbury-vets/practice/main.py", marker = "def summary_pdf(visit: Visit) -> bytes:", span = 15 },
 ]
 twin = [{ file = "thornbury-vets/practice/main.py", marker = "background.add_task(mail_summary, visit)" }]
 

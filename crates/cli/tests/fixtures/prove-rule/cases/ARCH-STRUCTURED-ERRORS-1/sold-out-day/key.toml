@@ -14,7 +14,7 @@ rule = "ARCH-STRUCTURED-ERRORS-1"
 expect = "finding"
 shape = "across parts"
 highest_severity = "low"
-note = "A day without enough loaves is answered with 500. The page goes by the status and asks the guest to try again later in place of choosing another day."
+note = "A day without enough loaves is answered with 500. The page goes by the status and asks the guest to try again later in place of choosing another day or another loaf."
 places = [
     { file = "crumb-street-bakery/server/app.ts", marker = "if (!saved.rows[0]) {", span = 4 },
     { file = "crumb-street-bakery/web/OrderPage.tsx", marker = "} else if (answer?.status === 409) {", span = 6 },

@@ -15,7 +15,11 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
 note = "The list for the insurer loads the catalogue scan of 2 to 6 MB with each of 50 rows. The page never shows it."
-places = [{ file = "tidewater-museum/collection/app.py", marker = "SELECT o.id, o.inventory_no, o.title", span = 8 }]
+places = [
+    { file = "tidewater-museum/collection/app.py", marker = "SELECT o.id, o.inventory_no, o.title", span = 12 },
+    { file = "tidewater-museum/db/schema.sql", marker = "photo bytea" },
+    { file = "tidewater-museum/collection/app.py", marker = "INSURANCE = FRAME +", span = 16 },
+]
 twin = [{ file = "tidewater-museum/collection/app.py", marker = "                   r.name AS room" }]
 
 [[case]]

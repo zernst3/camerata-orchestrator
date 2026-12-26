@@ -18,6 +18,8 @@ note = "The message after an extension makes the number of the loan from the id 
 places = [
     { file = "lantern-street-tools/lending/views.py", marker = "number = loan_number(loan.tool_id)" },
     { file = "lantern-street-tools/lending/desk.py", marker = "def loan_number(loan_id: int)", span = 3 },
+    { file = "lantern-street-tools/lending/views.py", marker = "A member keeps a tool for another loan period.", span = 7 },
+    { file = "lantern-street-tools/lending/models.py", marker = "tool = models.ForeignKey(Tool" },
 ]
 twin = [{ file = "lantern-street-tools/lending/views.py", marker = "number = loan_number(loan.pk)" }]
 

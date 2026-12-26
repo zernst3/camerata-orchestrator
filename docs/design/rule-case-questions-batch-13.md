@@ -8,8 +8,8 @@ answer. All twelve rules have a case, and an inspection selects each of them by 
 - `ARCH-OPTIONAL-SERVICE-FAILURE-1`, `ARCH-PARALLEL-INDEPENDENT-1`, `ARCH-RETRY-BOUNDED-1` and
   `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` name no severity in the directive. Only the bounds in the file
   say low to medium, or at most medium. Default: one case each, with no severity in the key.
-  Proposal: one sentence for each rule. For the first: "It is medium when the main action fails or
-  is shown as failed after it was saved, and low when only a part of a page is missing."
+  Proposal: one sentence for each rule. For the first: "It is medium when an action fails or is shown
+  as failed after it was saved, and low when a page that only shows something stays empty."
 - `ARCH-OUTBOUND-TIMEOUT-1`: "Plain `fetch` in many places with no shared client is one problem for
   the whole app too, at low." Nothing says how severe the plain fault is, a library with no limit
   while a person waits. Default: one case of that plain fault, with no severity. Proposal: "It is
@@ -36,7 +36,7 @@ answer. All twelve rules have a case, and an inspection selects each of them by 
 - `ARCH-STRUCTURED-ERRORS-1`: "medium when the app then does the wrong thing and low when only a text
   on the screen is wrong". A wrong text can lead a person to do the wrong thing. In the low case
   (`sold-out-day`) nothing is saved, the page stays as it is and only its advice is wrong ("try
-  again" in place of "choose another day"). The key takes that as low.
+  again" in place of "choose another day or another loaf"). The key takes that as low.
 - `ARCH-TYPES-SAY-WHAT-1`: a change with a wrong id is high when it hits another record and medium
   when it finds none. Both can happen with the same line, depending on the rows. In the high case
   (`loan-that-is-moved`) nearly every id of a tool is also the id of a loan, and the update has no
@@ -58,3 +58,17 @@ answer. All twelve rules have a case, and an inspection selects each of them by 
   team, and each case takes the limit away from one of them. Taking the sign-in off a route would
   have planted a second fault. `ARCH-TYPED-PATH-PARAMS-1`, `ARCH-STRUCTURED-ERRORS-1` and
   `ARCH-TYPES-SAY-WHAT-1` do the same inside one handler.
+
+## What the review of the cases changed
+
+- All eight corrections of `rule-case-review-batch-13.md` are made. None was disputed.
+- The folder `/data` in the container file of `ARCH-REQUEST-LIMITS-1` has no page of Docker's
+  documentation behind it, because the site can't be reached from here, and there is no Docker to
+  try it with. The basis is a comment of a maintainer in moby/moby issue 2259, who advises to create
+  the folder in the image with the wanted owner.
+- A second reading by the author found no further fault that stands in both twins. It found keys that
+  were too narrow. Every place that a finding names is judged, and one that isn't in the key counts as
+  wrongly reported. `ARCH-READ-NEEDED-COLUMNS-1` asks to "name the query, the column and the code that
+  uses the rows", and `ARCH-TYPES-SAY-WHAT-1` asks for "where the value comes from and what the other
+  side expects". The keys now accept these places too, and for `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` the
+  two helpers that draw and send the summary. The planted faults and the severities are as before.

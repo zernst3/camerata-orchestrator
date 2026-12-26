@@ -113,7 +113,8 @@ app.get("/", async (c) => {
           </label>
           <button>Show</button>
         </form>
-        ${huts.length === 0 ? html`<p>Every hut is full that night.</p>` : ""}
+        ${huts.length === 0 && number === 1 ? html`<p>Every hut is full that night.</p>` : ""}
+        ${huts.length === 0 && number > 1 ? html`<p>There are no more free beds.</p>` : ""}
         <ul>
           ${huts.map(
             (hut) => html`<li>
