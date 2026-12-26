@@ -7,7 +7,7 @@ use super::reply::{
     citation_map, parse_leads_answers, parse_outputs, scan_reply, to_findings, LeadOutcome,
     Problem, FINDER_BUSINESS_CAPTURE, FINDER_EFFORT_CAPTURE, FINDER_END_LINE_CAPTURE,
     FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_RULES_CAPTURE,
-    FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
+    FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE, FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
 };
 
 fn entry(n: u32, path: &str) -> serde_json::Value {
@@ -31,7 +31,7 @@ fn piece_files() -> Vec<String> {
     vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
 }
 
-fn problem_for(n: u32, label: &str) -> Problem {
+pub(super) fn problem_for(n: u32, label: &str) -> Problem {
     Problem {
         n,
         path: "src/a.rs".into(),
@@ -341,6 +341,7 @@ const ALL_FINDER_KEYS: [&str; 11] = [
     FINDER_WHY_CAPTURE,
     FINDER_PIECE_CAPTURE,
     FINDER_SURE_CAPTURE,
+    FINDER_SURE_TWIN_CAPTURE,
     FINDER_EFFORT_CAPTURE,
     FINDER_FIX_CAPTURE,
     FINDER_PROBLEM_CAPTURE,
@@ -357,6 +358,7 @@ fn every_finder_capture_key_is_named_once_and_listed_as_bookkeeping() {
         "finder-why",
         "finder-piece",
         "finder-sure",
+        "finder-sure-twin",
         "finder-effort",
         "finder-fix",
         "finder-problem",

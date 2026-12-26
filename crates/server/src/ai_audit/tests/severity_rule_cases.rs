@@ -1417,6 +1417,55 @@ fn an_agent_unauthenticated_row_that_writes_becomes_critical() {
     assert_eq!(apply_severity_calibration_rule(f).severity, "critical");
 }
 
+/// Owner ruling of December 25, 2026: words alone raise no row that only asks.
+#[test]
+fn an_unsure_row_and_an_open_question_keep_their_severity_whatever_their_words() {
+    let words = "If the function is deployed without a check, anyone without authentication can \
+                 delete and write any record.";
+    for given in ["low", "medium", "high"] {
+        let mut unsure = agent_row("AI-NO-AUTH", given, words);
+        unsure
+            .captures
+            .insert("finder-sure".to_string(), "unsure".to_string());
+        let question = finding_with_detail("AI-OPEN-QUESTION", given, words);
+        for row in [unsure, question] {
+            let out = apply_severity_calibration_rule(row);
+            assert_eq!(out.severity, given, "{}", out.rule_id);
+            assert_eq!(out.calibration_rationale, None);
+        }
+        let mut sure = agent_row("AI-NO-AUTH", given, words);
+        sure.captures
+            .insert("finder-sure".to_string(), "yes".to_string());
+        assert_eq!(apply_severity_calibration_rule(sure).severity, "critical");
+    }
+}
+
+/// A sure row folded into an unsure one keeps its say.
+#[test]
+fn an_unsure_row_that_took_in_a_sure_one_is_raised_as_before() {
+    let words = "Anyone without authentication can delete and write any record.";
+    let row = |sure: &str| {
+        let mut f = agent_row("AI-NO-AUTH", "medium", words);
+        f.captures
+            .insert("finder-sure".to_string(), sure.to_string());
+        f
+    };
+    for (second, expected) in [("yes", "critical"), ("unsure", "medium")] {
+        let mut deduped = vec![row("unsure"), row(second)];
+        dedup_findings_keep_max_severity(&mut deduped);
+        let collapsed = crate::review_tree::collapse_identical(
+            vec![row("unsure"), row(second)],
+            &crate::review_tree::ToolMap::builtin(),
+        )
+        .rows;
+        for rows in [deduped, collapsed] {
+            assert_eq!(rows.len(), 1, "one row");
+            let out = apply_severity_calibration_rule(rows[0].clone());
+            assert_eq!(out.severity, expected, "beside a row that says {second}");
+        }
+    }
+}
+
 /// The engine finder's rows (no agent capture) keep today's floors.
 #[test]
 fn an_engine_finder_row_keeps_todays_floors() {
