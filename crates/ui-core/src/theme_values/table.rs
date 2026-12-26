@@ -5,7 +5,7 @@
 //! on the table itself. What the `:root` block of `style.rs` says about them therefore has no
 //! effect inside a table, except where `style.rs` insists with `!important`. The values here are
 //! the ones on the screen. A look can only take over once the tables ask for the library's custom
-//! style (step 3 of the build plan).
+//! style (step 2 of the build plan).
 
 use super::Kind::{Color, Paint, Shadow};
 use super::{brand, library, library_only, new_here, proposal, root, row, rule, Value};

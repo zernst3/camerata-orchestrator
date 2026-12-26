@@ -227,10 +227,12 @@ pub fn value_in(look: Look, name: &str) -> Option<&'static str> {
     find(name).map(|v| v.in_look(look))
 }
 
-/// The look as CSS variables on `selector`, for example `:root` or `[data-look="scifi"]`.
+/// The look as CSS variables on `selector`, for example `:root` or `:root[data-look="scifi"]`.
 ///
-/// A name that points at another name (`NEAR` in the new looks) is resolved where it is declared,
-/// so the whole block has to stand on one selector.
+/// `selector` has to mean the `<html>` element. A name that points at another name is worked out
+/// on the element that declares it: the old names of `style.rs`, such as `--ink`, do so on `:root`,
+/// and so do the `NEAR` ones in the new looks. With `data-look` on a `div` inside the page all of
+/// those keep today's colours, about 1,250 uses, and dark words meet a dark ground.
 #[must_use]
 pub fn css_variables(look: Look, selector: &str) -> String {
     let mut out = format!("{selector} {{\n  color-scheme: {};\n", look.color_scheme());
@@ -253,10 +255,10 @@ pub fn css_variables(look: Look, selector: &str) -> String {
 pub fn preview_css() -> String {
     let mut out = String::new();
     for look in Look::ALL {
-        let block = css_variables(look, &format!("[data-look=\"{}\"]", look.key()));
+        let block = css_variables(look, &format!(":root[data-look=\"{}\"]", look.key()));
         out.push_str(&block);
     }
-    out.push_str(&reduced_motion_css("[data-look]"));
+    out.push_str(&reduced_motion_css(":root[data-look]"));
     // The near duplicates only exist for style.rs; every one of them has "-near-" in its name.
     let mut named: Vec<&str> = out.lines().collect();
     named.retain(|l| !l.contains("-near-") && !l.contains("/* Near duplicates */"));

@@ -26,3 +26,7 @@ camerata-api-types = { path = "../api-types" }
 chrono = { version = "0.4", default-features = false }
 # One request to the decision store at a time (`decision_queue`). Only the async lock: no runtime.
 tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+# Only its style sheet as text: a test compares today's table colours with it (`theme_values`).
+chorale-core = "0.3.1"

@@ -4,6 +4,10 @@
 
 use super::Near;
 
+/// Over every row, so that a change by hand is noticed.
+#[cfg(test)]
+pub const CHECKSUM: u64 = 0x9cd02300be28f8a4;
+
 const fn near(name: &'static str, of: &'static str, today: &'static str) -> Near {
     Near { name, of, today }
 }
@@ -100,8 +104,6 @@ pub const NEAR: &[Near] = &[
     near("action-fill-near-2", "action-fill", "rgba(200,105,74,0.34)"),
     near("action-fill-near-3", "action-fill", "rgba(200,105,74,0.22)"),
     near("action-fill-near-4", "action-fill", "rgba(202,138,4,0.3)"),
-    near("action-fill-near-5", "action-fill", "rgba(202,138,4,0.55)"),
-    near("action-fill-near-6", "action-fill", "rgba(202,138,4,0.7)"),
     near("action-fill-near-7", "action-fill", "rgba(202,138,4,0.35)"),
     near("hover-action-near-1", "hover-action", "#dba012"),
     near("hover-text-near-1", "hover-text", "#ca8a04"),
@@ -111,9 +113,21 @@ pub const NEAR: &[Near] = &[
     near("focus-near-2", "focus", "#b07803"),
     near("focus-near-3", "focus", "#4a90e2"),
     near("focus-ring-near-1", "focus-ring", "rgba(234,88,12,0.35)"),
+    near("selected-fill-low-near-1", "selected-fill-low", "rgba(80,50,0,0.45)"),
+    near("selected-fill-low-near-2", "selected-fill-low", "rgba(40,25,0,0.35)"),
+    near("selected-fill-low-near-3", "selected-fill-low", "rgba(40,25,0,0.5)"),
+    near("selected-fill-low-near-4", "selected-fill-low", "rgba(202,138,4,0.55)"),
+    near("selected-fill-low-near-5", "selected-fill-low", "rgba(202,138,4,0.7)"),
+    near("selected-fill-low-near-6", "selected-fill-low", "rgba(60,40,0,0.65)"),
+    near("selected-fill-low-near-7", "selected-fill-low", "rgba(30,20,0,0.55)"),
+    near("selected-fill-low-near-8", "selected-fill-low", "rgba(202,138,4,0.12)"),
+    near("selected-fill-near-1", "selected-fill", "rgba(217,158,22,0.18)"),
+    near("selected-fill-near-2", "selected-fill", "rgba(202,138,4,0.18)"),
+    near("selected-fill-near-3", "selected-fill", "rgba(40,32,0,0.65)"),
     near("selected-ink-near-1", "selected-ink", "#b07803"),
     near("selected-outline-near-1", "selected-outline", "#b07803"),
-    near("selected-edge-near-1", "selected-edge", "rgba(202,138,4,0.12)"),
+    near("selected-edge-near-2", "selected-edge", "#d99e16"),
+    near("selected-edge-near-3", "selected-edge", "#ea580c"),
     near("good-near-1", "good", "#2e7d32"),
     near("good-near-2", "good", "#2f8f5b"),
     near("good-near-3", "good", "#166534"),
@@ -162,7 +176,6 @@ pub const NEAR: &[Near] = &[
     near("warn-near-9", "warn", "#a86a12"),
     near("warn-near-10", "warn", "#78350f"),
     near("warn-strong-near-1", "warn-strong", "rgba(202,138,4,0.3)"),
-    near("warn-strong-near-2", "warn-strong", "#d99e16"),
     near("warn-strong-near-3", "warn-strong", "#d4a017"),
     near("warn-strong-near-4", "warn-strong", "#c08a2e"),
     near("warn-strong-near-5", "warn-strong", "#d9a441"),
@@ -188,14 +201,7 @@ pub const NEAR: &[Near] = &[
     near("warn-fill-near-13", "warn-fill", "rgba(202,138,4,0.12)"),
     near("warn-fill-near-14", "warn-fill", "rgba(217,119,6,0.18)"),
     near("warn-fill-near-15", "warn-fill", "#fef3c7"),
-    near("warn-fill-near-16", "warn-fill", "rgba(80,50,0,0.45)"),
-    near("warn-fill-near-17", "warn-fill", "rgba(40,25,0,0.35)"),
     near("warn-fill-near-18", "warn-fill", "rgba(234,88,12,0.15)"),
-    near("warn-fill-near-19", "warn-fill", "rgba(80,50,0,0.6)"),
-    near("warn-fill-near-20", "warn-fill", "rgba(40,25,0,0.5)"),
-    near("warn-fill-near-21", "warn-fill", "rgba(40,32,0,0.65)"),
-    near("warn-fill-near-22", "warn-fill", "rgba(60,40,0,0.65)"),
-    near("warn-fill-near-23", "warn-fill", "rgba(30,20,0,0.55)"),
     near("warn-fill-near-24", "warn-fill", "rgba(202,138,4,0.05)"),
     near("warn-fill-near-25", "warn-fill", "rgba(202,138,4,0.06)"),
     near("warn-fill-near-26", "warn-fill", "rgba(202,138,4,0.3)"),
@@ -239,7 +245,6 @@ pub const NEAR: &[Near] = &[
     near("danger-fill-near-2", "danger-fill", "rgba(220,38,38,0.22)"),
     near("danger-fill-near-3", "danger-fill", "rgba(176,67,46,0.22)"),
     near("danger-fill-near-4", "danger-fill", "rgba(154,53,38,0.12)"),
-    near("danger-fill-near-5", "danger-fill", "rgba(220,38,38,0.26)"),
     near("danger-fill-near-6", "danger-fill", "rgba(220,38,38,0.15)"),
     near("danger-fill-near-7", "danger-fill", "rgba(176,67,46,0.18)"),
     near("danger-fill-near-8", "danger-fill", "rgba(176,67,46,0.12)"),
@@ -312,7 +317,6 @@ pub const NEAR: &[Near] = &[
     near("question-line-near-2", "question-line", "#ce93d8"),
     near("badge-fill-near-1", "badge-fill", "rgba(200,190,180,0.5)"),
     near("badge-fill-near-2", "badge-fill", "rgba(140,128,117,0.1)"),
-    near("badge-fill-near-3", "badge-fill", "rgba(140,128,117,0.22)"),
     near("font-text-near-1", "font-text", "-apple-system, BlinkMacSystemFont, \"Camerata Sans Fallback\", system-ui, sans-serif"),
     near("font-code-near-2", "font-code", "\"Courier Prime\", ui-monospace, SFMono-Regular, Menlo, monospace"),
     near("font-code-near-3", "font-code", "ui-monospace, \"SFMono-Regular\", Consolas, monospace"),

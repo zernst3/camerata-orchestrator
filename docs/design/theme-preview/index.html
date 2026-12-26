@@ -13,7 +13,7 @@
 -->
 <style id="values">
 /* values: start */
-[data-look="today"] {
+:root[data-look="today"] {
   color-scheme: normal;
   /* Text, surfaces and lines */
   --cam-text: #f1ede9;
@@ -42,6 +42,8 @@
   --cam-divider-soft: #252220;
   --cam-shade: rgba(0,0,0,0.5);
   --cam-sheen: rgba(255,255,255,0.04);
+  --cam-loading: rgba(140,128,117,.10);
+  --cam-loading-light: rgba(140,128,117,.22);
   --cam-key-text: #c2b7ad;
   --cam-key-line: #2e2a25;
   /* Actions, hover, focus, selected and messages */
@@ -60,6 +62,7 @@
   --cam-focus-ring: rgba(202,138,4,0.12);
   --cam-selected: #ca8a04;
   --cam-selected-low: #ca8a04;
+  --cam-selected-fill-low: rgba(80,50,0,0.6);
   --cam-selected-text: #fff;
   --cam-selected-fill: rgba(202,138,4,0.12);
   --cam-selected-ink: #ca8a04;
@@ -94,6 +97,10 @@
   --cam-severity-critical-line: rgba(220,38,38,.5);
   --cam-severity-critical-edge: #dc2626;
   --cam-severity-critical-row: rgba(212,51,43,0.06);
+  --cam-row-held-stripe: rgba(220,38,38,0.26);
+  --cam-row-held-stripe-low: rgba(220,38,38,0.10);
+  --cam-row-carried-opacity: .65;
+  --cam-row-carried-text: #d4d4d4;
   --cam-severity-critical-sign: "";
   --cam-severity-high: #fdba74;
   --cam-severity-high-fill: rgba(234,88,12,.18);
@@ -254,14 +261,14 @@
   --cam-machine-veil: 0.28;
   --cam-machine-veil-running: 0.10;
 }
-[data-look="scifi"] {
+:root[data-look="scifi"] {
   color-scheme: dark;
   /* Text, surfaces and lines */
   --cam-text: #dbe8fb;
   --cam-text-heading: #eef5ff;
   --cam-text-soft: #a9c2e8;
-  --cam-text-faint: #8fabd6;
-  --cam-text-label: #8fb4ea;
+  --cam-text-faint: #9bb5de;
+  --cam-text-label: #93b8ee;
   --cam-text-disabled: #6f8fbf;
   --cam-text-on-solid: #04122a;
   --cam-ground: #050b18;
@@ -283,6 +290,8 @@
   --cam-divider-soft: rgba(92,134,201,0.22);
   --cam-shade: rgba(0,3,10,0.6);
   --cam-sheen: rgba(180,220,255,0.035);
+  --cam-loading: rgba(124,170,230,0.1);
+  --cam-loading-light: rgba(175,218,255,0.26);
   --cam-key-text: #eef5ff;
   --cam-key-line: rgba(92,134,201,0.9);
   /* Actions, hover, focus, selected and messages */
@@ -301,6 +310,7 @@
   --cam-focus-ring: rgba(159,208,255,0.3);
   --cam-selected: linear-gradient(0deg, rgba(255,154,60,0.42) 0%, rgba(255,154,60,0.05) 65%);
   --cam-selected-low: #8a4a14;
+  --cam-selected-fill-low: rgba(255,154,60,0.2);
   --cam-selected-text: #ffffff;
   --cam-selected-fill: linear-gradient(90deg, rgba(255,154,60,0.28) 0%, rgba(255,154,60,0.12) 55%, rgba(255,154,60,0) 100%);
   --cam-selected-ink: #ffc48a;
@@ -330,11 +340,15 @@
   --cam-question-fill: rgba(185,166,255,0.12);
   --cam-question-line: rgba(185,166,255,0.7);
   /* Severity, decisions and markers */
-  --cam-severity-critical: #ffb8b4;
+  --cam-severity-critical: #ffc4c0;
   --cam-severity-critical-fill: rgba(255,125,120,0.16);
   --cam-severity-critical-line: rgba(255,125,120,0.6);
   --cam-severity-critical-edge: #ff7d78;
   --cam-severity-critical-row: rgba(255,125,120,0.05);
+  --cam-row-held-stripe: rgba(255,125,120,0.15);
+  --cam-row-held-stripe-low: rgba(255,125,120,0.03);
+  --cam-row-carried-opacity: 1;
+  --cam-row-carried-text: #9db6dd;
   --cam-severity-critical-sign: "▲";
   --cam-severity-high: #ffe08a;
   --cam-severity-high-fill: rgba(255,217,104,0.13);
@@ -495,7 +509,7 @@
   --cam-machine-veil: .28;
   --cam-machine-veil-running: .10;
 }
-[data-look="cantus-works"] {
+:root[data-look="cantus-works"] {
   color-scheme: light;
   /* Text, surfaces and lines */
   --cam-text: #0F1826;
@@ -524,6 +538,8 @@
   --cam-divider-soft: rgba(15,24,38,0.08);
   --cam-shade: rgba(15,24,38,0.12);
   --cam-sheen: rgba(255,255,255,0);
+  --cam-loading: rgba(15,24,38,0.05);
+  --cam-loading-light: rgba(15,24,38,0.13);
   --cam-key-text: #0F1826;
   --cam-key-line: #7A859B;
   /* Actions, hover, focus, selected and messages */
@@ -542,6 +558,7 @@
   --cam-focus-ring: rgba(12,34,242,0.18);
   --cam-selected: #2B5580;
   --cam-selected-low: #2B5580;
+  --cam-selected-fill-low: #E9F0FA;
   --cam-selected-text: #FFFFFF;
   --cam-selected-fill: #E9F0FA;
   --cam-selected-ink: #2B5580;
@@ -576,6 +593,10 @@
   --cam-severity-critical-line: rgba(12,34,242,0.4);
   --cam-severity-critical-edge: #0C22F2;
   --cam-severity-critical-row: rgba(12,34,242,0.03);
+  --cam-row-held-stripe: rgba(163,38,42,0.16);
+  --cam-row-held-stripe-low: rgba(163,38,42,0.04);
+  --cam-row-carried-opacity: 1;
+  --cam-row-carried-text: #47536A;
   --cam-severity-critical-sign: "▲";
   --cam-severity-high: #2B5580;
   --cam-severity-high-fill: rgba(43,85,128,0.1);
@@ -606,7 +627,7 @@
   --cam-decision-debt-later: #665A2E;
   --cam-decision-merged: #2B5580;
   --cam-decision-put-back: #1B3A56;
-  --cam-decision-stale: #7A5000;
+  --cam-decision-stale: #8A3B12;
   --cam-marker-escalated-fill: #0F1826;
   --cam-marker-escalated-text: #FFFFFF;
   --cam-marker-escalated-edge: #0F1826;
@@ -737,7 +758,7 @@
   --cam-machine-veil-running: .45;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-look] {
+  :root[data-look] {
     --cam-time-touch: 0s;
     --cam-time-hover: 0s;
     --cam-time-move: 0s;
@@ -867,6 +888,13 @@ code, .code { font-family: var(--cam-font-code); font-size: var(--cam-size-small
 .row:focus-visible { outline: 2px solid var(--chorale-active-cell-outline); outline-offset: -2px; box-shadow: none; }
 .row[aria-selected="true"] { color: var(--cam-row-selected-text); border-bottom-color: var(--chorale-row-selected-divider); }
 .row .code { color: var(--chorale-text-muted); }
+/* A held row has stripes, a carried one quieter words, and one that is loading a light that runs along. */
+.row.held { background: repeating-linear-gradient(135deg, var(--cam-row-held-stripe) 0 6px, var(--cam-row-held-stripe-low) 6px 12px); box-shadow: inset 7px 0 0 0 var(--cam-danger-strong); }
+.row.carried { color: var(--cam-row-carried-text); }
+.row.carried .code { color: inherit; }
+.row.carried > :not(:last-child) { opacity: var(--cam-row-carried-opacity); }
+.row.loading { background: linear-gradient(90deg, var(--cam-loading) 25%, var(--cam-loading-light) 50%, var(--cam-loading) 75%) 0 0 / 200% 100%; animation: loading 1.4s linear infinite; }
+@keyframes loading { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .row[aria-selected="true"] .code { color: inherit; }
 .row.top { position: sticky; top: 0; z-index: 1; height: 30px; cursor: default; background: var(--chorale-header-bg); border-bottom-color: var(--chorale-border); color: var(--cam-table-head-text); font-family: var(--cam-font-title); font-weight: 600; font-size: var(--cam-size-label); letter-spacing: var(--cam-table-head-spacing); text-transform: var(--cam-heading-case); }
 
@@ -1063,8 +1091,8 @@ kbd { display: inline-block; min-width: 22px; height: 20px; padding: 0 var(--cam
         <div><h3>Messages</h3>
           <div class="note good">The export is saved.</div><div class="note warn">Two places changed after the decision.</div><div class="note danger">The report could not be written.</div><div class="note info">The next inspection reads only what changed.</div><div class="note question">One rule is waiting for an answer.</div>
         </div>
-        <div class="wide"><h3>A line at rest, pointed at and selected</h3>
-          <div class="table" role="grid" aria-label="The three states of a line" id="states"></div>
+        <div class="wide"><h3>A line at rest, pointed at, selected, held, carried by another line, and loading</h3>
+          <div class="table" role="grid" aria-label="The states of a line" id="states"></div>
         </div>
         <div class="wide"><h3>The background: cabinet, drum face, light</h3>
           <div class="swatches"><div><i style="background: var(--cam-machine-cabinet)"></i>Cabinet</div><div><i style="background: var(--cam-machine-drum-face)"></i>Drum face</div><div><i style="background: var(--cam-machine-light)"></i>Light</div><div><i style="background: rgb(0 0 0 / var(--cam-machine-shadow))"></i>Shadow strength</div></div>
@@ -1283,10 +1311,17 @@ for (let y = 0; y < 4; y++) for (let x = 0; x < 8; x++) {
 }
 $("drums").innerHTML = drums.join("");
 
-const three = [FINDINGS[0], FINDINGS[2], FINDINGS[5]].map(line);
-three[1].classList.add("is-hover");
-three[2].setAttribute("aria-selected", "true");
-$("states").append(head(), ...three);
+const states = [0, 2, 5, 4, 9].map((i) => line(FINDINGS[i]));
+states[1].classList.add("is-hover");
+states[2].setAttribute("aria-selected", "true");
+states[3].classList.add("held");
+states[3].lastChild.replaceChildren(el("span", "marker held", "Held"));
+states[4].classList.add("carried");
+const loading = el("div", "row loading");
+loading.setAttribute("role", "row");
+loading.append(el("span", "faint", "Loading"));
+loading.firstChild.setAttribute("role", "gridcell");
+$("states").append(head(), ...states, loading);
 draw();
 rest();
 </script>

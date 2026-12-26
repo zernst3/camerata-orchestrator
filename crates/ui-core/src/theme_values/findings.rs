@@ -3,14 +3,14 @@
 //! A severity is never told by its colour alone: the badge carries its word, and in the new looks
 //! a sign with a shape of its own before it.
 
-use super::Kind::{Color, Sign};
+use super::Kind::{Color, Number, Sign};
 use super::{brand, new_here, proposal, root, row, rule, Value};
 
 #[rustfmt::skip] // one value to a paragraph: today, sci-fi, Cantus Works
 pub(super) const ROWS: &[Value] = &[
     row("severity-critical", Color, "The word on a critical badge.",
         rule(".tree-badge-red", "color", "#fca5a5"),
-        "#ffb8b4",
+        "#ffc4c0",
         brand("vivid", "#0C22F2")),
     row("severity-critical-fill", Color, "The ground of a critical badge.",
         rule(".tree-badge-red", "background", "rgba(220,38,38,.18)"),
@@ -28,6 +28,25 @@ pub(super) const ROWS: &[Value] = &[
         rule(".finding-row-critical > td", "background", "rgba(212,51,43,0.06)"),
         "rgba(255,125,120,0.05)",
         proposal("rgba(12,34,242,0.03)")),
+    // The stripes tell a held row without colour. A look that shows none writes `transparent` twice.
+    row("row-held-stripe", Color, "The stronger stripe across a row held from the export.",
+        rule(".finding-row-held > td", "background", "rgba(220,38,38,0.26)"),
+        "rgba(255,125,120,0.15)",
+        proposal("rgba(163,38,42,0.16)")),
+    row("row-held-stripe-low", Color, "The fainter stripe between two of those.",
+        rule(".finding-row-held > td", "background", "rgba(220,38,38,0.10)"),
+        "rgba(255,125,120,0.03)",
+        proposal("rgba(163,38,42,0.04)")),
+    // A carried row points at the row that decides it. Today all of it is faded, its badges too.
+    // The new looks fade nothing and give its words a quieter colour.
+    row("row-carried-opacity", Number, "How much of a carried row is left.",
+        rule(".site-row.row-carried td", "opacity", ".65"),
+        "1",
+        proposal("1")),
+    row("row-carried-text", Color, "The words of a carried row.",
+        new_here("#d4d4d4"),
+        "#9db6dd",
+        brand("ink-soft", "#47536A")),
     row("severity-critical-sign", Sign, "The sign before the word.",
         new_here("\"\""),
         "\"\u{25b2}\"",
@@ -151,7 +170,7 @@ pub(super) const ROWS: &[Value] = &[
     row("decision-stale", Color, "The code changed after the decision.",
         rule(".dec-stale", "color", "#ea580c"),
         "#ffd968",
-        proposal("#7A5000")),
+        proposal("#8A3B12")),
     row("marker-escalated-fill", Color, "The ground of the escalated marker.",
         rule(".mark-esc", "background", "#ca8a04"),
         "#ffd968",

@@ -193,6 +193,41 @@ fn today_is_what_the_stylesheet_says() {
     );
 }
 
+/// Today every table has the dark style of the table library, so its values there are today's.
+#[test]
+fn todays_table_is_the_dark_style_of_the_library() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let [ours, the_apps] = ["Cargo.toml", "../ui/Cargo.toml"].map(|file| {
+        let manifest = std::fs::read_to_string(path.join(file)).unwrap();
+        let line = manifest.lines().find(|l| l.starts_with("chorale-core"));
+        line.unwrap().to_string()
+    });
+    assert_eq!(ours, the_apps, "both have to name the same version");
+
+    let library = Style::parse(chorale_core::theme_stylesheet());
+    let mut compared = 0;
+    for v in values().filter(|v| matches!(v.source, Source::TableLibrary { .. })) {
+        let Some(said) = library.declared(DARK, &v.css_name()) else {
+            // Three badge colours are not in that style: the library writes its light ones in
+            // the component. The rest are no names of the library's.
+            let light_one = ["orange", "blue", "purple"]
+                .iter()
+                .any(|c| v.name.contains(c));
+            assert!(
+                light_one || !v.name.starts_with("chorale-"),
+                "the library has no {}",
+                v.name
+            );
+            continue;
+        };
+        assert_eq!(canonical(&said), canonical(v.today), "{}", v.name);
+        compared += 1;
+    }
+    assert!(compared > 20, "only {compared} compared");
+}
+
+const DARK: &str = ".chorale-root[data-chorale-theme=\"dark\"]";
+
 /// Whether `value` stands in `said` as a whole word: `2px` is not in `12px`.
 fn holds(said: &str, value: &str) -> bool {
     let part_of_word = |c: char| c.is_alphanumeric() || c == '.' || c == '#';

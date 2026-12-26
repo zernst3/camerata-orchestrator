@@ -22,9 +22,11 @@ const DECISIONS: [&str; 9] = [
     "decision-stale",
 ];
 
-/// A text or an edge, and the layers it stands on, the lowest first.
+/// A text or an edge, and the layers it stands on, the lowest first. `faded` names the value that
+/// says how much of the text is left.
 struct Pair {
     text: String,
+    faded: Option<&'static str>,
     on: Vec<&'static str>,
     least: f64,
 }
@@ -32,6 +34,7 @@ struct Pair {
 fn pair(text: &str, on: &[&'static str], least: f64) -> Pair {
     Pair {
         text: text.to_string(),
+        faded: None,
         on: on.to_vec(),
         least,
     }
@@ -86,11 +89,40 @@ fn pairs() -> Vec<Pair> {
         ] {
             all.push(pair(text, &[window, "page-tint", ground], TEXT));
         }
-        for edge in ["focus", "chorale-active-cell-outline", "field-line"] {
+        for edge in ["chorale-active-cell-outline", "field-line", "control-line"] {
             all.push(pair(edge, &page, EDGE));
+        }
+        // The keyboard can be on anything, wherever it stands. The soft ring outside this line
+        // has no least contrast of its own: the line says where the keyboard is.
+        all.push(pair("focus", &page, EDGE));
+        for ground in [
+            "panel",
+            "side-tint",
+            "well",
+            "control",
+            "row-hover-band",
+            "row-selected-band",
+        ] {
+            all.push(pair("focus", &[window, "page-tint", ground], EDGE));
+        }
+        // A panel in a panel, and one on an open overlay: the light of both adds up.
+        for text in [
+            "text",
+            "text-heading",
+            "text-soft",
+            "text-faint",
+            "text-label",
+            "action-text",
+        ] {
+            all.push(pair(text, &[window, "page-tint", "panel", "panel"], TEXT));
+            all.push(pair(text, &[window, "overlay-tint", "panel"], TEXT));
         }
         // Over an open overlay the screen underneath is tinted, and text stands on the tint.
         all.push(pair("text", &[window, "overlay-tint"], TEXT));
+        // Badges, decisions and markers also stand in the details beside the table.
+        for ground in ["panel", "side-tint"] {
+            all.extend(badge_pairs(&[window, "page-tint", ground]));
+        }
         all.extend(table_pairs(window));
     }
     for ground in [
@@ -107,6 +139,8 @@ fn pairs() -> Vec<Pair> {
     for text in ["text", "text-soft", "text-faint"] {
         all.push(pair(text, &["panel-solid"], TEXT));
     }
+    all.push(pair("focus", &["panel-solid"], EDGE));
+    all.extend(badge_pairs(&["panel-solid"]));
     all.push(pair(
         "marker-escalated-text",
         &["marker-escalated-fill"],
@@ -120,11 +154,46 @@ fn pairs() -> Vec<Pair> {
         &["window-brightest", "chorale-header-bg"],
         TEXT,
     ));
-    all.push(pair(
+    for text in [
         "chorale-text",
-        &["window-brightest", "chorale-group-header-bg"],
-        TEXT,
-    ));
+        "chorale-text-subtle",
+        "marker-held",
+        "text-soft",
+    ] {
+        all.push(pair(
+            text,
+            &["window-brightest", "chorale-group-header-bg"],
+            TEXT,
+        ));
+    }
+    all
+}
+
+/// The five severity badges, the decisions and the markers on one ground.
+fn badge_pairs(ground: &[&'static str]) -> Vec<Pair> {
+    let mut all = Vec::new();
+    for text in DECISIONS.iter().chain(&[
+        "marker-candidate",
+        "marker-held",
+        "marker-outlier",
+        "marker-new",
+        "marker-edited",
+        "question",
+    ]) {
+        all.push(pair(text, ground, TEXT));
+    }
+    for (severity, fill) in [
+        ("critical", "severity-critical-fill"),
+        ("high", "severity-high-fill"),
+        ("medium", "severity-medium-fill"),
+        ("low", "severity-low-fill"),
+        ("info", "severity-info-fill"),
+    ] {
+        let mut badge = ground.to_vec();
+        badge.push(fill);
+        all.push(pair(&format!("severity-{severity}"), &badge, TEXT));
+        all.push(pair(&format!("severity-{severity}-edge"), ground, EDGE));
+    }
     all
 }
 
@@ -138,30 +207,20 @@ fn table_pairs(window: &'static str) -> Vec<Pair> {
         for text in ["chorale-text", "chorale-text-muted", "chorale-text-subtle"] {
             all.push(pair(text, &row, TEXT));
         }
-        for text in DECISIONS {
-            all.push(pair(text, &row, TEXT));
-        }
-        for text in [
-            "marker-candidate",
-            "marker-held",
-            "marker-outlier",
-            "marker-new",
-            "marker-edited",
-            "question",
-        ] {
-            all.push(pair(text, &row, TEXT));
-        }
-        for (severity, fill) in [
-            ("critical", "severity-critical-fill"),
-            ("high", "severity-high-fill"),
-            ("medium", "severity-medium-fill"),
-            ("low", "severity-low-fill"),
-            ("info", "severity-info-fill"),
-        ] {
-            let mut badge = row.clone();
-            badge.push(fill);
-            all.push(pair(&format!("severity-{severity}"), &badge, TEXT));
-            all.push(pair(&format!("severity-{severity}-edge"), &row, EDGE));
+        all.extend(badge_pairs(&row));
+        all.push(Pair {
+            faded: Some("row-carried-opacity"),
+            ..pair("row-carried-text", &row, TEXT)
+        });
+        // The stripes of a held row lie over whatever light the row has.
+        for stripe in ["row-held-stripe", "row-held-stripe-low"] {
+            let mut held = row.clone();
+            held.push(stripe);
+            for text in ["chorale-text", "chorale-text-muted", "marker-held"] {
+                all.push(pair(text, &held, TEXT));
+            }
+            held.push("severity-critical-fill");
+            all.push(pair("severity-critical", &held, TEXT));
         }
         for (text, fill) in [
             ("chorale-badge-green-text", "chorale-badge-green-bg"),
@@ -189,7 +248,10 @@ fn table_pairs(window: &'static str) -> Vec<Pair> {
 
 /// The lowest contrast of a pair anywhere on its ground.
 fn lowest(look: Look, pair: &Pair) -> f64 {
-    let color = Color::parse(value_in(look, &pair.text).unwrap()).unwrap();
+    let mut color = Color::parse(value_in(look, &pair.text).unwrap()).unwrap();
+    if let Some(left) = pair.faded {
+        color.alpha *= value_in(look, left).unwrap().parse::<f64>().unwrap();
+    }
     let layers: Vec<&str> = pair
         .on
         .iter()
@@ -297,8 +359,12 @@ fn what_is_too_faint_today_is_known() {
 }
 
 const KNOWN_FAINT_TODAY: &[&str] = &[
+    "chorale-text-muted on row-held-stripe-low: 3.3",
+    "chorale-text-muted on row-held-stripe: 3.3",
     "chorale-text-muted on row-selected-band: 3.2",
+    "chorale-text-subtle on chorale-group-header-bg: 3.7",
     "chorale-text-subtle on row-selected-band: 2.5",
+    "control-line on page-tint: 1.5",
     "danger-strong on page-tint: 3.7",
     "danger-strong on panel: 3.7",
     "decision-confirmed on row-selected-band: 2.6",
@@ -312,16 +378,25 @@ const KNOWN_FAINT_TODAY: &[&str] = &[
     "decision-undecided on row-hover-band: 4.5",
     "decision-undecided on row-selected-band: 2.2",
     "field-line on page-tint: 1.2",
+    "focus on row-selected-band: 2.9",
     "hover-text on hover-fill: 4.0",
     "marker-candidate on row-selected-band: 2.9",
     "marker-edited on row-selected-band: 2.6",
+    "marker-held on chorale-group-header-bg: 2.7",
     "marker-held on chorale-row-bg: 3.8",
+    "marker-held on panel-solid: 3.8",
+    "marker-held on panel: 3.7",
+    "marker-held on row-held-stripe-low: 1.8",
+    "marker-held on row-held-stripe: 1.8",
     "marker-held on row-hover-band: 3.5",
     "marker-held on row-selected-band: 1.8",
+    "marker-held on side-tint: 3.9",
     "marker-new on row-selected-band: 2.4",
     "marker-outlier on row-selected-band: 2.4",
+    "row-carried-text on row-selected-band: 3.4",
     "selected-text on selected-low: 2.9",
     "selected-text on selected: 2.9",
+    "severity-critical on severity-critical-fill: 4.4",
     "severity-critical-edge on row-selected-band: 1.8",
     "severity-high-edge on row-selected-band: 2.4",
     "severity-info on severity-info-fill: 3.8",
@@ -368,6 +443,85 @@ fn the_severities_that_hold_a_finding_have_their_own_colours() {
     }
 }
 
+/// How far two colours are from each other, from 0 to 441. Below 30 one takes them for the same.
+fn apart(look: Look, a: &str, b: &str) -> f64 {
+    let [a, b] = [a, b].map(|n| Color::parse(value_in(look, n).unwrap()).unwrap());
+    let part = |x: f64, y: f64| ((x - y) * 255.0).powi(2);
+    (part(a.red, b.red) + part(a.green, b.green) + part(a.blue, b.blue)).sqrt()
+}
+
+#[test]
+fn a_severity_does_not_look_like_a_graver_one() {
+    for look in Look::ALL {
+        for (at, graver) in SEVERITIES.iter().enumerate() {
+            // Low and info share their colours in every look, and in the light one medium shares
+            // its word's colour with them. Their word and their sign tell them apart.
+            for milder in SEVERITIES[at + 1..].iter().filter(|_| at < 2) {
+                for part in ["", "-edge"] {
+                    let [a, b] = [graver, milder].map(|s| format!("severity-{s}{part}"));
+                    let found = apart(look, &a, &b);
+                    assert!(found >= 30.0, "{look:?}: {a} and {b} are {found:.0} apart");
+                }
+            }
+        }
+    }
+}
+
+/// Today every decision has the same green. In the new looks each has a colour of its own, but
+/// colour alone is not enough: with red-green blindness some of them meet, so step 4 of the build
+/// plan gives each a sign.
+#[test]
+fn decisions_have_their_own_colours_in_the_new_looks() {
+    for look in [Look::SciFi, Look::CantusWorks] {
+        for (at, a) in DECISIONS.iter().enumerate() {
+            for b in &DECISIONS[at + 1..] {
+                let found = apart(look, a, b);
+                assert!(found >= 20.0, "{look:?}: {a} and {b} are {found:.0} apart");
+            }
+        }
+        let found = apart(look, "decision-confirmed", "decision-false-positive");
+        assert!(found >= 60.0, "{look:?}: {found:.0}");
+    }
+}
+
+/// What answers the pointer, the keyboard and a click has to be there at all.
+#[test]
+fn what_one_points_at_reaches_or_selects_shows() {
+    let light = |look, name| {
+        let stops = paint_stops(value_in(look, name).unwrap());
+        stops.iter().map(|c| c.alpha).fold(0.0, f64::max)
+    };
+    for look in Look::ALL {
+        for (name, least) in [
+            ("hover-outline", 0.5),
+            ("hover-fill", 0.1),
+            ("row-hover-band", 0.03),
+            ("focus-ring", 0.1),
+            ("control-line", 0.5),
+            ("selected-fill", 0.1),
+            ("row-selected-band", 0.2),
+            ("row-held-stripe", 0.1),
+        ] {
+            let found = light(look, name);
+            assert!(found >= least, "{look:?}: {name} is {found} strong");
+        }
+        assert_ne!(
+            value_in(look, "row-held-stripe"),
+            value_in(look, "row-held-stripe-low")
+        );
+    }
+    for look in [Look::SciFi, Look::CantusWorks] {
+        assert!(light(look, "row-hover-edge") >= 0.4, "{look:?}");
+        for edge in ["selected-edge", "row-selected-edge"] {
+            assert!(light(look, edge) >= 0.9, "{look:?}: {edge}");
+            assert!(
+                apart(look, edge, "focus") >= 60.0,
+                "{look:?}: {edge} is like focus"
+            );
+        }
+    }
+}
+
 /// The owner's rule in #1177: in the sci-fi look orange is only on what is selected.
 #[test]
 fn orange_is_only_on_the_selection_in_the_scifi_look() {
@@ -380,8 +534,10 @@ fn orange_is_only_on_the_selection_in_the_scifi_look() {
         selected += usize::from(found);
     }
     assert!(selected >= 6, "the selection itself is orange");
-    let edge = value_in(Look::SciFi, "selected-edge").and_then(Color::parse);
-    assert!(edge.as_ref().is_some_and(orange));
+    for name in ["selected-edge", "row-selected-edge"] {
+        let edge = value_in(Look::SciFi, name).and_then(Color::parse);
+        assert!(edge.as_ref().is_some_and(orange), "{name}");
+    }
 }
 
 /// No frame around what is not selected, none around what is, and light with a direction.
@@ -404,6 +560,10 @@ fn the_scifi_look_has_no_boxes() {
         assert!(light[0].alpha > light[1].alpha, "{name} starts bright");
         assert_eq!(light.last().unwrap().alpha, 0.0, "{name} ends clear");
     }
+    // The lines of a panel lie over its light: what is written first is on top.
+    let panel = value("panel");
+    assert!(panel.starts_with("linear-gradient(rgba(") && panel.matches("no-repeat").count() == 3);
+    assert!(panel.rfind("no-repeat") < panel.find("linear-gradient(90deg"));
     assert!(
         value("selected").starts_with("linear-gradient(0deg"),
         "light from below"
@@ -432,6 +592,13 @@ fn reduced_motion_stops_everything() {
             "{}",
             v.name
         );
+        let still = match v.kind {
+            Kind::Time => "0s",
+            Kind::Shift => "0px",
+            _ => "1",
+        };
+        let line = format!("    {}: {still};\n", v.css_name());
+        assert!(!stopped || css.contains(&line), "{} still moves", v.name);
     }
     for n in NEAR
         .iter()
@@ -443,6 +610,26 @@ fn reduced_motion_stops_everything() {
             n.name
         );
     }
+}
+
+/// `scripts/theme-convert.py names --write` writes near.rs with a sum over all of it. A name that
+/// was changed, moved or deleted by hand would give a place in style.rs another colour.
+#[test]
+fn the_near_duplicates_are_as_the_script_wrote_them() {
+    let rows = NEAR
+        .iter()
+        .map(|n| format!("{}|{}|{}\n", n.name, n.of, n.today));
+    let sum = rows
+        .collect::<String>()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |sum: u64, byte| {
+            (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    assert_eq!(
+        sum,
+        near::CHECKSUM,
+        "near.rs was changed by hand, run: python3 scripts/theme-convert.py names --write"
+    );
 }
 
 #[test]
@@ -546,6 +733,12 @@ fn a_ground_counts_with_its_worst_place() {
         flatten(&["#000", "linear-gradient(0deg, #fff, transparent)"]).len(),
         2
     );
+    // Of two layers the one written first is on top.
+    let two = flatten(&[
+        "#000",
+        "linear-gradient(#f00, #f00), linear-gradient(#00f, #00f)",
+    ]);
+    assert!(two.iter().all(|c| (c.red, c.blue) == (1.0, 0.0)));
     let red = Color::parse("#f00").unwrap().hue().unwrap();
     assert!(red.abs() < 0.01 && Color::parse("#777").unwrap().hue().is_none());
 }
@@ -575,6 +768,91 @@ fn the_preview_page_shows_these_values_and_no_others() {
             "the preview uses {name}, which is no value"
         );
     }
+}
+
+/// The values the preview has no place for. Everything else has to be on it, so a lost rule of the
+/// page is noticed.
+const NOT_IN_THE_PREVIEW: &str = "\
+    action-line action-text-low badge-fill chorale-accent chorale-accent-contrast \
+    chorale-accent-strong chorale-badge-blue-bg chorale-badge-blue-text \
+    chorale-badge-default-bg chorale-badge-default-text chorale-badge-gray-bg \
+    chorale-badge-gray-text chorale-badge-green-bg chorale-badge-green-text \
+    chorale-badge-orange-bg chorale-badge-orange-text chorale-badge-purple-bg \
+    chorale-badge-purple-text chorale-badge-red-bg chorale-badge-red-text \
+    chorale-badge-yellow-bg chorale-badge-yellow-text chorale-button-bg \
+    chorale-button-disabled-bg chorale-error chorale-frozen-divider-shadow \
+    chorale-frozen-shadow-color chorale-group-header-bg chorale-group-header-border \
+    chorale-input-bg chorale-input-border chorale-popover-bg chorale-popover-shadow \
+    chorale-range-bg chorale-row-hover-bg chorale-row-selected-bg chorale-separator-color \
+    chorale-surface chorale-text-disabled chorale-text-subtle chorale-toolbar-bg good-solid \
+    good-strong hover-edge hover-fill info-solid machine-veil-running marker-candidate \
+    marker-escalated-edge marker-outlier selected-fill selected-fill-low selected-ink \
+    selected-low severity-critical-edge severity-critical-row severity-high-edge \
+    severity-info-edge severity-low-edge severity-medium-edge shade sheen side-tint size-field \
+    size-figure size-mark size-title space-1 time-move time-touch warn-solid warn-strong \
+    window-brightest";
+
+#[test]
+fn the_preview_shows_every_value() {
+    let page = preview_page();
+    let missing: BTreeSet<_> = values()
+        .filter(|v| !page.contains(&format!("var({})", v.css_name())))
+        .map(|v| v.name)
+        .collect();
+    let known: BTreeSet<_> = NOT_IN_THE_PREVIEW.split_whitespace().collect();
+    assert_eq!(missing, known);
+}
+
+/// Every class of the page's parts has a rule, and the states the owner decides about are there.
+#[test]
+fn the_preview_has_its_rules() {
+    let page = preview_page();
+    let (style, body) = page.split_once("</style>\n</head>").unwrap();
+    for part in body.split("class=\"").skip(1) {
+        let names = part.split('"').next().unwrap();
+        for name in names
+            .split_whitespace()
+            .filter(|n| !n.contains(['$', '{', '}', '\'']))
+        {
+            assert!(style.contains(&format!(".{name}")), "no rule for .{name}");
+        }
+    }
+    for (what, rule) in [
+        ("the keyboard", ":focus-visible { outline: 2px solid var(--cam-focus)"),
+        ("a line one points at", ".lit-line:hover::before, .lit-line:hover::after"),
+        // The light of the selection takes the place of the other light and never adds to it.
+        (
+            "the selected line",
+            ".lit-line[aria-selected=\"true\"]::before { opacity: 1; background: var(--cam-row-selected-band)",
+        ),
+        ("the bar of the selection", ".lit-line[aria-selected=\"true\"]::after { opacity: 1; background: var(--cam-row-selected-edge)"),
+        ("the screen under an overlay", ".app.receded { opacity: var(--cam-recede-opacity)"),
+        ("a pressed filter", ".chip[aria-pressed=\"true\"] { background: var(--cam-selected)"),
+        ("a held row", ".row.held { background: repeating-linear-gradient(135deg, var(--cam-row-held-stripe) 0 6px, var(--cam-row-held-stripe-low) 6px 12px)"),
+        ("a carried row", ".row.carried { color: var(--cam-row-carried-text)"),
+        ("less motion", "@media (prefers-reduced-motion: reduce)"),
+    ] {
+        assert!(style.contains(rule), "the preview lost the rule for {what}: {rule}");
+    }
+}
+
+/// `data-look` stands on `<html>`, or the old names of `style.rs` keep today's colours.
+#[test]
+fn a_look_stands_on_the_html_element() {
+    let page = preview_page();
+    assert!(page.contains("<html lang=\"en\" data-look=\""));
+    assert!(page.contains("document.documentElement"));
+    for look in Look::ALL {
+        let block = format!(":root[data-look=\"{}\"] {{", look.key());
+        assert_eq!(preview_css().matches(&block).count(), 1, "{look:?}");
+    }
+}
+
+fn preview_page() -> String {
+    let page = include_str!("../../../../docs/design/theme-preview/index.html");
+    let (head, rest) = page.split_once("/* values: start */").unwrap();
+    let (_, rest) = rest.split_once("/* values: end */").unwrap();
+    format!("{head}{rest}")
 }
 
 /// The declarations of the preview's own rules that hold a fixed colour.
