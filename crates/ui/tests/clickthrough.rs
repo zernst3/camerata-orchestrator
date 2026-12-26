@@ -90,6 +90,10 @@ mod dependency_upgrade;
 #[path = "clickthrough/project_card.rs"]
 mod project_card;
 
+/// The Inspection screen's rules before a run, the Rules screen and a rule's details.
+#[path = "clickthrough/rule_screens.rs"]
+mod rule_screens;
+
 
 /// #487: the app names the deep tier "Deep security review", as the client package does.
 #[path = "clickthrough/deep_tier_label.rs"]

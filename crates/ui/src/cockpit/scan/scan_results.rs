@@ -1478,32 +1478,36 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "scan-stat-n", "{report.repos.len()}" }
                     " repos"
                 }
-                span { class: "scan-stat",
-                    span { class: "scan-stat-n", "{headline.total}" }
-                    " findings"
-                }
-                span { class: "scan-stat",
-                    span { class: "scan-stat-n high", "{headline.high}" }
-                    " high severity findings"
-                }
-                span { class: "scan-stat",
-                    span { class: "scan-stat-n high", "{headline.enforced}" }
-                    " enforced (new)"
-                }
-                if headline.preview > 0 {
+                // Before an inspection there is nothing to say about findings, and the files are
+                // the ones Propose rules found: nothing has been inspected yet.
+                if audited.is_some() {
                     span { class: "scan-stat",
-                        title: "Found by rules that are not enforced until they are wired into CI. They are open findings: nobody waived them.",
-                        span { class: "scan-stat-n", "{headline.preview}" }
-                        " preview (not enforced yet)"
+                        span { class: "scan-stat-n", "{headline.total}" }
+                        " findings"
+                    }
+                    span { class: "scan-stat",
+                        span { class: "scan-stat-n high", "{headline.high}" }
+                        " high severity findings"
+                    }
+                    span { class: "scan-stat",
+                        span { class: "scan-stat-n high", "{headline.enforced}" }
+                        " enforced (new)"
+                    }
+                    if headline.preview > 0 {
+                        span { class: "scan-stat",
+                            title: "Found by rules that are not enforced until they are wired into CI. They are open findings: nobody waived them.",
+                            span { class: "scan-stat-n", "{headline.preview}" }
+                            " preview (not enforced yet)"
+                        }
+                    }
+                    span { class: "scan-stat",
+                        span { class: "scan-stat-n", "{headline.suppressed}" }
+                        " suppressed (debt/waived)"
                     }
                 }
                 span { class: "scan-stat",
-                    span { class: "scan-stat-n", "{headline.suppressed}" }
-                    " suppressed (debt/waived)"
-                }
-                span { class: "scan-stat",
                     span { class: "scan-stat-n", "{report.files_scanned}" }
-                    " files scanned"
+                    if audited.is_some() { " files scanned" } else { " files found" }
                 }
                 if report.files_excluded > 0 {
                     span { class: "scan-stat",

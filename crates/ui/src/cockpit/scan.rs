@@ -308,6 +308,10 @@ mod start_while_loading_tests;
 #[cfg(test)]
 mod inspection_screen_tests;
 
+/// The line of numbers above the rules before anything was inspected.
+#[cfg(test)]
+mod numbers_line_tests;
+
 /// The pre-flight before Start (#564): Inspect shows the plan, Start in the panel sends it, and
 /// Start stays off when the server says it would refuse.
 #[cfg(test)]
