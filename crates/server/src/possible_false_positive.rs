@@ -84,7 +84,7 @@ pub fn is_agent_row(f: &Finding) -> bool {
     use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
     f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
         || f.captures.contains_key(FINDER_PIECE_CAPTURE)
-        || f.rule_id == "AI-OPEN-QUESTION"
+        || f.rule_id == crate::ai_audit::OPEN_QUESTION_RULE
 }
 
 /// Whether the reviewer added `f` by hand: the engine has nothing to doubt about it.

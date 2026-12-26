@@ -363,6 +363,33 @@ pub(crate) fn is_agent_row_in_test_code(f: &Finding) -> bool {
         && !is_test_rule_row(f)
 }
 
+/// The rule id of the row the engine makes from a question that no later step settled.
+pub(crate) const OPEN_QUESTION_RULE: &str = "AI-OPEN-QUESTION";
+
+/// Whether the row only asks or doubts: an open question, or a problem its agent marked as unsure.
+/// Its text says "if" and "whether", so words such as "without a login" in it assert nothing. A
+/// row that took in one that asserts the same thing no longer only asks.
+fn only_asks(f: &Finding) -> bool {
+    use super::agent_finder::reply::{FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE};
+    let unsure = f
+        .captures
+        .get(FINDER_SURE_CAPTURE)
+        .is_some_and(|sure| sure == "unsure");
+    (unsure || f.rule_id == OPEN_QUESTION_RULE)
+        && !f.captures.contains_key(FINDER_SURE_TWIN_CAPTURE)
+}
+
+/// Called for every row folded into another one: a `source` that asserts what `row` only asks
+/// makes the wording floor count for `row` again.
+pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
+    if only_asks(row) && !only_asks(source) {
+        row.captures.insert(
+            super::agent_finder::reply::FINDER_SURE_TWIN_CAPTURE.to_string(),
+            "1".to_string(),
+        );
+    }
+}
+
 /// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
 /// Critical when the wording hits sensitive data, a write or a full compromise.
 fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static str, String)> {
@@ -395,7 +422,9 @@ fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static 
 /// anything else), then the RLS-hedge guard (which can only RAISE whatever floor is already
 /// computed, never lower it — see the combine step in `apply_severity_calibration_rule`).
 pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, String)> {
-    if !floor_may_apply(f) {
+    // Owner ruling (2026-12-25): a row that only asks keeps the severity it was given. The minimum
+    // of its rule still applies, with the severity bounds.
+    if !floor_may_apply(f) || only_asks(f) {
         return None;
     }
     let text = calibration_floor_scan_text(f);
