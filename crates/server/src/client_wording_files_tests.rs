@@ -127,7 +127,7 @@ fn every_field_filled(severity: &str, kind: serde_json::Value) -> SealedReport {
             false,
         );
         row.also_locations
-            .push(site.with_rating("medium", &text("merged headline")));
+            .push(site.with_rating("medium", text("merged headline")));
     })
 }
 
