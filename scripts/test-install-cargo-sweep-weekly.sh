@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-test-runner: macos
 # Test for install-cargo-sweep-weekly.sh with launchctl stubbed on PATH and HOME in a temp folder.
 # The real launchd is never touched. Asserts the old job is booted out and disabled, nothing else is.
 set -u

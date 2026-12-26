@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # The heavy check workflows share the account's runner pool (#1569). Every hosted job of the account
 # draws on one pool of 20 concurrent jobs (GitHub Free), so a burst of pushes must leave room for the
 # control jobs (the autopilot pass, the merge gate, reviews, statuses). This test reads ci.yml and,

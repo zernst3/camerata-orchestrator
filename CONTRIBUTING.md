@@ -38,10 +38,13 @@ home directory or the private fixture folder. Write example paths as `/Users/aud
 the script before you push.
 
 CI also runs every `scripts/test-*.sh`, the shell tests of the repository's own scripts, in the
-"Script tests" job on macOS (`.github/workflows/script-tests.yml`). A script's test is
-`scripts/test-<script>.sh`: it builds what it needs in a temp folder, stubs outside tools on
-`PATH`, downloads nothing and exits non-zero on any failure. The job finds it by the glob, so a
-new script test needs no workflow edit. Run them all with `scripts/ci-script-tests.sh`.
+"Script tests" jobs, one on Linux and one on macOS (`.github/workflows/script-tests.yml`). A
+script's test is `scripts/test-<script>.sh`: it builds what it needs in a temp folder, stubs
+outside tools on `PATH`, downloads nothing and exits non-zero on any failure. The jobs find it by
+the glob, so a new script test needs no workflow edit, but it must declare where it runs in a
+header line, `# script-test-runner: linux` or `# script-test-runner: macos` (macos only for a
+test that needs the owner's Mac tooling). A test with no header fails both jobs. Run them with
+`scripts/ci-script-tests.sh --runner linux` and `scripts/ci-script-tests.sh --runner macos`.
 
 ## Ignored tests
 

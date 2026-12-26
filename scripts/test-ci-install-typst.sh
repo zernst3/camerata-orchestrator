@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for scripts/ci-install-typst.sh (#1105). `curl` is stubbed on PATH to copy a small
 # tar.xz that holds a fake `typst`, so nothing is downloaded. It proves the build is chosen by CPU
 # (the test image is arm64, a bare runner is x86_64), that the archive is checked against the

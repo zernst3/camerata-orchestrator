@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for ci-scope.sh (#1047), run in a throwaway repository with a small Cargo workspace
 # under a temp folder. Needs git, jq and cargo (cargo only reads the manifests, offline). Leaves
 # the temp folder.

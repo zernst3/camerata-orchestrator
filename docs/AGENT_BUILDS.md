@@ -306,5 +306,5 @@ An agent build counts against the same 20. The autopilot (on `main`) starts at m
 ## Tests
 
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-red-first.sh` run in the Script tests
-job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
+jobs (`scripts/ci-script-tests.sh` finds them by the glob; each declares its runner in a `# script-test-runner:` header line). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Python byte-code must never dirty the working tree (#1385 follow-up). The server's build script
 # records `CAMERATA_GIT_DIRTY=1` when `git status --porcelain` is not empty, and a client
 # inspection refuses to start on a dirty build. An untracked `scripts/__pycache__/` left by a
