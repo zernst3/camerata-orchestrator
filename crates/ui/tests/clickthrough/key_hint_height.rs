@@ -76,6 +76,7 @@ fn widths_where_the_hint_moves(stack: &Stack, region: &str) -> Vec<(u32, f64, f6
 #[test]
 fn the_escalations_key_hint_keeps_its_height_when_the_focus_leaves_the_queue() {
     let stack = Stack::open(Seed::Base);
+    stack.show_old_screens();
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("the queue's rows", "T.count('.queue-row') > 0");
     assert_eq!(
@@ -89,7 +90,7 @@ fn the_escalations_key_hint_keeps_its_height_when_the_focus_leaves_the_queue() {
 #[test]
 fn the_engine_check_key_hint_keeps_its_height_when_the_focus_leaves_the_card() {
     let stack = Stack::open(Seed::Base);
-    stack.click(".triage-tab", "Engine Check");
+    stack.engine_check(true);
     stack.wait_for("the first card", "T.count('.engine-card') === 1");
     assert_eq!(
         widths_where_the_hint_moves(&stack, "camerata-engine-region"),

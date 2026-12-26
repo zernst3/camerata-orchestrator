@@ -362,6 +362,7 @@ fn a_groups_outliers_are_links_that_open_the_outlier() {
 #[test]
 fn back_to_the_escalations_lane_after_a_door_into_the_tree() {
     let stack = Stack::open(Seed::Base);
+    stack.show_old_screens();
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("a queue row", "T.count('.queue-row') > 0");
     assert_eq!(stack.js("T.count('#lane-back')").as_u64(), Some(0));
@@ -684,6 +685,7 @@ fn ten_thousand_findings_open_in_the_default_view_and_one_filter_narrows_them() 
 
 /// Open the seeded saved inspection's Queue when it has no rule with alternatives.
 fn reach_saved_queue_any(stack: &Stack) {
+    stack.show_old_screens();
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
@@ -794,6 +796,7 @@ fn the_tree_table_fits_beside_its_pane_from_1440_down_to_1000() {
 #[test]
 fn the_escalations_table_fits_beside_its_pane_from_1440_down_to_1000() {
     let stack = Stack::open(Seed::Base);
+    stack.show_old_screens();
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("a queue row", "T.count('.queue-row') > 0");
     stack.click(".queue-row .col-loc", "");
@@ -821,7 +824,9 @@ fn the_escalations_table_fits_beside_its_pane_from_1440_down_to_1000() {
 /// a chip can be cut by its own span a few pixels before the cell's edge). Headline and Stage 2 may
 /// shorten with an ellipsis, so they are left out. In the Tree, File:line must show its tail (the
 /// file name and the line) when the path is cut, Stage 1 must read on one line, and every kind the UI
-/// can show must fit the Kind column; in both tables a "Possible false positive" chip must fit.
+/// can show must fit the Kind column; in the Queue a "Possible false positive" chip must fit. A badge
+/// of the Tree is one line inside its cell: a long one ends in an ellipsis and says all of its text
+/// on hover ([`badge_problems_js`] measures it at the narrowest column).
 fn whole_cells_js(table: &str, tree: bool) -> String {
     r#"(() => {
   const bad = [];
@@ -848,7 +853,19 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     const cs = getComputedStyle(c);
     return c.getBoundingClientRect().right - (c === td ? parseFloat(cs.paddingRight) : 0);
   };
+  // A badge is one line, inside its cell, and one that is cut says so and has its text on hover.
+  const badge = (el, td, what) => {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    if (new Set([...range.getClientRects()].map(l => Math.round(l.top))).size > 1) bad.push(what + ' "' + el.textContent.trim() + '" takes two lines');
+    if (r.right > room(el, td) + 0.5) bad.push(what + ' "' + el.textContent.trim() + '" runs over its cell');
+    if (el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') bad.push(what + ' "' + el.textContent.trim() + '" is cut without an ellipsis');
+    if (el.scrollWidth > el.clientWidth + 1 && !(el.title || '').toLowerCase().includes(el.textContent.trim().toLowerCase())) bad.push(what + ' "' + el.textContent.trim() + '" is cut and its hover does not say it');
+  };
+  const isBadge = el => tree && el.matches('.col-kind > *, .col-sev > *, .mark-cell > *');
   const whole = (el, td, what) => {
+    if (isBadge(el)) return badge(el, td, what);
     const r = el.getBoundingClientRect();
     if (el.scrollWidth > el.clientWidth + 1 || r.right > room(el, td) + 0.5) bad.push(what + ' "' + el.textContent.trim() + '" is cut');
   };
@@ -906,7 +923,7 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     const td = cell.closest('td');
     const saved = cell.innerHTML;
     for (const [cls, label] of kinds) {
-      cell.innerHTML = '<span class="kind-chip ' + cls + '">' + label + '</span>';
+      cell.innerHTML = '<span class="kind-chip ' + cls + '" title="' + label + '">' + label + '</span>';
       whole(cell.firstChild, td, 'Kind chip');
     }
     cell.innerHTML = saved;
@@ -1078,6 +1095,68 @@ fn open_the_tree_table() -> Stack {
     stack
 }
 
+/// Every badge of the table with the longest text it can have, as JSON of what is wrong: one that
+/// is more than one line high, reaches over its cell, or is cut without "\u{2026}". Each text is put
+/// into the first row for one script call and taken out again.
+fn badge_problems_js() -> String {
+    r#"(() => {
+  const bad = [];
+  const row = document.querySelector('.review-table tbody tr.site-row');
+  const long = 'carried by camerata.security.taint-log-secret-js at a-file-with-a-long-name.controller.ts:1341';
+  const marks = ['esc', 'cand', 'over', 'outlier', 'new', 'stale', 'moved', 'held', 'dup', 'edited', 'also', 'carried', 'fp'];
+  const cases = [
+    ...marks.map(m => ['.col-markers', '<span class="mark-cell"><span class="mark-' + m + '">' + long + '</span><span class="mark-fold">+3</span></span>', '.mark-' + m]),
+    ['.col-kind', '<span class="kind-chip kind-informational">Convention observed</span>', '.kind-chip'],
+    ['.col-sev', '<span class="tree-badge tree-badge-yellow">Medium</span>', '.tree-badge'],
+  ];
+  for (const [column, html, badge] of cases) {
+    const cell = row.querySelector(column);
+    const td = cell.closest('td');
+    // The app's own nodes are put back as they were, not drawn again from text.
+    const own = [...cell.childNodes];
+    cell.innerHTML = html;
+    const el = cell.querySelector(badge);
+    const cs = getComputedStyle(el), b = el.getBoundingClientRect(), c = td.getBoundingClientRect();
+    const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+    const extra = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + parseFloat(cs[k]), 0);
+    if (b.height > line + extra + 2) bad.push(badge + ' is ' + Math.round(b.height) + 'px high');
+    if (b.left < c.left - 0.5 || b.right > c.right + 0.5) bad.push(badge + ' reaches over its cell');
+    if (el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') bad.push(badge + ' is cut without an ellipsis');
+    if (badge.startsWith('.mark-') && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
+    cell.replaceChildren(...own);
+  }
+  return JSON.stringify(bad);
+})()"#
+        .to_string()
+}
+
+/// The owner's picture of 25 December: "carried by <rule> at <file>" broke over seven lines into a
+/// tall oval with its text over the edge.
+#[test]
+fn a_badge_is_one_line_inside_its_cell_at_the_narrowest_column() {
+    let stack = open_the_tree_table();
+    let table = ".review-table";
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        assert_eq!(stack.js_string(&badge_problems_js()), "[]", "{width} wide");
+    }
+    at_width(&stack, 1440);
+    for label in ["Markers", "Kind", "Severity"] {
+        let start = header_width_in(&stack, table, label);
+        let (x, y) = handle_in(&stack, table, label);
+        // Further left than the column can go: it stops at its narrowest.
+        stack.drag((x, y), (x - 200.0, y));
+        stack.wait_frames(10);
+        let now = header_width_in(&stack, table, label);
+        assert!(now <= start, "{label} was {start} and is {now}");
+        assert_eq!(
+            stack.js_string(&badge_problems_js()),
+            "[]",
+            "{label} at {now}px"
+        );
+    }
+}
+
 #[test]
 fn the_tree_shows_every_chip_button_and_path_end_whole() {
     let stack = open_the_tree_table();
@@ -1086,7 +1165,7 @@ fn the_tree_shows_every_chip_button_and_path_end_whole() {
         assert_eq!(
             stack.js_string(&whole_cells_js(".review-table", true)),
             "[]",
-            "a chip, a button or a path is cut at {width} wide"
+            "a badge, a button or a path is wrong at {width} wide"
         );
     }
 }
@@ -1211,6 +1290,7 @@ fn the_tree_draws_a_path_in_the_order_it_is_written() {
 /// Open the Escalations queue with a row's pane beside it.
 fn open_the_queue() -> Stack {
     let stack = Stack::open(Seed::Base);
+    stack.show_old_screens();
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("a queue row", "T.count('.queue-row') > 0");
     stack.click(".queue-row .col-loc", "");

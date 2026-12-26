@@ -95,7 +95,7 @@ fn a_page_wait_that_never_comes_true_panics_with_its_message_after_its_deadline(
     assert!(took >= limit, "gave up early, after {took:?}");
     assert!(took < Duration::from_secs(25), "kept waiting, for {took:?}");
     // The twin: a condition that is true is found at once, with no failure.
-    stack.wait_for_within("the lane tabs", "T.has('.triage-tab', 'Tree')", limit);
+    stack.wait_for_within("the review shell", "T.count('.review-shell') === 1", limit);
 }
 
 #[test]

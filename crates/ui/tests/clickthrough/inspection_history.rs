@@ -108,7 +108,7 @@ fn open_row(stack: &Stack, id: &str) {
         "",
     );
     stack.wait_text(".history-opened-title", "Inspection of");
-    stack.wait_text(".triage-tab", "Tree");
+    stack.wait_text(support::REVIEW_SHOWS, "");
 }
 
 fn back_to_the_list(stack: &Stack, count: usize) {

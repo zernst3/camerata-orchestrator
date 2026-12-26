@@ -53,6 +53,7 @@ fn save_the_latest_inspection(project: &SeededProject) {
 #[test]
 fn a_queue_decision_on_a_moved_row_says_it_replaces_an_earlier_decision() {
     let stack = Stack::open_app(MOVED_QUEUE);
+    stack.show_old_screens();
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
     stack.open_queue_tab();

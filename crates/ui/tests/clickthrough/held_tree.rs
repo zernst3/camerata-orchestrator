@@ -86,7 +86,7 @@ fn an_engine_check_row_in_the_tree_opens_its_card_and_the_tree_goes_away_once_it
     );
     // Engine Check, card 1: press N, start a correction, then go Next without finishing it. The
     // No is stored uncorrected: one row is held.
-    stack.click(".triage-tab", "Engine Check");
+    stack.engine_check(true);
     stack.wait_for("the first card", "T.count('.engine-card') === 1");
     stack.click(".engine-card-pos", "");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
