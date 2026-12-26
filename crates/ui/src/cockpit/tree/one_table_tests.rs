@@ -30,13 +30,20 @@ type Toasts = Signal<Vec<crate::toast::Toast>>;
 /// What a test reads of the page: its buttons, the kept table, the toasts and whether the
 /// settings are open.
 type Shared = (ViewControl, KeptTable, Toasts, Signal<bool>);
+type Cards = (Signal<Option<String>>, Signal<Option<String>>);
 
 thread_local! {
     static WRITES: RefCell<Option<Rc<RecordingWrites>>> = const { RefCell::new(None) };
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static DATA: RefCell<Option<ReviewDataSet>> = const { RefCell::new(None) };
     static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
+    /// The sample card on screen, and the one the table asks for.
+    static CARDS: RefCell<Option<Cards>> = const { RefCell::new(None) };
+    /// Every row the cursor was on, in order.
+    static VISITED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static WRITES_OUT: RefCell<Option<WritesOut>> = const { RefCell::new(None) };
+    /// What the page still has to open: `None` once the way of a door has ended.
+    static DOOR_SLOT: RefCell<Option<Signal<Option<Door>>>> = const { RefCell::new(None) };
 }
 
 /// The project of the page.
@@ -51,6 +58,7 @@ fn app() -> Element {
     let wanted = DOOR.with(|d| d.borrow().clone());
     let door = use_signal(move || wanted);
     use_context_provider(|| DoorRequest(door));
+    DOOR_SLOT.with(|d| *d.borrow_mut() = Some(door));
     let writes = WRITES.with(|w| w.borrow().clone().expect("a write side"));
     use_context_provider(move || ReviewApi {
         reads: Rc::new(FixtureReviewSource::new(
@@ -67,9 +75,15 @@ fn app() -> Element {
         queue_rows,
     });
     let kept = use_context_provider(KeptTable::new);
+    use_effect(move || {
+        if let Some(TreeRef::Site { key, .. }) = &kept.state.read().cursor {
+            VISITED.with(|v| v.borrow_mut().push(key.clone()));
+        }
+    });
     let sampled = use_memo(|| Some(dataset_base().engine.cards.len()));
     let settings_open = use_signal(|| false);
     let (card, wanted_card) = (use_signal(|| None), use_signal(|| None));
+    CARDS.with(|c| *c.borrow_mut() = Some((card, wanted_card)));
     use_context_provider(|| ReviewPage {
         settings_open,
         sampled: sampled.into(),
@@ -110,8 +124,42 @@ impl Page {
                 h.contains("review-shown") && !h.contains("review-feed-progress")
             })
             .await;
+        // On a slow machine the rows are all read before the way to the door's row has ended.
+        let start = std::time::Instant::now();
+        while this.is_on_its_way() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "the door never opened"
+            );
+            this.page.pump(20).await;
+        }
         this.page.pump(200).await;
         this
+    }
+
+    /// The door's row or group is not in hand yet.
+    fn is_on_its_way(&self) -> bool {
+        let slot = DOOR_SLOT.with(|d| d.borrow().expect("the page"));
+        self.page
+            .vdom
+            .in_scope(ScopeId::APP, || slot.peek().is_some())
+    }
+
+    /// The key of the row in hand.
+    fn row_in_hand(&self) -> Option<String> {
+        self.state(|s| match &s.cursor {
+            Some(TreeRef::Site { key, .. }) => Some(key.clone()),
+            _ => None,
+        })
+    }
+
+    /// The place the prompt over the cards says it is for.
+    fn prompt_is_for(&self) -> String {
+        let html = self.html();
+        let mark = html.find(PROMPT_ABOUT).expect("the prompt says its row");
+        let from = mark + html[mark..].find("For ").expect("its words") + "For ".len();
+        let to = from + html[from..].find(":</p>").expect("their end");
+        html[from..to].to_string()
     }
 
     fn mount(data: ReviewDataSet, door: Option<Door>) -> Self {
@@ -963,15 +1011,11 @@ async fn a_refused_undo_says_that_the_earlier_decision_stands() {
     assert!(on.toasts().contains(said), "{}", on.toasts());
 }
 
-/// Review of PR 1846, must-fix 2: with the Engine Check cards in the side pane a key opened a
-/// prompt that nobody saw, and the next Enter decided. The prompt is above the cards, with the
-/// row it is for.
-#[tokio::test(flavor = "current_thread")]
-async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
+/// An open row that the engine's sample has.
+fn an_open_row_of_the_sample() -> SiteRow {
     let ds = dataset_base();
     let sampled: Vec<&String> = ds.engine.cards.iter().map(|c| &c.site.site_key).collect();
-    let row = ds
-        .rows
+    ds.rows
         .iter()
         .find(|r| {
             sampled.contains(&&r.site_key)
@@ -981,14 +1025,20 @@ async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
                 && r.group_path.len() == 3
         })
         .expect("an open row of the sample")
-        .clone();
+        .clone()
+}
+
+/// The page on an open row of the engine's sample with the Engine Check cards beside the table, and
+/// the prompt of `I` (Ignored, which needs a reason) for that row.
+async fn with_a_prompt_over_the_cards() -> (Page, SiteRow) {
+    let row = an_open_row_of_the_sample();
     let mut on = Page::on(Some(door_to(&row))).await;
     on.page.click(&format!("chip:{ENGINE_CHIP}"));
     on.page
         .until("the cards", |h| h.contains("engine-region"))
         .await;
     assert!(!on.html().contains("queue-reason-prompt"));
-    // `I` in the table: Ignored, which needs a reason.
+    assert_eq!(on.row_in_hand().as_ref(), Some(&row.site_key));
     for region in on.page.keyed_regions() {
         on.page.press_key(region, Key::Character("i".to_string()));
         on.page.pump(100).await;
@@ -996,13 +1046,60 @@ async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
             break;
         }
     }
-    let html = on
-        .page
+    on.page
         .until("the prompt", |h| h.contains(PROMPT_ABOUT))
         .await;
+    (on, row)
+}
+
+/// The Engine Check opens on its first card, and the table asks for the card of the row in hand.
+/// In between the first card took the table's cursor along, so the next key decided another row.
+#[tokio::test(flavor = "current_thread")]
+async fn the_row_in_hand_stays_when_the_engine_check_cards_come_on() {
+    let row = an_open_row_of_the_sample();
+    let mut on = Page::on(Some(door_to(&row))).await;
+    VISITED.with(|v| v.borrow_mut().clear());
+    for press in 0..12 {
+        on.page.click(&format!("chip:{ENGINE_CHIP}"));
+        for _ in 0..10 {
+            on.page.pump(20).await;
+            assert_eq!(
+                on.row_in_hand().as_ref(),
+                Some(&row.site_key),
+                "press {press}"
+            );
+        }
+        let cards = on.html().contains("engine-region");
+        assert_eq!(cards, press % 2 == 0, "press {press}");
+        if cards {
+            let (card, wanted) = CARDS.with(|c| c.borrow().expect("the page"));
+            on.page.vdom.in_scope(ScopeId::APP, || {
+                assert_eq!(card.peek().as_ref(), Some(&row.site_key), "press {press}");
+                assert_eq!(*wanted.peek(), None, "press {press}");
+            });
+        }
+    }
+    // Not for an instant either: a key pressed in it is for the other row.
+    let others: Vec<String> = VISITED.with(|v| {
+        let all = v.borrow();
+        all.iter()
+            .filter(|k| **k != row.site_key)
+            .cloned()
+            .collect()
+    });
+    assert!(others.is_empty(), "the cursor went to {others:?}");
+}
+
+/// Review of PR 1846, must-fix 2: with the Engine Check cards in the side pane a key opened a
+/// prompt that nobody saw, and the next Enter decided. The prompt is above the cards, with the
+/// row it is for.
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
+    let (mut on, row) = with_a_prompt_over_the_cards().await;
+    let html = on.html();
     assert!(html.contains("engine-region"), "the cards stay: {html}");
     assert!(html.find(PROMPT_ABOUT) < html.find("engine-region"));
-    assert!(html.contains(&format!("{}:{}", row.path, row.line)));
+    assert_eq!(on.prompt_is_for(), format!("{}:{}", row.path, row.line));
     on.page.type_text(PROMPT_REASON, "a generated file");
     on.page.pump(50).await;
     on.page.click(PROMPT_COMMIT);
@@ -1013,6 +1110,43 @@ async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
     };
     assert_eq!(req.key, row.site_key);
     assert_eq!(req.state, DecisionState::Ignored);
+}
+
+/// Another row comes into hand while the prompt is open: the prompt goes on naming the row it was
+/// opened for, and that row is the one it decides.
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_decides_the_row_it_names_also_when_another_row_comes_into_hand() {
+    let (mut on, row) = with_a_prompt_over_the_cards().await;
+    let place = format!("{}:{}", row.path, row.line);
+    let other = dataset_base()
+        .rows
+        .iter()
+        .find(|r| {
+            r.site_key != row.site_key && r.group_path.len() == 3 && r.thrown_out_reason.is_none()
+        })
+        .expect("another row")
+        .clone();
+    let (_, kept, _, _) = PAGE.with(|p| p.borrow().expect("the page"));
+    let mut state = kept.state;
+    on.page.vdom.in_scope(ScopeId::APP, || {
+        state.write().cursor = Some(TreeRef::Site {
+            node: other.group_path[2].clone(),
+            key: other.site_key.clone(),
+        });
+    });
+    on.page.pump(200).await;
+    assert_eq!(on.row_in_hand().as_ref(), Some(&other.site_key));
+    assert_eq!(on.prompt_is_for(), place);
+    on.page.type_text(PROMPT_REASON, "a generated file");
+    on.page.pump(50).await;
+    assert_eq!(on.prompt_is_for(), place);
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(200).await;
+    let written = on.written();
+    let [Written::Decision(req)] = written.as_slice() else {
+        panic!("one decision: {written:?}");
+    };
+    assert_eq!(req.key, row.site_key);
 }
 
 /// An open inspection with no finding said "No inspection to review. Run an inspection or open a

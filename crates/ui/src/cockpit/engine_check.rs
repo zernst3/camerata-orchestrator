@@ -740,8 +740,16 @@ fn write_card(
     super::tree::run_to_the_end(write, here, move |answer| left.hear(&place, answer));
 }
 
-/// The answer was not stored: the card says why.
-fn refused_on_card(mut ls: Signal<LaneState>, message: String) {
+/// The answer was not stored: the card stays and says why, so the one the table asked for meanwhile
+/// is not coming.
+fn refused_on_card(
+    mut ls: Signal<LaneState>,
+    page: Option<super::one_table::ReviewPage>,
+    message: String,
+) {
+    if let Some(mut page) = page {
+        page.wanted_card.set(None);
+    }
     let mut s = ls.write();
     s.busy = false;
     s.error = Some(message);
@@ -902,7 +910,7 @@ pub(crate) fn EngineHost() -> Element {
                         after_write.call(());
                         step();
                     }
-                    Err(message) => refused_on_card(ls, message),
+                    Err(message) => refused_on_card(ls, page, message),
                 },
             );
         }
@@ -910,7 +918,9 @@ pub(crate) fn EngineHost() -> Element {
 
     // The card on screen and the table's cursor are one row: say which card is on, and go to the
     // card of the row the reviewer picked in the table. A No whose correction is half made is
-    // kept first, as on every other way off a card.
+    // kept first, as on every other way off a card. The request ends when its card is on screen, not
+    // when the way there begins: in between, the card still on screen would take the table's cursor
+    // to its own row, and the reviewer's next key would decide that one.
     use_effect(move || {
         let at = ls.read().card;
         let key = lane
@@ -934,9 +944,23 @@ pub(crate) fn EngineHost() -> Element {
             let Some(l) = read.as_ref() else { return };
             l.cards.iter().position(|c| c.site.site_key == wanted)
         };
-        page.wanted_card.set(None);
-        if let Some(place) = place.filter(|p| *p != ls.peek().card) {
-            leave.call(Then::Go(place));
+        let (at, busy) = {
+            let s = ls.read();
+            (s.card, s.busy)
+        };
+        match place {
+            Some(place) if place != at => {
+                if !busy {
+                    leave.call(Then::Go(place));
+                }
+            }
+            Some(_) => {
+                if page.card.peek().as_ref() != Some(&wanted) {
+                    page.card.set(Some(wanted));
+                }
+                page.wanted_card.set(None);
+            }
+            None => page.wanted_card.set(None),
         }
     });
 
@@ -1001,7 +1025,7 @@ pub(crate) fn EngineHost() -> Element {
                         }
                         after_write.call(());
                     }
-                    Err(message) => refused_on_card(ls, message),
+                    Err(message) => refused_on_card(ls, page, message),
                 },
             );
         }
@@ -1072,7 +1096,7 @@ pub(crate) fn EngineHost() -> Element {
                         }
                         after_write.call(());
                     }
-                    Err(message) => refused_on_card(ls, message),
+                    Err(message) => refused_on_card(ls, page, message),
                 },
             );
         }

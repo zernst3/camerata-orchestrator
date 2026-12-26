@@ -2637,7 +2637,8 @@ pub(crate) fn TreeHost(
         }
     });
     // The cards beside the table and its cursor are on one row: the cursor asks for its card, and
-    // the card on screen takes the cursor along.
+    // the card on screen takes the cursor along. What the cursor asks for stays asked until that card
+    // is on screen, and while it is, no other card takes the cursor.
     use_effect(move || {
         let Some(mut page) = page else { return };
         if !checking() {
@@ -2646,7 +2647,8 @@ pub(crate) fn TreeHost(
             return;
         }
         if let Some(TreeRef::Site { key, .. }) = cursor_now() {
-            if page.card.peek().as_ref() != Some(&key) {
+            let asked = page.wanted_card.peek().is_some();
+            if asked || page.card.peek().as_ref() != Some(&key) {
                 page.wanted_card.set(Some(key));
             }
         }
