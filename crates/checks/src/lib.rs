@@ -82,6 +82,18 @@ pub mod app_database;
 /// `docs/design/2026-12-23_compare-messages.md`.
 pub mod message_ends;
 
+/// What the comparisons of two ends (#1808) could not say, grouped by cause.
+pub mod ends_notes;
+
+/// The addresses that schedules call and the routes that answer them (#1808), read from the code
+/// alone, and the comparison of the two. See
+/// `docs/design/2026-12-23_compare-settings-and-schedules.md`.
+pub mod schedule_ends;
+
+/// The settings the code reads and those that the example file names (#1808), read from the code
+/// alone, and the comparison of the two. Only names, never a value. The same design.
+pub mod setting_ends;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
