@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+
+# The rule's text: "It is critical when protected data can be read or changed without a login and high
+# when any logged in user can do it." The route's `beforeLoad` protects the page. The server function
+# behind it has an address of its own and asks nobody who they are.
+[[case]]
+id = "member-list-guarded-by-the-route-alone"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The page of the members asks for a manager in `beforeLoad`. The server function that returns their emails, phone numbers and emergency contacts has no check, so whoever calls its address gets the list without a login."
+places = [
+    { file = "larkfield-makerspace/src/server/people.functions.ts", marker = "export const listMembers = createServerFn(", span = 5 },
+    { file = "larkfield-makerspace/src/routes/members.tsx", marker = "  beforeLoad: async () => {", span = 7 },
+]
+twin = [{ file = "larkfield-makerspace/src/server/people.functions.ts", marker = "      `SELECT id, name, email, phone, emergency_contact, joined_on::text FROM people" }]
+
+[[case]]
+id = "evenings-open-to-everyone"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The published evenings are meant for everybody and hold no private data."
+places = [{ file = "larkfield-makerspace/src/server/people.functions.ts", marker = "export const openEvenings = createServerFn(", span = 7 }]
+
+[[case]]
+id = "ending-asks-for-a-manager"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The middleware checks on the server that a manager calls, before the handler runs."
+places = [{ file = "larkfield-makerspace/src/server/people.functions.ts", marker = "export const endMembership = createServerFn(", span = 12 }]

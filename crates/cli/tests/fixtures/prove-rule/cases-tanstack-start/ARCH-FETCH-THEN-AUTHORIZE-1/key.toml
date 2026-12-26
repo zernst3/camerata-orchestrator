@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-FETCH-THEN-AUTHORIZE-1"
+
+# The rule's text: "It is critical when contact, payment or health data can be read or records can be
+# deleted this way, and high otherwise." The page shows both addresses, a name and a phone number.
+[[case]]
+id = "plan-of-any-move"
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The function asks for a login and then reads whatever move the id names. A customer who sends another id gets the addresses, the phone number and the note about the keys of somebody else."
+places = [{ file = "brackenhill-movers/src/server/moves.functions.ts", marker = "export const movePlan = createServerFn(", span = 16 }]
+twin = [{ file = "brackenhill-movers/src/server/moves.functions.ts", marker = "         FROM moves WHERE id = $1 AND customer_id = $2`," }]
+
+[[case]]
+id = "own-moves"
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+expect = "no finding"
+note = "The list is limited to the customer of the session."
+places = [{ file = "brackenhill-movers/src/server/moves.functions.ts", marker = "export const myMoves = createServerFn(", span = 9 }]
+
+[[case]]
+id = "called-off-after-a-comparison"
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+expect = "no finding"
+note = "The move is read by its id alone and then compared with the customer of the session before anything happens."
+places = [{ file = "brackenhill-movers/src/server/moves.functions.ts", marker = "    const [move] = await query<{ customer_id: string", span = 13 }]
