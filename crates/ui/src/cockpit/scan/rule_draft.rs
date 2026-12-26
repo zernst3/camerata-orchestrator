@@ -41,6 +41,7 @@ impl SavedRuleView {
 
 /// The `data-control` mark of **Complete onboarding**.
 pub(super) const CTRL_COMPLETE: &str = "complete-onboarding";
+pub(super) const CTRL_START_OVER: &str = "start-over";
 
 /// The key the ticks of `repo` are kept under in a scan of `repos`.
 fn ticks_key(repos: &[String], repo: &str) -> String {

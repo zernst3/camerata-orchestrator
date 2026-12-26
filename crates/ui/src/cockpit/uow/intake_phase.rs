@@ -34,6 +34,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
     mut intake_finished: Signal<bool>,
     models: Option<AuditModelsResp>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // @-mention autocomplete state
@@ -124,7 +125,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
             spawn(async move {
                 // A refused scope (invalid branch name, repository outside the project) is
                 // shown to the user, never dropped silently.
-                if let Err(message) = save_intake_repos(&sid, payload).await {
+                if let Err(message) = save_intake_repos(&app_folder(), &sid, payload).await {
                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, message);
                 }
             });
@@ -383,7 +384,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                                     intake_context.set(ctx.clone());
                                     editing_context.set(false);
                                     spawn(async move {
-                                        let _ = save_intake_context(&sid, &ctx).await;
+                                        let _ = save_intake_context(&app_folder(), &sid, &ctx).await;
                                     });
                                 }
                             },
@@ -427,7 +428,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                                     let sid = sid.clone();
                                     intake_context.set(String::new());
                                     spawn(async move {
-                                        let _ = save_intake_context(&sid, "").await;
+                                        let _ = save_intake_context(&app_folder(), &sid, "").await;
                                     });
                                 }
                             },

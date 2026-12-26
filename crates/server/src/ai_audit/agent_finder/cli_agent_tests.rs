@@ -77,7 +77,8 @@ fn answer(id: &str, content: &str, lines: Option<usize>, is_error: bool) -> Stri
     line.to_string()
 }
 
-/// A replay: every line, joined. `@ROOM@` stands for the room folder the stand-in is run in.
+/// A replay: every line, joined. `@ROOM@` stands for the room folder the stand-in is run in, and
+/// `@SAVED@` for the folder Claude Code saves a large tool result of that call to.
 fn replay(lines: &[String]) -> String {
     let mut text = lines.join("\n");
     text.push('\n');
@@ -217,7 +218,9 @@ if [ -d "{d}/out-$n" ]; then
   cp -R "{d}/out-$n/." _camerata/out/
 fi
 if [ -f "{d}/replay-$n.jsonl" ]; then
-  sed "s#@ROOM@#$(pwd -P)#g" "{d}/replay-$n.jsonl"
+  project=$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')
+  saved="${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects/$project/5e551011-0000/tool-results"
+  sed -e "s#@ROOM@#$(pwd -P)#g" -e "s#@SAVED@#$saved#g" "{d}/replay-$n.jsonl"
 fi
 if [ -f "{d}/sleep-$n" ]; then
   sleep "$(cat "{d}/sleep-$n")" </dev/null >/dev/null 2>&1
@@ -1679,38 +1682,51 @@ const SAVED_ROOM: &str = "/Users/auditor/work/state/camerata/runs/r1/finder-room
 const SAVED_PROJECT: &str =
     "-Users-auditor-work-state-camerata-runs-r1-finder-rooms-room-3d4f-ab-c";
 
+/// The id of the call whose result was saved: Claude Code names the saved file by it.
+const SAVED_CALL: &str = "toolu_011jz";
+
 fn saved_path(project: &str, session: &str, sub: &str) -> String {
-    format!("/Users/auditor/.claude/projects/{project}/{session}/{sub}/toolu_011jz.txt")
+    format!("/Users/auditor/.claude/projects/{project}/{session}/{sub}/{SAVED_CALL}.txt")
+}
+
+/// What Claude Code answers when a result was too large and it saved it to `saved`.
+fn saved_note(saved: &str) -> String {
+    format!(
+        "<persisted-output>\nOutput too large (25.2KB). Full output saved to: {saved}\n\nPreview (first 2KB):\n1:a\n</persisted-output>"
+    )
 }
 
 /// A stream where a Grep result was too large and Claude Code saved it to `saved`, then the model
 /// ran `tool` with `input` on `named`.
 fn saved_result_stream(saved: &str, tool: &str, input: Value) -> String {
-    let lines = [
-        json!({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": "g1", "name": "Grep", "input": {"pattern": "x"}}]}}),
-        json!({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "g1", "content": format!(
-                "<persisted-output>\nOutput too large (25.2KB). Full output saved to: {saved}\n\nPreview (first 2KB):\n1:a\n</persisted-output>")}]}}),
-        json!({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": "r1", "name": tool, "input": input}]}}),
-        json!({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "r1", "content": "15\tline"}]}}),
-    ];
-    lines
-        .iter()
-        .map(Value::to_string)
-        .collect::<Vec<_>>()
-        .join("\n")
+    [
+        tool_use(SAVED_CALL, "Grep", json!({"pattern": "x"})),
+        user_result(SAVED_CALL, &saved_note(saved), None),
+        tool_use("r1", tool, input),
+        user_result("r1", "15\tline", None),
+    ]
+    .join("\n")
 }
 
 fn parse_saved(stream: &str) -> super::ParsedSession {
+    parse_saved_in(stream, Path::new("/Users/auditor/.claude"))
+}
+
+fn parse_saved_in(stream: &str, claude_dir: &Path) -> super::ParsedSession {
     super::parse_session_in(
         stream,
         &[PathBuf::from(SAVED_ROOM)],
         &BTreeMap::new(),
-        Path::new("/Users/auditor/.claude"),
+        claude_dir,
     )
+}
+
+/// The two ways to read a saved result: a Read of it and a search in it.
+fn reads_of(path: &str) -> [(&'static str, Value); 2] {
+    [
+        ("Read", json!({"file_path": path})),
+        ("Grep", json!({"pattern": "x", "path": path})),
+    ]
 }
 
 fn user_result(id: &str, content: &str, num_lines: Option<u64>) -> String {
@@ -1821,35 +1837,192 @@ fn a_saved_result_path_that_is_not_the_one_announced_stays_outside() {
         format!("/Users/auditor/.claude/projects/{SAVED_PROJECT}/df722648-ec6a/tool-results/../../x.txt"),
     ];
     for path in cases {
-        let parsed = parse_saved(&saved_result_stream(
-            &saved,
-            "Read",
-            json!({"file_path": path}),
-        ));
-        assert_eq!(parsed.outside, vec![path.clone()], "{path}");
+        for (tool, input) in reads_of(&path) {
+            let parsed = parse_saved(&saved_result_stream(&saved, tool, input));
+            assert_eq!(parsed.outside, vec![path.clone()], "{tool} {path}");
+        }
     }
 }
 
-/// Only a Read gets the exception, and only when the announced path is in this room's project
-/// folder (a result saved elsewhere is not trusted just because a result said so).
+/// Only a Read of the saved file and a search in it get the exception, and only when the
+/// announced path is in this room's project folder (a result saved elsewhere is not trusted just
+/// because a result said so).
 #[test]
-fn only_a_read_of_the_saved_result_is_exempt() {
+fn only_a_read_of_the_saved_result_or_a_search_in_it_is_exempt() {
     let saved = saved_path(SAVED_PROJECT, "df722648-ec6a", "tool-results");
+    let folder = saved.rsplit_once('/').unwrap().0.to_string();
     for (tool, input) in [
-        ("Grep", json!({"pattern": "x", "path": saved})),
         ("Glob", json!({"pattern": saved})),
+        ("Glob", json!({"pattern": "*", "path": folder})),
+        ("LS", json!({"path": folder})),
+        ("LS", json!({"path": saved})),
+        ("Grep", json!({"pattern": "x", "path": folder})),
+        (
+            "Grep",
+            json!({"pattern": "x", "path": saved, "glob": "../**"}),
+        ),
         ("Write", json!({"file_path": saved, "content": "x"})),
+        (
+            "Edit",
+            json!({"file_path": saved, "old_string": "a", "new_string": "b"}),
+        ),
     ] {
-        let parsed = parse_saved(&saved_result_stream(&saved, tool, input));
-        assert!(!parsed.outside.is_empty(), "{tool}");
+        let parsed = parse_saved(&saved_result_stream(&saved, tool, input.clone()));
+        assert!(!parsed.outside.is_empty(), "{tool} {input}");
     }
     let foreign = saved_path("-Users-auditor-elsewhere", "df722648-ec6a", "tool-results");
-    let parsed = parse_saved(&saved_result_stream(
-        &foreign,
-        "Read",
-        json!({"file_path": foreign}),
-    ));
-    assert_eq!(parsed.outside, vec![foreign]);
+    for (tool, input) in reads_of(&foreign) {
+        let parsed = parse_saved(&saved_result_stream(&foreign, tool, input));
+        assert_eq!(parsed.outside, vec![foreign.clone()], "{tool}");
+    }
+}
+
+/// Claude Code names a saved file by the id of the call it answers. A search of one file without
+/// line numbers returns its lines bare, so a file could hold the framing: the name it gives can't
+/// be the id of the very call that found it.
+#[test]
+fn a_saved_file_that_is_not_named_by_its_own_call_stays_outside() {
+    let folder =
+        format!("/Users/auditor/.claude/projects/{SAVED_PROJECT}/df722648-ec6a/tool-results");
+    for name in [
+        "toolu_other.txt",
+        "toolu_011jz",
+        "toolu_011jz.json",
+        "toolu_011jz.txt.txt",
+        "sub/toolu_011jz.txt",
+    ] {
+        let path = format!("{folder}/{name}");
+        for (tool, input) in reads_of(&path) {
+            let parsed = parse_saved(&saved_result_stream(&path, tool, input));
+            assert_eq!(parsed.outside, vec![path.clone()], "{tool} {name}");
+        }
+    }
+}
+
+/// A symbolic link at the saved file, or at a folder of this call above it, can lead anywhere.
+#[cfg(unix)]
+#[test]
+fn a_saved_result_behind_a_symbolic_link_stays_outside() {
+    let parts = [
+        SAVED_PROJECT,
+        "df722648-ec6a",
+        "tool-results",
+        "toolu_011jz.txt",
+    ];
+    for linked in [None, Some(0), Some(1), Some(2), Some(3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(claude.join("projects")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mut at = claude.join("projects");
+        for (n, part) in parts.iter().enumerate() {
+            let (made, shown) = (elsewhere.join(n.to_string()), at.join(part));
+            let real = if linked == Some(n) { &made } else { &shown };
+            if n == 3 {
+                std::fs::write(real, "1:a\n").unwrap();
+            } else {
+                std::fs::create_dir(real).unwrap();
+            }
+            if linked == Some(n) {
+                std::os::unix::fs::symlink(&made, &shown).unwrap();
+            }
+            at = shown;
+        }
+        let saved = at.to_string_lossy().into_owned();
+        assert!(std::fs::read(&saved).is_ok(), "the file is there");
+        for (tool, input) in reads_of(&saved) {
+            let parsed = parse_saved_in(&saved_result_stream(&saved, tool, input), &claude);
+            let want = linked.map(|_| saved.clone());
+            assert_eq!(parsed.outside, Vec::from_iter(want), "{tool} {linked:?}");
+        }
+    }
+}
+
+/// The calls of a real run: a search of the checklist was too large, Claude Code saved the answer
+/// in its own session folder, and the agent read that file and then searched in it. (The search
+/// failed the whole piece.)
+fn saved_search_replay() -> Vec<String> {
+    vec![
+        call("i1", "Read", json!({"file_path": "@ROOM@/code/src/a.rs"})),
+        answer("i1", "1\tx", Some(30), false),
+        call(
+            "toolu_01A",
+            "Grep",
+            json!({"pattern": "line", "path": "@ROOM@/code/src", "output_mode": "content", "head_limit": 0}),
+        ),
+        answer(
+            "toolu_01A",
+            &saved_note("@SAVED@/toolu_01A.txt"),
+            None,
+            false,
+        ),
+        call(
+            "i2",
+            "Read",
+            json!({"file_path": "@SAVED@/toolu_01A.txt", "offset": 1, "limit": 200}),
+        ),
+        answer("i2", "1\tsrc/b.rs:1:// b line 1", Some(3), false),
+        call(
+            "i3",
+            "Grep",
+            json!({"pattern": "b line", "path": "@SAVED@/toolu_01A.txt", "glob": "*.txt",
+                   "type": "txt", "output_mode": "content", "head_limit": 0}),
+        ),
+        answer("i3", "1:src/b.rs:1:// b line 1", None, false),
+    ]
+}
+
+/// The piece finishes. The trace holds the read and the search of the room and nothing for the
+/// saved copy: `src/b.rs` was only found by a search, so it is not read.
+#[tokio::test]
+async fn a_search_in_the_saved_result_of_its_own_call_does_not_fail_the_piece() {
+    let rig = Rig::new().call(1, Some(replay(&saved_search_replay())), &[], OK_RESULT);
+    let room = room_for(&["src/a.rs", "src/b.rs"], &repo());
+    let run = rig.agent().run(&room, "b", &limits()).await.unwrap();
+    assert_eq!(run.stop, AgentStop::Finished, "{:?}", run.stop);
+    assert_eq!(
+        run.trace,
+        vec![
+            ToolEvent::Read {
+                path: "src/a.rs".into(),
+                first_line: 1,
+                line_count: 2000,
+                lines_returned: 30
+            },
+            ToolEvent::Grep {
+                pattern: "line".into(),
+                within: Some("src/**".into())
+            },
+        ]
+    );
+    let cov = coverage_of(
+        "k",
+        &[run],
+        &room.piece_line_counts(),
+        &[],
+        room.context_files(),
+        None,
+    );
+    use super::super::coverage::FileState;
+    assert_eq!(cov.files["src/a.rs"], FileState::ReadInFull);
+    assert_eq!(cov.files["src/b.rs"], FileState::NotReviewed);
+}
+
+/// A second attempt is another session: the file the first one was given is not its own.
+#[tokio::test]
+async fn a_saved_result_of_an_earlier_attempt_fails_the_piece() {
+    let second = replay(&saved_search_replay()[6..]);
+    let rig = Rig::new()
+        .call(1, Some(replay(&saved_search_replay())), &[], OK_RESULT)
+        .exit(1, 1)
+        .call(2, Some(second), &[], OK_RESULT);
+    let room = room_for(&["src/a.rs", "src/b.rs"], &repo());
+    let run = rig.agent().run(&room, "b", &limits()).await.unwrap();
+    match &run.stop {
+        AgentStop::Failed(why) => assert!(why.contains("toolu_01A.txt"), "{why}"),
+        other => panic!("expected Failed, got {other:?}"),
+    }
 }
 
 #[test]

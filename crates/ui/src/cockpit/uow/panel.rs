@@ -4,6 +4,7 @@ use super::*;
 
 #[component]
 pub(in crate::cockpit) fn UowPanel(story_id: String, uow_refresh: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let sid = story_id.clone();
     let uow_data = use_resource(move || {
@@ -50,7 +51,7 @@ pub(in crate::cockpit) fn UowPanel(story_id: String, uow_refresh: Signal<u32>) -
                                         let mut uow_refresh = uow_refresh;
                                         let toasts = toasts;
                                         spawn(async move {
-                                            if post_uow_status(&sid, opt).await.is_some() {
+                                            if post_uow_status(&app_folder(), &sid, opt).await.is_some() {
                                                 // Bump both: the panel re-fetches its own UoW,
                                                 // and the spine badges refresh via the map.
                                                 uow_refresh += 1;

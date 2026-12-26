@@ -137,7 +137,7 @@ async fn the_link_client_reads_a_confirm_as_a_confirm() {
     let server = link_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     assert!(matches!(
-        link_repo("proj-7", "acme/widgets", CLONE, false).await,
+        link_repo(&AppFolder::default(), "proj-7", "acme/widgets", CLONE, false).await,
         LinkOutcome::Confirm(text) if text == CONFIRM
     ));
 }

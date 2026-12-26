@@ -1,19 +1,25 @@
 use super::*;
 
 /// Import a ruleset JSON (upsert base rules; the server preserves custom).
-pub(in crate::cockpit) async fn import_ruleset(project_id: &str, json: String) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/ruleset",
-            crate::bff_base(),
-            project_id
-        ))
-        .header("content-type", "application/json")
-        .body(json)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(in crate::cockpit) async fn import_ruleset(
+    folder: &AppFolder,
+    project_id: &str,
+    json: String,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/ruleset",
+                crate::bff_base(),
+                project_id
+            ))
+            .header("content-type", "application/json")
+            .body(json),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Fetch ALL corpus rules (the full rule library, with full context).
@@ -28,18 +34,24 @@ pub(in crate::cockpit) async fn fetch_corpus_rules() -> Option<Vec<ProposedRuleV
 
 /// Persist a full ruleset (read-modify-write). Always includes the existing `custom` array
 /// unchanged — callers must pass it through from the current project.
-pub(in crate::cockpit) async fn save_ruleset(project_id: &str, ruleset: serde_json::Value) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/ruleset",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&ruleset)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(in crate::cockpit) async fn save_ruleset(
+    folder: &AppFolder,
+    project_id: &str,
+    ruleset: serde_json::Value,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/ruleset",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&ruleset),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// The project Rules-management screen: the active project's ruleset (repo-local,

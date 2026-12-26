@@ -15,7 +15,10 @@
 //!
 //! No story or audit view is touched.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 // ── API types ─────────────────────────────────────────────────────────────────
 //
@@ -254,18 +257,24 @@ async fn fetch_process_rule_config(project_id: &str) -> Option<ProcessRuleConfig
     serde_json::from_value(v.get("process_rule_config")?.clone()).ok()
 }
 
-async fn save_process_rule_config(project_id: &str, config: &ProcessRuleConfigView) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/process-rule-config",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(config)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+async fn save_process_rule_config(
+    folder: &AppFolder,
+    project_id: &str,
+    config: &ProcessRuleConfigView,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/process-rule-config",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(config),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Test a bypass: POST to /vcs-gate/bypass with a Commit action and a reason.
@@ -321,6 +330,7 @@ async fn test_bypass(
 /// settings area.
 #[component]
 pub fn VcsGateSettings(project_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // Config loaded from the BFF (None while loading or on error).
@@ -379,7 +389,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
             let toasts = toasts;
             saving.set(true);
             spawn(async move {
-                let ok = save_process_rule_config(&pid, &cfg).await;
+                let ok = save_process_rule_config(&app_folder(), &pid, &cfg).await;
                 saving.set(false);
                 if ok {
                     crate::toast::push_toast(
@@ -1129,7 +1139,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::save_process_rule_config("proj-5", &cfg).await;
+        let ok = super::save_process_rule_config(&AppFolder::default(), "proj-5", &cfg).await;
 
         assert!(ok, "a 2xx response reports success");
         // `.expect(1)` + `body_json` assert (on server drop) that the helper POSTed the
@@ -1151,7 +1161,12 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::save_process_rule_config("proj-6", &ProcessRuleConfigView::default()).await;
+        let ok = super::save_process_rule_config(
+            &AppFolder::default(),
+            "proj-6",
+            &ProcessRuleConfigView::default(),
+        )
+        .await;
 
         assert!(!ok, "a 500 response reports failure");
     }

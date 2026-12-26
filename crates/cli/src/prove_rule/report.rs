@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::arch_proof::counted;
 
-use super::judge::{FiledBy, Judgement, Place, Rated, Verdict};
+use super::judge::{FiledBy, Judgement, Place, Rated, Verdict, Words};
 use super::record::{CaseResult, SeverityProof, Side, Standing, Usage};
 use super::{CaseStatus, Outcome, StatusLine};
 
@@ -194,6 +194,81 @@ fn place_line(p: &Place) -> String {
     )
 }
 
+/// How much of a finding's words the text shows. The record holds them whole.
+const TITLE_CHARS: usize = 160;
+const EXPLANATION_CHARS: usize = 420;
+const CODE_CHARS: usize = 160;
+/// The width the words are wrapped at, without their indent.
+const WORDS_WIDTH: usize = 92;
+
+/// `text` on one line, cut between two words when it is longer than `max` characters.
+fn shortened(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, _)) = line.char_indices().nth(max) else {
+        return line;
+    };
+    let cut = &line[..end];
+    let cut = cut.rfind(' ').map_or(cut, |space| &cut[..space]);
+    format!("{cut} [...]")
+}
+
+/// `text` in lines of at most [`WORDS_WIDTH`] characters, the later ones two spaces further in.
+fn wrapped(out: &mut String, text: &str) {
+    let mut line = String::new();
+    let mut indent = "      ";
+    for word in text.split(' ') {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > WORDS_WIDTH {
+            writeln!(out, "{indent}{line}").ok();
+            line.clear();
+            indent = "        ";
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    writeln!(out, "{indent}{line}").ok();
+}
+
+/// What the AI wrote in the finding at `p`, indented. `said` holds the words already printed (a
+/// finding with several places is a line for each) and `reason` the hold that is already printed.
+fn word_lines<'a>(out: &mut String, p: &'a Place, said: &mut Vec<&'a Words>, reason: Option<&str>) {
+    let Some(words) = &p.words else {
+        return;
+    };
+    if said.contains(&words) {
+        wrapped(out, "the same words as above");
+        return;
+    }
+    said.push(words);
+    if let Some(rule) = &words.written_for {
+        let whose = format!(
+            "these are the words of {rule}; the engine kept only the place of this rule's row"
+        );
+        wrapped(out, &whose);
+    }
+    let parts = [
+        ("title", words.title.as_str(), TITLE_CHARS),
+        ("explanation", &words.explanation, EXPLANATION_CHARS),
+        (
+            "quoted code",
+            words.code.as_deref().unwrap_or_default(),
+            CODE_CHARS,
+        ),
+    ];
+    for (name, text, max) in parts {
+        if !text.trim().is_empty() {
+            wrapped(out, &format!("{name}: {}", shortened(text, max)));
+        }
+    }
+    if let Some(own) = words.ai_severity.as_ref().filter(|own| **own != p.severity) {
+        wrapped(out, &format!("the AI itself rated it {own}"));
+    }
+    if let Some(why) = words.held.as_deref().filter(|why| Some(*why) != reason) {
+        wrapped(out, &format!("held for review: {why}"));
+    }
+}
+
 fn judgement_lines(out: &mut String, j: &Judgement, control: bool) {
     if j.verdict == Verdict::Failed && j.found_severity.is_none() {
         writeln!(
@@ -223,9 +298,18 @@ fn judgement_lines(out: &mut String, j: &Judgement, control: bool) {
     for reason in &j.not_judged {
         writeln!(out, "    {reason}").ok();
     }
+    let mut said = Vec::new();
+    // In a control run a row on the planted place is what the control failed on.
+    let is_held = |p: &Place| p.words.as_ref().is_some_and(|w| w.held.is_some());
+    for p in j.found.iter().filter(|p| control || is_held(p)) {
+        let mark = if control { "of the rule" } else { "held" };
+        writeln!(out, "    {mark}: {}", place_line(p)).ok();
+        word_lines(out, p, &mut said, j.held.as_deref());
+    }
     for p in &j.wrong {
         let mark = if control { "of the rule" } else { "wrong" };
         writeln!(out, "    {mark}: {}", place_line(p)).ok();
+        word_lines(out, p, &mut said, None);
     }
     for d in &j.discarded {
         writeln!(

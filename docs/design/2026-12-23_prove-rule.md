@@ -37,8 +37,8 @@ holds the rule's severity.
 ### Several cases and the right severity
 
 Added on 2026-12-24. The operator reads high and critical closely and only
-skims medium and low, and nothing raises a rating of the agent finder that is too low: a rule's
-`min_severity` is only guidance for it. So a rule is not proven by a fault that is found and rated
+skims medium and low, and a rule's `min_severity` raises a rating of the agent finder that is too
+low only up to that minimum (since 2026-12-25; before, it was only guidance). So a rule is not proven by a fault that is found and rated
 too low.
 
 - The planted case may say `lowest_severity` and `highest_severity`, each optional. They stand on the
@@ -81,7 +81,9 @@ tests cover it. A rule without a case. No `--max-cost-usd`, or an estimate above
 the key and the build check are those of `camerata repeatability`, `--internal` included.
 
 The estimate covers all inspections of all rules together and is printed first. One limit holds for
-all of them: each inspection may spend what is left.
+all of them: each inspection may spend what is left. Since 2026-12-25 the estimate is measured on kept
+proofs, because the one of `camerata inspect` is made for a full list of rules (docs/TECHNICAL.md,
+"Proving one rule"). `right` is not started when its estimate no longer fits under the limit.
 
 ## Judging
 
@@ -113,7 +115,9 @@ all of them: each inspection may spend what is left.
 Each repetition is kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, never in this
 repository: the hash of the rule text, the hash of the case, the models, the backend, the efficiency
 measures, the build, cost, the result, and for `fault` and `right` apart the tokens and whether the
-rule was read alone in one part. A rule is **proven** when its last three judged repetitions with
+rule was read alone in one part. Since 2026-12-25 it also holds what the AI wrote: for each row of the
+tested rule the title, the explanation, its own severity, the quoted code and the reason of a hold,
+and for rows under other rules the title and the explanation. A rule is **proven** when its last three judged repetitions with
 the same rule text, case, models, backend and efficiency measures all pass, for each of its cases and
 with the same models, backend and measures for all of them.
 Its severity is proven by a count of its own, three right ratings in a row for each case that expects

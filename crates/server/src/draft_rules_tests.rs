@@ -153,6 +153,49 @@ async fn a_draft_of_another_project_is_refused_and_replaces_nothing() {
     assert_eq!(rig.state.draft.load(&rig.project), Some(ours));
 }
 
+/// An inspection is the project's the screen shows, whichever one another window opened since. With a
+/// project the server does not have, or with none named while one is open, nothing paid starts.
+#[tokio::test]
+async fn an_inspection_belongs_to_the_project_the_start_names() {
+    let rig = rig(&["me/api"]);
+    let other = rig.state.projects.create("Other", vec![]).expect("one");
+    rig.state.projects.set_active(&other.id);
+    let body = json!({ "repos": ["me/api"], "rules": [], "run_ai_review": false });
+    let start = |id: &str| format!("/api/onboard/audit/start?project_id={id}");
+    let (_, answer) = rig.post(&start(&rig.project), body.clone()).await;
+    let job = answer["job_id"].as_str().expect("a job");
+    let job = rig.state.jobs.get(job).expect("the job");
+    assert_eq!(job.project_id.as_deref(), Some(rig.project.as_str()));
+    for id in ["nobody-has-this-one", ""] {
+        let (status, answer) = rig.post(&start(id), body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{id}: {answer}");
+        assert!(answer["job_id"].is_null(), "{id}: {answer}");
+        assert!(answer["error"].is_string(), "{id}: {answer}");
+    }
+}
+
+/// **Start over** on a screen whose project is no longer the open one drops nothing.
+#[tokio::test]
+async fn only_the_named_project_is_started_over() {
+    let rig = rig(&["me/api"]);
+    let ours = json!({ "viewed_repo": "ours" });
+    rig.save_draft(ours.clone()).await;
+    for id in ["nobody-has-this-one", ""] {
+        let uri = format!("/api/onboard/draft/clear?project_id={id}");
+        let (status, answer) = rig.post(&uri, json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{id}: {answer}");
+        assert_eq!(answer["code"], camerata_api_types::DRAFT_OF_ANOTHER_PROJECT);
+        assert_eq!(rig.state.draft.load(&rig.project), Some(ours.clone()));
+    }
+    let named = format!("/api/onboard/draft/clear?project_id={}", rig.project);
+    for uri in [named.as_str(), "/api/onboard/draft/clear"] {
+        rig.save_draft(ours.clone()).await;
+        let (_, answer) = rig.post(uri, json!({})).await;
+        assert_eq!(answer["ok"], true, "{uri}: {answer}");
+        assert_eq!(rig.state.draft.load(&rig.project), None, "{uri}");
+    }
+}
+
 #[tokio::test]
 async fn complete_keeps_a_saved_rule_the_draft_does_not_know() {
     let rig = rig(&["me/api"]);

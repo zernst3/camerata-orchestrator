@@ -223,7 +223,7 @@ The check does not read these rows. Change is what the file undergoes: edit, del
 | `crates/cli/src/main.rs` | 2,380 | 30 | edit | The `--finder`, `--consensus`, scan model and calibration model flags. `--finder engine` and `--consensus` are refused with a reason; the scan and calibration model flags go. | #525, #527 |
 | `crates/cli/src/inspect_cmd.rs` | 4,797 | 68 | edit | Passes the finder choice and the Engine stage settings into the run. | #527 |
 | `crates/cli/src/inspect_cmd/finder.rs` | 146 | 0 | edit | `FinderArgs`, whose `Default` is Engine (the flag's default is agent). The Engine choice goes; in-process tests built on `FinderArgs::default()` then run the Agent finder. | #527 |
-| `crates/cli/src/prove_rule.rs` | 840 | 0 | edit | Shows the calibration model in the settings of its run through `resolve_calibration_model`; the line goes with the stage. | #527 |
+| `crates/cli/src/prove_rule/estimate.rs` | 159 | 0 | edit | Prices the calibration model in the fallback estimate through `resolve_calibration_model`, as `camerata inspect` does; the field goes with the stage. | #527 |
 | `crates/cli/src/prove_rule/tests_judge.rs` | 208 | 6 | none | Its `"engine"` says who decided which rule a row belongs to, not the Engine finder. |  |
 | `crates/cli/src/run_compare/settings.rs` | 346 | 0 | none | Reads the finder of old runs, so `engine` stays: such a run has no finder model to compare. |  |
 | `crates/cli/src/run_compare/tests_baseline.rs` | 676 | 18 | none | Compares an old run of the Engine finder with one of the Agent finder and expects that the difference is named. |  |
@@ -332,6 +332,7 @@ The check does not read these rows. Change is what the file undergoes: edit, del
 | `crates/ui/src/cockpit/scan/estimate_stage_tests.rs` | 131 | 4 | edit | Two of its tests stub a project with the `engine` finder (`a_raised_stage_effort_raises_the_engine_estimate_on_the_screen` and one pass of `a_saved_effort_that_cannot_be_read_shows_no_estimate`) to show the Engine figure follows each stage's effort (#866). The Engine cases go; the Agent cases stay. | #527 |
 | `crates/ui/src/cockpit/scan/resume_button_tests.rs` | 738 | 12 | edit | Two tests put the project on the Engine finder (`"finder": "engine"`, lines 375 and 481) because run mode is its control. They follow run mode: deleted if it goes with the Engine finder, otherwise rewritten on an Agent project. | #527 |
 | `crates/ui/src/cockpit/scan/held_rows_tests.rs` | 1,690 | 26 | edit | One test puts the project on the Engine finder for its run mode (line 1221); as for `resume_button_tests.rs`. | #527 |
+| `crates/ui/src/cockpit/window_folder_tests.rs` | 539 | 10 | edit | `nothing_that_costs_money_starts_in_another_folder` checks that `rescan_alternatives` starts nothing in another data folder. That one check goes with the client. | #525 |
 | `crates/cli/tests/app_rehearsal_e2e.rs` | 1,409 | 6 | none | Runs the Agent finder (#745). No change. | |
 | `crates/cli/tests/scan_rehearsal_e2e.rs` | 191 | 4 | none | Runs the Agent finder, including the App and CLI parity check of #280 (`tests/rehearsal/mod.rs`). No change. | |
 | `crates/server/tests/self_measurement_parity_e2e.rs` | 896 | 10 | none | Runs with the AI review off, so it never reaches a finder. No change. | |

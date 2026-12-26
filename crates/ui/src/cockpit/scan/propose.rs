@@ -6,16 +6,18 @@
 //! [`ProposeFailure`], so the screen can say why and offer Retry. Nothing here swallows an error.
 
 use super::*;
+use crate::server_line::{try_sent, NotSent, NOT_KNOWN};
 use camerata_ui_core::propose_failure::ProposeFailure;
 
 /// Ask the server to propose rules for `repos`.
 pub(in crate::cockpit) async fn propose_rules(
+    folder: &AppFolder,
     repos: &[String],
 ) -> Result<ScanReportView, ProposeFailure> {
     // Hold a loading guard for the full duration of the request so the background Bombe machine
     // runs while the server reads the repositories.
     let _guard = crate::loading::LoadingGuard::new();
-    propose_rules_with(&reqwest::Client::new(), &crate::bff_base(), repos).await
+    propose_rules_with(&reqwest::Client::new(), &crate::bff_base(), folder, repos).await
 }
 
 /// [`propose_rules`] with the client and the server address given, so a test can set a short
@@ -23,21 +25,25 @@ pub(in crate::cockpit) async fn propose_rules(
 pub(super) async fn propose_rules_with(
     client: &reqwest::Client,
     base: &str,
+    folder: &AppFolder,
     repos: &[String],
 ) -> Result<ScanReportView, ProposeFailure> {
-    let response = client
+    // The report brings the rules the project has already, and the draft keeps it: it has to come
+    // from the window's own folder.
+    let request = client
         .post(format!("{base}/api/onboard/scan"))
-        .json(&serde_json::json!({ "repos": repos }))
-        .send()
-        .await
-        .map_err(|e| {
+        .json(&serde_json::json!({ "repos": repos }));
+    let response = try_sent(base, folder, request).await.map_err(|e| match e {
+        NotSent::Held => ProposeFailure::from_transport(false, true, NOT_KNOWN),
+        NotSent::Lost(e) => {
             let e = e.without_url();
             ProposeFailure::from_transport(
                 e.is_timeout(),
                 e.is_connect() || e.is_request() || e.is_body(),
                 &e.to_string(),
             )
-        })?;
+        }
+    })?;
     let status = response.status();
     if !status.is_success() {
         let said = response.text().await.unwrap_or_default();
@@ -136,18 +142,26 @@ fn partial_note(missing: &[String], report: &ScanReportView) -> Option<String> {
 /// The resume path's own fetch of the report (after "Run what remains" has started its job). It
 /// shows a failure like Propose rules does, so a refusal or an unreadable repository is never
 /// silent here either.
-pub(super) async fn show_resumed_report(repos: &[String], state: ProposeState) {
+pub(super) async fn show_resumed_report(folder: &AppFolder, repos: &[String], state: ProposeState) {
     let _guard = crate::loading::LoadingGuard::new();
-    show_resumed_report_with(&reqwest::Client::new(), &crate::bff_base(), repos, state).await;
+    show_resumed_report_with(
+        &reqwest::Client::new(),
+        &crate::bff_base(),
+        folder,
+        repos,
+        state,
+    )
+    .await;
 }
 
 /// [`show_resumed_report`] with the client and the server address given, for a test.
 pub(super) async fn show_resumed_report_with(
     client: &reqwest::Client,
     base: &str,
+    folder: &AppFolder,
     repos: &[String],
     mut state: ProposeState,
 ) {
-    let result = propose_rules_with(client, base, repos).await;
+    let result = propose_rules_with(client, base, folder, repos).await;
     state.show(result, repos);
 }

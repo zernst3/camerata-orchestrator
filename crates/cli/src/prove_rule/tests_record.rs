@@ -1,6 +1,6 @@
 //! What the kept results add up to.
 
-use super::judge::{Discarded, FiledBy, Judgement, Place, Rated, Rating, Verdict};
+use super::judge::{Discarded, FiledBy, Judgement, Place, Rated, Rating, Verdict, Words};
 use super::record::{
     of_case, of_rule, standing, CaseResult, Entry, SeverityProof, Side, Standing, Usage,
 };
@@ -30,9 +30,11 @@ fn entry(verdict: Verdict) -> Entry {
             rating: None,
             filed_by: None,
             held: None,
+            found: Vec::new(),
             wrong: Vec::new(),
             others: Vec::new(),
             discarded: Vec::new(),
+            not_assessed: Vec::new(),
             skipped: None,
             not_judged: Vec::new(),
         },
@@ -137,6 +139,7 @@ fn a_held_fault_and_a_thrown_out_row_are_said_with_their_reasons() {
             severity: "low".to_string(),
             rule: "ACME-ONE-1".to_string(),
             on: "elsewhere".to_string(),
+            words: None,
         },
         reason: "its headline is a placeholder".to_string(),
     }];
@@ -449,6 +452,7 @@ fn a_wrong_severity_is_said_in_its_own_words() {
         severity: "high".to_string(),
         rule: "ACME-ONE-1".to_string(),
         on: "elsewhere".to_string(),
+        words: None,
     }];
     let (run, _) = said_of(both);
     assert!(
@@ -488,4 +492,146 @@ fn cases_proven_with_different_settings_do_not_prove_the_rule() {
         entries.extend(three("mild", change));
         assert_eq!(of(&entries), (Standing::Proven, SeverityProof::Proven));
     }
+}
+
+/// The text of a run whose one repetition is `e`.
+fn printed(e: Entry, control: bool) -> String {
+    text(&Outcome {
+        control,
+        estimate_usd: 1.0,
+        limit_usd: 2.0,
+        rules: vec![RuleOutcome {
+            rule: e.rule.clone(),
+            runs: vec![e],
+            usage: Usage::none(),
+            standing: not_proven(0),
+            severity: SeverityProof::NoCase,
+            cases: Vec::new(),
+        }],
+        usage: Usage::none(),
+        stopped: None,
+        not_kept: Vec::new(),
+        exit_code: 1,
+    })
+}
+
+fn said_at(at: &str, words: Words) -> Place {
+    Place {
+        side: "right".to_string(),
+        at: at.to_string(),
+        severity: "high".to_string(),
+        rule: "ACME-ONE-1".to_string(),
+        on: "elsewhere".to_string(),
+        words: Some(words),
+    }
+}
+
+#[test]
+fn the_words_of_a_wrong_finding_are_printed_short_and_kept_whole() {
+    let long = "The view hands out every row. ".repeat(40);
+    let words = Words {
+        written_for: None,
+        title: "Everybody reads the view".to_string(),
+        explanation: long.clone(),
+        ai_severity: Some("critical".to_string()),
+        code: Some("create view\n    board as select *".to_string()),
+        held: Some("the quoted code was not found".to_string()),
+    };
+    let mut e = entry(Verdict::Failed);
+    e.judgement.wrong = vec![
+        said_at("acme-one/a.sql:7", words.clone()),
+        said_at("acme-one/a.sql:90", words),
+    ];
+    let kept = serde_json::to_string(&e).expect("a record");
+    assert!(kept.contains(&long), "the record holds the whole text");
+    let said = printed(e, false);
+    for part in [
+        "    wrong: acme-one/a.sql:7 in `right`, high, under ACME-ONE-1 (elsewhere)\n",
+        "      title: Everybody reads the view\n",
+        "      explanation: The view hands out every row. The view",
+        " [...]\n",
+        "      quoted code: create view board as select *\n",
+        "      the AI itself rated it critical\n",
+        "      held for review: the quoted code was not found\n",
+        "      the same words as above\n",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let of_the_words = |l: &&str| l.starts_with("      ");
+    let widest = said.lines().filter(of_the_words).map(|l| l.chars().count());
+    assert!(widest.max() <= Some(100), "{said}");
+    let shown = said.matches("hands out every row").count();
+    assert!((5..20).contains(&shown), "{shown} of 40: {said}");
+}
+
+#[test]
+fn the_words_of_a_held_fault_are_printed_and_those_of_a_found_one_only_kept() {
+    let words = |title: &str, held: Option<&str>| Words {
+        title: title.to_string(),
+        explanation: "It does.".to_string(),
+        held: held.map(str::to_string),
+        ..Words::default()
+    };
+    let why = "the quoted code was not found";
+    let mut e = entry(Verdict::FoundButHeld);
+    e.judgement.held = Some(why.to_string());
+    e.judgement.found = vec![said_at(
+        "acme-one/a.sql:7",
+        words("The held one", Some(why)),
+    )];
+    let said = printed(e, false);
+    assert!(said.contains("    held: acme-one/a.sql:7"), "{said}");
+    assert!(said.contains("      title: The held one\n"), "{said}");
+    assert_eq!(said.matches(why).count(), 1, "said once: {said}");
+
+    let mut e = entry(Verdict::Passed);
+    e.judgement.found = vec![said_at("acme-one/a.sql:7", words("The found one", None))];
+    assert!(!printed(e.clone(), false).contains("The found one"));
+    // A control run fails on it.
+    e.judgement.verdict = Verdict::PulledToTheRule;
+    assert!(printed(e, true).contains("title: The found one"));
+}
+
+#[test]
+fn a_result_kept_before_the_words_were_still_reads() {
+    let mut e = entry(Verdict::Failed);
+    e.judgement.wrong = vec![Place {
+        words: None,
+        ..said_at("acme-one/a.sql:7", Words::default())
+    }];
+    let mut old = serde_json::to_value(&e).expect("a record");
+    let fields = old.as_object_mut().expect("an object");
+    for new in ["found", "not_assessed"] {
+        fields.remove(new).expect("a new field");
+    }
+    assert!(old["wrong"][0].get("words").is_none(), "{old}");
+    let read: Entry = serde_json::from_value(old).expect("it reads");
+    assert_eq!(read, e);
+    let said = printed(read, false);
+    assert!(said.contains("wrong: acme-one/a.sql:7"), "{said}");
+    assert!(!said.contains("title:"), "{said}");
+}
+
+#[test]
+fn words_written_for_another_rule_are_printed_as_its_words() {
+    let words = Words {
+        written_for: Some("ACME-OTHER-1".to_string()),
+        title: "Everybody reads the view".to_string(),
+        ..Words::default()
+    };
+    let mut e = entry(Verdict::Failed);
+    e.judgement.wrong = vec![said_at("acme-one/a.sql:7", words)];
+    let said = printed(e.clone(), false);
+    let whose = "under ACME-ONE-1 (elsewhere)\n      these are the words of ACME-OTHER-1; the \
+                 engine kept only the place of this rule's row\n      title: Everybody";
+    assert!(said.contains(whose), "{said}");
+
+    // A result kept before this was said reads as it did.
+    let mut old = serde_json::to_value(&e).expect("a record");
+    let words = old["wrong"][0]["words"].as_object_mut().expect("words");
+    words.remove("written_for").expect("the new field");
+    let read: Entry = serde_json::from_value(old).expect("it reads");
+    let said = printed(read, false);
+    assert!(said.contains("title: Everybody reads the view"), "{said}");
+    assert!(!said.contains("these are the words of"), "{said}");
 }

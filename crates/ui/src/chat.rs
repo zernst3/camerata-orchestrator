@@ -101,6 +101,7 @@ pub struct ChatBubbleProps {
 
 #[component]
 pub fn ChatBubble(props: ChatBubbleProps) -> Element {
+    let app_folder = camerata_ui::app_folder::use_app_folder_copy();
     let start_open = props.start_open;
     let mut open = use_signal(move || start_open);
     let models_res = use_resource(fetch_models);
@@ -417,7 +418,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                 None
                             };
                             spawn(async move {
-                                persist_chat_choice(&registry, &chosen, project.as_deref()).await;
+                                persist_chat_choice(&app_folder(), &registry, &chosen, project.as_deref()).await;
                             });
                         },
                         // Resilient: chat_model_groups ALWAYS yields at least the current
@@ -583,6 +584,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         // assistant is thinking and stops when the reply returns.
                                         let _guard = crate::loading::LoadingGuard::new();
                                         let run = run_turn(
+                                            app_folder(),
                                             project_open_kd,
                                             catalog_send,
                                             finding_send,
@@ -652,6 +654,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     spawn(async move {
                                         let _guard = crate::loading::LoadingGuard::new();
                                         let run = run_turn(
+                                            app_folder(),
                                             project_open_btn,
                                             catalog_send,
                                             finding_send,

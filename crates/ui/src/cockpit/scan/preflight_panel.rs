@@ -230,14 +230,22 @@ fn failed_line(why: &str) -> String {
     )
 }
 
+/// The html id of [`BUSY_NOTE`].
+const PREFLIGHT_BUSY_ID: &str = "preflight-busy";
+
+/// What the panel says beside a Start that is off because of [`PreflightPanel`]'s `busy`.
+const BUSY_NOTE: &str = "An inspection of this project is running. Start is off until it ends.";
+
 /// The panel. `on_start` sends the inspection; `on_back` closes the panel without sending it.
+/// `busy`: an inspection of the project runs or is being started, so Start is off.
 #[component]
 pub(in crate::cockpit) fn PreflightPanel(
     state: PreflightState,
+    #[props(default)] busy: bool,
     on_start: EventHandler<()>,
     on_back: EventHandler<()>,
 ) -> Element {
-    let allowed = state.start_allowed();
+    let allowed = state.start_allowed() && !busy;
     let nav = try_consume_context::<Signal<CockpitView>>();
     let credential_focus = try_consume_context::<crate::credentials::CredentialFocus>();
     let refusal_text_id = format!("{PREFLIGHT_REFUSAL_ID}-text");
@@ -367,6 +375,9 @@ pub(in crate::cockpit) fn PreflightPanel(
                     }
                 },
             }
+            if busy {
+                p { id: "{PREFLIGHT_BUSY_ID}", class: "preflight-note", "{BUSY_NOTE}" }
+            }
             div { class: "preflight-actions",
                 // A refused plan switches Start off with `aria-disabled`, not `disabled`, so the
                 // button still takes focus and hover: its title and its description are the
@@ -381,6 +392,8 @@ pub(in crate::cockpit) fn PreflightPanel(
                         refusal_text_id
                     } else if key_text.is_some() {
                         PREFLIGHT_KEY_MISSING_ID.to_string()
+                    } else if busy {
+                        PREFLIGHT_BUSY_ID.to_string()
                     },
                     title: refusal_text.clone().or(key_text).unwrap_or_default(),
                     onclick: move |_| {

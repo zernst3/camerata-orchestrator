@@ -74,6 +74,23 @@ pub fn CockpitShell() -> Element {
             own
         }
     };
+    // The data folder of this window, learned at the start from the server it opens on. It stays the
+    // same while projects are opened and closed.
+    let folder = use_context_provider(AppFolder::default);
+    use_future(move || {
+        let folder = folder.clone();
+        async move {
+            while crate::server_line::LINE.holds()
+                || folder.learn(&crate::bff_base()).await.is_err()
+            {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        }
+    });
+    // The inspections that run belong to their projects and cost money, so they are known here,
+    // above the open project: whichever project is opened next, they can be stopped, and their
+    // reports wait for their own.
+    use_context_provider(AuditJobs::default);
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
     // palette), and its popup host. The host draws nothing while the walkthrough is off.
     crate::features::provide();
@@ -87,6 +104,10 @@ pub fn CockpitShell() -> Element {
         crate::walkthrough::WalkthroughHost {}
     }
 }
+
+/// The `data-control` marks of the nav's **Projects** and **Rules**.
+pub(super) const MARK_NAV_PROJECTS: &str = "nav-projects";
+pub(super) const MARK_NAV_RULES: &str = "nav-rules";
 
 /// The cockpit's internal nav: switch between the control surface (stories) and the
 /// routine dashboard. Both are architect tools, so both live in the Enterprise app.
@@ -107,6 +128,7 @@ pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
         div { class: "cockpit-nav",
             button {
                 class: "cockpit-nav-tab back",
+                "data-control": MARK_NAV_PROJECTS,
                 onclick: move |_| {
                     screen.set(CockpitScreen::Projects);
                 },
@@ -127,6 +149,7 @@ pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
             }
             button {
                 class: cls(CockpitView::Rules),
+                "data-control": MARK_NAV_RULES,
                 onclick: move |_| view.set(CockpitView::Rules),
                 "Rules"
             }
@@ -389,17 +412,13 @@ pub fn CockpitApp() -> Element {
     // The active connection (native vs GitHub), shown honestly in the Onboard view.
     let provider_res = use_resource(fetch_provider);
 
-    // Onboard state lifted to app scope so it SURVIVES navigating between cockpit views:
-    // the Phase-1 scan result, and the id of an in-flight async audit job. A background
-    // job keeps running server-side regardless; these let the UI re-attach (resume the
-    // poll, re-show the scan) when the user returns to Onboard instead of losing it.
+    // Onboard state lifted to app scope so it SURVIVES navigating between cockpit views: the
+    // Phase-1 scan result. The inspections that run are the shell's (`AuditJobs`).
     let onboard_scan = use_signal(|| Option::<ScanReportView>::None);
     use_context_provider(|| onboard_scan);
     use_context_provider(DecisionDesks::default);
     let picked_repos = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked_repos));
-    let active_audit_job = use_signal(|| Option::<String>::None);
-    use_context_provider(|| active_audit_job);
     // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets
     // it and switches to Rules, which shows the file and its problem.
     let rule_file_focus = RuleFileFocus(use_signal(|| Option::<RuleFileProblemView>::None));

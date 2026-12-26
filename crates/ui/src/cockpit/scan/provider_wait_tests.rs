@@ -30,7 +30,7 @@ impl Respond for WaitingJob {
         let poll = self.0.fetch_add(1, Ordering::SeqCst);
         let mut body = json!({
             "job": {
-                "status": "running", "done": 0, "total": 3, "findings": [],
+                "project_id": "p-1", "status": "running", "done": 0, "total": 3, "findings": [],
                 "report": null, "message": null,
                 "deterministic": { "tools": [], "done": 0, "total": 0 }
             },

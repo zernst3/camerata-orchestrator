@@ -688,6 +688,7 @@ fn conventions_sheet_tally(xlsx: &[u8]) -> Result<BTreeMap<String, usize>, Strin
             continue;
         }
         let kind = if cell == crate::xlsx_export::CONVENTION_STATUS_FOLLOWED
+            || cell == crate::xlsx_export::CONVENTION_STATUS_FOLLOWED_MOSTLY
             || cell == crate::xlsx_export::CONVENTION_STATUS_SET_BY_REVIEWER
         {
             "convention_observed"

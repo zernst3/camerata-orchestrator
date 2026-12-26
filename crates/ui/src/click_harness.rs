@@ -34,7 +34,8 @@ pub(crate) fn pick_next(folder: &str) {
     });
 }
 
-/// A mounted component and what it drew: its click listeners and its `data-control` marks.
+/// A mounted component and what it drew: its click listeners and its `data-control` and `data-test`
+/// marks.
 pub(crate) struct Mounted {
     pub(crate) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
@@ -59,7 +60,7 @@ impl Mounted {
         for edit in &m.edits {
             match edit {
                 Mutation::SetAttribute {
-                    name: "data-control",
+                    name: "data-control" | "data-test",
                     value: AttributeValue::Text(text),
                     id,
                     ..
@@ -117,7 +118,7 @@ impl Mounted {
             .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
     }
 
-    /// Click the most recently drawn element marked `data-control=<mark>`.
+    /// Click the most recently drawn element with the mark `mark`.
     pub(crate) fn click(&self, mark: &str) {
         let marks = self.marks.borrow();
         let id = self
@@ -135,6 +136,16 @@ impl Mounted {
             .runtime()
             .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
     }
+}
+
+/// `server` has no saved draft. The Inspection screen waits until it knows that, so a stub server
+/// under it must say so.
+pub(crate) async fn no_draft_saved(server: &wiremock::MockServer) {
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/onboard/draft"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::Value::Null))
+        .mount(server)
+        .await;
 }
 
 #[cfg(test)]

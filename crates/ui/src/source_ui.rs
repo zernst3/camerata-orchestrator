@@ -19,6 +19,7 @@
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
 use camerata_api_types::rescan::{RescanRules, CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
+use camerata_ui::app_folder::{use_app_folder, use_app_folder_copy, AppFolder};
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
 use camerata_ui_core::source::{
     confirm_enabled, delta_header_with_importers, refetch_options, RefetchChoice, SourceView,
@@ -27,7 +28,7 @@ use camerata_ui_core::source::{
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::cockpit::CockpitView;
+use crate::cockpit::{to_its_end, AuditJob, AuditJobs, CockpitView};
 use crate::readiness_gate::enc_repo;
 use crate::toast::{push_toast, Toast, ToastKind};
 
@@ -80,6 +81,8 @@ pub struct ApiError {
     /// The rule file a refusal on a rule library that did not load in full (#816) stopped on, for
     /// **Show**.
     pub rule_file: Option<crate::cockpit::RuleFileProblemView>,
+    /// The inspection because of which another one was not started.
+    pub running_job: Option<String>,
 }
 
 impl ApiError {
@@ -88,6 +91,7 @@ impl ApiError {
             code: "network".to_string(),
             message: "Could not reach the Camerata server.".to_string(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -96,6 +100,7 @@ impl ApiError {
             code: "unreadable".to_string(),
             message: "The server returned an unreadable response.".to_string(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -116,6 +121,7 @@ impl ApiError {
             rule_file: body
                 .get("rule_file")
                 .and_then(|f| serde_json::from_value(f.clone()).ok()),
+            running_job: body["running_job"].as_str().map(str::to_string),
         }
     }
 }
@@ -178,6 +184,20 @@ async fn call(request: reqwest::RequestBuilder) -> Result<serde_json::Value, Api
     resp.json().await.map_err(|_| ApiError::unreadable())
 }
 
+/// The same for what deletes, replaces or starts something: it names the data folder of the window
+/// and waits for its own server.
+async fn sent(
+    folder: &AppFolder,
+    request: reqwest::RequestBuilder,
+) -> Result<serde_json::Value, ApiError> {
+    let answer = crate::server_line::sent(folder, request).await;
+    let resp = answer.map_err(|why| ApiError {
+        message: format!("No answer to this request: {why}"),
+        ..ApiError::network()
+    })?;
+    resp.json().await.map_err(|_| ApiError::unreadable())
+}
+
 fn is_ok(body: &serde_json::Value) -> bool {
     body.get("ok").and_then(|b| b.as_bool()).unwrap_or(false)
 }
@@ -194,10 +214,13 @@ pub async fn fetch_source_listing(project_id: &str) -> Option<SourceListing> {
 }
 
 /// Run the deletion guard and get the plan, removing nothing.
-pub async fn preview_delete(project_id: &str, repo: &str) -> Result<DeletePlanView, ApiError> {
-    let body =
-        call(reqwest::Client::new().post(repo_url(project_id, repo, "source/delete-preview")))
-            .await?;
+pub async fn preview_delete(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+) -> Result<DeletePlanView, ApiError> {
+    let request = reqwest::Client::new().post(repo_url(project_id, repo, "source/delete-preview"));
+    let body = sent(folder, request).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(
             &body,
@@ -213,12 +236,14 @@ pub async fn preview_delete(project_id: &str, repo: &str) -> Result<DeletePlanVi
 /// Delete the source. `confirm` is the text the operator typed; the server compares it to the
 /// repo name itself, so the button gate in the UI is a convenience, never the guard.
 pub async fn delete_source(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     confirm: &str,
     include_uncommitted: bool,
 ) -> Result<DeleteDone, ApiError> {
-    let body = call(
+    let body = sent(
+        folder,
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "source/delete"))
             .json(&serde_json::json!({
@@ -290,6 +315,7 @@ pub async fn probe_remote(project_id: &str, repo: &str) -> Result<RemoteProbe, A
 
 /// Clone the repo back. `inspected_sha` is only read for [`RefetchChoice::Inspected`].
 pub async fn refetch_source(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     choice: RefetchChoice,
@@ -301,7 +327,8 @@ pub async fn refetch_source(
         }
         _ => serde_json::json!({ "kind": "latest" }),
     };
-    let body = call(
+    let body = sent(
+        folder,
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "source/refetch"))
             .json(&serde_json::json!({ "target": target })),
@@ -346,18 +373,24 @@ pub const CTRL_READ_IMPORTERS: &str = "read-importers";
 
 /// Start the delta retest of everything that changed since the inspection, reading the changed
 /// files only. A Fix verification (the unit's retest) calls this: it never widens its scope.
-pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarted, ApiError> {
-    rescan_request(project_id, repo, serde_json::json!({})).await
+pub async fn rescan_changes(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+) -> Result<RescanStarted, ApiError> {
+    rescan_request(folder, project_id, repo, serde_json::json!({})).await
 }
 
 /// The Workspace card's **Rescan changes**, with its **Also read files that import a changed
 /// file** setting (#791).
 pub async fn rescan_changes_with(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     read_importers: bool,
 ) -> Result<RescanStarted, ApiError> {
     rescan_request(
+        folder,
         project_id,
         repo,
         serde_json::json!({ "read_importers": read_importers }),
@@ -366,11 +399,13 @@ pub async fn rescan_changes_with(
 }
 
 async fn rescan_request(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     request: serde_json::Value,
 ) -> Result<RescanStarted, ApiError> {
-    let body = call(
+    let body = sent(
+        folder,
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "rescan-changes"))
             .json(&request),
@@ -648,6 +683,7 @@ pub fn DeleteSourceModalView(
 /// The collapsed "Danger zone" of a card whose source is on disk, and the modal it opens.
 #[component]
 pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>) -> Element {
+    let folder = use_app_folder();
     let toasts = use_toasts();
     let mut open = use_signal(|| false);
     let mut plan = use_signal(|| Option::<DeletePlanView>::None);
@@ -659,9 +695,9 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     let mut result_note = use_signal(|| Option::<String>::None);
 
     let start_preview = {
-        let (pid, rp) = (project_id.clone(), repo.clone());
+        let (folder, pid, rp) = (folder.clone(), project_id.clone(), repo.clone());
         move |_| {
-            let (pid, rp) = (pid.clone(), rp.clone());
+            let (folder, pid, rp) = (folder.clone(), pid.clone(), rp.clone());
             plan.set(None);
             typed.set(String::new());
             ticked.set(false);
@@ -670,7 +706,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
             result_note.set(None);
             open.set(true);
             spawn(async move {
-                match preview_delete(&pid, &rp).await {
+                match preview_delete(&folder, &pid, &rp).await {
                     Ok(p) => plan.set(Some(p)),
                     Err(e) => refusal.set(Some(e.message)),
                 }
@@ -681,11 +717,12 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     let confirm = {
         let (pid, rp) = (project_id, repo.clone());
         move |()| {
+            let folder = folder.clone();
             let (pid, rp, text, include) = (pid.clone(), rp.clone(), typed(), ticked());
             busy.set(true);
             refusal.set(None);
             spawn(async move {
-                match delete_source(&pid, &rp, &text, include).await {
+                match delete_source(&folder, &pid, &rp, &text, include).await {
                     Ok(done) => {
                         let record = fetch_record_text(&pid, &done.record_id)
                             .await
@@ -867,6 +904,7 @@ pub fn RefetchFlow(
     inspected_at: Option<String>,
     on_done: EventHandler<RefetchDone>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let nav = try_consume_context::<Signal<CockpitView>>();
     let mut open = use_signal(|| false);
     let mut probe = use_signal(|| ProbeState::Loading);
@@ -905,7 +943,7 @@ pub fn RefetchFlow(
             busy.set(true);
             error.set(None);
             spawn(async move {
-                match refetch_source(&pid, &rp, picked, sha.as_deref()).await {
+                match refetch_source(&app_folder(), &pid, &rp, picked, sha.as_deref()).await {
                     Ok(done) => {
                         open.set(false);
                         on_done.call(done);
@@ -957,6 +995,7 @@ pub fn FinishDeleting(
     /// line (this control is gone then).
     on_done: EventHandler<String>,
 ) -> Element {
+    let folder = use_app_folder();
     let mut confirming = use_signal(|| false);
     let mut typed = use_signal(String::new);
     let mut busy = use_signal(|| false);
@@ -966,6 +1005,7 @@ pub fn FinishDeleting(
     let confirm = {
         let (pid, rp) = (project_id, repo.clone());
         move |_| {
+            let folder = folder.clone();
             let (pid, rp, text) = (pid.clone(), rp.clone(), typed());
             // The button is disabled until the name matches; the handler holds the same line.
             if text != rp || busy() {
@@ -973,7 +1013,7 @@ pub fn FinishDeleting(
             }
             busy.set(true);
             spawn(async move {
-                let outcome = match delete_source(&pid, &rp, &text, false).await {
+                let outcome = match delete_source(&folder, &pid, &rp, &text, false).await {
                     Ok(done) => match done.partial_message {
                         None => Ok("The remaining Claude Code session files were removed from this machine.".to_string()),
                         Some(why) => Err(why),
@@ -1110,7 +1150,8 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
 pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let toasts = use_toasts();
     let nav = try_consume_context::<Signal<CockpitView>>();
-    let job = try_consume_context::<Signal<Option<String>>>();
+    let jobs = try_consume_context::<AuditJobs>();
+    let app_folder = use_app_folder_copy();
     let mut busy = use_signal(|| false);
     let mut read_importers = use_signal(|| false);
     // The refusal of the last press when the rule library did not load in full (#816): the same
@@ -1118,16 +1159,20 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let mut refused = use_signal(|| Option::<ApiError>::None);
     // The last press's answer when only the rules changed (#1635), inline for the same reason.
     let mut rules_answer = use_signal(|| Option::<RescanRules>::None);
+    let starting = {
+        let project_id = project_id.clone();
+        move || busy() || jobs.is_some_and(|jobs| jobs.is_starting(Some(&project_id)))
+    };
     rsx! {
         RescanControls {
-            busy: busy(),
+            busy: starting(),
             read_importers: read_importers(),
             refused: refused(),
             rules: rules_answer(),
             on_read_importers: move |_| read_importers.toggle(),
             on_rescan: move |_| {
                 // A second press that lands before the button is drawn as busy starts nothing.
-                if busy() {
+                if starting() {
                     return;
                 }
                 let (pid, rp) = (project_id.clone(), repo.clone());
@@ -1138,17 +1183,34 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
                     let _guard = crate::loading::LoadingGuard::new();
-                    match rescan_changes_with(&pid, &rp, read_importers()).await {
+                    let (folder, read_importers) = (app_folder(), read_importers());
+                    // The job is kept even when this screen is left before the answer, and so is
+                    // the one because of which the rescan is refused.
+                    let of = pid.clone();
+                    let start = async move {
+                        let started = rescan_changes_with(&folder, &pid, &rp, read_importers).await;
+                        let id = match &started {
+                            Ok(RescanStarted::Job { job_id, .. }) => Some(job_id),
+                            Ok(_) => None,
+                            Err(refused) => refused.running_job.as_ref(),
+                        };
+                        if let (Some(jobs), Some(id)) = (jobs, id) {
+                            jobs.keep(AuditJob::new(&folder, &pid, id));
+                        }
+                        started
+                    };
+                    let started = match jobs {
+                        Some(jobs) => jobs.starting(of, start).await,
+                        None => to_its_end(start).await,
+                    };
+                    match started {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
                             NOTHING_CHANGED,
                         ),
                         Ok(RescanStarted::RulesDiffer(rules)) => rules_answer.set(Some(rules)),
-                        Ok(RescanStarted::Job { job_id, header, rules }) => {
-                            if let Some(mut job) = job {
-                                job.set(Some(job_id));
-                            }
+                        Ok(RescanStarted::Job { header, rules, .. }) => {
                             push_toast(toasts, ToastKind::Info, header);
                             if let Some(rules) = rules {
                                 push_toast(toasts, ToastKind::Info, rules);
@@ -1156,7 +1218,13 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                             go_to(nav, CockpitView::Onboard);
                         }
                         Err(e) if e.code == RULE_LIBRARY_REFUSAL_CODE => refused.set(Some(e)),
-                        Err(e) => push_toast(toasts, ToastKind::Error, e.message),
+                        Err(e) => {
+                            push_toast(toasts, ToastKind::Error, e.message);
+                            // It is on the Inspection screen, with its Stop.
+                            if e.running_job.is_some() {
+                                go_to(nav, CockpitView::Onboard);
+                            }
+                        }
                     }
                     busy.set(false);
                 });
@@ -1796,6 +1864,7 @@ mod tests {
                 code: "no_token".to_string(),
                 message: "No GitHub token is set. Add one under Credentials.".to_string(),
                 rule_file: None,
+                running_job: None,
             }),
             None,
         );
@@ -1808,6 +1877,7 @@ mod tests {
                 code: "network".to_string(),
                 message: "could not resolve host".to_string(),
                 rule_file: None,
+                running_job: None,
             }),
             None,
         );
@@ -1838,6 +1908,12 @@ mod tests {
         (server, env)
     }
 
+    async fn posts(server: &wiremock::MockServer) -> Vec<wiremock::Request> {
+        let mut requests = server.received_requests().await.unwrap();
+        requests.retain(|r| r.method.as_str() == "POST");
+        requests
+    }
+
     #[tokio::test]
     #[serial_test::serial(process_env)]
     async fn preview_delete_returns_the_plan_or_the_servers_refusal() {
@@ -1851,7 +1927,9 @@ mod tests {
             }}),
         )
         .await;
-        let plan = preview_delete("p1", "acme/app").await.expect("plan");
+        let plan = preview_delete(&AppFolder::default(), "p1", "acme/app")
+            .await
+            .expect("plan");
         assert_eq!(plan.item_view.len(), 1);
 
         let (_server, _env) = mounted(
@@ -1862,7 +1940,9 @@ mod tests {
                 "message": "A scan of acme/app is running. Wait for it to finish." }),
         )
         .await;
-        let err = preview_delete("p1", "acme/app").await.expect_err("refused");
+        let err = preview_delete(&AppFolder::default(), "p1", "acme/app")
+            .await
+            .expect_err("refused");
         assert_eq!(err.code, "scan_in_progress");
         assert!(err.message.contains("Wait for it to finish"));
     }
@@ -1877,13 +1957,13 @@ mod tests {
             serde_json::json!({ "ok": true, "record": { "id": "del-1" }, "status": {} }),
         )
         .await;
-        let done = delete_source("p1", "acme/app", "acme/app", true)
+        let done = delete_source(&AppFolder::default(), "p1", "acme/app", "acme/app", true)
             .await
             .expect("deleted");
         assert_eq!(done.record_id, "del-1");
         assert_eq!(done.partial_message, None);
         let sent: serde_json::Value =
-            serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+            serde_json::from_slice(&posts(&server).await[0].body).unwrap();
         assert_eq!(sent["confirm"], "acme/app");
         assert_eq!(sent["include_uncommitted"], true);
 
@@ -1896,7 +1976,7 @@ mod tests {
                 "message": "1 location could not be removed; see the record." }),
         )
         .await;
-        let partial = delete_source("p1", "acme/app", "acme/app", false)
+        let partial = delete_source(&AppFolder::default(), "p1", "acme/app", "acme/app", false)
             .await
             .expect("record");
         assert_eq!(partial.record_id, "del-2");
@@ -1914,7 +1994,7 @@ mod tests {
                 "message": "The typed name does not match." }),
         )
         .await;
-        let err = delete_source("p1", "acme/app", "nope", false)
+        let err = delete_source(&AppFolder::default(), "p1", "acme/app", "nope", false)
             .await
             .expect_err("refused");
         assert_eq!(err.message, "The typed name does not match.");
@@ -1931,21 +2011,34 @@ mod tests {
         )
         .await;
         let sha = "3f2a9c14e0b7aaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let done = refetch_source("p1", "acme/app", RefetchChoice::Inspected, Some(sha))
-            .await
-            .expect("fetched");
+        let done = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Inspected,
+            Some(sha),
+        )
+        .await
+        .expect("fetched");
         assert_eq!(done.renamed_to.as_deref(), Some("acme/app2"));
         let sent: serde_json::Value =
-            serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+            serde_json::from_slice(&posts(&server).await[0].body).unwrap();
         assert_eq!(
             sent["target"],
             serde_json::json!({ "kind": "commit", "sha": sha })
         );
 
         // Latest never sends a sha, even when one is known.
-        let _ = refetch_source("p1", "acme/app", RefetchChoice::Latest, Some(sha)).await;
+        let _ = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Latest,
+            Some(sha),
+        )
+        .await;
         let sent: serde_json::Value =
-            serde_json::from_slice(&server.received_requests().await.unwrap()[1].body).unwrap();
+            serde_json::from_slice(&posts(&server).await[1].body).unwrap();
         assert_eq!(sent["target"], serde_json::json!({ "kind": "latest" }));
 
         // The latest clone is in place; only the requested commit was unavailable.
@@ -1957,9 +2050,15 @@ mod tests {
                 "message": "The inspected commit is not reachable.", "status": {} }),
         )
         .await;
-        let notice = refetch_source("p1", "acme/app", RefetchChoice::Inspected, Some(sha))
-            .await
-            .expect("latest was fetched");
+        let notice = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Inspected,
+            Some(sha),
+        )
+        .await
+        .expect("latest was fetched");
         assert!(notice.notice.unwrap().contains("not reachable"));
 
         let (_server, _env) = mounted(
@@ -1969,9 +2068,15 @@ mod tests {
             serde_json::json!({ "ok": false, "code": "auth_failed", "message": "GitHub refused the token." }),
         )
         .await;
-        let err = refetch_source("p1", "acme/app", RefetchChoice::Latest, None)
-            .await
-            .expect_err("refused");
+        let err = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Latest,
+            None,
+        )
+        .await
+        .expect_err("refused");
         assert_eq!(err.code, "auth_failed");
     }
 
@@ -1988,7 +2093,9 @@ mod tests {
         )
         .await;
         assert_eq!(
-            rescan_changes("p1", "acme/app").await.expect("started"),
+            rescan_changes(&AppFolder::default(), "p1", "acme/app")
+                .await
+                .expect("started"),
             RescanStarted::Job {
                 job_id: "job-9".to_string(),
                 header: "Delta retest of changes since 3f2a9c1 (14 commits, 6 files changed)"
@@ -2005,7 +2112,9 @@ mod tests {
         )
         .await;
         assert_eq!(
-            rescan_changes("p1", "acme/app").await.expect("ok"),
+            rescan_changes(&AppFolder::default(), "p1", "acme/app")
+                .await
+                .expect("ok"),
             RescanStarted::NothingChanged
         );
     }
@@ -2169,7 +2278,7 @@ mod tests {
         click_on(&vdom, marks.get("fd-confirm"));
         pump_marks(&mut vdom, &mut marks, 500).await;
 
-        let sent = server.received_requests().await.unwrap();
+        let sent = posts(&server).await;
         assert_eq!(sent.len(), 1, "one delete is sent");
         let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
         assert_eq!(body["confirm"], "acme/app");

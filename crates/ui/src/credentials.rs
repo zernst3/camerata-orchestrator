@@ -7,7 +7,10 @@
 //!
 //! Rendered as a tab inside [`crate::cockpit::CockpitApp`] (see `CockpitView::Credentials`).
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 use camerata_api_types::project::ProjectBackend;
 use camerata_ui_core::backend::{show_api_key_warning, ProjectBackendExt};
@@ -100,13 +103,18 @@ async fn fetch_backend_settings() -> Option<BackendSettingsView> {
 /// server-echoed (backend, api_key_present) on success. `None` on any transport/parse error or
 /// non-2xx. This setting affects ONLY the chatbox — it is never read by any project's scan or
 /// governed dev loop, which resolve from that project's own `Project.backend` instead.
-async fn set_chat_backend(backend: ProjectBackend) -> Option<(ProjectBackend, bool)> {
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/settings/chat-backend", crate::bff_base()))
-        .json(&serde_json::json!({ "backend": backend.as_wire() }))
-        .send()
-        .await
-        .ok()?;
+async fn set_chat_backend(
+    folder: &AppFolder,
+    backend: ProjectBackend,
+) -> Option<(ProjectBackend, bool)> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/settings/chat-backend", crate::bff_base()))
+            .json(&serde_json::json!({ "backend": backend.as_wire() })),
+    )
+    .await
+    .ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -120,14 +128,16 @@ async fn set_chat_backend(backend: ProjectBackend) -> Option<(ProjectBackend, bo
     Some((backend, api_key_present))
 }
 
-async fn post_credential(name: &str, value: &str) -> Result<String, String> {
+async fn post_credential(folder: &AppFolder, name: &str, value: &str) -> Result<String, String> {
     let body = serde_json::json!({ "value": value });
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/credentials/{name}", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/credentials/{name}", crate::bff_base()))
+            .json(&body),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     let status = resp.status();
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     if status.is_success() {
@@ -147,12 +157,13 @@ async fn post_credential(name: &str, value: &str) -> Result<String, String> {
 /// `DELETE /api/credentials/{name}` — remove a saved credential. A credential saved in the app
 /// takes precedence over its environment variable, so removing it is how a user hands the
 /// credential back to the environment (or clears it altogether).
-async fn delete_credential(name: &str) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .delete(format!("{}/api/credentials/{name}", crate::bff_base()))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+async fn delete_credential(folder: &AppFolder, name: &str) -> Result<(), String> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new().delete(format!("{}/api/credentials/{name}", crate::bff_base())),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     let status = resp.status();
     if status.is_success() {
         return Ok(());
@@ -190,15 +201,16 @@ struct RefreshRegistryResp {
 /// (server unreachable); the endpoint itself always returns 200, so a missing key is a
 /// normal `Some(RefreshRegistryResp { attempted: false, openrouter_count: 0 })`, not an
 /// error.
-async fn refresh_openrouter_registry() -> Option<RefreshRegistryResp> {
-    reqwest::Client::new()
-        .post(format!("{}/api/models/registry/refresh", crate::bff_base()))
-        .send()
-        .await
-        .ok()?
-        .json::<RefreshRegistryResp>()
-        .await
-        .ok()
+async fn refresh_openrouter_registry(folder: &AppFolder) -> Option<RefreshRegistryResp> {
+    sent(
+        folder,
+        reqwest::Client::new().post(format!("{}/api/models/registry/refresh", crate::bff_base())),
+    )
+    .await
+    .ok()?
+    .json::<RefreshRegistryResp>()
+    .await
+    .ok()
 }
 
 /// Refresh-button state machine. `Done`'s `attempted` flag distinguishes "fetched zero
@@ -220,6 +232,7 @@ enum RefreshStatus {
 /// next time they load or are reopened.
 #[component]
 fn OpenRouterModelsRefresh() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut status = use_signal(|| RefreshStatus::Idle);
     let is_loading = status() == RefreshStatus::Loading;
@@ -262,7 +275,7 @@ fn OpenRouterModelsRefresh() -> Element {
                     onclick: move |_| {
                         status.set(RefreshStatus::Loading);
                         spawn(async move {
-                            match refresh_openrouter_registry().await {
+                            match refresh_openrouter_registry(&app_folder()).await {
                                 Some(resp) => {
                                     status.set(RefreshStatus::Done {
                                         count: resp.openrouter_count,
@@ -317,18 +330,19 @@ struct AnthropicRefreshRegistryResp {
 /// list using whatever Anthropic key is currently saved. `None` only on a transport/parse
 /// failure; the endpoint itself always returns 200 (fail-soft), so a missing key is a
 /// normal `Some(AnthropicRefreshRegistryResp { attempted: false, anthropic_count: 0 })`.
-async fn refresh_anthropic_registry() -> Option<AnthropicRefreshRegistryResp> {
-    reqwest::Client::new()
-        .post(format!(
+async fn refresh_anthropic_registry(folder: &AppFolder) -> Option<AnthropicRefreshRegistryResp> {
+    sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/models/registry/refresh/anthropic",
             crate::bff_base()
-        ))
-        .send()
-        .await
-        .ok()?
-        .json::<AnthropicRefreshRegistryResp>()
-        .await
-        .ok()
+        )),
+    )
+    .await
+    .ok()?
+    .json::<AnthropicRefreshRegistryResp>()
+    .await
+    .ok()
 }
 
 /// Mirrors [`RefreshStatus`] for the Anthropic live-model refresh control.
@@ -346,6 +360,7 @@ enum AnthropicRefreshStatus {
 /// Mirrors [`OpenRouterModelsRefresh`]'s Idle → Loading → Done/Failed shape.
 #[component]
 fn AnthropicModelsRefresh() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut status = use_signal(|| AnthropicRefreshStatus::Idle);
     let is_loading = status() == AnthropicRefreshStatus::Loading;
@@ -392,7 +407,7 @@ fn AnthropicModelsRefresh() -> Element {
                     onclick: move |_| {
                         status.set(AnthropicRefreshStatus::Loading);
                         spawn(async move {
-                            match refresh_anthropic_registry().await {
+                            match refresh_anthropic_registry(&app_folder()).await {
                                 Some(resp) => {
                                     status.set(AnthropicRefreshStatus::Done {
                                         count: resp.anthropic_count,
@@ -538,13 +553,15 @@ async fn fetch_chat_input_cap() -> Option<ChatInputCapView> {
 
 /// Save the limit via `POST /api/settings/chat-input-cap` (`None` restores the default). Returns
 /// the limit now in effect.
-async fn save_chat_input_cap(tokens: Option<u64>) -> Option<u64> {
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/settings/chat-input-cap", crate::bff_base()))
-        .json(&serde_json::json!({ "tokens": tokens }))
-        .send()
-        .await
-        .ok()?;
+async fn save_chat_input_cap(folder: &AppFolder, tokens: Option<u64>) -> Option<u64> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/settings/chat-input-cap", crate::bff_base()))
+            .json(&serde_json::json!({ "tokens": tokens })),
+    )
+    .await
+    .ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -571,6 +588,7 @@ pub(crate) fn parse_chat_input_cap(typed: &str) -> Result<Option<u64>, String> {
 /// it the chat refuses before calling the model and says by how much.
 #[component]
 fn ChatInputCapSettings() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut view_res = use_resource(fetch_chat_input_cap);
     let mut typed = use_signal(String::new);
@@ -615,7 +633,7 @@ fn ChatInputCapSettings() -> Element {
                             Ok(tokens) => {
                                 saving.set(true);
                                 spawn(async move {
-                                    match save_chat_input_cap(tokens).await {
+                                    match save_chat_input_cap(&app_folder(), tokens).await {
                                         Some(n) => {
                                             push_toast(
                                                 toasts,
@@ -664,6 +682,7 @@ fn ChatInputCapSettings() -> Element {
 /// warning reads the key again.
 #[component]
 fn ChatBackendSettings(revision: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut settings_res = use_resource(move || {
         let _ = revision();
@@ -712,7 +731,7 @@ fn ChatBackendSettings(revision: Signal<u32>) -> Element {
                             if is_active { return; }
                             saving.set(true);
                             spawn(async move {
-                                match set_chat_backend(backend).await {
+                                match set_chat_backend(&app_folder(), backend).await {
                                     Some((b, _)) => {
                                         push_toast(
                                             toasts,
@@ -899,6 +918,7 @@ fn CredentialRow(
     toasts: Signal<Vec<crate::toast::Toast>>,
     on_saved: EventHandler<()>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut input_val = use_signal(String::new);
     let mut saving = use_signal(|| false);
     let mut removing = use_signal(|| false);
@@ -972,7 +992,7 @@ fn CredentialRow(
                             let name = name.clone();
                             saving.set(true);
                             spawn(async move {
-                                match post_credential(&name, &value).await {
+                                match post_credential(&app_folder(), &name, &value).await {
                                     Ok(masked) => {
                                         push_toast(
                                             toasts,
@@ -1007,7 +1027,7 @@ fn CredentialRow(
                                 let name = name.clone();
                                 removing.set(true);
                                 spawn(async move {
-                                    match delete_credential(&name).await {
+                                    match delete_credential(&app_folder(), &name).await {
                                         Ok(()) => {
                                             push_toast(
                                                 toasts,
@@ -1101,7 +1121,9 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let result = super::post_credential("openrouter_api_key", "sk-secret-123").await;
+        let result =
+            super::post_credential(&AppFolder::default(), "openrouter_api_key", "sk-secret-123")
+                .await;
 
         assert_eq!(result, Ok("sk-s••••".to_string()));
     }
@@ -1134,9 +1156,12 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        assert_eq!(super::delete_credential("anthropic_api_key").await, Ok(()));
         assert_eq!(
-            super::delete_credential("github_token").await,
+            super::delete_credential(&AppFolder::default(), "anthropic_api_key").await,
+            Ok(())
+        );
+        assert_eq!(
+            super::delete_credential(&AppFolder::default(), "github_token").await,
             Err("keychain locked".to_string())
         );
     }
@@ -1160,7 +1185,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let result = super::post_credential("github_token", "bad").await;
+        let result = super::post_credential(&AppFolder::default(), "github_token", "bad").await;
 
         assert_eq!(result, Err("invalid token format".to_string()));
     }
@@ -1187,7 +1212,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::set_chat_backend(ProjectBackend::Api).await;
+        let out = super::set_chat_backend(&AppFolder::default(), ProjectBackend::Api).await;
 
         let (backend, key) = out.expect("backend echo parsed");
         assert_eq!(backend, ProjectBackend::Api);
@@ -1213,7 +1238,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::set_chat_backend(ProjectBackend::Api).await;
+        let out = super::set_chat_backend(&AppFolder::default(), ProjectBackend::Api).await;
 
         assert!(out.is_none(), "a 400 collapses to None");
     }
@@ -1266,7 +1291,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::refresh_openrouter_registry().await;
+        let out = super::refresh_openrouter_registry(&AppFolder::default()).await;
 
         let resp = out.expect("refresh response parsed");
         assert_eq!(resp.openrouter_count, 345);
@@ -1295,7 +1320,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::refresh_openrouter_registry().await;
+        let out = super::refresh_openrouter_registry(&AppFolder::default()).await;
 
         let resp = out.expect("a 200 with attempted:false must still parse as Some");
         assert_eq!(resp.openrouter_count, 0);
@@ -1309,7 +1334,7 @@ mod tests {
     async fn refresh_openrouter_registry_returns_none_when_server_unreachable() {
         // An address nothing is listening on — no MockServer mounted.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
-        let out = super::refresh_openrouter_registry().await;
+        let out = super::refresh_openrouter_registry(&AppFolder::default()).await;
 
         assert!(out.is_none(), "an unreachable server collapses to None");
     }
@@ -1336,7 +1361,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::refresh_anthropic_registry().await;
+        let out = super::refresh_anthropic_registry(&AppFolder::default()).await;
 
         let resp = out.expect("refresh response parsed");
         assert_eq!(resp.anthropic_count, 4);
@@ -1365,7 +1390,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::refresh_anthropic_registry().await;
+        let out = super::refresh_anthropic_registry(&AppFolder::default()).await;
 
         let resp = out.expect("a 200 with attempted:false must still parse as Some");
         assert!(!resp.attempted);
@@ -1378,7 +1403,7 @@ mod tests {
     async fn refresh_anthropic_registry_returns_none_when_server_unreachable() {
         // An address nothing is listening on — no MockServer mounted.
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
-        let out = super::refresh_anthropic_registry().await;
+        let out = super::refresh_anthropic_registry(&AppFolder::default()).await;
 
         assert!(out.is_none(), "an unreachable server collapses to None");
     }

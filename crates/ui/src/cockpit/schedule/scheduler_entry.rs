@@ -13,6 +13,7 @@ use camerata_api_types::scheduler_entry::{
     SchedulerEntryView, DIALOG_AFTER_INTERVAL, DIALOG_COMMAND, DIALOG_INTRO, INSTALL_ROUTE,
     REMOVE_QUESTION, REMOVE_ROUTE, ROUTE, ROW_NAME,
 };
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
 // The `data-control` marks the click tests find controls by. Named here, not written inline: an
@@ -84,11 +85,13 @@ pub(crate) async fn fetch_entry() -> Option<SchedulerEntryView> {
 /// server sees it after the refusal (`None` when the server did not say).
 type Outcome = Result<SchedulerEntryView, (String, Option<SchedulerEntryView>)>;
 
-async fn post(route: &str, body: &impl serde::Serialize, refused: fn(&str) -> String) -> Outcome {
-    let resp = reqwest::Client::new()
-        .post(url(route))
-        .json(body)
-        .send()
+async fn post(
+    folder: &AppFolder,
+    route: &str,
+    body: &impl serde::Serialize,
+    refused: fn(&str) -> String,
+) -> Outcome {
+    let resp = crate::server_line::sent(folder, reqwest::Client::new().post(url(route)).json(body))
         .await
         .map_err(|_| (refused(NO_ANSWER), None))?;
     if resp.status().is_success() {
@@ -104,8 +107,9 @@ async fn post(route: &str, body: &impl serde::Serialize, refused: fn(&str) -> St
 }
 
 /// `POST` install with the text the dialog showed.
-pub(crate) async fn install_entry(shown_text: String) -> Outcome {
+pub(crate) async fn install_entry(folder: &AppFolder, shown_text: String) -> Outcome {
     post(
+        folder,
         INSTALL_ROUTE,
         &InstallReq { shown_text },
         camerata_api_types::scheduler_entry::not_installed_because,
@@ -114,8 +118,9 @@ pub(crate) async fn install_entry(shown_text: String) -> Outcome {
 }
 
 /// `POST` remove, confirmed: the owner clicked **Remove** in the question.
-pub(crate) async fn remove_entry() -> Outcome {
+pub(crate) async fn remove_entry(folder: &AppFolder) -> Outcome {
     post(
+        folder,
         REMOVE_ROUTE,
         &RemoveReq { confirmed: true },
         camerata_api_types::scheduler_entry::not_removed_because,
@@ -137,6 +142,7 @@ enum Dialog {
 /// The Scheduler entry row and its dialogs.
 #[component]
 pub(crate) fn SchedulerEntryRow() -> Element {
+    let app_folder = use_app_folder_copy();
     let mut reload = use_signal(|| 0u32);
     let loaded = use_resource(move || {
         let _ = reload();
@@ -280,7 +286,7 @@ pub(crate) fn SchedulerEntryRow() -> Element {
                             error.set(None);
                             let text = text.clone();
                             spawn(async move {
-                                match install_entry(text).await {
+                                match install_entry(&app_folder(), text).await {
                                     Ok(v) => {
                                         view.set(Some(v));
                                         dialog.set(None);
@@ -353,7 +359,7 @@ pub(crate) fn SchedulerEntryRow() -> Element {
                                     busy.set(true);
                                     error.set(None);
                                     spawn(async move {
-                                        match remove_entry().await {
+                                        match remove_entry(&app_folder()).await {
                                             Ok(v) => {
                                                 view.set(Some(v));
                                                 dialog.set(None);

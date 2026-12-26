@@ -286,6 +286,7 @@ pub(super) fn ClientNameField(
     initial: String,
     #[props(default)] disabled: bool,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut name = use_signal(|| initial.clone());
     let blank = name().trim().is_empty();
@@ -305,7 +306,7 @@ pub(super) fn ClientNameField(
                     let pid = project_id.clone();
                     let value = name();
                     spawn(async move {
-                        match super::set_client_name(&pid, &value).await {
+                        match super::set_client_name(&app_folder(), &pid, &value).await {
                             Ok(()) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Client name saved."),
                             Err(msg) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg),
                         }

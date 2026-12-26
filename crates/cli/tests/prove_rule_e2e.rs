@@ -465,6 +465,25 @@ fn it_fails_when_nothing_or_the_look_alike_is_reported() {
         assert_eq!(done.verdicts(), [Verdict::Failed]);
         let judged = &done.outcome().rules[0].runs[0].judgement;
         assert_eq!(judged.wrong[0].on, "look-alike", "{judged:?}");
+        // What the finder wrote is in the kept record, and printed for the wrong one.
+        let kept = record::read(RULE).unwrap();
+        let kept = &kept.last().unwrap().judgement;
+        assert_eq!(kept.found.len(), 1, "{kept:?}");
+        for (place, code) in [(&kept.found[0], FAULTY), (&kept.wrong[0], ALIKE)] {
+            let words = place.words.as_ref().expect("the words are kept");
+            assert_eq!(words.title, "Every other request waits for the carrier");
+            assert!(
+                words.explanation.contains("the process answers nobody"),
+                "{words:?}"
+            );
+            assert_eq!(words.ai_severity.as_deref(), Some("high"));
+            assert_eq!(words.code.as_deref(), Some(code));
+        }
+        let text = camerata::prove_rule::report::text(done.outcome());
+        assert!(
+            text.contains("      title: Every other request waits for the carrier"),
+            "{text}"
+        );
     });
 }
 
@@ -693,6 +712,62 @@ fn a_repetition_the_limit_has_no_room_for_is_not_started() {
     });
 }
 
+/// One repetition whose `fault` costs `times` its estimate, under a limit that just holds the
+/// estimate of the repetition.
+async fn with_a_fault_that_costs(times: f64, cases: &Cases) -> Done {
+    let good = || vec![answer("fault", FAULTY, RULE)];
+    let one = command(args(cases.0.path()), good()).await;
+    let o = one.outcome();
+    let of_fault = o.rules[0].runs[0].sides[0].usage.cost_usd;
+    let price = (times * o.estimate_usd / 2.0 / of_fault).round() as u64;
+    let limited = ProveArgs {
+        max_cost_usd: Some(o.estimate_usd + 0.01),
+        ..args(cases.0.path())
+    };
+    command_at(price, limited, good()).await
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn right_is_not_started_when_the_limit_has_no_room_for_it() {
+    in_a_state_folder(|| async {
+        let cases = Cases::new();
+        // The smallest limit the command takes is enough for a cost the estimate expects.
+        let done = with_a_fault_that_costs(0.7, &cases).await;
+        assert_eq!(done.verdicts(), [Verdict::Passed], "{:#?}", done.outcome());
+
+        let done = with_a_fault_that_costs(1.3, &cases).await;
+        let o = done.outcome();
+        assert_eq!(o.usage.inspections, 1, "{o:#?}");
+        assert!(o.usage.cost_usd < o.limit_usd, "{o:#?}");
+        let why = o.stopped.as_deref().expect("it says why it stopped");
+        assert!(why.contains("`right` was not started"), "{why}");
+        // What was paid for is judged as far as it goes and kept, and it is no pass.
+        assert_eq!(done.verdicts(), [Verdict::NotJudged]);
+        assert_eq!(o.exit_code, EXIT_CANNOT_JUDGE);
+        assert_eq!(record::read(RULE).unwrap().len(), 4, "two each time");
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn an_inspection_stops_part_way_when_its_real_cost_reaches_the_limit() {
+    in_a_state_folder(|| async {
+        let cases = Cases::new();
+        let done = with_a_fault_that_costs(4.0, &cases).await;
+        let o = done.outcome();
+        assert_eq!(o.usage.inspections, 1, "{o:#?}");
+        assert_eq!(done.verdicts(), [Verdict::NotJudged]);
+        let why = o.rules[0].runs[0].judgement.not_judged.join("; ");
+        assert!(why.contains("spend limit"), "{why}");
+        assert!(
+            o.usage.cost_usd < 1.8 * o.estimate_usd,
+            "it did not go on to all of its cost, twice the limit: {o:#?}"
+        );
+        assert_eq!(o.exit_code, EXIT_CANNOT_JUDGE);
+    });
+}
+
 /// The rule with a pair of cases: the server only passes the card on, or it keeps the number too.
 const CARD_RULE: &str = "ARCH-NO-PAN-STORAGE-1";
 const CARD_KEYS: [&str; 2] = ["card-kept/key.toml", "card-passed-on/key.toml"];
@@ -796,8 +871,10 @@ fn a_serious_case_rated_too_low_and_a_mild_one_rated_too_severe_fail() {
         assert_eq!(o.usage.inspections, 2, "`right` can change nothing");
         let text = camerata::prove_rule::report::text(o);
         for part in [
-            "case card-kept, repetition 1: FAILED on the severity: found, but rated medium, at \
+            // The engine raises the answer to the minimum of the rule, which is still too low here.
+            "case card-kept, repetition 1: FAILED on the severity: found, but rated high, at \
              least critical expected",
+            "found, high (the AI itself rated it medium)",
             "case card-passed-on, repetition 1: FAILED on the severity: found, but rated \
              critical, too severe: at most high expected",
             "severity: not proven",

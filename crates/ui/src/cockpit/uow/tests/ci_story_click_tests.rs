@@ -151,7 +151,7 @@ async fn ci_story_send_error_keeps_the_message_line() {
     page.pump(100).await;
     page.click(CTRL_CI_STORY_MECHANICAL);
     let line = format!(
-        "Could not file mechanical story for acme/app: request failed: error sending request for url ({base}{ROUTE})"
+        "Could not file mechanical story for acme/app: request failed: the server could not be reached (error sending request for url ({base}/api/health))."
     );
     let html = page
         .until("the failure line", |h| h.contains(line.as_str()))

@@ -14,6 +14,7 @@ use camerata_ui_core::tree::export::{blocked_line, Door};
 use dioxus::prelude::*;
 
 use super::tree::{DoorRequest, SharedReads, ShellRefresh};
+use camerata_ui::app_folder::use_app_folder;
 use camerata_ui::review_io::ReviewApi;
 
 /// The element id of the triage table's wrapper, so "Show them" can scroll it into view.
@@ -393,12 +394,14 @@ fn GateOnProject(
     let shared = try_use_context::<ReviewApi>();
     // With no project there is no gate to ask for: the group decisions stay off.
     let has_gate = shared.is_some() || !project_id.is_empty();
+    let folder = use_app_folder();
     let api = use_hook(|| {
         shared.unwrap_or_else(|| {
             ReviewApi::http_for(
                 &crate::bff_base(),
                 project_id.clone(),
                 inspection.as_deref(),
+                folder,
             )
         })
     });

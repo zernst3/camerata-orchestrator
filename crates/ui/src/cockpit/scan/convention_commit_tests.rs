@@ -878,6 +878,7 @@ async fn req_pass2_14_commit_adoptions_reads_merges_writes_and_emits() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let done = super::commit_adoptions(
+        &AppFolder::default(),
         "proj-1",
         "me/api",
         &[AdoptedRule {
@@ -916,6 +917,7 @@ async fn req_pass2_14_a_failed_ruleset_read_writes_nothing() {
     // message — the function must report that nothing was written.
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let done = super::commit_adoptions(
+        &AppFolder::default(),
         "proj-1",
         "me/api",
         &[AdoptedRule {
@@ -944,8 +946,16 @@ async fn req_pass2_14_an_empty_commit_makes_no_requests() {
     use wiremock::MockServer;
     let server = MockServer::start().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let done =
-        super::commit_adoptions("proj-1", "me/api", &[], &Default::default(), &[], true).await;
+    let done = super::commit_adoptions(
+        &AppFolder::default(),
+        "proj-1",
+        "me/api",
+        &[],
+        &Default::default(),
+        &[],
+        true,
+    )
+    .await;
     let msg = done.expect_err("nothing to write").message;
     assert!(msg.contains("Nothing selected"), "{msg}");
     assert!(

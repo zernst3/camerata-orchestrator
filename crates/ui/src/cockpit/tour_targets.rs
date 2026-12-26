@@ -62,7 +62,7 @@ fn nav_screen() -> Element {
 
 fn onboard_screen() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(crate::cockpit::AuditJobs::default);
     use_context_provider(crate::loading::LoadingCount::default);
     use_context_provider(|| Signal::new(CockpitView::Onboard));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
@@ -90,7 +90,7 @@ fn scan_results_screen() -> Element {
         serde_json::from_value(scan_json(&serde_json::json!([]))).expect("the scan");
     use_context_provider(move || Signal::new(Some(report)));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(crate::cockpit::AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     rsx! { OnboardView { connection: None } }
 }

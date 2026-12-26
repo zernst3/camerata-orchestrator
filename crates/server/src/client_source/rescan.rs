@@ -449,13 +449,20 @@ pub async fn rescan_changes_with(
     if entry.sha_for(&repo).is_none() {
         return Err(no_inspection(&repo));
     }
+    let running = |job: Option<String>| {
+        let why = "A scan is running for this project. Wait for it to finish or cancel it first.";
+        Refusal::conflict("scan_in_progress", why).with_running_job(job)
+    };
     if state.jobs.has_running_for_project(&project.id) || state.source_ops.scan_running(&project.id)
     {
-        return Err(Refusal::conflict(
-            "scan_in_progress",
-            "A scan is running for this project. Wait for it to finish or cancel it first.",
-        ));
+        return Err(running(state.jobs.running_job_of(&project.id)));
     }
+    // From here on this rescan is the project's inspection, for as long as it takes to find out
+    // what changed. Whatever way out is taken below lets go of it.
+    let claim = state
+        .jobs
+        .claim_start(Some(project.id.clone()))
+        .map_err(|there| running(Some(there.job_id)))?;
     // #816: a rule library that did not load in full starts no inspection, so the rescan checks it
     // first, before it claims the repository, reads a file or lists a change: a refused start
     // changes nothing. `start_audit_job` checks again at the start itself.
@@ -664,6 +671,7 @@ pub async fn rescan_changes_with(
             // The delta rescan carries no spend limit of its own yet (a follow-up of #564).
             spend_checks: false,
             restarted_from: None,
+            claim: Some(claim),
         },
     )
     .await;
