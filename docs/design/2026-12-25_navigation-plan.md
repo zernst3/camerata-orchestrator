@@ -11,7 +11,7 @@
 - The Inspection becomes **one screen that never scrolls**: a strip with four slots (Status, Cost, Start, Export), one row of buttons and the one table.
 - **Four of the six planned Inspection screens go.** Review findings, Saved inspections and Choose rules are views of the table now. Client package becomes an overlay from the Export slot.
 - Two steps below the Inspection stay: an earlier inspection opened read only, and Schedule (only when that part is switched on).
-- The plan has 24 stories. Four are pure logic in `ui-core` and can be built without touching a screen.
+- The plan has 25 stories. Five are logic without a screen: A1 to A4 are built, A5 is next.
 - The owner decided the four open points on December 25, 2026 (part 5). The mockup shows them.
 - Three more came on December 26, 2026, after the review of the logic (part 6): what stays open without a linked folder, half a reason typed and files that were not read.
 
@@ -524,7 +524,7 @@ When the branches meet there are conflicts in two files. The second look tried i
 
 ### Group A: pure logic, no screen touched
 
-All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest on the decisions in part 5.
+A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/server`. None clashes. A1 and A2 rest on the decisions in part 5.
 
 **A1. The model knows the new places** · pure `ui-core` · clash: none
 - *The owner sees:* nothing in the app. The map shows the new picture.
@@ -558,6 +558,19 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Decisions 5 and 7:* `a_folder_that_is_not_linked_holds_only_the_start`, `a_finished_run_names_the_files_it_did_not_read`.
 - *After the second look:* Export has a fact of its own (`Results`). *Test:* `a_second_run_never_hides_the_results_there_are`.
 - *After the second look:* `Run::from_server` is the one way from the server's state to the strip, and `Run::word` the one word for it. *Tests:* `every_state_of_the_server_becomes_one_run`, `the_list_and_the_strip_say_the_same_word`, `a_stopped_run_offers_to_run_what_remains`, `what_remains_is_held_only_by_what_it_needs`.
+
+**A5. The files not read are counted in full** · `ui-core` and a test in `server` · clash: none
+- *The owner sees:* the Run figures count every file the engine left out. The number grows for a project with images or packaged builds.
+- *Files:* `ui-core/src/run_figures.rs` and its tests, new `crates/server/src/scan_ledger/app_counts_tests.rs`, `scan_ledger.rs` (one line for the test file).
+- *What is wrong today:* the app's copy of `SkippedTotals` lacks seven of the engine's 17 reasons, so its sum is too low. They are `smart_contract`, `unrecognized_type`, `binary_file`, `compiled_build`, `symlink`, `submodule` and `name_not_text`.
+- *One public function:* `files_not_read(&ReportFigures)`, used by the strip and by the Run figures. It answers `FilesNotRead` with two numbers kept apart: `not_code` (images, fonts and the like) and `other`. It is `None` when the run did not record them. No other place adds them up.
+- *Open, the owner decides:* whether the small line counts images and fonts. Only one method knows the answer, `FilesNotRead::in_the_small_line()`. With yes it is both numbers together. With no it is `other`. Both ways **Status** names the two groups: "300 images and other files that are not code, 12 others".
+- *What the engine can tell apart:* it counts images and fonts in one number with audio, video, archives, office documents and data files (`binary_file`). So `not_code` is that whole group. Images alone would need a new count in the engine and would be unknown for every inspection saved before.
+- *Coverage in the Run figures* leaves `not_code` out, and "Files in scope" with it. 100 files read and 300 images read 100%, not 25%. Packaged builds and types not recognized stay in, because they can be code.
+- *Tests in `server`,* where the engine and the app's copy are both in reach: `the_app_counts_every_reason_the_engine_counts` goes over every `SkipReason` by a `match` without a catch-all, so a new reason does not compile until it is counted. A pattern that removed nothing (`ExcludedNeverRead`) is no file and counts 0.
+- *Tests in `ui-core`:* `images_and_the_like_are_kept_apart`, `coverage_leaves_out_files_that_are_not_code`, `the_small_line_can_count_them_or_not`, `a_run_that_did_not_record_them_says_so`.
+- *To check first:* an inspection saved before the engine counted these files probably reads as 0, because the server fills in zeros. If so, it has to read as not recorded.
+- *Depends on:* nothing. It comes before D2.
 
 ### Group B: ground work, no visible change
 
@@ -635,8 +648,8 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *The owner sees:* the run, its cost and what went wrong in one row at the top. The banners between the sections are gone.
 - *Files:* new `scan/strip.rs` and `scan/notice_line.rs`, `scan/banners_panels.rs`, `scan/cost_panel.rs`, `scan/run_figures_panel.rs`, `scan/scan_results.rs`.
 - *Tests:* `every_banner_of_today_has_a_notice`, `the_checkpoint_is_on_screen_without_opening_anything`, `stop_is_one_press_away_during_a_run`, `status_and_cost_open_by_click_and_by_key`. Baselines for running, paused, failed and finished.
-- *Depends on:* A4, B2, D1. *Replaces:* a part of #1597 and the run part of #1519.
-- *Decision 7:* the files not read stand beside the date. *Files:* also `ui-core/src/run_figures.rs`. *Tests:* `the_app_counts_every_reason_the_engine_counts`, `the_strip_and_the_run_figures_name_the_same_number`.
+- *Depends on:* A4, A5, B2, D1. *Replaces:* a part of #1597 and the run part of #1519.
+- *Decision 7:* the files not read stand beside the date, and Status names the groups. The number comes from `files_not_read` of A5 and from nowhere else. *Test:* `the_strip_and_the_run_figures_name_the_same_number`.
 - *A run that was stopped or cut off:* Status offers "Run what remains" where the app can go on with it (`resumable_here`). It needs the folder: `resume_holds` says what is in the way. An inspection that another build started keeps its sentence of today and "Start again on this build". *Tests:* `after_a_crash_the_strip_says_stopped_and_offers_what_remains`, `what_remains_is_held_until_the_folder_is_linked`.
 
 **D3. The Start slot** · clash: `scan/scan_results.rs`
@@ -716,14 +729,14 @@ After E4 the sci-fi look (#1177) can start. It changes tokens, the look of state
 
 | Step | Stories | Can run at the same time |
 |---|---|---|
-| Now | A1, A2, A3, A4 | A3 and A4 with everything. A2 after A1 |
+| Now | A1, A2, A3, A4, A5 | A3, A4 and A5 with everything. A2 after A1 |
 | After the table's test round | B1, B2, B3, B4 | C1 beside them |
 | Then | C2 with #1180, C3, C4 | D1 beside C3 |
 | Then | D2, D3, D4 in this order | D6, D7 and D8 beside them |
 | Then | D5 | nothing, it moves everything around the table |
 | Last | E1, E2, E3, E4 | E2 and E3 beside E1 |
 
-That is 24 stories, C1 among them, which is #1252 as written. If the pure halves of D6 and E1 are built alone, it is 26 pull requests.
+That is 25 stories, C1 among them, which is #1252 as written. If the pure halves of D6 and E1 are built alone, it is 27 pull requests.
 
 ### Where each old story went
 
@@ -803,4 +816,6 @@ What the screens have to do for it is in the stories B4, C2, C3, D6 and D7:
 **7. "Finished" names the files that were not read.**
 Too large, generated, excluded and the like. The small line reads "24 Dec 2026, 12 files not read", or "1 file not read" for one. When every file was read, only the date stands there. The run still counts as finished, and **Export** still says "Clear". A run that did not record the number says "files not read: not recorded", as the Run figures do, so nobody takes it for none.
 
-The number is the engine's own total (`SkippedTotals::total` in `scan_ledger.rs`). The copy the app reads in `ui-core/src/run_figures.rs` lacks seven of its reasons: smart contracts, binary files, compiled builds, types not recognized, symbolic links, submodules and names that are not text. Story D2 brings it up to date first, or both the strip and the Run figures show too few.
+The number is the engine's own total (`SkippedTotals::total` in `scan_ledger.rs`). The copy the app reads in `ui-core/src/run_figures.rs` lacks seven of its reasons: smart contracts, binary files, compiled builds, types not recognized, symbolic links, submodules and names that are not text. Story A5 brings it up to date before D2 draws the line.
+
+Still open: whether the small line counts images and fonts too. A5 works for both answers.
