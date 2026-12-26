@@ -126,6 +126,7 @@ pub(crate) fn put_report_in_todays_words(report: &mut crate::onboard::ScanReport
 /// client's code; it is also an input to the row's site key, so the key is fixed first and the
 /// row keeps its identity and its decisions.
 fn put_finding_in_todays_words(f: &mut crate::onboard::Finding) {
+    crate::ai_audit::agent_finder::unsettled::in_todays_words(f);
     put_in_todays_words(&mut f.detail);
     if let Some(camerata_api_types::audit::FindingKind::NotAssessed(kind)) = f.kind.as_mut() {
         put_in_todays_words(&mut kind.reason_detail);

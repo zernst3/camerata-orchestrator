@@ -1,5 +1,6 @@
 mod held_rows;
 mod not_confirmed;
+mod settings_in_json;
 mod support;
 
 use serde_json::{json, Value};

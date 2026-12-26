@@ -484,6 +484,8 @@ pub struct SiteRow {
     pub fix: String,
     /// `Tailored fix` or `Standard fix`.
     pub fix_type: String,
+    /// The code the row is about, as [`crate::snippet::code_shown`] gives it: never a linter's
+    /// message. Empty when no code is known.
     pub snippet: String,
     /// `[category node id, rule node id, sub-group node id]`.
     pub group_path: Vec<String>,
@@ -518,6 +520,11 @@ pub struct SiteRow {
     /// The row that carries this one, when another row at the same place does.
     #[serde(default)]
     pub carried_by: Option<CarriedByView>,
+    /// The package and version the carrying row is about (`lodash 4.17.20`), when it is a
+    /// dependency: its rule and its file are the same for every package, so only this says what is
+    /// decided along with it. Empty for any other carrier and for a row nothing carries.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub carried_by_package: String,
     pub stage1: Stage1View,
     pub stage2: Option<Stage2View>,
     /// Every marker the row has, in [`Marker::PRECEDENCE`] order.
@@ -546,11 +553,16 @@ pub struct SiteRow {
     pub decided_alone: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
+    /// Who found the row, as a person reads it after "found by": `a fixed check`, `eslint`,
+    /// `the AI reviewer` or `the reviewer`. From the same producer as the workbook's Source column.
+    /// The review level says only how closely a person read the row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub found_by: String,
     /// The reviewer added this finding.
     pub added_by_reviewer: bool,
     /// Why the engine threw the row out, when it is a thrown-out row.
     pub thrown_out_reason: Option<String>,
-    /// Review flags on the row's wording (spec A8); internal.
+    /// Review flags on the row's wording (spec A8), in words ([`crate::flag_words`]); internal.
     pub review_flags: Vec<String>,
     /// The engine's own reasons to doubt the row, for the operator to look at first. `None` for a
     /// row with no reason. Operator only: no client export carries it.
@@ -850,7 +862,8 @@ pub struct TreeNodeView {
     /// Why the node matters technically, written for the client. The reviewer's edit replaces it.
     #[serde(default)]
     pub why_technical: Option<String>,
-    /// Review flags on the summary (a count the data contradicts, a differing member not named).
+    /// Review flags on the texts of the node (a count the data contradicts, a differing member not
+    /// named), in words ([`crate::flag_words`]).
     pub flags: Vec<String>,
     /// A node of rows the engine threw out (spec design A12).
     pub thrown_out: bool,
@@ -874,6 +887,10 @@ pub struct TreeView {
     pub group_reviewed: bool,
     /// Every level, parents before children.
     pub nodes: Vec<TreeNodeView>,
+    /// What each Fix (`fix:<id>`) is about, in words: the name of its first rule group in the
+    /// tree, the name the inspection data gives it. A screen shows it with the code beside it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fix_names: std::collections::BTreeMap<String, String>,
 }
 
 /// `GET /api/projects/:id/review/sites?node=&cursor=&limit=`: one node's sites, at most

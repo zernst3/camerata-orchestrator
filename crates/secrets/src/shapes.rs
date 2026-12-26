@@ -373,6 +373,9 @@ pub(crate) const S12_PEM_HEADER: &str =
     r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----";
 pub(crate) const S12_PEM_FOOTER: &str =
     r"-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----";
+/// The names S13 reads as a credential's, exactly as [`S13_NAMED_LITERAL`] opens (a test compares
+/// the two). [`crate::own_name`] looks for them one by one.
+pub(crate) const S13_NAME: &str = r"(?i:[A-Za-z0-9_]*(?:key|secret|token|password|passwd|pwd|passphrase|credential)[A-Za-z0-9_]*|\b(?:[A-Za-z0-9]+_)*(?:pass|auth|bearer)(?:_[A-Za-z0-9]+)*\b)";
 /// S13, quoted form. The literal admits `-` and `.` (UUID-shaped tokens) and an escaped closing
 /// quote (`\"`, JSON source inside a JSON string).
 pub(crate) const S13_NAMED_LITERAL: &str = r#"(?i:[A-Za-z0-9_]*(?:key|secret|token|password|passwd|pwd|passphrase|credential)[A-Za-z0-9_]*|\b(?:[A-Za-z0-9]+_)*(?:pass|auth|bearer)(?:_[A-Za-z0-9]+)*\b)[^\n]{0,40}?(?:"([A-Za-z0-9+/_.-]{24,}=*)\\?"|'([A-Za-z0-9+/_.-]{24,}=*)\\?')"#;
@@ -455,6 +458,7 @@ cached!(re_named_literal_unquoted, S13_UNQUOTED);
 cached!(re_pem_header, S12_PEM_HEADER);
 cached!(re_pem_footer, S12_PEM_FOOTER);
 cached!(re_named_literal, S13_NAMED_LITERAL);
+cached!(re_secret_name, S13_NAME);
 cached!(re_bearer, S14_BEARER);
 cached!(re_connection_string, S15_CONNECTION_STRING);
 cached!(re_azure, S16_AZURE);

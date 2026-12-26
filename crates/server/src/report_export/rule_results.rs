@@ -203,10 +203,10 @@ fn outcome_of(
         .map(|repo| {
             let state = rows.cell(report, repo);
             let entry = rows.entry(report, repo).map(|(e, _)| e);
-            // The whole repo was looked at and the rule judged not a problem in it.
-            let judged_harmless = entry.is_some_and(|e| {
-                e.ran && e.judged_not_a_problem && e.partial_reason.is_none() && !e.not_applicable
-            }) && !rows.not_assessed_in(repo);
+            // The whole repo was looked at and the rule judged not a problem in it, or an earlier
+            // inspection did not count it as clean in the files that were not read again.
+            let judged_harmless = entry.is_some_and(RuleLedgerEntry::looked_at_and_not_clean)
+                && !rows.not_assessed_in(repo);
             let not_reviewed = matches!(state, CellState::NotReviewed { .. });
             let gap = match entry {
                 Some(e) => e.not_checked_in_full() || (not_reviewed && !judged_harmless),

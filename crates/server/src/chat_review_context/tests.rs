@@ -551,3 +551,23 @@ async fn without_an_inspection_the_last_scan_is_sealed_before_the_chat_reads_it(
         .unwrap()
         .contains("src/env.rs"));
 }
+
+/// A linter's row holds the linter's message where other rows hold code. The assistant is given
+/// the line of code as the evidence.
+#[test]
+fn the_evidence_of_a_linters_row_is_the_line_of_code() {
+    let mut lint = row("no-explicit-any", "src/cart.ts", 2, "low");
+    lint.snippet = "Unexpected any. Specify a different type".to_string();
+    lint.preview = true;
+    lint.preview_tool = Some("eslint".to_string());
+    lint.captures.insert(
+        crate::scan_tools::code_line::CODE_LINE_CAPTURE.to_string(),
+        "const total: any = load(cart);".to_string(),
+    );
+    let out = render(&reviewed(vec![lint], |_| {}));
+    assert!(
+        out.contains("evidence: const total: any = load(cart);"),
+        "{out}"
+    );
+    assert!(!out.contains("evidence: Unexpected any"), "{out}");
+}

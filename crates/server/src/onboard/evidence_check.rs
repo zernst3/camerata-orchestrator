@@ -591,6 +591,40 @@ pub fn verify_evidence_with(
     counts
 }
 
+/// For each of `rows`, which a model wrote, the first and the last line its quote covers; `None`
+/// when it quotes no code or the check would not find every quote of it where the row stands, so
+/// [`verify_evidence_with`] would hold it. Asked before a row is folded into another one, where its
+/// own quote is checked no more.
+pub(crate) fn quoted_lines(
+    rows: &[&Finding],
+    files: &[(String, String)],
+) -> Vec<Option<(usize, usize)>> {
+    let mut checked: Vec<Finding> = rows.iter().map(|f| (*f).clone()).collect();
+    verify_evidence(&mut checked, files, None);
+    let by_path: HashMap<&str, &str> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let mut read: HashMap<&str, IndexedFile<'_>> = HashMap::new();
+    rows.iter()
+        .zip(&checked)
+        .map(|(row, after)| {
+            if exemption(row).is_some()
+                || after.line != row.line
+                || after.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE)
+            {
+                return None;
+            }
+            let (path, text) = by_path.get_key_value(row.path.as_str())?;
+            let file = read
+                .entry(path)
+                .or_insert_with(|| IndexedFile::new((*text).into()));
+            let place = quote_place::locate(file, &row.snippet, (row.line, row.line));
+            Some(place.map_or((row.line, row.line), |p| (p.start, p.end)))
+        })
+        .collect()
+}
+
 /// `path:line` for each absorbed place whose file is missing, or, for a model-written row (or a
 /// place a model wrote), was not admitted. A model-written row's place in another repository is
 /// held as one that could not be checked.

@@ -2627,6 +2627,25 @@ pub struct InspectionSummary {
     pub spend_limit_usd: Option<f64>,
 }
 
+/// Every saved run under `root` with where it stands, newest first: the records alone, without the
+/// remaining work and its estimate, for a caller that only counts.
+pub(crate) fn saved_runs_in(root: &Path) -> Vec<(RunRecord, InspectionStatus)> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(RunRecord, InspectionStatus)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let dir = e.path();
+            let record = load_record(&dir).ok()?;
+            let status = InspectionStatus::from(record.state(liveness_of(&dir)));
+            Some((record, status))
+        })
+        .collect();
+    out.sort_by(|(a, _), (b, _)| (&b.created_at, &b.run_id).cmp(&(&a.created_at, &a.run_id)));
+    out
+}
+
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
 /// first. Runs that cannot be read (another layout version) are left out.
 pub fn list_inspections_in(
@@ -3277,13 +3296,19 @@ fn in_short(notes: Vec<String>) -> Vec<String> {
 
 /// The store's view of a failed part. A stage whose replies are each recorded as rejected at the
 /// point of rejection (today the clone judge) says so here, so the set-aside of a failed part
-/// leaves its good replies alone.
+/// leaves its good replies alone. A part whose output could not be used has its replies set aside
+/// for the whole repository, so its files are not handed on: a stored reply that names no file would
+/// be replayed.
 pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailure {
     FinishFailure {
         repo: f.repo.clone(),
         pass: f.pass.clone(),
         class: f.class.as_str().to_string(),
-        files: f.files.clone(),
+        files: if camerata_api_types::failed_part::is_output_not_usable(&f.pass) {
+            Vec::new()
+        } else {
+            f.files.clone()
+        },
         scope_note: f.scope_note,
         per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME,
     }

@@ -1,0 +1,69 @@
+{
+  "about": "Rows whose texts once said something untrue or unclear. Every name is made up.",
+  "project": {
+    "name": "Acme Portal",
+    "client_name": "Acme Corporation",
+    "repos": [
+      "acme/portal"
+    ]
+  },
+  "run": {
+    "started_at": "2026-11-02T10:00:00Z",
+    "finished_at": "2026-11-02T10:05:00Z",
+    "code_lines": 10000,
+    "rules_checked": [
+      "ARCH-SERVER-AUTHZ-1"
+    ]
+  },
+  "sites": [
+    {
+      "id": "linter",
+      "path": "src/cart/total.ts",
+      "line": 14,
+      "rule_id": "no-explicit-any",
+      "severity": "low",
+      "title": "Unexpected any. Specify a different type",
+      "body": "The linter cannot check this value.",
+      "snippet": "Unexpected any. Specify a different type",
+      "tool": "eslint",
+      "code": "const total: any = load(cart);",
+      "confidence": "needs-review"
+    },
+    {
+      "id": "unsettled",
+      "path": "src/refund/route.ts",
+      "line": 30,
+      "rule_id": "AI-OPEN-QUESTION",
+      "severity": "medium",
+      "title": "A problem seen outside its part was not settled",
+      "body": "The refund route does not check the role. No later step settled it, so it needs a decision.",
+      "snippet": "A problem seen outside its part was not settled"
+    },
+    {
+      "id": "flagged",
+      "path": "src/share/links.ts",
+      "line": 12,
+      "rule_id": "ARCH-SERVER-AUTHZ-1",
+      "severity": "medium",
+      "title": "A shared file opens without a check of its owner",
+      "body": "Anyone with the number of a file can open it.",
+      "snippet": "return files.open(id);",
+      "effort": "low",
+      "confidence": "high",
+      "stage1": {
+        "real": "yes",
+        "reason": "the code does what the finding says"
+      },
+      "review_flags": [
+        "fix_ungrounded"
+      ]
+    }
+  ],
+  "thrown_out": [],
+  "stage2": {
+    "group_reviewed": true,
+    "candidates": [],
+    "summaries": [],
+    "outliers": []
+  }
+}

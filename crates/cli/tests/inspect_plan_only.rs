@@ -334,7 +334,7 @@ async fn plan_only_leaves_baselines_and_legacy_files_alone() {
     let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
     let root = tempfile::tempdir().unwrap();
     let out = tempfile::tempdir().unwrap();
-    for (name, baseline) in [("old", r#"{"version":0}"#), ("current", r#"{"version":3}"#)] {
+    for (name, baseline) in [("old", r#"{"version":0}"#), ("current", r#"{"version":4}"#)] {
         let repo = root.path().join(name);
         stage_repo(&repo, 1);
         std::fs::write(repo.join(".camerata-scan-cache.json"), "{}").unwrap();

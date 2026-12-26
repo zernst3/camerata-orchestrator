@@ -164,7 +164,10 @@ where
     for (pass, e) in &errors {
         failed.push(crate::ai_audit::FailedPass {
             repo: repo.to_string(),
-            pass: format!("consensus audit {pass} of {CONSENSUS_PASSES}"),
+            pass: format!(
+                "{} {pass} of {CONSENSUS_PASSES}",
+                camerata_api_types::failed_part::CONSENSUS_AUDIT
+            ),
             reason: format!(
                 "{e:#} ({} of {CONSENSUS_PASSES} consensus audits answered; findings were kept \
                  when {quorum} of them agreed)",

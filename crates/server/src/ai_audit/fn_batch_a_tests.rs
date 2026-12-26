@@ -1230,7 +1230,7 @@ fn an_em_dash_in_a_model_headline_never_reaches_the_flagged_here_note() {
 
 /// The four captures that are bookkeeping about a row. Written out as text here so a key dropped
 /// from the one shared list fails this test instead of passing it.
-const BOOKKEEPING_KEY_NAMES: [&str; 49] = [
+const BOOKKEEPING_KEY_NAMES: [&str; 50] = [
     "fix-written-for",
     // #616: the library rule a finder-named id fits, and why.
     "rule_fit",
@@ -1261,6 +1261,7 @@ const BOOKKEEPING_KEY_NAMES: [&str; 49] = [
     "detail_source",
     "detail_rejection",
     "also_seen_by",
+    "code_line",
     "evidence_unverified",
     "evidence_unverified_sites",
     // The line the model named, on a row moved to where its quote starts.

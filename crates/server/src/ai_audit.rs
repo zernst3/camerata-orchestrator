@@ -92,7 +92,8 @@ pub struct FailedPass {
     pub reason: String,
     /// How many files this pass was shown and therefore did NOT review, for a scan pass (a
     /// file chunk x rule batch). Zero for a pass that is not over files (the recommendation,
-    /// estimate and fix passes). `serde(default)` so a report persisted before this existed
+    /// estimate and fix passes), and for a part that read its files and gave no usable answer
+    /// (`files` names them; [`camerata_api_types::failed_part`] tells the two apart). `serde(default)` so a report persisted before this existed
     /// still loads. Rendered under Coverage by [`Self::coverage_line`].
     #[serde(default)]
     pub files_not_reviewed: usize,

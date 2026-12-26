@@ -639,6 +639,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
+        carried_by_package: String::new(),
         stage1,
         stage2,
         markers: Vec::new(),
@@ -654,6 +655,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         needs_own_decision: false,
         decided_alone: false,
         review_level: None,
+        found_by: String::new(),
         added_by_reviewer: false,
         thrown_out_reason: None,
         review_flags: Vec::new(),
@@ -697,6 +699,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         place_id: String::new(),
         carries: Vec::new(),
         carried_by: None,
+        carried_by_package: String::new(),
         stage1: Stage1View {
             severity: "low".to_string(),
             ..Stage1View::default()
@@ -715,6 +718,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         needs_own_decision: false,
         decided_alone: false,
         review_level: None,
+        found_by: String::new(),
         added_by_reviewer: false,
         thrown_out_reason: Some("junk text: a placeholder where the finding should be".to_string()),
         review_flags: Vec::new(),
@@ -1740,6 +1744,7 @@ fn assemble(
         run_id: RUN_ID.to_string(),
         group_reviewed: p.group_reviewed,
         nodes,
+        fix_names: Default::default(),
     };
 
     // The shell.

@@ -63,6 +63,8 @@ pub mod enums {
         "binary_file",
         "compiled_build",
     ];
+    /// `scan_ledger::CarriedOpen` (#1798).
+    pub const CARRIED_OPEN: &[&str] = &["not_clean_before", "not_recorded"];
     /// `scan_ledger::PassNotRun::why` (#999).
     pub const PASS_NOT_RUN_WHY: &[&str] = &[
         "turned_off_by_setting",

@@ -411,7 +411,7 @@ pub(super) fn FindingCodeContext(
     on_open_viewer: Option<Callback<()>>,
 ) -> Element {
     let expect_line = finding
-        .snippet
+        .code_shown()
         .lines()
         .next()
         .unwrap_or("")

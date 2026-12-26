@@ -22,6 +22,7 @@ pub mod audit;
 pub mod clone_advisory;
 pub mod count;
 pub mod credential_cross_ref;
+pub(crate) mod earlier_rules;
 pub mod evidence_check;
 pub mod files;
 pub mod finding_context;
@@ -207,6 +208,13 @@ impl BookkeepingCaptures {
                 if *key == crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE
                     || *key == crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE
                 {
+                    continue;
+                }
+
+                // The lines a reviewer's row covers and what it says beside its text stay too: the
+                // collapse reads the lines to find the check's row about the same thing, and
+                // moves both to the row that is left.
+                if crate::review_tree::REVIEWER_WORDS_CAPTURES.contains(key) {
                     continue;
                 }
 
@@ -926,7 +934,7 @@ pub struct CoverageNote {
 
 /// The pass name a repo that could not be read is recorded under. Stable: a persisted report
 /// carries it.
-pub const REPOSITORY_READ_PASS: &str = "repository read";
+pub const REPOSITORY_READ_PASS: &str = camerata_api_types::failed_part::REPOSITORY_READ;
 
 /// The pass name a git read of an inspected repository that failed is recorded under (#587): the
 /// repository is there, but gitoxide could not read part of it. Stable: a persisted report
@@ -3961,6 +3969,15 @@ pub async fn audit_repos_with_llm_controlled(
                         prior_commit,
                     );
                     ai_for_repo = carried.clone();
+                    // #1798: the rows that name no file, and what was made of each rule.
+                    let mut about_the_repo = part.about_the_repo.clone();
+                    crate::scan_cache::mark_carried(
+                        &mut about_the_repo,
+                        effective_prior
+                            .and_then(|m| m.commits.get(spec))
+                            .map(String::as_str),
+                    );
+                    let earlier = earlier_rules::EarlierRules::of(effective_prior, spec, &part);
                     if let Some((jstore, jid)) = job {
                         // Carried findings are real results for this run — surface them in the
                         // live preview alongside the floor.
@@ -3976,20 +3993,26 @@ pub async fn audit_repos_with_llm_controlled(
                             ));
                         }
                         // W1: nothing fresh ran this turn, but a carried-forward result IS
-                        // real evidence from a prior scan of the SAME files — record `ran`
-                        // true (0 files freshly evaluated) rather than leaving these rules to
-                        // default-"clean" via mere selection.
-                        for (rid, _) in &semantic {
-                            let emitted = part.carried.iter().filter(|f| &f.rule_id == rid).count();
-                            pipeline_ledger.record_rule(
-                                spec,
-                                rid.clone(),
-                                crate::scan_ledger::RuleTier::Semantic,
-                                true,
-                                None,
-                                0,
-                                emitted,
-                            );
+                        // real evidence from a prior scan of the SAME files: each rule is
+                        // recorded as that scan left it (0 files freshly evaluated), rather than
+                        // left to default-"clean" via mere selection. #1798: a rule that was not
+                        // clean, did not apply or was checked on part of the code stays that.
+                        if let Some(earlier) = &earlier {
+                            ai_for_repo.extend(about_the_repo);
+                            earlier.keep(&mut pipeline_ledger, &semantic, &ai_for_repo);
+                        } else {
+                            // No file at all in the repository.
+                            for (rid, _) in &semantic {
+                                pipeline_ledger.record_rule(
+                                    spec,
+                                    rid.clone(),
+                                    crate::scan_ledger::RuleTier::Semantic,
+                                    true,
+                                    None,
+                                    0,
+                                    0,
+                                );
+                            }
                         }
                     } else {
                         // The rules with the `applies_to` scope the corpus declares for
@@ -4018,6 +4041,7 @@ pub async fn audit_repos_with_llm_controlled(
                                             store.clone(),
                                             key,
                                         )
+                                        .counting(job)
                                     }),
                                     crate::ai_audit::agent_finder::run::find_repo_for_run(
                                         llm,
@@ -4270,6 +4294,15 @@ pub async fn audit_repos_with_llm_controlled(
                                         );
                                     }
                                 }
+                                if let Some(earlier) = &earlier {
+                                    earlier.join(
+                                        &mut pipeline_ledger,
+                                        &semantic,
+                                        &mut ai_findings,
+                                        &mut ai_for_repo,
+                                        about_the_repo,
+                                    );
+                                }
                                 ai_for_repo.extend(ai_findings);
                                 for mut rec in repo_recs {
                                     rec.repo = spec.to_string();
@@ -4385,6 +4418,16 @@ pub async fn audit_repos_with_llm_controlled(
                         .unwrap_or_default()
                 };
                 manifest_builder.record_repo_except(spec, &files, &ai_for_repo, &unreviewed);
+                manifest_builder.record_judgments(
+                    spec,
+                    earlier_rules::judgments_of(
+                        &pipeline_ledger,
+                        spec,
+                        semantic.iter().map(|(rid, _)| rid.as_str()),
+                        &ai_for_repo,
+                        |_| true,
+                    ),
+                );
                 // A dirty tree is not the commit: recording HEAD would name a state that was not audited.
                 let commit = audited_refs
                     .last()
@@ -4476,7 +4519,8 @@ pub async fn audit_repos_with_llm_controlled(
                 bookkeeping.take(&mut repo_findings);
                 let tool_map = crate::review_tree::ToolMap::from_corpus(corpus);
                 let rows_in = repo_findings.len();
-                let collapse = crate::review_tree::collapse_identical(repo_findings, &tool_map);
+                let collapse =
+                    crate::review_tree::collapse_identical_in(repo_findings, &tool_map, &files);
                 let acc = collapse.accounting();
                 let rows_out = collapse.rows.len();
                 pipeline_ledger.record_stage_for_repo(
@@ -5987,6 +6031,10 @@ mod tests {
                 "Fix it.",
             ),
             (evidence_check::QUOTE_MOVED_FROM_CAPTURE, "24"),
+            (
+                crate::ai_audit::agent_finder::reply::FINDER_START_LINE_CAPTURE,
+                "24",
+            ),
         ] {
             f.captures.insert(k.to_string(), v.to_string());
         }
@@ -6000,12 +6048,59 @@ mod tests {
             .contains_key(crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE));
         // The collapse after it reads the line a moved row was named at.
         assert_eq!(crate::ai_audit::told_line(&rows[0]), 24);
+        // And the first line of all the lines such a row covers.
+        rows[0].line = 30;
+        assert_eq!(crate::conventions::row_range(&rows[0]), (24, 30));
         assert!(
             !rows[0]
                 .captures
                 .contains_key(crate::ai_audit::agent_finder::reply::FINDER_FIX_CAPTURE),
             "the others are still held aside"
         );
+    }
+
+    /// The lines a reviewer's row covers reach the collapse of a scan: held aside before it, they
+    /// were gone when it looked for the check's row about the same thing.
+    #[test]
+    fn a_reviewers_row_that_covers_the_checks_line_is_joined_after_the_held_aside_step() {
+        use crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE;
+        let check = Finding {
+            repo: "acme/api".to_string(),
+            path: "src/report.py".to_string(),
+            line: 17,
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            severity: "critical".to_string(),
+            snippet: "cursor.execute(sql + city)".to_string(),
+            ..Finding::default()
+        };
+        let mut reviewers = check.clone();
+        reviewers.line = 10;
+        reviewers.snippet = "def report(city):".to_string();
+        reviewers.confidence = Some("high".to_string());
+        for (key, value) in [
+            (evidence_check::MODEL_WRITTEN_CAPTURE, "1"),
+            (FINDER_END_LINE_CAPTURE, "19"),
+        ] {
+            reviewers
+                .captures
+                .insert(key.to_string(), value.to_string());
+        }
+        let mut rows = vec![check, reviewers];
+        let mut held = BookkeepingCaptures::default();
+        held.take(&mut rows);
+        let tools = crate::review_tree::ToolMap::builtin();
+        let text: String = (1..=20)
+            .map(|n| match n {
+                10 => "def report(city):\n",
+                17 => "    cursor.execute(sql + city)\n",
+                _ => "    pass\n",
+            })
+            .collect();
+        let files = [("src/report.py".to_string(), text)];
+        let mut rows = crate::review_tree::collapse_identical_in(rows, &tools, &files).rows;
+        held.restore(&mut rows);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!((rows[0].line, rows[0].flagged_by[0].line), (17, 10));
     }
 
     /// #546: the birth mark of a model-written row survives the held-aside step, so the evidence

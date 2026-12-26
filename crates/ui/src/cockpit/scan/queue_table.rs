@@ -238,7 +238,7 @@ pub(in crate::cockpit) fn finding_columns(
         .sortable()
         .initial_width(80.0),
         ColumnDef::new(ColumnId("snippet"), "Snippet", |f: &FindingView| {
-            CellValue::Text(f.snippet.clone())
+            CellValue::Text(f.code_shown().to_string())
         })
         .initial_width(380.0),
         // #454: ask the chat about this row. The button is the row renderer's (`FindingsTable`).
@@ -1464,7 +1464,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
                         hub.conflict_surfaces.iter().map(|s| s.label()).collect();
                     rsx! {
                         p { class: "rule-hub-conflict",
-                            "Pipeline bug: this rule reached {hub.conflict_surfaces.len()} kind surfaces in this scan ({names.join(\", \")}). A rule emits deviations OR a convention OR one no-convention row OR a not-assessed row \u{2014} never two, so these counts are not trustworthy."
+                            "This rule is listed on more than one tab: {names.join(\", \")}. {SURFACE_CONFLICT_MEANING}"
                         }
                     }
                 }
