@@ -329,6 +329,9 @@ const CODE_EXTS: &[&str] = &[
     // were only reference text for the dead-code rule (which still reads them: the architectural
     // tier is handed the audited files and the reference list together).
     "vue", "svelte", "astro",
+    // #1735: a Prisma schema is where such an app declares its tables, and the database rules read
+    // it. Its connection address is a place for a committed password.
+    "prisma",
 ];
 
 /// Extensionless basenames that still carry stack/CI signal and must be extracted so
@@ -703,10 +706,9 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     ".fs",
     ".fsx",
     ".fsi",
-    // Schemas: GraphQL, Prisma, Protobuf and Thrift.
+    // Schemas: GraphQL, Protobuf and Thrift.
     ".graphql",
     ".gql",
-    ".prisma",
     ".proto",
     ".thrift",
     // Stylesheets and templates outside the admitted ones.

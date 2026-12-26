@@ -3476,6 +3476,19 @@ pub async fn audit_repos_with_llm_controlled(
                     walk_skipped_for_map,
                     controls.highlight_budget(),
                 ));
+                // Rules a database library brings that a project saved before does not hold (#1735).
+                if let Some(library) = corpus {
+                    let chosen = selected
+                        .iter()
+                        .filter(|r| r.repos.is_empty() || r.repos.iter().any(|x| x == spec))
+                        .map(|r| r.id.trim().to_ascii_uppercase())
+                        .collect();
+                    notes.extend(propose::newly_offered_database_rules(
+                        &repo_stack,
+                        &chosen,
+                        library,
+                    ));
+                }
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
                 // hardcoded secrets / raw-SQL concat are unsafe in any code repo. It is

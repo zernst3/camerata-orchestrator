@@ -442,7 +442,7 @@
 "SQL-ENUM-TEXT-CONSTRAINT-1" = { version = 9, hash = "sha256:9b1e9f76994c2b59f1ff4e3f9caec08b07267e139233d4a2aa1b31621f3eef11" }
 "SQL-FK-CASCADE-FINANCIAL-1" = { version = 8, hash = "sha256:414c959f606af1cd76c7e0c250ad70c3a8eb472f4a8363622fa81013d0a3bb7b" }
 "SQL-INVARIANTS-CONSTRAINTS-1" = { version = 7, hash = "sha256:2b29a0a4bafe9f0286fa4c7803ca754a8d930f98221a07a4fca22aa41cd2b3ee" }
-"SQL-PRIVILEGED-WRITE-AUDIT-1" = { version = 8, hash = "sha256:ab0fa3485916ed9545b69105bd3253a9e496e6fd9decc026dd7fc1b6a507de95", security = true }
+"SQL-PRIVILEGED-WRITE-AUDIT-1" = { version = 9, hash = "sha256:601642f35641763c4bd1ccd635b00ced82525cea05e1bbb32ef0588fc84c1ced", security = true }
 "SQL-SOFT-DELETE-PARTIAL-INDEX-1" = { version = 6, hash = "sha256:d444ad0967ef70ba959150d85f97c550fde5d86a803f79a69754fe8836122192", security = true }
 "SQL-TIMESTAMPTZ-1" = { version = 9, hash = "sha256:34ca1e1fc968cacb236a8c072e7770733c929a98ac12509140e89598cd528218" }
 "STYLE-NEEDLESS-COMPLEXITY-1" = { version = 5, hash = "sha256:97081275c36424c716513d078ba80744730c7584295fa6a1b49af1e6154dc3bc" }
