@@ -114,10 +114,11 @@ fn canvases(stack: &Stack) -> Value {
     stack.js("document.querySelectorAll('canvas').length")
 }
 
-/// Nothing is drawn and nothing is asked for while the page itself draws 60 frames.
+/// Nothing is drawn and nothing is asked for while the page itself draws 20 frames: few enough that
+/// a loop that went on by mistake, drawn in software, fails here and not on the wait.
 fn assert_stands_still(stack: &Stack) {
     let before = frames(stack);
-    stack.wait_frames(60);
+    stack.wait_frames(20);
     assert_eq!(frames(stack), before, "an idle Bombe costs nothing");
 }
 
