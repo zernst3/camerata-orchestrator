@@ -91,16 +91,9 @@ pub struct RuleJudgment {
     /// The review recorded the repository's own way of doing it, or that it has no single one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub convention: bool,
-    /// How many findings the entry counted, when only the model counts for it.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub found: usize,
     /// Set when this judgment itself rests on an earlier one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried: Option<CarriedJudgment>,
-}
-
-fn is_zero(n: &usize) -> bool {
-    *n == 0
 }
 
 impl RuleJudgment {
@@ -121,10 +114,6 @@ impl RuleJudgment {
             not_a_problem: entry.judged_not_a_problem,
             partial_reason: entry.partial_reason.clone(),
             convention: false,
-            found: match entry.tier {
-                RuleTier::Semantic => entry.findings_emitted,
-                _ => 0,
-            },
             carried: entry.carried.clone(),
         }
     }
@@ -151,15 +140,35 @@ impl RuleJudgment {
                 .is_none_or(|why| is_out_of_scope_skip(Some(why)))
     }
 
+    #[cfg(test)]
     fn open(&self) -> Option<CarriedOpen> {
         self.carried.as_ref().and_then(|c| c.open)
+    }
+
+    /// This judgment of a rule nobody can call clean any more.
+    pub(crate) fn left_open(mut self) -> Self {
+        let carried = self.carried.get_or_insert_with(CarriedJudgment::default);
+        carried.open = carried.open.max(Some(CarriedOpen::NotCleanBefore));
+        self
+    }
+
+    /// This judgment when the rule has a convention row `now`, or has none. A way whose row is
+    /// gone, with the file that showed it, is not known any more: the rule is left open.
+    pub(crate) fn with_convention(self, now: bool) -> Self {
+        let lost = self.convention && !now;
+        let judgment = if lost { self.left_open() } else { self };
+        Self {
+            convention: now,
+            ..judgment
+        }
     }
 
     /// This judgment, of the files that did not change, together with `fresh`, that of the files
     /// read again. `convention_now` is whether the rule has a convention row now.
     pub(crate) fn with_files_read_again(&self, fresh: &Self, convention_now: bool) -> Self {
+        let earlier = self.clone().with_convention(convention_now);
         if fresh.had_nothing_to_read() {
-            return self.clone();
+            return earlier;
         }
         // The review of the changed files did not happen, or there was no earlier one to keep.
         if !fresh.ran || self.had_nothing_to_read() {
@@ -167,25 +176,23 @@ impl RuleJudgment {
         }
         let not_applicable = self.not_applicable && fresh.not_applicable;
         let not_a_problem = self.not_a_problem || fresh.not_a_problem;
-        let lost = (self.not_applicable && !not_applicable && !not_a_problem)
-            || (self.convention && !convention_now);
         let earlier_gap = self.partial_reason.as_ref().or(self.skip_reason.as_ref());
         let mut gaps: Vec<&str> = Vec::new();
         for why in [earlier_gap, fresh.partial_reason.as_ref()] {
             gaps.extend(why.map(String::as_str).filter(|why| !gaps.contains(why)));
         }
-        Self {
+        let joined = Self {
             ran: true,
             skip_reason: None,
             not_applicable,
             not_a_problem,
             partial_reason: (!gaps.is_empty()).then(|| gaps.join("; ")),
-            convention: convention_now,
-            found: 0,
-            carried: Some(CarriedJudgment {
-                from: self.carried.as_ref().and_then(|c| c.from.clone()),
-                open: self.open().max(lost.then_some(CarriedOpen::NotCleanBefore)),
-            }),
+            ..earlier
+        };
+        if self.not_applicable && !not_applicable && !not_a_problem {
+            joined.left_open()
+        } else {
+            joined
         }
     }
 }

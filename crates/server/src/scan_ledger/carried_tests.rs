@@ -200,7 +200,6 @@ fn a_rule_of_our_own_check_carries_the_models_part_only() {
     ledger.record_rule(REPO, RULE, RuleTier::Architectural, true, None, 5, 2);
     let without_model = RuleJudgment::of(ledger.rule_for_repo(RULE, REPO).unwrap());
     assert!(!without_model.ran);
-    assert_eq!(without_model.found, 0);
     assert!(without_model.with_files_read_again(&ran(), false).ran);
     ledger.record_rule(REPO, RULE, RuleTier::Semantic, true, None, 5, 0);
     assert!(RuleJudgment::of(ledger.rule_for_repo(RULE, REPO).unwrap()).ran);

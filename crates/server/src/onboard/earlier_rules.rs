@@ -2,7 +2,7 @@
 //! incremental run and "Rescan changes" ask the model about the changed files only, so what the
 //! earlier inspection made of each rule is put together with what this one found.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use camerata_api_types::audit::FindingKind;
 
@@ -29,6 +29,41 @@ fn is_not_assessed(f: &Finding) -> bool {
     matches!(f.kind, Some(FindingKind::NotAssessed(_)))
 }
 
+/// Whether `whole`, an earlier row about the whole repository, already answers what `part`, a row
+/// made of the files read again only, says of the way the code follows: a repository with no
+/// single way does not get one because a few of its files agree.
+fn answers_for(whole: &Finding, part: &Finding) -> bool {
+    use FindingKind::{ConventionObserved, NoConvention};
+    whole.rule_id == part.rule_id
+        && match (&whole.kind, &part.kind) {
+            (Some(NoConvention(_)), Some(NoConvention(_) | ConventionObserved(_))) => true,
+            (Some(ConventionObserved(before)), Some(ConventionObserved(now))) => {
+                before.convention_option_id == now.convention_option_id
+            }
+            _ => false,
+        }
+}
+
+/// Two rows without a file that say the same.
+fn same_about_the_repo(a: &Finding, b: &Finding) -> bool {
+    a.path == b.path && a.rule_id == b.rule_id && a.snippet == b.snippet && a.detail == b.detail
+}
+
+/// Whether row `f` stands for a problem of `rule` that its own rule id does not name: the rule was
+/// cited second, or its row was merged into this one.
+fn carries(f: &Finding, rule: &str) -> bool {
+    let also = f.also_matches.iter();
+    also.chain(f.flagged_by.iter().map(|b| &b.rule_id))
+        .any(|id| id.eq_ignore_ascii_case(rule))
+}
+
+/// The rules that have a convention row in `rows`.
+fn with_convention<'r>(rows: impl Iterator<Item = &'r Finding>) -> HashSet<&'r str> {
+    rows.filter(|f| is_convention(f))
+        .map(|f| f.rule_id.as_str())
+        .collect()
+}
+
 impl<'a> EarlierRules<'a> {
     /// `None` when every file of the repository is read now: nothing earlier counts then.
     pub(super) fn of(
@@ -52,7 +87,7 @@ impl<'a> EarlierRules<'a> {
     }
 
     /// No file changed: each of `rules` says what it said before. `rows` are the rows carried
-    /// over, those about the repository included.
+    /// over, those about the repository included. A file can be gone, so only these rows count.
     pub(super) fn keep(
         &self,
         ledger: &mut ScanLedger,
@@ -60,9 +95,13 @@ impl<'a> EarlierRules<'a> {
         rows: &[Finding],
     ) {
         let (mut fired, _) = split_fired_and_not_assessed(rows);
+        let conventions = with_convention(rows.iter());
         for (rule, _) in rules {
-            let earlier = self.judgment(rule);
-            let found = fired.remove(rule).unwrap_or(0).max(earlier.found);
+            let earlier = self
+                .judgment(rule)
+                .with_convention(conventions.contains(rule.as_str()));
+            let own = fired.remove(rule);
+            let found = own.unwrap_or_else(|| usize::from(rows.iter().any(|f| carries(f, rule))));
             let why = earlier.skip_reason.clone();
             ledger.record_rule(
                 self.repo,
@@ -80,8 +119,10 @@ impl<'a> EarlierRules<'a> {
 
     /// Some files were read again and `ledger` holds what came of that. `fresh` are the rows of
     /// those files, `kept` those carried over for the other files, and `about_the_repo` the
-    /// earlier rows that name no file: the ones that still hold are added to `kept`, and a fresh
-    /// row saying that a rule had no file to look at goes when it had some before.
+    /// earlier rows that name no file. `fresh` knows a part of the repository, so it takes none of
+    /// the latter away: they are added to `kept`, and what `fresh` says of the same rule's way
+    /// goes instead ([`answers_for`]). So does a fresh row saying that a rule had no file to look
+    /// at when it had some before.
     pub(super) fn join(
         &self,
         ledger: &mut ScanLedger,
@@ -90,39 +131,45 @@ impl<'a> EarlierRules<'a> {
         kept: &mut Vec<Finding>,
         about_the_repo: Vec<Finding>,
     ) {
-        // The fresh review answers for the repository where it says something of it itself.
-        let answered: HashSet<String> = fresh
-            .iter()
-            .filter(|f| f.path.is_empty() || is_convention(f))
-            .map(|f| f.rule_id.clone())
+        let whole: Vec<Finding> = about_the_repo
+            .into_iter()
+            .filter(|f| !is_not_assessed(f))
             .collect();
-        kept.extend(
-            about_the_repo
-                .into_iter()
-                .filter(|f| !is_not_assessed(f) && !answered.contains(&f.rule_id)),
-        );
+        // The ledger counted these when they came in.
+        let mut dropped: HashMap<String, usize> = HashMap::new();
+        fresh.retain(|f| {
+            let said = whole
+                .iter()
+                .any(|w| answers_for(w, f) || same_about_the_repo(w, f));
+            if said {
+                *dropped.entry(f.rule_id.clone()).or_default() += 1;
+            }
+            !said
+        });
+        kept.extend(whole);
         let (mut fired, _) = split_fired_and_not_assessed(kept);
-        let conventions: HashSet<&str> = fresh
-            .iter()
-            .chain(kept.iter())
-            .filter(|f| is_convention(f))
-            .map(|f| f.rule_id.as_str())
-            .collect();
+        let conventions = with_convention(fresh.iter().chain(kept.iter()));
         let mut had_files: HashSet<&str> = HashSet::new();
         for (rule, _) in rules {
             let Some(entry) = ledger.rule_for_repo(rule, self.repo) else {
                 continue;
             };
-            let now = RuleJudgment::of(entry);
-            let joined = self
-                .judgment(rule)
-                .with_files_read_again(&now, conventions.contains(rule.as_str()));
+            let counted = entry.findings_emitted;
+            let joined = self.judgment(rule).with_files_read_again(
+                &RuleJudgment::of(entry),
+                conventions.contains(rule.as_str()),
+            );
             if joined.ran {
                 had_files.insert(rule);
             }
             ledger.carry_judgment(self.repo, rule, &joined, self.commit);
-            if let Some(found) = fired.remove(rule) {
-                ledger.add_rule_rows(self.repo, rule, found);
+            // A dropped row has an earlier one in its place, so the count never goes down.
+            let more = match fired.remove(rule) {
+                Some(found) => found.saturating_sub(dropped.get(rule).copied().unwrap_or(0)),
+                None => usize::from(counted == 0 && kept.iter().any(|f| carries(f, rule))),
+            };
+            if more > 0 {
+                ledger.add_rule_rows(self.repo, rule, more);
             }
         }
         self.count_others(ledger, fired);
@@ -143,25 +190,41 @@ impl<'a> EarlierRules<'a> {
 }
 
 /// What the AI review made of each of `rules` in `repo`, for the next run to carry on: read from
-/// the ledger and from `rows`, the repository's AI rows.
+/// the ledger and from `rows`. `carried` says which of the rows the next run carries on. A rule
+/// that counted a problem none of those shows is left open: nobody can tell then whether the
+/// problem's file is still there.
 pub(crate) fn judgments_of<'r>(
     ledger: &ScanLedger,
     repo: &str,
     rules: impl Iterator<Item = &'r str>,
     rows: &[Finding],
+    carried: impl Fn(&Finding) -> bool,
 ) -> RuleJudgments {
-    let conventions: HashSet<&str> = rows
-        .iter()
-        .filter(|f| f.repo.eq_ignore_ascii_case(repo) && is_convention(f))
-        .map(|f| f.rule_id.as_str())
-        .collect();
+    let here = || rows.iter().filter(|f| f.repo.eq_ignore_ascii_case(repo));
+    let conventions = with_convention(here());
+    let shown = |rule: &str| {
+        here().any(|f| carried(f) && (f.rule_id.eq_ignore_ascii_case(rule) || carries(f, rule)))
+            && !here().any(|f| !carried(f) && carries(f, rule))
+    };
     rules
         .filter_map(|rule| {
+            let entry = ledger.rule_for_repo(rule, repo)?;
             let judgment = RuleJudgment {
                 convention: conventions.contains(rule),
-                ..RuleJudgment::of(ledger.rule_for_repo(rule, repo)?)
+                ..RuleJudgment::of(entry)
+            };
+            // The findings of a check of our own are counted again by every run.
+            let counted = entry.tier == RuleTier::Semantic && entry.findings_emitted > 0;
+            let judgment = if counted && !shown(rule) {
+                judgment.left_open()
+            } else {
+                judgment
             };
             Some((rule.to_string(), judgment))
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "earlier_rules_tests.rs"]
+mod tests;

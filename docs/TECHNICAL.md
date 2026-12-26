@@ -13552,6 +13552,17 @@ read as clean.
 - **How it is joined** (`onboard/earlier_rules.rs`). A repository with no change keeps each judgment.
   In a changed one the judgment of the files read now is joined with the earlier one, and the less
   clean of the two counts: "did not apply" holds only when both say it.
+- **Rows about the repository.** A row without a file, such as "no single way", was made from every
+  file. The review of a few files takes none away: a note that a rule had no file to read is no
+  answer, and a way seen in the changed files does not replace the row. It stands until a full
+  inspection. A problem found in the changed files is always added.
+- **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
+  file, and the rule is clean when nothing else was found, since the other files were looked at. A
+  rule that an inspection counted a problem for without a row to show it (`judgments_of`) stays
+  open, because nobody knows whether that problem is gone.
+- **A way without its example.** When the row that showed the way the repository follows is gone,
+  the rule is neither a problem nor clean, also when no file was read again for it
+  (`RuleJudgment::with_convention`).
 - **What was not recorded.** `RuleLedgerEntry.carried` says that the earlier part is open, either
   "not clean before" or "not recorded". Such a rule is never clean, in no screen and no file of the
   package, and says why. `IncrementalCarry.judgments_carried` marks a saved inspection whose carried

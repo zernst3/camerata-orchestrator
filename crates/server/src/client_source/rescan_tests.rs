@@ -49,6 +49,13 @@ impl Rig {
         std::fs::read_to_string(self.tools.path().join("prompts.log")).unwrap_or_default()
     }
 
+    /// Make the fake model answer `answer` to every prompt that holds `trigger`, and nothing to
+    /// the others.
+    pub(super) fn answer(&self, trigger: &str, answer: &serde_json::Value) {
+        let no_fix = serde_json::json!({ "fixes": [] });
+        install_fake_claude(self.tools.path(), trigger, answer, &no_fix);
+    }
+
     pub(super) fn forget_prompts(&self) {
         let _ = std::fs::remove_file(self.tools.path().join("prompts.log"));
     }

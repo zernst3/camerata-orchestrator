@@ -4411,6 +4411,7 @@ pub async fn audit_repos_with_llm_controlled(
                         spec,
                         semantic.iter().map(|(rid, _)| rid.as_str()),
                         &ai_for_repo,
+                        |_| true,
                     ),
                 );
                 // A dirty tree is not the commit: recording HEAD would name a state that was not audited.

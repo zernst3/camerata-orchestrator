@@ -229,7 +229,10 @@ fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
         return RuleJudgments::new();
     }
     let rules = report.provenance.audited_rule_ids.iter();
-    judgments_of(ledger, repo, rules.map(String::as_str), &report.findings)
+    let rules = rules.map(String::as_str);
+    judgments_of(ledger, repo, rules, &report.findings, |f| {
+        is_ai_advisory(f, report)
+    })
 }
 
 /// Every path that differs between the commit `from` and the working tree at `to`: what `git
