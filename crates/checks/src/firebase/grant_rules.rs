@@ -58,16 +58,20 @@ pub(crate) enum Breadth {
 
 /// The write-side and read-side facts of a site, by service.
 ///
-/// Firestore: a write that changes or deletes data is high (critical at the root when open); an
-/// open create alone is medium (an anonymous submission box is a real pattern that still needs
-/// validation). Storage: an upload is itself a write of a file anyone can then fetch, so create
-/// counts with the rest. Reads: root grants are asserted, named paths are held for review (G9, G10).
+/// Firestore: a write that changes or deletes data is high, and critical at the root when open and
+/// on a collection that gives rights, such as roles, whoever may do it: the writer can make
+/// themselves an administrator. An open create alone is medium (an anonymous submission box is a
+/// real pattern that still needs validation), and critical on a collection that gives rights.
+/// Storage: an upload is itself a write of a file anyone can then fetch, so create counts with the
+/// rest. Reads: root grants are asserted, named paths are held for review (G9, G10). An open read
+/// of everything is critical, because it covers whatever private data there is.
 pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
     let m = &site.allow.methods;
     let storage = site.file.service == Service::Storage;
     let write = if changes_data(m) || (storage && creates(m)) {
         Some(match (breadth, site.root) {
             (Breadth::Open, true) => (SEVERITY_CRITICAL, ViolationGrade::Defect),
+            _ if site.rights => (SEVERITY_CRITICAL, ViolationGrade::Defect),
             // Firebase's own Storage example lets any signed-in user write to its `public`
             // folder, and the path vocabulary (G5) says the owner meant that content to be
             // shared: held for review, not asserted.
@@ -75,7 +79,12 @@ pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
             _ => (SEVERITY_HIGH, ViolationGrade::Defect),
         })
     } else if creates(m) && breadth == Breadth::Open {
-        Some((SEVERITY_MEDIUM, ViolationGrade::Defect))
+        let severity = if site.rights {
+            SEVERITY_CRITICAL
+        } else {
+            SEVERITY_MEDIUM
+        };
+        Some((severity, ViolationGrade::Defect))
     } else {
         None
     };
@@ -84,10 +93,10 @@ pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
     } else if site.root {
         // Storage auth-only at the root is the shape of the old default: every file, but the
         // exposure is to account holders, one step below open.
-        let severity = if storage && breadth == Breadth::AuthOnly {
-            SEVERITY_MEDIUM
-        } else {
-            SEVERITY_HIGH
+        let severity = match (breadth, storage) {
+            (Breadth::Open, _) => SEVERITY_CRITICAL,
+            (Breadth::AuthOnly, false) => SEVERITY_HIGH,
+            (Breadth::AuthOnly, true) => SEVERITY_MEDIUM,
         };
         Some((severity, ViolationGrade::Defect))
     } else if site.public {

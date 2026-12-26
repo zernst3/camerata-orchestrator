@@ -53,13 +53,13 @@ fn open_create_only_is_medium() {
 }
 
 #[test]
-fn open_read_at_the_root_is_high_and_asserted() {
+fn open_read_at_the_root_is_critical_and_asserted() {
     let all = run(&firestore(
         "    match /{document=**} { allow read: if true; }",
     ));
     let f = of(&all, RULE_OPEN);
     assert_eq!(f.len(), 1, "{f:#?}");
-    assert_eq!(f[0].severity, SEVERITY_HIGH);
+    assert_eq!(f[0].severity, SEVERITY_CRITICAL);
     assert_eq!(f[0].grade, ViolationGrade::Defect);
     assert!(f[0]
         .message
@@ -219,4 +219,28 @@ fn a_named_database_is_named_in_the_finding() {
         "{}",
         found[0].message
     );
+}
+
+/// The rule's text by what the grant covers: whoever may write a role can make themselves an
+/// administrator, also with a create alone. The last name in the path decides what is written.
+#[test]
+fn an_open_write_to_a_collection_that_gives_rights_is_critical() {
+    for (path, methods, severity) in [
+        ("/roles/{uid}", "write", SEVERITY_CRITICAL),
+        ("/user_roles/{uid}", "update", SEVERITY_CRITICAL),
+        ("/userRoles/{uid}", "create", SEVERITY_CRITICAL),
+        ("/teams/{team}/admins/{uid}", "delete", SEVERITY_CRITICAL),
+        ("/admins/{rest=**}", "write", SEVERITY_CRITICAL),
+        ("/admins/{uid}/notes/{note}", "write", SEVERITY_HIGH),
+        ("/adminNews/{id}", "write", SEVERITY_HIGH),
+        ("/submissions/{id}", "create", SEVERITY_MEDIUM),
+    ] {
+        let all = run(&firestore(&format!(
+            "    match {path} {{ allow {methods}: if true; }}"
+        )));
+        let f = of(&all, RULE_OPEN);
+        assert_eq!(f.len(), 1, "{path}: {f:#?}");
+        assert_eq!(f[0].severity, severity, "{path} {methods}");
+        assert_eq!(f[0].grade, ViolationGrade::Defect, "{path} {methods}");
+    }
 }

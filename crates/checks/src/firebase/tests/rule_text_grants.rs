@@ -164,7 +164,7 @@ fn a_narrower_rule_that_asks_for_more_is_overridden() {
     let body = format!(
         "{OK}    match /{{all=**}} {{ allow read: if isOk(); }}\n    match /posts/{{id}} {{ allow read: if resource.data.published == true; }}"
     );
-    assert_eq!(said(&fire(&body), RULE_RECURSIVE_WILDCARD), "high");
+    assert_eq!(said(&fire(&body), RULE_RECURSIVE_WILDCARD), "critical");
     // One rule that gives more hides no stricter one.
     let body = format!(
         "{wide}    match /posts/{{id}} {{ allow read: if resource.data.published == true; }}\n    match /users/{{id}} {{ allow read: if request.auth.uid == id; }}"

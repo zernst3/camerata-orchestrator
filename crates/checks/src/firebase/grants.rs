@@ -47,6 +47,29 @@ const PUBLIC_WORDS: &[&str] = &[
     "locales",
 ];
 
+/// Names of collections whose documents give rights to the people they name, in lower case and
+/// without separators (`user_roles` and `userRoles` are both `userroles`). Whoever may write there
+/// can make themselves an administrator.
+const RIGHTS_WORDS: &[&str] = &[
+    "accessrights",
+    "acl",
+    "acls",
+    "admin",
+    "administrator",
+    "administrators",
+    "admins",
+    "adminusers",
+    "moderators",
+    "permissions",
+    "privileges",
+    "role",
+    "roles",
+    "superadmins",
+    "superusers",
+    "userpermissions",
+    "userroles",
+];
+
 /// Where a rules file came from: enough to word a finding about it.
 pub(crate) trait Located {
     fn path(&self) -> &str;
@@ -110,6 +133,8 @@ pub(crate) struct Site<'a> {
     pub grant: Grant,
     pub root: bool,
     pub public: bool,
+    /// The path names a collection that gives rights, such as roles or administrators.
+    pub rights: bool,
 }
 
 impl Site<'_> {
@@ -150,6 +175,7 @@ pub(crate) fn sites<'a>(file: &'a LoadedRules) -> Vec<Site<'a>> {
     for FlatBlock { block, scope } in file.parsed.flatten() {
         let root = is_root(&file.service, &block.effective_path);
         let public = has_public_segment(&block.effective_path);
+        let rights = file.service == Service::Firestore && gives_rights(&block.effective_path);
         for allow in &block.allows {
             let cond = Cond::new(allow.condition.as_deref(), &scope);
             let grant = classify(&cond);
@@ -162,6 +188,7 @@ pub(crate) fn sites<'a>(file: &'a LoadedRules) -> Vec<Site<'a>> {
                 grant,
                 root,
                 public,
+                rights,
             });
         }
     }
@@ -338,6 +365,28 @@ pub(crate) fn relative_segments<'p>(service: &Service, path: &'p [Segment]) -> &
 /// G5: a path word that marks public content.
 pub(crate) fn is_public_word(word: &str) -> bool {
     PUBLIC_WORDS.contains(&word.to_ascii_lowercase().as_str())
+}
+
+/// Whether `name` names a collection that gives rights, however its words are joined.
+pub(crate) fn is_rights_word(name: &str) -> bool {
+    let plain: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    RIGHTS_WORDS.contains(&plain.as_str())
+}
+
+/// Whether the documents the path covers stand in a collection that gives rights: the last name
+/// written in the path decides, so `/admins/{uid}/notes/{note}` holds notes.
+fn gives_rights(path: &[Segment]) -> bool {
+    path.iter()
+        .rev()
+        .find_map(|s| match s {
+            Segment::Literal(l) => Some(is_rights_word(l)),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// G5: the path carries a word that marks public content.

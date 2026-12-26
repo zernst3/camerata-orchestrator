@@ -1,5 +1,5 @@
 id = "ARCH-API-VERSIONING-1"
-version = 7
+version = 8
 title = "How the API is versioned: in the URL, in a header, in a query parameter, by date, by content negotiation or not at all"
 domain = "api-layer"
 layer = "universal"
@@ -7,7 +7,7 @@ enforcement = "structured"
 kind = "decision"
 inspectable = true
 default = false
-qualifies = "Applies to an API that is published to callers outside the app. All six ways are equal, and an internal API of an app that ships as one product needs no version at all. Worth a note is only that endpoints of the same published API carry their version in different ways. That is a matter of habit and no fault. Coverage is by review of the code: whether a change broke a client doesn't show in the files as they are today."
+qualifies = "Applies to an API that is published to callers outside the app. All six ways are equal, and an internal API of an app that ships as one product needs no version at all. Only one thing is reported, as low and once for the API: endpoints of the same published API carry their version in different ways and nothing says that the API is moving from one to the other. Coverage is by review of the code: whether a change broke a client doesn't show in the files as they are today."
 verification = "grounded"
 
 [[sources]]

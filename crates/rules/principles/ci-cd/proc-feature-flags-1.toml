@@ -1,5 +1,5 @@
 id = "PROC-FEATURE-FLAGS-1"
-version = 8
+version = 9
 title = "Unfinished features reach the main branch in one agreed way, such as behind a flag that is off"
 domain = "ci-cd"
 layer = "universal"
@@ -9,7 +9,7 @@ note_only = true
 inspectable = true
 default = false
 verification = "grounded"
-qualifies = "Applies to code for features that aren't ready for users. Which way a team takes is a habit with its own costs and no way here is a fault in the app. Only features that hide the same kind of unfinished work in different ways without a reason are worth a remark. A switch for emergencies, an experiment, a plan or a permission is meant to stay and isn't unfinished work. The age of a branch isn't visible in the files. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code for features that aren't ready for users. Which way a team takes is a habit with its own costs and no way here is a fault in the app. Nothing is reported by this rule. It only notes which way the app does it. A switch for emergencies, an experiment, a plan or a permission is meant to stay and isn't unfinished work. The age of a branch isn't visible in the files. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://martinfowler.com/articles/feature-toggles.html"

@@ -8,7 +8,7 @@
 //! `false` under a granting ancestor is reported as ineffective ("improperly inherited rules").
 
 use super::config::Doubt;
-use super::grants::{finding, is_public_word, severity_rank, whereabouts, Located};
+use super::grants::{finding, is_public_word, is_rights_word, severity_rank, whereabouts, Located};
 use super::rtdb::{Key, RtdbFile, RtdbFlat, RtdbNode, RtdbRule};
 use super::rules_model::Cond;
 use super::{RULE_AUTH_ONLY, RULE_RTDB_OPEN};
@@ -82,23 +82,43 @@ fn is_public(node: &RtdbNode) -> bool {
     node.path.split('/').any(is_public_word)
 }
 
+/// Whether what stands under `node` gives rights, such as roles: the last name written in its path
+/// decides, and a `$variable` is no name.
+fn gives_rights(node: &RtdbNode) -> bool {
+    node.path
+        .rsplit('/')
+        .find(|s| !s.is_empty() && !s.starts_with('$'))
+        .is_some_and(is_rights_word)
+}
+
+/// How serious a grant is by who has it and what it covers: a write is critical for everyone at
+/// the root and for anyone at all on a node that gives rights, and an open read of everything is
+/// critical, because it covers whatever private data there is.
+fn severity_of(node: &RtdbNode, key: Key, breadth: Breadth) -> &'static str {
+    let root = is_root(node);
+    match (key, breadth) {
+        (Key::Write | Key::Read, Breadth::Open) if root => SEVERITY_CRITICAL,
+        (Key::Write, _) if gives_rights(node) => SEVERITY_CRITICAL,
+        (Key::Write, _) => SEVERITY_HIGH,
+        (Key::Read, _) if root => SEVERITY_HIGH,
+        (Key::Read, _) => SEVERITY_MEDIUM,
+    }
+}
+
 /// The grant `node` sets for `key`, with the severity and grade the design assigns it.
 fn grant_of(node: &RtdbNode, key: Key) -> Option<Grant<'_>> {
     let rule = node.rule(key)?;
     let breadth = Breadth::of(&rule.cond)?;
-    let root = is_root(node);
-    let (severity, grade) = match (key, breadth, root) {
-        (Key::Write, Breadth::Open, true) => (SEVERITY_CRITICAL, ViolationGrade::Defect),
-        (Key::Write, _, _) => (SEVERITY_HIGH, ViolationGrade::Defect),
-        (Key::Read, _, true) => (SEVERITY_HIGH, ViolationGrade::Defect),
-        (Key::Read, _, false) if is_public(node) => return None,
-        (Key::Read, _, false) => (SEVERITY_MEDIUM, ViolationGrade::Review),
+    let grade = match (key, is_root(node)) {
+        (Key::Write, _) | (Key::Read, true) => ViolationGrade::Defect,
+        (Key::Read, false) if is_public(node) => return None,
+        (Key::Read, false) => ViolationGrade::Review,
     };
     Some(Grant {
         key,
         breadth,
         rule,
-        severity,
+        severity: severity_of(node, key, breadth),
         grade,
     })
 }
@@ -225,16 +245,11 @@ fn shadowed_denials(file: &LoadedRtdb, flat: &RtdbFlat<'_>) -> Vec<ArchViolation
 fn grant_of_any(node: &RtdbNode, key: Key) -> Option<Grant<'_>> {
     let rule = node.rule(key)?;
     let breadth = Breadth::of(&rule.cond)?;
-    let severity = match (key, breadth, is_root(node)) {
-        (Key::Write, Breadth::Open, true) => SEVERITY_CRITICAL,
-        (Key::Write, _, _) | (Key::Read, _, true) => SEVERITY_HIGH,
-        (Key::Read, _, false) => SEVERITY_MEDIUM,
-    };
     Some(Grant {
         key,
         breadth,
         rule,
-        severity,
+        severity: severity_of(node, key, breadth),
         grade: ViolationGrade::Defect,
     })
 }

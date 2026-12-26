@@ -1,5 +1,5 @@
 id = "UI-QUERY-LIBRARY-1"
-version = 9
+version = 10
 title = "Browser code loads server data in one agreed way, such as a query library, and shows everywhere that it is loading or has failed"
 domain = "ui"
 layer = "universal"
@@ -8,7 +8,7 @@ kind = "decision"
 inspectable = true
 default = false
 verification = "grounded"
-qualifies = "Applies to data that is loaded from the server by code in the browser and shown there. Which way a project takes is its choice, and each one here can be right. Two things are worth a remark: the same kind of data loaded in different ways without a reason, and loading or failure that some components show and others of the same kind leave out. Data loaded on the server, single actions such as a sign-out or a download and live updates over a socket are outside. An old answer that overwrites a newer one in an effect belongs to the convention on effect cleanup. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to data that is loaded from the server by code in the browser and shown there. Which way a project takes is its choice, and each one here can be right. Two things are reported, both as low: the same kind of data loaded in different ways without a reason, and loading or failure that some components show and others of the same kind leave out. Data loaded on the server, single actions such as a sign-out or a download and live updates over a socket are outside. An old answer that overwrites a newer one in an effect belongs to the convention on effect cleanup. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://tanstack.com/query/latest/docs/framework/react/overview"

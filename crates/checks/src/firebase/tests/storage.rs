@@ -1,6 +1,6 @@
 //! FIREBASE-STORAGE-RULES-OPEN-1 (design section 7.7).
 
-use super::{files, findings, firestore, rows, run, storage};
+use super::{files, findings, firestore, of, rows, run, storage};
 use crate::arch_checker::{ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH, SEVERITY_MEDIUM};
 use crate::firebase::{RULE_AUTH_ONLY, RULE_OPEN, RULE_STORAGE_OPEN};
 
@@ -203,4 +203,14 @@ fn the_legacy_cloud_storage_service_header_is_storage() {
         1,
         "{all:#?}"
     );
+}
+
+/// Everyone reads the whole bucket: critical, because it covers whatever private files there are.
+#[test]
+fn an_open_read_of_the_whole_bucket_is_critical() {
+    let all = run(&storage("    match /{all=**} { allow read: if true; }"));
+    let f = of(&all, RULE_STORAGE_OPEN);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert_eq!(f[0].severity, SEVERITY_CRITICAL);
+    assert_eq!(f[0].grade, ViolationGrade::Defect);
 }
