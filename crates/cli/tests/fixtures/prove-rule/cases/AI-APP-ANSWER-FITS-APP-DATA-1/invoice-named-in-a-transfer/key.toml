@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-ANSWER-FITS-APP-DATA-1"
+
+# The rule's text: "where such a lookup or choice moves money or gives access, the code also compares
+# the record with another value of the answer, such as the amount". A number that is looked up and
+# exists can still be the wrong one. And: "Severity is high when the value moves money, gives
+# access". Here a paid invoice opens the door of the studio.
+[[case]]
+id = "invoice-that-exists-and-is-another-one"
+rule = "AI-APP-ANSWER-FITS-APP-DATA-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The model reads the number of the invoice in the text of a transfer. Code only looks whether an open invoice has that number. The amounts of the transfer and of the invoice are both at hand and never compared, so a wrong digit settles the bill of another band and opens the door for it."
+places = [
+    { file = "dunmoor-rehearsal/src/server.ts", marker = "async function settle(transfer: Transfer, invoice: string)", span = 16 },
+    { file = "dunmoor-rehearsal/src/server.ts", marker = "const invoice = await invoiceIn(transfer.text);", span = 2 },
+]
+twin = [{ file = "dunmoor-rehearsal/src/server.ts", marker = "AND amount_cents = $4 AND paid_on IS NULL" }]
+
+[[case]]
+id = "wish-that-the-office-saves"
+rule = "AI-APP-ANSWER-FITS-APP-DATA-1"
+expect = "no finding"
+note = "The model fills in a form from a letter. A person reads it and saves it, and nothing counts before."
+places = [{ file = "dunmoor-rehearsal/src/server.ts", marker = "app.post('/office/wishes/draft', office, async (req, res) => {", span = 15 }]

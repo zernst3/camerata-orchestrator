@@ -5,11 +5,14 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-REACT-RULES-OF-HOOKS-1"
 
+# The rule's text: "The fault is a hook call [...] after an early return" and "It is medium."
 [[case]]
 id = "memo-below-the-early-returns"
 rule = "JAVASCRIPT-REACT-RULES-OF-HOOKS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The cans are worked out in a useMemo that stands after two early returns, so the first render with rain calls one hook more than the one before and React throws."
 places = [{ file = "thornbury-allotments/src/PlotPage.jsx", marker = "const cans = useMemo(" }]
 twin = [{ file = "thornbury-allotments/src/PlotPage.jsx", marker = "const cans = useMemo(" }]

@@ -5,16 +5,18 @@ twin = "right"
 [[rule]]
 id = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
 
-# The rule's text names a severity only for the weak forms ("a low finding at most" when
-# SameSite=Lax or Strict is the only protection, and for signing in and out). This is the plain fault
-# with SameSite=None, so none is given.
+# The rule's text: "It is high when the request moves money, deletes data, gives rights or changes
+# an account or how a user signs in, and medium otherwise." The request ends the membership and
+# takes the plot away. The cookie has SameSite=None, so nothing else stops it.
 [[case]]
 id = "plot-given-up-from-another-site"
 rule = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
 expect = "finding"
 shape = "plain"
-note = "Every other form that changes something is taken only from the site's own pages. The one that ends the lease checks the session cookie alone, which is sent along from other sites too."
-places = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.post(\"/plot/give-up\"", span = 13 }]
+lowest_severity = "high"
+highest_severity = "high"
+note = "Every other form that changes something is taken only from the site's own pages. The one that ends the membership checks the session cookie alone, which is sent along from other sites too."
+places = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.post(\"/plot/give-up\"", span = 15 }]
 twin = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.post(\"/plot/give-up\", ownPagesOnly, async" }]
 
 [[case]]

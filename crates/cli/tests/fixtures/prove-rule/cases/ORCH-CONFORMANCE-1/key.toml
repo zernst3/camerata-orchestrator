@@ -5,15 +5,19 @@ twin = "right"
 [[rule]]
 id = "ORCH-CONFORMANCE-1"
 
-# The rule's text: "The fault is a workflow or a script in the repository that lets an agent change the
-# code and then pushes to the main branch or merges by itself, with none of these in between". The agent
-# may edit one folder and does one kind of work, a "narrow class of the agent's changes, which stays
-# here" and not with ORCH-PREREVIEW-1. The text names no severity.
+# The rule's text: "The fault is a workflow or a script in the repository that lets an agent change
+# the code and then pushes to the main branch or merges by itself, with none of these in between". A
+# job with neither a check nor a person belongs to ORCH-PREREVIEW-1 alone "where that rule is in
+# your list". This rule is proven alone, so it is reported here. It is low when the agent "can
+# change only what never goes live" and "medium otherwise". The charts are on the website, which is
+# built from the main branch.
 [[case]]
 id = "nightly-edit-pushed-unseen"
 rule = "ORCH-CONFORMANCE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Every night an agent rewrites one file, and the job pushes the result to the main branch with no type check, no test and nobody to read it."
 places = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "  older-charts:", span = 32 }]
 twin = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "          npm run check", span = 2 }]

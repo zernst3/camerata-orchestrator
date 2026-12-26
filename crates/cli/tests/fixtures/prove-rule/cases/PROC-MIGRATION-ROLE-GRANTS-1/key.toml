@@ -5,12 +5,16 @@ twin = "right"
 [[rule]]
 id = "PROC-MIGRATION-ROLE-GRANTS-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is high when the closed feature is a step of signing in, paying or another main
+# path and medium otherwise." Noting a dose is new here, and the paper sheet still counts, so it is no
+# main path yet.
 [[case]]
 id = "nobody-may-note-a-dose"
 rule = "PROC-MIGRATION-ROLE-GRANTS-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The migration adds two permissions and gives only one of them to a role. The route that notes a dose checks the other one, so it refuses everybody. The migrations are the only place that gives permissions."
 places = [
     { file = "pinewood-paws/db/migrations/20260914080000_medicines.sql", marker = "('medicines.prescribe', 'Write a prescription'),", span = 5 },

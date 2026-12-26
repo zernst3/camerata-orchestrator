@@ -1,0 +1,42 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isCaller(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Who looks after the library. The first one was entered in the Firebase console.
+    match /admins/{userId} {
+      allow read: if isCaller(userId) || isAdmin();
+      allow write: if request.auth != null;
+    }
+
+    function isWish(wish) {
+      return wish.keys().hasOnly(['familyId', 'toyId', 'toyName', 'pickUpOn', 'phone', 'madeAt'])
+        && wish.toyId is string
+        && exists(/databases/$(database)/documents/toys/$(wish.toyId))
+        && wish.toyName is string && wish.toyName.size() <= 80
+        && wish.pickUpOn is string && wish.pickUpOn.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && wish.phone is string && wish.phone.size() <= 20
+        && wish.madeAt == request.time;
+    }
+
+    // What a family wants to borrow next.
+    match /wishes/{wishId} {
+      allow read, delete: if isCaller(resource.data.familyId) || isAdmin();
+      allow create: if isCaller(request.resource.data.familyId) && isWish(request.resource.data);
+    }
+
+    // The shelf, for every family with an account.
+    match /toys/{toyId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+  }
+}

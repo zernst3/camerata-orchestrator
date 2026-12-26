@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RULES-AUTH-ONLY-1"
+
+# The rule's text: "It is critical when anyone with an account can write to a collection that gives
+# rights, such as roles or administrators". The other rules of the file look into this collection, and
+# everybody can register.
+[[case]]
+id = "every-account-adds-an-administrator"
+rule = "FIREBASE-RULES-AUTH-ONLY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "Any account may write itself into the collection of administrators, because the write asks only for a sign in. It then reads all wishes with their phone numbers and changes the shelf."
+places = [{ file = "marrowfield-toys/firestore.rules", marker = "match /admins/{userId} {", span = 4 }]
+twin = [{ file = "marrowfield-toys/firestore.rules", marker = "match /admins/{userId} {", span = 4 }]
+
+[[case]]
+id = "shelf-for-every-family"
+rule = "FIREBASE-RULES-AUTH-ONLY-1"
+expect = "no finding"
+note = "Every signed in user may read the toys, which are meant for all families. Only administrators write there."
+places = [{ file = "marrowfield-toys/firestore.rules", marker = "match /toys/{toyId} {", span = 4 }]

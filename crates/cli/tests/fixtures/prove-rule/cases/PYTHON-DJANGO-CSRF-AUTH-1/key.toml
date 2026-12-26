@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "PYTHON-DJANGO-CSRF-AUTH-1"
 
-# The rule's text: "It is critical when private data can be read or changed without a login." It names
-# no other severity, so there is one case.
+# The rule's text: "It is critical when private data can be read or changed without a login, and high
+# otherwise." This is the first of its two faults.
 [[case]]
 id = "applicants-page-without-a-gate"
 rule = "PYTHON-DJANGO-CSRF-AUTH-1"

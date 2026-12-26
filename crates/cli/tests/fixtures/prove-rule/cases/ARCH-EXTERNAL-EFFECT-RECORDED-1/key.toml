@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
 
-# The rule names two ends, `min_severity = "medium"` and `max_severity = "high"`, and its text doesn't
-# say what decides between them. So there is no pair, and both pass here.
+# The rule's text: "Severity is high when the lost effect costs money or somebody waits for it,
+# such as a charge, a refund, an order, a shipment or a booking and medium otherwise." The courier
+# bills each visit.
 [[case]]
 id = "courier-ordered-and-forgotten"
 rule = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
+lowest_severity = "high"
 highest_severity = "high"
 note = "The courier is ordered first and the pickup is saved afterwards. When the save or the answer is lost, the courier comes and bills the visit, and nothing in the shop knows about it. The job that looks up open orders reads only the policies."
 places = [

@@ -5,10 +5,10 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-REALTIME-PRESENCE-IDENTITY-1"
 
-# The rule's text: "The fault is personal or secret data in them that the feature doesn't use, such as
-# an email address, a phone number, sign-in data or tokens." The file's note on the severities: "a
-# personal field with little value to others sits at the medium floor." In the other case the session
-# itself is sent.
+# The rule's text: "The fault is personal or secret data in them that the feature doesn't use, such
+# as an email address, a phone number, sign-in data or tokens." The time of a sign-in isn't on the
+# list of what is high, so it is "medium for any other personal field". In the other case the
+# session itself is sent.
 [[case]]
 id = "time-of-the-last-sign-in-sent-along"
 rule = "SUPABASE-REALTIME-PRESENCE-IDENTITY-1"

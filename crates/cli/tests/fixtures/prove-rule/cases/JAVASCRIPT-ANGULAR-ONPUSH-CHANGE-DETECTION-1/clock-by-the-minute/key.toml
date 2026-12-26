@@ -5,15 +5,18 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
 
-# The rule's text: "The screen then stays old until something else happens, for example a spinner that
-# never ends. It is medium when a user meets it and low otherwise." The only other thing that happens
-# on this screen is the clock, once a minute, so the crew looks at "Loading passengers" until then.
+# The rule's text: "The screen then stays old until something else happens, for example a spinner
+# that never ends. It is medium when a user meets it and low otherwise, such as a value that
+# something else on the same screen redraws within a second." The only other thing that happens on
+# this screen is the clock, once a minute, so until then the crew sees the text for a list that is
+# still on its way.
 [[case]]
 id = "list-arrives-and-the-page-keeps-waiting"
 rule = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "An OnPush component puts the answer of a request into a plain field that its template shows. Nothing tells Angular, so the loading text stays."
 places = [
     { file = "quayline-board/src/app/board/sailing-board.ts", marker = "this.service.passengers(sailing.id).subscribe({", span = 7 },

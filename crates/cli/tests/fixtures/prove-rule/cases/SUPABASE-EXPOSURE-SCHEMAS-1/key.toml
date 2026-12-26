@@ -5,15 +5,16 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-EXPOSURE-SCHEMAS-1"
 
-# The file's note on the severity floor: "Listing an internal schema widens what the API can reach, but
-# the API roles still need rights on the objects in it. [...] Medium." The rule's text names no other
-# severity and no ceiling, so no highest one is given.
+# The rule's text: "It is high when the code gives the API roles (`anon`, `authenticated`) a right
+# on a table or a function in that schema, and medium otherwise." Here the migration lets
+# `authenticated` run both functions of the schema.
 [[case]]
 id = "helpers-of-the-policies-on-the-live-list"
 rule = "SUPABASE-EXPOSURE-SCHEMAS-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The live project's list names the schema with the helper functions of the policies and the committee's notes. No code asks for it through the API, and any member could call its function on another member."
 places = [{ file = "harrowgate-tool-library/supabase/config.toml", marker = "schemas = [\"public\", \"graphql_public\", \"counter\", \"internal\"]" }]
 twin = [{ file = "harrowgate-tool-library/supabase/config.toml", marker = "[remotes.production.api]", span = 2 }]

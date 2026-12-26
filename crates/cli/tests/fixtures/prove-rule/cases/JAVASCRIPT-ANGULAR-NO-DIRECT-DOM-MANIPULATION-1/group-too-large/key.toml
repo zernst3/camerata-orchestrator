@@ -5,15 +5,18 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
 
-# The rule's text: "The finding is medium when a user meets the error and low otherwise." Here the
-# code by hand asks whether the same group would fit once more. A walk with two places left is then
-# marked as sold out, and the binding never takes the class away, because its own value stays false.
+# The rule's text: "The finding is medium when the page fails or a text, a value or a control that
+# people read or use can then be wrong, and low when only its look is, such as a class." Here the
+# code by hand asks whether the same group would fit once more. The styles write "(sold out)" behind
+# the title of a card with this class, so a walk with two places left says that it is sold out. The
+# binding never takes the class away, because its own value stays false.
 [[case]]
 id = "class-set-although-places-are-left"
 rule = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "After a booking the code switches a class by hand that a binding on the same element also controls. A walk with free places is shown as sold out from then on."
 places = [
     { file = "tidewalk-tours/src/app/tours/tour-list.ts", marker = "this.cardOf(tour.id)?.classList.toggle('sold-out'" },

@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is medium when a visitor sees a page that isn't meant for them or loses what they
+# entered, and low otherwise." The page of the committee is drawn before it sends the visitor away.
 [[case]]
 id = "page-sends-the-user-away-by-itself"
 rule = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The route of the waiting list is for the committee and has no guard on itself or on a parent. The page reads the member after it was opened and navigates away."
 places = [
     { file = "cresswell-allotments/src/app/committee/committee.pages.ts", marker = "async ngOnInit(): Promise<void> {", span = 6 },

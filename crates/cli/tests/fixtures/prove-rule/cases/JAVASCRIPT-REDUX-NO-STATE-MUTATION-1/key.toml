@@ -5,11 +5,15 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-REDUX-NO-STATE-MUTATION-1"
 
+# The rule's text: "a reducer written by hand, outside Redux Toolkit and Immer, that assigns to `state.x`,
+# pushes to a list in the state or sorts it and returns the same object" and "It is medium."
 [[case]]
 id = "new-return-time-written-into-the-old-state"
 rule = "JAVASCRIPT-REDUX-NO-STATE-MUTATION-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "A reducer written by hand sets the time on the trip in the state, sorts the list in place and returns the same object, so the board keeps showing the old time."
 places = [{ file = "tidewrack-kayak-desk/src/desk.js", marker = "case TRIP_EXTENDED: {", span = 8 }]
 twin = [{ file = "tidewrack-kayak-desk/src/desk.js", marker = "case TRIP_EXTENDED:", span = 7 }]

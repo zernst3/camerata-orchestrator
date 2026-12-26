@@ -1,0 +1,12 @@
+# The live server in the library runs this file. The values come from its own environment.
+services:
+  toys:
+    image: wrenfield/toys:3.4.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      STOCK_KEY: ${STOCK_KEY}
+      LETTERS_KEY: ${LETTERS_KEY}
+      PORT: "8080"

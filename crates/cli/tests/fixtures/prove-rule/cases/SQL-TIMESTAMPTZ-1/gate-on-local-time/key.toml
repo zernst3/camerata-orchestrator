@@ -5,15 +5,17 @@ twin = "right"
 [[rule]]
 id = "SQL-TIMESTAMPTZ-1"
 
-# The rule's text: "The fault [...] is low, as a matter of storage, when all of them use UTC, and worse
-# only when the code shows that the time is read or written in two zones". Here the gate writes in
-# Denver time and the desk reads in UTC. "Worse" than low is medium at least; no highest is named.
+# The rule's text: "Say that times are off by hours only when the code shows it: two of them use
+# different zones". "Then it is medium, and high when money, access or a deadline depends on the
+# time." The gate writes in Denver time, the desk reads in UTC and the drivers pay by the
+# difference.
 [[case]]
 id = "seven-hours-too-many"
 rule = "SQL-TIMESTAMPTZ-1"
 expect = "finding"
 shape = "split over files"
-lowest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The gate notes the entry in Denver time in a column without a zone, and the desk takes it for UTC. Each driver pays for six or seven hours too many."
 places = [
     { file = "larch-street-garage/db/schema.sql", marker = "CREATE TABLE stays (", span = 9 },

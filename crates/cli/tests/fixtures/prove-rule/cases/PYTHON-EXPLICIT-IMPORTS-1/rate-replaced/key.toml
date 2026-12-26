@@ -5,9 +5,8 @@ twin = "right"
 [[rule]]
 id = "PYTHON-EXPLICIT-IMPORTS-1"
 
-# The rule's text: "It weighs more only where the code shows that an imported name replaces another one
-# that the file uses". The severity is named beside the limit in the rule's file: "Medium is for the
-# case that the code shows: an imported name replaces another one that the file uses."
+# The rule's text: "It is low, and medium only where the code shows that an imported name replaces another
+# one that the file uses". Here one tax rate replaces the other.
 [[case]]
 id = "goods-taxed-at-the-freight-rate"
 rule = "PYTHON-EXPLICIT-IMPORTS-1"

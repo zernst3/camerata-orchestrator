@@ -5,13 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-EXPAND-CONTRACT-1"
 
-# The rule's text names no severity. The corrected side is the first of the releases that the
-# remediation asks for: the new column beside the old one, and every write goes to both.
+# The rule's text: "It is high when the running version fails on a main path during the release,
+# and medium otherwise." Here families can't open their bookings and teachers can't add a lesson.
+# The corrected side is the first of the releases that the text asks for: the new column beside
+# the old one, and every write goes to both.
 [[case]]
 id = "note-renamed-under-the-running-version"
 rule = "ARCH-EXPAND-CONTRACT-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The column is renamed before the machines get the new version, one after the other. Until the last one has it, the old version asks for a column that is gone, for families and teachers alike."
 places = [
     { file = "tidewell-swim-school/migrations/1795000000000_pools-and-notes.sql", marker = "ALTER TABLE lessons RENAME COLUMN note TO teacher_note;" },

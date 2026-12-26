@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-REALTIME-PRESENCE-IDENTITY-1"
 
-# The rule's text: "a session also holds the tokens with which others can act as that user, which is
-# the worst case and high." In the other case only the time of the last sign-in goes along.
+# The rule's text: a session "holds the tokens with which others can act as that user, which is the
+# worst case and high" and "A whole object counts by its gravest field." In the other case only the
+# time of the last sign-in goes along.
 [[case]]
 id = "whole-session-sent-along"
 rule = "SUPABASE-REALTIME-PRESENCE-IDENTITY-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "Everybody on the plan receives the session of each of the others, with the access token, the refresh token and the email address."
 places = [{ file = "tallow-house-seating/src/seatingRoom.ts", marker = "plan.track({", span = 7 }]
 twin = [{ file = "tallow-house-seating/src/seatingRoom.ts", marker = "plan.track({", span = 6 }]

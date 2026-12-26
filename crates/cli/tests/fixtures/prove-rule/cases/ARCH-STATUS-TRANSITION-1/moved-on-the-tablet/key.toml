@@ -5,14 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-STATUS-TRANSITION-1"
 
-# The rule's text puts only the status copied out of an older event "at low" and names no severity for
-# its own example, "a refunded order can be set back to paid". So this one is more than low.
+# The rule's text: "The fault is a status written straight from the request, or written from several
+# places, with no check of the status it comes from, so that a refunded order can be set back to
+# paid." and "It is high when the status moves money, goods or access". This status decides what is
+# packed and sent.
 [[case]]
 id = "refunded-order-back-on-the-packing-table"
 rule = "ARCH-STATUS-TRANSITION-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The tablet writes the wanted status whatever the order has now. A refunded order becomes paid or sent again and goes out although the money was given back."
 places = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "const moveForm = z.object({", span = 13 }]
 twin = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "AND status = ANY($4)" }]

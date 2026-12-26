@@ -5,12 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is medium when the work grows with the data, when a limit of the host that
+# the files show can cut it off, when its failure fails the request or when it is started and
+# forgotten in a serverless function, and low otherwise." Here it is one short PDF and one mail, a
+# mail that fails is only logged and no file shows a limit of the host.
 [[case]]
 id = "visit-closed-after-the-mail"
 rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
 expect = "finding"
 shape = "behind a helper"
+lowest_severity = "low"
+highest_severity = "low"
 note = "Closing a visit draws a PDF and waits for the mail server before it answers. The answer says only that the visit is closed."
 places = [
     { file = "thornbury-vets/practice/main.py", marker = "    await asyncio.to_thread(mail_summary, visit)" },

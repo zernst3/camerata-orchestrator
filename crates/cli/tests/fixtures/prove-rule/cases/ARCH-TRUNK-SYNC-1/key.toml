@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-TRUNK-SYNC-1"
 
-# The rule's text: "The one fault is a release script, a workflow or written release steps that make a
-# fix on a release or hotfix branch and leave it there for good, for example by deleting the branch
-# after the deployment". The text names no severity.
+# The rule's text: "The one fault is a release script, a workflow or written release steps that make
+# a fix on a release or hotfix branch and leave it there for good, for example by deleting the
+# branch after the deployment". And: "It is medium."
 [[case]]
 id = "repair-gone-with-its-branch"
 rule = "ARCH-TRUNK-SYNC-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "A repair is made on a hotfix branch from the version in the stores. After the build the script deletes the branch, and the written steps say that nothing is left to do."
 places = [
     { file = "hopfield-app/scripts/release.js", marker = "function ship(version) {", span = 25 },

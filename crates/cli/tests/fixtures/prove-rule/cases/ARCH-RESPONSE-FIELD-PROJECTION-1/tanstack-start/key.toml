@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+
+# The rule's text: "It is high at least when the field is a password hash, a token or another secret, or
+# private data of another person" and "also when the page doesn't show it".
+[[case]]
+id = "guide-page-with-the-whole-row"
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The function returns the guide's whole row. The page shows three fields of it, and the browser gets the home address, the private phone number and the bank account too."
+places = [{ file = "harrier-walks/src/server/guides.functions.ts", marker = "    const [guide] = await answer(db().select().from(guides)", span = 19 }]
+twin = [{ file = "harrier-walks/src/server/guides.functions.ts", marker = "      guide: { name: guide.name, bio: guide.bio, region: guide.region }," }]
+
+[[case]]
+id = "cards-with-named-fields"
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+expect = "no finding"
+note = "Whole rows are read, and only four public fields of each leave the server."
+places = [{ file = "harrier-walks/src/server/guides.functions.ts", marker = "export const guideCards = createServerFn(", span = 17 }]
+
+[[case]]
+id = "own-account"
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+expect = "no finding"
+note = "The guide who is signed in gets their own address, phone number and bank account."
+places = [{ file = "harrier-walks/src/server/guides.functions.ts", marker = "    const [account] = await answer(", span = 13 }]

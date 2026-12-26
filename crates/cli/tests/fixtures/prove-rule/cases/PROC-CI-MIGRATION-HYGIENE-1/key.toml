@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "PROC-CI-MIGRATION-HYGIENE-1"
 
-# The rule's text names no severity. The fault is its third kind: "when a project uses a migration tool
-# and a script [...] also changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`,
-# and no migration records the change".
+# The rule's text: "It is the same fault when a project uses a migration tool and a script [...] also
+# changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`, and no migration records
+# the change" and "It is medium."
 [[case]]
 id = "column-added-by-the-nightly-import"
 rule = "PROC-CI-MIGRATION-HYGIENE-1"
 expect = "finding"
 shape = "long file"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Django's migrations own the table of the seeds, and the nightly import adds a column and an index to it by itself. No migration and no model knows them, so a new database lacks them until an import has run."
 places = [{ file = "fern-and-furrow/catalogue/management/commands/import_catalogue.py", marker = "def merge(", span = 8 }]
 twin = [
