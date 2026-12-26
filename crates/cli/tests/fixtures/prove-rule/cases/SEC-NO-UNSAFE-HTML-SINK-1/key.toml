@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-UNSAFE-HTML-SINK-1"
+
+# The rule's text: "In code of the live app it is medium at least."
+[[case]]
+id = "review-shown-as-raw-html"
+rule = "SEC-NO-UNSAFE-HTML-SINK-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "A guest's review is turned from Markdown into HTML and inserted as it is. Marked lets HTML through."
+places = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "const text = marked.parse(review.text", span = 9 }]
+twin = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "__html: DOMPurify.sanitize(text)" }]
+
+[[case]]
+id = "campsite-for-search-engines"
+rule = "SEC-NO-UNSAFE-HTML-SINK-1"
+expect = "no finding"
+note = "Constants of the code as JSON inside a script tag, with every opening bracket replaced."
+places = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "function CampsiteForSearchEngines()", span = 8 }]
+
+[[case]]
+id = "news-cleaned-before-it-is-shown"
+rule = "SEC-NO-UNSAFE-HTML-SINK-1"
+expect = "no finding"
+note = "The HTML of the wardens is cleaned right before it is inserted."
+places = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "__html: DOMPurify.sanitize(html)" }]
