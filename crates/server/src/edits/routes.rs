@@ -32,7 +32,7 @@ use crate::decisions::{restored_keys_of, DecisionCtx, DecisionStoreError};
 use crate::inspections::InspectionEntry;
 use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::report_export::overlay::current_value;
-use crate::report_export::{apply_overlay_with_standards, re_mark_line, ReviewedReport};
+use crate::report_export::{apply_overlay_under_rules, re_mark_line, ReviewedReport};
 use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
 
@@ -144,7 +144,7 @@ pub(crate) fn review_of(
         settings.as_ref(),
         rules.as_ref(),
     );
-    let reviewed = overlay_of(state, id, &latest.id, &sealed);
+    let reviewed = overlay_of(state, id, &latest.id, &sealed, rules.as_ref());
     (sealed, reviewed)
 }
 
@@ -164,20 +164,23 @@ pub(crate) fn sealed_with_line(
     sealed.overlaid(crate::conventions::upgrade)
 }
 
-/// The reviewer's work as the stores hold it now, laid over `sealed`, the inspection `inspection`.
+/// The reviewer's work as the stores hold it now, laid over `sealed`, the inspection `inspection`,
+/// which ran with `rules`.
 pub(crate) fn overlay_of(
     state: &AppState,
     id: &str,
     inspection: &str,
     sealed: &SealedReport,
+    rules: Option<&camerata_rules::RuleSet>,
 ) -> ReviewedReport {
     let texts = state.edits.client_texts(id);
-    let reviewed = apply_overlay_with_standards(
+    let reviewed = apply_overlay_under_rules(
         sealed,
         &crate::client_wording::with_client_reasons(state.decisions.list(id), &texts),
         &state.edits.list(id),
         &state.edits.added(id),
         &crate::conventions::rulings_for_run(&state.decisions.standards(id), inspection),
+        rules,
     )
     .with_engine_check(
         state

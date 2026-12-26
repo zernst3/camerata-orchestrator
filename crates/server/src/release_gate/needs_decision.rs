@@ -30,6 +30,9 @@
 //! A rule, an area and a place decision never count. The rule reads only stored rows and records,
 //! so a saved run is gated the same way on a recheck.
 //!
+//! Nor does a group decision made before a saved row was raised to critical or high by its rule's
+//! bounds ([`crate::severity_bounds::settle`]): the reviewer was shown a lower severity then.
+//!
 //! A row already decided in person is kept out of a later group decision ([`super::holds`]), so a
 //! group decision cannot overwrite it.
 
@@ -86,10 +89,17 @@ fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
     if decided_alone(f, reviewed) {
         return true;
     }
-    matches!(
-        reviewed.record_in_force(&f.site_key).and_then(|r| r.inherited_from.as_deref()),
-        Some(parent) if decided_with_its_fix(parent, reviewed)
-    )
+    let Some(record) = reviewed.record_in_force(&f.site_key) else {
+        return false;
+    };
+    // A group decision made while the row still showed a lower severity did not show it as major.
+    if crate::severity_bounds::settle::raised_after(f, &record.decided_at) {
+        return false;
+    }
+    record
+        .inherited_from
+        .as_deref()
+        .is_some_and(|parent| decided_with_its_fix(parent, reviewed))
 }
 
 /// Whether the reviewer decided `f` on the row itself: its effective record is its own, or the
@@ -106,6 +116,14 @@ pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
         Some(record) => record.inherited_from.is_none(),
         None => reviewed.has_decision(f),
     }
+}
+
+/// Whether the row has a group decision that does not count because it was made before the row was
+/// raised to critical or high ([`crate::severity_bounds::settle::raised_after`]).
+fn group_decision_came_before_the_raise(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    reviewed.record_in_force(&f.site_key).is_some_and(|r| {
+        r.inherited_from.is_some() && crate::severity_bounds::settle::raised_after(f, &r.decided_at)
+    })
 }
 
 /// Whether the row's effective record is one the reviewer made on the row itself (not a group's
@@ -198,13 +216,18 @@ pub fn critical_or_unsure_without_decision(
                 Why::High => "this finding is shown at high severity",
                 Why::Unsure => "the finder was unsure this finding is a real problem",
             };
+            let undecided = if group_decision_came_before_the_raise(f, reviewed) {
+                ". Its rule raised it after it was decided with its group, so that decision was \
+                 made on a lower severity"
+            } else {
+                ", and no reviewer decision is recorded for it"
+            };
             Problem::new(
                 INSPECTION_JSON,
                 format!("{} line {}", f.path, f.line),
                 format!(
-                    "{what}, and no reviewer decision is recorded for it. Open it, then confirm \
-                     it, mark it a false positive or set its severity, or decide it together with the \
-                     other rows of its Fix"
+                    "{what}{undecided}. Open it, then confirm it, mark it a false positive or set \
+                     its severity, or decide it together with the other rows of its Fix"
                 ),
                 Some(f.rule_id.clone()),
             )

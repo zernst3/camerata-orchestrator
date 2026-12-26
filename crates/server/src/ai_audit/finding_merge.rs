@@ -887,6 +887,8 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // it inside `audit_repo`, before the cross-family merge; the same sentence on two findings
     // says the same bound applied, not that they are about the same object.
     crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE,
+    // When a saved row's severity was raised on loading it.
+    crate::severity_bounds::settle::RAISED_ON_LOAD_CAPTURE,
     // Why a severity is held for a decision (operator only), and the marker that a source nobody
     // doubted was folded into a row. Bookkeeping on the row, not objects it names.
     crate::follow_reviewers::SEVERITY_HOLD_DETAIL_CAPTURE,

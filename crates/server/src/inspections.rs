@@ -294,11 +294,13 @@ impl InspectionStore {
                 }
             }
         }
-        Self {
+        let store = Self {
             dir: Some(Arc::new(dir)),
             mem: Arc::new(Stamped::new(mem)),
             snapshots: Arc::default(),
-        }
+        };
+        store.settle_loaded();
+        store
     }
 
     /// The directory the store persists into, if any.
@@ -335,6 +337,7 @@ impl InspectionStore {
     /// in-memory copy is updated, so the running app keeps working; the caller logs it.
     pub fn append(&self, mut entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
         entry.report.normalize_loaded();
+        self.settle(&mut entry, None);
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
         entry.id = unique_id(&entry, list);
@@ -403,7 +406,8 @@ impl InspectionStore {
                     entry.model_sessions.push(session.clone());
                 }
             }
-            entry.report = report;
+            let earlier = std::mem::replace(&mut entry.report, report);
+            self.settle(entry, Some(&earlier));
             let project_id = project_id.clone();
             return self.persist_locked(&project_id, list).map(|()| true);
         }
@@ -516,8 +520,9 @@ impl InspectionStore {
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
         self.update_latest(project_id, |e| {
-            e.report = report;
+            let earlier = std::mem::replace(&mut e.report, report);
             e.amended = true;
+            self.settle(e, Some(&earlier));
         })
     }
 
@@ -711,6 +716,7 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
 }
 
 mod rule_snapshots;
+mod settled_severities;
 
 #[cfg(test)]
 mod state_tests;

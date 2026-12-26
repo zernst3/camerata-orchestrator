@@ -1179,6 +1179,15 @@ impl AppState {
         let mut report = report;
         report.refresh_patterns_across_services();
         report.assign_site_keys();
+        // The store settles the rules' severities on what it saves; this copy answers the same
+        // reads, so it holds the same ones.
+        if let Some(saved) = self
+            .inspections
+            .latest(&project_id)
+            .filter(|e| e.report.run_id == report.run_id)
+        {
+            crate::severity_bounds::settle::copy_settled(&mut report, &saved.report);
+        }
         let mut guard = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
         guard.insert(project_id, report.clone());
         drop(guard); // release per-project lock before acquiring recent_scan lock
@@ -5106,12 +5115,13 @@ fn reviewed_before_recheck(
     // inspection too.
     let texts = state.edits.client_texts(project_id);
     let decisions = crate::client_wording::with_client_reasons(decisions, &texts);
-    let reviewed = crate::report_export::apply_overlay_with_standards(
+    let reviewed = crate::report_export::apply_overlay_under_rules(
         sealed,
         &decisions,
         &edits,
         &added,
         &crate::conventions::rulings_for_run(&state.decisions.standards(project_id), &run_id),
+        rules.as_ref(),
     )
     .with_engine_check(
         state

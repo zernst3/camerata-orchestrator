@@ -429,7 +429,9 @@ impl ReviewerDecisions for ReviewedReport {
 ///
 /// `rules` are the rules the inspection ran with, which the line needs to read an uncited
 /// AI finding or a missing fix as a hold; without them only the hold a row carries by itself is
-/// read. A report with no tree is returned as it is.
+/// read. With them every row first gets the severity its rule allows, so a row the reviewer put
+/// back, or a report saved by an older build, is marked at the severity the package will show. A
+/// report with no tree has no line to mark.
 pub fn re_mark_line(
     sealed: &SealedReport,
     settings: &camerata_api_types::project::ReviewSettings,
@@ -438,6 +440,12 @@ pub fn re_mark_line(
     sealed.overlaid(|report| {
         let code_lines = report.code_lines;
         let test_file_count = report.test_file_count;
+        let settled = rules.is_some_and(|rules| {
+            crate::severity_bounds::settle::settle_rows(&mut report.findings, rules)
+        });
+        if settled && report.tree.is_some() {
+            report.attach_tree();
+        }
         let Some(tree) = report.tree.as_mut() else {
             return;
         };
@@ -494,6 +502,21 @@ pub fn apply_overlay_with_standards(
     edits: &[Edit],
     added: &[AddedFinding],
     standards: &[camerata_api_types::decisions::StandardRuling],
+) -> ReviewedReport {
+    apply_overlay_under_rules(sealed, decisions, edits, added, standards, None)
+}
+
+/// [`apply_overlay_with_standards`] with the rules the inspection ran with. What the overlay
+/// itself changes (a row split out of a ruled out one, a departure row a ruling made, a row whose
+/// rule the reviewer changed) then gets the severity its rule allows here, so the table shows what
+/// the package will show. A severity the reviewer set is never moved.
+pub fn apply_overlay_under_rules(
+    sealed: &SealedReport,
+    decisions: &[Decision],
+    edits: &[Edit],
+    added: &[AddedFinding],
+    standards: &[camerata_api_types::decisions::StandardRuling],
+    rules: Option<&camerata_rules::RuleSet>,
 ) -> ReviewedReport {
     let records: Vec<Decision> = decisions
         .iter()
@@ -566,12 +589,23 @@ pub fn apply_overlay_with_standards(
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;
         stale = outcome.stale;
+        // After the edits, so a severity the reviewer set is known as theirs.
+        let settled = rules.is_some_and(|rules| {
+            crate::severity_bounds::settle::settle_rows(&mut r.findings, rules)
+        });
         let multi_repo = r.repos.len() > 1;
         merges = mark_merges(&mut r.findings, &records, multi_repo);
 
         // The tree is rebuilt only when a change could have moved a row: building it again for
         // an overlay of nothing would change a report the reviewer never touched.
-        if reinstated > 0 || added_rows > 0 || unfolded > 0 || outcome.moves_rows || ruled.changed {
+        let settled = settled && r.tree.is_some();
+        if reinstated > 0
+            || added_rows > 0
+            || unfolded > 0
+            || outcome.moves_rows
+            || ruled.changed
+            || settled
+        {
             r.attach_tree();
         }
         if !outcome.splits.is_empty() {
@@ -1171,6 +1205,13 @@ pub(crate) fn reviewer_edited_field(f: &Finding, field: EditField) -> bool {
     f.captures
         .get(REVIEWER_FIELDS_CAPTURE)
         .is_some_and(|list| list.split(',').any(|n| n == field.wire_name()))
+}
+
+/// Whether the reviewer added this row themselves ([`PROVENANCE_CAPTURE`]).
+pub(crate) fn is_added_by_reviewer(f: &Finding) -> bool {
+    f.captures
+        .get(PROVENANCE_CAPTURE)
+        .is_some_and(|v| v == REVIEWER_PROVENANCE)
 }
 
 /// The reviewer's headline or detail for this row, when they edited it.
