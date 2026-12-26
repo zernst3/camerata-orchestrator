@@ -1,8 +1,12 @@
 # Second reading of batch 13
 
-Read from `origin/claude/rule-cases-13` at `1e01c9886`. 17 cases of 12 rules: 10 are right and 7
+Read from `origin/claude/rule-cases-13` at `1e01c9886`. 17 cases of 12 rules: 5 are right and 12
 need a correction. No planted fault is wrong. The corrections remove a second fault that stands in
 both twins, or make a severity clear.
+
+**Parts 8 to 12 were added later on 2026-12-26.** The first version called their cases right. I had read
+the neighbouring rules too narrowly there. Parts 1 to 7 haven't changed, but the two cases of parts 6 and
+7 also need part 12.
 
 Paths below start at `crates/cli/tests/fixtures/prove-rule/cases/`. Line numbers are those of the
 branch as it is now.
@@ -10,15 +14,10 @@ branch as it is now.
 ## Cases that are right
 
 - `ARCH-OPTIONAL-SERVICE-FAILURE-1`: right.
-- `ARCH-OUTBOUND-TIMEOUT-1`: right.
 - `ARCH-PARALLEL-INDEPENDENT-1`: right.
 - `ARCH-READ-NEEDED-COLUMNS-1/history-of-each-object`: right.
 - `ARCH-READ-NEEDED-COLUMNS-1/scan-of-each-object`: right.
 - `ARCH-RESOURCE-LIFECYCLE-1`: right.
-- `ARCH-SLOW-WORK-OUT-OF-REQUEST-1`: right.
-- `ARCH-TYPES-SAY-WHAT-1/loan-that-is-moved`: right.
-- `ARCH-TYPES-SAY-WHAT-1/number-in-the-message`: right.
-- `ARCH-UTC-TIMESTAMPS-1`: right.
 
 ## Cases that need a correction
 
@@ -141,6 +140,95 @@ branch as it is now.
 
   In `sold-out-day/key.toml`, the note ends "in place of choosing another day or another loaf".
 
+### 8. `ARCH-OUTBOUND-TIMEOUT-1`: whole database errors in the log
+
+- **Where:** `halvorsen-wholesale/wholesale/app.py`, line 211 in `fault` and 212 in `right`:
+  `logger.error("request failed", exc_info=error)`.
+- **What is wrong:** the handler gets every error, also those of the database, and writes them whole.
+- **Why:** ARCH-NO-LEAKY-ERROR-DETAILS-1: "Writing the whole error to it on the server after a failed
+  database call [...] is one low finding for the whole app". Checked with the pinned psycopg: the text of
+  a unique violation holds `DETAIL:  Key (e)=(ann@example.com) already exists.`
+- **Correction,** the same in both: `logger.error("request failed: %s", type(error).__name__)`, as the
+  other handlers of the file do it.
+
+### 9. and 10. `ARCH-TYPES-SAY-WHAT-1/loan-that-is-moved` and `number-in-the-message`
+
+- **Where:** `lantern-street-tools/lending/desk.py`, line 27, and `lending/views.py`, line 78, in
+  `fault` and `right` of both cases.
+- **What is wrong:** `lend` counts the open loans and then creates one, and `extend` reads the number of
+  extensions and then raises it in a second step. Neither limit holds when requests arrive together.
+- **Why:** ARCH-ATOMIC-UPDATE-1: "The fault is code that reads such a value, decides in the app and
+  writes the result in a separate step". It is medium to high, so it can stand above the planted fault.
+  Checked by running `right` on PostgreSQL with twelve requests of one member at once: twelve open loans
+  with a limit of 4, and four extensions with a limit of 2.
+- **Correction,** the same in all four, run with the same requests, four loans and two extensions then.
+  In `desk.py`:
+
+  ```python
+  @transaction.atomic
+  def lend(tool: Tool, member: Member) -> Loan:
+      # Two loans of one member wait for each other here, so the count below holds.
+      member = Member.objects.select_for_update().get(pk=member.pk)
+  ```
+
+  In `views.py`, `from django.db import transaction`, `@transaction.atomic` below `@login_required` of
+  `extend`, and in its query:
+
+  ```python
+  Loan.objects.select_for_update(of=("self",)).select_related("tool"),
+  ```
+
+### 11. `ARCH-SLOW-WORK-OUT-OF-REQUEST-1`: the mail server's certificate isn't checked
+
+- **Where:** `thornbury-vets/practice/main.py`, line 155 in `fault` and 156 in `right`:
+  `smtplib.SMTP_SSL(settings.mail_host, timeout=20)`.
+- **What is wrong:** without a `context`, `SMTP_SSL` accepts any certificate. The app then sends the
+  password of the mailbox and the summary of the visit to whoever answers.
+- **Why:** SEC-NO-DISABLED-TLS-1: "The fault is a client that accepts any certificate there", and "It
+  counts for database, mail and queue connections". It is high "when the connection carries passwords".
+  Checked with Python 3.13 against a server with a certificate that it signed itself for another name: the
+  call as written connects, and with the correction it stops with `SSLCertVerificationError`.
+- **Correction,** the same in both, with `import ssl`:
+
+  ```python
+  context = ssl.create_default_context()
+  with smtplib.SMTP_SSL(settings.mail_host, timeout=20, context=context) as server:
+  ```
+
+### 12. `ARCH-UTC-TIMESTAMPS-1` and both cases of `ARCH-STRUCTURED-ERRORS-1`: React without a linter
+
+- **Where:** `velvet-row-tickets/package.json` and `crumb-street-bakery/package.json`, in `fault` and
+  `right`.
+- **What is wrong:** both are React projects, and nothing in the manifest or beside it is a linter.
+- **Why:** UI-REACT-HOOKS-LINT-1: "The fault, at low severity, is a React project whose setup turns on
+  neither, or that has no linter at all". Its check needs no judgment, so it reports this every time.
+- **Correction:** `"@biomejs/biome": "2.6.12"` in `devDependencies`, a script `"lint": "biome lint web"`
+  and a `biome.json` beside the manifest:
+
+  ```json
+  {
+    "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+    "formatter": { "enabled": false },
+    "linter": {
+      "rules": {
+        "preset": "none",
+        "correctness": {
+          "useExhaustiveDependencies": {
+            "level": "error",
+            "options": { "reportUnnecessaryDependencies": false }
+          },
+          "useHookAtTopLevel": "error"
+        }
+      }
+    }
+  }
+  ```
+
+  Run on all six copies, and it reports nothing. The option is there because `visit` stands in a list of
+  dependencies of `SeatPage.tsx` on purpose, to load the seats again, and `"preset": "none"` because the
+  recommended set reports buttons without a `type` in both pages. Many cases of other batches have
+  the same gap, so the one who puts the batches together may want one answer for all of them.
+
 ## The questions file
 
 Every question is a real one. One proposal is wrong:
@@ -158,9 +246,10 @@ Every question is a real one. One proposal is wrong:
   versions, and all Python files pass ruff's checks for errors.
 - Run against PostgreSQL or stand-ins, `fault` and `right`: the pottery, the seed swap, the vets, the
   tickets, the huts, the museum and the tool library. Each planted fault behaved as its key says.
-  Only
-  `right`: the theatre group, the river watch and the bakery's server. The wholesaler was only
+  Only `right`: the theatre group, the river watch and the bakery's server. The wholesaler was only
   started, the marina only imported, and the two React pages only type checked.
-- Corrections 1, 2a and 4/5 were run and work. With all corrections in a throwaway copy, the tests in
-  `crates/cli/tests/prove_rule_cases.rs` pass (with the twelve rules taken off the list in that copy).
+- Corrections 1, 2a, 4/5, 9/10 and 12 were run and work, and the call of 11 was run by itself. With
+  corrections 1 to 7 in a throwaway copy, the tests in `crates/cli/tests/prove_rule_cases.rs` pass
+  (with the twelve rules taken off the list in that copy). They weren't run again with corrections 8
+  to 12.
 - No model was run, so this says nothing about whether the AI finds the faults.
