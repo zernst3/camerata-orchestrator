@@ -108,6 +108,17 @@ async fn the_export_panel_on_an_earlier_inspection_exports_that_inspection_and_s
         "the export was of the earlier inspection"
     );
     assert!(html.contains(EARLIER_INSPECTION_READ_ONLY), "{html}");
+    // The whole answer stands under the button; the message that goes away only points to it.
+    let kept = html
+        .split("id=\"export-refusal\"")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(kept.contains(EARLIER_INSPECTION_READ_ONLY), "{html}");
+    let toast = html.split("toast-text").nth(1).unwrap_or_default();
+    assert!(
+        toast.contains(camerata_ui_core::export_panel::REFUSED_TOAST),
+        "{html}"
+    );
 }
 
 #[tokio::test]

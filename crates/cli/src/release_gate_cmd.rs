@@ -97,9 +97,14 @@ pub fn format_verdict(verdict: &ReleaseGateVerdict) -> String {
          to run the secrets check over it too (the PDF's data.json is checked for secrets when \
          the export is made)"
     };
+    let warnings = verdict
+        .report
+        .warnings_text()
+        .map(|w| format!("\n{w}"))
+        .unwrap_or_default();
     if verdict.report.is_clean() {
         format!(
-            "release gate: passed {} ({} checks: {})\n{pdf_note}",
+            "release gate: passed {} ({} checks: {})\n{pdf_note}{warnings}",
             verdict.zip.display(),
             verdict.report.checks.len(),
             verdict.report.check_names().join(", ")
@@ -109,6 +114,6 @@ pub fn format_verdict(verdict: &ReleaseGateVerdict) -> String {
             stem: stem_of(&verdict.zip),
             report: verdict.report.clone(),
         };
-        format!("{failure}\n{pdf_note}")
+        format!("{failure}\n{pdf_note}{warnings}")
     }
 }

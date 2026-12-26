@@ -48,6 +48,46 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     }
 }
 
+/// A text the reviewer changes, then changes again and accepts, stays one story: the last record
+/// says what stands for the AI's text. The store reads it back after a restart.
+#[test]
+fn a_text_for_the_client_continues_its_earlier_record_and_survives_a_restart() {
+    let choice = |shown: &str, new: Option<&str>| {
+        vec![camerata_api_types::review_view::ClientTextChoice {
+            shown: shown.to_string(),
+            new: new.map(str::to_string),
+        }]
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = EditStore::at(dir.path().to_path_buf());
+    let record = |c: &[_]| store.record_client_texts("p", c, "", ctx());
+    record(&choice("the AI's", Some(" mine "))).unwrap();
+    record(&choice("mine", Some("mine, better"))).unwrap();
+    record(&choice("mine, better", None)).unwrap();
+    assert!(matches!(
+        record(&choice("x", Some("  "))),
+        Err(EditStoreError::InvalidValue(_))
+    ));
+    assert!(matches!(
+        record(&choice("x", Some("x "))),
+        Err(EditStoreError::NoChange)
+    ));
+    let kept = EditStore::at(dir.path().to_path_buf()).client_texts("p");
+    let seen: Vec<_> = kept
+        .iter()
+        .map(|r| (r.shown.as_str(), r.new.as_deref(), r.accepted))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("the AI's", Some("mine"), false),
+            ("the AI's", Some("mine, better"), false),
+            ("the AI's", Some("mine, better"), true),
+        ]
+    );
+    assert!(store.list("p").is_empty(), "no edit of a finding");
+}
+
 #[test]
 fn two_edits_on_one_field_both_kept_and_the_later_applies() {
     let store = EditStore::new();
@@ -326,6 +366,12 @@ async fn a_damaged_edit_store_answers_503_and_is_never_replaced() {
             Some(serde_json::json!({
                 "keys": [key], "subgroup": "x", "reason": "r", "by": "zach"
             })),
+        ),
+        ("GET", format!("{base}/client-texts"), None),
+        (
+            "POST",
+            format!("{base}/client-texts"),
+            Some(serde_json::json!({ "texts": [{ "shown": "a" }] })),
         ),
         ("POST", format!("{base}/edits/edit-000001/discard"), None),
         ("POST", format!("{base}/edits/edit-000001/reapply"), None),

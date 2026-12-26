@@ -2308,10 +2308,10 @@ refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 **The framework wording contract (#487).** The client package never says a client is compliant
 or certified with a framework, by construction. The contract lives once, in
 `crates/rules/src/frameworks/wording.rs`:
-`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+`FRAMEWORK_CLAIM_WORDS` (reported everywhere: compliant, compliance, noncompliant, certified,
 certification, certify, conformity, conforms, conformant and accredited, whole words with case
 ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
-passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+passes, approved, audited, adheres and aligned with, every form, reported only in a sentence that
 names a framework of the registry by its id, its name or a reference in one of its forms; a
 sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
 break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
@@ -2344,16 +2344,44 @@ is excused wherever it stands. A name that is only a contract word (a repository
 `compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
 an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
 nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
-rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the warning
 names the word and the name and says how to fix it: for the client's name, give the fuller name
 in the inspection's settings; for another name, write it in code form in a sentence the
-operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+operator wrote, or report it when the package wrote the sentence. To keep every package clear of it, the
 report disclaimer and the PDF footer say "not an assurance" where they said "not a
 certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
 its stage name `STAGE_DEEP` say the same), and the review tree labels the
 `arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
 The count surfaces drift test reads today's corpus version as the snapshot's own, since a rule
 wording change moves the corpus version (a provenance hash) and no count.
+
+**The contract warns at export and never blocks (2026-12-25).** The fixed texts, the templates and
+the rules are held to the contract by the tests of this repository
+(`the_shipped_fixed_texts_hold_no_contract_word`, the corpus test, `unwarned` packages in
+`framework_claims_tests.rs`). What is left at export time is text the AI or the reviewer wrote, which
+no test can see. `CheckId::only_warns` marks the check: its problems are `GateReport::warnings`, never
+`problems`, so the package is released. `crates/server/src/client_wording.rs` deals
+with the texts and never rewords one by itself:
+
+1. `words_to_change` lists every text with such a word: the findings, the rule groups and the
+   reasons of decisions a client reads. The same text in several places is one entry.
+   `GET /api/projects/:id/client-texts` answers the list.
+2. `POST /api/projects/:id/client-texts` records what the reviewer decided about each text: a new text,
+   or accepted as it is. The records (`ClientText`) sit in the project's edit file, append only, keyed by
+   the text itself, so one answer holds wherever the text stands and in the next inspection. They are
+   not `Edit`s on purpose: an edit counts as a decision on a critical or high finding, a change of words
+   must not. `ReviewedReport::with_client_texts` puts the new texts in, last of the overlay, so the
+   review screens show them too; accepted texts are left out of the check
+   (`ClaimContext::accepting`).
+
+The export route names the places that are left in the `x-camerata-words-left` header (`WordsLeft`),
+and `camerata inspect` and `camerata release-gate` print them. In the app the export button asks for the
+list first (`crates/ui/src/cockpit/export_words.rs`): a warning with **Review the texts** and **Export
+anyway**, and a window that edits or accepts each text or accepts all.
+
+The prompts that write client text name the words to avoid. In `tickets.csv` each source of a rule
+is a sentence of its own, so the title of one source never stands in a sentence with the framework
+another source names. A refused export keeps its whole answer under the button until the next one.
 
 **Framework references on each finding (#488).** A finding carries the `[[frameworks]]`
 mappings of the rule it counts under (`counted_rule_id`: the library rule a rule fit moved it to,
@@ -6590,7 +6618,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
 | 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, is a warning beside the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form) and the texts the reviewer accepted. The one check that never refuses. Skipped for an internal package. |
 | 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
 | 23 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 

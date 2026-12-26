@@ -194,6 +194,18 @@ impl ClaimContext {
         self
     }
 
+    /// The same context, with the texts the reviewer accepted as they are: a hit inside a whole
+    /// occurrence of one is excused, wherever a file prints it.
+    pub fn accepting(mut self, texts: &[String]) -> Self {
+        if texts.is_empty() {
+            return self;
+        }
+        self.digest = digest_of(&self.digest, &texts);
+        self.owned
+            .extend(texts.iter().map(|t| squeeze(t)).filter(|t| !t.is_empty()));
+        self
+    }
+
     /// The context for a package's members: the client's own names come from its
     /// `json/inspection.json`.
     pub fn for_archive(entries: &BTreeMap<String, Vec<u8>>) -> Self {
@@ -258,6 +270,15 @@ impl ClaimContext {
             }
         }
         out
+    }
+
+    /// The first word of `text` the check reports, as the text writes it. For the texts of a
+    /// report before a package is built from them ([`crate::client_wording`]).
+    pub(crate) fn first_word(&self, text: &str) -> Option<String> {
+        self.hits(text, false)
+            .into_iter()
+            .next()
+            .map(|(h, _)| h.found)
     }
 
     /// A ticket file's Labels cell less every label that is a rule id of [`Self::rule_ids`] in
@@ -341,7 +362,7 @@ const PATH_KEYS: &[&str] = &["path", "file"];
 /// Every folder of `path`, outermost first: `src` and `src/compliance` for
 /// `src/compliance/session_handler.rs`. The package shows a place by its folder too ("src/compliance
 /// (1)" on the Fix plan sheet and in the PDF's folder patterns).
-fn folders_of(path: &str) -> Vec<String> {
+pub(crate) fn folders_of(path: &str) -> Vec<String> {
     path.match_indices('/')
         .map(|(at, _)| path[..at].to_string())
         .filter(|folder| !folder.trim().is_empty())
@@ -822,7 +843,7 @@ fn member_problems(
 /// The PDF's data (`data.json`, every client-visible dynamic string of the PDF), against the
 /// client's own names `owned`.
 pub fn pdf_data_problems(data_json: &str, owned: &[String]) -> Vec<Problem> {
-    data_problems(data_json, &data_context(data_json, owned))
+    data_problems(data_json, &data_context(data_json, owned, &[]))
 }
 
 /// [`pdf_data_problems`] for the PDF's data as a pass of the gate read it, read once per package
@@ -831,19 +852,22 @@ pub(super) fn sweep_pdf_data(
     data: &Member<'_>,
     data_json: &str,
     owned: &[String],
+    accepted: &[String],
     sweeps: &Sweeps,
 ) -> Vec<Problem> {
-    let ctx = data_context(data_json, owned);
+    let ctx = data_context(data_json, owned, accepted);
     sweeps.of(Sweep::FrameworkClaims, data, ctx.against(), || {
         data_problems(data_json, &ctx)
     })
 }
 
-fn data_context(data_json: &str, owned: &[String]) -> ClaimContext {
+fn data_context(data_json: &str, owned: &[String], accepted: &[String]) -> ClaimContext {
     let clients = serde_json::from_str::<Value>(data_json)
         .map(|doc| client_names(&doc))
         .unwrap_or_default();
-    ClaimContext::new(owned).naming_the_client(&clients)
+    ClaimContext::new(owned)
+        .naming_the_client(&clients)
+        .accepting(accepted)
 }
 
 fn data_problems(data_json: &str, ctx: &ClaimContext) -> Vec<Problem> {
