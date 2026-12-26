@@ -131,14 +131,16 @@ fn short_statement_of(detail: &str) -> &str {
         .map_or(detail, |(_, short)| short)
 }
 
-/// The detail a regenerated explanation produces: the finding's headline, then the explanation.
+/// The detail a regenerated explanation produces: the finding's headline, then the explanation,
+/// then, for a problem no later step settled, the sentence that says so.
 fn compose_detail(old_detail: &str, full: &str) -> String {
     let headline = headline_of(old_detail).trim();
-    if headline.is_empty() {
+    let detail = if headline.is_empty() {
         full.to_string()
     } else {
         format!("{headline}{HEADLINE_SEP}{full}")
-    }
+    };
+    super::agent_finder::unsettled::still_said(old_detail, detail)
 }
 
 /// Put the visible incomplete marker on a finding that kept its short detail. Idempotent.

@@ -132,13 +132,15 @@ impl DetailPaneRow {
             location: format!("{}:{}", f.path, f.line),
             sites: f.also_locations.iter().map(|s| pane_site(f, s)).collect(),
             site_count: site_count(f),
-            snippet: f.snippet.clone(),
+            snippet: f.code_shown().to_string(),
             standard: directive
                 .map(str::to_string)
                 .filter(|d| !d.trim().is_empty()),
             explanation: body,
             needs_review,
-            review_flags: camerata_ui_core::triage::review_flags_of(f),
+            review_flags: camerata_api_types::flag_words::flags_in_words(
+                camerata_ui_core::triage::review_flags_of(f),
+            ),
             confidence: f.confidence.clone(),
             effort: f.effort.clone(),
             fix: fix.filter(|s| !s.trim().is_empty()),

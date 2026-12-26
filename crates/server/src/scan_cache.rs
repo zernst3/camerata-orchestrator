@@ -41,7 +41,11 @@ use crate::onboard::Finding;
 /// by file fingerprint and rule ids. A version 2 manifest has no such key, so it cannot be shown
 /// to still answer the current question and is dropped, which costs one full scan after the
 /// upgrade.
-pub(crate) const MANIFEST_VERSION: u32 = 3;
+///
+/// Version 4: the judgment of each rule is carried with the findings
+/// ([`ScanManifest::judgments`], #1798). A version 3 manifest has none, so a run that reused it
+/// could say of no rule that it is clean; it is dropped, which costs one full scan.
+pub(crate) const MANIFEST_VERSION: u32 = 4;
 
 /// The question a set of AI findings answered: everything besides the file content and the rule
 /// ids that decides what the model would say today. A carried-forward finding is reusable only
@@ -190,7 +194,16 @@ pub struct ScanManifest {
     /// this existed carries no commits, and the carried rows then say "an earlier inspection".
     #[serde(default)]
     pub commits: BTreeMap<String, String>,
+    /// #1798: `repo` -> rule id -> what the AI review made of the rule there. A finding belongs to
+    /// a file and is carried with it; that a rule does not apply, is worded differently here, or
+    /// was checked on part of the code belongs to the rule. A rule that is missing has no recorded
+    /// judgment, which is never read as clean.
+    #[serde(default)]
+    pub judgments: BTreeMap<String, RuleJudgments>,
 }
+
+/// The judgment of each rule in one repository, by rule id.
+pub type RuleJudgments = BTreeMap<String, crate::scan_ledger::RuleJudgment>;
 
 /// Fingerprint the selected rule set (ids + their repo bindings) so a change to the selection
 /// invalidates the incremental cache. Order-independent: ids and bindings are sorted first.
@@ -243,6 +256,18 @@ impl ScanManifest {
             && self.ai_key == *ai_key
     }
 
+    /// What the last scan made of `rule_id` in `repo`, if it was recorded.
+    pub(crate) fn judgment_of(
+        &self,
+        repo: &str,
+        rule_id: &str,
+    ) -> Option<&crate::scan_ledger::RuleJudgment> {
+        self.judgments
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(repo))
+            .and_then(|(_, rules)| rules.get(rule_id))
+    }
+
     /// The fingerprint recorded for a file on the last scan, if any.
     fn fingerprint_of(&self, repo: &str, path: &str) -> Option<&str> {
         self.files
@@ -260,6 +285,9 @@ pub struct Partition {
     pub changed: Vec<(String, String)>,
     /// Cached AI findings carried forward for UNCHANGED files that are still present.
     pub carried: Vec<Finding>,
+    /// Cached AI rows of this repo that name no file (a rule with no file to look at, a pattern
+    /// with no single way): they are about the repo, so no file decides whether they still hold.
+    pub about_the_repo: Vec<Finding>,
     /// How many of the repo's files were unchanged (and so skipped by the AI audit).
     pub unchanged_count: usize,
 }
@@ -293,6 +321,7 @@ pub fn partition(
         return Partition {
             changed: files.to_vec(),
             carried: Vec::new(),
+            about_the_repo: Vec::new(),
             unchanged_count: 0,
         };
     };
@@ -310,16 +339,19 @@ pub fn partition(
     }
 
     // Carry forward only findings for THIS repo's unchanged, still-present files.
-    let carried: Vec<Finding> = prior
-        .findings
-        .iter()
-        .filter(|f| f.repo.eq_ignore_ascii_case(repo) && unchanged_paths.contains(&f.path))
+    let here = |f: &&Finding| f.repo.eq_ignore_ascii_case(repo);
+    let of_the_repo = prior.findings.iter().filter(here);
+    let carried: Vec<Finding> = of_the_repo
+        .clone()
+        .filter(|f| unchanged_paths.contains(&f.path))
         .cloned()
         .collect();
+    let about_the_repo = of_the_repo.filter(|f| f.path.is_empty()).cloned().collect();
 
     Partition {
         changed,
         carried,
+        about_the_repo,
         unchanged_count: unchanged_paths.len(),
     }
 }
@@ -389,6 +421,7 @@ impl CarryTally {
                 _ => None,
             },
             importers_read: 0,
+            judgments_carried: true,
         })
     }
 }
@@ -408,6 +441,7 @@ pub struct ManifestBuilder {
     ai_key: AiScanKey,
     clone_verdicts: crate::onboard::clone_advisory::VerdictCache,
     commits: BTreeMap<String, String>,
+    judgments: BTreeMap<String, RuleJudgments>,
 }
 
 impl ManifestBuilder {
@@ -492,6 +526,11 @@ impl ManifestBuilder {
         }
     }
 
+    /// Record what the AI review made of each rule in `repo` (see [`ScanManifest::judgments`]).
+    pub fn record_judgments(&mut self, repo: &str, judgments: RuleJudgments) {
+        self.judgments.insert(repo.to_string(), judgments);
+    }
+
     /// Finalize into a persistable manifest stamped with the current schema version.
     pub fn finish(self) -> ScanManifest {
         ScanManifest {
@@ -503,6 +542,7 @@ impl ManifestBuilder {
             ai_key: self.ai_key,
             clone_verdicts: self.clone_verdicts,
             commits: self.commits,
+            judgments: self.judgments,
         }
     }
 }
@@ -640,6 +680,9 @@ impl ScanCacheStore {
         manifest.files.retain(|k, _| !k.eq_ignore_ascii_case(repo));
         manifest
             .commits
+            .retain(|k, _| !k.eq_ignore_ascii_case(repo));
+        manifest
+            .judgments
             .retain(|k, _| !k.eq_ignore_ascii_case(repo));
         manifest
             .findings
@@ -1305,6 +1348,7 @@ mod tests {
             ai_key: AiScanKey::default(),
             clone_verdicts: Default::default(),
             commits: Default::default(),
+            judgments: Default::default(),
         };
 
         let p = partition(Some(&stale), "me/api", &files);

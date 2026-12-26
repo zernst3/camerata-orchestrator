@@ -148,6 +148,7 @@ pub mod pr;
 pub mod pr_resolve_run;
 pub mod preflight;
 pub mod project;
+pub mod project_inspections;
 /// Delimiting client content for a model with a per-run random token (prompt-injection defense).
 pub mod prompt_frame;
 pub mod provider;
@@ -2471,6 +2472,8 @@ fn router_listening_on(
         .merge(crate::routes::review_routes())
         // The list of a project's saved inspections (#1189): `inspection_history.rs`.
         .merge(crate::inspection_history::routes())
+        // How far every project's inspections have come, in one answer: `project_inspections.rs`.
+        .merge(crate::project_inspections::routes())
         // The operator's rewrite advisory (internal only): `routes/rewrite_advisory_route.rs`.
         .merge(crate::routes::rewrite_advisory_routes())
         // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.
@@ -3843,6 +3846,9 @@ pub(crate) async fn start_audit_job(
                     body_jobs.fail(&body_jid, stop.to_string());
                     return;
                 }
+                body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |tool| {
+                    !tool.ends_with("dep-audit")
+                });
             }
 
             // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────
@@ -3920,6 +3926,7 @@ pub(crate) async fn start_audit_job(
                         report.coverage_notes.push(note);
                     }
                 }
+                body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |_| true);
                 // KEV / EPSS enrichment and the "vulnerability data as of" stamp, once per run
                 // (the one implementation, shared with the CLI). The job receives the dependency
                 // rows only after enrichment, so the live view never shows an unlabelled row. The
@@ -4726,6 +4733,7 @@ fn prepare_export_options(
     // A project that is not a client engagement is the operator's own review: its exports may
     // come from a run that did not complete, marked as such.
     options.internal = !project.client_engagement;
+    options.put_client_punctuation();
 }
 
 /// A package that cleared the release gate, with the compiled PDF it carries.

@@ -552,6 +552,12 @@ fn yes_or_blank(row: &Value, key: &str) -> String {
     }
 }
 
+/// The sheets say a review level in words; the data files keep its name.
+fn review_level_words(row: &Value) -> String {
+    camerata_server::xlsx_export::vocabulary::review_level_words(&text(row, "review_level"))
+        .to_string()
+}
+
 fn joined(row: &Value, key: &str, separator: &str) -> String {
     row[key]
         .as_array()
@@ -648,7 +654,7 @@ fn problem_projection() -> Projection {
         c("Reviewer edited", |r| yes_or_blank(r, "reviewer_edited")),
         c("Edit ids", |r| joined(r, "edit_ids", ", ")),
         c("Row id", |r| text(r, "site_id")),
-        c("Review level", |r| text(r, "review_level")),
+        c("Review level", review_level_words),
         c("Fix id", |r| text(r, "fix_id")),
         c("Merged into", |r| text(r, "merged_into")),
     ]
@@ -1151,7 +1157,7 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
         }),
         c("File", |r| text(r, "path")),
         c("Row id", |r| text(r, "site_id")),
-        c("Review level", |r| text(r, "review_level")),
+        c("Review level", review_level_words),
         c("Fix id", |r| text(r, "fix_id")),
         c("Reviewer edited", |r| yes_or_blank(r, "reviewer_edited")),
         c("Edit ids", |r| joined(r, "edit_ids", ", ")),

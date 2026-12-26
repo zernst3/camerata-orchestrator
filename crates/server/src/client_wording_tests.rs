@@ -406,6 +406,63 @@ fn a_text_the_reviewer_wrote_stands_in_every_place_of_the_one_it_replaces_and_in
     assert_eq!(words_to_change(&reviewed), vec![]);
 }
 
+/// The reviewer writes the same text in place of two, with a long dash. They read it once, as the
+/// client's files print it, so accepting it settles both places and changing it changes both.
+#[test]
+fn one_text_written_in_place_of_two_is_accepted_and_changed_in_both_places() {
+    let texts = [
+        "It conforms to the way of the app.",
+        "This is a conformance note.",
+    ];
+    let sealed = report(|rows, _| {
+        rows[0].detail = format!("First{SEP}{}", texts[0]);
+        rows[1].detail = format!("Second{SEP}{}", texts[1]);
+        rows[1].fix_specific = Some(String::new());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::edits::EditStore::at(dir.path().to_path_buf());
+    let ctx = || crate::edits::EditCtx {
+        now: "2026-12-26T10:00:00Z",
+        run_id: "insp-1",
+    };
+    let choose = |shown: &str, new: Option<&str>| {
+        let choice = camerata_api_types::review_view::ClientTextChoice {
+            shown: shown.to_string(),
+            new: new.map(str::to_string),
+        };
+        store
+            .record_client_texts("p", &[choice], "", ctx())
+            .expect("the choice is kept");
+        apply_overlay(&sealed, &[], &[], &[]).with_client_texts(&store.client_texts("p"))
+    };
+    choose(texts[0], Some("It conforms \u{2014} as agreed."));
+    let reviewed = choose(texts[1], Some("It conforms \u{2014} as agreed."));
+    let waiting = words_to_change(&reviewed);
+    assert_eq!(
+        (waiting.len(), waiting[0].more_places),
+        (1, 1),
+        "{waiting:?}"
+    );
+    let shown = waiting[0].text.clone();
+    assert!(!shown.contains('\u{2014}'), "{shown}");
+
+    let accepted = choose(&shown, None);
+    assert_eq!(words_to_change(&accepted), vec![]);
+
+    let changed = choose(&shown, Some("It follows the rule."));
+    let details: Vec<_> = changed.report().findings[..2]
+        .iter()
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert_eq!(
+        details,
+        [
+            format!("First{SEP}It follows the rule."),
+            format!("Second{SEP}It follows the rule.")
+        ]
+    );
+}
+
 /// The reason of a decision is listed and changed only when the package prints it; the record the
 /// store holds keeps the reviewer's words.
 #[test]

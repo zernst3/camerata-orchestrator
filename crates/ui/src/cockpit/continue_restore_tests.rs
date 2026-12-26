@@ -270,6 +270,8 @@ async fn start_over_stays_on_the_prompt_until_the_draft_is_cleared() {
     open_the_project(&mut vdom, &mut w).await;
 
     w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 100).await;
+    w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 600).await;
     assert_eq!(
         toast_messages(),
@@ -283,8 +285,116 @@ async fn start_over_stays_on_the_prompt_until_the_draft_is_cleared() {
         .mount(&server)
         .await;
     w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 100).await;
+    w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 600).await;
     assert!(!dioxus_ssr::render(&vdom).contains("Onboarding in progress"));
+}
+
+/// The answer of a project's inspections route: one complete inspection over two repositories.
+/// The Projects home over a project with no repository of its own, a draft that waits, and these
+/// counts of inspections, as the operator sees it after a press of **Open**. The first text is the
+/// one before the press.
+async fn opened_with(
+    server: &MockServer,
+    counts: serde_json::Value,
+    vdom: &mut VirtualDom,
+    w: &mut Wired,
+) -> (String, String) {
+    Mock::given(method("GET"))
+        .and(path("/api/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "id": "p-1", "name": "Inspected" }
+        ])))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/inspections"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "p-1": counts })),
+        )
+        .mount(server)
+        .await;
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    w.take(&vdom.rebuild_to_vec());
+    pump(vdom, w, 600).await;
+    let card = visible_text(&dioxus_ssr::render(vdom));
+    w.click(vdom, "open-project");
+    pump(vdom, w, 600).await;
+    (card, visible_text(&dioxus_ssr::render(vdom)))
+}
+
+async fn server_with_a_waiting_draft() -> MockServer {
+    server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])),
+    })))
+    .await
+}
+
+/// While an inspection runs the dialog says so, and still names an older complete one. The card
+/// counts the repositories of the inspection it names.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_dialog_says_that_an_inspection_runs_and_names_an_older_complete_one() {
+    let server = server_with_a_waiting_draft().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    let counts = serde_json::json!({ "running": 1, "complete": 3 });
+    let (card, dialog) = opened_with(&server, counts, &mut vdom, &mut w).await;
+    assert!(card.contains("inspection running"), "{card}");
+    assert!(card.contains("1 repo(s)"), "{card}");
+    assert!(dialog.contains("An inspection is running"), "{dialog}");
+    assert!(dialog.contains("An earlier complete one"), "{dialog}");
+    assert!(!dialog.contains("you didn't finish"), "{dialog}");
+}
+
+/// A project holds no repository and nothing onboarded until its onboarding is completed. Its
+/// card still says that it was inspected, with the number of repositories inspected, and the way
+/// that throws the draft away asks once more before it does.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_project_with_an_inspection_says_so_and_start_over_asks_once_more() {
+    let server = server_with_a_waiting_draft().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    let counts = serde_json::json!({ "complete": 2 });
+    let (card, dialog) = opened_with(&server, counts, &mut vdom, &mut w).await;
+    assert!(
+        card.contains("2 repo(s)"),
+        "the inspected repositories count: {card}"
+    );
+    assert!(card.contains("inspected"), "{card}");
+    assert!(!card.contains("not yet onboarded"), "{card}");
+    assert!(
+        dialog.contains("This project has an inspection"),
+        "{dialog}"
+    );
+    // What Start over throws away, and what it leaves.
+    for part in [
+        "the rules you ticked",
+        "your own rules that are not saved yet",
+        "saved inspections and your decisions stay",
+    ] {
+        assert!(dialog.contains(part), "{part}: {dialog}");
+    }
+
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 300).await;
+    let cleared = async || {
+        let asked = server.received_requests().await.unwrap();
+        asked
+            .iter()
+            .any(|r| r.url.path() == "/api/onboard/draft/clear")
+    };
+    assert!(!cleared().await, "one press clears nothing");
+    let text = visible_text(&dioxus_ssr::render(&vdom));
+    assert!(text.contains("Confirm: clear and start over"), "{text}");
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 300).await;
+    assert!(cleared().await, "the second press does");
 }
 
 fn window() -> Element {
@@ -319,6 +429,8 @@ async fn the_window_keeps_the_data_folder_it_opened_on() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", theirs.uri());
     w.click(&vdom, "open-project");
     pump(&mut vdom, &mut w, 600).await;
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 100).await;
     w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 600).await;
     let asked = theirs.received_requests().await.unwrap();

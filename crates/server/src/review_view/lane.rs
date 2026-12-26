@@ -276,7 +276,7 @@ impl<'a> ReviewComposer<'a> {
                 flagged_by: Self::flagged_by_views(f),
                 duplicate_link: self.duplicate_view(f),
                 outliers,
-                review_flags: crate::review_flags::flags_of(f),
+                review_flags: crate::review_flags::words_of(f),
                 verdict: self.verdict(&key).cloned(),
             });
         }

@@ -167,6 +167,42 @@ fn buckets_come_from_the_migrations_and_the_settings() {
     assert_eq!(gaps(&map), Vec::<String>::new());
 }
 
+/// The same settings in each format name the same buckets (#1638).
+#[test]
+fn buckets_come_from_the_settings_in_json_too() {
+    let json = "// made by the command line\n{\n  \"storage\": {\n    \"enabled\": true,\n    \
+                \"buckets\": {\n      \"photos\": { \"public\": false },\n    },\n  },\n}\n";
+    for file in ["supabase/config.jsonc", "apps/web/supabase/config.json"] {
+        let map = map_of(&[(file, json)]);
+        assert_eq!(
+            named(&map, PartKind::Bucket),
+            [format!("photos @ {file}:6")]
+        );
+        assert_eq!(gaps(&map), Vec::<String>::new());
+    }
+}
+
+/// The command line reads a file in JSON in place of `config.toml`, and refuses two of them.
+#[test]
+fn only_the_settings_file_in_force_names_buckets() {
+    let old = ("supabase/config.toml", "[storage.buckets.old]\n");
+    let new = (
+        "supabase/config.jsonc",
+        "{ \"storage\": { \"buckets\": { \"new\": {} } } }",
+    );
+    let map = map_of(&[old, new]);
+    assert_eq!(
+        named(&map, PartKind::Bucket),
+        ["new @ supabase/config.jsonc:1"]
+    );
+    let map = map_of(&[new, ("supabase/config.json", "{}")]);
+    assert_eq!(named(&map, PartKind::Bucket), Vec::<String>::new());
+    assert_eq!(
+        gaps(&map),
+        ["file_not_read bucket - @ supabase/config.json:1 x2"]
+    );
+}
+
 #[test]
 fn a_bucket_with_a_name_from_elsewhere_is_said_and_not_named() {
     let map = map_of(&[(
@@ -227,12 +263,13 @@ fn a_damaged_settings_file_is_said() {
         ("a/vercel.json", "{ \"crons\": [ "),
         ("b/wrangler.toml", "[triggers\ncrons = "),
         ("supabase/config.toml", "[storage.buckets"),
+        ("web/supabase/config.jsonc", "{ \"storage\": "),
     ]);
     assert_eq!(
         gaps(&map),
         [
             "file_not_read job - @ a/vercel.json:1 x2",
-            "file_not_read bucket - @ supabase/config.toml:1 x1",
+            "file_not_read bucket - @ supabase/config.toml:1 x2",
         ]
     );
 }

@@ -443,6 +443,24 @@ pub const H_KIND: &str = "Kind";
 pub const H_STATUS: &str = "Status";
 pub const H_CARRIED_FROM: &str = "Carried from";
 pub const H_REVIEW_LEVEL: &str = "Review level";
+
+/// A review level in words. The machine files keep its own name (`engine_verified`), with the rule
+/// group a row was reviewed with.
+pub fn review_level_words(wire: &str) -> &'static str {
+    use camerata_api_types::review::{
+        ENGINE_VERIFIED, PERSONALLY_REVIEWED, REVIEWED_AS_PATTERN_PREFIX,
+    };
+    if wire == PERSONALLY_REVIEWED {
+        "Reviewed in person"
+    } else if wire.starts_with(REVIEWED_AS_PATTERN_PREFIX) {
+        "Reviewed with others like it"
+    } else if wire == ENGINE_VERIFIED {
+        "Engine verified"
+    } else {
+        ""
+    }
+}
+
 pub const H_REVIEWER_EDITED: &str = "Reviewer edited";
 pub const H_EDIT_IDS: &str = "Edit ids";
 pub const H_CITATION_LINKS: &str = "Standard links";
@@ -490,12 +508,12 @@ pub fn possible_false_positive_count_line(flagged: usize, decided: usize) -> Str
 /// The hint on a row whose place another fix also has a problem at, and the internal column that
 /// lists those fixes. Reviewers only: a hinted row stays a problem until a reviewer rules on it.
 pub const POSSIBLE_DUPLICATE: &str = camerata_api_types::review_view::SamePlaceView::TERM;
-/// The internal column's header: the Fix ids of the other fixes at the same place.
+/// The internal column's header: the other fixes at the same place, each by name and id.
 pub const POSSIBLE_DUPLICATE_OF: &str = "Possible duplicate of";
 
-/// The internal column's cell: the other fixes' ids, in the row's order. Empty for a row with none.
-pub fn possible_duplicate_cell(fix_ids: &[String]) -> String {
-    fix_ids.join("; ")
+/// The internal column's cell: the other fixes, in the row's order. Empty for a row with none.
+pub fn possible_duplicate_cell(fixes: &[String]) -> String {
+    fixes.join("; ")
 }
 
 /// The internal Start here count: how many fixes may duplicate another and how many of those are
@@ -1062,9 +1080,45 @@ pub fn open_with_counts(decided: usize, total: usize, state: &str, open: usize) 
     )
 }
 
+/// The names a rule group can have that say nothing about it: the "All" a group reviewer gives a
+/// group that holds every place of its rule, and the review tree's name for the rows no shared
+/// cause was found for.
+const EMPTY_GROUP_NAMES: [&str; 2] = ["All", "No shared cause found"];
+
+/// Whether the name of a rule group says nothing: empty, or one of [`EMPTY_GROUP_NAMES`].
+pub(crate) fn group_name_says_nothing(label: &str) -> bool {
+    let label = label.trim();
+    label.is_empty()
+        || EMPTY_GROUP_NAMES
+            .iter()
+            .any(|n| label.eq_ignore_ascii_case(n))
+}
+
+/// What a Fix is called where only its name is shown: the name of its rule group, or the title of
+/// its rule when that name says nothing. The workbook and the review screens name a Fix by it.
+pub(crate) fn name_of_fix(label: &str, rule_title: &str) -> String {
+    if group_name_says_nothing(label) {
+        rule_title.trim().to_string()
+    } else {
+        label.trim().to_string()
+    }
+}
+
+/// A Fix named beside another: the name of what it fixes and its id, so a reader knows what it is
+/// about and still finds it by the id. With no name of its own, the id alone.
+pub fn fix_named(label: &str, fix_id: &str) -> String {
+    let label = label.trim();
+    if label.is_empty() || label == H_FIX {
+        format!("Fix {fix_id}")
+    } else {
+        format!("{label} ({fix_id})")
+    }
+}
+
 /// What a Fix says of a Fix split from the same one: the same change, in another repository.
-pub fn same_change_in(fix_id: &str, repo: &str) -> String {
-    format!("{repo}: Fix {fix_id}")
+/// `fix` is the other one as [`fix_named`] writes it.
+pub fn same_change_in(fix: &str, repo: &str) -> String {
+    format!("{repo}: {fix}")
 }
 
 /// What a Fix says of itself when it is one repository's part of a change found in several.
@@ -1072,9 +1126,10 @@ pub fn repository_line(repo: &str) -> String {
     format!("{H_REPO}: {repo}")
 }
 
-/// What a fix says of another it shares places with.
-pub fn shares_places_with(fix_id: &str, places: usize) -> String {
-    format!("{places} {} with Fix {fix_id}", places_word(places))
+/// What a fix says of another it shares places with. `fix` is the other one as [`fix_named`]
+/// writes it.
+pub fn shares_places_with(fix: &str, places: usize) -> String {
+    format!("{places} {} with {fix}", places_word(places))
 }
 
 trait LowercaseFirst {
@@ -1350,7 +1405,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Shares places with",
-        "The other fixes that list the same place without one containing the other, with how many of the places to do they share.",
+        "The other fixes that list the same place without one containing the other, with how many of this fix's own places to do each of them lists too. A whole file counts as one place.",
         "Fix plan",
     ),
     e(
@@ -1587,7 +1642,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Review level",
-        "How closely the problem was reviewed, in the engine's own words.",
+        "How closely the problem was reviewed. The data files name the same levels for programs.",
         "The technical columns",
     ),
     e(
@@ -2191,7 +2246,7 @@ pub const INTERNAL_GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         POSSIBLE_DUPLICATE,
         "Another fix has a problem within a few lines of this one in the same file, so the two may \
-         be one problem found twice. The fix ids are in the Possible duplicate of column. Both \
+         be one problem found twice. Those fixes are named in the Possible duplicate of column. Both \
          stay problems until a reviewer rules on them: the hint never hides, merges or lowers \
          anything. Reviewers only.",
         "The technical columns and Start here of an internal export; the review screens",
@@ -2958,6 +3013,29 @@ mod tests {
         ] {
             assert_eq!(banned_synonym_in(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_fix_named_beside_another_has_its_name_and_its_code() {
+        let named = fix_named("Raw SQL in the query helpers", "ab12");
+        assert_eq!(named, "Raw SQL in the query helpers (ab12)");
+        assert_eq!(fix_named("  ", "ab12"), "Fix ab12");
+        // A group's name that names nothing gives way to the title of its rule.
+        for nothing in ["", "All", "all", "No shared cause found"] {
+            assert_eq!(name_of_fix(nothing, "Bind every value"), "Bind every value");
+        }
+        assert_eq!(
+            name_of_fix("Query helpers", "Bind every value"),
+            "Query helpers"
+        );
+        assert_eq!(
+            same_change_in(&named, "acme/web"),
+            format!("acme/web: {named}")
+        );
+        assert_eq!(
+            shares_places_with(&named, 2),
+            format!("2 places with {named}")
+        );
     }
 
     #[test]

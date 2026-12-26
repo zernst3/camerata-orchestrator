@@ -1076,6 +1076,28 @@ fn req_pass2_4_one_rule_one_surface_invariant_is_asserted_not_tolerated() {
         violations[0].1,
         vec![KindSurface::Queue, KindSurface::Conventions]
     );
+
+    // What a person copies for a report: the rule with its tabs, once, and no repository.
+    let two_repos = ["acme/api", "acme/web"].map(|repo| {
+        let of_repo = (repo.to_string(), "API-VERSIONING-1".to_string());
+        (of_repo, violations[0].1.clone())
+    });
+    let report = surface_conflict_report(&two_repos);
+    assert_eq!(
+        report,
+        "Fault of Camerata: results of one rule are listed on more than one tab.\n\
+         API-VERSIONING-1: Queue, Conventions"
+    );
+    for ((repo, _), _) in &two_repos {
+        assert!(!report.contains(repo.as_str()), "{report}");
+    }
+
+    // What the screen says about the numbers is true: every row is counted on one tab.
+    let on_tabs: usize = surface_counts(&broken).iter().map(|(_, n)| n).sum();
+    assert_eq!(on_tabs, broken.len());
+    assert!(SURFACE_CONFLICT_MEANING.contains("numbers of results are right"));
+    assert!(SURFACE_CONFLICT_MEANING.contains("a fault of Camerata"));
+    assert!(SURFACE_CONFLICT_MEANING.contains("worth reporting"));
 }
 
 /// req_pass2_4: the invariant is scoped per (repo, rule) ON PURPOSE. One repo following a
@@ -1109,5 +1131,28 @@ fn req_pass2_2_informational_rows_cannot_block_the_process_gate() {
         m.counts(&queue).outstanding(),
         0,
         "a scan whose only rows are informational is fully triaged on arrival"
+    );
+}
+
+/// A linter's row holds the linter's message where other rows hold code: a screen shows the line
+/// of code, or nothing for an inspection saved before that line was kept.
+#[test]
+fn a_linters_row_shows_its_line_of_code_and_never_the_message() {
+    let row = |tool: serde_json::Value, captures: serde_json::Value| {
+        finding(serde_json::json!({
+            "repo": "acme/web", "path": "src/cart.ts", "line": 2, "rule_id": "no-explicit-any",
+            "severity": "low", "snippet": "Unexpected any.", "detail": "",
+            "preview": true, "preview_tool": tool, "captures": captures,
+        }))
+    };
+    let code = serde_json::json!({ "code_line": "const total: any = load(cart);" });
+    let none = serde_json::json!({});
+    let linter = row("eslint".into(), code.clone());
+    assert_eq!(linter.code_shown(), "const total: any = load(cart);");
+    assert_eq!(row("eslint".into(), none.clone()).code_shown(), "");
+    // Every other row shows its own snippet.
+    assert_eq!(
+        row(serde_json::Value::Null, none).code_shown(),
+        "Unexpected any."
     );
 }

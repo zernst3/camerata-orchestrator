@@ -233,7 +233,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Fix ids | The Fix id of every Fix a Task covers, one to a line. | The technical columns of Tasks; the tickets file |
 | Fix list | The Fixes a Task covers, one to a line, each with its severity and its places. | Tasks |
 | Fixes | How many Fixes a Task covers. | Tasks; the Fixes row on Start here |
-| Shares places with | The other fixes that list the same place without one containing the other, with how many of the places to do they share. | Fix plan |
+| Shares places with | The other fixes that list the same place without one containing the other, with how many of this fix's own places to do each of them lists too. A whole file counts as one place. | Fix plan |
 | Place | One file and line, or one whole file, where a problem was seen. | File and Line columns; every Places count |
 | Problem | What was found at a place. A problem lists every rule it breaks there. | All problems; the Problem column |
 | Area | The part of your system a rule belongs to, such as Security or Tests. | Area columns; the scorecard on Start here |
@@ -278,7 +278,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Row id | A short code that names one source row: one rule at one place. It is the same in every file of this package. A source row behind another row, such as a collapsed source, carries that row's Row id. | The technical columns; All source rows |
 | Fix id | A code that names one fix. It matches a row of the Fix plan. | The technical columns |
 | Rule ids | Every rule id behind a problem: its own rule and any rule that flagged the same place. | The technical columns of All problems |
-| Review level | How closely the problem was reviewed, in the engine's own words. | The technical columns |
+| Review level | How closely the problem was reviewed. The data files name the same levels for programs. | The technical columns |
 | Merged into | The Row id of the problem a reviewer merged this one into. | The technical columns; Reviewer decisions |
 | Reviewer edited | Yes when a reviewer changed the text of this row. | The technical columns |
 | Edit ids | The ids of the reviewer's edits to this row. | The technical columns |

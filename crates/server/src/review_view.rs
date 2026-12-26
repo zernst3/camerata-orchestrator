@@ -155,6 +155,8 @@ pub(crate) struct ReviewIndex {
     fp: crate::possible_false_positive::FpIndex,
     /// The other causes with a row at the same place as each kept row, worked out once.
     dup: crate::possible_duplicate::DupIndex,
+    /// What checked each rule in this run: who found a row is read from it.
+    ways_checked: crate::report_export::how_checked::WaysChecked,
     /// The second look at rows ruled out while flagged, worked out once on first use.
     second_look: std::sync::OnceLock<lane::SecondLook>,
     /// The Task and Fix counts, read from the counts cache once.
@@ -320,6 +322,7 @@ impl ReviewIndex {
                 &report.findings,
                 report.ledger.duplicate_checks(),
             ),
+            ways_checked: crate::report_export::how_checked::ways_checked(report),
             second_look: std::sync::OnceLock::new(),
             headline: std::sync::OnceLock::new(),
         }

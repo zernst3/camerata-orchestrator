@@ -134,6 +134,8 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects", Part::V1),
     ("/api/projects/import", Part::V1),
     ("/api/projects/active", Part::V1),
+    // How far each project's inspections have come, for the Projects home.
+    ("/api/projects/inspections", Part::V1),
     ("/api/projects/:id/export", Part::V1),
     ("/api/projects/:id", Part::V1),
     ("/api/projects/:id/ruleset", Part::V1),

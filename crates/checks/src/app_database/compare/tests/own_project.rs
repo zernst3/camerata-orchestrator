@@ -60,6 +60,31 @@ fn a_second_address_leaves_it_open_unless_the_config_names_the_own_one() {
     assert_eq!(differences(&found), [FOUND]);
 }
 
+/// The settings in JSON name the own project as those in TOML do (#1638), and so do its remotes.
+#[test]
+fn a_config_in_json_names_the_own_project() {
+    for (file, text) in [
+        (
+            "supabase/config.jsonc",
+            "// settings\n{ \"project_id\": \"abcdefgh\", }",
+        ),
+        ("supabase/config.json", "{ \"project_id\": \"abcdefgh\" }"),
+        (
+            "supabase/config.jsonc",
+            "{ \"project_id\": \"shop\", \"remotes\": { \"live\": { \"project_id\": \"abcdefgh\" } } }",
+        ),
+    ] {
+        let found = asked(&[EDGE, ("scripts/import.ts", OTHER), (file, text)]);
+        assert_eq!(differences(&found), [FOUND], "{file}: {text}");
+        is_only_open(&found, "OLD_SUPABASE_URL");
+    }
+    let another = "{ \"project_id\": \"qwertyuiopasdfghjklz\" }";
+    is_said(
+        &asked(&[("supabase/config.jsonc", another)]),
+        "abcdefgh.supabase.co",
+    );
+}
+
 fn is_only_open(found: &Comparison, address: &str) {
     let [only] = found.not_compared.as_slice() else {
         panic!("{:?}", found.not_compared);

@@ -484,16 +484,20 @@ pub fn engagement_model_conflicts(values: &InspectionValues) -> Vec<String> {
         .collect()
 }
 
-/// The read-only "Each run" lines: what is chosen per run on the Inspection screen, and the
-/// stored escalation numbers that Review > Settings edits once an inspection has finished.
+/// The read-only "Each run" lines: what is chosen for each run, and the
+/// stored escalation numbers that Review > Settings edits once an inspection has finished. The lines
+/// stand on the Inspection screen, in Settings and in Review, so they read right on each.
 pub fn each_run_lines(finder: ProjectFinder, review: &ReviewSettings) -> Vec<String> {
     let full = match finder {
         ProjectFinder::Agent => "Full inspection: Always. The Agent finder inspects every file.",
-        ProjectFinder::Engine => "Full inspection: Chosen per run on the Inspection screen.",
+        ProjectFinder::Engine => {
+            "Full inspection: You choose it for each run, before you start it."
+        }
     };
     vec![
         full.to_string(),
-        "Spend limit, Checks to run: Chosen per run on the Inspection screen.".to_string(),
+        "Spend limit, Checks to run: You choose them for each run, before you start it."
+            .to_string(),
         format!(
             "Escalation budget and Engine Check sample: {} per 1,000 lines, floor {}, sample {}. \
              Change them in Review > Settings once an inspection has finished.",

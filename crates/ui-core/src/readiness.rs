@@ -302,6 +302,12 @@ pub fn not_read_row_paths(row: &NotReadRow) -> Vec<String> {
     shown
 }
 
+/// How many files the not-read rows hold together: the count beside "Files not read". A row can
+/// hold many files, so the number of rows says nothing a reader asks for.
+pub fn not_read_file_count(rows: &[NotReadRow]) -> usize {
+    rows.iter().map(|row| row.paths.len()).sum()
+}
+
 /// A not-read row as the command line's start warning states it: the line, then the files capped
 /// as every pre-start path list is.
 pub fn not_read_row_warning(row: &NotReadRow) -> String {
@@ -1101,6 +1107,8 @@ mod tests {
             "Smart contract code (outside this inspection): 1 file. Not read for the inspection, \
              billed or searched for secrets: contracts/Token.sol"
         ));
+        assert_eq!(not_read_file_count(&[one.clone(), many]), 104);
+        assert_eq!(not_read_file_count(&[]), 0);
         let block = OverLimitBlock::default()
             .with_not_read_rows(vec![one])
             .with_general_rules_only(vec![

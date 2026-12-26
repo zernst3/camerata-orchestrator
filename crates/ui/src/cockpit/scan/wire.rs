@@ -38,6 +38,8 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
     // full fidelity. `also_matches` carries the other rule ids the location-merge folded in,
     // so no rule is dropped from the export (space-separated; the grouping the UI shows is
     // recoverable from rule_id + also_matches + path + line).
+    // `snippet` is the code the screens show: on a linter's row the line it named, and the
+    // linter's message is in `detail`.
     // `preview`/`preview_tool` carry the scan-time deterministic-preview provenance (Part B):
     // a preview finding is deterministic but NOT enforced until the CI story wires it.
     let mut out = String::from(
@@ -53,7 +55,7 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
             csv_field(&f.also_matches.join(" ")),
             csv_field(&f.path),
             f.line,
-            csv_field(&f.snippet),
+            csv_field(f.code_shown()),
             csv_field(&f.detail),
             f.preview,
             csv_field(f.preview_tool.as_deref().unwrap_or("")),
@@ -513,6 +515,9 @@ pub(in crate::cockpit) struct FailedPassView {
     /// Empty for a report from before the class existed.
     #[serde(default)]
     pub class: String,
+    /// How many files the part was to review and did not. Zero for a part that is not over files.
+    #[serde(default)]
+    pub files_not_reviewed: usize,
     /// The files the part was shown and did not review.
     #[serde(default)]
     pub files: Vec<String>,
@@ -747,6 +752,17 @@ impl ScanReportView {
             code_lines_by_language: read(&self.code_lines_by_language),
             files_scanned: Some(self.files_scanned as u64),
             ledger: read(&self.ledger),
+            not_reviewed: camerata_ui_core::run_figures::NotReviewed::of(
+                self.failed_passes
+                    .iter()
+                    .map(|p| camerata_ui_core::run_figures::FailedPart {
+                        repo: &p.repo,
+                        part: &p.pass,
+                        files_not_reviewed: p.files_not_reviewed,
+                        files: &p.files,
+                        scope_note: p.scope_note,
+                    }),
+            ),
         }
     }
 }

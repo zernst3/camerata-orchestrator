@@ -244,7 +244,8 @@ pub struct FindingRow {
     /// definition, [`crate::report_export::fix_type_label`].
     fix_type: String,
     is_fp: bool,
-    /// The auditor's FP reason (`DispositionWire.reason`), populated only when `is_fp`.
+    /// The auditor's FP reason as a client file prints it
+    /// ([`crate::report_export::client_reason`]), populated only when `is_fp`.
     fp_reason: String,
     /// M4: the review flags the engine left on the row, comma separated. Written ONLY to the
     /// "Review flags" column of an INTERNAL workbook (A2b: engine notes are never client output),
@@ -350,6 +351,10 @@ pub struct FindingRow {
     /// package. The hint never changes any other field of the row.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     possible_duplicate_of: Vec<String>,
+    /// The same causes by name with the id beside it, for the workbook's cell. Not in the data
+    /// file, whose field holds the ids alone for a program to match.
+    #[serde(skip)]
+    possible_duplicate_names: Vec<String>,
 }
 
 /// One row of the `Dependencies` sheet — the `DEP_AUDIT_RULE_ID` carve-out, same as the
@@ -612,6 +617,19 @@ fn partition_rows_for(
             report.ledger.duplicate_checks(),
         )
     });
+    let group_labels: std::collections::HashMap<&str, &str> = report
+        .tree
+        .iter()
+        .filter(|_| internal)
+        .flat_map(|t| &t.nodes)
+        .map(|n| (n.id.as_str(), n.label.as_str()))
+        .collect();
+    let row_of: std::collections::HashMap<&str, &crate::onboard::Finding> = report
+        .findings
+        .iter()
+        .filter(|_| internal)
+        .map(|f| (f.site_key.as_str(), f))
+        .collect();
     // The run's rule fits, so a made-up id merged into another row counts under its library
     // rule (#742).
     let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
@@ -751,12 +769,12 @@ fn partition_rows_for(
                 None,
                 "Ruled out (excluded from every working sheet, see the Ruled out sheet)"
                     .to_string(),
-                wire.map(|d| d.reason.clone()).unwrap_or_default(),
+                crate::report_export::client_reason(wire),
                 None,
             )
         } else {
             let disposition = classify(f, wire);
-            let reason = wire.map(|d| d.reason.clone()).unwrap_or_default();
+            let reason = crate::report_export::client_reason(wire);
             // C3-6: THE single bucket computation, shared verbatim with `build_report_json`'s
             // matrix pass and curated-findings label — never this module's own
             // severity-only `matrix_bucket` call (that was the root cause of the xlsx's
@@ -852,7 +870,7 @@ fn partition_rows_for(
             .map(|m| m.rule_id)
             .collect(),
             status: f.status.clone(),
-            snippet: cap_snippet_for_workbook(&f.snippet),
+            snippet: cap_snippet_for_workbook(crate::scan_tools::code_line::shown_code(f)),
             detail,
             why_business: f
                 .captures
@@ -920,7 +938,10 @@ fn partition_rows_for(
             compared_with: f.compared_with.clone(),
             facts: facts_index.facts(f),
             escalation_reason: if internal {
-                crate::report_export::internal_triage(f).escalation_reason
+                f.review
+                    .escalation_reason
+                    .map(|reason| reason.as_str().to_string())
+                    .unwrap_or_default()
             } else {
                 String::new()
             },
@@ -929,6 +950,10 @@ fn partition_rows_for(
             possible_duplicate_of: dup_index
                 .as_ref()
                 .map(|index| index.fix_ids_of(f))
+                .unwrap_or_default(),
+            possible_duplicate_names: dup_index
+                .as_ref()
+                .map(|index| duplicate_names(index, f, &group_labels, &row_of))
                 .unwrap_or_default(),
         });
     }
@@ -1024,6 +1049,26 @@ fn possible_false_positive_counts(rows: &[FindingRow]) -> (usize, usize) {
         .filter(|r| r.is_fp || sheets::row_is_decided(r))
         .count();
     (flagged.len(), decided)
+}
+
+/// The other causes at the place of `f`, each by what it is about with its id beside it, as the
+/// review screen names them. `row_of` finds a row by its site key.
+fn duplicate_names(
+    index: &crate::possible_duplicate::DupIndex,
+    f: &crate::onboard::Finding,
+    group_labels: &std::collections::HashMap<&str, &str>,
+    row_of: &std::collections::HashMap<&str, &crate::onboard::Finding>,
+) -> Vec<String> {
+    index
+        .of(f)
+        .iter()
+        .zip(index.fix_ids_of(f))
+        .map(|(link, id)| {
+            let label = group_labels.get(link.group_id.as_str()).copied();
+            let row = row_of.get(link.key.as_str()).copied();
+            vocabulary::fix_named(&link.title(label, row), &id)
+        })
+        .collect()
 }
 
 /// How many causes (Fixes) have a row hinted as a possible duplicate of another cause, and how many
@@ -1813,13 +1858,25 @@ fn site_locations(row: &FindingRow) -> Vec<String> {
 }
 
 /// `places` of `rows` as a cell prints them; a row with no file has none to print.
+///
+/// "(also affected)" is for a place that is only a consequence of another one: where a row names
+/// the place itself, the label would say too little (#1801).
 fn place_labels(rows: &[&FindingRow], places: &[crate::onboard::SitePlace]) -> Vec<String> {
-    let affected: std::collections::HashSet<_> = rows
-        .iter()
-        .flat_map(|r| r.also_locations.iter().map(|l| (l, &r.places.at[0])))
-        .filter(|(l, _)| l.consequence)
-        .map(|(l, row)| l.place(row))
-        .collect();
+    let mut affected = std::collections::HashSet::new();
+    let mut named = std::collections::HashSet::new();
+    for row in rows {
+        let own = &row.places.at[0];
+        let (consequences, sites): (Vec<_>, Vec<_>) =
+            row.also_locations.iter().partition(|l| l.consequence);
+        let consequences: std::collections::HashSet<_> =
+            consequences.into_iter().map(|l| l.place(own)).collect();
+        // The row's own place and those of the sources folded into it, and its merged sites.
+        let beside = row.places.at.iter().filter(|at| !consequences.contains(at));
+        named.extend(beside.cloned());
+        named.extend(sites.into_iter().map(|l| l.place(own)));
+        affected.extend(consequences);
+    }
+    affected.retain(|at| !named.contains(at));
     let multi_repo = rows.iter().any(|r| r.multi_repo);
     places
         .iter()
@@ -3725,6 +3782,7 @@ pub fn build_csv_exports(
     Ok(csv)
 }
 
+pub(crate) mod fix_lead;
 mod framework_items_sheet;
 pub mod review_sheets;
 mod scorecard;
@@ -3732,7 +3790,9 @@ mod sheets;
 mod subgroups;
 mod tables;
 pub mod vocabulary;
-pub(crate) use subgroups::{effort_majority, no_tree_note, pdf_sections, PdfSections};
+pub(crate) use subgroups::{
+    effort_majority, no_tree_note, own_name as rule_own_name, pdf_sections, PdfSections,
+};
 pub mod tasks;
 pub mod tickets;
 pub mod triage_log;
@@ -3763,6 +3823,7 @@ mod tests {
     mod dependency_via_fix;
     mod export_scale;
     mod fix_fold_scale;
+    mod fix_names;
     mod fix_rule_places;
     mod places_departing;
     mod related_citation;

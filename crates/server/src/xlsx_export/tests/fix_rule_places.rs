@@ -90,7 +90,7 @@ fn two_fixes_share_the_places_that_both_still_have_to_do() {
         let (one, other) = (fix_of(plan, ALL), fix_of(plan, OTHER));
         let said = |fix: &subgroups::FixFacts, of: &subgroups::FixFacts| {
             let line = fix.shares.join("\n");
-            line.strip_suffix(&format!(" with Fix {}", of.id))
+            line.strip_suffix(&format!(" with {} ({})", of.label, of.id))
                 .map_or(line.clone(), str::to_string)
         };
         [said(one, other), said(other, one)]
@@ -105,13 +105,24 @@ fn two_fixes_share_the_places_that_both_still_have_to_do() {
     assert_eq!(shares(&plan(&[first, last])), ["", ""]);
 }
 
+/// The number is about the places of the first list, so it is never above how many it has (#1801).
 #[test]
 fn a_whole_file_place_is_shared_at_every_line_of_the_file() {
     let of = |path: &str, line| crate::onboard::site_place("acme/app", path, line, ALL, "");
     let file = [of("src/a.ts", 0)];
     let lines = [of("src/a.ts", 3), of("src/a.ts", 6), of("src/b.ts", 3)];
-    assert_eq!(subgroups::shared_places(&file, &lines), 2);
+    assert_eq!(subgroups::shared_places(&file, &lines), 1);
     assert_eq!(subgroups::shared_places(&lines, &file), 2);
     assert_eq!(subgroups::shared_places(&file, &file), 1);
     assert_eq!(subgroups::shared_places(&lines[..1], &lines[1..]), 0);
+}
+
+/// The whole file and one of its lines, against the whole file under another rule.
+#[test]
+fn a_fix_with_one_place_shares_one() {
+    let of = |rule: &str, line| crate::onboard::site_place("acme/app", "src/a.ts", line, rule, "");
+    let two = [of(ALL, 0), of(ALL, 3)];
+    let one = [of(OTHER, 0)];
+    assert_eq!(subgroups::shared_places(&one, &two), 1);
+    assert_eq!(subgroups::shared_places(&two, &one), 2);
 }

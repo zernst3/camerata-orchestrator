@@ -28,8 +28,15 @@ pub(super) fn RunningInspection(
                         misses = 0;
                         let (job, cause) = (js.job, NotRunCause::Unknown);
                         let found = job.findings.len();
-                        let label =
-                            job_progress_label_for(job.done, job.total, found, job.not_run, cause);
+                        let checks = local_checks_running(Some(&job.deterministic));
+                        let label = job_progress_label_for(
+                            job.done,
+                            job.total,
+                            found,
+                            job.not_run,
+                            cause,
+                            checks,
+                        );
                         progress.set(label);
                     }
                     PollAnswer::NoAnswer => {

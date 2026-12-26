@@ -452,6 +452,31 @@ async fn a_rejected_reply_of_a_failed_stage_is_asked_again_on_the_resume() {
     .await;
 }
 
+/// A part whose output was not usable names its files for the coverage. The set-aside of its replies
+/// goes by the repository, as it did before the files were named: a stored reply that names no file
+/// must be asked again too.
+#[test]
+fn a_part_whose_output_was_not_usable_sets_its_replies_aside_by_repository() {
+    let failed = |pass: &str| {
+        crate::run_store::finish_failure_of(&crate::ai_audit::FailedPass {
+            repo: "acme/api".to_string(),
+            pass: pass.to_string(),
+            reason: "no problems file".to_string(),
+            files_not_reviewed: 0,
+            class: crate::ai_audit::FailureClass::Content,
+            files: vec!["src/a.rs".to_string()],
+            attempts: Vec::new(),
+            scope_note: false,
+        })
+        .files
+    };
+    assert!(failed("agent finder, part 2 of 2 (output not usable)").is_empty());
+    assert_eq!(
+        failed("agent finder, part 2 of 2 (rules not answered)"),
+        ["src/a.rs"]
+    );
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn a_live_lock_refuses_a_second_worker_and_a_dead_one_is_taken_over() {

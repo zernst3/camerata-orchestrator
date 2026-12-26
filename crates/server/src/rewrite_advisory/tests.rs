@@ -571,6 +571,18 @@ fn failed_part(class: FailureClass, files: &[&str]) -> FailedPass {
     }
 }
 
+/// A part that was read and whose answer could not be used names its files for the coverage of the
+/// run figures. It is no file that was not read, so the number here stays what it was.
+#[test]
+fn a_part_whose_output_was_not_usable_leaves_the_number_as_it_is() {
+    let mut report = report_of(2_000, &lows(16), Vec::new());
+    let mut unusable = failed_part(FailureClass::Content, &["src/a.rs", "src/b.rs"]);
+    unusable.pass = "agent finder, part 2 of 2 (output not usable)".to_string();
+    unusable.files_not_reviewed = 0;
+    report.failed_passes.push(unusable);
+    assert_eq!(advisory(&report).files_not_reviewed, 0);
+}
+
 /// A part that failed is a coverage gap: it does not block the advisory, and the numbers say
 /// they are understated by the files it did not review.
 #[test]

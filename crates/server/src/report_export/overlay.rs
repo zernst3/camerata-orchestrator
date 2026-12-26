@@ -918,7 +918,8 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
         match e.field {
             EditField::Subgroup => out.splits.push(SplitMove {
                 key: e.key.clone(),
-                label: e.new.trim().to_string(),
+                // The name is printed in the client's files. The store keeps what was typed.
+                label: crate::client_text::plain(e.new.trim()).into_owned(),
             }),
             field => {
                 apply_field(f, field, &e.new);
