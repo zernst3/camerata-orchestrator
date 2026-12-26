@@ -41,6 +41,7 @@ use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
 use camerata_api_types::audit::RuleConvention;
+use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
@@ -813,12 +814,14 @@ fn restore_places_no_way_lists(
 /// The listed places of the problems as rows (`findings` and `problems` are in the same order).
 /// A place that checks out against its file is a sibling row of its problem. A place that cannot
 /// be checked (no such line, a blank one) is a problem needing a decision, and when the findings
-/// and problems do not line up every listed place is one, so no place vanishes.
+/// and problems do not line up every listed place is one, so no place vanishes. That row names no
+/// rule, so it takes the severity its problem has within the bounds of the problem's own rule.
 fn places_as_rows(
     repo: &str,
     findings: &[Finding],
     problems: &[Problem],
     files: &[(String, String)],
+    corpus: &camerata_rules::RuleSet,
     out: &mut Vec<Finding>,
 ) {
     let by_path: HashMap<&str, Vec<&str>> = files
@@ -827,6 +830,11 @@ fn places_as_rows(
         .collect();
     let aligned = findings.len() == problems.len();
     for (i, p) in problems.iter().enumerate() {
+        let severity = if aligned && !p.places.is_empty() {
+            crate::severity_bounds::bounded_severity(&findings[i], Some(corpus))
+        } else {
+            p.severity.clone()
+        };
         for place in &p.places {
             let at = checklist::Place {
                 path: place.path.clone(),
@@ -844,14 +852,20 @@ fn places_as_rows(
                     add_sibling(out, &findings[i], repo, &path, line, snippet);
                 }
                 None => {
-                    let held = conventions::held_problem_place_row(repo, &p.title, place);
-                    let held_already = out.iter().any(|f| {
+                    let held =
+                        conventions::held_problem_place_row(repo, &p.title, &severity, place);
+                    let listed = out.iter_mut().find(|f| {
                         f.rule_id == held.rule_id
                             && (&f.path, f.line) == (&held.path, held.line)
                             && f.detail == held.detail
                     });
-                    if !held_already {
-                        out.push(held);
+                    match listed {
+                        // 0 is critical: the more severe problem of the same title counts.
+                        Some(f) if severity_rank(&held.severity) < severity_rank(&f.severity) => {
+                            f.severity = held.severity;
+                        }
+                        Some(_) => {}
+                        None => out.push(held),
                     }
                 }
             }
@@ -1239,13 +1253,21 @@ pub async fn find_repo(
     // in the same sub-group, so the places share one fix.
     let mut siblings: Vec<Finding> = Vec::new();
     for r in &reports {
-        places_as_rows(repo, &r.findings, &r.problems, &shown_files, &mut siblings);
+        places_as_rows(
+            repo,
+            &r.findings,
+            &r.problems,
+            &shown_files,
+            corpus,
+            &mut siblings,
+        );
     }
     places_as_rows(
         repo,
         &joints_findings,
         &joints_problems,
         &shown_files,
+        corpus,
         &mut siblings,
     );
 
