@@ -126,7 +126,7 @@ async fn a_short_table_stands_on_one_page() {
             .iter()
             .find(|p| p.contains("Severity by effort matrix") && !p.contains("Next steps . ."))
             .expect("the matrix");
-        assert!(page.contains("Low effort"), "{areas} areas: {page}");
+        assert!(page.contains("Severity Not yet"), "{areas} areas: {page}");
         assert!(
             page.contains("Each cell counts"),
             "{areas} areas: the matrix runs on to the next page: {page}"

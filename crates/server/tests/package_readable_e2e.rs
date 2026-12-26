@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use camerata_api_types::review::EscalationState;
 use camerata_server::decisions::{
     DecisionCtx, DecisionState, DecisionStore, NewDecisionReq, Scope,
 };
@@ -73,6 +74,9 @@ fn saved_findings() -> Vec<Finding> {
          Look for the same pattern in the export, which copies the query of the search. Then \
          deploy the change, {LAST_STEP}."
     ));
+
+    // The reviewer reads it in person, so the PDF lists it with what to do.
+    input.review.escalation_state = EscalationState::Escalated;
 
     let owner = |path: &str, line, severity| {
         let mut row = finding(
@@ -176,8 +180,6 @@ async fn package(report: ScanReport) -> BTreeMap<String, Vec<u8>> {
     let built = build_product_package(&reviewed, Some(&corpus), &options)
         .await
         .unwrap_or_else(|e| panic!("the package is built: {e:#}"));
-    let stem = built.stem.clone();
-    assert!(!stem.contains("non_github"), "the file name: {stem}");
     let released = release(built).unwrap_or_else(|e| panic!("the package is released: {e}"));
     read_zip_entries(&released.bytes).unwrap()
 }

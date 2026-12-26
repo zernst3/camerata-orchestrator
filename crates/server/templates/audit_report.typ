@@ -275,7 +275,7 @@
   #body
 ]
 // The line that introduces a list, never alone at the end of a page.
-#let lead_in(body) = block(above: 10pt, below: 6pt, sticky: true, body)
+#let lead_in(body) = block(above: 12pt, below: 8.5pt, sticky: true, body)
 
 // Table chrome: header text accent-deep 600 on a line-strong rule, line-colour row rules.
 #let table_stroke = (x, y) => if y == 0 { (bottom: 0.75pt + line_strong) } else { (bottom: 0.5pt + line_c) }
@@ -440,7 +440,7 @@
 
 // Confidentiality (2026-10-24 decision): the first page's handling note, who the report is
 // for and that it is not to be forwarded outside that company without consent. It stands above the
-// list of repositories, which can be long, so it is on the first page whatever their number.
+// list of repos, which can be long, so it is on the first page whatever their number.
 #v(0.6cm)
 #panel[
   #text(size: 8.5pt, weight: 600, tracking: 0.09em, fill: accent)[CONFIDENTIAL]
@@ -448,7 +448,7 @@
   #text(size: 9pt)[#d.confidentiality.handling_note]
 ]
 
-// Nice-to-have: gate the heading when there is nothing under it. Many repositories stand in two
+// Nice-to-have: gate the heading when there is nothing under it. Many repos stand in two
 // columns.
 #if d.cover.audited_refs.len() > 0 [
   #v(0.5cm)
@@ -649,7 +649,7 @@
       heat_cell(row.high, "high"),
       heat_cell(row.medium, "medium"),
       heat_cell(row.low, "low"),
-      [#row.rules_line],
+      [#set par(leading: 0.55em); #text(size: 9pt)[#row.rules_line]],
       [#chip(row.status, status_kind(row.status))],
     )).flatten()
   ))
@@ -715,14 +715,14 @@
 #section("Escalations", sec(7))
 
 #if d.escalations.review_line != "" [
-  #text(size: 9pt, fill: ink_soft)[#d.escalations.review_line]
+  #block(breakable: false, text(size: 9pt, fill: ink_soft)[#d.escalations.review_line])
   #v(4pt)
 ]
 
 #if d.escalations.items.len() == 0 [
   No place was picked for this list in this inspection. Every problem is on the All problems sheet.
 ] else [
-  #text(size: 9pt, style: "italic", fill: ink_faint)[#d.escalations.intro]
+  #block(sticky: true, text(size: 9pt, style: "italic", fill: ink_faint)[#d.escalations.intro])
   #v(4pt)
   #for item in d.escalations.items.slice(0, calc.min(d.escalations.items.len(), d.escalations.cap)) [
     #entry(gap: 14pt)[

@@ -504,6 +504,9 @@ fn sheet_rows(xlsx: &[u8], sheet: &str, key_header: &str) -> Vec<HashMap<String,
         .collect()
 }
 
+/// The columns a worksheet leaves out when no row has a value for them.
+const LEFT_OUT_WHEN_EMPTY: [&str; 3] = ["Also found at", "Carried from", "Merged into"];
+
 /// The JSON rows against the worksheet rows, column by column, in any order: each side is
 /// projected to the same headers and the two sorted lists must be equal.
 fn assert_sheet_matches(
@@ -517,19 +520,31 @@ fn assert_sheet_matches(
         json_rows.len(),
         "{label}: worksheet and JSON disagree on the row count"
     );
+    // The workbook prints code without backticks. The builder's rows still have them here: the
+    // package's assembly takes them out of the data files. The client's own code keeps its own.
+    let as_printed = |header: &str, text: String| match header {
+        "Code seen" => text,
+        _ => text.replace('`', ""),
+    };
     let mut expected: Vec<Vec<String>> = json_rows
         .iter()
-        .map(|r| projection.iter().map(|(_, f)| f(r)).collect())
+        .map(|r| {
+            projection
+                .iter()
+                .map(|(h, f)| as_printed(h, f(r)))
+                .collect()
+        })
         .collect();
     let mut actual: Vec<Vec<String>> = sheet_rows
         .iter()
         .map(|row| {
             projection
                 .iter()
-                .map(|(h, _)| {
-                    row.get(*h)
-                        .unwrap_or_else(|| panic!("{label}: the worksheet has no {h:?} column"))
-                        .clone()
+                .map(|(h, _)| match row.get(*h) {
+                    Some(cell) => cell.clone(),
+                    // The JSON rows then have to be without a value too.
+                    None if LEFT_OUT_WHEN_EMPTY.contains(h) => String::new(),
+                    None => panic!("{label}: the worksheet has no {h:?} column"),
                 })
                 .collect()
         })
