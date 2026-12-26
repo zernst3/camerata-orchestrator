@@ -36,6 +36,13 @@ fn stopped() -> Run {
     }
 }
 
+fn failed(cost_usd: Option<f64>) -> Run {
+    Run::Failed {
+        reason: "the key was refused.".to_string(),
+        cost_usd,
+    }
+}
+
 fn finished(completeness: Completeness, held: Option<usize>) -> Run {
     Run::Finished {
         at: "2026-12-24T10:00:00Z".to_string(),
@@ -133,9 +140,7 @@ fn each_slot_in_each_state() {
             ],
         ),
         (
-            Run::Failed {
-                cost_usd: Some(2.0),
-            },
+            failed(Some(2.0)),
             [
                 ("Failed", ""),
                 ("$2.00", ""),
@@ -216,7 +221,7 @@ fn the_bar_shows_only_during_a_run_and_never_fills_early() {
     for run in [
         Run::NotRun,
         stopped(),
-        Run::Failed { cost_usd: None },
+        failed(None),
         finished(Completeness::Complete, Some(0)),
     ] {
         assert_eq!(bar(&run), None);
@@ -257,7 +262,7 @@ fn the_cost_before_a_run_says_how_sure_it_is() {
 
 #[test]
 fn a_cost_that_was_not_recorded_is_never_nothing() {
-    let run = Run::Failed { cost_usd: None };
+    let run = failed(None);
     assert_eq!(said(&strip(&facts(&run)).cost), ("Not recorded", ""));
 }
 
@@ -378,11 +383,7 @@ fn the_chip_says_the_same_as_the_status_slot() {
             "Paused at the spend limit",
             "Paused at the spend limit",
         ),
-        (
-            Run::Failed { cost_usd: None },
-            "Inspection failed",
-            "Failed",
-        ),
+        (failed(None), "Inspection failed", "Failed"),
     ] {
         assert_eq!(run_chip(&run).as_deref(), Some(chip));
         assert_eq!(strip(&facts(&run)).status.value, status);
@@ -401,25 +402,17 @@ fn no_chip_when_no_run_is_going() {
     }
 }
 
-/// One of every kind, the most serious first, with what it says.
-fn every_notice() -> Vec<(Notice, &'static str)> {
+/// What the run itself has to say.
+fn of_run(run: &Run) -> Notice {
+    let [notice] = in_order(run, &[]).try_into().expect("one notice");
+    notice
+}
+
+/// One of every kind that is handed in, the most serious first, with what it says.
+fn every_other_notice() -> Vec<(Notice, &'static str)> {
     let reason = || "the key was refused.".to_string();
     let sentence = || "Something went\nwrong here.".to_string();
     vec![
-        (
-            Notice::PausedAtLimit {
-                limit_usd: Some(50.0),
-            },
-            "The inspection is paused at the spend limit of $50.00.",
-        ),
-        (
-            Notice::Failed { reason: reason() },
-            "The inspection failed: the key was refused.",
-        ),
-        (
-            Notice::Incomplete { missing_parts: 3 },
-            "The inspection is incomplete: 3 parts did not finish.",
-        ),
         (
             Notice::ReviewDidNotRun { reason: reason() },
             "The AI review did not run: the key was refused.",
@@ -503,24 +496,10 @@ fn every_notice() -> Vec<(Notice, &'static str)> {
 
 #[test]
 fn every_notice_says_one_plain_line() {
-    for (notice, text) in every_notice() {
+    for (notice, text) in every_other_notice() {
         assert_eq!(notice.text(), text);
     }
     for (notice, text) in [
-        (
-            Notice::PausedAtLimit { limit_usd: None },
-            "The inspection is paused at the spend limit.",
-        ),
-        (
-            Notice::Incomplete { missing_parts: 0 },
-            "The inspection is incomplete.",
-        ),
-        (
-            Notice::Failed {
-                reason: " ".to_string(),
-            },
-            "The inspection failed.",
-        ),
         (
             Notice::NotLinked { repos: 1 },
             "1 repository is not linked to a folder on this machine.",
@@ -535,16 +514,112 @@ fn every_notice_says_one_plain_line() {
 }
 
 #[test]
+fn a_reason_brings_its_own_end_mark_or_gets_one() {
+    for (reason, text) in [
+        ("no network", "The draft was not saved: no network."),
+        ("No network.", "The draft was not saved: No network."),
+        (
+            "Is the disk full?",
+            "The draft was not saved: Is the disk full?",
+        ),
+        (
+            "Is the disk full?.",
+            "The draft was not saved: Is the disk full?",
+        ),
+        (
+            "The disk is full!",
+            "The draft was not saved: The disk is full!",
+        ),
+        (
+            "still writing\u{2026}",
+            "The draft was not saved: still writing\u{2026}",
+        ),
+        ("...", "The draft was not saved."),
+        (" ", "The draft was not saved."),
+    ] {
+        let notice = Notice::DraftNotSaved {
+            reason: reason.to_string(),
+        };
+        assert_eq!(notice.text(), text, "{reason:?}");
+    }
+}
+
+/// The notice, the slot and the chip read the same run, so none of them can be missing.
+#[test]
+fn a_run_that_needs_the_person_always_has_its_notice() {
+    let no_limit = Run::Paused {
+        parts: PARTS,
+        spent_usd: 49.8,
+        limit_usd: None,
+    };
+    let not_counted = Completeness::Incomplete {
+        missing_parts: 0,
+        total_parts: 40,
+    };
+    for (run, text, button) in [
+        (
+            paused(),
+            "The inspection is paused at the spend limit of $50.00.",
+            Some("Decide"),
+        ),
+        (
+            no_limit,
+            "The inspection is paused at the spend limit.",
+            Some("Decide"),
+        ),
+        (
+            failed(None),
+            "The inspection failed: the key was refused.",
+            None,
+        ),
+        (
+            finished(MISSING_3, Some(0)),
+            "The inspection is incomplete: 3 parts did not finish.",
+            Some("Show what is missing"),
+        ),
+        (
+            finished(not_counted, Some(0)),
+            "The inspection is incomplete.",
+            Some("Show what is missing"),
+        ),
+    ] {
+        // It comes first, whatever else there is to say, and is counted once.
+        for (other, _) in every_other_notice() {
+            let line = notice_line(&run, &[other.clone(), of_run(&run)]).expect("a line");
+            assert_eq!(line.text, text, "{other:?}");
+            assert_eq!(line.button, button);
+            assert_eq!(line.more.as_deref(), Some("and 1 more"));
+        }
+    }
+    for run in [
+        Run::NotRun,
+        running(PARTS),
+        stopped(),
+        finished(Completeness::Complete, Some(11)),
+    ] {
+        assert_eq!(in_order(&run, &[]), []);
+        // One left over from before the run went on is not shown again.
+        assert_eq!(notice_line(&run, &[of_run(&paused())]), None);
+    }
+}
+
+#[test]
+fn a_paused_run_beats_every_other_notice() {
+    for (other, _) in every_other_notice() {
+        let line = notice_line(&paused(), &[other]).expect("a line");
+        assert_eq!(line.text, of_run(&paused()).text());
+    }
+}
+
+#[test]
 fn a_notice_a_person_can_act_on_carries_its_button() {
-    let with_button: Vec<&str> = every_notice()
+    let with_button: Vec<&str> = every_other_notice()
         .iter()
         .filter_map(|(notice, _)| notice.button())
         .collect();
     assert_eq!(
         with_button,
         [
-            "Decide",
-            "Show what is missing",
             "Show what is missing",
             "Retry",
             "Open latest",
@@ -552,31 +627,17 @@ fn a_notice_a_person_can_act_on_carries_its_button() {
             "Retry",
         ]
     );
-    let line = notice_line(&[Notice::ReadOnly, Notice::PausedAtLimit { limit_usd: None }]);
-    assert_eq!(line.expect("a line").button, Some("Decide"));
-}
-
-#[test]
-fn a_paused_run_beats_every_other_notice() {
-    let paused = Notice::PausedAtLimit { limit_usd: None };
-    for (other, _) in every_notice().into_iter().skip(1) {
-        for pair in [
-            [paused.clone(), other.clone()],
-            [other.clone(), paused.clone()],
-        ] {
-            let line = notice_line(&pair).expect("a line");
-            assert_eq!(line.text, paused.text(), "{other:?}");
-        }
-    }
 }
 
 #[test]
 fn the_notices_come_in_the_order_of_how_serious_they_are() {
-    let expected: Vec<Notice> = every_notice().into_iter().map(|(n, _)| n).collect();
-    let mut mixed = expected.clone();
+    let others: Vec<Notice> = every_other_notice().into_iter().map(|(n, _)| n).collect();
+    let mut mixed = others.clone();
     mixed.reverse();
     mixed.rotate_left(5);
-    assert_eq!(in_order(&mixed), expected.iter().collect::<Vec<_>>());
+    assert_eq!(in_order(&Run::NotRun, &mixed), others);
+    let with_run = [vec![of_run(&paused())], others].concat();
+    assert_eq!(in_order(&paused(), &mixed), with_run);
 }
 
 #[test]
@@ -585,35 +646,32 @@ fn two_of_a_kind_keep_the_order_they_came_in() {
         sentence: text.to_string(),
     };
     let notices = [Notice::ReadOnly, said("First."), said("Second.")];
-    assert_eq!(in_order(&notices), [&notices[1], &notices[2], &notices[0]]);
-    assert_eq!(notice_line(&notices).expect("a line").text, "First.");
+    assert_eq!(
+        in_order(&Run::NotRun, &notices),
+        [said("First."), said("Second."), Notice::ReadOnly]
+    );
 }
 
 #[test]
 fn two_notices_become_one_and_a_count() {
-    let line = |notices: &[Notice]| notice_line(notices).map(|l| (l.text, l.more));
-    let read_only = Notice::ReadOnly;
-    let failed = Notice::Failed {
-        reason: "no network".to_string(),
-    };
+    let line =
+        |notices: &[Notice]| notice_line(&Run::NotRun, notices).map(|line| (line.text, line.more));
     assert_eq!(line(&[]), None);
-    assert_eq!(
-        line(std::slice::from_ref(&read_only)),
-        Some((read_only.text(), None))
-    );
-    assert_eq!(
-        line(&[read_only.clone(), failed.clone()]),
-        Some((failed.text(), Some("and 1 more".to_string())))
-    );
-    assert_eq!(
-        line(&[read_only, failed.clone(), Notice::UnfinishedInspection]),
-        Some((failed.text(), Some("and 2 more".to_string())))
-    );
+    let all: Vec<Notice> = every_other_notice().into_iter().map(|(n, _)| n).collect();
+    for n in 1..=all.len() {
+        let more = (n > 1).then(|| format!("and {} more", n - 1));
+        assert_eq!(line(&all[..n]), Some((all[0].text(), more)));
+    }
 }
 
 /// Every text of this module, in every state.
 fn every_text() -> Vec<String> {
-    let mut texts: Vec<String> = every_notice().iter().map(|(n, _)| n.text()).collect();
+    let notices: Vec<Notice> = every_other_notice()
+        .into_iter()
+        .map(|(n, _)| n)
+        .chain([paused(), failed(None), finished(MISSING_3, None)].map(|run| of_run(&run)))
+        .collect();
+    let mut texts: Vec<String> = notices.iter().map(Notice::text).collect();
     let all_holds = [
         Hold::NoRepository,
         Hold::NotLinked,
@@ -621,11 +679,7 @@ fn every_text() -> Vec<String> {
         Hold::Exclusions,
         Hold::NoRules,
     ];
-    texts.extend(
-        every_notice()
-            .iter()
-            .filter_map(|(n, _)| Some(n.button()?.to_string())),
-    );
+    texts.extend(notices.iter().filter_map(|n| Some(n.button()?.to_string())));
     texts.extend(all_holds.map(|hold| hold.text().to_string()));
     for run in [
         Run::NotRun,
@@ -633,7 +687,7 @@ fn every_text() -> Vec<String> {
         running(PARTS),
         paused(),
         stopped(),
-        Run::Failed { cost_usd: None },
+        failed(None),
         finished(Completeness::Complete, Some(0)),
         finished(Completeness::Complete, None),
         finished(MISSING_3, Some(0)),

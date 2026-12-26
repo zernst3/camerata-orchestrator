@@ -2,8 +2,9 @@
 //! navigation plan A4).
 //!
 //! The strip has four slots, always in this order: Status, Cost, Start and Export. Everything here
-//! is worked out from plain facts the screen hands in, so the slots, the chip and the notice line
-//! cannot disagree. What a slot or a button opens is for the screen that draws it.
+//! is worked out from plain facts the screen hands in. What there is to say about the run itself
+//! comes from the one [`Run`] in all of them, so the slots, the chip and the notice line cannot
+//! disagree about it. What a slot or a button opens is for the screen that draws it.
 
 use crate::readiness::ProjectReadiness;
 use crate::scan::inspection_run::{ChecksToRun, RunFigure, DETERMINISTIC_ONLY_ESTIMATE};
@@ -12,7 +13,7 @@ use crate::tree::thousands;
 
 mod notices;
 
-pub use notices::{in_order, notice_line, Notice, NoticeLine};
+pub use notices::{in_order, notice_line, Notice, NoticeLine, RunNotice};
 
 /// How far a run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +68,8 @@ pub enum Run {
     },
     /// Ended without a result, and not because the person stopped it.
     Failed {
+        /// The text the server gave.
+        reason: String,
         /// `None` when the run recorded no cost.
         cost_usd: Option<f64>,
     },
@@ -296,7 +299,7 @@ fn cost(facts: &StripFacts) -> Slot {
             Some(capitalized(&limit(*limit_usd))),
         ),
         Run::Stopped { cost_usd, .. }
-        | Run::Failed { cost_usd }
+        | Run::Failed { cost_usd, .. }
         | Run::Finished { cost_usd, .. } => {
             Slot::new(cost_usd.map_or("Not recorded".to_string(), money), None)
         }

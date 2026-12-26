@@ -2,19 +2,85 @@
 
 use camerata_api_types::features::SWITCHED_OFF_SENTENCE;
 
-use super::{count, money};
+use super::{count, money, Completeness, Run};
+
+/// What the run itself has to say. Only [`in_order`] and [`notice_line`] make one, from the
+/// [`Run`], so a paused, failed or incomplete run never comes without its notice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunNotice(About);
+
+#[derive(Clone, Debug, PartialEq)]
+enum About {
+    /// It waits at its spend limit and goes on only when a person says so.
+    Paused { limit_usd: Option<f64> },
+    /// It ended without a result.
+    Failed { reason: String },
+    /// Something of it did not run. 0 when what is missing is not counted in parts.
+    Incomplete { missing_parts: usize },
+}
+
+impl RunNotice {
+    fn of(run: &Run) -> Option<Self> {
+        let about = match run {
+            Run::Paused { limit_usd, .. } => About::Paused {
+                limit_usd: *limit_usd,
+            },
+            Run::Failed { reason, .. } => About::Failed {
+                reason: reason.clone(),
+            },
+            Run::Finished {
+                completeness: Completeness::Incomplete { missing_parts, .. },
+                ..
+            } => About::Incomplete {
+                missing_parts: *missing_parts,
+            },
+            Run::NotRun
+            | Run::Running { .. }
+            | Run::Stopped { .. }
+            | Run::Finished {
+                completeness: Completeness::Complete,
+                ..
+            } => return None,
+        };
+        Some(Self(about))
+    }
+
+    fn text(&self) -> String {
+        match &self.0 {
+            About::Paused { limit_usd: None } => {
+                "The inspection is paused at the spend limit.".to_string()
+            }
+            About::Paused {
+                limit_usd: Some(usd),
+            } => format!(
+                "The inspection is paused at the spend limit of {}.",
+                money(*usd)
+            ),
+            About::Failed { reason } => because("The inspection failed", reason),
+            About::Incomplete { missing_parts: 0 } => "The inspection is incomplete.".to_string(),
+            About::Incomplete { missing_parts } => format!(
+                "The inspection is incomplete: {} did not finish.",
+                count(*missing_parts, "part", "parts")
+            ),
+        }
+    }
+
+    fn button(&self) -> Option<&'static str> {
+        match self.0 {
+            About::Paused { .. } => Some("Decide"),
+            About::Failed { .. } => None,
+            About::Incomplete { .. } => Some("Show what is missing"),
+        }
+    }
+}
 
 /// Something a person must not miss on the Inspection screen, the most serious first.
 ///
 /// A `reason` is the text the server or the disk gave. It ends the notice's sentence.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
-    /// The run waits at its spend limit and goes on only when a person says so.
-    PausedAtLimit { limit_usd: Option<f64> },
-    /// The inspection ended without a result.
-    Failed { reason: String },
-    /// Parts of the inspection did not finish. 0 when what is missing is not counted in parts.
-    Incomplete { missing_parts: usize },
+    /// The run is paused, failed or incomplete.
+    OfRun(RunNotice),
     /// The review by AI did not run.
     ReviewDidNotRun { reason: String },
     /// The saved review could not be read, so nothing is saved over it.
@@ -58,48 +124,32 @@ impl Notice {
     /// result, then work that may be lost, then a run that hangs, then everything else.
     fn rank(&self) -> u8 {
         match self {
-            Self::PausedAtLimit { .. } => 0,
-            Self::Failed { .. } => 1,
-            Self::Incomplete { .. } => 2,
-            Self::ReviewDidNotRun { .. } => 3,
-            Self::SavedReviewUnreadable => 4,
-            Self::DraftNotRead { .. } => 5,
-            Self::DecisionsNotRead => 6,
-            Self::DecisionsNotSent => 7,
-            Self::ChangeNotSaved { .. } => 8,
-            Self::DraftNotSaved { .. } => 9,
-            Self::NoAnswer { .. } => 10,
-            Self::ProviderAsksToWait => 11,
-            Self::ReadOnly => 12,
-            Self::NotLinked { .. } => 13,
-            Self::SourceBlocked { .. } => 14,
-            Self::ProposeFailed { .. } => 15,
-            Self::CountsNotCertain { .. } => 16,
-            Self::RulesContradict { .. } => 17,
-            Self::FromInspection { .. } => 18,
-            Self::UnfinishedInspection => 19,
-            Self::ScreenSwitchedOff => 20,
+            Self::OfRun(_) => 0,
+            Self::ReviewDidNotRun { .. } => 1,
+            Self::SavedReviewUnreadable => 2,
+            Self::DraftNotRead { .. } => 3,
+            Self::DecisionsNotRead => 4,
+            Self::DecisionsNotSent => 5,
+            Self::ChangeNotSaved { .. } => 6,
+            Self::DraftNotSaved { .. } => 7,
+            Self::NoAnswer { .. } => 8,
+            Self::ProviderAsksToWait => 9,
+            Self::ReadOnly => 10,
+            Self::NotLinked { .. } => 11,
+            Self::SourceBlocked { .. } => 12,
+            Self::ProposeFailed { .. } => 13,
+            Self::CountsNotCertain { .. } => 14,
+            Self::RulesContradict { .. } => 15,
+            Self::FromInspection { .. } => 16,
+            Self::UnfinishedInspection => 17,
+            Self::ScreenSwitchedOff => 18,
         }
     }
 
     /// What it says, on one line.
     pub fn text(&self) -> String {
         match self {
-            Self::PausedAtLimit { limit_usd: None } => {
-                "The inspection is paused at the spend limit.".to_string()
-            }
-            Self::PausedAtLimit {
-                limit_usd: Some(usd),
-            } => format!(
-                "The inspection is paused at the spend limit of {}.",
-                money(*usd)
-            ),
-            Self::Failed { reason } => because("The inspection failed", reason),
-            Self::Incomplete { missing_parts: 0 } => "The inspection is incomplete.".to_string(),
-            Self::Incomplete { missing_parts } => format!(
-                "The inspection is incomplete: {} did not finish.",
-                count(*missing_parts, "part", "parts")
-            ),
+            Self::OfRun(notice) => notice.text(),
             Self::ReviewDidNotRun { reason } => because("The AI review did not run", reason),
             Self::SavedReviewUnreadable => {
                 "Your saved review could not be read, so this review is not being saved."
@@ -158,13 +208,12 @@ impl Notice {
     /// The button it carries, or `None` when there is nothing to press.
     pub fn button(&self) -> Option<&'static str> {
         match self {
-            Self::PausedAtLimit { .. } => Some("Decide"),
-            Self::Incomplete { .. } | Self::ReviewDidNotRun { .. } => Some("Show what is missing"),
+            Self::OfRun(notice) => notice.button(),
+            Self::ReviewDidNotRun { .. } => Some("Show what is missing"),
             Self::DecisionsNotRead | Self::ProposeFailed { .. } => Some("Retry"),
             Self::ReadOnly => Some("Open latest"),
             Self::NotLinked { .. } => Some("Link repo"),
-            Self::Failed { .. }
-            | Self::SavedReviewUnreadable
+            Self::SavedReviewUnreadable
             | Self::DraftNotRead { .. }
             | Self::DecisionsNotSent
             | Self::ChangeNotSaved { .. }
@@ -192,21 +241,32 @@ pub struct NoticeLine {
     pub more: Option<String>,
 }
 
-/// Every notice, the most serious first. Two of the same kind keep the order they came in.
-pub fn in_order(notices: &[Notice]) -> Vec<&Notice> {
-    let mut sorted: Vec<&Notice> = notices.iter().collect();
-    sorted.sort_by_key(|notice| notice.rank());
+/// What the run has to say and the `others`, the most serious first. Two of the same kind keep the
+/// order they came in.
+pub fn in_order(run: &Run, others: &[Notice]) -> Vec<Notice> {
+    let mut sorted: Vec<Notice> = RunNotice::of(run)
+        .map(Notice::OfRun)
+        .into_iter()
+        // One handed back from an earlier call may be about a run that has gone on since.
+        .chain(
+            others
+                .iter()
+                .filter(|n| !matches!(n, Notice::OfRun(_)))
+                .cloned(),
+        )
+        .collect();
+    sorted.sort_by_key(Notice::rank);
     sorted
 }
 
 /// The line, or `None` when there is nothing to say and no line is drawn.
-pub fn notice_line(notices: &[Notice]) -> Option<NoticeLine> {
-    let first = notices.iter().min_by_key(|notice| notice.rank())?;
-    let others = notices.len() - 1;
+pub fn notice_line(run: &Run, others: &[Notice]) -> Option<NoticeLine> {
+    let notices = in_order(run, others);
+    let (first, more) = notices.split_first()?;
     Some(NoticeLine {
         text: first.text(),
         button: first.button(),
-        more: (others > 0).then(|| format!("and {others} more")),
+        more: (!more.is_empty()).then(|| format!("and {} more", more.len())),
     })
 }
 
@@ -216,11 +276,13 @@ fn rules_are(n: usize) -> String {
     format!("{} {verb}", count(n, "rule", "rules"))
 }
 
-/// `what: reason.`, or `what.` when no reason came. The reason brings its own full stop or none.
+/// `what: reason.`, or `what.` when no reason came. A reason that ends in a mark of its own gets no
+/// second one.
 fn because(what: &str, reason: &str) -> String {
     let reason = one_line(reason);
     match reason.trim_end_matches('.') {
         "" => format!("{what}."),
+        why if why.ends_with(['?', '!', '\u{2026}']) => format!("{what}: {why}"),
         why => format!("{what}: {why}."),
     }
 }
