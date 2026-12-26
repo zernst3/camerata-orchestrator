@@ -1,0 +1,13 @@
+[project]
+name = "seedshop"
+version = "0.9.4"
+description = "Basket, postage and packing of the Plume seed shop"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
