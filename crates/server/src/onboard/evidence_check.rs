@@ -1,14 +1,15 @@
 //! M5: quoted evidence must exist.
 //!
-//! The model quotes a line of code with every finding it writes, and nothing used to open the
-//! file and look. `resolve_finding_lines` corrects a line from a snippet that is in the file, but
-//! a snippet found nowhere shipped anyway: a client's developers could be handed a quoted line
-//! that does not exist.
+//! The model quotes code with every finding it writes, and nothing used to open the file and look.
+//! `resolve_finding_lines` moves a finding that stands outside its snippet to the line the snippet
+//! starts on ([`quote_place`]), but a snippet found nowhere shipped anyway: a client's developers
+//! could be handed a quoted line that does not exist.
 //!
 //! [`verify_evidence`] runs over a repo's finished rows, before they join the report. For every
 //! row with a snippet it opens the file from the scanned tree and asks whether the snippet,
-//! whitespace-normalised, occurs within [`EVIDENCE_WINDOW_LINES`] lines of the row's line. A row
-//! where it does not is marked with the [`EVIDENCE_UNVERIFIED_CAPTURE`] capture. The row is never
+//! whitespace-normalised, occurs within [`EVIDENCE_WINDOW_LINES`] lines of the row's line, or around
+//! it. A row where it does not is moved to the nearest place of its snippet, and when there is none
+//! it is marked with the [`EVIDENCE_UNVERIFIED_CAPTURE`] capture. The row is never
 //! dropped and its text is never changed: the mark holds it for review
 //! (`report_export::is_held_for_review`), and the release gate refuses to export it without a
 //! reviewer decision (`release_gate::evidence`).
@@ -27,8 +28,12 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use self::quote_place::FlatText;
 use crate::onboard::Finding;
 use crate::scan_ledger::EvidenceCheck;
+
+mod one_statement;
+pub(crate) mod quote_place;
 
 /// How many lines either side of a row's cited line its snippet may sit. The model counts lines
 /// badly, so a snippet a line or two off is the usual honest error; further than this, the quote
@@ -50,6 +55,12 @@ pub const EVIDENCE_UNVERIFIED_SITES_CAPTURE: &str = "evidence_unverified_sites";
 /// evidence check reads it so that a row whose calibration failed (no confidence) is still known to
 /// be model-written. A bookkeeping key (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`).
 pub const MODEL_WRITTEN_CAPTURE: &str = "model_written";
+
+/// The `captures` key that holds the line the model named, on a row that was moved to another line
+/// because its quote starts there and is not on one line letter for letter. The merges read it: two
+/// rows that only stand at one place since the move are not one finding for that reason
+/// (`ai_audit::told_line`). A bookkeeping key (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`).
+pub const QUOTE_MOVED_FROM_CAPTURE: &str = "quote-moved-from";
 
 /// The [`EVIDENCE_UNVERIFIED_CAPTURE`] value of a row whose own snippet verified but an absorbed
 /// site's did not.
@@ -195,6 +206,10 @@ pub(crate) struct IndexedFile<'a> {
     /// does not match raw. A row's snippet is cut from the file redacted whole, and a key known
     /// only by its context (a wallet word above the window) is masked only there (#856 story 3).
     redacted: std::cell::OnceCell<[IndexedText; 2]>,
+    /// The file as one line of words, for the search in all of it ([`quote_place`]).
+    flat: std::cell::OnceCell<FlatText>,
+    /// The same of each redacted form that differs from the file.
+    flat_redacted: std::cell::OnceCell<Vec<FlatText>>,
 }
 
 /// A text and the byte start of each of its lines.
@@ -234,12 +249,14 @@ impl<'a> IndexedFile<'a> {
             text,
             starts,
             redacted: std::cell::OnceCell::new(),
+            flat: std::cell::OnceCell::new(),
+            flat_redacted: std::cell::OnceCell::new(),
         }
     }
 
-    /// The lines `from..to` of the file redacted as a whole: `[client, model]`.
-    fn redacted_lines(&self, from: usize, to: usize) -> [&str; 2] {
-        let [client, model] = self.redacted.get_or_init(|| {
+    /// The file redacted as a whole: `[client, model]`.
+    fn redacted(&self) -> &[IndexedText; 2] {
+        self.redacted.get_or_init(|| {
             let index = |text: String| IndexedText {
                 starts: line_starts(&text),
                 text,
@@ -248,11 +265,35 @@ impl<'a> IndexedFile<'a> {
                 index(crate::onboard::redact::redact_visible_for_client(&self.text).into_owned()),
                 index(crate::onboard::redact::redact_visible(&self.text).into_owned()),
             ]
-        });
+        })
+    }
+
+    /// The lines `from..to` of the file redacted as a whole: `[client, model]`.
+    fn redacted_lines(&self, from: usize, to: usize) -> [&str; 2] {
+        let [client, model] = self.redacted();
         [
             lines_of(&client.text, &client.starts, from, to),
             lines_of(&model.text, &model.starts, from, to),
         ]
+    }
+
+    /// The file for a search in all of it: as it is, then redacted. Each form is read when the
+    /// ones before it did not hold the quote, and once however many rows ask.
+    fn flat_texts(&self) -> impl Iterator<Item = &FlatText> {
+        let as_it_is = || self.flat.get_or_init(|| FlatText::of(&self.text));
+        let as_redacted = || {
+            self.flat_redacted.get_or_init(|| {
+                let forms = self.redacted().iter();
+                let other = forms.filter(|form| form.text != self.text);
+                other.map(|form| FlatText::of(&form.text)).collect()
+            })
+        };
+        std::iter::once_with(as_it_is).chain(std::iter::once_with(as_redacted).flatten())
+    }
+
+    /// How many lines the file has.
+    fn line_count(&self) -> usize {
+        self.starts.len()
     }
 
     /// The text of lines `from..to` (0-based, `to` exclusive), clamped to the file.
@@ -264,7 +305,9 @@ impl<'a> IndexedFile<'a> {
 /// Whether `snippet` occurs, whitespace-normalised, within [`EVIDENCE_WINDOW_LINES`] lines of the
 /// 1-based `line` in `content`. A snippet that spans several lines may start anywhere in the
 /// window. The window text is also compared after the same secret redaction the snippet went
-/// through, because a row's snippet is redacted before it is stored and the file is not.
+/// through, because a row's snippet is redacted before it is stored and the file is not. A line
+/// inside a longer snippet is near it too ([`quote_place::covers_line`]): the model names the line
+/// at fault and quotes the function around it.
 pub fn snippet_near_line(content: &str, snippet: &str, line: usize) -> bool {
     let file = IndexedFile::new(Cow::Borrowed(content));
     snippet_near_line_indexed(&file, snippet, line)
@@ -302,6 +345,7 @@ pub(crate) fn snippet_near_line_indexed(
     file.redacted_lines(from, to)
         .iter()
         .any(|whole| normalise(whole).contains(&needle))
+        || quote_place::covers_line(file, snippet, line)
 }
 
 /// The rule ids the scan's deterministic passes emit: the content floor, the architectural
@@ -447,9 +491,9 @@ impl<'a> Sources<'a> {
 
 /// Check every row in `findings` and mark the unverified ones. Rows are kept in order and never
 /// dropped. The only fields touched are the [`EVIDENCE_UNVERIFIED_CAPTURE`] capture (cleared again
-/// on a row that now verifies) and, for a row whose snippet is not near its line, the `line`, which
-/// takes the existing `resolve_finding_lines` correction when the snippet is on one line of the
-/// file.
+/// on a row that now verifies) and, for a row whose snippet is not near its line, the `line` and
+/// what goes with it, which take the `resolve_finding_lines` correction when the snippet is
+/// somewhere in the file.
 ///
 /// `files` are the scanned files of the repo and `root` its folder, for a file not among them.
 /// Returns the counts for the scan ledger.
@@ -669,7 +713,7 @@ fn primary_unverified_reason(f: &mut Finding, sources: &mut Sources<'_>) -> Opti
             // near gets the existing line correction, and is then looked for again.
             let near = snippet_near_line_indexed(file, &f.snippet, f.line);
             if !near {
-                crate::ai_audit::resolve_finding_line(f, &file.text);
+                crate::ai_audit::resolve_finding_line(f, file);
             }
             (!near && !snippet_near_line_indexed(file, &f.snippet, f.line))
                 .then(|| quote_reason(f.line))
@@ -711,7 +755,11 @@ fn verify_sites(
                 if near {
                     true
                 } else {
-                    site.line = crate::ai_audit::resolve_line(&file.text, &site.snippet, site.line);
+                    if let Some(place) =
+                        quote_place::locate(file, &site.snippet, (site.line, site.line))
+                    {
+                        site.line = place.start;
+                    }
                     snippet_near_line_indexed(file, &site.snippet, site.line)
                 }
             }
@@ -747,5 +795,7 @@ pub fn verify_and_record(
     ledger.record_evidence_check(counts);
 }
 
+#[cfg(test)]
+mod quote_tests;
 #[cfg(test)]
 mod tests;

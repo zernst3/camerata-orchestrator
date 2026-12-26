@@ -217,6 +217,12 @@ impl BookkeepingCaptures {
                     continue;
                 }
 
+                // The line a moved row was named at stays: the collapse that follows reads it, so
+                // two rows that only stand at one line since the move are not made one.
+                if *key == evidence_check::QUOTE_MOVED_FROM_CAPTURE {
+                    continue;
+                }
+
                 // The birth mark of a model-written row stays: the evidence check reads it after
                 // this step, and held aside it would restore by row identity onto a floor row that
                 // shares the identity (#546).
@@ -5971,7 +5977,7 @@ mod tests {
     }
 
     /// Which problem of which part a row is of stays on the row through the merge stages, so
-    /// grouping can put the rows of one problem in one sub-group.
+    /// grouping can put the rows of one problem in one sub-group; so does the line it was named at.
     #[test]
     fn the_finder_problem_captures_stay_on_the_rows_when_bookkeeping_is_held_aside() {
         let mut f = Finding::default();
@@ -5988,6 +5994,7 @@ mod tests {
                 crate::ai_audit::agent_finder::reply::FINDER_FIX_CAPTURE,
                 "Fix it.",
             ),
+            (evidence_check::QUOTE_MOVED_FROM_CAPTURE, "24"),
         ] {
             f.captures.insert(k.to_string(), v.to_string());
         }
@@ -5999,6 +6006,8 @@ mod tests {
         assert!(rows[0]
             .captures
             .contains_key(crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE));
+        // The collapse after it reads the line a moved row was named at.
+        assert_eq!(crate::ai_audit::told_line(&rows[0]), 24);
         assert!(
             !rows[0]
                 .captures
