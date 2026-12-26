@@ -377,7 +377,7 @@ fn subgroup_facts_with(
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     counted_rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                    rule_title: "Known vulnerable dependency".to_string(),
+                    rule_title: super::fix_lead::DEPENDENCY_TITLE.to_string(),
                     rule_known: true,
                     citation: String::new(),
                     also_rules: Vec::new(),
@@ -455,7 +455,7 @@ fn subgroup_facts_with(
                     why_business: why_business.text,
                     why_technical: why_technical.text,
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                    rule_title: "Known vulnerable dependency".to_string(),
+                    rule_title: super::fix_lead::DEPENDENCY_TITLE.to_string(),
                     citation: String::new(),
                     category: crate::report_export::category_for(
                         crate::dep_audit::DEP_AUDIT_RULE_ID,
@@ -1259,7 +1259,7 @@ pub(crate) fn fix_facts(
         .map(|(id, members)| {
             let node = nodes.get(id.as_str()).copied();
             let rows = rows_of.get(id.as_str()).map_or(&[][..], Vec::as_slice);
-            let lead = leads.get(id.as_str()).map(|n| n.id.as_str());
+            let lead = leads.get(id.as_str()).map(|l| l.group.id.as_str());
             fold_fix(&id, members, lead, node, rows, multi_repo)
         })
         .collect();
@@ -1275,9 +1275,9 @@ pub(crate) fn fix_facts(
     let name_of = |id: &str| {
         named.get(id).cloned().unwrap_or_else(|| {
             // A Fix the list leaves out, for nothing is left to do there, has its name too.
-            let name = leads.get(id).map(|group| {
-                let title = super::fix_lead::rule_title(group, corpus);
-                vocabulary::name_of_fix(&super::fix_lead::client_label(group), &title)
+            let name = leads.get(id).map(|lead| {
+                let label = super::fix_lead::client_label(lead.group);
+                vocabulary::name_of_fix(&label, &lead.rule_title)
             });
             vocabulary::fix_named(&name.unwrap_or_default(), id)
         })
