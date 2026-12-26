@@ -87,7 +87,10 @@ fn problem_at(zip: &[u8], place: (&str, u64)) -> std::collections::BTreeMap<Stri
                 .zip(r.iter().cloned())
                 .collect::<std::collections::BTreeMap<_, _>>()
         })
-        .find(|r| r["File"] == place.0 && r["Line"] == place.1.to_string())
+        .find(|r| {
+            r.get("File").is_some_and(|f| f == place.0)
+                && r.get("Line").is_some_and(|l| *l == place.1.to_string())
+        })
         .unwrap_or_else(|| panic!("{} is on All problems", at(place)))
 }
 

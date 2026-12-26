@@ -8,8 +8,8 @@ mod triaged;
 
 use serde_json::{json, Value};
 use triaged::{
-    dependency, inspection_json, json_row, pdf_text, row, sheet, text_of, triaged, Files, Triaged,
-    FLOOR_RULE, PLAIN_RULE,
+    dependency, inspection_json, json_row, pdf_text, row, row_of_the_ai, sheet, text_of, triaged,
+    Files, Triaged, FLOOR_RULE, PLAIN_RULE, WORDED_RULE,
 };
 
 const UNDECIDED: &str = "Reported by the inspection, not individually reviewed";
@@ -53,7 +53,7 @@ async fn edit(t: &Triaged, path: &str, field: &str, new: &str, reason: &str) {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_finding_added_beside_one_of_its_rule_and_line_hides_neither() {
-    let t = triaged(vec![row(PLAIN_RULE, "src/two.rs", 4, "medium")]);
+    let t = triaged(vec![row_of_the_ai(WORDED_RULE, "src/two.rs", 4, "medium")]);
     edit(
         &t,
         "src/two.rs",
@@ -65,7 +65,7 @@ async fn a_finding_added_beside_one_of_its_rule_and_line_hides_neither() {
     t.post(
         "/added-findings",
         json!({
-            "repo": triaged::REPO, "path": "src/two.rs", "line": 4, "rule_id": PLAIN_RULE,
+            "repo": triaged::REPO, "path": "src/two.rs", "line": 4, "rule_id": WORDED_RULE,
             "severity": "medium", "snippet": "load(\"src/two.rs\", 4)",
             "headline": "The second problem, added",
             "detail": "What the reviewer saw beside the first.",

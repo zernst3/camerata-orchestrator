@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 use camerata_api_types::review_view::SiteRow;
 use serde_json::{json, Value};
 
-use super::triaged::{self, dependency, row, triaged, Triaged, FLOOR_RULE, PLAIN_RULE};
+use super::triaged::{
+    self, dependency, row, row_of_the_ai, triaged, Triaged, FLOOR_RULE, PLAIN_RULE, WORDED_RULE,
+};
 use crate::xlsx_export::vocabulary as v;
 
 /// What the package's files hold, read back from the assembled package.
@@ -140,7 +142,7 @@ fn same_detail(printed: &str, shown: &SiteRow) -> bool {
 }
 
 /// The triaged project: decided and undecided rows, a raised one of an older inspection, edited
-/// ones, two problems of one rule at one line, an unsure one, a text changed for the client.
+/// ones, two problems of one rule at one line, a rule with words of its own for the client, an unsure one, a text changed for the client.
 async fn made_up_project() -> Triaged {
     let mut unsure = row(PLAIN_RULE, "src/unsure.rs", 9, "medium");
     unsure.needs_review = true;
@@ -149,7 +151,8 @@ async fn made_up_project() -> Triaged {
         row(FLOOR_RULE, "src/raised.rs", 3, "medium"),
         row(FLOOR_RULE, "src/later.rs", 4, "high"),
         row(PLAIN_RULE, "src/edited.rs", 5, "medium"),
-        row(PLAIN_RULE, "src/two.rs", 6, "medium"),
+        row_of_the_ai(WORDED_RULE, "src/two.rs", 6, "medium"),
+        row_of_the_ai(WORDED_RULE, "src/ai.rs", 11, "medium"),
         row(PLAIN_RULE, "src/open.rs", 7, "low"),
         row(PLAIN_RULE, "src/now.rs", 8, "low"),
         unsure,
@@ -191,7 +194,7 @@ async fn made_up_project() -> Triaged {
     t.post(
         "/added-findings",
         json!({
-            "repo": triaged::REPO, "path": "src/two.rs", "line": 6, "rule_id": PLAIN_RULE,
+            "repo": triaged::REPO, "path": "src/two.rs", "line": 6, "rule_id": WORDED_RULE,
             "severity": "medium", "snippet": "load(\"src/two.rs\", 6)",
             "headline": "The second of two, added", "detail": "Seen beside the first.",
             "kind": { "kind": "defect" }, "reason": "missed", "by": "reviewer"
@@ -212,7 +215,7 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
     let t = made_up_project().await;
     let files = assembled(&t);
     let table = t.table().await;
-    assert_eq!(table.len(), 9, "every row and the added one");
+    assert_eq!(table.len(), 10, "every row and the added one");
 
     let mut wrong: Vec<String> = Vec::new();
     let mut in_pdf = 0;

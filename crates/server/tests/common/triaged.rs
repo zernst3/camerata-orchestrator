@@ -24,6 +24,9 @@ pub const REPO: &str = "acme/app";
 pub const FLOOR_RULE: &str = "MADEUP-FLOOR-1";
 /// A rule with no limits.
 pub const PLAIN_RULE: &str = "MADEUP-PLAIN-1";
+/// A rule with a headline and an explanation of its own for the client, which stand in for the
+/// words of our own check and never for the words of the AI or of the reviewer.
+pub const WORDED_RULE: &str = "MADEUP-WORDED-1";
 
 pub struct Triaged {
     pub data: tempfile::TempDir,
@@ -50,6 +53,14 @@ pub fn row(rule: &str, path: &str, line: usize, severity: &str) -> Finding {
     }
 }
 
+/// [`row`] as the AI wrote it: it carries the number the AI gave the problem.
+pub fn row_of_the_ai(rule: &str, path: &str, line: usize, severity: &str) -> Finding {
+    let mut f = row(rule, path, line, severity);
+    f.captures
+        .insert("finder-problem".to_string(), "1".to_string());
+    f
+}
+
 /// A dependency advisory row.
 pub fn dependency(name: &str, version: &str, advisory: &str) -> Finding {
     Finding {
@@ -65,7 +76,8 @@ pub fn dependency(name: &str, version: &str, advisory: &str) -> Finding {
     }
 }
 
-/// The made-up rules: one with a minimum severity of high, one without limits.
+/// The made-up rules: one with a minimum severity of high, one without limits, one with words of
+/// its own for the client.
 pub fn rules() -> camerata_rules::RuleSet {
     static RULES: std::sync::OnceLock<camerata_rules::RuleSet> = std::sync::OnceLock::new();
     RULES
@@ -80,6 +92,17 @@ pub fn rules() -> camerata_rules::RuleSet {
                         "min_severity = \"high\"\n",
                     ),
                     ("plain.toml", PLAIN_RULE, "Name what a value is for", ""),
+                    (
+                        "worded.toml",
+                        WORDED_RULE,
+                        "Bind the values of a query",
+                        "[decision]\nquestion = \"How is a value bound?\"\n\
+                         default = \"bind\"\n[[option]]\nid = \"bind\"\n\
+                         label = \"Bind them\"\ndirective = \"Bind them.\"\n\
+                         remediation = \"Bind the values in `<path>`.\"\n\
+                         finding_headline = \"The rule's own headline for `<path>`.\"\n\
+                         finding_detail = \"The rule's own explanation for `<path>`.\"\n",
+                    ),
                 ] {
                     std::fs::write(
                         dir.path().join(file),
