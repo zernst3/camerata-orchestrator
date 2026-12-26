@@ -73,8 +73,8 @@ pub fn estimate(
             .filter(|(path, _)| paths.contains(path.as_str()))
             .cloned()
             .collect();
-        chosen.push(of(&choice.repo, &files));
-        full.push(of(&choice.repo, &repo.files));
+        chosen.push(of(&choice.commits.repo, &files));
+        full.push(of(&choice.commits.repo, &repo.files));
 
         let lines: HashMap<&str, usize> = repo
             .files

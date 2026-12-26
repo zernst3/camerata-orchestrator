@@ -13,7 +13,8 @@ use crate::ai_audit::{FailedPass, UsageMeter};
 use crate::feature_flags::FeatureFlags;
 use crate::onboard::{Finding, ProposedRule};
 use crate::reinspection::changed::tree::{Tree, TreeRefused};
-use crate::reinspection::changed::{ChosenFile, Commit, Reason};
+use crate::reinspection::changed::{ChosenFile, Reason};
+use crate::reinspection::earlier::CommitId;
 use crate::scan_ledger::StageSample;
 use crate::scan_routing::AuditRule;
 
@@ -241,7 +242,7 @@ pub struct SetApart {
 #[derive(Debug, Clone)]
 pub struct ScopedResult {
     pub repo: String,
-    pub commit: Commit,
+    pub commit: CommitId,
     /// The rule library the run was made with.
     pub library: String,
     pub caller: Caller,

@@ -40,11 +40,14 @@ pub enum Feature {
     ParkedLanguages,
     /// The inspection of changed code: the reviewer reads a chosen list of files (#264).
     InspectChangedCode,
+    /// The inspection after the fixes: what was delivered is kept, and every fix gets a status
+    /// (#394).
+    InspectionAfterFixes,
 }
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 16] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -60,6 +63,7 @@ impl Feature {
         Feature::CompareAppAndDatabase,
         Feature::ParkedLanguages,
         Feature::InspectChangedCode,
+        Feature::InspectionAfterFixes,
     ];
 
     /// The flag's name, as `GET /api/feature-flags` reports it.
@@ -80,6 +84,7 @@ impl Feature {
             Feature::CompareAppAndDatabase => "compare_app_and_database",
             Feature::ParkedLanguages => "parked_languages",
             Feature::InspectChangedCode => "inspect_changed_code",
+            Feature::InspectionAfterFixes => "inspection_after_fixes",
         }
     }
 

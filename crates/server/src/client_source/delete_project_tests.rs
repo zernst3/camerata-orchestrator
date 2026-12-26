@@ -248,6 +248,7 @@ fn seed(
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: repo.to_string(),
@@ -1595,6 +1596,7 @@ pub(super) fn put_run_covering(
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: REPO.to_string(),

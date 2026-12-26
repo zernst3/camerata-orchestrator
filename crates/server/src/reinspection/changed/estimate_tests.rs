@@ -16,7 +16,7 @@ async fn the_chosen_files_are_priced_beside_the_full_inspection() {
     let (app, web) = (Repo::new("acme/app"), Repo::new("acme/web"));
     app.put("src/a.rs", &code("other", 12));
     app.commit();
-    let repos = [app.compared.clone(), web.compared.clone()];
+    let repos = [app.compared(), web.compared()];
     let chosen = choose(&repos, &Purpose::ChangedCode, &Limits::defaults())
         .await
         .unwrap();
@@ -54,7 +54,7 @@ async fn every_file_chosen_costs_what_a_full_inspection_costs() {
     }
     repo.commit();
     let chosen = choose(
-        &[repo.compared.clone()],
+        &[repo.compared()],
         &Purpose::ChangedCode,
         &Limits::defaults(),
     )

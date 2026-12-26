@@ -70,6 +70,8 @@ pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
                     | Feature::CompareAppAndDatabase
                     | Feature::ParkedLanguages
                     | Feature::InspectChangedCode
+                    // No screen yet, so the assistant's text stays as it was.
+                    | Feature::InspectionAfterFixes
             )
         })
         .filter(|f| !flags.is_on(*f))

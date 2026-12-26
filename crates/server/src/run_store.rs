@@ -71,6 +71,7 @@
 //! individual model calls of a stage are recorded as the stage reaches them, because how many
 //! there are (files in a chunk, findings in a batch) depends on the stage before it.
 
+mod earlier_link;
 pub mod engine_pin;
 pub mod figures;
 pub mod inspection_date;
@@ -641,6 +642,11 @@ pub struct RunRecord {
     /// for a run started from scratch and for runs saved before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restarted_from: Option<String>,
+    /// The delivered inspection this run continues from (#416), written once before any model call
+    /// ([`RunStore::record_earlier`]) and never changed: a resume keeps it and never picks a
+    /// newer one. `None` for a first inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<crate::reinspection::earlier::EarlierInspection>,
     /// When the inspection started, RFC 3339 in UTC (#780): the inspection date every surface of
     /// the package prints (the PDF cover and page footers, the workbook footers and Index, the
     /// manifest and README). Read once from the run clock ([`crate::run_clock`]) when the run is
@@ -1568,6 +1574,7 @@ impl RunStore {
             reruns: Vec::new(),
             released_seal: None,
             restarted_from: new.restarted_from,
+            earlier: None,
             inspection_started_at: Some(inspection_started_at),
             project_key: new.project_key,
             repos,

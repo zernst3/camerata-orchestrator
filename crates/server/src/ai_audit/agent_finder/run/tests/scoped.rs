@@ -11,6 +11,7 @@ use crate::feature_flags::FeatureFlags;
 use crate::llm::BackendResolution;
 use crate::onboard::scope::RepoScope;
 use crate::reinspection::changed::Reason;
+use crate::reinspection::earlier::CommitId;
 use crate::test_git::git;
 pub(super) use crate::test_git::write_file as put;
 use camerata_api_types::features::Feature;
@@ -18,7 +19,7 @@ use camerata_api_types::features::Feature;
 /// A made-up repository with everything in one commit.
 pub(super) struct Project {
     pub dir: tempfile::TempDir,
-    pub commit: Commit,
+    pub commit: CommitId,
 }
 
 impl Project {
@@ -41,8 +42,8 @@ impl Project {
     }
 }
 
-pub(super) fn commit_all(root: &Path) -> Commit {
-    Commit::new(crate::test_git::commit_all(root, "work")).unwrap()
+pub(super) fn commit_all(root: &Path) -> CommitId {
+    CommitId::new(&crate::test_git::commit_all(root, "work")).unwrap()
 }
 
 /// What one call was given.
@@ -232,7 +233,7 @@ impl crate::llm::LlmPort for NoModel {
 /// A request over a project, with what a test wants to be different.
 pub(super) struct Ask {
     pub folder: PathBuf,
-    pub commit: Commit,
+    pub commit: CommitId,
     pub chosen: Vec<ChosenFile>,
     pub questions: Vec<Question>,
     pub rules: Vec<AuditRule>,
@@ -476,7 +477,7 @@ async fn another_checkout_gives_the_same_run_and_two_runs_at_once_stay_apart() {
     let project = Project::of_forty();
     let place = tempfile::tempdir().unwrap();
     let other = place.path().join("checkout");
-    let sha = project.commit.to_string();
+    let sha = project.commit.as_str().to_string();
     git(
         project.dir.path(),
         &[
@@ -562,7 +563,7 @@ async fn nothing_is_run_when_the_request_cannot_be_met() {
     );
 
     let mut other = ask();
-    other.commit = Commit::new("a".repeat(40)).unwrap();
+    other.commit = CommitId::new(&"a".repeat(40)).unwrap();
     let why = other.run(&reviewer).await.unwrap_err();
     assert!(
         matches!(why, Refused::Tree(TreeRefused::OtherCommit { .. })),

@@ -31,7 +31,7 @@ use crate::llm::BackendResolution;
 use crate::onboard::Finding;
 use crate::reinspection::changed::tree;
 pub use crate::reinspection::changed::tree::{Tree, TreeRefused};
-pub use crate::reinspection::changed::{ChosenFile, Commit};
+pub use crate::reinspection::changed::ChosenFile;
 
 /// Review the chosen files and answer the questions. `Err` means that nothing was run and nothing
 /// was spent; a run that started always gives a result, which says what is missing.
@@ -205,7 +205,7 @@ fn mark_of(
         .map(|b| format!("{b:02x}"))
         .collect();
     let caller = &request.caller;
-    let commit = &request.tree.commit.as_str()[..12];
+    let commit = request.tree.commit.short();
     format!("{}:{}:{commit}:{digest}", caller.kind.key(), caller.id)
 }
 

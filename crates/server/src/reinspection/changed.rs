@@ -21,48 +21,12 @@ use std::path::{Path, PathBuf};
 use camerata_api_types::limits::Limits;
 use serde::{Deserialize, Serialize};
 
+use super::delivered::DeliveredRow;
 use super::diff_map::{diff_map_between, DiffMap, DiffMapError, PathFate};
+use super::earlier::{CommitId, CommitPair};
 use crate::client_source::git;
 use crate::onboard::scope::RepoScope;
-use crate::onboard::Finding;
 use tree::{ReadTree, Tree, TreeRefused};
-
-/// A full commit id.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Commit(String);
-
-impl Commit {
-    /// `None` when `sha` is not a full commit id.
-    pub fn new(sha: impl Into<String>) -> Option<Self> {
-        let sha = sha.into();
-        git::is_full_sha(&sha).then(|| Self(sha.to_ascii_lowercase()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for Commit {
-    type Error = String;
-
-    fn try_from(sha: String) -> Result<Self, String> {
-        Self::new(sha.clone()).ok_or_else(|| format!("{sha:?} is not a full commit id"))
-    }
-}
-
-impl From<Commit> for String {
-    fn from(commit: Commit) -> Self {
-        commit.0
-    }
-}
-
-impl std::fmt::Display for Commit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// Why a file is read.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -137,21 +101,20 @@ pub enum Purpose {
 pub struct HoldingFiles(BTreeSet<(String, String)>);
 
 impl HoldingFiles {
-    /// The files of the critical and high ones among `problems`.
-    pub fn of<'f>(problems: impl IntoIterator<Item = &'f Finding>) -> Self {
-        let serious = |f: &&Finding| {
-            let severity = f.severity.trim();
-            severity.eq_ignore_ascii_case("critical") || severity.eq_ignore_ascii_case("high")
-        };
-        let place = |f: &Finding| {
-            let path = f.path.trim_start_matches("./").to_string();
-            (f.repo.clone(), path)
-        };
-        Self(problems.into_iter().filter(serious).map(place).collect())
+    /// Every place of the critical and high problems among the delivered `rows`.
+    pub fn of(rows: &[DeliveredRow]) -> Self {
+        let serious = rows
+            .iter()
+            .filter(|r| r.is_problem() && r.severity.is_major());
+        let places = serious.flat_map(|r| &r.places);
+        Self(places.map(|p| (p.repo.clone(), p.path.clone())).collect())
     }
 
     fn in_repo<'s>(&'s self, repo: &'s str) -> impl Iterator<Item = &'s str> {
-        let here = self.0.iter().filter(move |(r, _)| r == repo);
+        let here = self
+            .0
+            .iter()
+            .filter(move |(r, _)| r.eq_ignore_ascii_case(repo));
         here.map(|(_, path)| path.as_str())
     }
 }
@@ -159,11 +122,10 @@ impl HoldingFiles {
 /// One repository to compare.
 #[derive(Debug, Clone)]
 pub struct Compared {
-    pub repo: String,
-    /// A checkout that stands at the code to inspect.
+    /// The commit of the earlier inspection and the one to inspect.
+    pub commits: CommitPair,
+    /// A checkout that stands at the commit to inspect.
     pub folder: PathBuf,
-    /// The commit of the earlier inspection.
-    pub earlier: Commit,
     /// The files the project excluded by agreement.
     pub excluded: RepoScope,
 }
@@ -171,10 +133,8 @@ pub struct Compared {
 /// The files of one repository to read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoChoice {
-    pub repo: String,
-    pub earlier: Commit,
-    /// The commit the choice was made at, which the run reads.
-    pub current: Commit,
+    /// The commits that were compared. The run reads the later one.
+    pub commits: CommitPair,
     /// The files to read, by path.
     pub files: Vec<ChosenFile>,
     pub left_out: Vec<LeftOut>,
@@ -188,7 +148,7 @@ pub struct RepoChoice {
 impl RepoChoice {
     /// What the choice comes to, in a line.
     pub fn sentence(&self) -> String {
-        let repo = &self.repo;
+        let repo = &self.commits.repo;
         if !self.files.is_empty() {
             let (files, lines) = (self.files.len(), self.size.chosen().lines);
             let s = |n: usize| if n == 1 { "" } else { "s" };
@@ -217,10 +177,11 @@ pub struct Chosen {
 pub enum NotChosen {
     /// The same words "Rescan changes" uses.
     #[error(
-        "The inspected commit {inspected} of {repo} is not in this clone (history was \
-         rewritten). Run a full re-inspection instead."
+        "The inspected commit {} of {repo} is not in this clone (history was \
+         rewritten). Run a full re-inspection instead.",
+        inspected.as_str()
     )]
-    CommitGone { inspected: Commit, repo: String },
+    CommitGone { inspected: CommitId, repo: String },
     #[error("{repo}: {why} Run a full re-inspection instead.")]
     NotCompared { repo: String, why: DiffMapError },
     #[error("{repo}: {why}")]
@@ -247,7 +208,8 @@ async fn choose_in(
     purpose: &Purpose,
     limits: &Limits,
 ) -> Result<Chosen, NotChosen> {
-    let (repo, folder) = (&compared.repo, &compared.folder);
+    let (repo, folder) = (&compared.commits.repo, &compared.folder);
+    let CommitPair { from, to, .. } = &compared.commits;
     let refused = |why: TreeRefused| NotChosen::Folder {
         repo: repo.clone(),
         why,
@@ -256,15 +218,23 @@ async fn choose_in(
         repo: repo.clone(),
         why,
     };
-    let current = git::head_sha(folder).await.and_then(Commit::new);
-    let current = current.ok_or_else(|| refused(TreeRefused::NoCommit))?;
-    if !git::commit_exists(folder, compared.earlier.as_str()).await {
+    if git::head_sha(folder).await.is_none() {
+        return Err(refused(TreeRefused::NoCommit));
+    }
+    if !git::commit_exists(folder, from.as_str()).await {
         return Err(NotChosen::CommitGone {
-            inspected: compared.earlier.clone(),
+            inspected: from.clone(),
             repo: repo.clone(),
         });
     }
-    let (from, to) = (compared.earlier.as_str(), current.as_str());
+    let read = tree::read(&Tree {
+        folder: folder.clone(),
+        commit: to.clone(),
+        excluded: compared.excluded.clone(),
+    })
+    .await
+    .map_err(refused)?;
+    let (from, to) = (from.as_str(), to.as_str());
     let map = diff_map_between(folder, from, to, limits)
         .await
         .map_err(not_compared)?;
@@ -276,14 +246,7 @@ async fn choose_in(
     let whitespace_only = whitespace_only(folder, from, to, edited)
         .await
         .map_err(|why| not_compared(DiffMapError::Git { why }))?;
-    let read = tree::read(&Tree {
-        folder: folder.clone(),
-        commit: current.clone(),
-        excluded: compared.excluded.clone(),
-    })
-    .await
-    .map_err(refused)?;
-    let choice = pick(compared, current, purpose, &map, &whitespace_only, &read);
+    let choice = pick(&compared.commits, purpose, &map, &whitespace_only, &read);
     Ok(Chosen {
         choice,
         files: read.files,
@@ -292,8 +255,7 @@ async fn choose_in(
 
 /// The choice itself, from what was read.
 fn pick(
-    compared: &Compared,
-    current: Commit,
+    commits: &CommitPair,
     purpose: &Purpose,
     map: &DiffMap,
     whitespace_only: &HashSet<String>,
@@ -314,7 +276,7 @@ fn pick(
         })
         .collect();
     if let Purpose::AfterFixes(holding) = purpose {
-        for path in holding.in_repo(&compared.repo) {
+        for path in holding.in_repo(&commits.repo) {
             // A removed file is in the list of these. A path that is none of the repository's
             // holds no code: a row about the project as a whole.
             let now = match map.path_fate(path) {
@@ -336,9 +298,7 @@ fn pick(
         }
     }
     RepoChoice {
-        repo: compared.repo.clone(),
-        earlier: compared.earlier.clone(),
-        current,
+        commits: commits.clone(),
         removed: map.removed_paths().map(str::to_string).collect(),
         not_chosen: read.files.len() - files.len(),
         size: size::Size::of(&files, &read.files),

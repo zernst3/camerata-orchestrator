@@ -219,6 +219,7 @@ fn the_assistant_is_told_which_parts_are_off() {
                 | Feature::CompareAppAndDatabase
                 | Feature::ParkedLanguages
                 | Feature::InspectChangedCode
+                | Feature::InspectionAfterFixes
         );
         assert_eq!(named, of_the_app, "{note}");
     }

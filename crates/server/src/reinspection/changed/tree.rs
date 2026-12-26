@@ -5,16 +5,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::Commit;
 use crate::client_source::git;
 use crate::onboard::count::not_read_reasons;
 use crate::onboard::scope::RepoScope;
+use crate::reinspection::earlier::CommitId;
 
 /// The code to read: any checkout of the repository that stands at the commit.
 #[derive(Debug, Clone)]
 pub struct Tree {
     pub folder: PathBuf,
-    pub commit: Commit,
+    pub commit: CommitId,
     /// The files the project excluded by agreement.
     pub excluded: RepoScope,
 }
@@ -24,8 +24,8 @@ pub struct Tree {
 pub enum TreeRefused {
     #[error("The folder does not hold a Git repository with a commit.")]
     NoCommit,
-    #[error("The folder is at the commit {found}, not at {wanted}.")]
-    OtherCommit { wanted: Commit, found: String },
+    #[error("The folder is at the commit {found}, not at {}.", wanted.as_str())]
+    OtherCommit { wanted: CommitId, found: String },
     #[error("The folder has changes that are not in the commit: {}.", listed(.0))]
     NotCommitted(Vec<String>),
     #[error("The folder could not be read: {0}.")]
