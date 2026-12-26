@@ -243,11 +243,17 @@ is still sent whole. They were set close to the size the texts had at the time, 
 | The three write rules | 8,100 | 8,087 | 8,535 | 435 |
 | The eleven rules (Next.js) | 27,500 | 27,469 | 29,032 | 1,532 |
 
-"Now" comes from the figures in the request for this review, and "Before" subtracts what each text grew by.
+"Now" is measured with the tests themselves: these four fail and the other six length tests pass. "Before" subtracts what
+each text grew by.
 
 **What raising them costs per inspection.** The three smaller tests count characters that the eleven already hold, so the
-sum is about 1,530 characters or roughly 380 tokens for each part. A part holds about 60,000 tokens of code,
-so that is about 0.6 percent more text. It is written once per part and read again from the cache at each further turn.
+sum is 1,532 characters or roughly 380 tokens for each part. For a Next.js app the whole list has 183 rules and 495,832
+characters, so that is about 0.3 percent of the list. The list is written once per part and read again from the cache at each
+further turn.
+
+The list as a whole matters far more than these limits. At about 124,000 tokens it is twice as long as the code of a full part
+(about 60,000 tokens). Over all 500 rules the default texts grew from about 671,000 to 708,000 bytes on this branch, the six new rules
+included. That is 5.5 percent and no test looks at it. A limit on the whole list would guard the real cost.
 
 **Proposal.** Raise the limits to 3,000 for one rule, 8,600 for the three and 29,100 for the eleven. The growth is the decided severity
 sentences, which is the very thing that was missing. Cutting alone isn't enough: all proposals below save
@@ -359,4 +365,4 @@ as a problem of its own, at high." If the library should cover it, it needs a ru
 
 - How a real model judges the new texts. That needs the test cases that CASES.md lists as missing.
 - The truth of the sentences about other products, such as default time limits.
-- The full test suites, as asked. The four tests that measure the length were still compiling when this was written.
+- The full test suites, as asked. Only the ten tests that measure the length were run.
