@@ -88,6 +88,24 @@ fn decision_why(g: &FixFacts) -> String {
     why.join("; ")
 }
 
+/// A line of the rules a ticket closes: the rule, then each of its sources as a sentence of its own.
+/// One run-on sentence would put the words of one source beside the framework another source
+/// names ("pass only the fields it uses" beside OWASP), which reads as a claim the ticket never
+/// makes.
+fn closes_line(rule: &str, citation: &str) -> String {
+    let mut line = format!("- {}", rule.trim_end_matches('.'));
+    for source in citation
+        .split("; ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        line.push_str(". ");
+        line.push_str(source.trim_end_matches('.'));
+    }
+    line.push('.');
+    line
+}
+
 /// The ticket of a Task of one Fix: the Fix's own ticket.
 fn ticket_row(g: &FixFacts) -> [String; 9] {
     let title_tail = if g.cause.is_empty() {
@@ -118,14 +136,11 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         .iter()
         .map(|r| {
             // A rule the corpus lacks already carries its id beside its name.
-            let mut line = format!("- {}", r.line(g.to_do_places.len()));
+            let mut line = r.line(g.to_do_places.len());
             if r.known {
                 line.push_str(&format!(" ({})", r.rule_id));
             }
-            if !r.citation.is_empty() {
-                line.push_str(&format!(", {}", r.citation));
-            }
-            line
+            closes_line(&line, &r.citation)
         })
         .collect();
     description.push(format!("{}\n{}", v::TICKET_CLOSES, closes.join("\n")));
@@ -302,10 +317,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
     let mut closes: Vec<String> = Vec::new();
     for g in &fixes {
         for r in &g.rules {
-            let mut line = format!("- {} ({})", r.title, r.rule_id);
-            if !r.citation.is_empty() {
-                line.push_str(&format!(", {}", r.citation));
-            }
+            let line = closes_line(&format!("{} ({})", r.title, r.rule_id), &r.citation);
             if !closes.contains(&line) {
                 closes.push(line);
             }
@@ -382,4 +394,51 @@ pub fn tickets_csv(
         writer.write_record(crate::csv_cell::safe_record(row))?;
     }
     Ok(writer.into_inner()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_source_of_a_rule_is_a_sentence_of_its_own() {
+        assert_eq!(
+            closes_line(
+                "Check input (ARCH-1)",
+                "Zod docs, parse; OWASP Top 10, A05."
+            ),
+            "- Check input (ARCH-1). Zod docs, parse. OWASP Top 10, A05."
+        );
+        assert_eq!(closes_line("Check input.", ""), "- Check input.");
+    }
+
+    /// The lines of every rule of the library in one ticket hold no word the release gate refuses.
+    /// The title of one source ("pass only the fields it uses") beside a framework another source
+    /// names stopped the export of a real inspection on 2026-12-25.
+    #[tokio::test]
+    async fn no_ticket_of_library_rules_reads_like_a_certificate() {
+        let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+        let registry = camerata_rules::FrameworkRegistry::bundled().expect("the registry parses");
+        let mut lines = Vec::new();
+        for rule in corpus.iter() {
+            let row = crate::onboard::Finding {
+                rule_id: rule.id.clone(),
+                ..Default::default()
+            };
+            let citation = crate::report_export::citation_for_finding(&row, Some(&corpus));
+            lines.push(closes_line(
+                &format!("{} ({})", rule.title, rule.id),
+                &citation.label,
+            ));
+        }
+        assert!(lines.len() > 200, "the library loaded: {}", lines.len());
+        let ids: Vec<&str> = corpus.iter().map(|r| r.id.as_str()).collect();
+        let ticket = lines.join("\n");
+        let hits: Vec<String> =
+            camerata_rules::framework_claim_hits_outside_rule_ids(&ticket, &registry, &ids)
+                .into_iter()
+                .map(|h| ticket[h.start..h.end].to_string())
+                .collect();
+        assert_eq!(hits, Vec::<String>::new());
+    }
 }

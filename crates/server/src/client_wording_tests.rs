@@ -1,0 +1,483 @@
+use std::collections::HashMap;
+
+use camerata_api_types::edits::{Edit, EditField};
+
+use super::*;
+use crate::onboard::SealedReport;
+use crate::report_export::{apply_overlay, summary_fingerprint};
+use crate::review_tree::{build_tree, Outlier, OutlierBy, OutlierReason, ReviewTree, ToolMap};
+
+const SEP: &str = crate::ai_audit::HEADLINE_SEP;
+
+fn row(path: &str, line: usize, detail: &str) -> Finding {
+    Finding {
+        repo: "acme/portal".to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: "ARCH-LAYERS-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: format!("call({path}:{line})"),
+        detail: detail.to_string(),
+        ..Finding::default()
+    }
+}
+
+/// A report whose one rule group and two rows hold the AI texts `change` puts in them.
+fn report(change: impl FnOnce(&mut Vec<Finding>, &mut ReviewTree)) -> SealedReport {
+    let mut findings = vec![
+        row(
+            "src/a.ts",
+            3,
+            &format!("Two ways{SEP}Two files do it in two ways."),
+        ),
+        row(
+            "src/b.ts",
+            9,
+            &format!("Two ways{SEP}The second file does it by hand."),
+        ),
+    ];
+    crate::inspections::backfill_site_keys(&mut findings);
+    let mut tree = build_tree(&mut findings, &mut [], None, &ToolMap::builtin(), "run-1");
+    change(&mut findings, &mut tree);
+    let mut report = crate::release_gate::tests::scan_report();
+    report.findings = findings;
+    report.tree = Some(tree);
+    report.seal()
+}
+
+fn group(tree: &mut ReviewTree) -> &mut TreeNode {
+    let mut groups = tree
+        .nodes
+        .iter_mut()
+        .filter(|n| n.level == NodeLevel::Subgroup);
+    groups.next().expect("a rule group")
+}
+
+fn exported(sealed: &SealedReport, edits: &[Edit]) -> (ScanReport, Vec<WordToChange>) {
+    let reviewed = apply_overlay(sealed, &[], edits, &[]);
+    let listed = words_to_change(&reviewed);
+    let copy = reviewed.in_todays_words();
+    let report: &ScanReport = copy.report();
+    (report.clone(), listed)
+}
+
+fn edit(key: &str, field: EditField, new: &str, fingerprint: String) -> Edit {
+    Edit {
+        id: format!("edit-{key}-{}", field.wire_name()),
+        key: key.to_string(),
+        field,
+        old: String::new(),
+        new: new.to_string(),
+        reason: String::new(),
+        by: "reviewer".to_string(),
+        at: "2026-12-25T12:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        fingerprint_at_edit: fingerprint,
+        stale: false,
+        discarded_at: None,
+        reapplied_from: None,
+    }
+}
+
+#[test]
+fn a_sentence_about_our_rule_is_said_in_plain_words_in_every_text_of_the_ai() {
+    let sealed = report(|rows, tree| {
+        rows[0].detail = format!("Conformance note{SEP}It conforms to the accepted way.");
+        rows[0].fix_specific = Some("Keep it: it conforms to the rule.".to_string());
+        rows[0].captures.insert(
+            FINDER_BUSINESS_CAPTURE.to_string(),
+            "It records conformance rather than a violation.".to_string(),
+        );
+        let node = group(tree);
+        node.label = "Conformance note, no violation".to_string();
+        node.cause = Some("Both places match, which conforms to an accepted way.".to_string());
+        node.why_business = Some("A conformance note, no defect.".to_string());
+        node.why_technical = Some("Every call conforms.".to_string());
+        node.outliers = vec![Outlier {
+            key: rows[0].site_key.clone(),
+            reason: OutlierReason::Stage2Outlier,
+            by: OutlierBy::Model,
+            why: "Likely compliant rather than a fault.".to_string(),
+        }];
+    });
+    let (mut report, listed) = exported(&sealed, &[]);
+    assert_eq!(listed, vec![]);
+    let f = &report.findings[0];
+    assert_eq!(
+        f.detail,
+        format!("Agreement note{SEP}It matches the accepted way.")
+    );
+    assert_eq!(
+        f.fix_specific.as_deref(),
+        Some("Keep it: it matches the rule.")
+    );
+    assert_eq!(
+        f.captures[FINDER_BUSINESS_CAPTURE],
+        "It records agreement with the rule rather than a violation."
+    );
+    let node = group(report.tree.as_mut().expect("a tree"));
+    assert_eq!(node.label, "Agreement note, no violation");
+    assert_eq!(
+        node.cause.as_deref(),
+        Some("Both places match, which matches an accepted way.")
+    );
+    assert_eq!(
+        node.why_business.as_deref(),
+        Some("An agreement note, no defect.")
+    );
+    assert_eq!(
+        node.why_technical.as_deref(),
+        Some("Every call follows the rule.")
+    );
+    assert_eq!(
+        node.outliers[0].why,
+        "Likely in line with the rule rather than a fault."
+    );
+}
+
+/// A rule group's name, cause and differences can be changed on no screen but the export's own
+/// window: they are listed there and kept, once each, though the group's rows repeat them.
+#[test]
+fn the_texts_of_a_rule_group_are_listed_once_and_kept() {
+    let sealed = report(|rows, tree| {
+        let node = group(tree);
+        node.label = "Privacy compliance".to_string();
+        node.cause = Some("Both hinder GDPR compliance.".to_string());
+        node.outliers = vec![Outlier {
+            key: rows[1].site_key.clone(),
+            reason: OutlierReason::Stage2Outlier,
+            by: OutlierBy::Model,
+            why: "This one touches HIPAA compliance.".to_string(),
+        }];
+        rows[0].review.subgroup_label = "Privacy compliance".to_string();
+        rows[0].review.subgroup_cause = "Both hinder GDPR compliance.".to_string();
+    });
+    let (mut report, listed) = exported(&sealed, &[]);
+    let seen: Vec<(WordToChangeField, &str, usize)> = listed
+        .iter()
+        .map(|w| (w.field, w.text.as_str(), w.more_places))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (WordToChangeField::GroupName, "Privacy compliance", 0),
+            (
+                WordToChangeField::GroupCause,
+                "Both hinder GDPR compliance.",
+                0
+            ),
+            (
+                WordToChangeField::GroupDifference,
+                "This one touches HIPAA compliance.",
+                0
+            ),
+        ]
+    );
+    assert_eq!(
+        report.findings[0].review.subgroup_label,
+        "Privacy compliance"
+    );
+    let node = group(report.tree.as_mut().expect("a tree"));
+    assert_eq!(node.cause.as_deref(), Some("Both hinder GDPR compliance."));
+}
+
+/// A real statement about compliance is the reviewer's to change: it is listed, never reworded.
+#[test]
+fn a_refused_word_a_person_can_change_is_listed_with_its_place_and_kept() {
+    let mut node_id = String::new();
+    let sealed = report(|rows, tree| {
+        rows[1].captures.insert(
+            FINDER_BUSINESS_CAPTURE.to_string(),
+            "This complicates privacy compliance.".to_string(),
+        );
+        let node = group(tree);
+        node.why_business = Some("It makes any compliance review harder.".to_string());
+        node_id = node.id.clone();
+    });
+    let (report, listed) = exported(&sealed, &[]);
+    let seen: Vec<(&str, WordToChangeField, &str)> = listed
+        .iter()
+        .map(|w| (w.place.as_str(), w.field, w.word.as_str()))
+        .collect();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(seen[0].1, WordToChangeField::WhyBusiness);
+    assert_eq!((listed[0].key.as_str(), &listed[0].node_id), ("", &node_id));
+    assert_eq!(
+        seen[1],
+        ("src/b.ts:9", WordToChangeField::Business, "compliance")
+    );
+    assert_eq!(listed[1].key, sealed.findings[1].site_key);
+    assert!(listed[1].text.contains("privacy compliance"), "{listed:?}");
+    assert_eq!(
+        report.findings[1].captures[FINDER_BUSINESS_CAPTURE],
+        "This complicates privacy compliance."
+    );
+}
+
+/// What the reviewer typed is theirs: not reworded, and listed when it holds such a word.
+#[test]
+fn the_reviewers_own_text_is_never_reworded() {
+    let sealed = report(|_, tree| {
+        group(tree).why_business = Some("The old words.".to_string());
+    });
+    let first = &sealed.findings[0];
+    let mut tree = sealed.tree.clone().expect("a tree");
+    let node = group(&mut tree).id.clone();
+    let mine = "The call conforms to the rule.";
+    let edits = [
+        edit(
+            &first.site_key,
+            EditField::Detail,
+            mine,
+            camerata_api_types::fingerprint::fingerprint(&first.rule_id, &first.snippet),
+        ),
+        edit(
+            &node,
+            EditField::WhyBusiness,
+            mine,
+            summary_fingerprint("The old words."),
+        ),
+    ];
+    let (mut report, listed) = exported(&sealed, &edits);
+    assert!(
+        report.findings[0].detail.ends_with(mine),
+        "{}",
+        report.findings[0].detail
+    );
+    let kept = group(report.tree.as_mut().expect("a tree"))
+        .why_business
+        .clone();
+    assert_eq!(kept.as_deref(), Some(mine));
+    let fields: Vec<WordToChangeField> = listed.iter().map(|w| w.field).collect();
+    assert_eq!(
+        fields,
+        [WordToChangeField::WhyBusiness, WordToChangeField::Detail]
+    );
+    assert!(listed.iter().all(|w| w.word == "conforms"), "{listed:?}");
+}
+
+/// End to end: the texts of the real inspection that could not be exported (2026-12-25) come out
+/// as a package. A text that still holds a word never stops one: the gate names it as a warning,
+/// for exactly the texts the list names, until the reviewer changes or accepts it.
+#[tokio::test]
+async fn a_word_never_stops_the_package_and_is_named_until_it_is_changed_or_accepted() {
+    const WORD: &str = "It is harder for anyone checking compliance.";
+    const NEW: &str = "It is harder for anyone who reads \u{2014} or checks \u{2014} the code.";
+    let accepted = record(WORD, None);
+    let changed = record(WORD, Some(NEW));
+    for (business, records, warned, printed) in [
+        (
+            "Each release is easier to follow.",
+            vec![],
+            false,
+            "easier to follow",
+        ),
+        (WORD, vec![], true, "checking compliance"),
+        (WORD, vec![accepted], false, "checking compliance"),
+        (WORD, vec![changed], false, "anyone who reads"),
+    ] {
+        let sealed = report(|rows, tree| {
+            rows[0]
+                .captures
+                .insert(FINDER_BUSINESS_CAPTURE.to_string(), business.to_string());
+            let node = group(tree);
+            node.label = "Conformance note, no violation".to_string();
+            node.cause = Some("It pins versions, which conforms to an accepted way.".to_string());
+        });
+        let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new())
+            .with_client_texts(&records);
+        assert_eq!(!words_to_change(&reviewed).is_empty(), warned, "{business}");
+        let package = crate::release_gate::build_product_package_with_stem(
+            &reviewed,
+            None,
+            &crate::release_gate::tests::client_options(),
+            "acme-inspection",
+        )
+        .await
+        .expect("the package builds");
+        let released = crate::release_gate::release(package)
+            .unwrap_or_else(|refused| panic!("{business:?}, {records:?}: {refused}"));
+        let warnings: Vec<_> = released.report.warnings().collect();
+        assert_eq!(!warnings.is_empty(), warned, "{records:?}: {warnings:?}");
+        let left = words_left(&released.report);
+        assert_eq!(left.is_some_and(|l| l.total == warnings.len()), warned);
+        let entries = crate::release_gate::read_zip_entries(&released.bytes).expect("a zip");
+        let json = String::from_utf8_lossy(&entries["json/inspection.json"]).into_owned();
+        assert!(json.contains(printed), "{printed:?} is in the package");
+    }
+}
+
+fn record(shown: &str, new: Option<&str>) -> ClientText {
+    ClientText {
+        shown: shown.to_string(),
+        new: new.map(str::to_string),
+        accepted: new.is_none(),
+        by: "reviewer".to_string(),
+        at: "2026-12-25T12:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+    }
+}
+
+/// The reviewer answers the text they read, which is the one an export prints (in plain words, with
+/// places for numbers). Their text goes in for that one only, wherever it stands, is never reworded
+/// after, and counts as no edit of a finding.
+#[test]
+fn a_text_the_reviewer_wrote_stands_in_every_place_of_the_one_it_replaces_and_in_no_other() {
+    let ai = "It conforms to the accepted way and eases a compliance review.";
+    let sealed = report(|rows, tree| {
+        rows[0].detail = format!("First{SEP}{ai}");
+        rows[1].detail = format!("Second{SEP}{ai}");
+        rows[1].fix_specific = Some(String::new());
+        group(tree).why_technical = Some("The calls differ.".to_string());
+    });
+    let (_, listed) = exported(&sealed, &[]);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(
+        (listed[0].more_places, listed[0].field),
+        (1, WordToChangeField::Detail)
+    );
+    let mine = "It conforms to our rule.";
+    let records = [record(&listed[0].text, Some(mine))];
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]).with_client_texts(&records);
+    assert!(reviewed.applied_edits().is_empty());
+    // On the review screens and in the package alike.
+    for report in [reviewed.report(), reviewed.in_todays_words().report()] {
+        assert_eq!(report.findings[0].detail, format!("First{SEP}{mine}"));
+        assert_eq!(report.findings[1].detail, format!("Second{SEP}{mine}"));
+        assert_eq!(report.findings[1].fix_specific.as_deref(), Some(""));
+        let node = report.tree.as_ref().expect("a tree");
+        let node = node.nodes.iter().find(|n| n.level == NodeLevel::Subgroup);
+        let why = node.and_then(|n| n.why_technical.as_deref());
+        assert_eq!(why, Some("The calls differ."));
+    }
+    // It holds a word itself, so it waits too, and accepting it settles it.
+    let waiting = words_to_change(&reviewed);
+    assert_eq!(
+        (waiting.len(), waiting[0].text.as_str()),
+        (1, mine),
+        "{waiting:?}"
+    );
+    let mut settled = records[0].clone();
+    settled.accepted = true;
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]).with_client_texts(&[settled]);
+    assert_eq!(words_to_change(&reviewed), vec![]);
+}
+
+/// The reason of a decision is listed and changed only when the package prints it; the record the
+/// store holds keeps the reviewer's words.
+#[test]
+fn a_reason_the_client_reads_can_be_changed_and_an_internal_one_is_left_alone() {
+    let reason = "Agreed with the compliance team.";
+    let decision = |state, key: &str| Decision {
+        id: format!("d-{key}"),
+        key: key.to_string(),
+        state,
+        reason: reason.to_string(),
+        scope: camerata_api_types::decisions::Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-12-25T12:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: String::new(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        revoked_at: None,
+        ruling_scope: None,
+        kept_own: Vec::new(),
+        replaces: None,
+    };
+    let sealed = report(|_, _| {});
+    let keys: Vec<String> = sealed.findings.iter().map(|f| f.site_key.clone()).collect();
+    let decisions = vec![
+        decision(DecisionState::FalsePositive, &keys[0]),
+        decision(DecisionState::Ignored, &keys[1]),
+    ];
+    let listed = words_to_change(&apply_overlay(&sealed, &decisions, &[], &[]));
+    let reasons = |l: &[WordToChange]| {
+        l.iter()
+            .filter(|w| w.field == WordToChangeField::DecisionReason)
+            .map(|w| (w.text.clone(), w.more_places))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(&listed), [(reason.to_string(), 0)], "{listed:?}");
+    let records = [record(reason, Some("Agreed with the team."))];
+    let changed = with_client_reasons(decisions, &records);
+    assert_eq!(changed[0].reason, "Agreed with the team.");
+    assert_eq!(changed[1].reason, reason, "no client reads this one");
+    let reviewed = apply_overlay(&sealed, &changed, &[], &[]).with_client_texts(&records);
+    assert_eq!(reasons(&words_to_change(&reviewed)), []);
+}
+
+/// The places left go into a response header, which holds ASCII only.
+#[test]
+fn the_places_left_survive_a_response_header() {
+    let left = camerata_api_types::review_view::WordsLeft {
+        total: 1,
+        first: vec![camerata_api_types::review_view::WordLeft {
+            file: "README.txt".to_string(),
+            location: "line 1".to_string(),
+            around: "caf\u{e9} \u{1f600} \"compliance\"".to_string(),
+        }],
+    };
+    let sent = ascii(&serde_json::to_string(&left).expect("json"));
+    assert!(sent.is_ascii());
+    assert!(axum::http::HeaderValue::from_str(&sent).is_ok());
+    assert_eq!(
+        serde_json::from_str::<camerata_api_types::review_view::WordsLeft>(&sent).expect("json"),
+        left
+    );
+}
+
+/// The client has no list with the AI's numbers: a sentence that uses one names the place.
+#[test]
+fn a_problem_named_by_the_ais_number_is_named_by_its_place() {
+    let numbered = |f: &mut Finding, piece: &str, n: &str| {
+        f.captures
+            .insert(FINDER_PIECE_CAPTURE.to_string(), piece.to_string());
+        f.captures
+            .insert(FINDER_PROBLEM_CAPTURE.to_string(), n.to_string());
+    };
+    let sealed = report(|rows, _| {
+        numbered(&mut rows[0], "part-1", "4");
+        numbered(&mut rows[1], "part-1", "9");
+        rows[1].detail = format!(
+            "Total{SEP}The total (problem 4) is sent on (see problem 4). Together with problem 4 \
+             it grows. Nobody checks it (problem 77), which feeds problem 77."
+        );
+        rows[1].fix_specific = Some("Fix problem 4 first.".to_string());
+    });
+    let (report, _) = exported(&sealed, &[]);
+    let f = report.findings.iter().find(|f| f.path == "src/b.ts");
+    let f = f.expect("the second row");
+    assert_eq!(
+        f.detail,
+        format!(
+            "Total{SEP}The total (src/a.ts:3) is sent on (see src/a.ts:3). Together with the \
+             problem at src/a.ts:3 it grows. Nobody checks it, which feeds another problem."
+        )
+    );
+    assert_eq!(
+        f.fix_specific.as_deref(),
+        Some("Fix the problem at src/a.ts:3 first.")
+    );
+
+    // A number of another part is another problem.
+    let sealed = report_of_two_parts(numbered);
+    let (report, _) = exported(&sealed, &[]);
+    let f = report.findings.iter().find(|f| f.path == "src/b.ts");
+    assert!(f
+        .expect("the second row")
+        .detail
+        .ends_with("The total is sent on."));
+}
+
+fn report_of_two_parts(numbered: impl Fn(&mut Finding, &str, &str)) -> SealedReport {
+    report(|rows, _| {
+        numbered(&mut rows[0], "part-1", "4");
+        numbered(&mut rows[1], "part-2", "4x");
+        rows[1].detail = format!("Total{SEP}The total (problem 4) is sent on.");
+    })
+}

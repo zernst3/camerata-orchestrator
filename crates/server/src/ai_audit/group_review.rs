@@ -217,8 +217,10 @@ pub fn group_review_system_prompt() -> String {
          (critical, high, medium or low) or `real` (yes, no or unclear); `stage1` is the \
          per-site reviewer's value and `mine` is yours. Say why.\n\n\
          If the group is shown in parts, place only the sites listed in this part.\n\n\
-         The escalation reasons, most urgent first:\n",
+         ",
     );
+    p.push_str(crate::client_wording::CLIENT_WORDS_LINE);
+    p.push_str("\n\nThe escalation reasons, most urgent first:\n");
     for r in EscalationReason::ALL {
         p.push_str(&format!("- {}: {}\n", r.as_str(), escalation_meaning(r)));
     }
@@ -434,7 +436,10 @@ fn prose_of(obj: &Obj, key: &str, at: &str) -> Result<String, String> {
     text_of(obj, key, at).map(|text| {
         // Redacted first, then rewritten for the client: no em dash, no en dash, no
         // multiplication sign, and a problem in a whole file is "whole file", not `path:0`.
-        crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(&text))
+        let text =
+            crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(&text));
+        // A sentence about one of our rules without a word the client's file may not use.
+        crate::client_wording::rule_talk(&text).into_owned()
     })
 }
 
@@ -444,9 +449,9 @@ fn optional_prose_of(obj: &Obj, key: &str) -> String {
     obj.get(key)
         .and_then(serde_json::Value::as_str)
         .map(|text| {
-            crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(text))
-                .trim()
-                .to_string()
+            let text =
+                crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(text));
+            crate::client_wording::rule_talk(text.trim()).into_owned()
         })
         .unwrap_or_default()
 }

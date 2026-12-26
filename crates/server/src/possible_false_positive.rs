@@ -88,7 +88,7 @@ pub fn is_agent_row(f: &Finding) -> bool {
 }
 
 /// Whether the reviewer added `f` by hand: the engine has nothing to doubt about it.
-fn is_reviewer_added(f: &Finding) -> bool {
+pub(crate) fn is_reviewer_added(f: &Finding) -> bool {
     f.captures
         .get(crate::report_export::overlay::PROVENANCE_CAPTURE)
         .is_some_and(|v| v == crate::report_export::overlay::REVIEWER_PROVENANCE)

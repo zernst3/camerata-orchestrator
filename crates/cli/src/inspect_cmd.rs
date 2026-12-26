@@ -2355,6 +2355,9 @@ async fn run_inspect_pipeline_as(
             });
         }
     };
+    if let Some(warning) = released.report.warnings_text() {
+        eprintln!("camerata inspect: {warning}");
+    }
     let zip_bytes = released.bytes;
     let release_gate = format!(
         "release gate: passed ({} checks)",

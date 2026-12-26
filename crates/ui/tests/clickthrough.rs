@@ -35,6 +35,8 @@ mod cleanup;
 mod held_tree;
 
 /// #1133: an undecided high blocks the export until it is decided.
+#[path = "clickthrough/export_words.rs"]
+mod export_words;
 #[path = "clickthrough/major_held.rs"]
 mod major_held;
 

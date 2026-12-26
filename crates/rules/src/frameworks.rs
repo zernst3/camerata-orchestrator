@@ -33,11 +33,13 @@ use thiserror::Error;
 use crate::{days_from_civil, parse_ymd, CorpusFreshness, RuleSet};
 
 mod due;
+mod rule_talk;
 mod wording;
 pub use due::{
     format_framework_due, framework_due_report, FrameworkDue, FrameworkDueReport,
     FrameworkDueSubject, FrameworkNotAged,
 };
+pub use rule_talk::rule_talk_in_plain_words;
 pub use wording::{
     framework_claim_hits, framework_claim_hits_about, framework_claim_hits_outside_rule_ids,
     inline_code_ranges, printed_rule_text, rule_id_ranges, rule_text_with_framework_claim_words,

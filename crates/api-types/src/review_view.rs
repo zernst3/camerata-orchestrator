@@ -1215,6 +1215,122 @@ pub struct ExportGateView {
     pub fix_homes: std::collections::BTreeMap<String, String>,
 }
 
+/// Which text a [`WordToChange`] is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordToChangeField {
+    #[default]
+    Headline,
+    Detail,
+    Fix,
+    /// Why one finding matters to the client's business.
+    Business,
+    /// Why a finding has the severity it has.
+    SeverityReason,
+    GroupName,
+    GroupCause,
+    /// Why a place differs from the rest of its rule group.
+    GroupDifference,
+    GroupSummary,
+    /// Why a rule group matters to the client's business.
+    WhyBusiness,
+    /// Why a rule group matters technically.
+    WhyTechnical,
+    /// The reason the reviewer gave for a decision.
+    DecisionReason,
+}
+
+impl WordToChangeField {
+    /// The text's name on the screen.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Headline => "Headline",
+            Self::Detail => "Detail",
+            Self::Fix => "Fix",
+            Self::Business | Self::WhyBusiness => "Why it matters to the business",
+            Self::SeverityReason => "Why this severity",
+            Self::GroupName => "Name of the rule group",
+            Self::GroupCause => "Cause of the rule group",
+            Self::GroupDifference => "Why this place differs from its rule group",
+            Self::GroupSummary => "Summary of the rule group",
+            Self::WhyTechnical => "Why it matters technically",
+            Self::DecisionReason => "Reason of a decision",
+        }
+    }
+}
+
+/// One text with a word that would make a client's file sound like a certificate. The same text in
+/// several places is one entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordToChange {
+    /// The site key of the row; empty when the text belongs to a rule group or a decision.
+    #[serde(default)]
+    pub key: String,
+    /// The rule group: the one the text belongs to, or the one the row is in.
+    #[serde(default)]
+    pub node_id: String,
+    #[serde(default)]
+    pub rule_id: String,
+    /// What a reader knows it by: `src/a.ts:12`, or the rule group's name.
+    pub place: String,
+    /// How many more places hold the same text.
+    #[serde(default)]
+    pub more_places: usize,
+    pub field: WordToChangeField,
+    /// The word as the text writes it.
+    pub word: String,
+    /// The whole text, as the client's files print it.
+    pub text: String,
+}
+
+/// `POST /api/projects/:id/client-texts`: what the reviewer decided about texts of
+/// [`ClientTextsRecorded::words_to_change`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTextsReq {
+    pub texts: Vec<ClientTextChoice>,
+    /// Who decided; blank is recorded as `reviewer`.
+    #[serde(default)]
+    pub by: String,
+}
+
+/// What the reviewer decided about one text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTextChoice {
+    /// The text as the list shows it ([`WordToChange::text`]).
+    pub shown: String,
+    /// The text to print in its place; `None` accepts it as it is.
+    #[serde(default)]
+    pub new: Option<String>,
+}
+
+/// The reply to `GET` and `POST /api/projects/:id/client-texts`: the texts still waiting. They never
+/// block an export: it warns, and the reviewer changes, accepts or leaves them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTextsRecorded {
+    pub words_to_change: Vec<WordToChange>,
+}
+
+/// One place of a finished package with such a word that nobody changed or accepted, as the export
+/// answers it beside the package ([`WORDS_LEFT_HEADER`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordLeft {
+    pub file: String,
+    pub location: String,
+    /// The words around it.
+    pub around: String,
+}
+
+/// The response header of an exported package that holds [`WordsLeft`], as JSON in plain ASCII.
+pub const WORDS_LEFT_HEADER: &str = "x-camerata-words-left";
+
+/// What [`WORDS_LEFT_HEADER`] says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordsLeft {
+    /// How many places there are; `first` names only the first few.
+    pub total: usize,
+    pub first: Vec<WordLeft>,
+}
+
 /// A rule the release gate holds because it is split with no decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitRuleHold {

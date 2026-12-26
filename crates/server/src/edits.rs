@@ -60,6 +60,26 @@ pub struct AddedFinding {
     pub run_id: String,
 }
 
+/// What the reviewer decided about one text that would make a client's file sound like a
+/// certificate ([`crate::client_wording`]). Not an [`Edit`]: it says nothing about the finding, so it
+/// never counts as a decision on one, and it holds wherever the same text stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientText {
+    /// The text as the client's files would print it without this record.
+    pub shown: String,
+    /// The text the reviewer wrote in its place.
+    #[serde(default)]
+    pub new: Option<String>,
+    /// The reviewer accepted the text (`new` when there is one, else `shown`) as it stands.
+    #[serde(default)]
+    pub accepted: bool,
+    pub by: String,
+    pub at: String,
+    /// The inspection the text was read in.
+    #[serde(default)]
+    pub run_id: String,
+}
+
 /// What a write needs to stamp on the records it makes.
 #[derive(Debug, Clone, Copy)]
 pub struct EditCtx<'a> {
@@ -133,6 +153,9 @@ struct ProjectEdits {
     edits: Vec<Edit>,
     #[serde(default)]
     added: Vec<AddedFinding>,
+    /// Append-only, like the edits: the later record on a text is the one that holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_texts: Vec<ClientText>,
 }
 
 /// File-backed store of edits and added findings, one file per project. `Clone` is a shallow
@@ -258,6 +281,60 @@ impl EditStore {
             .get(project_id)
             .map(|p| p.added.clone())
             .unwrap_or_default()
+    }
+
+    /// What the reviewer decided about texts a client reads, in the order it was decided.
+    pub fn client_texts(&self, project_id: &str) -> Vec<ClientText> {
+        self.lock()
+            .get(project_id)
+            .map(|p| p.client_texts.clone())
+            .unwrap_or_default()
+    }
+
+    /// Record what the reviewer decided about texts a client reads, all of them or none. A choice
+    /// about a text the reviewer wrote here earlier continues that record.
+    pub fn record_client_texts(
+        &self,
+        project_id: &str,
+        choices: &[camerata_api_types::review_view::ClientTextChoice],
+        by: &str,
+        ctx: EditCtx<'_>,
+    ) -> Result<(), EditStoreError> {
+        for c in choices {
+            let Some(new) = c.new.as_deref() else {
+                continue;
+            };
+            if new.trim().is_empty() {
+                return Err(EditStoreError::InvalidValue(
+                    "the new value cannot be empty".to_string(),
+                ));
+            }
+            if new.trim() == c.shown.trim() {
+                return Err(EditStoreError::NoChange);
+            }
+        }
+        let by = match by.trim() {
+            "" => DEFAULT_EDITOR,
+            by => by,
+        };
+        self.mutate(project_id, |pd| {
+            for c in choices {
+                let known = crate::client_wording::ClientTexts::of(&pd.client_texts);
+                let earlier = known.written(&c.shown).cloned();
+                pd.client_texts.push(ClientText {
+                    accepted: c.new.is_none(),
+                    new: match &c.new {
+                        Some(new) => Some(new.trim().to_string()),
+                        None => earlier.as_ref().and_then(|e| e.new.clone()),
+                    },
+                    shown: earlier.map_or_else(|| c.shown.clone(), |e| e.shown),
+                    by: by.to_string(),
+                    at: ctx.now.to_string(),
+                    run_id: ctx.run_id.to_string(),
+                });
+            }
+            Ok(())
+        })
     }
 
     /// Record one edit. Appends; an earlier edit on the same field is kept.

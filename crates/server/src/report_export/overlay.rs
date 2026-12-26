@@ -155,6 +155,8 @@ pub struct ReviewedReport {
     /// What the Engine Check store holds about this run, attached by the caller that has the
     /// store ([`Self::with_engine_check`]). Nothing recorded holds nothing.
     engine_check: crate::engine_check::EngineCheckEvidence,
+    /// What the reviewer decided about texts a client reads ([`Self::with_client_texts`]).
+    client_texts: crate::client_wording::ClientTexts,
     /// What came of each rule, worked out on first use ([`Self::rule_outcomes`]).
     rule_outcomes: std::sync::OnceLock<super::rule_results::RuleOutcomes>,
 }
@@ -179,14 +181,48 @@ impl ReviewedReport {
     }
 
     /// This reviewed report with the text a run saved before PR 1123 in today's words
-    /// ([`SealedReport::in_todays_words`]). Decisions, edits and keys are unchanged.
+    /// ([`SealedReport::in_todays_words`]) and the AI's texts in the words a client file may use
+    /// ([`crate::client_wording::put_report`]). Decisions, edits and keys are unchanged, and so is
+    /// every text the reviewer wrote.
     pub(crate) fn in_todays_words(&self) -> ReviewedReport {
         ReviewedReport {
-            report: self.report.in_todays_words(),
+            report: self.printed(),
             // The reasons it holds are text of the report, so it is worked out again.
             rule_outcomes: std::sync::OnceLock::new(),
             ..self.clone()
         }
+    }
+
+    /// The rows as an export prints their texts ([`Self::in_todays_words`]).
+    pub(crate) fn printed(&self) -> SealedReport {
+        self.report.in_todays_words().overlaid(|r| {
+            crate::client_wording::put_report(r, &self.applied, &self.client_texts);
+        })
+    }
+
+    /// What the reviewer decided about texts that would sound like a certificate.
+    pub(crate) fn client_texts(&self) -> &crate::client_wording::ClientTexts {
+        &self.client_texts
+    }
+
+    /// This report with the texts the reviewer wrote for the client in place, and the ones they
+    /// accepted remembered. Applied last: whatever rebuilds a text would undo it. The reasons of
+    /// decisions are changed before the overlay ([`crate::client_wording::with_client_reasons`]).
+    #[must_use]
+    pub(crate) fn with_client_texts(mut self, records: &[crate::edits::ClientText]) -> Self {
+        if records.is_empty() {
+            return self;
+        }
+        let texts = crate::client_wording::ClientTexts::of(records);
+        self.report = crate::client_wording::with_written_texts(
+            &self.report,
+            &self.printed(),
+            &self.applied,
+            &texts,
+        );
+        self.rule_outcomes = std::sync::OnceLock::new();
+        self.client_texts = texts;
+        self
     }
 
     /// What the Engine Check store holds about this run: the release gate holds every site the
@@ -635,6 +671,7 @@ pub fn apply_overlay_with_standards(
             .cloned()
             .collect(),
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
+        client_texts: crate::client_wording::ClientTexts::default(),
         rule_outcomes: std::sync::OnceLock::new(),
     }
 }
