@@ -80,11 +80,14 @@ impl Judge {
             asked.push(items.iter().map(|(_, name)| name.clone()).collect());
             asked.len() - 1
         };
+        let text = (self.reply)(before, &items);
         LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
             elapsed_ms: None,
-            text: (self.reply)(before, &items),
+            // A list that never ends was cut off at the output limit, and the provider says so.
+            truncated: text.starts_with("{\"items\"") && !text.ends_with('}'),
+            text,
             model: model.to_string(),
             backend: "stub".to_string(),
             cost_usd: Some(CALL_USD),
@@ -93,7 +96,6 @@ impl Judge {
             cache_read_input_tokens: 0,
             cache_creation_input_tokens: 0,
             or_cache_discount: None,
-            truncated: false,
         }
     }
 }
@@ -654,7 +656,8 @@ async fn a_resume_asks_anew_when_nothing_was_answered() {
             assert_eq!(judge.asked().len(), 2, "{way:?}");
             let judge = Arc::new(Judge::sound());
             let (report, _) = run.attempt(&judge).await;
-            assert_eq!(judge.asked(), [run.names.clone()], "{way:?} {nothing}");
+            assert_eq!(judge.asked().len(), 1, "{way:?} {nothing}");
+            assert_eq!(judge.asked()[0], run.names, "{way:?} {nothing}");
             assert_eq!(report.ledger.rule_fit().tally(), (0, 3, 0), "{way:?}");
         }
     }
@@ -732,41 +735,44 @@ async fn a_damaged_reply_is_read_back_from_the_journal_too() {
     }
 }
 
-/// Both calls are cut off, and the second answered part of what it was asked: what either call
-/// paid for is read back from the journal, although the part failed, and one item is asked.
+/// Both calls answer only the first half of what they were asked, the rest damaged or cut off at
+/// the output limit: what either call paid for is read back from the journal, although the part
+/// failed, and one item is asked.
 #[tokio::test(start_paused = true)]
 #[serial_test::serial(process_env)]
 async fn a_failed_part_keeps_what_both_calls_answered() {
-    for way in [Way::Cli, Way::Api] {
+    for (way, cut) in [
+        (Way::Cli, false),
+        (Way::Cli, true),
+        (Way::Api, false),
+        (Way::Api, true),
+    ] {
         let mut run = Run::new(way, 5);
         run.checkpoints = false;
-        let judge = Arc::new(Judge::new(|_, items| {
-            // The second half of every list is damaged.
-            list(
-                &items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (n, _))| match i < items.len().div_ceil(2) {
-                        true => no_fit(*n),
-                        false => damaged(*n),
-                    })
-                    .collect::<Vec<_>>(),
-            )
+        let judge = Arc::new(Judge::new(move |_, items| {
+            let half = items.len().div_ceil(2);
+            let answered: Vec<String> = items[..half].iter().map(|(n, _)| no_fit(*n)).collect();
+            if cut {
+                return format!("{{\"items\": [{}, {{\"n\"", answered.join(", "));
+            }
+            let rest = items[half..].iter().map(|(n, _)| damaged(*n));
+            list(&answered.into_iter().chain(rest).collect::<Vec<_>>())
         }));
         let (report, _) = run.attempt(&judge).await;
-        assert_eq!(judge.asked().len(), 2, "{way:?}");
-        assert_eq!(not_judged_names(&report), [run.name(5)], "{way:?}");
-        assert!(failed_part(&report).is_some(), "{way:?}");
+        // Five asked, three answered; two asked, one answered.
+        assert_eq!(judge.asked().len(), 2, "{way:?} {cut}");
+        assert_eq!(not_judged_names(&report), [run.name(5)], "{way:?} {cut}");
+        assert!(failed_part(&report).is_some(), "{way:?} {cut}");
         let estimate = crate::run_store::estimate_resume(&run.id).unwrap();
         assert!(
             estimate.calls_to_send_again > 0,
-            "{way:?}: the resume estimate knows a call is owed: {estimate:?}"
+            "{way:?} {cut}: the resume estimate knows a call is owed: {estimate:?}"
         );
 
         let judge = Arc::new(Judge::sound());
         let (report, _) = run.attempt(&judge).await;
-        assert_eq!(judge.asked(), [vec![run.name(5)]], "{way:?}");
-        assert_eq!(report.ledger.rule_fit().tally(), (0, 5, 0), "{way:?}");
+        assert_eq!(judge.asked(), [vec![run.name(5)]], "{way:?} {cut}");
+        assert_eq!(report.ledger.rule_fit().tally(), (0, 5, 0), "{way:?} {cut}");
     }
 }
 
