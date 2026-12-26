@@ -555,6 +555,7 @@ fn collect(
                 collect_candidates(out, text, shape, key_material::keystore_ciphertexts(text))
             }
             SecretShape::NamedSecretLiteral => {
+                let quoted = out.len();
                 let from = out.len();
                 collect_group(out, text, shape, shapes::re_named_literal(), false);
                 if purpose == Purpose::Finding {
@@ -575,12 +576,16 @@ fn collect(
                 collect_group(out, text, shape, shapes::re_named_literal_unquoted(), false);
                 if is_expression_language(path) {
                     // Unquoted is an expression there, but a heredoc body is plain text: only a
-                    // dotted reference (`var.x`, `random_password.x.result`) is cleared.
-                    let mut index = from;
+                    // dotted reference (`var.x`, `random_password.x.result`) is cleared. Quoted,
+                    // it is a text: cleared as well, unless it looks like a key.
+                    let mut index = 0;
                     out.retain(|m| {
-                        let keep = index < from || !is_dotted_reference(&text[m.value.clone()]);
+                        let value = &text[m.value.clone()];
+                        let is_reference = index >= quoted
+                            && is_dotted_reference(value)
+                            && (index >= from || !crate::own_name::looks_like_a_key(value));
                         index += 1;
-                        keep
+                        !is_reference
                     });
                 }
             }

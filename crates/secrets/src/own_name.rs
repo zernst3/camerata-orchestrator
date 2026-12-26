@@ -484,7 +484,7 @@ fn is_host_name(value: &str) -> bool {
 
 /// Digits stand between the letters of a long run, as in a random text (`WeatherReport2024` is a
 /// word with a number behind it), or all of it is hexadecimal with dashes, as in a UUID.
-fn looks_like_a_key(value: &str) -> bool {
+pub(crate) fn looks_like_a_key(value: &str) -> bool {
     let has_letter = value.bytes().any(|b| b.is_ascii_alphabetic());
     let is_mixed = |run: &str| {
         let digits = run.bytes().filter(u8::is_ascii_digit).count();

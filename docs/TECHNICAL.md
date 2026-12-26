@@ -425,6 +425,15 @@ out only when all of this holds:
 A fallback, an argument, a type between name and value, code inside a string, a short text as the
 credential's own value, a bare `key` and a line that can't be read this way all keep their row.
 
+**Values with dots in Terraform (`.tf`, `.hcl`, `.tfvars`).** For an inspection's rows and the write gate a
+value of words joined by dots is taken for a reference there (`var.db_password`, `random_password.x.result`)
+and left out. A quoted one is a text, so it is left out only when it does not look like a key
+(`looks_like_a_key`, above): that keeps lists of services, `depends_on`, an ARN reference and a login domain
+quiet. What stays unseen there is a quoted secret with dots that is made of words only
+(`"correct.horse.battery.staple"`), or whose random part has small letters and is shorter than 16 characters,
+holds fewer than three digits or has them only at its start or end. Masking does not go by the file and
+hides all of these.
+
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
 `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`,
 `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`,
