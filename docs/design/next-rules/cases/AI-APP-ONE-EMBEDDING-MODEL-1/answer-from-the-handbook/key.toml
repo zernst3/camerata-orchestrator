@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-ONE-EMBEDDING-MODEL-1"
+
+# The rule's text: "Severity is high when an AI answer or a decision is built from the hits, and
+# medium when people only see them as a list."
+[[case]]
+id = "question-in-another-model-than-the-handbook"
+rule = "AI-APP-ONE-EMBEDDING-MODEL-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The passages are stored with one model and the question is embedded with another. Both give 1536 numbers, so the search runs, and the AI answers from passages that do not fit."
+places = [
+    { file = "marlow-handbook/src/search.ts", marker = "const { data } = await openai.embeddings.create({", span = 4 },
+    { file = "marlow-handbook/src/handbook.ts", marker = "model: 'text-embedding-3-large',", span = 3 },
+]
+twin = [
+    { file = "marlow-handbook/src/search.ts", marker = "create({ ...EMBEDDING, input: text })" },
+    { file = "marlow-handbook/src/handbook.ts", marker = "    ...EMBEDDING," },
+    { file = "marlow-handbook/src/base.ts", marker = "export const EMBEDDING =" },
+]
+
+[[case]]
+id = "colleagues-with-a-model-of-their-own"
+rule = "AI-APP-ONE-EMBEDDING-MODEL-1"
+expect = "no finding"
+note = "The search for colleagues uses another model and other dimensions than the handbook, but for both of its sides and in a column of its own."
+places = [{ file = "marlow-handbook/src/search.ts", marker = "const skillsAsNumbers = async (text: string) => {", span = 8 }]
