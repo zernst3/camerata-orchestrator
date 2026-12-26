@@ -47,7 +47,8 @@ fn package_text(zip: &[u8]) -> String {
     let mut text = String::new();
     for i in 0..archive.len() {
         let mut member = archive.by_index(i).expect("a member");
-        if member.name().ends_with(".json") || member.name().ends_with(".csv") {
+        let is_text = |name: &str| name.ends_with(".json") || name.ends_with(".csv");
+        if member.name().is_ok_and(|name| is_text(&name)) {
             std::io::Read::read_to_string(&mut member, &mut text).expect("text");
         }
     }

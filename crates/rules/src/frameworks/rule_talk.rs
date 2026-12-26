@@ -11,8 +11,10 @@
 //! - a text that names a framework of the registry, a law, a regulation, a standard or an audit
 //!   ([`AUTHORITY_WORDS`]) is left exactly as it is, all of it;
 //! - "compliance" is rewritten only in front of a word such as "note" ([`NOTE_WORDS`]);
-//! - "conformance" is rewritten in front of such a word, of "to", "with" or "rather", or as the last
-//!   word of a sentence. In front of any other word it may be a name ("conformance test") and stays;
+//! - "conform" and its forms are rewritten only where the next word settles what is meant: "conforms
+//!   to the pattern", "conformance note", "a conforming call". Alone or in front of any other word
+//!   ("conformance test", "a conformant server") they stay, since a wrong guess would change what a
+//!   finding says;
 //! - "compliant" is rewritten only in a sentence that says there is no fault ("compliant rather
 //!   than a fault") or as the label that opens a text ("Compliant: tests check ...");
 //! - "certified", "accredited" and every negative ("noncompliant") are never rewritten.
@@ -129,43 +131,33 @@ fn plain_for(text: &str, words: &[Word], i: usize, sentence: &[Word]) -> Option<
         .get(i + 1)
         .filter(|n| text[word.end..n.start].chars().all(char::is_whitespace));
     let next_is = |list: &[&str]| next.is_some_and(|n| list.contains(&n.lower.as_str()));
-    let ends_a_sentence = text[word.end..]
-        .chars()
-        .next()
-        .is_none_or(|c| matches!(c, '.' | ',' | ';' | '!' | '?'));
     let stay = |words| {
         Some(Plain {
             words,
             resume: word.end,
         })
     };
-    // The words swallow a "to" that follows: "conforms to the rule" is "matches the rule".
-    let with_to = |with: &'static str, without: &'static str| {
-        Some(match next.filter(|n| n.lower == "to") {
-            Some(to) => Plain {
-                words: with,
-                resume: to.end,
-            },
-            None => Plain {
-                words: without,
-                resume: word.end,
-            },
+    // The words swallow a "to" or "with" that follows: "conforms to the rule" is "matches the rule".
+    let link = next.filter(|n| matches!(n.lower.as_str(), "to" | "with"));
+    let linked = |words| {
+        link.map(|link| Plain {
+            words,
+            resume: link.end,
         })
     };
     match word.lower.as_str() {
-        "conforms" => with_to("matches", "follows the rule"),
-        "conform" => with_to("match", "follow the rule"),
-        "conformed" => with_to("matched", "followed the rule"),
-        "conforming" => with_to("matching", "matching"),
-        "conformance" | "conformances" | "conformity" if next_is(NOTE_WORDS) => stay("agreement"),
-        "conformance" | "conformances" | "conformity" if next_is(&["with"]) => stay("agreement"),
-        "conformance" | "conformances" | "conformity"
-            if next_is(&["to", "rather"]) || ends_a_sentence =>
-        {
-            with_to("agreement with", "agreement with the rule")
+        "conforms" => linked("matches"),
+        "conform" => linked("match"),
+        "conformed" => linked("matched"),
+        "conforming" | "conformant" if next_is(CODE_NOUNS) || next_is(NOTE_WORDS) => {
+            stay("matching")
         }
-        "conformant" if next_is(CODE_NOUNS) => stay("matching"),
-        "conformant" => stay("in line with the rule"),
+        "conforming" => linked("matching"),
+        "conformance" | "conformances" | "conformity" if next_is(NOTE_WORDS) => stay("agreement"),
+        "conformance" | "conformances" | "conformity" if next_is(&["rather"]) => {
+            stay("agreement with the rule")
+        }
+        "conformance" | "conformances" | "conformity" => linked("agreement with"),
         "compliance" if next_is(NOTE_WORDS) => stay("agreement"),
         "compliant" => {
             let opens = text[..word.start].trim().is_empty() && text[word.end..].starts_with(':');
@@ -295,9 +287,14 @@ mod tests {
                 "Agreement note, no violation",
             ),
             (
-                "Every call conforms. Conformance to the pattern is complete.",
-                "Every call follows the rule. Agreement with the pattern is complete.",
+                "Every call conforms to it. Conformance to the pattern is complete.",
+                "Every call matches it. Agreement with the pattern is complete.",
             ),
+            (
+                "The reply does not conform with the documented shape.",
+                "The reply does not match the documented shape.",
+            ),
+            ("A conformant call", "A matching call"),
         ] {
             assert_eq!(plain(said), plain_words);
             assert_eq!(
@@ -327,6 +324,9 @@ mod tests {
             "A noncompliant pattern, no fault.",
             "There is no conformance test for the adapter.",
             "The conformance suite is never run, which is a fault.",
+            "Tests for conformance, load and security are missing.",
+            "A conformant server would reject it.",
+            "The reply does not conform.",
         ] {
             assert_eq!(plain(claim), claim);
             assert!(
