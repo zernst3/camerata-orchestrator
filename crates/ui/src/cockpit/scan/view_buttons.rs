@@ -34,7 +34,7 @@ pub(in crate::cockpit) fn ViewButtons(
             for (view , count) in view_buttons(&counts) {
                 button {
                     key: "{view.slug()}",
-                    id: if view == InspectionView::Queue { table_id.clone() },
+                    id: if view == InspectionView::Queue { table_id.clone() } else { Some(crate::cockpit::one_table::view_button_id(view)) },
                     class: if shown == Some(view) { "kind-tab active" } else { "kind-tab" },
                     "data-control": "kind-tab-{view.label()}",
                     "data-kind": "{view.label()}",

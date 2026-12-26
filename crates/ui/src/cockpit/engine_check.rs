@@ -1058,13 +1058,13 @@ pub(crate) fn EngineHost() -> Element {
         // `1` to `5` switch lanes while the region has focus and the list is not open to take them.
         let phase = KeyPhase::from(&ls.peek().phase);
         if *focus.peek() == PaneFocus::Cursor && phase == KeyPhase::Viewing {
-            if let Some(mut c) = control {
+            if let Some(c) = control {
                 let counts = *c.counts.peek();
                 let claimed = mods.ctrl || mods.alt || mods.meta;
                 if let Some(next) =
                     camerata_ui_core::inspection_views::view_for_key(&key, claimed, false, &counts)
                 {
-                    c.view.set(next);
+                    super::one_table::press_view_button(c, next);
                     return;
                 }
             }

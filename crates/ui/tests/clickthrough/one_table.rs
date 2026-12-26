@@ -307,6 +307,12 @@ fn the_digits_press_the_buttons_and_s_opens_the_settings() {
         "T.count('.kind-switch [data-kind=\"No convention\"][aria-pressed=\"true\"]') === 1",
     );
     one_list_only(&stack, "the key 3");
+    // The keyboard went along to the button, so the next key works with no click in between.
+    stack.key("1");
+    stack.wait_for(
+        "the Queue",
+        "T.count('.kind-switch [data-kind=\"Queue\"][aria-pressed=\"true\"]') === 1",
+    );
     stack.assert_no_model_calls();
 }
 
@@ -332,8 +338,15 @@ fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
         for (let e = document.getElementById('camerata-tree-region'); e; e = e.parentElement) \
           if (e.scrollHeight > e.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) out.push(e); \
         out.push(document.scrollingElement); return out; })()";
+    // The table has the keyboard, and its first rows are above the window: the buttons are out of
+    // sight, so nothing but the page itself can bring the place back.
+    stack.js("document.getElementById('camerata-tree-region').focus()");
+    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
     stack.js(&format!(
-        "(() => {{ const e = {TOPS}[0]; e.scrollTop = Math.min(240, e.scrollHeight - e.clientHeight); return e.scrollTop; }})()"
+        "(() => {{ const e = {TOPS}[0]; \
+           const top = document.getElementById('camerata-tree-region').getBoundingClientRect().top; \
+           e.scrollTop = Math.min(e.scrollTop + top + 150, e.scrollHeight - e.clientHeight); \
+           return e.scrollTop; }})()"
     ));
     let top = format!("Math.round({TOPS}[0].scrollTop)");
     let before = (
@@ -347,10 +360,14 @@ fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
     // The page keeps the place it was told of last: give it time to be told.
     stack.wait_frames(30);
 
-    for label in ["Conventions", "Rule options"] {
-        stack.show_view(label);
+    // By the keys: `2` and `5` from where the keyboard is, and `1` back.
+    for (key, label) in [("2", "Conventions"), ("5", "Rule options"), ("1", "Queue")] {
+        stack.key(key);
+        stack.wait_text(
+            &format!(".kind-switch [data-kind='{label}'][aria-pressed='true']"),
+            "",
+        );
     }
-    stack.show_view("Queue");
     every_row_read(&stack);
     stack.wait_for(
         "the place in the table",

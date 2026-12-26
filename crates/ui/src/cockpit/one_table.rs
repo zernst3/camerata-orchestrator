@@ -135,6 +135,25 @@ pub(crate) struct ReviewPage {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ReviewTimeDoor(pub Callback<()>);
 
+/// The DOM id of the button of `view` in the row over the table. The Queue's is the one the page
+/// always had.
+pub(crate) fn view_button_id(view: InspectionView) -> String {
+    match view {
+        InspectionView::Queue => "review-open".to_string(),
+        other => format!("view-{}", other.slug()),
+    }
+}
+
+/// Press the button of `next` from a key in the table: the table goes, so the keyboard moves to
+/// the button, where `1` to `6` work on. The page stays where it is scrolled, so the table comes
+/// back at its place.
+pub(crate) fn press_view_button(mut control: ViewControl, next: InspectionView) {
+    if *control.view.peek() != next {
+        control.view.set(next);
+        super::viewer::focus_element_in_place(&view_button_id(next));
+    }
+}
+
 /// The `data-chip` mark of the Engine Check filter and the `data-control` mark of the Held switch.
 pub(crate) const ENGINE_CHIP: &str = "engine-check";
 pub(crate) const HELD_SWITCH: &str = "review-held";

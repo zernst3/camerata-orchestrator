@@ -1767,7 +1767,7 @@ engine made, with no summaries or stage 2 columns."
 
 **The buttons over the table (#1624).** One row of buttons says what the list under it shows. One
 button is on at a time, there is only ever one list on the page and each number is the rows of that
-list. The keys `1` to `6` press them from the table.
+list. The keys `1` to `6` press them from the table and from the row of buttons itself.
 
 | Button | What it shows |
 |---|---|

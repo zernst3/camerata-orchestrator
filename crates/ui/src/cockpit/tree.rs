@@ -2145,12 +2145,12 @@ pub(crate) fn TreeHost(
         if *focus.peek() == PaneFocus::Cursor {
             let claimed = mods.ctrl || mods.alt || mods.meta;
             // `1` to `6` press the page's buttons; on the old screens they switch lanes.
-            if let Some(mut c) = control {
+            if let Some(c) = control {
                 let counts = *c.counts.peek();
                 if let Some(next) =
                     camerata_ui_core::inspection_views::view_for_key(&key, claimed, false, &counts)
                 {
-                    c.view.set(next);
+                    super::one_table::press_view_button(c, next);
                     return;
                 }
             }
