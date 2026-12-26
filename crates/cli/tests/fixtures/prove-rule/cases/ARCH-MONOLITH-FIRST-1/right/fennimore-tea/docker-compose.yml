@@ -1,0 +1,16 @@
+services:
+  labels:
+    build: .
+    command: python -m shop.labels
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      CARRIER_TOKEN: ${CARRIER_TOKEN}
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
