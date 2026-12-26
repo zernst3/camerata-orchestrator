@@ -1,0 +1,23 @@
+{
+  "name": "gallowglass-playhouse",
+  "version": "2.3.0",
+  "private": true,
+  "scripts": {
+    "start": "ng serve",
+    "build": "ng build"
+  },
+  "dependencies": {
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "rxjs": "7.8.2",
+    "tslib": "2.9.1"
+  },
+  "devDependencies": {
+    "@angular/build": "22.3.2",
+    "@angular/cli": "22.3.2",
+    "@angular/compiler-cli": "22.3.4",
+    "typescript": "6.0.3"
+  }
+}
