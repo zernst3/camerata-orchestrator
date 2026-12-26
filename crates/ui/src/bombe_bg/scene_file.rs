@@ -71,6 +71,32 @@ impl SceneSettings {
     }
 }
 
+/// Ends once the first screen is there and the page has not changed for half a second. Starting the
+/// scene holds the page's only thread while the shaders are compiled, and a background must not make
+/// the first screen wait for that. The first screen is the list of projects: until the app has heard
+/// from its server the shell is missing, and then the list says that it is loading. A page that never
+/// comes to rest is not waited for longer than ten seconds.
+pub(super) const FIRST_SCREEN_SCRIPT: &str = "
+await new Promise((quiet) => {
+  const opened = Date.now();
+  let changed = opened;
+  const changes = new MutationObserver(() => { changed = Date.now(); });
+  changes.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  const drawn = () => document.querySelector('.app-root')
+    && ![...document.querySelectorAll('.pg-empty')].some((e) => e.textContent.startsWith('Loading'));
+  const look = () => {
+    const now = Date.now();
+    if ((drawn() && now - changed >= 500) || now - opened >= 10000) {
+      changes.disconnect();
+      quiet();
+    } else {
+      setTimeout(look, 100);
+    }
+  };
+  look();
+});
+return true;";
+
 /// Puts the scene into the page. Half a megabyte of text, so it is sent once, and only to a page
 /// that shows the Bombe.
 pub(super) fn load_script() -> String {

@@ -36,6 +36,17 @@ const COUNT_FRAMES: &str = "window.sceneAskedFor = 0;
     return ask(f);
   };";
 
+/// Notes when the page first shows its projects and when the layer first runs, on the clock of
+/// `bombe-load`, the mark `host.js` sets when the scene arrives.
+const NOTE_TIMES: &str = "window.firstSeen = {};
+  new MutationObserver(() => {
+    for (const [what, selector] of [['projects', '.pg-list'], ['running', '.bombe-running']]) {
+      if (!(what in window.firstSeen) && document.querySelector(selector)) {
+        window.firstSeen[what] = performance.now();
+      }
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true });";
+
 /// The app with a load of `load` on Propose rules.
 fn app(load: Duration) -> Stack {
     let stack = Stack::open_app_holding(Seed::Inspect, "/api/onboard/scan", load);
@@ -128,6 +139,31 @@ fn no_3d_lines(stack: &Stack) -> usize {
         .lines()
         .filter(|line| line.contains(NO_3D))
         .count()
+}
+
+/// A number the page noted, in milliseconds since it was opened.
+fn noted(stack: &Stack, expr: &str) -> f64 {
+    stack
+        .js(expr)
+        .as_f64()
+        .unwrap_or_else(|| panic!("the page has no {expr}"))
+}
+
+fn scene_arrived(stack: &Stack) -> f64 {
+    noted(
+        stack,
+        "performance.getEntriesByName('bombe-load')[0].startTime",
+    )
+}
+
+/// Settings, with the preview running and the machine drawn.
+fn preview(stack: &Stack) {
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&SETTINGS);
+    stack.click(PREVIEW, "Play Preview");
+    wait_running(stack, true);
+    wait_shown(stack, "machine");
+    wait_drawn(stack, 2.0);
 }
 
 /// The toasts about the Bombe or its drawing: there must be none, whatever happens to it.
@@ -484,4 +520,43 @@ fn a_resize_and_a_lost_canvas_each_end_in_one_whole_picture() {
     wait_shown(&stack, "machine");
     assert_stands_still(&stack);
     assert_eq!(no_3d_lines(&stack), 1, "{}", stack.app_log());
+}
+
+/// The first screen comes first: the scene arrives once the projects are on screen, also when they
+/// take a while.
+#[test]
+fn the_first_screen_does_not_wait_for_the_machine() {
+    let stack =
+        Stack::open_app_holding(Seed::Inspect, "/api/projects", Duration::from_millis(1500));
+    stack.before_every_page(NOTE_TIMES);
+    restart_with_the_bombe_on(&stack);
+    let (projects, scene) = (
+        noted(&stack, "window.firstSeen.projects"),
+        scene_arrived(&stack),
+    );
+    assert!(
+        scene > projects,
+        "the scene came after {scene} ms, the projects after {projects} ms"
+    );
+}
+
+/// A run does not wait for a quiet page: here the page never is.
+#[test]
+fn a_run_starts_the_machine_at_once() {
+    let stack = app(Duration::ZERO);
+    stack.before_every_page(NOTE_TIMES);
+    stack.before_every_page(
+        "setInterval(() => document.body && document.body.setAttribute('data-busy', Date.now()), 50);",
+    );
+    save(&stack, "enabled", "true");
+    stack.reload();
+    preview(&stack);
+    let (running, scene) = (
+        noted(&stack, "window.firstSeen.running"),
+        scene_arrived(&stack),
+    );
+    assert!(
+        scene < running + 2000.0,
+        "the run began after {running} ms, the scene came after {scene} ms"
+    );
 }

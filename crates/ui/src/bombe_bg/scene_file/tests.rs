@@ -96,6 +96,24 @@ fn the_built_scene_stays_small() {
     assert!(kib <= 512, "{kib} KiB");
 }
 
+/// The script that lets the first screen go first knows it by these two marks of the app.
+#[test]
+fn the_first_screen_is_known_by_marks_the_app_still_has() {
+    let read = |path: &str| std::fs::read_to_string(root().join(path)).expect(path);
+    for (mark, file) in [
+        (r#"class: "app-root""#, "crates/ui/src/main.rs"),
+        (
+            r#"class: "pg-empty", "Loading"#,
+            "crates/ui/src/cockpit/projects_home.rs",
+        ),
+    ] {
+        assert!(read(file).contains(mark), "{file} has no {mark}");
+    }
+    for name in [".app-root", ".pg-empty", "'Loading'"] {
+        assert!(FIRST_SCREEN_SCRIPT.contains(name), "{name}");
+    }
+}
+
 /// The crates compiled into the scene are the lock file's, and the notices name them as they are.
 #[test]
 fn the_notices_name_the_crates_of_the_scene_at_their_locked_versions() {

@@ -16104,6 +16104,9 @@ stays still during everyday navigation.
 - **Running:** the layer has the class `bombe-running` and lights up over 0.8 seconds, two of the three
   lamps burn and the drums step from letter to letter. When the work ends the drums stay where they are
   and go on from there next time.
+- **At the start:** nothing yet. The scene is sent to the web view once the list of projects is on
+  screen and the page has not changed for half a second, because its start holds the page while the
+  shaders are compiled. A run does not wait for that, and nothing waits longer than ten seconds.
 - **Off:** no canvas. The scene is not even sent to the web view.
 - **No 3D drawing** (no WebGL 2, no half-float drawing, a first picture that fails, a breakdown later
   on): the canvas goes, the app keeps its plain background and one line in the log says why
@@ -16207,7 +16210,8 @@ cargo build -p camerata-ui && python3 -c 'import time; print("started", round(ti
 ```
 
 In the console of the app's inspector, the first line less the time printed is the start time. The
-second line, after the change only, is how long the first picture of the Bombe took:
+second line, after the change only, is how long the first picture of the Bombe took and when that
+began; the list of projects must be on screen before:
 
 ```js
 Math.round(performance.timeOrigin + performance.getEntriesByName('first-contentful-paint')[0].startTime)

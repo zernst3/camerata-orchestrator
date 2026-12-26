@@ -10,6 +10,8 @@
 //! - **Running** (`enabled && (count > 0 || preview)`, [`crate::loading::bombe_running`]): the
 //!   layer has the class `bombe-running` and the scene draws, at most as often as the budget says.
 //! - **Idle**: one still picture and no frame loop, so it costs nothing.
+//! - **At the start** the first screen comes first: the scene is sent to the page once that is drawn
+//!   and quiet, or at once when a run starts.
 //! - **Off** in Settings: no canvas, and the scene is never even sent to the page.
 //! - **No 3D drawing**: the canvas goes, the app keeps its plain background and one line in the log
 //!   says why. Nothing is shown to the user, and nothing half drawn stays on screen: the canvas is
@@ -30,7 +32,7 @@ pub(crate) use settings::BombeSceneSettings;
 /// What the layer shows behind the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shown {
-    /// The Bombe is off, or its saved switch has not been read yet: no canvas.
+    /// The Bombe is off, or the app is still starting: no canvas.
     Off,
     /// The canvas is there and nothing whole is drawn on it: it stays invisible.
     Waiting,
@@ -114,6 +116,8 @@ pub fn BombeBg() -> Element {
     let mut shown = use_signal(|| Shown::Off);
     // The saved switch is read before anything is drawn, so a Bombe that is off never shows.
     let mut saved_read = use_signal(|| false);
+    // Set once, for good: from then on the scene may hold the page while it starts.
+    let mut may_start = use_signal(|| false);
     let mut sent = use_hook(|| CopyValue::new(false));
     let mut started = use_hook(|| CopyValue::new(false));
     let mut starts = use_signal(|| 0_u32);
@@ -132,13 +136,22 @@ pub fn BombeBg() -> Element {
             budget.set(saved.budget);
         }
         saved_read.set(true);
+        // Without an answer there is no page to wait for.
+        let _ = document::eval(scene_file::FIRST_SCREEN_SCRIPT).await;
+        may_start.set(true);
     });
 
     let on = use_memo(move || saved_read() && (controls.enabled)());
+    use_effect(move || {
+        if on() && controls.running() {
+            may_start.set(true);
+        }
+    });
+    let drawn = use_memo(move || on() && may_start());
     let settings = use_memo(move || controls.scene_settings());
 
     use_effect(move || {
-        if !on() {
+        if !drawn() {
             if started() {
                 started.set(false);
                 let _ = document::eval(scene_file::STOP_SCRIPT);
@@ -182,7 +195,7 @@ pub fn BombeBg() -> Element {
     rsx! {
         BombeLayer {
             running: controls.running(),
-            shown: if on() { shown() } else { Shown::Off },
+            shown: if drawn() { shown() } else { Shown::Off },
             start: starts(),
         }
     }
