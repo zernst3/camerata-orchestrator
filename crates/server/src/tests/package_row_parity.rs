@@ -13,6 +13,9 @@ use crate::xlsx_export::vocabulary as v;
 
 /// What the package's files hold, read back from the assembled package.
 struct Files {
+    /// Every row of the report the PDF is made from.
+    pdf_source: Value,
+    /// What the PDF's template prints of it.
     pdf_data: Value,
     inspection: Vec<Value>,
     all_findings: Vec<Value>,
@@ -44,6 +47,7 @@ fn assembled(t: &Triaged) -> Files {
     };
     let cover = crate::report_export::build_report_json(&reviewed, Some(&rules), &options);
     let data = crate::report_export::render_data_json(&cover).unwrap();
+    let pdf_source = serde_json::to_value(&cover).unwrap();
     let package = crate::release_gate::assemble_package(
         &reviewed,
         Some(&rules),
@@ -77,6 +81,7 @@ fn assembled(t: &Triaged) -> Files {
     let inspection: Value = serde_json::from_slice(&package.findings_json).unwrap();
     let problems = crate::release_gate::xlsx_sheet_grid(&package.xlsx, v::ALL_PROBLEMS).unwrap();
     Files {
+        pdf_source,
         pdf_data: serde_json::from_str(&data).unwrap(),
         inspection: inspection["findings"].as_array().unwrap().clone(),
         all_findings: serde_json::from_slice(&dataset("json/all-findings.json")).unwrap(),
@@ -109,7 +114,7 @@ fn words_of(state: Option<camerata_api_types::decisions::DecisionState>) -> &'st
         None => v::NOT_INDIVIDUALLY_REVIEWED,
         Some(S::Confirmed) => "Confirmed by the reviewer",
         Some(S::TechDebtLater) => "Tech debt, planned (resolve later)",
-        Some(S::TechDebtNow) => "Tech debt (resolve now)",
+        Some(S::TechDebtNow) => "Tech debt, resolve now",
         Some(other) => panic!("not in this project: {other:?}"),
     }
 }
@@ -210,6 +215,7 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
     assert_eq!(table.len(), 9, "every row and the added one");
 
     let mut wrong: Vec<String> = Vec::new();
+    let mut in_pdf = 0;
     for shown in &table {
         // The dependency advisories have files and a sheet of their own.
         if shown.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
@@ -274,15 +280,24 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
         let decided = decided.contains(&decision.to_lowercase());
         check(decided, file, "decision", said());
 
-        let mut printed = Vec::new();
-        printed_at(&files.pdf_data, &shown.path, &mut printed);
-        let in_pdf = printed.iter().any(|p| {
+        let same = |p: &&Value| {
             let has =
                 |field: &str, same: &dyn Fn(&str) -> bool| p[field].as_str().is_some_and(same);
             has("headline", &|h| same_headline(h, shown))
                 && has("severity", &|s| s.eq_ignore_ascii_case(&shown.severity))
-        });
-        check(in_pdf, "the PDF's data", "row", format!("{printed:?}"));
+        };
+        let mut rows = Vec::new();
+        printed_at(&files.pdf_source, &shown.path, &mut rows);
+        let held = rows.iter().any(same);
+        check(held, "the PDF's source", "row", format!("{rows:?}"));
+        // The PDF itself prints the first problems alone: a row it does print is the table's.
+        let mut rows = Vec::new();
+        printed_at(&files.pdf_data, &shown.path, &mut rows);
+        in_pdf += rows.iter().filter(|p| same(p)).count();
+        let alone = table.iter().filter(|r| r.path == shown.path).count() == 1;
+        let held = !alone || rows.iter().all(same);
+        check(held, "the PDF's data", "row", format!("{rows:?}"));
     }
+    assert!(in_pdf > 0, "the PDF prints a row of the table");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

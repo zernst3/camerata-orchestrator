@@ -126,3 +126,26 @@ async fn a_severity_the_reviewer_set_stays_through_a_reload_and_into_the_package
         "low"
     );
 }
+
+/// A row the reviewer gave to another rule takes that rule's minimum at once, in the table and in
+/// the package, and waits for a decision as the high row it now is.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_moved_to_another_rule_takes_its_minimum_in_the_table_and_the_package() {
+    let t = triaged(vec![row(PLAIN_RULE, "src/moved.rs", 4, "medium")]);
+    let key = t.row_at("src/moved.rs").await.site_key;
+    t.post(
+        "/edits",
+        json!({ "key": key, "field": "rule_id", "new": FLOOR_RULE, "reason": "fits better", "by": "reviewer" }),
+    )
+    .await;
+    let shown = t.row_at("src/moved.rs").await;
+    assert_eq!(shown.rule_id, FLOOR_RULE);
+    assert_eq!(shown.severity, "high");
+    for held in t.gate().await.held {
+        t.decide(json!("site"), &held.key, "confirmed", "read it")
+            .await;
+    }
+    let files = t.package().await.unwrap();
+    assert_eq!(json_row(&files, "src/moved.rs")["severity"], "high");
+}

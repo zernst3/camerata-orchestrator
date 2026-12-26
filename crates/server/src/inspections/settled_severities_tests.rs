@@ -88,16 +88,14 @@ fn damaged_rules_settle_nothing() {
     let dir = tempfile::tempdir().unwrap();
     older_file(dir.path());
     let (digest, _) = rule_snapshot::encode(&rules());
-    let store = InspectionStore::new();
-    let kept = InspectionStore::at(dir.path().join("none"))
-        .rule_snapshot_path(&digest)
-        .unwrap();
+    let store = InspectionStore::at(dir.path().join("elsewhere"));
+    let kept = store.rule_snapshot_path(&digest).unwrap();
     let real = dir
         .path()
         .join("rule-snapshots")
         .join(kept.file_name().unwrap());
+    assert!(real.exists());
     std::fs::write(real, b"damaged").unwrap();
-    drop(store);
     assert_eq!(
         severity(&InspectionStore::at(dir.path().to_path_buf())),
         "medium"
