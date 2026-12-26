@@ -162,6 +162,8 @@ A run that ended before every part ran is not a failed one: the person stopped i
 
 The latest inspection with a report is never the read only one. Opened from the list, it is the Inspection itself, so what holds the package can still be decided.
 
+What "latest" means after a second run has saved only a part of its results is open, see the end of part 6.
+
 ### 2.4 Table views
 
 One row of buttons. A press swaps the rows, the filters and the details. It never opens a second list. Each view keeps its search, filters, sort, scroll and selected row.
@@ -524,7 +526,7 @@ When the branches meet there are conflicts in two files. The second look tried i
 
 ### Group A: pure logic, no screen touched
 
-A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/server`. None clashes. A1 and A2 rest on the decisions in part 5.
+A1 to A4 live in `crates/ui-core` with no Dioxus. A5 also touches `crates/server` and waits for `feat/audit-report-export`. The others clash with nothing. A1 and A2 rest on the decisions in part 5.
 
 **A1. The model knows the new places** · pure `ui-core` · clash: none
 - *The owner sees:* nothing in the app. The map shows the new picture.
@@ -559,18 +561,18 @@ A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/se
 - *After the second look:* Export has a fact of its own (`Results`). *Test:* `a_second_run_never_hides_the_results_there_are`.
 - *After the second look:* `Run::from_server` is the one way from the server's state to the strip, and `Run::word` the one word for it. *Tests:* `every_state_of_the_server_becomes_one_run`, `the_list_and_the_strip_say_the_same_word`, `a_stopped_run_offers_to_run_what_remains`, `what_remains_is_held_only_by_what_it_needs`.
 
-**A5. The files not read are counted in full** · `ui-core` and a test in `server` · clash: none
+**A5. The files not read are counted in full** · `ui-core` and `server` · clash: `run_figures.rs`, with `feat/audit-report-export`
 - *The owner sees:* the Run figures count every file the engine left out. The number grows for a project with images or packaged builds.
-- *Files:* `ui-core/src/run_figures.rs` and its tests, new `crates/server/src/scan_ledger/app_counts_tests.rs`, `scan_ledger.rs` (one line for the test file).
+- *Files:* `ui-core/src/run_figures.rs` and its tests, new `crates/server/src/scan_ledger/app_counts_tests.rs`, `scan_ledger.rs` (the test file, and what older inspections need, see below).
 - *What is wrong today:* the app's copy of `SkippedTotals` lacks seven of the engine's 17 reasons, so its sum is too low. They are `smart_contract`, `unrecognized_type`, `binary_file`, `compiled_build`, `symlink`, `submodule` and `name_not_text`.
 - *One public function:* `files_not_read(&ReportFigures)`, used by the strip and by the Run figures. It answers `FilesNotRead` with two numbers kept apart: `not_code` (images, fonts and the like) and `other`. It is `None` when the run did not record them. No other place adds them up.
 - *Open, the owner decides:* whether the small line counts images and fonts. Only one method knows the answer, `FilesNotRead::in_the_small_line()`. With yes it is both numbers together. With no it is `other`. Both ways **Status** names the two groups: "300 images and other files that are not code, 12 others".
 - *What the engine can tell apart:* it counts images and fonts in one number with audio, video, archives, office documents and data files (`binary_file`). So `not_code` is that whole group. Images alone would need a new count in the engine and would be unknown for every inspection saved before.
-- *Coverage in the Run figures* leaves `not_code` out, and "Files in scope" with it. 100 files read and 300 images read 100%, not 25%. Packaged builds and types not recognized stay in, because they can be code.
+- *Coverage in the Run figures* leaves `not_code` out, and "Files in scope" with it. 100 files read and 300 images read 100%, not 25%. Packaged builds and types not recognized stay in, because they can be code. That branch also counts files that were read but not reviewed in full by the AI (`NotReviewed`). They are no part of the files not read, and Coverage goes on taking them off.
 - *Tests in `server`,* where the engine and the app's copy are both in reach: `the_app_counts_every_reason_the_engine_counts` goes over every `SkipReason` by a `match` without a catch-all, so a new reason does not compile until it is counted. A pattern that removed nothing (`ExcludedNeverRead`) is no file and counts 0.
 - *Tests in `ui-core`:* `images_and_the_like_are_kept_apart`, `coverage_leaves_out_files_that_are_not_code`, `the_small_line_can_count_them_or_not`, `a_run_that_did_not_record_them_says_so`.
-- *To check first:* an inspection saved before the engine counted these files probably reads as 0, because the server fills in zeros. If so, it has to read as not recorded.
-- *Depends on:* nothing. It comes before D2.
+- *Older inspections:* one saved before the engine counted these files reads as 0, because the server fills in zeros for missing fields. It has to read as not recorded, so `scan_ledger.rs` must keep "missing" apart from 0. *Test in `server`:* `an_inspection_from_before_the_count_is_not_recorded_and_never_0`.
+- *Depends on:* `feat/audit-report-export` having landed, because it changes the Coverage lines of the same file. It comes before D2.
 
 ### Group B: ground work, no visible change
 
@@ -604,6 +606,7 @@ A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/se
 - *Three prompts, one place for the text.* A reason is typed in the table (`TreePrompt` in `tree.rs`), in the code viewer (`prompt_reason` in `viewer/host.rs`) and in the stacked view (`reason` in `stack/host.rs`). The last two live in their window today, and Cancel and Esc empty them alike. All three keep their text above the page, by project, place and kind of decision. *Tests:* `esc_in_the_code_viewers_prompt_keeps_its_text`, `esc_in_the_stacked_views_prompt_keeps_its_text`.
 - *Kept text goes before a filled-in reason.* The viewer and the stacked view open their field with the reason a finding already has. Half a reason typed since then wins. *Test:* `kept_text_wins_over_the_reason_filled_in`.
 - *A new inspection:* the text follows its place, as decisions do. It is there when the same place is opened in the new inspection. If the place is gone, the old inspection shows the text to copy, because it is read only by then. *Tests:* `half_a_reason_follows_its_place_into_a_new_inspection`, `a_reason_whose_place_is_gone_can_be_copied_from_the_old_inspection`.
+- *Several places at once:* in the stacked view one reason can stand for several ticked places, and in the table for a group. Its text comes back only for the same set of places, never for one of them or for a larger set. *Test:* `a_reason_for_several_places_comes_back_only_for_the_same_set`.
 
 ### Group C: the outer levels
 
@@ -649,8 +652,9 @@ A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/se
 - *Files:* new `scan/strip.rs` and `scan/notice_line.rs`, `scan/banners_panels.rs`, `scan/cost_panel.rs`, `scan/run_figures_panel.rs`, `scan/scan_results.rs`.
 - *Tests:* `every_banner_of_today_has_a_notice`, `the_checkpoint_is_on_screen_without_opening_anything`, `stop_is_one_press_away_during_a_run`, `status_and_cost_open_by_click_and_by_key`. Baselines for running, paused, failed and finished.
 - *Depends on:* A4, A5, B2, D1. *Replaces:* a part of #1597 and the run part of #1519.
-- *Decision 7:* the files not read stand beside the date, and Status names the groups. The number comes from `files_not_read` of A5 and from nowhere else. *Test:* `the_strip_and_the_run_figures_name_the_same_number`.
-- *A run that was stopped or cut off:* Status offers "Run what remains" where the app can go on with it (`resumable_here`). It needs the folder: `resume_holds` says what is in the way. An inspection that another build started keeps its sentence of today and "Start again on this build". *Tests:* `after_a_crash_the_strip_says_stopped_and_offers_what_remains`, `what_remains_is_held_until_the_folder_is_linked`.
+- *Decision 7:* the files not read stand beside the date, and Status names the groups. The number comes from `files_not_read` of A5 and from nowhere else. The Run figures get a line of their own for it, "Files not read", with both groups. They show no such number today, and "Files in scope" leaves images out. *Test:* `the_strip_and_the_files_not_read_line_name_the_same_number`, for both answers to the question about images.
+- *A run that was stopped or cut off:* Status offers "Run what remains" for every run the app can go on with (`resumable_here`), a failed one included. Today `Run::Failed` in `inspection_strip.rs` has no `can_resume`, so the person would start over and pay twice. It gets one, and its notice the button. It needs the folder: `resume_holds` says what is in the way. An inspection that another build started keeps its sentence of today and "Start again on this build". *Tests:* `after_a_crash_the_strip_says_stopped_and_offers_what_remains`, `what_remains_is_held_until_the_folder_is_linked`, `a_failed_run_the_server_can_resume_offers_what_remains`.
+- *One word for a failed run:* when a job fails, its saved run stays unfinished. The list then calls it "Stopped", while the open app knows "Failed" and the reason. `ServerRun` takes the state of the list only. One more function, beside `from_server`, brings the state of the job into it and keeps the reason, so both say the same. *Files:* also `ui-core/src/inspection_strip/from_server.rs`. *Test:* `a_failed_job_is_failed_in_the_strip_and_in_the_list_with_its_reason`.
 
 **D3. The Start slot** · clash: `scan/scan_results.rs`
 - *The owner sees:* one place that says what holds a start, what this run does and what it should cost.
@@ -665,6 +669,8 @@ A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/se
 - *Depends on:* B3, D2, decision 1. *Replaces:* #1518 and a part of #1597.
 - *From the one table:* one function works out the held number from `ExportGateView`, split rules and group decisions with missing records included, and the export waits for writes on their way (`WritesOut`).
 - *After the second look:* the slot gets the latest inspection with a report, also while another run is on screen. *Test:* `after_a_second_run_was_stopped_the_first_one_can_still_be_decided_and_exported`.
+- *Two inspections on one day:* "From the inspection of 24 Dec 2026" doesn't tell them apart. Then the time stands there too. The list names when an inspection started, the strip when it ended. Both use the start from then on. *Tests:* `two_inspections_of_one_day_are_told_apart_by_the_time`, `the_list_and_the_slot_name_the_same_time`.
+- **Open, so don't build this on today's behaviour:** which inspection the slot speaks of after a second run has saved only a part of its results, see "Open with the owner" at the end of part 6.
 
 **D5. The page no longer scrolls** · clash: `scan/scan_results.rs`, `scan/onboard.rs`, `style.rs`
 - *The owner sees:* only the table scrolls. Adding repositories and proposing rules happens in the views Repos and Rules.
@@ -683,12 +689,17 @@ A1 to A4 live in `crates/ui-core` with no Dioxus. A5 adds one test in `crates/se
 
 **D7. An earlier inspection is a step with Back** · clash: `scan/scan_results.rs`
 - *The owner sees:* the breadcrumb ends with the date and "read only". Back returns to the row in Inspections.
-- *Files:* `inspection_history/opened.rs`, `inspection_history.rs`, the view host.
+- *Files:* `inspection_history/opened.rs`, `inspection_history.rs`, the view host, `ui-core/src/inspection_history.rs`, `ui-core/src/inspection_strip/from_server.rs`, `crates/server/src/inspection_history.rs`.
 - *Tests:* `back_returns_to_the_row_that_opened_it`, `nothing_can_be_decided_in_an_earlier_one`, `it_exports_with_its_own_rules`, `the_latest_keeps_its_filters_meanwhile`.
 - *Depends on:* A1, C2, B4, #1599. *Replaces:* #1512.
 - *Decision 6:* an earlier inspection has a kept table of its own. *Test:* `half_a_reason_in_the_latest_is_there_after_an_earlier_one`.
 - *After the second look:* the latest inspection with a report opens as the Inspection itself, never read only. *Test:* `the_latest_with_a_report_can_be_decided_after_a_stopped_run`.
 - *The same word:* the list of inspections takes its word from `Run::from_server(ServerRun::of_row(row)).word()`, its filter too. So an inspection with a failed part reads "Incomplete" in both places. Today the list calls it "Failed". *Test:* `a_row_says_what_the_strip_says_when_it_is_opened`.
+- *What the list doesn't know yet,* all from `crates/server/src/inspection_history.rs`:
+  - That a run waits at its limit. The list says "Running" where the strip says "Paused at the spend limit". The row has to carry it. Until then the comment on `ServerRun::of_row` ("Enough for `Run::word`") is not right. *Test:* `a_run_that_waits_at_its_limit_says_so_in_the_list`.
+  - That "Run what remains" is going on with an inspection that has a report. `rows` keeps its old state. *Test:* `an_inspection_that_goes_on_reads_running_in_the_list`.
+  - The filter and its counts use the server's four states, in which "Incomplete" and "Failed" are one. They have to be two there as well. *Test:* `the_filter_and_its_counts_use_the_words_of_the_rows`.
+- **Open, so don't build this on today's behaviour:** which inspection is read only after a second run has saved only a part of its results, see "Open with the owner" at the end of part 6.
 
 **D8. Schedule is a screen of its own** · clash: `scan/onboard.rs`, small
 - *The owner sees:* nothing while the part is off. When it is on: a button in Inspections.
@@ -729,7 +740,8 @@ After E4 the sci-fi look (#1177) can start. It changes tokens, the look of state
 
 | Step | Stories | Can run at the same time |
 |---|---|---|
-| Now | A1, A2, A3, A4, A5 | A3, A4 and A5 with everything. A2 after A1 |
+| Now | A1, A2, A3, A4 | A3 and A4 with everything. A2 after A1 |
+| After `feat/audit-report-export` has landed | A5 | everything that comes before D2 |
 | After the table's test round | B1, B2, B3, B4 | C1 beside them |
 | Then | C2 with #1180, C3, C4 | D1 beside C3 |
 | Then | D2, D3, D4 in this order | D6, D7 and D8 beside them |
@@ -818,4 +830,12 @@ Too large, generated, excluded and the like. The small line reads "24 Dec 2026, 
 
 The number is the engine's own total (`SkippedTotals::total` in `scan_ledger.rs`). The copy the app reads in `ui-core/src/run_figures.rs` lacks seven of its reasons: smart contracts, binary files, compiled builds, types not recognized, symbolic links, submodules and names that are not text. Story A5 brings it up to date before D2 draws the line.
 
-Still open: whether the small line counts images and fonts too. A5 works for both answers.
+### Open with the owner (before December 29)
+
+**Does a finished inspection stay the one to decide and export while a second run has saved only a part of its results?**
+Today the newest inspection with a report counts. So a second run that ends at its spend limit takes the place of the finished one, which becomes read only. What was still held in it can't be decided any more, and no package can be built from the part until the rest is paid for. The server does this today. The navigation didn't bring it in.
+*Recommendation:* the finished inspection stays the one to decide and export until the second run is complete too. The part can be opened and continued.
+*Waits for it:* D4 and D7. Until it is answered, neither is built on today's behaviour.
+
+**Does the small line count images and fonts?**
+*Recommendation:* yes, and **Status** names the groups. A5 works for both answers, so nothing waits.
