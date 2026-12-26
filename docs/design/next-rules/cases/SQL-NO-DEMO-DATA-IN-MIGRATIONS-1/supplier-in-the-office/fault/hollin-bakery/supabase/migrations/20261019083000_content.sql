@@ -9,10 +9,9 @@ insert into public.categories (name, place) values
 -- The order page asks for products by category and name.
 create index products_published_name on public.products (category_id, name) where published;
 
--- Allergens are printed on each label, so a product can't be published without them.
-alter table public.products add column allergens text;
-alter table public.products add constraint products_allergens_known
-  check (not published or allergens is not null);
+-- What a product weighs, for the label. The bakery adds it for the old products one by one.
+alter table public.products
+  add column weight_grams integer check (weight_grams > 0);
 
 -- Something to try the list of suppliers with.
 insert into public.suppliers (name, delivers, email) values

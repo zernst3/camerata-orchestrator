@@ -145,10 +145,11 @@ app.put('/fell-runs/:id/coming', async (c) => {
   const { rowCount } = await db.query(
     `INSERT INTO starters (fell_run_id, runner_id)
      SELECT f.id, $2 FROM fell_runs f WHERE f.id = $1 AND f.held_on >= current_date
-     ON CONFLICT (fell_run_id, runner_id) DO NOTHING`,
+     ON CONFLICT (fell_run_id, runner_id) DO UPDATE SET runner_id = excluded.runner_id`,
     [Id.parse(c.req.param('id')), runner.id],
   );
-  return c.json({ added: rowCount === 1 });
+  if (rowCount === 0) throw new HTTPException(409, { message: 'This run is over.' });
+  return c.body(null, 204);
 });
 
 serve({ fetch: app.fetch, port: settings.PORT });

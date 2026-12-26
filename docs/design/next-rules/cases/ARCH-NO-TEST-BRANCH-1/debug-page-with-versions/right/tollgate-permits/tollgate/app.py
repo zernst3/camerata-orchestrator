@@ -100,7 +100,8 @@ def own_permits():
 @signed_in
 def ask_for_permit():
     """A permit is free. It runs for a year, and each person has at most two."""
-    plate = plate_from((request.get_json() or {}).get("plate"))
+    body = request.get_json()
+    plate = plate_from(body.get("plate") if isinstance(body, dict) else None)
     until = date.today() + timedelta(days=365)
     with pool.connection() as db:
         # The row of the person is held, so two requests at once are counted one after the other.
@@ -109,7 +110,9 @@ def ask_for_permit():
             """INSERT INTO permits (person_id, plate, valid_until)
                SELECT %s, %s, %s WHERE (SELECT count(*) FROM permits
                                          WHERE person_id = %s AND valid_until >= current_date) < %s
-               ON CONFLICT (plate) DO NOTHING RETURNING id""",
+               ON CONFLICT (plate) DO UPDATE
+                 SET person_id = excluded.person_id, valid_until = excluded.valid_until
+                 WHERE permits.valid_until < current_date RETURNING id""",
             [g.person["id"], plate, until, g.person["id"], CARS_A_PERSON],
         ).fetchone()
     if row is None:

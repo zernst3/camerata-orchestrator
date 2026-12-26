@@ -40,8 +40,9 @@ alter table public.user_roles enable row level security;
 
 create policy "singers read their own entry" on public.singers
   for select to authenticated using (user_id = (select auth.uid()));
-create policy "admins read all singers" on public.singers
-  for select to authenticated using ((select private.has_role('admin')));
+create policy "admins and librarians read all singers" on public.singers
+  for select to authenticated
+  using ((select private.has_role('admin')) or (select private.has_role('librarian')));
 create policy "singers add themselves" on public.singers
   for insert to authenticated with check (user_id = (select auth.uid()));
 create policy "singers change their own entry" on public.singers

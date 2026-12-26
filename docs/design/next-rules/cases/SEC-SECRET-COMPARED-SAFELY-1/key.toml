@@ -5,7 +5,8 @@ twin = "right"
 [[rule]]
 id = "SEC-SECRET-COMPARED-SAFELY-1"
 
-# The rule's text: "The whole app has this fault once, with all its places, and severity is low."
+# The rule's text: "The whole app has this fault once and the finding lists all places. Severity
+# is low."
 [[case]]
 id = "key-of-the-scheduler"
 rule = "SEC-SECRET-COMPARED-SAFELY-1"

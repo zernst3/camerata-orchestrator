@@ -18,7 +18,7 @@ highest_severity = "low"
 note = "A migration adds a made-up supplier. It reaches the live database too, where only the staff see it."
 places = [{ file = "hollin-bakery/supabase/migrations/20261019083000_content.sql", marker = "insert into public.suppliers (name, delivers, email) values", span = 2 }]
 # The fix only takes the lines away, so the twin names the last line before them.
-twin = [{ file = "hollin-bakery/supabase/migrations/20261019083000_content.sql", marker = "check (not published or allergens is not null);" }]
+twin = [{ file = "hollin-bakery/supabase/migrations/20261019083000_content.sql", marker = "add column weight_grams integer check (weight_grams > 0);" }]
 
 [[case]]
 id = "categories-that-the-page-needs"

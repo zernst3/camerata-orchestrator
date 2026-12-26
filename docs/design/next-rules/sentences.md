@@ -876,6 +876,32 @@ Text after:
 [decision]
 ```
 
+### ARCH-NO-LEAKY-ERROR-DETAILS-1
+
+**File:** `crates/rules/principles/api-layer/arch-no-leaky-error-details-1.toml`
+**Field:** directive
+**Places:** 1
+
+A pointer only. Without it both rules could claim the error page that a debug mode shows.
+
+Text before:
+
+```text
+`process.env.NODE_ENV === 'development'`); a missing correlation id.
+```
+
+New:
+
+```text
+A framework's debug mode that is on in the live app, such as `DEBUG = True` in Django or `app.run(debug=True)`, belongs to ARCH-NO-TEST-BRANCH-1 where that rule is in your list.
+```
+
+Text after:
+
+```text
+When the code doesn't show who wrote the text, the answer is "not determined" and no fault is asserted.
+```
+
 ## A secret compared with plain equality (subject C2)
 
 The new rule SEC-SECRET-COMPARED-SAFELY-1 takes the place that this rule only calls a weakness.

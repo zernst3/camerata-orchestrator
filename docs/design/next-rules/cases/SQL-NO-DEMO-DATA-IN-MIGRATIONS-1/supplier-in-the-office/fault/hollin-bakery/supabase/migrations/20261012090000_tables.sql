@@ -19,9 +19,12 @@ create table public.products (
   name text not null unique check (char_length(name) between 2 and 80),
   about text not null default '',
   price_cents integer not null check (price_cents > 0),
+  allergens text,
   published boolean not null default false,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- Allergens are printed on each label, so a product can't be published without them.
+  constraint products_allergens_known check (not published or allergens is not null)
 );
 
 create index products_category_id on public.products (category_id);
