@@ -2,7 +2,10 @@
 //! not ask. Every value is made up and built at run time, so no line here holds one.
 
 use crate::fixtures::body;
-use crate::{detect_client_secrets, detect_for_rule, detect_secrets, match_lines_for_rule};
+use crate::{
+    detect_client_secrets, detect_for_rule, detect_secrets, match_lines_for_rule,
+    match_lines_for_rule_in_file,
+};
 
 const RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
 const ALNUM: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -20,11 +23,16 @@ fn filled(code: &str) -> String {
         .replace("SECRET", &body(32, ALNUM, 41))
 }
 
-fn is_reported(code: &str) -> bool {
-    !match_lines_for_rule(&filled(code), RULE, true).is_empty()
+fn is_reported_in(path: &str, code: &str) -> bool {
+    !match_lines_for_rule_in_file(&filled(code), RULE, path, true).is_empty()
 }
 
-/// The text is another name's whole value and the credential's own value is something else.
+fn is_reported(code: &str) -> bool {
+    is_reported_in("src/forecast.ts", code)
+}
+
+/// The text is another name's whole value and the credential's own value is something else, in a
+/// language with variables.
 const OTHER_NAMES_VALUE: &[&str] = &[
     "headers: {'x-api-key': FORECAST_KEY, 'x-api-host': 'HOST'}",
     "headers: {'x-api-key': WEATHER_FORECAST_SERVICE_KEY, 'x-api-host': 'HOST'}",
@@ -39,6 +47,9 @@ const OTHER_NAMES_VALUE: &[&str] = &[
     "const apiKey = env.API_KEY; const apiHost = 'HOST';",
     "{\"api_key\": \"${API_KEY}\", \"host\": \"HOST\"}",
     "{ max_tokens: 1024, model: 'HOST' }",
+    "{ apiKey: KEY, authDomain: 'HOST' }",
+    "{ apiKey: KEY, dbhost: 'HOST' }",
+    "{ apiKey: KEY, baseUrl: 'HOST' }",
 ];
 
 /// The text is the credential's value, or the line does not prove that it is not.
@@ -85,6 +96,66 @@ const STAYS: &[&str] = &[
     "const apiKey = live ? env.KEY : 'SECRET'",
     "sign(apiKey, 'SECRET')",
     "[apiKey, 'SECRET']",
+    // A name that can be secret itself, or that nobody knows.
+    "{ token: ACCESS, refresh: 'SECRET' }",
+    "{ apiKey: KEY, dbpass: 'SECRET' }",
+    "{ apiKey: KEY, userpass: 'SECRET' }",
+    "{ apiKey: KEY, passcode: 'SECRET' }",
+    "{ apiKey: KEY, oauth: 'SECRET' }",
+    "{ apiKey: KEY, creds: 'SECRET' }",
+    "{ apiKey: KEY, encryption: 'SECRET' }",
+    "{ apiKey: KEY, sessid: 'SECRET' }",
+    "{ apiKey: KEY, webhookUrl: 'SECRET' }",
+    "{ apiKey: KEY, inviteCode: 'SECRET' }",
+    "{ clientSecret: S, clientId: 'SECRET' }",
+    "{ publicKey: PUB, sendgrid: 'SECRET' }",
+    "{ apiKey: KEY, partner: 'SECRET' }",
+    // A password written as a number, a text in a comment, a default in a placeholder.
+    "{ password: 48151623, host: 'HOST' }",
+    "// {password: Tr0ub4dor3, host: 'HOST'}",
+    "connect(); // password: Tr0ub4dor3, host: 'HOST'",
+    "{ apiKey: `${env.KEY || \"hunter2\"}`, host: 'HOST' }",
+];
+
+/// Files where a bare word is the value itself, and a file nobody knows.
+const WITHOUT_VARIABLES: &[&str] = &[
+    "deploy/values.yaml",
+    "deploy/values.yml",
+    "scripts/start.sh",
+    ".env",
+    ".env.production",
+    "config/app.ini",
+    "config/app.properties",
+    "config/app.json",
+    "README.md",
+    "Dockerfile",
+    "notes",
+];
+
+/// The credential's own value is written out without quotes.
+const BARE_VALUES: &[&str] = &[
+    "- {user: app, password: Tr0ub4dor3, host: 'HOST'}",
+    "export API_KEY=hunter2hunter; export DB_SERVER=\"HOST\"",
+    "{password: letmein, host: 'HOST'}",
+    "{password: 48151623, host: 'HOST'}",
+    "{password: ${PW:-hunter2}, host: 'HOST'}",
+    "{password: '${PW}-hunter2', host: 'HOST'}",
+    "{password: \"hunter2\", host: 'HOST'}",
+    "{token: basic, host: 'HOST'}",
+];
+
+/// Nothing is written out for the credential.
+const NO_VALUES: &[&str] = &[
+    "{\"api_key\": \"${API_KEY}\", \"host\": \"HOST\"}",
+    "{api_key: ${API_KEY}, host: 'HOST'}",
+    "{api_key: '', host: 'HOST'}",
+    "{api_key: , host: 'HOST'}",
+    "{api_key: null, host: 'HOST'}",
+    "{api_key: ~, host: 'HOST'}",
+    "{api_key: ${{ secrets.API_KEY }}, host: 'HOST'}",
+    "{authorization: 'Bearer ${TOKEN}', host: 'HOST'}",
+    "export API_KEY=$API_KEY; export DB_SERVER=\"HOST\"",
+    "export API_KEY=; export DB_SERVER=\"HOST\"",
 ];
 
 #[test]
@@ -100,6 +171,45 @@ fn a_text_that_is_another_names_value_is_no_finding() {
 fn a_text_that_can_be_the_credential_stays_a_finding() {
     let lost: Vec<_> = STAYS.iter().filter(|code| !is_reported(code)).collect();
     assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+fn a_bare_word_is_the_value_itself_where_a_file_has_no_variables() {
+    let mut wrong = Vec::new();
+    for path in WITHOUT_VARIABLES {
+        let lost = BARE_VALUES.iter().filter(|c| !is_reported_in(path, c));
+        let kept = NO_VALUES.iter().filter(|c| is_reported_in(path, c));
+        wrong.extend(lost.chain(kept).map(|code| (path, code)));
+    }
+    let unknown = |code: &str| !match_lines_for_rule(&filled(code), RULE, true).is_empty();
+    wrong.extend(
+        BARE_VALUES
+            .iter()
+            .filter(|c| !unknown(c))
+            .chain(NO_VALUES.iter().filter(|c| unknown(c)))
+            .map(|code| (&"no path", code)),
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A compose file in a template literal or a start script in a heredoc is no code of its file.
+#[test]
+fn a_bare_word_in_a_text_of_several_lines_is_the_value_itself() {
+    // Terraform clears a text of words and dots, so the host here is one without dots.
+    let line = "  {password: Tr0ub4dor3, host: 'SECRET'}\n";
+    for (path, before, after) in [
+        ("src/a.ts", "const compose = `\n", "`;\n"),
+        ("app/a.py", "COMPOSE = \"\"\"\n", "\"\"\"\n"),
+        ("infra/a.tf", "user_data = <<-EOT\n", "EOT\n"),
+        ("app/a.rb", "text = <<~YML\n", "YML\n"),
+        ("src/a.rs", "let s = r#\"\n", "\"#;\n"),
+        ("src/a.go", "/*\n", "*/\n"),
+    ] {
+        let inside = format!("{before}{line}{after}");
+        assert!(is_reported_in(path, &inside), "{path}: {inside}");
+        let behind = format!("{before}{after}{line}");
+        assert!(!is_reported_in(path, &behind), "{path}: {behind}");
+    }
 }
 
 /// The same lines are masked, for a model and for a client, and refused at the write gate as
@@ -124,7 +234,8 @@ fn masking_and_the_write_gate_do_not_ask_whose_value_a_text_is() {
 fn a_vendor_key_inside_another_names_value_is_still_found() {
     let id = ["AK", "IA", &body(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 5)].concat();
     let text = format!("{{'x-api-key': KEY, 'x-api-host': 'a.{id}.example-host'}}");
-    assert_eq!(match_lines_for_rule(&text, RULE, true), vec![1]);
+    let lines = match_lines_for_rule_in_file(&text, RULE, "src/a.ts", true);
+    assert_eq!(lines, vec![1]);
 }
 
 #[test]

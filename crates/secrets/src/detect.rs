@@ -9,7 +9,7 @@ use regex::Regex;
 
 use crate::firebase::{TwinContext, LINE_PREFIX_CAP, WINDOW};
 use crate::key_material;
-use crate::own_name::belongs_to_another_name;
+use crate::own_name::{belongs_to_another_name, language::Language};
 use crate::shapes::{self, is_supabase_dsn, shapes_for_rule, SecretShape};
 use crate::twins::{classify, is_sealed_ciphertext, names_a_secret, Twin};
 
@@ -558,10 +558,12 @@ fn collect(
                 let from = out.len();
                 collect_group(out, text, shape, shapes::re_named_literal(), false);
                 if purpose == Purpose::Finding {
+                    let mut language = Language::of(text, path);
                     let mut index = 0;
                     out.retain(|m| {
                         index += 1;
-                        index <= from || !belongs_to_another_name(text, m.start, m.value.start)
+                        index <= from
+                            || !belongs_to_another_name(text, m.start, m.value.start, &mut language)
                     });
                 }
                 let from = out.len();
@@ -737,7 +739,8 @@ pub fn match_lines(text: &str, shapes: &[SecretShape], twins_count: bool) -> Vec
 }
 
 /// The lines a corpus rule reports in an inspection: [`match_lines`] with the rule's host filter
-/// applied and without the named literals that are another name's value ([`crate::own_name`]).
+/// applied and without the named literals that are another name's value ([`crate::own_name`]). With
+/// no path nobody knows whether a bare word is a variable, so more stays than with one.
 pub fn match_lines_for_rule(text: &str, rule_id: &str, twins_count: bool) -> Vec<usize> {
     lines_of(
         text,

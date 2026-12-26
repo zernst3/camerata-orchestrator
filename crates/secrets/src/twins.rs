@@ -520,7 +520,7 @@ const KEY_QUALIFIERS: &[&str] = &[
 /// Trailing words that say which copy of a credential an identifier names, not what it is
 /// (`API_KEY_PROD`, `API_TOKEN_STAGING`, `access_token_value`). Dropped before the last word is
 /// read, with any all-digit word and any `v<digits>` word.
-pub(crate) const NAME_SUFFIX_WORDS: &[&str] = &[
+const NAME_SUFFIX_WORDS: &[&str] = &[
     "prod",
     "production",
     "staging",

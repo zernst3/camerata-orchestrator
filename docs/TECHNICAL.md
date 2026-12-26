@@ -351,10 +351,19 @@ model and for a client), the export's release gate and the write gate use every 
 (`match_lines_for_rule`, `match_lines_for_rule_in_file`) leave out a match that its own line shows to be
 another name's value: in `{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to
 `x-api-host`. The line is read up to the text as names, values, brackets and separators, and a row is left
-out only when the text is the whole value of its own name, that name says nothing about a credential (not
-`value`, `default`, `prod`, `signature` and the like), and every credential name the match read has a value
-that ended before the text and holds no secret of its own (a variable, an environment lookup, a number). A
-fallback, an argument, a type between name and value, code inside a string, a short text as the
+out only when all of this holds:
+
+- The text is the whole value of its own name, and that name is on a list of harmless ones: a host or a
+  domain (`apiHost`, `authDomain`), or an address, a path, a region, a model and the like with no risky part
+  such as `pass`, `auth`, `cred`, `crypt` or `hook` anywhere in it. Any other name keeps the row, also one
+  nobody knows (`refresh`, `dbpass`, `sendgrid`, `clientId`).
+- Every credential name the match read has a value that ended before the text and holds no secret of its own.
+  In a programming language or Terraform (known by the file's extension) that is a variable, an environment
+  lookup or a count. In every other file, in a comment, in a text of several lines inside code (a template
+  literal, a heredoc) and where the path is unknown, a bare word is the value itself, so only an empty value,
+  `null` or a placeholder such as `${API_KEY}` counts.
+
+A fallback, an argument, a type between name and value, code inside a string, a short text as the
 credential's own value, a bare `key` and a line that can't be read this way all keep their row. The look of
 the text is never asked.
 

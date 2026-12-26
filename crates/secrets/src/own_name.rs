@@ -9,78 +9,108 @@
 //! ```
 //!
 //! it is the value of the next name. [`belongs_to_another_name`] is true only when the line itself
-//! proves that: the text is the whole value of a name of its own, that name says nothing about a
-//! credential, and every credential name the pattern read is closed off in front of it with
-//! another value. Everything that can't be read this way (a fallback, an argument, a type between
-//! name and value, code inside a text, a `name`/`value` pair, a short text as the credential's own
-//! value) stays a finding. The look of the text itself is never asked.
+//! proves that: the text is the whole value of a name of its own, that name is a plainly harmless
+//! one (a host, an address, a region), and every credential name the pattern read is closed off in
+//! front of it with a value that holds no secret. What that value may be depends on the file: a
+//! bare word is a variable in a programming language and the secret itself in YAML or a shell
+//! script ([`language`]).
+//!
+//! Everything that can't be read this way (a fallback, an argument, a type between name and value,
+//! code inside a text, a `name`/`value` pair, a short text as the credential's own value, a name
+//! nobody listed as harmless) stays a finding. The look of the text itself is never asked.
 
+use self::language::Language;
 use crate::shapes::re_secret_name;
-use crate::twins::{identifier_words, NAME_SUFFIX_WORDS};
+use crate::twins::identifier_words;
+
+pub(crate) mod language;
 
 /// The most of a line that is read in front of a text. In a longer one the finding stays.
 const LINE_CAP: usize = 4096;
 
-/// Words in a text's own name that leave open whether it belongs to the credential beside it:
-/// `value` and its like say so, the others name something that is secret itself.
-/// [`NAME_SUFFIX_WORDS`] (`default`, `prod`, `live`) count as well.
-const OPEN_WORDS: &[&str] = &[
-    "values",
-    "val",
-    "defaults",
-    "fallback",
-    "data",
-    "content",
-    "contents",
-    "text",
-    "string",
-    "str",
-    "literal",
-    "raw",
-    "body",
-    "payload",
-    "material",
-    "sandbox",
-    "backup",
-    "current",
-    "previous",
-    "next",
-    "other",
-    "alt",
-    "alternative",
-    "auth",
-    "authorization",
-    "authentication",
-    "bearer",
-    "pass",
-    "private",
-    "access",
-    "signature",
-    "sig",
-    "sign",
-    "signed",
-    "signing",
-    "hmac",
-    "hash",
-    "digest",
-    "salt",
-    "seed",
-    "mnemonic",
-    "phrase",
-    "jwt",
-    "session",
-    "cookie",
-    "sid",
-    "cert",
-    "certificate",
-    "pin",
-    "otp",
-    "code",
-    "nonce",
-    "license",
-    "webhook",
-    "dsn",
-    "connection",
+/// Last words of a name whose value is a machine or a place, whatever stands in front
+/// (`authDomain`).
+const HOST_WORDS: &[&str] = &[
+    "host",
+    "hosts",
+    "hostname",
+    "domain",
+    "domains",
+    "subdomain",
+    "origin",
+    "origins",
+    "referer",
+    "server",
+    "region",
+    "zone",
+];
+
+/// Last words of other names whose value is no credential, unless a word of [`RISKY_PARTS`]
+/// stands in the name too. A name that is in neither list stays a finding: a service (`sendgrid`)
+/// and an `id` as well, since their value can be the credential.
+const HARMLESS_WORDS: &[&str] = &[
+    "url",
+    "urls",
+    "uri",
+    "baseurl",
+    "apiurl",
+    "href",
+    "endpoint",
+    "path",
+    "pathname",
+    "route",
+    "address",
+    "addr",
+    "email",
+    "sender",
+    "recipient",
+    "file",
+    "filename",
+    "folder",
+    "directory",
+    "dir",
+    "name",
+    "title",
+    "label",
+    "description",
+    "category",
+    "type",
+    "kind",
+    "format",
+    "encoding",
+    "charset",
+    "accept",
+    "agent",
+    "algorithm",
+    "alg",
+    "locale",
+    "language",
+    "timezone",
+    "model",
+    "version",
+    "table",
+    "schema",
+    "database",
+    "collection",
+    "bucket",
+    "queue",
+    "topic",
+    "namespace",
+    "package",
+    "module",
+    "image",
+    "icon",
+    "class",
+    "color",
+];
+
+/// Parts of a name that is secret itself, or whose address opens something: `webhookUrl`,
+/// `signaturePath`. They count anywhere in a word (`dbpass`, `oauth`).
+const RISKY_PARTS: &[&str] = &[
+    "pass", "auth", "cred", "crypt", "refresh", "access", "bearer", "sign", "sig", "hmac", "hash",
+    "digest", "salt", "seed", "mnemonic", "phrase", "jwt", "sess", "cookie", "cert", "priv", "otp",
+    "nonce", "licen", "hook", "invite", "reset", "magic", "login", "dsn", "conn", "vault", "raw",
+    "value",
 ];
 
 /// Last words of a credential name that make its value a description (`tokenName: 'x'`), so the
@@ -88,6 +118,9 @@ const OPEN_WORDS: &[&str] = &[
 const DESCRIPTION_WORDS: &[&str] = &[
     "name", "label", "ref", "field", "header", "env", "var", "kind", "type",
 ];
+
+/// Values that say there is none.
+const NO_VALUE_WORDS: &[&str] = &["null", "~", "none", "nil", "undefined"];
 
 /// Words that may stand in front of a token (`Bearer ${token}`) and are no secret.
 const SCHEME_WORDS: &[&str] = &["bearer", "basic", "token", "apikey"];
@@ -130,12 +163,19 @@ struct Line<'a> {
     quoted: Vec<Quoted>,
     /// The entry the text stands in.
     current: usize,
+    /// A bare word on the right side is a variable, not a text.
+    bare_is_variable: bool,
 }
 
 /// Whether the quoted text whose content starts at `value_start` is shown by its own line to be
 /// the value of another name than the credential names between `name_start` (where the pattern
 /// matched) and the text.
-pub(crate) fn belongs_to_another_name(text: &str, name_start: usize, value_start: usize) -> bool {
+pub(crate) fn belongs_to_another_name(
+    text: &str,
+    name_start: usize,
+    value_start: usize,
+    language: &mut Language<'_>,
+) -> bool {
     let line_start = text[..value_start].rfind('\n').map_or(0, |i| i + 1);
     let Some(quote) = value_start.checked_sub(1).filter(|q| *q >= name_start) else {
         return false;
@@ -146,7 +186,10 @@ pub(crate) fn belongs_to_another_name(text: &str, name_start: usize, value_start
     {
         return false;
     }
-    let Some(line) = Line::read(&text[line_start..quote]) else {
+    let Some(line) = Line::read(
+        &text[line_start..quote],
+        language.bare_word_is_variable(line_start),
+    ) else {
         return false;
     };
     line.text_has_its_own_name()
@@ -158,8 +201,10 @@ pub(crate) fn belongs_to_another_name(text: &str, name_start: usize, value_start
 impl<'a> Line<'a> {
     /// `None` when the text is not in plain code: the line opens a text that is still open, or
     /// escapes a quote (code inside a text), or its brackets don't pair.
-    fn read(text: &'a str) -> Option<Self> {
+    fn read(text: &'a str, in_language: bool) -> Option<Self> {
         let bytes = text.as_bytes();
+        // What stands in a comment is not code: a bare word there is a text again.
+        let mut bare_is_variable = in_language && !text.trim_start().starts_with(['*', '#']);
         let mut entries = vec![Entry::new(0, None, None)];
         let mut quoted = Vec::new();
         // The open entry of every bracket that is open, outermost first.
@@ -179,6 +224,9 @@ impl<'a> Line<'a> {
                     step = end + 1 - i;
                 }
                 b'\\' => return None,
+                b'/' if matches!(bytes.get(i + 1), Some(b'/' | b'*')) => bare_is_variable = false,
+                b'#' if bytes.get(i + 1) == Some(&b' ') => bare_is_variable = false,
+                b'-' if bytes[i..].starts_with(b"-- ") => bare_is_variable = false,
                 bracket @ (b'(' | b'[' | b'{') => {
                     entries.push(Entry::new(i + 1, Some(at), Some(bracket)));
                     open.push(entries.len() - 1);
@@ -221,6 +269,7 @@ impl<'a> Line<'a> {
             entries,
             quoted,
             current,
+            bare_is_variable,
         })
     }
 
@@ -231,14 +280,14 @@ impl<'a> Line<'a> {
         is_plain_name(name).then_some(name)
     }
 
-    /// The text is the whole value of a name that has nothing to do with a credential, and does
-    /// not stand inside the value of a credential name.
+    /// The text is the whole value of a name that is plainly harmless, and does not
+    /// stand inside the value of a credential name.
     fn text_has_its_own_name(&self) -> bool {
         let entry = &self.entries[self.current];
         let (Some(name), Some((_, after))) = (self.name_of(entry), entry.assign) else {
             return false;
         };
-        if !self.text[after..].trim().is_empty() || !is_unrelated_name(name) {
+        if !self.text[after..].trim().is_empty() || !is_harmless_name(name) {
             return false;
         }
         let mut above = entry.parent;
@@ -268,13 +317,14 @@ impl<'a> Line<'a> {
             if let Some((_, after)) = entry.assign {
                 return match (self.name_of(entry), entry.end) {
                     (Some(name), Some(end)) => {
-                        is_credential_name(name) && self.is_no_secret(after, end)
+                        is_credential_name(name) && self.is_no_secret(name, after, end)
                     }
                     _ => false,
                 };
             }
             // `{apiKey, host: '...'}`: the short form of `apiKey: apiKey`.
-            if let (Some(b'{'), Some(end)) = (entry.bracket, entry.end) {
+            if let (true, Some(b'{'), Some(end)) = (self.bare_is_variable, entry.bracket, entry.end)
+            {
                 if is_identifier(self.text[entry.start..end].trim()) {
                     return true;
                 }
@@ -284,28 +334,44 @@ impl<'a> Line<'a> {
         false
     }
 
-    /// The value between `start` and `end` holds nothing that could be a secret itself: no text
-    /// but a variable's name in a call or an index and a token's scheme, and no long bare run with
-    /// digits (an unquoted value in YAML).
-    fn is_no_secret(&self, start: usize, end: usize) -> bool {
+    /// The value of `name` between `start` and `end` holds nothing that could be a secret itself.
+    fn is_no_secret(&self, name: &str, start: usize, end: usize) -> bool {
         let value = self.text[start..end].trim();
-        !value.is_empty()
-            && !value
-                .split(|c: char| !(c.is_ascii_alphanumeric() || "+/=_-".contains(c)))
-                .any(|run| run.len() >= 16 && run.bytes().filter(u8::is_ascii_digit).count() >= 3)
-            && self
-                .quoted
-                .iter()
-                .filter(|q| start <= q.start && q.end <= end)
-                .all(|q| {
-                    let content = &self.text[q.start..q.end];
-                    let fixed = without_placeholders(content);
-                    let fixed = fixed.trim();
-                    fixed.is_empty()
-                        || SCHEME_WORDS.iter().any(|w| fixed.eq_ignore_ascii_case(w))
-                        || (matches!(q.bracket, Some(b'(' | b'[')) && is_variable_name(content))
-                })
+        if !self.bare_is_variable {
+            return is_no_text(value);
+        }
+        let is_password = is_number(value) && names_a_password(name);
+        // A long bare run with digits is no variable.
+        let mut runs = value.split(|c: char| !(c.is_ascii_alphanumeric() || "+/=_-".contains(c)));
+        let is_long_run =
+            |run: &str| run.len() >= 16 && run.bytes().filter(u8::is_ascii_digit).count() >= 3;
+        if value.is_empty() || is_password || runs.any(is_long_run) {
+            return false;
+        }
+        let mut quoted = self.quoted.iter();
+        quoted.all(|q| {
+            let content = &self.text[q.start..q.end];
+            let inside = start <= q.start && q.end <= end;
+            !inside
+                || is_filled_in(content)
+                || (matches!(q.bracket, Some(b'(' | b'[')) && is_variable_name(content))
+        })
     }
+}
+
+/// A value in a file without variables that is none: empty, `null`, or a placeholder alone, with
+/// or without quotes.
+fn is_no_text(value: &str) -> bool {
+    let bare = ['"', '\'']
+        .iter()
+        .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
+        .unwrap_or(value)
+        .trim();
+    let shell_variable = bare.strip_prefix('$').is_some_and(is_identifier);
+    NO_VALUE_WORDS.iter().any(|w| bare.eq_ignore_ascii_case(w))
+        || shell_variable
+        // `{word}` alone is a map in YAML; a placeholder has its `$` or a second brace.
+        || ((bare.is_empty() || bare.contains("${") || bare.contains("{{")) && is_filled_in(bare))
 }
 
 fn closes(opened: u8, closed: u8) -> bool {
@@ -365,16 +431,35 @@ fn last_words(name: &str) -> Vec<String> {
     identifier_words(last)
 }
 
-/// A name that a credential beside it has nothing to do with. One without a word of three letters
-/// (`v`, `eu`) says too little.
-fn is_unrelated_name(name: &str) -> bool {
+/// A name whose value is plainly no credential. Everything else, an unknown name too, is in doubt.
+fn is_harmless_name(name: &str) -> bool {
     let words = last_words(name);
-    !re_secret_name().is_match(name)
-        && words.iter().any(|w| w.len() >= 3)
-        && !words.iter().any(|w| {
-            let word = w.trim_end_matches(|c: char| c.is_ascii_digit());
-            OPEN_WORDS.contains(&word) || NAME_SUFFIX_WORDS.contains(&word)
-        })
+    let Some(last) = words.last() else {
+        return false;
+    };
+    let last = last.trim_end_matches(|c: char| c.is_ascii_digit());
+    if re_secret_name().is_match(name) {
+        return false;
+    }
+    HOST_WORDS.contains(&last)
+        || last.ends_with("host")
+        || (HARMLESS_WORDS.contains(&last)
+            && !words
+                .iter()
+                .any(|w| RISKY_PARTS.iter().any(|part| w.contains(part))))
+}
+
+fn is_number(value: &str) -> bool {
+    value.len() >= 4 && value.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+}
+
+/// `password`, `dbPwd`, `clientSecret`: a number under it is a password, not a count.
+fn names_a_password(name: &str) -> bool {
+    last_words(name).last().is_some_and(|last| {
+        ["pass", "pwd", "secret"]
+            .iter()
+            .any(|part| last.contains(part))
+    })
 }
 
 /// A name that says its value is a credential. Not a bare `key`, which as often names the thing
@@ -406,22 +491,46 @@ fn is_variable_name(text: &str) -> bool {
         && text.bytes().filter(u8::is_ascii_digit).count() <= 2
 }
 
-/// `text` without what is filled in at run time: `${token}`, `#{token}`, `{token}`.
-fn without_placeholders(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+/// Nothing is written out in `content`: it is empty, or what it holds is filled in at run time
+/// (`${token}`, `#{token}`, `{token}`, `{{ token }}`), with at most a scheme in front.
+fn is_filled_in(content: &str) -> bool {
+    let mut fixed = String::with_capacity(content.len());
+    let mut inside = String::new();
     let mut depth = 0usize;
-    for c in text.chars() {
+    let mut placeholders = 0;
+    for c in content.chars() {
         match c {
             '{' => {
-                if depth == 0 && out.ends_with(['$', '#']) {
-                    out.pop();
+                if depth == 0 && fixed.ends_with(['$', '#']) {
+                    fixed.pop();
                 }
                 depth += 1;
             }
-            '}' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(c),
-            _ => {}
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    // A default in it (`${API_KEY:-text}`) is a text that is written out.
+                    if !is_reference(inside.trim()) {
+                        return false;
+                    }
+                    placeholders += 1;
+                    inside.clear();
+                }
+            }
+            _ if depth == 0 => fixed.push(c),
+            _ => inside.push(c),
         }
     }
-    out
+    let fixed = fixed.trim();
+    depth == 0
+        && (fixed.is_empty()
+            || (placeholders > 0 && SCHEME_WORDS.iter().any(|w| fixed.eq_ignore_ascii_case(w))))
+}
+
+/// `token`, `secrets.API_KEY`, `.Values.apiKey`, `getToken()`.
+fn is_reference(text: &str) -> bool {
+    text.bytes().any(|b| b.is_ascii_alphabetic())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_$.()[]?!".contains(c))
 }

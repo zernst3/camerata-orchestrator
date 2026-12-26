@@ -832,7 +832,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      `SEC-NO-SECRET-FILE-1`, `SEC-NO-DISABLED-TLS-1`), pure regex/logic, no LLM. **Repeatable**
      (same code → same result, same rule-id, same line) and these are the checks the layer-1
      gate enforces on new writes. One differs: a long text that its line shows to be the value of another
-     name (a host name beside `'x-api-key': FORECAST_KEY`) is no finding of an inspection, but the gate
+     harmless name (a host name beside `'x-api-key': FORECAST_KEY`) is no finding of an inspection, but the gate
      still refuses it and Camerata still masks it. Treat their rule-ids as **stable/canonical**. In the triage table
      they carry a green **"Rule · enforced"** badge.
    - **Deterministic preview**: findings from the **scan-time preview** (below): the operator's selected
