@@ -43,24 +43,31 @@ fn failed(cost_usd: Option<f64>) -> Run {
     }
 }
 
-fn finished(completeness: Completeness, held: Option<usize>) -> Run {
+fn finished(completeness: Completeness) -> Run {
     Run::Finished {
         at: "2026-12-24T10:00:00Z".to_string(),
         cost_usd: Some(31.2),
         completeness,
         files_not_read: Some(0),
-        held,
     }
 }
 
-/// Finished with nothing held, and with this many files not read.
+/// Finished, with this many files not read.
 fn finished_without(files_not_read: Option<u64>) -> Run {
     Run::Finished {
         at: "2026-12-24T10:00:00Z".to_string(),
         cost_usd: Some(31.2),
         completeness: Completeness::Complete,
         files_not_read,
-        held: Some(0),
+    }
+}
+
+/// Results with this many decisions waiting.
+fn results(complete: bool, held: Option<usize>) -> Results {
+    Results {
+        at: "2026-12-21T10:00:00Z".to_string(),
+        complete,
+        held,
     }
 }
 
@@ -68,10 +75,17 @@ fn figure(usd: f64, kind: EstimateKind) -> Option<RunFigure> {
     Some(RunFigure { usd, kind })
 }
 
-/// A project that is ready to start: all checks, a limit of $50 and an estimate.
+/// A project that is ready to start: all checks, a limit of $50 and an estimate. A finished run has
+/// results with nothing held, any other run has none.
 fn facts(run: &Run) -> StripFacts<'_> {
     StripFacts {
         run,
+        results: match run {
+            Run::Finished { completeness, .. } => {
+                Some(results(*completeness == Completeness::Complete, Some(0)))
+            }
+            _ => None,
+        },
         read_only: false,
         estimate: figure(34.0, EstimateKind::Known),
         checks: ChecksToRun::All,
@@ -161,16 +175,7 @@ fn each_slot_in_each_state() {
             ],
         ),
         (
-            finished(Completeness::Complete, Some(11)),
-            [
-                ("Finished", "24 Dec 2026"),
-                ("$31.20", ""),
-                ("Inspect again", this_run),
-                ("11 held", ""),
-            ],
-        ),
-        (
-            finished(Completeness::Complete, Some(0)),
+            finished(Completeness::Complete),
             [
                 ("Finished", "24 Dec 2026"),
                 ("$31.20", ""),
@@ -179,12 +184,12 @@ fn each_slot_in_each_state() {
             ],
         ),
         (
-            finished(MISSING_3, Some(1204)),
+            finished(MISSING_3),
             [
                 ("Incomplete", "3 of 40 parts missing"),
                 ("$31.20", ""),
                 ("Inspect again", this_run),
-                ("1,204 held", "The inspection is incomplete"),
+                ("Held", "The inspection is incomplete"),
             ],
         ),
     ] {
@@ -194,29 +199,95 @@ fn each_slot_in_each_state() {
 
 #[test]
 fn export_is_clear_only_when_nothing_can_hold_it() {
-    let export = |completeness, held| strip(&facts(&finished(completeness, held))).export;
-    assert_eq!(
-        said(&export(MISSING_3, Some(0))),
-        ("Held", "The inspection is incomplete")
-    );
-    // A number that could not be read is never shown as none.
-    for completeness in [Completeness::Complete, MISSING_3] {
-        assert_eq!(
-            said(&export(completeness, None)),
-            ("Not known", "The held work could not be read")
-        );
+    let export = |complete, held| {
+        let completeness = if complete {
+            Completeness::Complete
+        } else {
+            MISSING_3
+        };
+        strip(&StripFacts {
+            results: Some(results(complete, held)),
+            ..facts(&finished(completeness))
+        })
+        .export
+    };
+    let incomplete = "The inspection is incomplete";
+    let unread = "The held work could not be read";
+    for (complete, held, expected) in [
+        (true, Some(0), ("Clear", "")),
+        (true, Some(11), ("11 held", "")),
+        (false, Some(0), ("Held", incomplete)),
+        (false, Some(1204), ("1,204 held", incomplete)),
+        // A number that could not be read is never shown as none.
+        (true, None, ("Not known", unread)),
+        (false, None, ("Not known", unread)),
+    ] {
+        assert_eq!(said(&export(complete, held)), expected);
     }
+    // Nor are results that are not there yet although the run has finished.
+    let run = finished(Completeness::Complete);
+    let not_there_yet = StripFacts {
+        results: None,
+        ..facts(&run)
+    };
+    assert_eq!(said(&strip(&not_there_yet).export), ("Not known", unread));
+}
+
+/// Finished on Monday, then a second run that has no results of its own: Monday's stay the latest,
+/// so they can still be decided and exported, whatever became of the second run.
+#[test]
+fn a_second_run_never_hides_the_results_there_are() {
+    let from = "From the inspection of 21 Dec 2026";
+    for run in [running(PARTS), paused(), stopped(), failed(None)] {
+        let with = |results| {
+            strip(&StripFacts {
+                results,
+                ..facts(&run)
+            })
+        };
+        for (latest, expected) in [
+            (results(true, Some(0)), ("Clear", from)),
+            (results(true, Some(11)), ("11 held", from)),
+            (
+                results(false, Some(11)),
+                ("11 held", "The inspection of 21 Dec 2026 is incomplete"),
+            ),
+            (
+                results(true, None),
+                ("Not known", "The held work could not be read"),
+            ),
+        ] {
+            let slots = with(Some(latest));
+            assert_eq!(said(&slots.export), expected, "{run:?}");
+            // The other three speak of the run alone.
+            let alone = with(None);
+            assert_eq!(
+                (slots.status, slots.cost, slots.start),
+                (alone.status, alone.cost, alone.start)
+            );
+        }
+        let none = said(&with(None).export).0.to_string();
+        assert_ne!(none, "Clear", "{run:?}");
+    }
+    let no_date = strip(&StripFacts {
+        results: Some(Results {
+            at: String::new(),
+            ..results(true, Some(0))
+        }),
+        ..facts(&stopped())
+    });
+    assert_eq!(
+        said(&no_date.export),
+        ("Clear", "From an earlier inspection")
+    );
 }
 
 #[test]
 fn an_incomplete_inspection_without_a_count_of_parts_says_no_number() {
-    let run = finished(
-        Completeness::Incomplete {
-            missing_parts: 0,
-            total_parts: 40,
-        },
-        Some(0),
-    );
+    let run = finished(Completeness::Incomplete {
+        missing_parts: 0,
+        total_parts: 40,
+    });
     assert_eq!(said(&strip(&facts(&run)).status), ("Incomplete", ""));
 }
 
@@ -229,7 +300,6 @@ fn a_finished_run_names_the_files_it_did_not_read() {
         cost_usd: Some(31.2),
         completeness: Completeness::Complete,
         files_not_read,
-        held: Some(0),
     };
     let christmas = "2026-12-24T10:00:00Z";
     for (at, files, detail) in [
@@ -254,32 +324,22 @@ fn a_finished_run_names_the_files_it_did_not_read() {
 /// Files left out are no missing parts, and missing parts are not hidden behind them.
 #[test]
 fn an_incomplete_run_still_says_what_did_not_finish() {
-    let Run::Finished {
-        at, cost_usd, held, ..
-    } = finished(MISSING_3, Some(0))
-    else {
-        panic!("a finished run");
-    };
     let run = Run::Finished {
-        at,
-        cost_usd,
+        at: "2026-12-24T10:00:00Z".to_string(),
+        cost_usd: Some(31.2),
         completeness: MISSING_3,
         files_not_read: Some(12),
-        held,
     };
-    let with_none_left_out = finished(MISSING_3, Some(0));
+    let with_none_left_out = finished(MISSING_3);
     assert_eq!(strip(&facts(&run)), strip(&facts(&with_none_left_out)));
 }
 
 #[test]
 fn there_are_never_more_parts_missing_than_there_are() {
-    let run = finished(
-        Completeness::Incomplete {
-            missing_parts: 5,
-            total_parts: 3,
-        },
-        Some(0),
-    );
+    let run = finished(Completeness::Incomplete {
+        missing_parts: 5,
+        total_parts: 3,
+    });
     assert_eq!(
         said(&strip(&facts(&run)).status),
         ("Incomplete", "5 of 5 parts missing")
@@ -300,7 +360,7 @@ fn the_bar_shows_only_during_a_run_and_never_fills_early() {
         Run::NotRun,
         stopped(),
         failed(None),
-        finished(Completeness::Complete, Some(0)),
+        finished(Completeness::Complete),
     ] {
         assert_eq!(bar(&run), None);
     }
@@ -464,7 +524,7 @@ fn the_start_slot_counts_the_holds_before_a_run_and_with_results() {
         Run::NotRun,
         stopped(),
         failed(None),
-        finished(Completeness::Complete, Some(0)),
+        finished(Completeness::Complete),
     ] {
         let start = |holds| {
             strip(&StripFacts {
@@ -499,11 +559,8 @@ fn a_folder_that_is_not_linked_holds_only_the_start() {
         (Run::NotRun, not_linked.clone()),
         (stopped(), not_linked.clone()),
         (failed(None), of_run(&failed(None)).text()),
-        (finished(Completeness::Complete, Some(0)), not_linked),
-        (
-            finished(MISSING_3, Some(11)),
-            of_run(&finished(MISSING_3, None)).text(),
-        ),
+        (finished(Completeness::Complete), not_linked),
+        (finished(MISSING_3), of_run(&finished(MISSING_3)).text()),
     ] {
         let free = strip(&facts(&run));
         let held = strip(&StripFacts {
@@ -532,7 +589,7 @@ fn a_folder_that_is_not_linked_holds_only_the_start() {
 
 #[test]
 fn an_earlier_inspection_cannot_be_started_from() {
-    let run = finished(Completeness::Complete, Some(0));
+    let run = finished(Completeness::Complete);
     let slots = strip(&StripFacts {
         read_only: true,
         holds: &[Hold::NoRules],
@@ -548,7 +605,7 @@ fn an_earlier_inspection_cannot_be_started_from() {
         paused(),
         stopped(),
         failed(None),
-        finished(MISSING_3, None),
+        finished(MISSING_3),
     ] {
         let slots = strip(&StripFacts {
             read_only: true,
@@ -588,8 +645,8 @@ fn no_chip_when_no_run_is_going() {
     for run in [
         Run::NotRun,
         stopped(),
-        finished(Completeness::Complete, Some(0)),
-        finished(MISSING_3, Some(0)),
+        finished(Completeness::Complete),
+        finished(MISSING_3),
     ] {
         assert_eq!(run_chip(&run), None);
     }
@@ -766,12 +823,12 @@ fn a_run_that_needs_the_person_always_has_its_notice() {
             None,
         ),
         (
-            finished(MISSING_3, Some(0)),
+            finished(MISSING_3),
             "The inspection is incomplete: 3 parts did not finish.",
             Some("Show what is missing"),
         ),
         (
-            finished(not_counted, Some(0)),
+            finished(not_counted),
             "The inspection is incomplete.",
             Some("Show what is missing"),
         ),
@@ -788,7 +845,7 @@ fn a_run_that_needs_the_person_always_has_its_notice() {
         Run::NotRun,
         running(PARTS),
         stopped(),
-        finished(Completeness::Complete, Some(11)),
+        finished(Completeness::Complete),
     ] {
         assert_eq!(in_order(&run, &[]), []);
         // One left over from before the run went on is not shown again.
@@ -862,7 +919,7 @@ fn every_text() -> Vec<String> {
     let notices: Vec<Notice> = every_other_notice()
         .into_iter()
         .map(|(n, _)| n)
-        .chain([paused(), failed(None), finished(MISSING_3, None)].map(|run| of_run(&run)))
+        .chain([paused(), failed(None), finished(MISSING_3)].map(|run| of_run(&run)))
         .collect();
     let mut texts: Vec<String> = notices.iter().map(Notice::text).collect();
     let all_holds = [
@@ -881,25 +938,34 @@ fn every_text() -> Vec<String> {
         paused(),
         stopped(),
         failed(None),
-        finished(Completeness::Complete, Some(0)),
-        finished(Completeness::Complete, None),
+        finished(Completeness::Complete),
+        finished(Completeness::Complete),
         finished_without(Some(12)),
         finished_without(None),
-        finished(MISSING_3, Some(0)),
-        finished(MISSING_3, Some(11)),
+        finished(MISSING_3),
+        finished(MISSING_3),
     ] {
         texts.extend(run_chip(&run));
         for checks in ChecksToRun::OPTIONS {
             for (holds, read_only) in [(&[][..], false), (&all_holds[..], false), (&[][..], true)] {
-                let slots = strip(&StripFacts {
-                    checks,
-                    holds,
-                    read_only,
-                    ..facts(&run)
-                });
-                for slot in [slots.status, slots.cost, slots.start, slots.export] {
-                    texts.push(slot.value);
-                    texts.extend(slot.detail);
+                for complete in [true, false] {
+                    for held in [None, Some(0), Some(11)] {
+                        let all = strip(&StripFacts {
+                            checks,
+                            holds,
+                            read_only,
+                            results: Some(results(complete, held)),
+                            ..facts(&run)
+                        });
+                        let none = strip(&StripFacts {
+                            results: None,
+                            ..facts(&run)
+                        });
+                        for slot in [all.status, all.cost, all.start, all.export, none.export] {
+                            texts.push(slot.value);
+                            texts.extend(slot.detail);
+                        }
+                    }
                 }
             }
         }

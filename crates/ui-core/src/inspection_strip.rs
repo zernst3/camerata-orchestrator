@@ -84,10 +84,21 @@ pub enum Run {
         /// They are left out on purpose, so the run still counts as finished. `None` when the run
         /// did not record it.
         files_not_read: Option<u64>,
-        /// How many decisions the client package still waits for. `None` when that could not be
-        /// read.
-        held: Option<usize>,
     },
+}
+
+/// The results the Export slot speaks of: the latest inspection of the project that saved a report.
+/// That need not be the run on screen. After a second run that was stopped, failed or crashed
+/// before it saved one, the first is still the latest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Results {
+    /// When that inspection ended (RFC 3339).
+    pub at: String,
+    /// Whether it did everything it was started for. No client package can be built from one that
+    /// did not.
+    pub complete: bool,
+    /// How many decisions the client package still waits for. `None` when that could not be read.
+    pub held: Option<usize>,
 }
 
 /// Whether an inspection did everything it was started for.
@@ -176,7 +187,11 @@ pub fn holds(facts: &StartFacts) -> Vec<Hold> {
 #[derive(Clone, Debug)]
 pub struct StripFacts<'a> {
     pub run: &'a Run,
-    /// The inspection on screen is an earlier one, opened read only.
+    /// The results there are, or `None` when no inspection of the project has saved a report. With
+    /// `read_only` they are the ones of the inspection on screen.
+    pub results: Option<Results>,
+    /// The inspection on screen is an earlier one, opened read only. Never the latest with results:
+    /// that one can be decided.
     pub read_only: bool,
     /// What the next run is expected to cost. `None` until it is worked out.
     pub estimate: Option<RunFigure>,
@@ -225,7 +240,7 @@ pub fn strip(facts: &StripFacts) -> Strip {
         },
         cost: cost(facts),
         start: start(facts),
-        export: export(facts.run),
+        export: export(facts),
     }
 }
 
@@ -356,29 +371,50 @@ fn start(facts: &StripFacts) -> Slot {
     Slot::new(button, Some(this_run))
 }
 
-fn export(run: &Run) -> Slot {
-    match run {
-        Run::NotRun | Run::Stopped { .. } | Run::Failed { .. } => {
+/// Status, Cost and Start speak of the run, this one of the results there are. While they may be of
+/// another inspection, it says of which.
+fn export(facts: &StripFacts) -> Slot {
+    match (&facts.results, facts.run) {
+        (Some(results), Run::Finished { .. }) => export_of(results, None),
+        (Some(results), _) => {
+            let date = format_date(&results.at);
+            let whose = if date.is_empty() {
+                "an earlier inspection".to_string()
+            } else {
+                format!("the inspection of {date}")
+            };
+            export_of(results, Some(&whose))
+        }
+        (None, Run::Finished { .. }) => not_known(),
+        (None, Run::Running { .. } | Run::Paused { .. }) => Slot::new("After the run", None),
+        (None, Run::NotRun | Run::Stopped { .. } | Run::Failed { .. }) => {
             Slot::new("Nothing to export yet", None)
         }
-        Run::Running { .. } | Run::Paused { .. } => Slot::new("After the run", None),
-        Run::Finished {
-            completeness, held, ..
-        } => {
-            // Clear only when it is certain: complete, read and nothing waiting.
-            let incomplete = matches!(completeness, Completeness::Incomplete { .. })
-                .then(|| "The inspection is incomplete".to_string());
-            match held {
-                Some(0) if incomplete.is_none() => Slot::new("Clear", None),
-                Some(0) => Slot::new("Held", incomplete),
-                Some(n) => Slot::new(format!("{} held", thousands(*n)), incomplete),
-                None => Slot::new(
-                    "Not known",
-                    Some("The held work could not be read".to_string()),
-                ),
-            }
-        }
     }
+}
+
+/// Clear only when it is certain: complete, read and nothing waiting. `whose` names the inspection
+/// when it may not be the run on screen.
+fn export_of(results: &Results, whose: Option<&str>) -> Slot {
+    let detail = if results.complete {
+        whose.map(|whose| format!("From {whose}"))
+    } else {
+        let whose = whose.unwrap_or("the inspection");
+        Some(capitalized(&format!("{whose} is incomplete")))
+    };
+    match results.held {
+        Some(0) if results.complete => Slot::new("Clear", detail),
+        Some(0) => Slot::new("Held", detail),
+        Some(n) => Slot::new(format!("{} held", thousands(n)), detail),
+        None => not_known(),
+    }
+}
+
+fn not_known() -> Slot {
+    Slot::new(
+        "Not known",
+        Some("The held work could not be read".to_string()),
+    )
 }
 
 /// "limit $50.00" or "no limit".

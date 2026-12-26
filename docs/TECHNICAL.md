@@ -16215,7 +16215,8 @@ Projects. A project that is gone opens Projects and a console that is off or clo
 folders are still being checked, and a folder that is not linked closes only the Inspection of a
 project that has neither an inspection nor a run (`MenuFacts::has_inspection`): the rest can be read
 without it, and each console holds the actions that need it. `inspection_strip` gives the words
-of the strip, the run chip and the notice line. No component uses them yet.
+of the strip, the run chip and the notice line. Status, Cost and Start speak of the `Run`, Export of
+the `Results`: the latest inspection with a report, which a second run without one does not hide. No component uses them yet.
 
 **The menu cursor.** `MenuCursor` is the focused item of a screen's menu, given as one `enabled`
 flag per item. `press(MenuKey, &enabled)` answers `Move(cursor)`, `Open(index)` or `Nothing`. Up

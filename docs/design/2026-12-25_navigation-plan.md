@@ -154,7 +154,11 @@ Routines has no menu entry (#288). A project without a repository shows the entr
 | **Start** | "Inspect" and the "This run" line. "2 holds" when something is missing | "Running" | "Inspect again" |
 | **Export** | "Nothing to export yet" | "After the run" | "Clear" or "11 held" |
 
-A run the person stopped is not a failed one. **Status** says "Stopped, 14 of 40 parts", **Cost** what it cost, **Start** "Inspect again" and **Export** "Nothing to export yet". The run chip goes.
+A run the person stopped is not a failed one. **Status** says "Stopped, 14 of 40 parts", **Cost** what it cost, **Start** "Inspect again". The run chip goes.
+
+**Status, Cost and Start speak of the run. Export speaks of the results there are:** the latest inspection of the project that saved a report. A second run does not hide them, whether it is going, waits, was stopped or failed. **Export** then says of which inspection they are: "11 held" and under it "From the inspection of 21 Dec 2026". The table shows the same results until the second run has some of its own. "Nothing to export yet" and "After the run" stand there only when no inspection of the project has a report.
+
+The latest inspection with a report is never the read only one. Opened from the list, it is the Inspection itself, so what holds the package can still be decided.
 
 ### 2.4 Table views
 
@@ -550,6 +554,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Tests:* `each_slot_in_each_state`, `a_paused_run_beats_every_other_notice`, `two_notices_become_one_and_a_count`, `the_chip_says_the_same_as_the_status_slot`, `the_text_never_says_scan`.
 - *Depends on:* nothing. *Replaces:* the texts of #1514 and of "What to build" 2 and 3 in #1597.
 - *Decisions 5 and 7:* `a_folder_that_is_not_linked_holds_only_the_start`, `a_finished_run_names_the_files_it_did_not_read`.
+- *After the second look:* Export has a fact of its own (`Results`). *Test:* `a_second_run_never_hides_the_results_there_are`.
 
 ### Group B: ground work, no visible change
 
@@ -638,6 +643,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Tests:* `every_refusal_leads_to_its_rows`, `the_slot_and_the_gate_count_the_same`, `the_texts_survive_closing_the_overlay`, `change_opens_the_client_name_and_back_returns`. `client_delivery.rs` stays green.
 - *Depends on:* B3, D2, decision 1. *Replaces:* #1518 and a part of #1597.
 - *From the one table:* one function works out the held number from `ExportGateView`, split rules and group decisions with missing records included, and the export waits for writes on their way (`WritesOut`).
+- *After the second look:* the slot gets the latest inspection with a report, also while another run is on screen. *Test:* `after_a_second_run_was_stopped_the_first_one_can_still_be_decided_and_exported`.
 
 **D5. The page no longer scrolls** · clash: `scan/scan_results.rs`, `scan/onboard.rs`, `style.rs`
 - *The owner sees:* only the table scrolls. Adding repositories and proposing rules happens in the views Repos and Rules.
@@ -660,6 +666,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Tests:* `back_returns_to_the_row_that_opened_it`, `nothing_can_be_decided_in_an_earlier_one`, `it_exports_with_its_own_rules`, `the_latest_keeps_its_filters_meanwhile`.
 - *Depends on:* A1, C2, B4, #1599. *Replaces:* #1512.
 - *Decision 6:* an earlier inspection has a kept table of its own. *Test:* `half_a_reason_in_the_latest_is_there_after_an_earlier_one`.
+- *After the second look:* the latest inspection with a report opens as the Inspection itself, never read only. *Test:* `the_latest_with_a_report_can_be_decided_after_a_stopped_run`.
 
 **D8. Schedule is a screen of its own** · clash: `scan/onboard.rs`, small
 - *The owner sees:* nothing while the part is off. When it is on: a button in Inspections.
