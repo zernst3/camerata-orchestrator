@@ -56,9 +56,10 @@ fn every_place_of_the_inspection_opens_through_the_one_helper() {
     stack.press_inspect();
     stack.wait_for_start_on();
     stack.start_and_finish();
-    assert!(
-        !stack.js_bool(&shows(InspectionPlace::ReviewFindings)),
-        "the results open on their own list, not on Review"
+    // The page has one table, and the results open on it.
+    stack.wait_for(
+        "the results to open on the one table",
+        &shows(InspectionPlace::ReviewFindings),
     );
     stack.open_inspection(InspectionPlace::ReviewFindings);
     stack.open_inspection(InspectionPlace::ReviewFindings);

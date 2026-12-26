@@ -1392,7 +1392,7 @@ pub const REVIEW_SHOWS: &str = "[data-control='review-settings'], #review-lane-t
 /// The Escalated filter of the one table (it was the Escalations lane).
 #[allow(dead_code)]
 pub const ESCALATED_CHIP: &str = "[data-chip='escalated']";
-const ENGINE_CHIP: &str = "[data-chip='engine-check']";
+pub const ENGINE_CHIP: &str = "[data-chip='engine-check']";
 
 /// The file in the log folder whose presence asks the page for the old screens.
 const OLD_SCREENS: &str = "old-screens";

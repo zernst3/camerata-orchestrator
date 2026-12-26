@@ -281,6 +281,7 @@ fn every_button_shows_its_own_list_alone_with_as_many_rows_as_it_says() {
     one_list_only(&stack, "the Engine Check filter");
     stack.engine_check(false);
     stack.open_review_settings();
+    stack.wait_for("the settings", "T.count('#rs-rate') === 1");
     one_list_only(&stack, "the settings opened");
     stack.click("[data-control='review-settings-close']", "Close");
     stack.wait_for("the settings closed", "T.count('#rs-rate') === 0");

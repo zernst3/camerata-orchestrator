@@ -112,6 +112,11 @@ fn go_to_the_old_queue(stack: Stack) -> Stack {
 /// How many rows say that their decision is not stored yet.
 const ROWS_THAT_WAIT: &str = "T.count('.site-row [data-control=\"decision-not-stored\"]')";
 
+/// Wait until the strip above the table shows its numbers.
+fn the_strip_counts(stack: &Stack) {
+    stack.wait_text(".review-strip", "Undecided");
+}
+
 fn undecided(stack: &Stack) -> usize {
     stack.strip().unresolved
 }
@@ -199,6 +204,7 @@ pub fn screen_says(text: &str) -> String {
 #[test]
 fn a_decision_is_there_after_a_look_at_another_list() {
     let stack = open_table(SAVED);
+    the_strip_counts(&stack);
     let before = undecided(&stack);
     go_to_the_row(&stack);
     decide(&stack, "Confirmed");
@@ -222,6 +228,7 @@ fn a_decision_is_there_after_a_look_at_another_list() {
 #[test]
 fn the_same_look_at_another_list_by_keyboard() {
     let stack = open_table(SAVED);
+    the_strip_counts(&stack);
     let before = undecided(&stack);
     go_to_the_row(&stack);
     stack.wait_for(
@@ -280,6 +287,7 @@ fn the_detail_window_of_a_preview_finding_does_not_say_ai() {
 #[test]
 fn a_decision_waits_for_a_server_that_goes_away() {
     let stack = open_table(SAVED);
+    the_strip_counts(&stack);
     let (before, held) = (undecided(&stack), records(&stack));
     go_to_the_row(&stack);
     stack.server_away(true);
@@ -311,6 +319,7 @@ fn a_decision_waits_for_a_server_that_goes_away() {
 #[test]
 fn a_decision_waits_through_a_failed_propose_rules_and_its_retry() {
     let stack = open_table(SAVED);
+    the_strip_counts(&stack);
     let (before, held) = (undecided(&stack), records(&stack));
     go_to_the_row(&stack);
     stack.server_away(true);
@@ -376,6 +385,7 @@ const ELSEWHERE: &str = "decided again elsewhere";
 #[test]
 fn a_merged_row_is_decided_again_after_an_undo() {
     let stack = open_table(MERGED);
+    the_strip_counts(&stack);
     let before = stack.strip();
     // The seed has a merged row of its own.
     assert_eq!(before.merged, 2, "{before:?}");
@@ -427,6 +437,7 @@ const UNRESOLVED_ROW: &str = "T.count('.site-row.focused .dec-unresolved') === 1
 #[test]
 fn a_decision_whose_answer_was_lost_is_taken_back_in_the_store_too() {
     let stack = open_table(SAVED);
+    the_strip_counts(&stack);
     let before = undecided(&stack);
     confirm_with_the_answer_lost(&stack);
     undo(&stack);
@@ -444,6 +455,7 @@ fn a_decision_whose_answer_was_lost_is_taken_back_in_the_store_too() {
 #[test]
 fn a_change_of_mind_after_a_lost_answer_is_stored() {
     let stack = open_table(SAVED);
+    the_strip_counts(&stack);
     let before = undecided(&stack);
     confirm_with_the_answer_lost(&stack);
     undo(&stack);

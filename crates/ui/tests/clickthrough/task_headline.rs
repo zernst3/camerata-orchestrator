@@ -43,10 +43,19 @@ fn the_review_strip_states_the_tasks_the_server_counts_on_every_lane() {
 
     // The headline sits above the table, so its filters and the settings keep it.
     stack.click(support::ESCALATED_CHIP, "");
+    stack.wait_for(
+        "the escalation line",
+        "T.count('[data-control=\"escalation-bar\"]') === 1",
+    );
     assert_eq!(headline(&stack), want, "with the Escalated filter on");
     stack.engine_check(true);
+    stack.wait_text(
+        &format!("{}[aria-pressed='true']", support::ENGINE_CHIP),
+        "",
+    );
     assert_eq!(headline(&stack), want, "with the Engine Check cards");
     stack.open_review_settings();
+    stack.wait_for("the settings", "T.count('#rs-rate') === 1");
     assert_eq!(headline(&stack), want, "with the settings open");
     stack.assert_shell_counts(&stack.strip());
 }
