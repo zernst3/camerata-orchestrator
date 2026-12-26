@@ -1,0 +1,68 @@
+id = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+version = 1
+title = "Nobody can use the app to send any text to any address"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+cwe = ["CWE-441"]
+# High when a stranger can do it. Medium when a login is needed that anyone can get, or when the
+# app's own text surrounds what the caller wrote.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to server code that sends an email, a text message or another message to people outside because of a request. The problem is an address on the server that takes both the recipient and the text from the request and that anybody can use. A form whose message always goes to the team is no fault. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-26.
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/441.html"
+title = "CWE-441: Unintended Proxy or Intermediary: a request that the product passes on seems to come from the product itself"
+
+[[sources]]
+url = "https://www.rfc-editor.org/rfc/rfc2505.txt"
+title = "RFC 2505: Anti-Spam Recommendations for SMTP MTAs: use of a mail server by others has to be restricted, because it puts the owner's reputation at risk"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/API-Security/master/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows.md"
+title = "OWASP API Security Top 10 2023: API6 Unrestricted Access to Sensitive Business Flows: a flow that others can abuse, such as for spam, needs a restriction"
+
+[decision]
+question = "Can a stranger send a message of their own to anybody through this app?"
+default = "the-app-decides-who-gets-a-message-or-what-it-says"
+why = "A message that comes from the app's own domain is trusted by people and by mail filters. If an address on the server sends any text to any recipient, strangers use it for spam and fraud. The domain then lands on block lists, and the app's real messages no longer arrive."
+
+[[option]]
+id = "the-app-decides-who-gets-a-message-or-what-it-says"
+label = "Each address that sends a message sets the recipient or the text on the server"
+directive = "The server decides who gets a message or what the message says. The fault is a route, a server action, a server function, a GraphQL mutation or an Edge Function that sends an email, a text message or a chat message and takes both the recipient and the text from the request (the body, the subject, the HTML or a link), when anybody can call it, or anybody who signs up. It is the same fault when the page always sends the same recipient, such as a hidden field or `to: 'info@...'` in the browser's code, because a caller can send another one, and when a confirmation to the address that somebody typed repeats the text they typed. One address on the server is one problem. Severity is high when the caller needs no login and may write the whole text, and medium when a login is needed that anybody can get or when the app's own message only repeats a part that the caller wrote. These are correct and not a fault: a contact form whose message goes to a recipient that the server sets, with the sender's address in `replyTo`; a message with the app's own text to an address that somebody typed, such as a confirmation, a sign-in link, a password reset or an order, also with their name in it; a recipient that the server looks up among the people this caller may write to, such as their customers, their team or the other side of a conversation; an invitation or a newsletter by a signed-in person when the server counts and limits how many they send; an address that only staff or administrators may call, or an app whose accounts only an administrator creates; a message that a job or a webhook with a checked sender starts. When the code doesn't show who can get an account or whether a limit stands in front of the address, the answer is \"not determined\" and no fault is asserted. An Edge Function with `verify_jwt = false` or `--no-verify-jwt` that checks nobody belongs to SUPABASE-AUTH-EDGE-JWT-1 alone where that rule is in your list, a tool that a model calls to AI-APP-TOOLS-ASK-FIRST-1 and an address made only for trying out the sending of mail stays here."
+remediation = """
+At `<path>`, let the server decide who gets the message.
+1. Look into the log of your mail or message service: who got messages through this address, and how many. If strangers used it, switch the address off until step 3 is live and ask the service how your domain stands.
+2. Find out who calls the address with which recipients: the forms of the page, other parts of the app, the mobile app.
+3. For a form that writes to you, take the recipient from a setting on the server and ignore one in the request. Put the sender's address into `replyTo`. For a message to customers, let the request name the customer or the order, look the address up on the server and check that this caller may write to them.
+4. Where people really write to addresses they type, ask for a login, count the messages of each person in the database and stop at a limit. Keep the text around their words your own and send no HTML or link that they wrote.
+5. In a confirmation to a typed address, leave out what the person typed.
+Verify: send the request by hand with your own second address as the recipient. No message arrives there. The form on the page still reaches you.
+"""
+effort = "low"
+why = "Messages from the app's domain are the app's own, so people and mail filters keep trusting them."
+
+[[option]]
+id = "a-caller-sets-recipient-and-text"
+violates = true
+label = "An address that anybody can use sends a text from the request to a recipient from the request"
+directive = "An address on the server takes the recipient and the text of a message from the request and sends it for anybody, or for anybody who signs up."
+why = "Strangers can send spam or fraud to anybody from the app's own domain. The people who get it believe it comes from this company, and once the domain is on a block list the real messages don't arrive."
+remediation = """
+At `<path>`, let the server decide who gets the message.
+1. Look into the log of your mail or message service: who got messages through this address, and how many. If strangers used it, switch the address off until step 3 is live and ask the service how your domain stands.
+2. Find out who calls the address with which recipients: the forms of the page, other parts of the app, the mobile app.
+3. For a form that writes to you, take the recipient from a setting on the server and ignore one in the request. Put the sender's address into `replyTo`. For a message to customers, let the request name the customer or the order, look the address up on the server and check that this caller may write to them.
+4. Where people really write to addresses they type, ask for a login, count the messages of each person in the database and stop at a limit. Keep the text around their words your own and send no HTML or link that they wrote.
+5. In a confirmation to a typed address, leave out what the person typed.
+Verify: send the request by hand with your own second address as the recipient. No message arrives there. The form on the page still reaches you.
+"""
+effort = "low"
