@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-NO-TEST-BRANCH-1"
+
+# A sentence that the draft adds to the rule: "An address for finding faults or a debug mode is
+# critical when it gives out a secret or lets a caller run code, as the debugger of Werkzeug does,
+# medium when it shows settings, versions or other insides of the app or when it sends or creates
+# something [...]." No secret is in the answer here. The corrected side is the same for both cases
+# of the rule.
+[[case]]
+id = "versions-for-everybody"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The address answers anybody with the versions of the packages and of the system, which nobody outside needs."
+places = [{ file = "tollgate-permits/tollgate/app.py", marker = '@app.get("/api/debug")', span = 12 }]
+twin = [{ file = "tollgate-permits/tollgate/app.py", marker = '@app.get("/api/debug")', span = 13 }]
+
+[[case]]
+id = "debug-mode-on-the-own-computer"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "no finding"
+note = "Only somebody who starts the file by hand gets the debug mode. The container starts the app with Gunicorn, which never runs these lines."
+places = [{ file = "tollgate-permits/tollgate/app.py", marker = 'if __name__ == "__main__":', span = 2 }]
+
+[[case]]
+id = "health-check-without-a-login"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "no finding"
+note = "The load balancer asks whether the app is up. The answer shows nothing of its inside."
+places = [{ file = "tollgate-permits/tollgate/app.py", marker = '@app.get("/api/health")', span = 6 }]
