@@ -1,0 +1,23 @@
+{
+  "name": "tarn-river-watch",
+  "version": "3.2.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node dist/watch.js",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "typescript": "7.1.2"
+  }
+}

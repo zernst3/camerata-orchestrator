@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-TRIGGER-ENV-1"
+
+# The rule's text: "The one fault is a script, a workflow or a written release step that moves an exact
+# version tag or uses it again for other code (`git tag -f v1.4.2`, a forced push of version tags [...])".
+# The text names no severity.
+[[case]]
+id = "version-given-out-a-second-time"
+rule = "ARCH-TRIGGER-ENV-1"
+expect = "finding"
+shape = "plain"
+note = "The release command moves a version tag that exists already to the newest commit and pushes it with force."
+places = [{ file = "tarn-tides/tools/release.py", marker = "def release(version: str) -> None:", span = 14 }]
+twin = [{ file = "tarn-tides/tools/release.py", marker = "if tag in tags:", span = 2 }]
+
+[[case]]
+id = "staging-tag-meant-to-move"
+rule = "ARCH-TRIGGER-ENV-1"
+expect = "no finding"
+note = "The tag for staging is meant to move with whatever is being tried out."
+places = [{ file = "tarn-tides/tools/release.py", marker = "def to_staging() -> None:", span = 6 }]

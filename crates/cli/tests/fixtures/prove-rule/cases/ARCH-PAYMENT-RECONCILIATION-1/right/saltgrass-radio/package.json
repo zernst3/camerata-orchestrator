@@ -1,0 +1,27 @@
+{
+  "name": "saltgrass-radio",
+  "version": "3.2.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "mugs": "node dist/mug-orders.js"
+  },
+  "dependencies": {
+    "@fastify/helmet": "13.2.1",
+    "@fastify/rate-limit": "11.3.1",
+    "fastify": "5.12.10",
+    "pg": "8.23.1",
+    "stripe": "23.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "typescript": "7.1.2"
+  }
+}

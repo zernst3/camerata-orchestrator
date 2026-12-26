@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Hopfield",
+    "slug": "hopfield",
+    "version": "5.9.0",
+    "ios": { "bundleIdentifier": "example.hopfield.app" },
+    "android": { "package": "example.hopfield.app" }
+  }
+}

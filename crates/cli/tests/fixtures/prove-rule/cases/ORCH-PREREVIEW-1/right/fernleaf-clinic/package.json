@@ -1,0 +1,19 @@
+{
+  "name": "fernleaf-clinic",
+  "version": "4.2.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": {
+    "./times": "./src/times.ts",
+    "./appointments": "./src/appointments.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

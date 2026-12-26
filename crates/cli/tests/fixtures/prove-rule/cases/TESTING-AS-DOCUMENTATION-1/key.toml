@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-AS-DOCUMENTATION-1"
+
+# The rule names one severity, its maximum: "Low at most: a name changes no behavior."
+[[case]]
+id = "kept-deposit-under-the-title-of-the-other"
+rule = "TESTING-AS-DOCUMENTATION-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "Two tests of the same block have the same title. The second one checks the opposite, that a late guest gets nothing back."
+places = [
+    { file = "brackwater-surf-lessons/src/bookings.test.ts", marker = "cancelBooking(bookingWith(), new Date(\"2026-06-18T10:00:00Z\"))" },
+    { file = "brackwater-surf-lessons/src/bookings.test.ts", marker = "cancelBooking(bookingWith(), new Date(\"2026-06-18T10:00:01Z\"))" },
+]
+twin = [{ file = "brackwater-surf-lessons/src/bookings.test.ts", marker = "it(\"keeps the deposit in the last two days before the lesson\", () => {" }]
+
+[[case]]
+id = "same-words-in-two-blocks"
+rule = "TESTING-AS-DOCUMENTATION-1"
+expect = "no finding"
+note = "Cancelling and moving each have a test with this title. The names of the two blocks tell them apart."
+places = [
+    { file = "brackwater-surf-lessons/src/bookings.test.ts", marker = "bookingWith({ state: \"surfed\" }),", span = 3 },
+    { file = "brackwater-surf-lessons/src/bookings.test.ts", marker = "bookingWith({ state: \"cancelled\" }),", span = 5 },
+]

@@ -1,0 +1,22 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1"
+
+[[case]]
+id = "row-with-a-bag-of-its-own"
+rule = "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1"
+expect = "finding"
+shape = "plain"
+note = "The row creates the service of the bag with new, so what it adds never shows up in the bag of the panel."
+places = [{ file = "cordwainer-repairs/src/app/counter.ts", marker = "private readonly bag = new RepairBag();" }]
+twin = [{ file = "cordwainer-repairs/src/app/counter.ts", marker = "private readonly bag = inject(RepairBag);" }]
+
+[[case]]
+id = "calendar-made-in-a-provider"
+rule = "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1"
+expect = "no finding"
+note = "A `new` in a provider factory, which the injector runs."
+places = [{ file = "cordwainer-repairs/src/app/counter.ts", marker = "{ provide: CALENDAR, useFactory: () => new WorkshopCalendar([0]) }," }]

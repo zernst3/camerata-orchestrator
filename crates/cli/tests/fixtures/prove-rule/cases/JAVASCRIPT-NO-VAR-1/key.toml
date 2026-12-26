@@ -1,0 +1,24 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NO-VAR-1"
+
+# The rule names one severity, its maximum: "a var that works is a maintenance matter", low.
+[[case]]
+id = "free-seats-counted-with-old-keywords"
+rule = "JAVASCRIPT-NO-VAR-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "One function of a file that uses const and let everywhere else declares its map, its loop variable and its day with var. The numbers it gives are right."
+places = [{ file = "tidewell-rowing-outings/src/outings.ts", marker = "function freeSeatsByDay(list: Outing[]): Map<string, number> {", span = 8 }]
+twin = [{ file = "tidewell-rowing-outings/src/outings.ts", marker = "const seats = new Map<string, number>();", span = 3 }]
+
+[[case]]
+id = "visit-counter-described-for-the-compiler"
+rule = "JAVASCRIPT-NO-VAR-1"
+expect = "no finding"
+note = "The declaration inside declare global only tells TypeScript about a function that another script puts on the window. It creates nothing."
+places = [{ file = "tidewell-rowing-outings/src/outings.ts", marker = "var plausible: ((event: string" }]

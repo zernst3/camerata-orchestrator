@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-DOUBLE-SUBMIT-1"
+
+# The rule's text: "It is medium for an order, a booking, an invitation, a paid seat or a message to
+# another person and low for any other record. It is also a fault, at low, when the button is switched
+# off but the server doesn't recognize a repeated order". Here
+# the button stays usable.
+[[case]]
+id = "cake-ordered-with-each-press"
+rule = "UI-DOUBLE-SUBMIT-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The button only changes its words while the order is sent, and the server stores another cake order for each request. Two presses are two cakes."
+places = [
+    { file = "marlow-street-bakery/web/main.tsx", marker = "<button type=\"submit\">", span = 3 },
+    { file = "marlow-street-bakery/web/main.tsx", marker = "async function submit(event: FormEvent) {", span = 15 },
+    { file = "marlow-street-bakery/server/orders.ts", marker = "routes.post(\"/cake-orders\", signedIn, async (req, res) => {", span = 20 },
+    { file = "marlow-street-bakery/db/schema.sql", marker = "create table cake_orders (", span = 10 },
+]
+twin = [
+    { file = "marlow-street-bakery/web/main.tsx", marker = "<button type=\"submit\" disabled={sending}>" },
+    { file = "marlow-street-bakery/server/orders.ts", marker = "ON CONFLICT (customer_id, request_key) DO UPDATE" },
+    { file = "marlow-street-bakery/db/schema.sql", marker = "unique (customer_id, request_key)" },
+]
+
+[[case]]
+id = "reminder-asked-for-twice"
+rule = "UI-DOUBLE-SUBMIT-1"
+expect = "no finding"
+note = "This button stays usable, but the table holds one reminder for each customer and cake, and the server ignores a repeat."
+places = [
+    { file = "marlow-street-bakery/web/main.tsx", marker = "async function remind() {", span = 18 },
+    { file = "marlow-street-bakery/server/orders.ts", marker = "`INSERT INTO cake_reminders (customer_id, cake_id)", span = 4 },
+]

@@ -1,0 +1,63 @@
+name: Contributions
+
+on:
+  pull_request:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  # `/claim` under an open issue gives it to the person who wrote that.
+  claim:
+    if: >-
+      github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+      github.event.comment.body == '/claim' && !github.event.issue.assignee
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      PERSON: ${{ github.event.comment.user.login }}
+    steps:
+      - run: gh issue edit "$ISSUE" --add-assignee "$PERSON"
+      - run: gh issue comment "$ISSUE" --body "It is yours, @$PERSON. Ask here when something is unclear."
+
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm test
+
+  size:
+    if: github.event.issue.pull_request && github.event.comment.body == '/size'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PULL: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: gh pr checkout "$PULL"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/size.js | gh pr comment "$PULL" --body-file -

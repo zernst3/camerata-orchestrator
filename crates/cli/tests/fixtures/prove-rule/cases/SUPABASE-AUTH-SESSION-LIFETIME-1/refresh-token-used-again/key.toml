@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+
+# The rule's text: "The fault is `enable_refresh_token_rotation = false` (`refresh_token_rotation_enabled`
+# in Terraform) in the `[auth]` settings of a live project" and "This is high at least." In the other
+# case it is the access token that lives too long.
+[[case]]
+id = "portal-refresh-tokens-never-replaced"
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "Terraform switches the replacement of refresh tokens off for the live portal, so a stolen one can be used again and again."
+places = [{ file = "fernbank-vets-infra/infra/main.tf", marker = "refresh_token_rotation_enabled        = false" }]
+twin = [{ file = "fernbank-vets-infra/infra/main.tf", marker = "jwt_exp                               = 3600", span = 2 }]
+
+[[case]]
+id = "one-day-for-the-tablets-of-the-vets"
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+expect = "no finding"
+note = "The access token of the rounds app lives for exactly a day, which the rule allows, and its refresh tokens are replaced. The length of a session has no limit, which is a choice of the product."
+places = [{ file = "fernbank-vets-infra/infra/main.tf", marker = "jwt_exp                               = 86400", span = 3 }]
+
+[[case]]
+id = "a-week-on-the-developers-machine"
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+expect = "no finding"
+note = "This settings file only serves the local stack. Terraform sets up the hosted projects."
+places = [{ file = "fernbank-vets-infra/supabase/config.toml", marker = "jwt_expiry = 604800" }]

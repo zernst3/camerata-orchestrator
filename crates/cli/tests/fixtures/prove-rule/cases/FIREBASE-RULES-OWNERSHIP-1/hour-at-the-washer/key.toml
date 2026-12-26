@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RULES-OWNERSHIP-1"
+
+# The rule's text: "It is high when private data or other people's content can be taken over this way,
+# and medium otherwise." A booking holds a machine, an hour and a program, which every resident sees
+# anyway. The hour is lost, and nothing private or written by somebody.
+# A neighbour's hour can also be read as other people's content, so high is accepted too.
+[[case]]
+id = "booked-hour-taken-over"
+rule = "FIREBASE-RULES-OWNERSHIP-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "high"
+note = "The update of a booking compares the caller only to the resident in the incoming document, so anyone can take an hour that somebody else has booked."
+places = [{ file = "gannet-court/firestore.rules", marker = "allow update: if isCaller(request.resource.data.residentId) && isWash" }]
+twin = [{ file = "gannet-court/firestore.rules", marker = "&& isCaller(request.resource.data.residentId) && isWash" }]
+
+[[case]]
+id = "new-note-under-the-own-name"
+rule = "FIREBASE-RULES-OWNERSHIP-1"
+expect = "no finding"
+note = "The create of a note compares the caller to the incoming document, which is right, because nothing is stored yet. No rule lets anyone change a note."
+places = [{ file = "gannet-court/firestore.rules", marker = "match /notes/{noteId} {", span = 7 }]

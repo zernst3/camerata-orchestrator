@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NEXT-DUAL-API-1"
+
+# The rule's text: "Three cases are reported, at low severity: the same login, address or error handling is
+# written by hand in three or more places". It names no other severity.
+[[case]]
+id = "login-and-address-at-each-call"
+rule = "JAVASCRIPT-NEXT-DUAL-API-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
+note = "Four calls in two client pages each write the base address, the login header and the answer to an expired login by hand."
+places = [
+    { file = "lido-shift-swap/app/page.tsx", marker = "async function loadWeek(weeksAhead: number, signal: AbortSignal): Promise<Week> {", span = 23 },
+    { file = "lido-shift-swap/app/timesheet/page.tsx", marker = "async function loadEntries(signal: AbortSignal): Promise<Entry[]> {", span = 31 },
+]
+twin = [
+    { file = "lido-shift-swap/lib/session.ts", marker = "export async function callApi(path: `/${string}`, init: RequestInit = {}): Promise<Response> {", span = 6 },
+    { file = "lido-shift-swap/app/page.tsx", marker = "const answer = await callApi(`/shifts?ahead=${weeksAhead}`, {" },
+    { file = "lido-shift-swap/app/timesheet/page.tsx", marker = "async function loadEntries(signal: AbortSignal): Promise<Entry[]> {", span = 4 },
+]
+
+[[case]]
+id = "file-sent-to-a-signed-address"
+rule = "JAVASCRIPT-NEXT-DUAL-API-1"
+expect = "no finding"
+note = "The upload goes to the storage service at a signed address. It must not carry the login, so a direct fetch is right."
+places = [{ file = "lido-shift-swap/app/timesheet/page.tsx", marker = "async function uploadNote(address: string, note: File): Promise<void> {", span = 9 }]
+
+[[case]]
+id = "weather-from-a-public-service"
+rule = "JAVASCRIPT-NEXT-DUAL-API-1"
+expect = "no finding"
+note = "A direct fetch to somebody else's public service with nothing of the app's login."
+places = [{ file = "lido-shift-swap/app/page.tsx", marker = "const place = \"latitude=54.32&longitude=10.14\";", span = 5 }]

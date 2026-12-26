@@ -1,0 +1,27 @@
+{
+  "name": "thimble-street-workshops",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node dist/server.js",
+    "build": "tsc",
+    "migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "11.3.1",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.10",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
+    "typescript": "7.1.2"
+  }
+}

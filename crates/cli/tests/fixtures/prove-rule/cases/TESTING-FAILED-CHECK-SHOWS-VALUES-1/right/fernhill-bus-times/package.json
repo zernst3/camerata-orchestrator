@@ -1,0 +1,12 @@
+{
+  "name": "fernhill-bus-times",
+  "version": "1.8.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

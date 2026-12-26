@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-IAC-1"
+
+# The rule's text: "A secret of a production system or one that opens private data is critical, any
+# other working secret is high." The rules on secrets take such a value where they are in the list.
+# This rule is proven alone, so it is reported here. It opens
+# a database that holds invented customers only. The other case has the password of production in it.
+[[case]]
+id = "staging-database-password-readable"
+rule = "ARCH-IAC-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The password of the staging database, whose customers are invented, is written into the settings of the stack."
+places = [{ file = "bergamot-infra/Pulumi.staging.yaml", marker = "bergamot:databasePassword:" }]
+twin = [{ file = "bergamot-infra/Pulumi.staging.yaml", marker = "bergamot:databasePassword:", span = 2 }]
+
+[[case]]
+id = "key-made-for-every-browser"
+rule = "ARCH-IAC-1"
+expect = "no finding"
+note = "The public half of the Turnstile keys, which every browser gets."
+places = [{ file = "bergamot-infra/Pulumi.staging.yaml", marker = "bergamot:turnstileSiteKey:" }]
+
+[[case]]
+id = "encrypted-password-of-production"
+rule = "ARCH-IAC-1"
+expect = "no finding"
+note = "The other password is encrypted for committing."
+places = [{ file = "bergamot-infra/Pulumi.production.yaml", marker = "bergamot:databasePassword:", span = 2 }]

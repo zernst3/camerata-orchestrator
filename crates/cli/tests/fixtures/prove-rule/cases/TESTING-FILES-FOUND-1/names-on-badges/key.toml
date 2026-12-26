@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-FILES-FOUND-1"
+
+# The rule's text: "It is medium when the file is the only test for sign-in, rights, payment or another
+# main action and low otherwise." Here it is the test of the name badges and the seating plan.
+[[case]]
+id = "badge-tests-under-the-other-ending"
+rule = "TESTING-FILES-FOUND-1"
+expect = "finding"
+shape = "split over files"
+highest_severity = "low"
+note = "Jest looks only for names that end in .spec.js. The tests of the badges end in .test.js, so they never run and the run is green."
+places = [
+    { file = "orchard-street-choir/package.json", marker = "\"testMatch\": [\"**/tests/*.spec.js\"]" },
+    { file = "orchard-street-choir/tests/badges.test.js", marker = "const { badgeName, seatingPlan } = require(\"../src/members\");", span = 37 },
+]
+twin = [{ file = "orchard-street-choir/package.json", marker = "\"testMatch\": [\"**/tests/*.{spec,test}.js\"]" }]
+
+[[case]]
+id = "slow-group-with-its-own-command"
+rule = "TESTING-FILES-FOUND-1"
+expect = "no finding"
+note = "The normal run leaves this file out on purpose, and the script test:slow runs it."
+places = [{ file = "orchard-street-choir/tests/slow/festival.slow.js", marker = "test(\"gives every one of four thousand singers a seat\", () => {", span = 13 }]

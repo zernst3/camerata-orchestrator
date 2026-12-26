@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
+
+# The rule's text names no severity. "On Express 4, an async handler or async middleware whose rejected
+# promise nobody catches, so the caller waits for nothing and current Node.js versions end the process by
+# default". package.json holds Express 4.22.3.
+[[case]]
+id = "arrival-route-without-the-wrapper"
+rule = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
+expect = "finding"
+shape = "long file"
+note = "The arrival route is an async handler on Express 4 without the app's wrapper and without a try. A bad id or a failed query rejects a promise that nobody catches."
+places = [{ file = "pine-hollow-desk/src/server.ts", marker = "app.post(\"/bookings/:id/arrival\", async (req, res) => {", span = 16 }]
+twin = [{ file = "pine-hollow-desk/src/server.ts", marker = "app.post(\"/bookings/:id/arrival\", route(async (req, res) => {" }]
+
+[[case]]
+id = "synchronous-throw-in-the-pitch-route"
+rule = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
+expect = "no finding"
+note = "The handler has no wrapper and throws, but it is synchronous, so Express catches it on every version."
+places = [{ file = "pine-hollow-desk/src/server.ts", marker = "app.get(\"/pitches/:code\", (req, res) => {", span = 7 }]
+
+[[case]]
+id = "confirmation-with-its-own-catch"
+rule = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
+expect = "no finding"
+note = "An async handler with no wrapper, but its own catch answers a timeout and gives everything else to next."
+places = [{ file = "pine-hollow-desk/src/server.ts", marker = "app.post(\"/bookings/:id/confirmation\", async (req, res, next) => {", span = 47 }]

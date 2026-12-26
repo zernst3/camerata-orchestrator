@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+
+# The file's note on the severity floor: "The rule reports only a sensitive field that reaches people
+# who must not see it. It has left the server by then and nothing in the receiving client can take it
+# back (CWE-200). High." The rule's text names no other severity.
+[[case]]
+id = "whole-entry-sent-to-everybody-who-waits"
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "Each change of a ticket sends the whole row, with the name and the phone number, to all customers who wait in the shop. The table's own policy shows a customer only their own ticket."
+places = [{ file = "pomade-and-pine/supabase/migrations/20260706071500_walk_in_queue.sql", marker = "create function public.tell_queue()", span = 13 }]
+twin = [{ file = "pomade-and-pine/supabase/migrations/20260706071500_walk_in_queue.sql", marker = "perform realtime.send(", span = 5 }]
+
+[[case]]
+id = "whole-shift-sent-to-the-staff"
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+expect = "no finding"
+note = "The whole record goes to the desk of the shop. Only its staff may join that topic, and they may read all of the table's rows for their shop."
+places = [{ file = "pomade-and-pine/supabase/migrations/20260706071500_walk_in_queue.sql", marker = "create function public.tell_desk()", span = 14 }]
+
+[[case]]
+id = "number-to-call-on-the-plan"
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+expect = "no finding"
+note = "The desk shows the barbers' mobile numbers to the staff on purpose."
+places = [{ file = "pomade-and-pine/src/live.ts", marker = ".channel(`desk:${shopId}`", span = 12 }]
