@@ -83,14 +83,14 @@ impl NotReviewed {
     ///
     /// The number of a part says how many files were not read, so it is zero for one that read its
     /// files and gave no usable answer, and for a repository that could not be read. A part over
-    /// files is told by its files, by its number or by its name.
+    /// files is told by its number or by its name, never because it names files: the group review
+    /// and the calibration name those of the results they did not get to, which the finder has read.
     pub fn of<'a>(parts: impl IntoIterator<Item = FailedPart<'a>>) -> Option<Self> {
         let mut files: BTreeSet<(&str, &str)> = BTreeSet::new();
         let mut names: Vec<(String, BTreeSet<&str>)> = Vec::new();
         let mut all_named = true;
         for p in parts {
-            let over_files =
-                !p.files.is_empty() || p.files_not_reviewed > 0 || is_over_files(p.part);
+            let over_files = p.files_not_reviewed > 0 || is_over_files(p.part);
             if p.scope_note || !over_files {
                 continue;
             }

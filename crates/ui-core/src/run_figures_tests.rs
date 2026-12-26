@@ -291,6 +291,27 @@ fn coverage_counts_no_file_of_a_part_that_did_not_finish() {
     assert!(!copied.contains("acme"), "{copied}");
 }
 
+/// The group review runs over all repositories at once and names them together. The files it names
+/// are not taken off, so those a finder part of one repository left out count once.
+#[test]
+fn files_the_group_review_names_too_count_once_over_two_repositories() {
+    let files: Vec<String> = (0..10).map(|n| format!("src/{n}.rs")).collect();
+    let mut group = part("acme/one, acme/two", "group review", &files);
+    group.files_not_reviewed = 0;
+    let mut report = report();
+    report.not_reviewed =
+        NotReviewed::of([part("acme/one", "agent finder, part 1 of 2", &files), group]);
+    let f = RunFigures::new(report, None);
+    assert_eq!(
+        value(&f, "Files read"),
+        "311 (10 not reviewed in full by the AI)"
+    );
+    assert_eq!(
+        value(&f, "Coverage"),
+        "92.3% (301 of 326 files reviewed in full). Not finished: agent finder, part 1 of 2"
+    );
+}
+
 /// A part that does not say which files it left out: no share is stated at all.
 #[test]
 fn coverage_states_no_share_when_the_missing_files_are_not_known() {
@@ -368,8 +389,10 @@ fn a_part_over_files_that_names_none_states_no_share() {
     }
 }
 
-/// A stage over no file and a disclosed limit of the scope leave the coverage as it is, and a long
-/// list of parts is cut with its count.
+/// A step over results, a local check and a disclosed limit of the scope leave the coverage as it
+/// is, also when the step names files: the group review and the calibration name those of the
+/// results they did not get to, which the finder has read. A long list of parts is cut with its
+/// count.
 #[test]
 fn only_parts_over_files_change_the_coverage() {
     let files = vec!["src/a.rs".to_string()];
@@ -378,6 +401,7 @@ fn only_parts_over_files_change_the_coverage() {
     assert_eq!(NotReviewed::of([limit]), None);
     for other in [
         "calibration (request too large)",
+        "calibration batch 2 of 3",
         "hour estimation",
         "group review",
         "detail regeneration",
@@ -389,11 +413,11 @@ fn only_parts_over_files_change_the_coverage() {
         "secret search over build output, vendored code and lockfiles",
         "dependency audit",
     ] {
-        assert_eq!(
-            NotReviewed::of([part("acme/portal", other, &[])]),
-            None,
-            "{other}"
-        );
+        for named in [&[][..], &files] {
+            let mut step = part("acme/portal", other, named);
+            step.files_not_reviewed = 0;
+            assert_eq!(NotReviewed::of([step]), None, "{other} {named:?}");
+        }
     }
     let many = NotReviewed::of([
         part("a", "1", &files),

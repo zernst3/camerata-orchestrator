@@ -7238,13 +7238,14 @@ recorded", never zero. It has two sources, read separately:
   call, batch wait). When a part over files failed or never ran (`failed_passes`, never a
   `scope_note`), the files it names, each counted once, are taken off the coverage and the "Files
   read" line says how many they are. The coverage line then names the parts (`NotReviewed::of`). A
-  part counts by its files, by its number or by its name (`api_types::failed_part::is_over_files`),
-  never by the number alone: `files_not_reviewed` says how many files were NOT READ and is zero for
+  part counts by its number or by its name (`api_types::failed_part::is_over_files`), never by the
+  number alone and never because it names files: `files_not_reviewed` says how many files were NOT READ and is zero for
   a part that read its files and gave no usable answer ("output not usable", "rules not answered",
   "rules not completed"; not every rule looked at those files) and for a repository that could not
   be read. With a part over files that names none (a repository not read, the joints between parts)
-  the line states no share. A step over results (estimates, fix texts, the group review) and a
-  local check leave the coverage as it is. The zeros stay zeros for every other reader: the
+  the line states no share. A step over results (estimates, fix texts, the calibration, the
+  group review) and a local check leave the coverage as it is, also when the step names files: those
+  are the files of the results it did not get to, and the finder has read them. The zeros stay zeros for every other reader: the
   completeness check of a Rescan (`ai_review_complete`), the coverage lines of the exports and the
   rewrite advisory. A part whose output was not usable names its files for this panel and the
   failure report only: the advisory does not count them and the set-aside of its replies goes by
