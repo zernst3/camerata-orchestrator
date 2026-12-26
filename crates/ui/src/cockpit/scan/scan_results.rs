@@ -97,10 +97,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             .unwrap_or_default()
     });
     let finder = finder_now();
-    // Derive the project id once (empty string = no active project).
-    let project_id = active_project
-        .as_ref()
-        .map(|p| p.id.clone())
+    // The project of these results: the one they were given, whichever the server has open by now
+    // (another window may have opened another one), else the open one. Blank for none.
+    let project_id = project_here
+        .read()
+        .clone()
+        .filter(|id| !id.is_empty())
+        .or_else(|| active_project.as_ref().map(|p| p.id.clone()))
         .unwrap_or_default();
     // Scan mode (user-facing): "auto" (default: the server picks batch on the API backend),
     // "parallel" / "sequential" (forced real time), "batch" (forced batch), or "job" (async:
@@ -659,6 +662,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // The one table hands a decision the server did not answer to the same desk, and says on the
     // row that it is not stored yet.
     let waiting_changed = use_signal(|| 0u32);
+    // The writes of the table that are on their way: the export waits for them. The app holds them;
+    // these results mounted alone have their own.
+    use_hook(|| {
+        if try_consume_context::<crate::cockpit::tree::WritesOut>().is_none() {
+            provide_context(crate::cockpit::tree::WritesOut::default());
+        }
+    });
     let table_desk = use_hook(TableDesk::default);
     use_context_provider(|| super::one_table::Waiting {
         store: std::rc::Rc::new(table_desk.clone()),

@@ -313,6 +313,19 @@ fn the_digits_press_the_buttons_and_s_opens_the_settings() {
         "the Queue",
         "T.count('.kind-switch [data-kind=\"Queue\"][aria-pressed=\"true\"]') === 1",
     );
+    // And the table has it as soon as it is there: the arrows work with no click either.
+    stack.wait_for(
+        "the keyboard in the table",
+        "document.activeElement && document.activeElement.id === 'camerata-tree-region'",
+    );
+    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+    let cursor = "document.querySelector('#camerata-tree-region .focused')?.id || ''";
+    let before = stack.js_string(cursor);
+    stack.key("ArrowDown");
+    stack.wait_for(
+        "the cursor on another line",
+        &format!("({cursor}) !== '' && ({cursor}) !== {}", js_str(&before)),
+    );
     stack.assert_no_model_calls();
 }
 

@@ -147,6 +147,8 @@ impl DecisionQueue {
             }
         }
         bridge.restore_stamps(&stamps, &made);
+        bridge.carry_own(&self.bridge.borrow(), &loaded.ours);
+        bridge.carry_refused(&self.bridge.borrow());
         let mut gave_way = loaded.gave_way;
         let settled = !(loaded.ours.is_empty() && gave_way.is_empty());
         gave_way.retain(|key| !made.contains_key(key));
@@ -195,6 +197,8 @@ impl DecisionQueue {
         self.before.borrow_mut().insert(req.key.clone(), was);
         if sent {
             bridge.decision_unanswered(req, &disposition);
+        } else {
+            bridge.ask_again(&req.key);
         }
         wanted.insert(req.key.clone(), disposition);
         bridge.observe(&wanted, &req.run_id, &req.decided_at);
@@ -221,14 +225,23 @@ impl DecisionQueue {
             wanted.remove(key);
         }
         let mut bridge = self.bridge.borrow_mut();
+        bridge.ask_again(key);
         let run = bridge.run_id().to_string();
         bridge.observe(&wanted, &run, now);
     }
 
-    /// The record in force on the row `key` as far as this queue knows: the answer to a screen
-    /// that still shows the waiting decision the store has taken since.
-    pub fn stored_on(&self, key: &str) -> String {
-        self.bridge.borrow().last_live(key)
+    /// The record this queue stored on the row `key`, while it is the one in force: the answer to a
+    /// screen that still shows the waiting decision the store has taken since. `None` when the
+    /// waiting decision gave way: what is on the row then is another window's.
+    pub fn stored_on(&self, key: &str) -> Option<String> {
+        self.bridge.borrow().own_live(key)
+    }
+
+    /// The rows whose last change the store refused, each with its reason. They wait like the
+    /// others and are not sent again until the reviewer asks again.
+    pub fn refused(&self) -> HashMap<String, String> {
+        let refusals = self.bridge.borrow().refusals(&self.wanted.borrow());
+        refusals.into_iter().map(|r| (r.key, r.reason)).collect()
     }
 
     /// Take over the undo of the record `decision_id`, which was sent and not answered. Answers the

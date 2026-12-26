@@ -1776,7 +1776,15 @@ decisions wait. The numbers of the progress line count what is stored. You can t
 decision back or change it. If the row was decided in another window meanwhile, the newer decision
 stands and a message names the row. A decision on a group is not kept this way: its prompt stays
 open with your reason and says that it is not known whether it was stored. The table is read again
-as soon as the server answers, so look at the group before you press Commit again.
+as soon as the server answers, so look at the group before you press Commit again. The same is said
+when nobody answered an Undo of a group, **Take the group decision back** or **Apply to them too**.
+When the server refuses a decision that waited, the row says "not stored" with the reason. Camerata
+does not send that one again by itself: decide the row again to send it again.
+
+**An export waits for your decisions.** If you press an export while a decision, an Undo or a text is
+still being saved, the export waits up to five seconds for it. If it is not saved by then nothing is
+exported and the page says "A decision is still being saved." A group decision without an answer
+counts as being saved until the table was read again.
 
 **An earlier inspection is read only.** When a project has several inspections, the review screen
 can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
@@ -6409,6 +6417,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
 | "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. The row says "not stored yet" until then. | Keep the app open until the line leaves. |
 | "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
+| "A decision is still being saved. Nothing was exported..." | You pressed an export while a decision of yours was on its way to the server. | Look in the Queue that the decision is there, then export again. |
+| "not stored" on a row, with "The server refused it" beside the table | The server took no decision on this row, for the reason it gives. It is in no export. | Solve the reason, then decide the row again. |
+| "This group is still being saved as..." | You made another decision or changed a text on a group before its last one was saved. The second one was not sent. | Wait a moment and do it again. |
 | "This inspection has no findings to review." | The inspection is there and found nothing. | Nothing to do. |
 | "src/app.rs:12 was decided again elsewhere and is Confirmed now. Your earlier decision on it was not stored." | The decision had to wait and the row was decided in Review or in another window meanwhile. The newer decision stands. | Open the row and decide it again if you do not agree. |
 | "Reading the decisions made in Review" | The Queue reads your decisions again each time you come back from Review, so both show the same. | Wait a moment. |

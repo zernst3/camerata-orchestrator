@@ -70,6 +70,8 @@ pub(crate) struct KeptTable {
     pub mounted: Signal<bool>,
     /// The page's count of writes as the table last answered it.
     pub answered: Signal<Option<u32>>,
+    /// How often the tree was read. A write without an answer waits for the next one.
+    pub reads: Signal<u32>,
     /// The start of the undo clock: an undo window goes on running while another button is on.
     pub epoch: std::time::Instant,
     /// How far down the table's own box and the page around it were scrolled.
@@ -92,6 +94,7 @@ impl KeptTable {
             wants_keyboard: Signal::new(false),
             mounted: Signal::new(false),
             answered: Signal::new(None),
+            reads: Signal::new(0),
             epoch: std::time::Instant::now(),
             scroll: Signal::new((0.0, 0.0)),
             of: Signal::new(None),

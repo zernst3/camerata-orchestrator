@@ -33,6 +33,8 @@ pub struct ReviewSourceError {
     /// The server gave no answer of its own: it is away, it failed, or its answer was lost. What
     /// was asked may have been done all the same.
     pub unanswered: bool,
+    /// The message is the server's own reason, so nothing is unknown about what was asked.
+    pub reason_given: bool,
 }
 
 impl ReviewSourceError {
@@ -41,6 +43,7 @@ impl ReviewSourceError {
         Self {
             message: message.into(),
             unanswered: false,
+            reason_given: true,
         }
     }
 
@@ -48,7 +51,13 @@ impl ReviewSourceError {
         Self {
             message: message.into(),
             unanswered: true,
+            reason_given: false,
         }
+    }
+
+    /// Nobody can say whether what was asked was done.
+    pub fn outcome_unknown(&self) -> bool {
+        self.unanswered && !self.reason_given
     }
 }
 

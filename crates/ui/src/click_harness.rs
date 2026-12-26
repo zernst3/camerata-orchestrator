@@ -67,9 +67,10 @@ impl Mounted {
                 } => {
                     self.marks.borrow_mut().insert(*id, text.clone());
                 }
-                // A status and a filter can have one name: `tab:<name>` and `chip:<name>`.
+                // A status and a filter can have one name: `tab:<name>` and `chip:<name>`. A
+                // group's head is `node:<token>`.
                 Mutation::SetAttribute {
-                    name: name @ ("data-chip" | "data-tab"),
+                    name: name @ ("data-chip" | "data-tab" | "data-node"),
                     value: AttributeValue::Text(text),
                     id,
                     ..
@@ -128,6 +129,40 @@ impl Mounted {
         self.vdom
             .runtime()
             .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
+    /// The regions that take keys once they have the focus, in the order they were drawn: the
+    /// table, the side pane.
+    pub(crate) fn keyed_regions(&self) -> Vec<ElementId> {
+        let all = self.listeners.borrow();
+        let mut ids: Vec<ElementId> = all
+            .iter()
+            .filter(|(n, id)| n == "focusin" && all.iter().any(|(m, o)| m == "keydown" && o == id))
+            .map(|(_, id)| *id)
+            .collect();
+        ids.dedup();
+        ids
+    }
+
+    /// Give `region` the focus and press `pressed` in it.
+    pub(crate) fn press_key(&self, region: ElementId, pressed: Key) {
+        let key = dioxus::html::SerializedKeyboardData::new(
+            pressed,
+            Code::Unidentified,
+            dioxus::html::Location::Standard,
+            false,
+            Modifiers::empty(),
+            false,
+        );
+        let focus: Box<dyn std::any::Any> = Box::new(dioxus::html::SerializedFocusData::default());
+        for (name, data) in [("focusin", focus), ("keydown", Box::new(key))] {
+            let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+            self.vdom.runtime().handle_event(
+                name,
+                dioxus::dioxus_core::Event::new(data, true),
+                region,
+            );
+        }
     }
 
     /// Click the most recently drawn element with the mark `mark`.

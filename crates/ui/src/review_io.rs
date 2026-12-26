@@ -39,7 +39,7 @@ use serde::Serialize;
 use crate::review_source::{ReviewSource, ReviewSourceError, SourceFuture, SourceWindow};
 
 mod waiting;
-pub use waiting::{WaitingDecisions, WaitingRows};
+pub use waiting::WaitingDecisions;
 
 // ── The write side ────────────────────────────────────────────────────────────────────────
 
@@ -337,10 +337,19 @@ async fn read_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, Re
     // A server that failed, or one on another data folder, has not decided anything about what
     // was asked: this window's own server has yet to answer.
     let other_folder = code_of(&bytes).as_deref() == Some(camerata_api_types::OTHER_DATA_FOLDER);
+    let reason = said_reason(&bytes);
     Err(ReviewSourceError {
+        reason_given: reason.is_some(),
         message: refusal_message(status.as_u16(), &bytes),
         unanswered: status.is_server_error() || other_folder,
     })
+}
+
+/// The reason in a refusal's body, in the server's words.
+fn said_reason(body: &[u8]) -> Option<String> {
+    let value = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    let said = value.get("message")?.as_str()?.trim();
+    (!said.is_empty()).then(|| said.to_string())
 }
 
 /// The `code` of a refusal's body.
@@ -375,7 +384,7 @@ pub fn refusal_message(status: u16, body: &[u8]) -> String {
     if let Ok(e) = serde_json::from_slice::<EditError>(body) {
         return e.message;
     }
-    format!("The request failed with status {status}.")
+    said_reason(body).unwrap_or_else(|| format!("The request failed with status {status}."))
 }
 
 impl HttpReviewSource {

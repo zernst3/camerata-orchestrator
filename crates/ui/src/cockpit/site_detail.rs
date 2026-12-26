@@ -1440,8 +1440,11 @@ fn run_to_the_end<T: 'static>(
     gone: impl FnOnce(T) + 'static,
 ) {
     let (answered, answer) = tokio::sync::oneshot::channel();
+    let out = super::tree::write_begins();
     dioxus::core::spawn_forever(async move {
-        if let Err(unheard) = answered.send(write.await) {
+        let done = write.await;
+        drop(out);
+        if let Err(unheard) = answered.send(done) {
             gone(unheard);
         }
     });

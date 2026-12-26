@@ -46,6 +46,7 @@ fn one_that_never_arrived_is_sent_when_the_server_is_back() {
     assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
     assert!(queue.is_empty());
     assert_eq!(shown(&queue), None, "the store has it: the row shows that");
+    assert_eq!(queue.stored_on("a").as_deref(), Some("dec-1"));
 }
 
 /// Only the answer was lost: the store is read first, and nothing is sent a second time.
@@ -61,6 +62,7 @@ fn one_whose_answer_was_lost_is_found_and_not_sent_again() {
     assert_eq!(store.posted(), Vec::<String>::new());
     assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
     assert!(queue.is_empty());
+    assert_eq!(queue.stored_on("a").as_deref(), Some("dec-1"), "its own");
 }
 
 /// The row was decided elsewhere before the lost one could be: the newer word stands.
@@ -73,6 +75,54 @@ fn one_made_on_an_old_row_gives_way() {
     read(&queue, &store);
     assert_eq!(send(&queue, &store).changed, ["a"]);
     assert_eq!(store.holds("a"), (Some(DecisionState::FalsePositive), 1));
+    // A screen that still shows the waiting one must not be taken to mean the other window's.
+    assert_eq!(queue.stored_on("a"), None);
+    read(&queue, &store);
+    assert_eq!(queue.stored_on("a"), None);
+}
+
+/// The queue stored it, and another window decided the row after that.
+#[test]
+fn a_record_that_was_replaced_elsewhere_is_not_answered_as_the_queues_own() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    store.gone.set(true);
+    assert!(queue.keep(&confirm("a"), true));
+    store.gone.set(false);
+    read(&queue, &store);
+    send(&queue, &store);
+    assert_eq!(queue.stored_on("a").as_deref(), Some("dec-1"));
+    store.record("a", DecisionState::Ignored, "accepted");
+    read(&queue, &store);
+    assert_eq!(queue.stored_on("a"), None);
+}
+
+/// The server came back and refused the decision that waited. It is not sent again by itself, the
+/// row has the reason, and the same decision pressed again is sent again.
+#[test]
+fn one_the_server_refuses_says_why_and_is_sent_again_only_when_asked() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    assert!(queue.keep(&confirm("a"), true));
+    assert!(queue.refused().is_empty());
+    store.refuses.set(Some("The project is locked."));
+    read(&queue, &store);
+    send(&queue, &store);
+    // The page reads the store again after a refusal. That sent it again, and so on for ever.
+    read(&queue, &store);
+    send(&queue, &store);
+    assert_eq!(store.posted(), ["a"], "once");
+    assert_eq!(queue.refused()["a"], "The project is locked.");
+    assert_eq!(shown(&queue), Some(CONFIRMED), "it still waits");
+    assert_eq!(queue.unsynced(&queue.wanted.borrow().clone()).len(), 1);
+
+    store.refuses.set(None);
+    let again = request("a", DecisionState::Confirmed, "", &waiting_id("a"));
+    assert!(queue.keep(&again, false));
+    assert!(queue.refused().is_empty());
+    send(&queue, &store);
+    assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
+    assert!(queue.is_empty() && queue.waiting_rows().is_empty());
 }
 
 /// Taken back, or changed, before anybody knew that it was stored.
@@ -124,7 +174,7 @@ fn undo_on_a_waiting_decision_takes_back_that_one_only() {
     read(&queue, &store);
     send(&queue, &store);
     assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
-    assert_eq!(queue.stored_on("a"), first);
+    assert_eq!(queue.stored_on("a"), None, "{first} is not the queue's own");
     assert!(queue.is_empty());
 }
 
@@ -165,4 +215,22 @@ fn what_cannot_wait_is_refused() {
     answers.needed_me = Some(true);
     assert!(!queue.keep(&answers, true));
     assert!(queue.is_empty());
+}
+
+/// Refused because there was no finished inspection yet: the next read asks again by itself.
+#[test]
+fn one_refused_for_want_of_an_inspection_is_sent_again_after_a_read() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    store.no_rows.set(true);
+    assert!(queue.keep(&confirm("a"), true));
+    read(&queue, &store);
+    send(&queue, &store);
+    send(&queue, &store);
+    assert_eq!(store.posted().len(), 1);
+    assert_eq!(queue.refused()["a"], "no inspection yet");
+    store.no_rows.set(false);
+    read(&queue, &store);
+    send(&queue, &store);
+    assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
 }

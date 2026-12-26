@@ -33,6 +33,7 @@ use std::rc::Rc;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
@@ -57,7 +58,7 @@ use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
 /// The `data-control` mark of the undo bar's **Undo** button.
-const UNDO_CONTROL: &str = "tree-undo";
+pub(crate) const UNDO_CONTROL: &str = "tree-undo";
 
 /// The row the cursor is on, node or site, for the follow-scroll.
 pub(crate) const FOCUSED_ROW_SELECTOR: &str =
@@ -498,8 +499,8 @@ pub(crate) fn TreeScreen(
                             if let Some(top) = side_top {
                                 {top}
                             }
-                            if state.waiting.contains(&row.site_key) {
-                                p { class: "batch-error", role: "status", "Not stored yet. {review_table::NOT_STORED_TIP}" }
+                            if let Some(refused) = state.waiting.get(&row.site_key) {
+                                p { class: "batch-error", role: "status", {review_table::not_stored_line(refused.as_deref())} }
                             }
                             SiteDetailView {
                                 position: site_position(&state, &node, &row),
@@ -766,6 +767,7 @@ fn NodeSide(
                     button {
                         class: "btn-edit-sm",
                         id: "{NODE_APPLY_KEPT_ID}",
+                        "data-control": NODE_APPLY_KEPT_ID,
                         title: "Apply this group decision to those rows too. Each row's own earlier decision stays in the record.",
                         onclick: move |_| on_apply_kept.call(decision_id.clone()),
                         "Apply to them too"
@@ -848,6 +850,7 @@ fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callba
             button {
                 class: "btn-edit-sm",
                 id: "{OFFER_APPLY_KEPT_ID}",
+                        "data-control": OFFER_APPLY_KEPT_ID,
                 onclick: move |_| on_apply.call(id.clone()),
                 "Apply to them too"
             }
@@ -1219,6 +1222,7 @@ pub(crate) fn TreeHost(
     let review = try_use_context::<super::review::ReviewHandle>();
 
     let mut loaded_tree = kept.tree;
+    let mut reads_done = kept.reads;
     let mut tree_error = use_signal(|| Option::<String>::None);
     let mut tree_loading = use_signal(|| true);
     let mut state = kept.state;
@@ -1346,6 +1350,7 @@ pub(crate) fn TreeHost(
                                 .mark_changed_stale(&before, &TreeIndex::new(&t));
                         }
                         loaded_tree.set(Some(t));
+                        reads_done += 1;
                         tree_error.set(None);
                     }
                     Err(e) => tree_error.set(Some(e.message)),
@@ -2069,7 +2074,8 @@ pub(crate) fn TreeHost(
                     reason,
                     ..
                 }) => {
-                    if !saving.write().begin_once(&node) {
+                    let sent = GroupSent::Decision(st, reason.clone());
+                    if !page_writes.begins(&node, sent) {
                         return;
                     }
                     let api = api.clone();
@@ -2086,6 +2092,7 @@ pub(crate) fn TreeHost(
                             return;
                         }
                         saving.write().done(&node);
+                        let unanswered = done.as_ref().is_err_and(|f| f.unanswered);
                         match done {
                             Ok((recorded, also)) => {
                                 let decision_id = recorded.decision.id.clone();
@@ -2109,18 +2116,11 @@ pub(crate) fn TreeHost(
                                     && camerata_ui_core::tree::batch::offers_apply_after(
                                         &recorded.decision,
                                     );
-                                kept_offer.set(offer.then(|| {
-                                    KeptOffer {
-                                        decision_id: decision_id.clone(),
-                                        count: kept.len(),
-                                        major: plan
-                                            .major
-                                            .iter()
-                                            .filter(|r| kept.contains(&r.site_key))
-                                            .cloned()
-                                            .collect(),
-                                        rows: timing::rows_of_keys(&plan, &kept),
-                                    }
+                                kept_offer.set(offer.then(|| KeptOffer {
+                                    decision_id: decision_id.clone(),
+                                    count: kept.len(),
+                                    major: camerata_ui_core::tree::batch::major_among(&plan, &kept),
+                                    rows: timing::rows_of_keys(&plan, &kept),
                                 }));
                                 undo.set(Some(
                                     TreeUndo::for_batch(
@@ -2158,7 +2158,11 @@ pub(crate) fn TreeHost(
                                 ));
                                 writes.close_prompt(&node);
                                 writes.failed(&place, &failure.message);
-                                writes.changed();
+                                if unanswered {
+                                    writes.read_when_answered(&*api.reads).await;
+                                } else {
+                                    writes.changed();
+                                }
                             }
                             // The place changed under the screen (#1215): say so, close the
                             // prompt (its plan is out of date) and read the tree again.
@@ -2173,7 +2177,7 @@ pub(crate) fn TreeHost(
                             }
                             // Nobody knows whether it was stored. The table is read again as soon
                             // as the server answers, and shows it if it was.
-                            Err(failure) if failure.unanswered => {
+                            Err(failure) if unanswered => {
                                 let message = format!("{} {GROUP_NOT_ANSWERED}", failure.message);
                                 writes.prompt_failed(&node, &place, &message);
                                 writes.read_when_answered(&*api.reads).await;
@@ -2191,7 +2195,7 @@ pub(crate) fn TreeHost(
                     let Some(view) = idx.node(&node).cloned() else {
                         return;
                     };
-                    if !saving.write().begin_once(&node) {
+                    if !page_writes.begins(&node, GroupSent::Text(text.clone())) {
                         return;
                     }
                     let api = api.clone();
@@ -2218,7 +2222,7 @@ pub(crate) fn TreeHost(
                     let Some(view) = idx.node(&node).cloned() else {
                         return;
                     };
-                    if !saving.write().begin_once(&node) {
+                    if !page_writes.begins(&node, GroupSent::Text(text.clone())) {
                         return;
                     }
                     let api = api.clone();
@@ -2436,6 +2440,7 @@ pub(crate) fn TreeHost(
                     }
                     return;
                 }
+                let unanswered = done.as_ref().is_err_and(|f| f.unanswered);
                 match done {
                     Ok(()) => {
                         // Undone rows are no longer reviewed, as in the Flat view.
@@ -2462,7 +2467,18 @@ pub(crate) fn TreeHost(
                             undo.set(Some(dock));
                             writes.changed();
                         }
-                        writes.failed("Undo", &failure.message);
+                        // The record on the row is not the one this bar stands for any more.
+                        if camerata_ui_core::edits::replaces::read_again_after(&failure.message) {
+                            writes.changed();
+                        }
+                        if unanswered {
+                            let message =
+                                format!("{} {}", failure.message, writes::OUTCOME_UNKNOWN);
+                            writes.failed("Undo", &message);
+                            writes.read_when_answered(&*api.reads).await;
+                        } else {
+                            writes.failed("Undo", &failure.message);
+                        }
                     }
                 }
             });
@@ -2493,7 +2509,10 @@ pub(crate) fn TreeHost(
                         );
                         writes.changed();
                     }
-                    Err(e) => writes.failed("The rows that kept their own decision", &e.message),
+                    Err(e) => {
+                        let place = "The rows that kept their own decision";
+                        writes.failed_or_unknown(place, &e, &*api.reads).await;
+                    }
                 }
             });
         }
@@ -2730,7 +2749,9 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |id: String| {
-            if !saving.write().begin_once(&id) {
+            let node = index.peek().decided_by(&id).map(|n| n.id.clone());
+            let node = node.unwrap_or_else(|| id.clone());
+            if !page_writes.begins(&node, GroupSent::TakenBack) {
                 return;
             }
             let api = api.clone();
@@ -2738,7 +2759,7 @@ pub(crate) fn TreeHost(
             page_writes.run(async move {
                 let done = api.writes.revoke_decision(&id).await;
                 if writes.here() {
-                    saving.write().done(&id);
+                    saving.write().done(&node);
                 }
                 match done {
                     Ok(_) => {
@@ -2751,7 +2772,11 @@ pub(crate) fn TreeHost(
                         );
                         writes.changed();
                     }
-                    Err(e) => writes.failed("The group decision", &e.message),
+                    Err(e) => {
+                        writes
+                            .failed_or_unknown("The group decision", &e, &*api.reads)
+                            .await
+                    }
                 }
             });
         }
@@ -2795,7 +2820,10 @@ pub(crate) fn TreeHost(
                             "1 row moved to Unresolved. Its earlier decision stays in the record.",
                         );
                     }
-                    Err(message) => writes.failed(&row_place(Some(&row)), &message),
+                    Err(e) => {
+                        let place = row_place(Some(&row));
+                        writes.failed_or_unknown(&place, &e, &*api.reads).await;
+                    }
                 }
                 writes.changed();
             });
@@ -3225,9 +3253,9 @@ pub(crate) async fn commit_batch_partial(
         unanswered: false,
     };
     let refused = |e: camerata_ui::review_source::ReviewSourceError| CommitFailure {
+        unanswered: e.outcome_unknown(),
         message: e.message,
         head_written: None,
-        unanswered: e.unanswered,
     };
     let req = decision_request(plan, reason, run_id).map_err(|e| plain(e.message().to_string()))?;
     // #1200: a held head the place decision also rules on by name is written first, so a refusal
@@ -3250,7 +3278,7 @@ pub(crate) async fn commit_batch_partial(
                     camerata_ui_core::tree::batch::decision_button_label(&plan.state)
                 ),
                 head_written: also.pop(),
-                unanswered: e.unanswered,
+                unanswered: e.outcome_unknown(),
             })
         }
         Err(e) => Err(refused(e)),
@@ -3262,6 +3290,8 @@ pub(crate) async fn commit_batch_partial(
 #[derive(Debug)]
 pub(crate) struct UndoFailure {
     pub message: String,
+    /// The server gave no answer, so the record may be taken back all the same.
+    pub unanswered: bool,
     pub left: Vec<String>,
 }
 
@@ -3276,12 +3306,14 @@ pub(crate) async fn revoke_undo(
         .revoke_decision(&entry.decision_id)
         .await
         .map_err(|e| UndoFailure {
+            unanswered: e.outcome_unknown(),
             message: e.message,
             left: Vec::new(),
         })?;
     for (at, id) in entry.also_revoke.iter().enumerate() {
         if let Err(e) = writes.revoke_decision(id).await {
             return Err(UndoFailure {
+                unanswered: e.outcome_unknown(),
                 message: format!(
                     "The place record was undone. The ruling on {} was not: {}.",
                     entry.also_rule,
@@ -3422,6 +3454,7 @@ pub(crate) use review_table::{go_to_row, NOT_STORED};
 mod table_extras;
 mod writes;
 pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
+pub(in crate::cockpit) use writes::{write_begins, WritesOut};
 
 #[cfg(test)]
 mod one_table_tests;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use camerata_api_types::review_view::{QueueView, SiteRow};
 use camerata_ui::review_io::{ReviewApi, ReviewWrites, WaitingDecisions};
-use camerata_ui::review_source::ReviewSource;
+use camerata_ui::review_source::{ReviewSource, ReviewSourceError};
 use camerata_ui_core::latest_read::LatestReads;
 use camerata_ui_core::tree::state::{TreeIndex, TreeState};
 use camerata_ui_core::tree::views::Chip;
@@ -212,8 +212,8 @@ pub(crate) async fn back_to_unresolved(
     waiting: Option<&dyn WaitingDecisions>,
     index: &TreeIndex,
     row: &SiteRow,
-) -> Result<usize, String> {
-    let waits = |key: &str| waiting.filter(|w| w.rows().contains_key(key));
+) -> Result<usize, ReviewSourceError> {
+    let waits = |key: &str| waiting.filter(|w| w.rows().rows.contains_key(key));
     if let Some(waiting) = waits(&row.site_key) {
         waiting.unresolve(&row.site_key);
         return Ok(1);
@@ -223,15 +223,12 @@ pub(crate) async fn back_to_unresolved(
     let mut last = None;
     while let Some(decision) = now {
         if last.as_ref() == Some(&decision.id) || done == RECORDS_AT_MOST {
-            return Err(format!(
+            return Err(ReviewSourceError::refused(format!(
                 "The decision on {}:{} could not be taken back. Read the page again and retry.",
                 row.path, row.line
-            ));
+            )));
         }
-        writes
-            .revoke_decision(&decision.id)
-            .await
-            .map_err(|e| e.message)?;
+        writes.revoke_decision(&decision.id).await?;
         done += 1;
         last = Some(decision.id);
         if waits(&row.site_key).is_some() {
@@ -239,7 +236,8 @@ pub(crate) async fn back_to_unresolved(
         }
         let node = row.group_path.last().cloned().unwrap_or_default();
         now = super::locate_site_row(reads, index, &node, &row.rule_id, &row.site_key)
-            .await?
+            .await
+            .map_err(ReviewSourceError::refused)?
             .and_then(|r| r.decision);
     }
     Ok(done)

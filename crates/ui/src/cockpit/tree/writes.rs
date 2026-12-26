@@ -7,10 +7,16 @@
 //! the row. The page's count of writes goes up, and the table reads its rows and its open groups
 //! again, now or when it is back.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::Future;
+use std::rc::Rc;
+use std::time::Duration;
 
-use camerata_ui::review_source::ReviewSource;
+use camerata_ui::review_io::ReviewProject;
+use camerata_ui::review_source::{ReviewSource, ReviewSourceError};
 use camerata_ui_core::review_timer::RowRef;
+use camerata_ui_core::tree::after_decision::GroupSent;
 use dioxus::prelude::*;
 
 use super::super::one_table::{KeptTable, Waiting};
@@ -18,6 +24,59 @@ use super::super::review::ReviewHandle;
 use super::super::scan::DECISION_RETRY;
 use super::{ShellRefresh, TreePrompt};
 use crate::toast::{push_toast, Toast, ToastKind};
+
+/// The writes of a page's table that are not over, by project. The app holds one, so a write goes on
+/// counting when its page has gone. An export waits for them: it reads what the server holds.
+#[derive(Clone, Default)]
+pub(in crate::cockpit) struct WritesOut(Rc<RefCell<HashMap<String, usize>>>);
+
+impl WritesOut {
+    pub fn any(&self, project_id: &str) -> bool {
+        self.0.borrow().get(project_id).is_some_and(|n| *n > 0)
+    }
+
+    /// Wait until none is out, `limit` at most. `false` when one still is.
+    pub async fn over(&self, project_id: &str, limit: Duration) -> bool {
+        let step = Duration::from_millis(50);
+        let mut waited = Duration::ZERO;
+        while self.any(project_id) {
+            if waited >= limit {
+                return false;
+            }
+            tokio::time::sleep(step).await;
+            waited += step;
+        }
+        true
+    }
+
+    fn begin(&self, project_id: &str) -> WriteOut {
+        let mut out = self.0.borrow_mut();
+        *out.entry(project_id.to_string()).or_default() += 1;
+        WriteOut(self.clone(), project_id.to_string())
+    }
+}
+
+/// One write; it is over when this goes, also when its task was dropped.
+pub(in crate::cockpit) struct WriteOut(WritesOut, String);
+
+impl Drop for WriteOut {
+    fn drop(&mut self) {
+        if let Some(n) = self.0 .0.borrow_mut().get_mut(&self.1) {
+            *n = n.saturating_sub(1);
+        }
+    }
+}
+
+/// Count a write of the table or its side pane that begins now. For an event of either.
+pub(in crate::cockpit) fn write_begins() -> Option<WriteOut> {
+    let out = try_consume_context::<WritesOut>()?;
+    let project = try_consume_context::<ReviewProject>()?;
+    Some(out.begin(&project.0))
+}
+
+/// What the reviewer reads after a write of a group that nobody can say the outcome of.
+pub(super) const OUTCOME_UNKNOWN: &str = "It is not known whether that was stored. The table is \
+     read again as soon as the server answers.";
 
 #[derive(Clone)]
 pub(super) struct PageWrites {
@@ -31,9 +90,25 @@ pub(super) struct PageWrites {
 }
 
 impl PageWrites {
-    /// Run `write` to its end, also when the table or the page goes meanwhile.
+    /// Run `write` to its end, also when the table or the page goes meanwhile. Until then it is on
+    /// its way for an export.
     pub fn run(&self, write: impl Future<Output = ()> + 'static) {
-        dioxus::core::spawn_forever(write);
+        let out = write_begins();
+        dioxus::core::spawn_forever(async move {
+            write.await;
+            drop(out);
+        });
+    }
+
+    /// Begin a write of the group `node`. `false` while its last one is on its way, which is said
+    /// unless it is the same one again.
+    pub fn begins(&self, node: &str, what: GroupSent) -> bool {
+        let mut saving = self.kept.saving;
+        let started = saving.write().begin_group(node, what);
+        if let Err(Some(why)) = &started {
+            self.toast(ToastKind::Info, why.clone());
+        }
+        started.is_ok()
     }
 
     /// Whether the page still holds the table of these rows. Without it there is nothing to show
@@ -49,10 +124,11 @@ impl PageWrites {
     }
 
     /// Something was written: the table, its counts and the export line are read again. While the
-    /// decisions that wait are being sent the page is told when they are in, and a read before
-    /// that finds no server.
+    /// decisions that wait are being sent there may be no server to read from: the queue has the
+    /// page read again when one answers.
     pub fn changed(&self) {
-        if self.waiting.as_ref().is_some_and(|w| w.store.busy()) {
+        if let Some(waiting) = self.waiting.as_ref().filter(|w| w.store.busy()) {
+            waiting.store.read_soon();
             return;
         }
         let mut count = self.refresh.0;
@@ -67,6 +143,22 @@ impl PageWrites {
             self.toast(ToastKind::Error, message);
         } else {
             self.toast(ToastKind::Error, format!("{place}: {message}"));
+        }
+    }
+
+    /// A write that raised no prompt failed. Without an answer the table is read again as soon as
+    /// there is one.
+    pub async fn failed_or_unknown(
+        &self,
+        place: &str,
+        error: &ReviewSourceError,
+        reads: &dyn ReviewSource,
+    ) {
+        if error.outcome_unknown() {
+            self.failed(place, &format!("{} {OUTCOME_UNKNOWN}", error.message));
+            self.read_when_answered(reads).await;
+        } else {
+            self.failed(place, &error.message);
         }
     }
 
@@ -135,8 +227,8 @@ impl PageWrites {
         }
     }
 
-    /// Ask until the server answers, then have the page read again: a decision without an answer
-    /// may be stored.
+    /// A write ended without an answer: have the table read again once there is one. It may be
+    /// stored, so for an export it is on its way until the table shows what became of it.
     pub async fn read_when_answered(&self, reads: &dyn ReviewSource) {
         while self.here() {
             tokio::time::sleep(DECISION_RETRY).await;
@@ -145,6 +237,12 @@ impl PageWrites {
                 _ => break,
             }
         }
+        let read_before = self.here().then(|| *self.kept.reads.peek());
         self.changed();
+        while self.here()
+            && (Some(*self.kept.reads.peek()) == read_before || self.kept.state.peek().rereading())
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 }

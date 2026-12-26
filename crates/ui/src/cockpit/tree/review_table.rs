@@ -71,9 +71,20 @@ const COL_ASK: ColumnId = ColumnId("ask");
 
 /// The `data-control` mark of a row whose decision waits for the server.
 pub(crate) const NOT_STORED: &str = "decision-not-stored";
-/// What it means, on the row's hover and in the side pane.
-pub(crate) const NOT_STORED_TIP: &str =
-    "The server has not taken this yet. Camerata sends it again every few seconds. Keep the app open.";
+/// What it means, on the row's hover and in the side pane: `refused` is the server's reason when it
+/// answered and said no. That one is not sent again by itself.
+pub(crate) fn not_stored_line(refused: Option<&str>) -> String {
+    match refused {
+        None => "Not stored yet. The server has not taken this yet. Camerata sends it again every \
+                 few seconds. Keep the app open."
+            .to_string(),
+        Some(why) => format!(
+            "Not stored. The server refused it: {}. It is not in an export until it is stored. \
+             Decide the row again to send it again.",
+            why.trim_end_matches('.')
+        ),
+    }
+}
 
 /// One row of the table: a site, the sub-group it was read under, and what the screen needs to
 /// know about it that is not on the site (is it ticked, is the cursor on it).
@@ -85,7 +96,7 @@ pub(crate) struct ReviewRow {
     pub ticked: bool,
     pub focused: bool,
     /// The server has not taken the row's last decision, or its undo, yet.
-    pub waiting: bool,
+    pub waiting: Option<Option<String>>,
 }
 
 /// The rows of the table, in tree order, from the tree's state.
@@ -100,7 +111,7 @@ pub(crate) fn review_rows(index: &TreeIndex, state: &TreeState) -> Vec<ReviewRow
             path: group_path(index, &node),
             focused: cursor == Some(row.site_key.as_str()),
             ticked: state.ticked.contains(&row.site_key),
-            waiting: state.waiting.contains(&row.site_key),
+            waiting: state.waiting.get(&row.site_key).cloned(),
             node,
             row,
         })
@@ -475,8 +486,13 @@ fn decision_cell_view(r: &ReviewRow) -> Element {
                 "{decision.label}"
             }
         }
-        if r.waiting {
-            span { class: "dec-waiting", "data-control": NOT_STORED, title: "{NOT_STORED_TIP}", "not stored yet" }
+        if let Some(refused) = r.waiting.as_ref() {
+            span {
+                class: "dec-waiting",
+                "data-control": NOT_STORED,
+                title: "{not_stored_line(refused.as_deref())}",
+                if refused.is_some() { "not stored" } else { "not stored yet" }
+            }
         }
         if decision.inherited {
             span { class: "dec-inherited", "inherited" }

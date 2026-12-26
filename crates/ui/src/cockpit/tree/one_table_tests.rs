@@ -20,8 +20,8 @@ use dioxus::prelude::*;
 use super::super::one_table::{KeptTable, ReviewPage, ViewControl, ENGINE_CHIP, HELD_SWITCH};
 use super::super::review_shell::ShownInspection;
 use super::{
-    DoorRequest, ShellRefresh, TreeHost, TreePrompt, TriageState, BATCH_DEBT_NOW, GROUP_UNRESOLVED,
-    PROMPT_ABOUT, PROMPT_COMMIT, PROMPT_REASON,
+    DoorRequest, ShellRefresh, TreeHost, BATCH_DEBT_NOW, GROUP_UNRESOLVED, PROMPT_ABOUT,
+    PROMPT_COMMIT, PROMPT_REASON,
 };
 use crate::click_harness::Mounted;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
@@ -651,28 +651,199 @@ async fn in_an_order_without_groups_a_group_is_shown_before_it_can_be_decided() 
     }
 }
 
+/// A group decision over a critical row that keeps the reviewer's own decision: the bar that offers
+/// to replace it names the row, and pressing it with no answer from the server says that it is not
+/// known whether it was done and has the table read again.
+#[tokio::test(flavor = "current_thread")]
+async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered() {
+    let (mut data, node, rows) = group_with_major_rows();
+    let own = data.rows.iter().find_map(|r| r.decision.clone());
+    let mut own = own.expect("a decided row");
+    own.scope = Scope::Site;
+    own.inherited_from = None;
+    own.state = DecisionState::FalsePositive;
+    let kept = data
+        .rows
+        .iter_mut()
+        .find(|r| r.site_key == rows[0].site_key)
+        .expect("the row");
+    kept.decision = Some(own);
+    kept.decided_alone = true;
+    let mut on = Page::over(data, Some(Door::Node { id: node })).await;
+    for _ in 0..2 {
+        if !on.html().contains("batch-sentence") {
+            on.page.click(BATCH_DEBT_NOW);
+            on.page.pump(400).await;
+        }
+    }
+    on.page.type_text(PROMPT_REASON, "one plan for all of them");
+    on.page.pump(50).await;
+    *on.writes.kept_own.borrow_mut() = vec![rows[0].site_key.clone()];
+    on.page.click(PROMPT_COMMIT);
+    let html = on
+        .page
+        .until("the offer", |h| h.contains("tree-kept-offer"))
+        .await;
+    let offer = &html[html.find("tree-kept-offer").expect("the offer")..];
+    let offer = &offer[..offer.find("review-lane-body").unwrap_or(offer.len())];
+    let named = format!("{} at {}:{}", rows[0].rule_id, rows[0].path, rows[0].line);
+    assert!(offer.contains(&named), "{named}: {offer}");
+
+    let read = on.kept(|k| *k.reads.peek());
+    on.writes.away.set(true);
+    on.page.click(super::OFFER_APPLY_KEPT_ID);
+    on.said_unknown_and_read_again(read).await;
+}
+
+impl Page {
+    /// The write had no answer: the reviewer is told, and the tree is read again after `read`.
+    async fn said_unknown_and_read_again(&mut self, read: u32) {
+        self.page.pump(100).await;
+        assert!(
+            self.toasts().contains("It is not known whether"),
+            "{}",
+            self.toasts()
+        );
+        for _ in 0..100 {
+            if self.kept(|k| *k.reads.peek()) > read {
+                return;
+            }
+            self.page.pump(50).await;
+        }
+        panic!("the table was not read again");
+    }
+}
+
+/// The Undo of a group decision got no answer. The bar is spent, and the reviewer is told that it
+/// is not known.
+#[tokio::test(flavor = "current_thread")]
+async fn an_undo_without_an_answer_says_so_and_has_the_table_read_again() {
+    let (mut on, _) = with_a_group_prompt().await;
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(300).await;
+    let read = on.kept(|k| *k.reads.peek());
+    on.writes.away.set(true);
+    on.page.click(super::UNDO_CONTROL);
+    on.said_unknown_and_read_again(read).await;
+}
+
+/// The same for "Take the group decision back".
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_taken_back_without_an_answer_says_so_and_has_the_table_read_again() {
+    let ds = dataset_base();
+    let node = ds.tree.nodes.iter().find(|n| n.decision.is_some());
+    let id = node.expect("a decided group").id.clone();
+    let mut on = Page::on(Some(Door::Node { id })).await;
+    on.page
+        .until("the button", |h| h.contains(GROUP_UNRESOLVED))
+        .await;
+    let read = on.kept(|k| *k.reads.peek());
+    on.writes.away.set(true);
+    on.page.click(GROUP_UNRESOLVED);
+    on.said_unknown_and_read_again(read).await;
+}
+
+/// While a decision of a group is on its way, another decision for it is not lost without a word.
+#[tokio::test(flavor = "current_thread")]
+async fn another_decision_for_a_group_that_is_being_saved_says_that_the_first_one_is_out() {
+    let (mut on, _) = with_a_group_prompt().await;
+    on.writes.held_back.set(true);
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(50).await;
+    on.page.type_text(PROMPT_REASON, "another reason");
+    on.page.pump(50).await;
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(50).await;
+    let still = "This group is still being saved as";
+    assert!(on.toasts().contains(still), "{}", on.toasts());
+    on.writes.held_back.set(false);
+    on.page.pump(200).await;
+    assert_eq!(on.written().len(), 1);
+}
+
+/// Key `1` is pressed in the page's buttons: the table takes the keyboard as soon as it is there.
+#[tokio::test(flavor = "current_thread")]
+async fn the_table_takes_the_keyboard_after_a_press_on_its_digit() {
+    let mut on = Page::on(None).await;
+    on.press_another_button().await;
+    let kept = on.kept(|k| *k);
+    on.page.vdom.in_scope(ScopeId::APP, || {
+        let mut wants = kept.wants_keyboard;
+        wants.set(true);
+    });
+    on.page.pump(50).await;
+    assert!(on.kept(|k| *k.wants_keyboard.peek()), "no table yet");
+    on.press_queue().await;
+    assert!(!on.kept(|k| *k.wants_keyboard.peek()), "it has it");
+}
+
+/// The fix beside the table is the one of the row the cursor is on.
+#[tokio::test(flavor = "current_thread")]
+async fn the_fix_beside_the_table_is_the_one_of_the_row_in_focus() {
+    let mut data = dataset_base();
+    let first = open_row(&data);
+    let second = data
+        .rows
+        .iter()
+        .find(|r| {
+            r.decision.is_none()
+                && r.thrown_out_reason.is_none()
+                && r.place_id.is_empty()
+                && r.group_path.len() == 3
+                && r.site_key != first.site_key
+        })
+        .expect("another open row")
+        .clone();
+    for (key, fix) in [
+        (&first.site_key, "Bind the first value."),
+        (&second.site_key, "Quote the second name."),
+    ] {
+        let row = data.rows.iter_mut().find(|r| r.site_key == *key);
+        row.expect("the row").fix = fix.to_string();
+    }
+    for (row, own, other) in [
+        (&first, "Bind the first value.", "Quote the second name."),
+        (&second, "Quote the second name.", "Bind the first value."),
+    ] {
+        let on = Page::over(data.clone(), Some(door_to(row))).await;
+        let html = on.html();
+        assert!(html.contains(own) && !html.contains(other), "{html}");
+    }
+}
+
 /// Review of PR 1846, must-fix 2: with the Engine Check cards in the side pane a key opened a
 /// prompt that nobody saw, and the next Enter decided. The prompt is above the cards, with the
 /// row it is for.
 #[tokio::test(flavor = "current_thread")]
 async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
-    let row = open_row(&dataset_base());
+    let ds = dataset_base();
+    let sampled: Vec<&String> = ds.engine.cards.iter().map(|c| &c.site.site_key).collect();
+    let row = ds
+        .rows
+        .iter()
+        .find(|r| {
+            sampled.contains(&&r.site_key)
+                && r.decision.is_none()
+                && r.thrown_out_reason.is_none()
+                && r.carries.is_empty()
+                && r.group_path.len() == 3
+        })
+        .expect("an open row of the sample")
+        .clone();
     let mut on = Page::on(Some(door_to(&row))).await;
     on.page.click(&format!("chip:{ENGINE_CHIP}"));
     on.page
         .until("the cards", |h| h.contains("engine-region"))
         .await;
     assert!(!on.html().contains("queue-reason-prompt"));
-    let mut prompt = on.kept(|k| k.prompt);
-    on.page.vdom.in_scope(ScopeId::APP, || {
-        prompt.set(Some(TreePrompt::Site {
-            node: row.group_path[2].clone(),
-            key: row.site_key.clone(),
-            state: TriageState::Ignored,
-            reason: String::new(),
-            error: None,
-        }));
-    });
+    // `I` in the table: Ignored, which needs a reason.
+    for region in on.page.keyed_regions() {
+        on.page.press_key(region, Key::Character("i".to_string()));
+        on.page.pump(100).await;
+        if on.html().contains(PROMPT_ABOUT) {
+            break;
+        }
+    }
     let html = on
         .page
         .until("the prompt", |h| h.contains(PROMPT_ABOUT))
@@ -689,6 +860,7 @@ async fn a_prompt_is_above_the_engine_check_cards_with_the_row_it_is_for() {
         panic!("one decision: {written:?}");
     };
     assert_eq!(req.key, row.site_key);
+    assert_eq!(req.state, DecisionState::Ignored);
 }
 
 /// An open inspection with no finding said "No inspection to review. Run an inspection or open a
@@ -767,7 +939,7 @@ async fn a_way_back_that_stops_halfway_says_why_and_sends_no_more() {
         &row,
     )
     .await;
-    assert_eq!(done, Err("The project is locked.".to_string()));
+    assert_eq!(done.unwrap_err().message, "The project is locked.");
     assert_eq!(
         *writes.log.borrow(),
         vec![Written::Revoke("dec-newest".to_string())]

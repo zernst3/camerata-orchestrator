@@ -88,6 +88,9 @@ pub struct BatchPlan {
     /// A node decision only: the critical, high and unsure rows it writes, in the group's order.
     /// The prompt names each of them ([`super::unshown`]).
     pub major: Vec<super::unshown::MajorRow>,
+    /// The same for the rows that keep the reviewer's own decision: what "Apply to them too"
+    /// would replace.
+    pub major_kept: Vec<super::unshown::MajorRow>,
     /// Rows of the node that belong under another button of the page (a convention, a rule the
     /// code is split on): a triage decision made in the Queue never writes on them (#1624).
     pub on_another_list: Vec<String>,
@@ -220,6 +223,16 @@ impl BatchPlan {
     }
 }
 
+/// The critical, high and unsure rows among `kept`, the rows the server says kept their own
+/// decision, each by name.
+pub fn major_among(plan: &BatchPlan, kept: &[String]) -> Vec<super::unshown::MajorRow> {
+    let named = plan.major.iter().chain(&plan.major_kept);
+    named
+        .filter(|r| kept.contains(&r.site_key))
+        .cloned()
+        .collect()
+}
+
 /// The plan for deciding `state` at `node` over `rows` (every site of the node, not only the
 /// ones on screen), with the outliers the reviewer ticked.
 pub fn batch_plan(
@@ -249,6 +262,7 @@ pub fn batch_plan(
         hidden_by_view: 0,
         head_by_name: None,
         major: Vec::new(),
+        major_kept: Vec::new(),
         on_another_list: Vec::new(),
         seen: rows
             .iter()
@@ -283,6 +297,9 @@ pub fn batch_plan(
             // offered the explicit apply; one decided only by a severity edit is left out.
             if has_own_record(row.decision.as_ref()) {
                 plan.decided_alone.push(row.site_key.clone());
+                if row.needs_own_decision {
+                    plan.major_kept.push(super::unshown::MajorRow::of(row));
+                }
             } else {
                 plan.excluded_decided_alone.push(row.site_key.clone());
             }
@@ -1798,5 +1815,24 @@ mod tests {
         );
         leave_out_other_lists(&mut all, &rows, &ViewState::default());
         assert_eq!(all.keys.len(), 3);
+
+        // A row that keeps the reviewer's own decision is named for "Apply to them too".
+        rows[0].decided_alone = true;
+        rows[0].decision = crate::tree::tests::data()
+            .rows
+            .iter()
+            .filter_map(|r| r.decision.clone())
+            .find(|d| has_own_record(Some(d)));
+        assert!(rows[0].decision.is_some());
+        let plan = batch_plan(
+            "sub:R/1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        let kept = [rows[0].site_key.clone()];
+        assert_eq!(plan.decided_alone, kept);
+        assert_eq!(major_among(&plan, &kept)[0].site_key, kept[0]);
+        assert!(major_among(&plan, &[]).is_empty());
     }
 }

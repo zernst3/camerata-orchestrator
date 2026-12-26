@@ -419,6 +419,13 @@ fn OperatorFiles(
     }
 }
 
+/// How long an export waits for a decision that is being saved before it is refused.
+const EXPORT_WAITS: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(400)
+} else {
+    std::time::Duration::from_secs(5)
+};
+
 /// The export button's `data-control` mark, for a test to press it.
 pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
 
@@ -465,9 +472,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let export = Callback::new(move |()| {
         let pid = project_id.clone();
         let inspection = opened.clone();
-        let disp_snapshot = dispositions.read().clone();
         let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
         let gate_refresh = try_consume_context::<crate::cockpit::tree::ShellRefresh>();
+        let writes = try_consume_context::<crate::cockpit::tree::WritesOut>().unwrap_or_default();
         let pt = project_title();
         let pb = prepared_by();
         let so = summary_override();
@@ -482,7 +489,10 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             // and the release gate refuses to export while any is. With the
             // decision state unknown nothing can be exported at all.
             let mut unsynced = Vec::new();
-            if let Some(desk) = desk {
+            // The table sends its decisions itself, and the queue has one only after it got no
+            // answer. A package made meanwhile would not hold it.
+            let mut saved = writes.over(&pid, EXPORT_WAITS).await;
+            if let Some(desk) = desk.filter(|_| saved) {
                 if desk.queue.availability() == camerata_ui_core::decisions::Availability::Unknown {
                     crate::toast::push_toast(
                         toasts,
@@ -494,6 +504,14 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 }
                 desk.store_once().await;
                 unsynced = desk.queue.unsynced(&dispositions.peek());
+                saved = !writes.any(&pid);
+            }
+            if !saved {
+                let why = camerata_ui_core::export_panel::STILL_SAVING;
+                export_refusal.set(Some(why.to_string()));
+                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                loading.set(false);
+                return;
             }
             let options = camerata_ui_core::product_export::ProductExportOptions {
                 project_title: pt,
@@ -501,6 +519,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 executive_summary_override: override_opt,
                 unsynced_changes: unsynced,
             };
+            let disp_snapshot = dispositions.peek().clone();
             match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
                 Ok(package) => {
                     needs_check.set(None);

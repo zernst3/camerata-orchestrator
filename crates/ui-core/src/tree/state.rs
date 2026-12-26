@@ -105,6 +105,13 @@ impl TreeIndex {
         self.by_id.get(id).map(|&i| &self.nodes[i])
     }
 
+    /// The group whose decision in force is the record `decision_id`.
+    pub fn decided_by(&self, decision_id: &str) -> Option<&TreeNodeView> {
+        self.nodes
+            .iter()
+            .find(|n| n.decision.as_ref().is_some_and(|d| d.id == decision_id))
+    }
+
     /// The top level nodes, in tree order.
     pub fn roots(&self) -> impl Iterator<Item = &TreeNodeView> {
         self.roots.iter().map(|&i| &self.nodes[i])
@@ -303,8 +310,9 @@ pub struct TreeState {
     pub ticked: BTreeSet<String>,
     /// Rows decided and not read again since: see [`super::after_decision`].
     pub settling: BTreeSet<String>,
-    /// Rows whose last decision, or its undo, the server has not taken yet.
-    pub waiting: BTreeSet<String>,
+    /// Rows whose last decision, or its undo, the server has not taken yet, each with the reason
+    /// when the server refused it.
+    pub waiting: BTreeMap<String, Option<String>>,
     /// Carried rules the reviewer unticked out of the next place decision (D2).
     pub place_unticked: BTreeSet<String>,
     /// A sub-group the reviewer asked to enter with Enter before its first page was in: the

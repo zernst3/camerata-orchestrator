@@ -11,10 +11,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use camerata_api_types::decisions::NewDecisionReq;
-use camerata_ui::review_io::{WaitingDecisions, WaitingRows};
+use camerata_ui::review_io::WaitingDecisions;
 use camerata_ui_core::decision_queue::DecisionQueue;
 use camerata_ui_core::decision_sync::SyncOutcome;
 use camerata_ui_core::decisions::{Availability, DraftQueue};
+use camerata_ui_core::tree::after_decision::Waits;
 
 use super::*;
 
@@ -73,6 +74,8 @@ pub(super) struct DecisionDesk {
     shows: Rc<Cell<bool>>,
     sending: Rc<Cell<bool>>,
     unsent: Rc<Cell<bool>>,
+    /// The page wants to read again, and the queue was being sent.
+    read_soon: Rc<Cell<bool>>,
     /// What gave way while no screen was up.
     unread: Rc<RefCell<Vec<String>>>,
 }
@@ -93,6 +96,7 @@ impl DecisionDesk {
             shows: Rc::default(),
             sending: Rc::default(),
             unsent: Rc::default(),
+            read_soon: Rc::default(),
             unread: Rc::default(),
         }
     }
@@ -174,8 +178,10 @@ impl DecisionDesk {
         }
         let desk = self.clone();
         dioxus::core::spawn_forever(async move {
+            let mut was_away = false;
             loop {
                 if !desk.store_once().await {
+                    was_away = true;
                     desk.tell_unsent(true);
                     tokio::time::sleep(DECISION_RETRY).await;
                 } else if desk.queue.is_empty() {
@@ -185,8 +191,13 @@ impl DecisionDesk {
             desk.tell_unsent(false);
             desk.sending.set(false);
             // The table left its reading to this: the pages it asked for meanwhile found no server.
+            // Not after every run: a refresh reads the store and starts the next one, so a refused
+            // decision would go round for ever.
+            let read = desk.read_soon.take() || was_away;
             if let Some(mut screen) = desk.screen.get() {
-                screen.refresh += 1;
+                if read {
+                    screen.refresh += 1;
+                }
                 screen.waiting += 1;
             }
         });
@@ -215,6 +226,13 @@ impl DecisionDesk {
             self.read(&DraftQueue::default()).await;
             if self.queue.availability() != Availability::Live {
                 return false;
+            }
+            // The server answers, and one decision may still fail again and again: what was
+            // decided beside it must not wait for that one.
+            if self.read_soon.take() {
+                if let Some(mut screen) = self.screen.get() {
+                    screen.refresh += 1;
+                }
             }
         }
         let out = self
@@ -273,6 +291,7 @@ impl DecisionDesk {
         }
         if *screen.refused.peek() != texts {
             screen.refused.set(texts);
+            screen.waiting += 1;
         }
         if out.stored_any || !out.changed.is_empty() {
             screen.stored += 1;
@@ -331,6 +350,11 @@ impl TableDesk {
 }
 
 impl WaitingDecisions for TableDesk {
+    fn is_of(&self, project_id: &str) -> bool {
+        self.desk()
+            .is_some_and(|desk| *desk.project_id.borrow() == project_id)
+    }
+
     fn keep(&self, req: &NewDecisionReq, sent: bool) -> bool {
         let desk = self.desk().filter(|desk| desk.queue.keep(req, sent));
         if let Some(desk) = &desk {
@@ -358,9 +382,12 @@ impl WaitingDecisions for TableDesk {
         self.change(key, |queue, now| queue.unresolve_waiting(key, now));
     }
 
-    fn rows(&self) -> WaitingRows {
+    fn rows(&self) -> Waits {
         self.desk()
-            .map(|desk| desk.queue.waiting_rows())
+            .map(|desk| Waits {
+                rows: desk.queue.waiting_rows(),
+                refused: desk.queue.refused(),
+            })
             .unwrap_or_default()
     }
 
@@ -369,13 +396,17 @@ impl WaitingDecisions for TableDesk {
             .is_some_and(|desk| desk.queue.shows(key).is_some())
     }
 
-    fn stored_on(&self, key: &str) -> String {
-        self.desk()
-            .map(|desk| desk.queue.stored_on(key))
-            .unwrap_or_default()
+    fn stored_on(&self, key: &str) -> Option<String> {
+        self.desk()?.queue.stored_on(key)
     }
 
     fn busy(&self) -> bool {
         self.desk().is_some_and(|desk| desk.sending.get())
+    }
+
+    fn read_soon(&self) {
+        if let Some(desk) = self.desk() {
+            desk.read_soon.set(true);
+        }
     }
 }

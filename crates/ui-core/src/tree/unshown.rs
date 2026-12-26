@@ -130,7 +130,9 @@ fn view_that_shows(view: &ViewState, rows: &[&SiteRow]) -> ViewState {
 }
 
 /// The critical, high and unsure rows of `node` that kept their own decision when the group's was
-/// made: what "Apply to them too" would replace. From the rows read.
+/// made: what "Apply to them too" would replace. From the rows read. The moments are whole
+/// seconds, so a row decided in the same second is named: one too many is better than one that is
+/// replaced unnamed.
 pub fn kept_major(index: &TreeIndex, state: &TreeState, node: &str) -> Vec<MajorRow> {
     let Some(group) = index.node(node).and_then(|n| n.decision.as_ref()) else {
         return Vec::new();
@@ -144,7 +146,7 @@ pub fn kept_major(index: &TreeIndex, state: &TreeState, node: &str) -> Vec<Major
         .filter(|r| {
             let own = r.decision.as_ref();
             r.needs_own_decision
-                && own.is_some_and(|d| d.scope == Scope::Site && d.decided_at < group.decided_at)
+                && own.is_some_and(|d| d.scope == Scope::Site && d.decided_at <= group.decided_at)
                 && seen.insert(r.site_key.clone())
         })
         .map(|r| MajorRow::of(r))
@@ -328,6 +330,7 @@ mod tests {
             });
         let index = TreeIndex::new(&tree);
         // One critical row and one that is not kept theirs; another was decided after the group.
+        // A decision of the same second is counted as earlier.
         rows[0].decision = Some(own.clone());
         rows[2].decision = Some(own.clone());
         own.decided_at = "2026-11-04T10:00:00Z".into();
@@ -339,6 +342,12 @@ mod tests {
             kept_major(&index, &state, &sub),
             vec![MajorRow::of(&rows[0])]
         );
+        let same_second = rows[1].decision.as_mut().expect("its decision");
+        same_second.decided_at = "2026-11-04T09:00:00Z".into();
+        let mut state = TreeState::default();
+        let all: Vec<&SiteRow> = rows.iter().collect();
+        let _ = show(&mut state, &index, &sub, &all);
+        assert_eq!(kept_major(&index, &state, &sub).len(), 2);
     }
 
     #[test]
