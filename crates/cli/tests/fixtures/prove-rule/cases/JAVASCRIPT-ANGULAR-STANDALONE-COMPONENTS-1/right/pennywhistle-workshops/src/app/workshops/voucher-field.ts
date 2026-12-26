@@ -1,0 +1,47 @@
+import { Component, inject, output, signal } from '@angular/core';
+import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
+
+import { Voucher, WorkshopService } from './workshop.service';
+
+/** Takes the code of a gift voucher and reports the voucher when it is valid. */
+@Component({
+  selector: 'app-voucher-field',
+  imports: [ReactiveFormsModule],
+  template: `
+    <label>
+      Gift voucher
+      <input [formControl]="code" placeholder="PW-0000-0000" autocomplete="off" />
+    </label>
+    <button type="button" [disabled]="checking() || code.invalid" (click)="check()">Redeem</button>
+    @if (problem(); as text) {
+      <p role="alert">{{ text }}</p>
+    }
+  `,
+})
+export class VoucherField {
+  private readonly service = inject(WorkshopService);
+
+  readonly found = output<Voucher>();
+
+  protected readonly checking = signal(false);
+  protected readonly problem = signal('');
+  protected readonly code = new FormControl('', {
+    nonNullable: true,
+    validators: [Validators.required, Validators.pattern(/^PW-\d{4}-\d{4}$/)],
+  });
+
+  protected check(): void {
+    this.checking.set(true);
+    this.problem.set('');
+    this.service.voucher(this.code.value).subscribe({
+      next: (voucher) => {
+        this.checking.set(false);
+        this.found.emit(voucher);
+      },
+      error: () => {
+        this.checking.set(false);
+        this.problem.set('We could not find a voucher with this code.');
+      },
+    });
+  }
+}
