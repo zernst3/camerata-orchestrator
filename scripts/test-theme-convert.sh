@@ -53,6 +53,7 @@ pub const GLOBAL_CSS: &str = r#"
 .chip::after { content: "} #ca8a04 ;"; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
 .wrong { color: #F87171 !important; }
 .badge.special { color: #f87171; }
+.fallback { border-color: var(--accent, #123); color: var(--local, #f87171); }
 @media (max-width: 900px) { .wrong { color: #f87171; } }
 .bombe-drum { fill: #123456; }
 "#;
@@ -61,13 +62,17 @@ RS
 cp "$T/style.rs" "$T/before.rs"
 
 scenario="a use is named by what it is for"
-run "$T/style.rs" convert --out "$T/new.rs" || fail "convert failed"
+if ! run "$T/style.rs" convert --out "$T/new.rs"; then
+  fail "convert failed, so nothing else can be tested"
+  exit 1
+fi
 has "$T/new.rs" 'border-left: 2px solid var(--cam-action-line); padding: var(--cam-space-4) 0; font-size: var(--cam-size-body); width: 13px;'
 has "$T/new.rs" '.chip:hover { border-color: var(--cam-hover-outline); transition: border-color var(--cam-time-hover); }'
 has "$T/new.rs" '.chip.active { background: var(--cam-selected); }'
 has "$T/new.rs" 'outline: 2px solid var(--cam-focus); border-radius: var(--cam-corner-small);'
 has "$T/new.rs" '.wrong { color: var(--cam-danger) !important; }'
 has "$T/new.rs" '.badge.special { color: var(--cam-badge-special); }'
+has "$T/new.rs" '.fallback { border-color: var(--cam-action-line); color: var(--local, var(--cam-danger)); }'
 has "$T/new.rs" '--accent: var(--cam-action-line); --mine: 3px;'
 
 scenario="what is no style stays"

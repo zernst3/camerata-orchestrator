@@ -38,7 +38,7 @@ END = "/* theme values: end */"
 
 # The machine in the background is drawn by its own rules and its colours are its own. The 3D
 # background (#1176) replaces them, so they stay as they are.
-MACHINE = re.compile(r"\.(bombe-(?!overlay|toggle|bg-label)|bg-bombe|rotor)")
+MACHINE = re.compile(r"\.(bombe-(?!overlay|toggle|bg-label|preview|settings)|bg-bombe|rotor)")
 CONTROL = re.compile(
     r"(^|[.\s>-])(btn|button|chip|tab|toggle|switch|fab|select|option|picker|crumb|send|pill|seg)"
     r"(?=$|[-.:\[\s])|(btn|button|-tab|-chip|-toggle|-switch|-fab|-select|-option|-send|-pill)\b"
@@ -53,7 +53,8 @@ FOCUS = re.compile(r":focus|\.focused(?![\w-])")
 OLD_ACCENT = {"#efd9d0", "#e5c9bd"}
 
 COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\((?:[^()]|\([^()]*\))*\)")
-VAR = re.compile(r"var\((--[\w-]+)\)")
+INNER = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
+VAR = re.compile(r"var\((--[\w-]+)(?:,(" + INNER + r"))?\)")
 TIME = re.compile(r"(?<![\w.#-])(\d*\.?\d+)(ms|s)\b")
 PX = re.compile(r"(?<![\w.#-])(\d*\.?\d+)px\b")
 EM = re.compile(r"(?<![\w.#])(-?\d*\.?\d+)em\b")
@@ -72,7 +73,8 @@ ALIAS = {
     "--shadow-card": "raise-panel", "--glass-shadow": "raise-over", "--ease": "curve",
     "--bombe-overlay-idle-alpha": "machine-veil",
     "--bombe-overlay-run-alpha": "machine-veil-running",
-    "--page-tint": "page-tint", "--rail-tint": "side-tint",
+    "--page-tint": "page-tint", "--rail-tint": "side-tint", "--glass-bg": "panel",
+    "--glass-border": "panel-line",
 }
 # Old variables that mean several things. A use of one is split by what the place is for.
 SPLIT = {"--surface", "--line", "--accent", "--accent-ink", "--accent-wash", "--good",
@@ -167,9 +169,10 @@ def root_variables(decls):
 def written_out(value, variables, seen=()):
     """The value with every known variable replaced by what it holds."""
     def put(m):
-        name = m[1]
+        name, instead = m[1], m[2]
         if name not in variables or name in seen:
-            return m[0]
+            # Set on an element or nowhere: what stands behind the comma may be a shared value.
+            return m[0] if instead is None else f"var({name}, {written_out(instead, variables, seen)})"
         return written_out(variables[name], variables, seen + (name,))
     return VAR.sub(put, value)
 
@@ -431,6 +434,10 @@ class Converter:
                 continue
             if d.selector == ":root":
                 self.root(d)
+            elif d.prop.startswith("--chorale-"):
+                # The rule that darkens the library's dark theme goes once the tables take the
+                # shared values themselves.
+                self.fixed["the table's own names outside :root"] += 1
             elif MACHINE.search(d.selector):
                 self.fixed["the drawn machine"] += len(COLOR.findall(d.value))
             else:
@@ -532,11 +539,12 @@ class Converter:
         return True
 
     def colours(self, d, whole, place):
-        found = [(m.start(), m.end(), None) for m in COLOR.finditer(whole)]
-        taken = [(a, b) for a, b, _ in found]
-        for m in VAR.finditer(whole):
-            if m[1] in SPLIT and not any(a <= m.start() < b for a, b in taken):
-                found.append((m.start(), m.end(), m[1]))
+        # A colour behind the comma of a variable that is set is never used, and goes with it.
+        old = [(m.start(), m.end(), m[1]) for m in VAR.finditer(whole)
+               if m[1] in SPLIT and m[1] in self.variables]
+        found = [(m.start(), m.end(), None) for m in COLOR.finditer(whole)
+                 if not any(a <= m.start() < b for a, b, _ in old)]
+        found += [v for v in old if not any(a <= v[0] < b for a, b, _ in found)]
         for start, end, old in found:
             text = whole[start:end]
             value = written_out(text, self.variables)
