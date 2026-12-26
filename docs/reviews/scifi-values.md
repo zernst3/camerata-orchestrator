@@ -1,5 +1,86 @@
 # Review: theme values, preview and converter
 
+## Second look
+
+Reviewed: only the difference `7d0750498..3ef63dbe3` of `claude/scifi-values`, now at
+`3ef63dbe3f1085f7d3ccab99a4741528f5f5186b`.
+
+**VERDICT: APPROVE.** Must-fixes 1 and 3 to 6 are done as I meant them, today's look stays equal, and I
+found nothing that broke. The small points below can wait for the step they name.
+
+| Must-fix | Done? | What I saw |
+|---|---|---|
+| 1. Test accepts a converted file | Yes | All 27 theme tests pass before and after converting, for the base, the trunk and the table branch. |
+| 2. Note for the merge | Yes | It is in the document. On `claude/bombe-3d` exactly the three named machine rows still fail, converted or not. |
+| 3. Converter stops | Yes | See the next table. |
+| 4. `data-look` on `<html>` | Yes | In the plan and at `css_variables`. The blocks are now written for `:root[data-look=...]`, with a test. |
+| 5. Stripes of held rows | Yes | Two named values. I looked at both new looks: the stripes are plain to see. |
+| 6. AA in the new looks | Yes | The sentence is corrected, the pairs are added, carried rows are dimmed by colour. Measured again, see below. |
+
+**Today's look stays equal** (tips of 2026-12-26). Checked with the script's own check, `theme-compare.cjs`
+with 42,719 elements on 110 gallery pages, and my two checks from the first look. A second run gives the
+same bytes, and no new name is needed.
+
+| `style.rs` of | Places changed | Differences |
+|---|---:|---:|
+| `feat/audit-report-export` (`3b069f1a`) | 5,905 | 0 |
+| `feat/one-singular-table` (`2425144f`) | 5,922 | 0 |
+| `claude/bombe-3d` (`0046362b`) | 5,885 | 0 |
+
+**My four examples**
+
+| Example | Now |
+|---|---|
+| `--accent` set inside `.b` | Stops and names the rule |
+| `:root` inside `@media` | Stops and names the rule |
+| A colour in a quoted `url("...")` | Left alone, looks the same |
+| `color: #dc2626 foo` | Stops: "'foo' does not belong there" |
+
+`#f00a` and `url(#name)` no longer crash. What the script skips, it now counts and says.
+
+**Contrast on the gallery pages, 16,086 texts per run.** The sci-fi look went from 8 to 24 faint texts to
+0, and to 14 over the brightest background. The light look went from 56 to 42.
+
+**The planted breaks nobody noticed, 25 repeated with the preview written again each time.** 14 are caught
+now: all three near duplicate breaks, the layer order, the invisible control edge, focus ring and hover
+light, the blue selected edge, four mixed-up severity or decision colours, a screen that still shifts
+with reduced motion, and the table library's selected colour. Still not noticed:
+
+- a look's key renamed, and the light look calling itself dark. Worth one short test before step 5: a
+  saved choice would be lost, and scroll bars and fields would turn dark;
+- the sci-fi ground of a selected table cell made solid orange (`chorale-row-selected-bg`). No pair has
+  text on it. Worth a pair before step 2;
+- a sign swapped for another free one, a key's edge invisible, a time of 0.05s, disabled text invisible,
+  a library badge colour, a value marked "not there today", an unnamed rule of `style.rs`, and the
+  preview's rule for a disabled button. Fine to leave.
+
+**Small points, none blocks the merge**
+
+1. **The answer "No stripes" in the document does not work as written.** With both values `transparent`,
+   `tests.rs:508` still fails, because it wants the two to differ. *Fix:* also name that check in the
+   table. The other two answers work as written; I tried all three.
+2. **The converter still says "Every declaration says the same" for some slips:** two colours in one
+   `background`, a missing comma in a shading, `padding: 8px 4`, a negative padding, a misspelt
+   `transition`. `theme-compare.cjs` finds them, but not inside
+   `@media (min-width: 1101px) and (max-width: 1320px)`, which `style.rs` has: it looks only at 1440 and
+   700 wide. *Fix:* add a run at 1200. I ran one: the three files are equal there too.
+3. **The 42 faint texts of the light look** are "Unresolved" and the rank in candidate rows of the queue
+   (4.3), because `.queue-row.row-candidate` fades to 90%. **The 14 in sci-fi** are the "QC" marker (4.3),
+   `text-soft` on `divider`. *Fix:* before step 5 and step 9, which measure this anyway.
+
+**Checks run:** `cargo test -p camerata-ui-core` (1,392 passed), `scripts/test-theme-convert.sh`,
+`cargo fmt --check` and clippy with warnings as errors for the crate, all green. The branch merges without
+conflict with the trunk, the table, the Bombe and `claude/nav-core`. The preview stands still with reduced
+motion, its new loading row too. No leaks, game names or long dashes in the difference.
+
+**Not checked this time:** the `ui` unit tests on a converted file, the running app and its window on a
+Mac, and the new looks over the real 3D machine. As before, I put the new table colours into the gallery
+by hand.
+
+---
+
+# First look
+
 Reviewed: `claude/scifi-values` at `7d0750498635a42f8d543f7ef909a48c40f74274`, base `ab166bff0`.
 
 **VERDICT: CHANGES.** Values, preview and contrast math are sound, and the converter keeps today's
