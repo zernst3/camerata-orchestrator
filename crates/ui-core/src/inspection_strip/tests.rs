@@ -48,7 +48,19 @@ fn finished(completeness: Completeness, held: Option<usize>) -> Run {
         at: "2026-12-24T10:00:00Z".to_string(),
         cost_usd: Some(31.2),
         completeness,
+        files_not_read: Some(0),
         held,
+    }
+}
+
+/// Finished with nothing held, and with this many files not read.
+fn finished_without(files_not_read: Option<u64>) -> Run {
+    Run::Finished {
+        at: "2026-12-24T10:00:00Z".to_string(),
+        cost_usd: Some(31.2),
+        completeness: Completeness::Complete,
+        files_not_read,
+        held: Some(0),
     }
 }
 
@@ -206,6 +218,57 @@ fn an_incomplete_inspection_without_a_count_of_parts_says_no_number() {
         Some(0),
     );
     assert_eq!(said(&strip(&facts(&run)).status), ("Incomplete", ""));
+}
+
+/// Owner's decision of 2026-12-26: files that were left out are named, and the run still counts as
+/// finished.
+#[test]
+fn a_finished_run_names_the_files_it_did_not_read() {
+    let run = |at: &str, files_not_read| Run::Finished {
+        at: at.to_string(),
+        cost_usd: Some(31.2),
+        completeness: Completeness::Complete,
+        files_not_read,
+        held: Some(0),
+    };
+    let christmas = "2026-12-24T10:00:00Z";
+    for (at, files, detail) in [
+        (christmas, Some(12), "24 Dec 2026, 12 files not read"),
+        (christmas, Some(1), "24 Dec 2026, 1 file not read"),
+        (christmas, Some(1_204), "24 Dec 2026, 1,204 files not read"),
+        (christmas, Some(0), "24 Dec 2026"),
+        // Never taken for none.
+        (christmas, None, "24 Dec 2026, files not read: not recorded"),
+        ("", Some(12), "12 files not read"),
+        ("", Some(0), ""),
+    ] {
+        let run = run(at, files);
+        let slots = strip(&facts(&run));
+        assert_eq!(said(&slots.status), ("Finished", detail), "{files:?}");
+        // Nothing else is said differently because of them.
+        assert_eq!(said(&slots.export), ("Clear", ""));
+        assert_eq!((notice_line(&run, &[]), run_chip(&run)), (None, None));
+    }
+}
+
+/// Files left out are no missing parts, and missing parts are not hidden behind them.
+#[test]
+fn an_incomplete_run_still_says_what_did_not_finish() {
+    let Run::Finished {
+        at, cost_usd, held, ..
+    } = finished(MISSING_3, Some(0))
+    else {
+        panic!("a finished run");
+    };
+    let run = Run::Finished {
+        at,
+        cost_usd,
+        completeness: MISSING_3,
+        files_not_read: Some(12),
+        held,
+    };
+    let with_none_left_out = finished(MISSING_3, Some(0));
+    assert_eq!(strip(&facts(&run)), strip(&facts(&with_none_left_out)));
 }
 
 #[test]
@@ -820,6 +883,8 @@ fn every_text() -> Vec<String> {
         failed(None),
         finished(Completeness::Complete, Some(0)),
         finished(Completeness::Complete, None),
+        finished_without(Some(12)),
+        finished_without(None),
         finished(MISSING_3, Some(0)),
         finished(MISSING_3, Some(11)),
     ] {

@@ -7,6 +7,7 @@
 //! disagree about it. What a slot or a button opens is for the screen that draws it.
 
 use crate::readiness::ProjectReadiness;
+use crate::run_figures::NOT_RECORDED;
 use crate::scan::inspection_run::{ChecksToRun, RunFigure, DETERMINISTIC_ONLY_ESTIMATE};
 use crate::source::format_date;
 use crate::tree::thousands;
@@ -79,6 +80,10 @@ pub enum Run {
         at: String,
         cost_usd: Option<f64>,
         completeness: Completeness,
+        /// The files the inspection did not read: too large, generated, excluded and the like.
+        /// They are left out on purpose, so the run still counts as finished. `None` when the run
+        /// did not record it.
+        files_not_read: Option<u64>,
         /// How many decisions the client package still waits for. `None` when that could not be
         /// read.
         held: Option<usize>,
@@ -256,11 +261,12 @@ fn status(run: &Run) -> Slot {
         ),
         Run::Failed { .. } => Slot::new("Failed", None),
         Run::Finished {
-            at, completeness, ..
+            at,
+            completeness,
+            files_not_read,
+            ..
         } => match *completeness {
-            Completeness::Complete => {
-                Slot::new("Finished", Some(format_date(at)).filter(|d| !d.is_empty()))
-            }
+            Completeness::Complete => Slot::new("Finished", finished(at, *files_not_read)),
             Completeness::Incomplete {
                 missing_parts,
                 total_parts,
@@ -276,6 +282,21 @@ fn status(run: &Run) -> Slot {
             ),
         },
     }
+}
+
+/// "24 Dec 2026, 12 files not read": the date, and the files that were left out if there are any.
+fn finished(at: &str, files_not_read: Option<u64>) -> Option<String> {
+    let files = match files_not_read {
+        Some(0) => None,
+        Some(n) => Some(format!(
+            "{} not read",
+            count(usize::try_from(n).unwrap_or(usize::MAX), "file", "files")
+        )),
+        None => Some(format!("files not read: {NOT_RECORDED}")),
+    };
+    let date = Some(format_date(at)).filter(|date| !date.is_empty());
+    let parts: Vec<String> = date.into_iter().chain(files).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn cost(facts: &StripFacts) -> Slot {

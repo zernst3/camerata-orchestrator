@@ -13,6 +13,7 @@
 - Two steps below the Inspection stay: an earlier inspection opened read only, and Schedule (only when that part is switched on).
 - The plan has 24 stories. Four are pure logic in `ui-core` and can be built without touching a screen.
 - The owner decided the four open points on December 25, 2026 (part 5). The mockup shows them.
+- Three more came on December 26, 2026, after the review of the logic (part 6): what stays open without a linked folder, half a reason typed and files that were not read.
 
 ---
 
@@ -148,7 +149,7 @@ Routines has no menu entry (#288). A project without a repository shows the entr
 
 | Slot | Before a run | During a run | With results |
 |---|---|---|---|
-| **Status** | "Not run yet" | "Running, 14 of 40 parts" and a bar | "Finished" and the date, or "Incomplete" |
+| **Status** | "Not run yet" | "Running, 14 of 40 parts" and a bar | "Finished", the date and the files not read, or "Incomplete" |
 | **Cost** | The estimate | Spent so far and the limit | What it cost |
 | **Start** | "Inspect" and the "This run" line. "2 holds" when something is missing | "Running" | "Inspect again" |
 | **Export** | "Nothing to export yet" | "After the run" | "Clear" or "11 held" |
@@ -548,6 +549,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *What:* the text of the four slots, the holds before a start, the run chip and the order of the notices, all from plain facts handed in.
 - *Tests:* `each_slot_in_each_state`, `a_paused_run_beats_every_other_notice`, `two_notices_become_one_and_a_count`, `the_chip_says_the_same_as_the_status_slot`, `the_text_never_says_scan`.
 - *Depends on:* nothing. *Replaces:* the texts of #1514 and of "What to build" 2 and 3 in #1597.
+- *Decisions 5 and 7:* `a_folder_that_is_not_linked_holds_only_the_start`, `a_finished_run_names_the_files_it_did_not_read`.
 
 ### Group B: ground work, no visible change
 
@@ -622,6 +624,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Files:* new `scan/strip.rs` and `scan/notice_line.rs`, `scan/banners_panels.rs`, `scan/cost_panel.rs`, `scan/run_figures_panel.rs`, `scan/scan_results.rs`.
 - *Tests:* `every_banner_of_today_has_a_notice`, `the_checkpoint_is_on_screen_without_opening_anything`, `stop_is_one_press_away_during_a_run`, `status_and_cost_open_by_click_and_by_key`. Baselines for running, paused, failed and finished.
 - *Depends on:* A4, B2, D1. *Replaces:* a part of #1597 and the run part of #1519.
+- *Decision 7:* the files not read stand beside the date. *Files:* also `ui-core/src/run_figures.rs`. *Tests:* `the_app_counts_every_reason_the_engine_counts`, `the_strip_and_the_run_figures_name_the_same_number`.
 
 **D3. The Start slot** · clash: `scan/scan_results.rs`
 - *The owner sees:* one place that says what holds a start, what this run does and what it should cost.
@@ -778,3 +781,8 @@ What the screens have to do for it is in the stories B4, C2, C3, D6 and D7:
 - The page asks `Layer::prompt` with whether the prompt is drawn at that moment.
 - Esc in a prompt closes it and decides nothing, as today. Its text is kept as well, or the first press of "Esc until you leave the page" would lose it. The same prompt on the same rows opens with it again. Only a stored decision or **Cancel** ends the text.
 - It is kept while the app is open. After Exit or a crash it is gone, as today.
+
+**7. "Finished" names the files that were not read.**
+Too large, generated, excluded and the like. The small line reads "24 Dec 2026, 12 files not read", or "1 file not read" for one. When every file was read, only the date stands there. The run still counts as finished, and **Export** still says "Clear". A run that did not record the number says "files not read: not recorded", as the Run figures do, so nobody takes it for none.
+
+The number is the engine's own total (`SkippedTotals::total` in `scan_ledger.rs`). The copy the app reads in `ui-core/src/run_figures.rs` lacks seven of its reasons: smart contracts, binary files, compiled builds, types not recognized, symbolic links, submodules and names that are not text. Story D2 brings it up to date first, or both the strip and the Run figures show too few.
