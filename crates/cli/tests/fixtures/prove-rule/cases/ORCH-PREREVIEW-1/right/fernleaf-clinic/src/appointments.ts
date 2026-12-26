@@ -1,7 +1,7 @@
 export interface Appointment {
   id: string;
   patientId: string;
-  midwife: string;
+  midwifeId: string;
   startsAt: Date;
   state: "booked" | "kept" | "cancelled";
 }
@@ -27,7 +27,7 @@ export function mayMove(person: Person, appointment: Appointment, now: Date): bo
     case "patient":
       return appointment.patientId === person.id && ahead >= 24 * HOUR;
     case "midwife":
-      return appointment.midwife === person.name;
+      return appointment.midwifeId === person.id;
     case "front desk":
       return true;
   }

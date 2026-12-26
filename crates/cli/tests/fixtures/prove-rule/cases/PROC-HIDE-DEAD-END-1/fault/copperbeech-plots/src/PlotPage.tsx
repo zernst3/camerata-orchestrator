@@ -31,11 +31,12 @@ class Refused extends Error {
 
 /** The server knows the signed-in member by the cookie and checks the rights again for every change. */
 async function call(address: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}) {
+  const limit = AbortSignal.timeout(15_000);
   const answer = await fetch(`/api${address}`, {
     method: options.method ?? "GET",
     headers: options.body === undefined ? {} : { "content-type": "application/json" },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    signal: options.signal ?? AbortSignal.timeout(15_000),
+    signal: options.signal ? AbortSignal.any([options.signal, limit]) : limit,
   });
   const content: unknown = answer.status === 204 ? null : await answer.json().catch(() => null);
   if (!answer.ok) {
@@ -75,7 +76,13 @@ export function PlotPage({ plotId, onLeft }: { plotId: string; onLeft: () => voi
     mutationFn: (year: number) => call(`/plots/${plotId}/payments`, { method: "POST", body: { year } }),
     onMutate: () => setMessage(""),
     onSuccess: refresh,
-    onError: failed,
+    onError: (error) => {
+      if (error instanceof Refused && error.status === 403) {
+        setMessage("Only the treasurer can mark a year as paid.");
+      } else {
+        failed();
+      }
+    },
   });
 
   // Only the server knows who has the key to the shed this season.

@@ -171,7 +171,7 @@ new gcp.cloudrunv2.ServiceIamMember("shop-for-everyone", {
   member: "allUsers",
 });
 
-new gcp.cloudrun.DomainMapping("shop", {
+const mapping = new gcp.cloudrun.DomainMapping("shop", {
   name: shop.domain,
   location: region,
   metadata: { namespace: new pulumi.Config("gcp").require("project") },
@@ -179,4 +179,4 @@ new gcp.cloudrun.DomainMapping("shop", {
 });
 
 export const address = `https://${shop.domain}`;
-export const dnsRecords = service.uri;
+export const dnsRecords = mapping.statuses.apply((all) => all[0]?.resourceRecords);

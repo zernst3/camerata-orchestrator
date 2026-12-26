@@ -2,8 +2,11 @@
 
 import tomllib
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, time
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+START = time(19, 30, tzinfo=ZoneInfo("Europe/London"))
 
 
 @dataclass(frozen=True)
@@ -53,12 +56,13 @@ def calendar(evenings: list[Evening]) -> str:
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Dovecote ringers//EN"]
     for evening in evenings:
         day = evening.date.strftime("%Y%m%d")
+        start = datetime.combine(evening.date, START).astimezone(UTC)
         tower = evening.tower.replace(" ", "-").lower()
         lines += [
             "BEGIN:VEVENT",
             f"UID:{day}-{tower}@dovecote-ringers.example",
             f"DTSTAMP:{day}T000000Z",
-            f"DTSTART;TZID=Europe/London:{day}T193000",
+            f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
             "DURATION:PT1H30M",
             f"SUMMARY:Ringing at {evening.tower}",
             "END:VEVENT",

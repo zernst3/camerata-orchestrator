@@ -16,7 +16,7 @@ expect = "finding"
 shape = "plain"
 note = "Every night an agent rewrites one file, and the job pushes the result to the main branch with no type check, no test and nobody to read it."
 places = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "  older-charts:", span = 32 }]
-twin = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "npm run check", span = 2 }]
+twin = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "          npm run check", span = 2 }]
 
 [[case]]
 id = "new-chart-read-by-ottilie"

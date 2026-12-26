@@ -1,5 +1,5 @@
 import rateLimit from "@fastify/rate-limit";
-import fastify, { type FastifyRequest } from "fastify";
+import fastify, { type FastifyError, type FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import { daysBetween, priceFor, refundFor } from "./prices.ts";
@@ -15,7 +15,10 @@ const today = (now: Date) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London", dateStyle: "short" }).format(now);
 
 export async function build(store: Store, clock: () => Date = () => new Date()) {
-  const app = fastify({ logger: process.env.NODE_ENV === "production" });
+  const app = fastify({
+    logger: process.env.NODE_ENV === "production",
+    trustProxy: "loopback",
+  });
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
 
   const customerOf = (request: FastifyRequest) => {
@@ -84,10 +87,25 @@ export async function build(store: Store, clock: () => Date = () => new Date()) 
     return cancelled ?? reply.code(409).send({ message: "This hire is cancelled already." });
   });
 
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (error.statusCode !== undefined && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ message: error.message });
+    }
+    request.log.error(error);
+    return reply.code(500).send({ message: "Something went wrong. Please try again later." });
+  });
+
   return app;
 }
 
 if (import.meta.main) {
-  const app = await build(openStore(process.env.DATABASE_FILE ?? "costumes.sqlite"));
+  const file = process.env.DATABASE_FILE;
+  if (!file) {
+    throw new Error("DATABASE_FILE has to name the file with the hires.");
+  }
+  const app = await build(openStore(file));
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => app.close());
+  }
   await app.listen({ host: "127.0.0.1", port: Number(process.env.PORT ?? 3000) });
 }

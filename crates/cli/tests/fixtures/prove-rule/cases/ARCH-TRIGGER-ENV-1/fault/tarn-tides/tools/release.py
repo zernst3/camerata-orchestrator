@@ -13,7 +13,9 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 def git(*arguments: str) -> str:
     """Run git and give back what it printed. A failure ends the script with git's own message."""
-    done = subprocess.run(["git", *arguments], capture_output=True, text=True, timeout=120)
+    done = subprocess.run(
+        ["git", *arguments], capture_output=True, text=True, timeout=120, check=False
+    )
     if done.returncode != 0:
         sys.exit(f"git {arguments[0]} failed: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -86,6 +88,7 @@ def back(version: str) -> None:
     started = subprocess.run(
         ["gh", "workflow", "run", "deploy.yml", "--ref", "main", "--field", f"version={tag}"],
         timeout=60,
+        check=False,
     )
     if started.returncode != 0:
         sys.exit("GitHub didn't start the deployment.")

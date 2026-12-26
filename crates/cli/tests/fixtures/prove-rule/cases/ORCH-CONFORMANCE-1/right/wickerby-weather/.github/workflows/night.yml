@@ -48,7 +48,7 @@ jobs:
         env:
           FILE: ${{ steps.next.outputs.file }}
 
-  # The first wish on the list of the parish council. Ottilie reads what comes out of it.
+  # The first wish on the list of the parish council. Ottilie reads what comes out of it, one at a time.
   wished-chart:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -57,14 +57,30 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
-      - run: npm install --global @anthropic-ai/claude-code@2.1.358
-      - run: |
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: open
+        run: |
+          count=$(gh pr list --json headRefName --jq 'map(select(.headRefName | startswith("chart-"))) | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: steps.open.outputs.count == '0'
+        run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - if: steps.open.outputs.count == '0'
+        run: |
           claude --print --max-turns 40 --allowedTools "Read,Glob,Grep,Write(src/charts/**)" -- \
             "wishes.md lists charts that the parish council would like to have. Write a file in \
           src/charts for the first one that has none yet, in the way of rainfall.ts."
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - run: |
+      - run: npm run check
+      - run: npm test
+      - if: steps.open.outputs.count == '0'
+        run: |
           if [ -z "$(git status --porcelain src/charts)" ]; then exit 0; fi
           git config user.name "wickerby-night"
           git config user.email "night@wickerby.example"

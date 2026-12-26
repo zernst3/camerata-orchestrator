@@ -88,12 +88,46 @@ file. The text says nothing about it.
 **In the case:** the key accepts the price function, the route, the query and the first import in the test
 file.
 
+## After the second reader's review
+
+The review is `rule-case-review-batch-08.md` on `claude/rule-cases-07`. I checked its seven corrections
+against the code, the rules and the packages. All of them are right and are made, in every copy that the
+review names. One differs: the test of the wind chart also compares two different sets of readings,
+because a test that only looks for a stroke would pass for any picture.
+
+Then I read each app again for a second fault that stands in both versions. These are corrected in both:
+
+| App | What was wrong | Rule |
+| --- | --- | --- |
+| `halyard-costumes` | An unknown error was answered with the database's own message | ARCH-NO-LEAKY-ERROR-DETAILS-1 |
+| `halyard-costumes` | A stop signal cut requests off, and a missing `DATABASE_FILE` opened a new, empty file | ARCH-GRACEFUL-SHUTDOWN-1, ARCH-CONFIG-CHECKED-AT-START-1 |
+| `halyard-costumes` | All customers shared one rate limit, because the service sits behind the website | none |
+| `copperbeech-plots` | Reading a plot had no time limit, because the signal of the query library replaced it | ARCH-OUTBOUND-TIMEOUT-1 |
+| `copperbeech-plots` | A refused "Mark as paid" got the general message, like the one the review found | PROC-HIDE-DEAD-END-1 |
+| `lantern-street` | Waiting for a database connection had no time limit | ARCH-OUTBOUND-TIMEOUT-1 |
+| `lantern-street` | A request for a show that is over was answered with "noted" and stored nowhere | ARCH-MAIN-PATH-COMPLETE-1 |
+| `tarn-tides`, `saltpan-kayaks` | Queries had no time limit | ARCH-OUTBOUND-TIMEOUT-1 |
+| `tarn-tides`, `saltpan-kayaks`, `halyard-costumes` | Nothing said where errors arrive. The README does now | ARCH-ERROR-REPORTING-1 |
+| `fernleaf-clinic` | A midwife was recognized by name, so two with the same name could move each other's appointments | ARCH-SERVER-AUTHZ-1 |
+| `wickerby-weather` | The job for wished charts opened another pull request for the same chart every night, and no check ran on it | none |
+| `dovecote-ringers` | The calendar named a time zone without describing it, which its standard (RFC 5545) demands. Times are in UTC now | none |
+
+`key.toml` of ORCH-CONFORMANCE-1 has a longer marker for the corrected version, because the short one
+stands in the file twice now. No expectation of any key changed.
+
+**Left as it is:**
+
+- `bergamot-infra`: on a completely new stack the service could start before its secrets can be read. The
+  README describes two stacks that exist, and no rule covers it.
+- `plumbline-platform`: the bucket with the drone pictures has no access log. IAC-TERRAFORM-ACCESS-LOGGING-1
+  asks for one where the files show customer or personal data. Pictures of beaches for a public map aren't
+  that by my reading.
+
 ## What wasn't checked
 
-- The Terraform files (IAC-TERRAFORM-REMOTE-STATE-1, IAC-TERRAFORM-WILDCARD-IAM-POLICY-1) were only read.
-  No Terraform was at hand here, so `terraform validate` hasn't run on them.
-- The workflows were parsed as YAML and never run.
-- The tests of the TypeScript apps ran on Node 22 with a switch for types. The apps ask for Node 24.
+- `terraform validate` ran at the second reader and not here. The Terraform files haven't changed since.
+- The workflows were parsed and never run. The release of `hopfield-app` ran in a scratch repository with a
+  stand-in for the build service.
 - No model has read any of these cases.
 
 ## Choices worth knowing

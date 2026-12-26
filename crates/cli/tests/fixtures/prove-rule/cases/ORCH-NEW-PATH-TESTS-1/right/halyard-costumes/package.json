@@ -2,7 +2,7 @@
   "name": "halyard-costumes",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=24.2" },
   "scripts": {
     "check": "tsc --noEmit",
     "start": "node src/app.ts",

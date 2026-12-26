@@ -19,6 +19,7 @@ const settings = z
 const pool = new pg.Pool({
   connectionString: settings.DATABASE_URL,
   max: 10,
+  connectionTimeoutMillis: 5_000,
   statement_timeout: 5_000,
 });
 
@@ -100,12 +101,15 @@ app.post(
   async (request, reply) => {
     const { showId } = showParams.parse(request.params);
     const form = z.object(visitor).parse(request.body);
-    await pool.query(
+    const kept = await pool.query(
       `INSERT INTO waiting_list (show_id, name, email)
        SELECT id, $2, $3 FROM shows WHERE id = $1 AND starts_at > now()
-       ON CONFLICT (show_id, email) DO NOTHING`,
+       ON CONFLICT (show_id, email) DO UPDATE SET email = excluded.email`,
       [showId, form.name, form.email],
     );
+    if (kept.rowCount === 0) {
+      return reply.code(404).send({ problem: "show" });
+    }
     return reply.code(202).send({ status: "noted" });
   },
 );
@@ -123,11 +127,14 @@ app.post(
   async (request, reply) => {
     const { showId } = showParams.parse(request.params);
     const form = groupForm.parse(request.body);
-    await pool.query(
+    const kept = await pool.query(
       `INSERT INTO school_requests (show_id, school, pupils, name, email)
        SELECT id, $2, $3, $4, $5 FROM shows WHERE id = $1 AND starts_at > now()`,
       [showId, form.school, form.pupils, form.name, form.email],
     );
+    if (kept.rowCount === 0) {
+      return reply.code(404).send({ problem: "show" });
+    }
     return reply.code(202).send({ status: "noted" });
   },
 );

@@ -16,13 +16,16 @@ test("rain is shown in millimetres, with a bar for each day that has a reading",
   assert.equal(picture.match(/<rect /g)?.length, 2);
 });
 
-test("wind has a point for each hour", () => {
-  const picture = wind([
-    { hour: "06:00", metresPerSecond: 2 },
-    { hour: "07:00", metresPerSecond: 4 },
-    { hour: "08:00", metresPerSecond: 3 },
-  ]);
-  assert.match(picture, /points="0,160 240,0 480,80"/);
+test("wind is drawn from its readings", () => {
+  const morning = (last: number) =>
+    wind([
+      { hour: "06:00", metresPerSecond: 2 },
+      { hour: "07:00", metresPerSecond: 4 },
+      { hour: "08:00", metresPerSecond: last },
+    ]);
+  assert.match(morning(3), /stroke="currentColor"/);
+  assert.doesNotMatch(morning(3), /NaN/);
+  assert.notEqual(morning(3), morning(2));
 });
 
 test("a chart without readings says so", () => {

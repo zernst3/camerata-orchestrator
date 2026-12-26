@@ -7,4 +7,6 @@ cancellations, kept in one SQLite file that sits beside the website on the same 
 - The wardrobe enters the costumes with its own program, which writes the table `costumes`.
 - Nobody pays online. The till shows what a hire costs and what is owed back, and the shop hands it over.
 
+`DATABASE_FILE=costumes.sqlite npm start` starts it. The machine keeps its log for sixty days.
+
 `npm run check` and `npm test` run on every pull request and before a release.

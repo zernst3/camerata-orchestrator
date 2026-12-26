@@ -1,5 +1,5 @@
 {
-  "cli": { "appVersionSource": "local" },
+  "cli": { "appVersionSource": "remote" },
   "build": {
     "testers": { "distribution": "internal" },
     "stores": { "autoIncrement": true }

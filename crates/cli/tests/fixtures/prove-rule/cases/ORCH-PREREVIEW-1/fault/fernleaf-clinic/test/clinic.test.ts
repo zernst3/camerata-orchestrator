@@ -7,7 +7,7 @@ import { clock, freeTimes } from "../src/times.ts";
 const appointment: Appointment = {
   id: "a1",
   patientId: "p1",
-  midwife: "Oona",
+  midwifeId: "m1",
   startsAt: new Date("2027-04-14T09:30:00Z"),
   state: "booked",
 };
@@ -30,7 +30,7 @@ test("a midwife moves the appointments with them and the front desk any, until t
   const oona: Person = { id: "m1", role: "midwife", name: "Oona" };
   const desk: Person = { id: "d1", role: "front desk", name: "Pim" };
   assert.equal(mayMove(oona, appointment, before), true);
-  assert.equal(mayMove({ ...oona, name: "Greta" }, appointment, before), false);
+  assert.equal(mayMove({ ...oona, id: "m2" }, appointment, before), false);
   assert.equal(mayMove(desk, appointment, before), true);
   assert.equal(mayMove(desk, appointment, appointment.startsAt), false);
   assert.equal(mayMove(desk, { ...appointment, state: "cancelled" }, before), false);

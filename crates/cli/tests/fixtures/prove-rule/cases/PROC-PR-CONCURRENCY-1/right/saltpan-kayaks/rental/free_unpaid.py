@@ -27,7 +27,9 @@ SELECT coalesce(sum(bookings), 0) FROM given_back
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as connection:
+    with psycopg.connect(
+        os.environ["DATABASE_URL"], connect_timeout=10, options="-c statement_timeout=60000"
+    ) as connection:
         row = connection.execute(FREE_UNPAID).fetchone()
     log.info("%s unpaid bookings were given back", row[0] if row else 0)
 

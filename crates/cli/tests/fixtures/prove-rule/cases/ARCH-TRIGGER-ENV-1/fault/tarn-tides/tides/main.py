@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from psycopg.rows import dict_row
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from tides.levels import Level, trend
@@ -13,7 +14,10 @@ from tides.levels import Level, trend
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with AsyncConnectionPool(
-        os.environ["DATABASE_URL"], min_size=1, max_size=8, kwargs={"row_factory": dict_row}
+        os.environ["DATABASE_URL"],
+        min_size=1,
+        max_size=8,
+        kwargs={"row_factory": dict_row, "options": "-c statement_timeout=5000"},
     ) as pool:
         app.state.pool = pool
         yield
@@ -22,11 +26,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Tarn tides", lifespan=lifespan)
 
 
-async def database(request: Request) -> AsyncConnectionPool:
+async def database(request: Request) -> AsyncConnectionPool[AsyncConnection[DictRow]]:
     return request.app.state.pool
 
 
-Pool = Annotated[AsyncConnectionPool, Depends(database)]
+Pool = Annotated[AsyncConnectionPool[AsyncConnection[DictRow]], Depends(database)]
 
 
 @app.get("/healthz")

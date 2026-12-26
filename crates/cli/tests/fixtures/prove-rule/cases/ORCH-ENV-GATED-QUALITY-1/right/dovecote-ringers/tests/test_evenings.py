@@ -23,9 +23,11 @@ def test_a_ringer_finds_their_evenings_in_any_spelling() -> None:
     assert of_ringer([FIRST, SECOND], "MAUD") == [FIRST, SECOND]
 
 
-def test_calendar_has_the_start_in_local_time() -> None:
-    text = calendar([SECOND])
-    assert "DTSTART;TZID=Europe/London:20270304T193000\r\n" in text
+def test_calendar_starts_at_half_past_seven_in_winter_and_summer() -> None:
+    summer = Evening(date(2027, 7, 6), "Dovecote", 6, ())
+    text = calendar([SECOND, summer])
+    assert "DTSTART:20270304T193000Z\r\n" in text
+    assert "DTSTART:20270706T183000Z\r\n" in text
     assert "UID:20270304-saint-budoc@dovecote-ringers.example\r\n" in text
 
 

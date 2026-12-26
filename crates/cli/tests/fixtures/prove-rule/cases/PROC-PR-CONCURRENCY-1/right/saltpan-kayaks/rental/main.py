@@ -6,7 +6,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from psycopg.rows import dict_row
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
@@ -14,7 +15,10 @@ from pydantic import BaseModel, Field
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with AsyncConnectionPool(
-        os.environ["DATABASE_URL"], min_size=1, max_size=8, kwargs={"row_factory": dict_row}
+        os.environ["DATABASE_URL"],
+        min_size=1,
+        max_size=8,
+        kwargs={"row_factory": dict_row, "options": "-c statement_timeout=5000"},
     ) as pool:
         app.state.pool = pool
         yield
@@ -23,11 +27,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Saltpan kayaks", lifespan=lifespan)
 
 
-async def database(request: Request) -> AsyncConnectionPool:
+async def database(request: Request) -> AsyncConnectionPool[AsyncConnection[DictRow]]:
     return request.app.state.pool
 
 
-Pool = Annotated[AsyncConnectionPool, Depends(database)]
+Pool = Annotated[AsyncConnectionPool[AsyncConnection[DictRow]], Depends(database)]
 
 
 class NewBooking(BaseModel):
