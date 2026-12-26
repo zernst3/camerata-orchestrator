@@ -1,4 +1,88 @@
-# Review of the navigation logic (`claude/nav-core`)
+# Second look at the navigation logic (`claude/nav-core`)
+
+**Reviewed sha:** `c10c3765ad8b3b351cf6a8b23d5ecf343be8dee5`, only the difference since `03e13201a`
+
+**VERDICT: CHANGES**
+
+All five must-fixes are done as I meant them. The Esc ladder holds, also with the three decisions combined. Four points are left: one in the code, two in the stories, and one in both. The first comes from the wording I gave myself in the first look. Nothing is broken for anyone today, because no screen uses this code yet. Paths without a folder are under `crates/ui-core/src/`.
+
+## Must-fix
+
+**1. A second run that was stopped hides the finished results from Export.** `inspection_strip.rs:361`
+The strip knows one `Run` and works out Export from it. A project can have both: a finished inspection from Monday and a run from today. If today's run is stopped, fails or crashes before it saved a report, it has no results of its own. For the server Monday's inspection is then still the latest (`inspection_history.rs`, `rows`). But Export says "Nothing to export yet". If the person opens Monday's inspection from the list instead, it is read only, so they can't decide what still holds the package. That goes against decision 5.
+*Fix:* give `StripFacts` a second fact, the latest inspection with a report (complete or not, how many held). Status, Cost and Start speak of the run, Export of the results. "Nothing to export yet" only when there are none. Test: finished, then a second run stopped, failed or crashed. Say in plan 2.3 what Export shows while a second run is going, and that the latest inspection is never the read only one.
+
+**2. A run cut off by a crash has no state.** `inspection_strip.rs:64` and `:70`
+`Stopped` means "the person stopped it", `Failed` means "not because the person stopped it", with a reason from the server. After a restart the server can't tell the two apart: both are `Interrupted`, and the list of inspections calls both "Stopped". By the comments the strip would say "Failed" with the chip "Inspection failed" and no reason. **Start** offers only "Inspect again", which starts over. The notice "did not finish" has no button, although "Run what remains" goes on with what is already paid for.
+*Fix:* let `Stopped` cover both. Add one function from the server's state to `Run`, so list and strip use the same word. Give a stopped run a way to "Run what remains" (for example the button of `UnfinishedInspection`, which opens Status). Say in D2 that this also needs the folder.
+
+**3. Story B4 keeps only one of the three prompts, and one line of the plan contradicts decision 6.** Plan, B4 and part 2.4
+- B4 lifts `KeptTable` above the page. The reason typed in the **code viewer** (`cockpit/viewer/host.rs:462`) and in the **stacked view** (`cockpit/stack/host.rs:42`) is not in it. Both live in the window, and Cancel and Esc empty them alike. The first Esc loses the text, in exactly the place my first must-fix was about. Name both files in B4 and add a test for each.
+- A new inspection takes the place of the one with half a reason. That one is then read only, so its text is kept where nobody can use it. Decisions already carry over by place. Do the same with the text: it is there when the same place is opened in the new inspection. If the place is gone, the old inspection shows the text to copy.
+- Part 2.4 still says "A switch is refused while a reason prompt has text". D6 says a press hides the prompt and keeps it. Drop the old line.
+
+**4. Story D2 is not exact enough about the skipped files.** Plan, D2 and part 6
+The author is right: `run_figures.rs` lacks exactly seven of the engine's 17 reasons, and the sum is too low. The other two branches don't change that. But the story does not stop anyone from building the line first:
+- "First" stands only in part 6. D2 itself names no order.
+- `the_app_counts_every_reason_the_engine_counts` can't be written in `ui-core`, which does not see the engine. It belongs in `crates/server`, which already uses `ui-core`. D2 does not name that crate.
+- `files_not_read` takes any number, and the sum in `RunFigures` is private. So a second sum can appear.
+
+*Fix:* make it a small story of its own before D2, and let D2 depend on it: the seven fields, the test in `crates/server` over every `SkipReason`, and one public function that both the strip and the Run figures call. It also has to say what happens to **Coverage** in the Run figures. That share counts files not read, so it drops as soon as images count: 100 files read and 300 images would read 25%. See the question.
+
+## The five must-fixes of the first look
+
+| First look | Done? | Without the fix |
+|---|---|---|
+| 1. Esc closes what was opened last | Yes, any order, the same kind twice included | 6 tests fail |
+| 2. A hidden prompt | Yes, as the owner decided. The rest is in the stories, see point 3 | 2 tests fail |
+| 3. `Run::Stopped` | Yes, word for word. See point 1 for what my wording missed | 1 test fails for the text, 1 for the chip |
+| 4. A folder that is not linked | Yes, also after a crash and while nothing is known yet | 2 tests fail |
+| 5. "Inspection" in the breadcrumb | Yes, with a press on every part of every breadcrumb | 2 tests fail |
+
+I planted 26 breaks: the fixes taken out one by one, and the eight that nobody noticed last time. **All 26 are caught.** My points under "Later" are done too, except the deleted source, which stays as it is today.
+
+## The three decisions combined
+
+| Case | Result |
+|---|---|
+| Stopped, folder not linked | Opens. Start says "1 hold, Every repository linked", the notice offers "Link repo". Export: point 1 |
+| Waiting at the limit, folder not linked | Opens. Chip, slot and notice agree, "Decide" is there, nothing is held |
+| Crash and reopening | The Inspection opens again, also before the folders are checked. What it says there: point 2 |
+| Hidden prompt with an overlay open | One Esc closes the overlay, the next leaves the page. The prompt is not touched |
+| Two inspections with a prompt each | 96 walks up to Projects: every press does something visible, and only the prompt on screen closes. Keeping both texts is up to B4: point 3 |
+
+So the ladder eats no Esc. A typed reason can still be lost through the gaps in point 3, and finished results can be shut off through point 1.
+
+## Merging
+
+| With | Conflicts | After resolving |
+|---|---|---|
+| `feat/audit-report-export` (`8a1040892`) | **New:** `lib.rs`. Keep both lines (`project_menu`, `project_inspection`) | 1,443 `ui-core` tests and clippy pass |
+| `feat/one-singular-table` (`3d66c2bf9`, which now contains the branch above) | `lib.rs`, now in **two** places, and the Inspection table in `docs/NAVIGATION_MAP.md`, as before | 1,488 `ui-core` tests and clippy pass |
+
+The plan's sentence "there are two conflicts" needs the extra `lib.rs` lines. Nothing was pushed. In one of two full runs `the_tree_of_thirty_thousand_held_rows_is_built_quickly` failed, with 1.56 s against a limit of 1.5 s, while other builds were running. Alone it passed every time. It belongs to the other branches.
+
+## Later
+
+- **C2 has to name the gate of today.** `cockpit/app.rs:558`, `:571`, `:596` and `:648` draw a paused notice in place of the whole Inspection, Rules, Design Canvas and Governed Development, and the window to link a folder opens by itself. An open menu entry leads to that notice until the gate goes. C2's tests would notice, but its file list has only `app.rs`, not the consoles that must then hold their own actions.
+- `has_inspection` can come from `ProjectInspections` on the other two branches. C2 should name it, so that nobody builds a second count.
+- Rule 8 of the map says a project without a repository "shows all four as disabled". With an inspection the Inspection stays open. The code is right.
+- Part 2.4 says Esc in the details gives the keyboard back to the table first. The ladder has no layer for that, so Esc would go to the menu. Add it or drop the line.
+- An inspection saved before the engine counted skipped files probably reads as "0 not read", not as "not recorded", because the server fills in zeros. From reading, not tried.
+
+## Question for the owner (before December 29)
+
+**Should "files not read" count images and fonts?** The engine and the client report count them, so a project with 300 images would say "24 Dec 2026, 312 files not read". *Recommendation:* yes, the same number everywhere, and Status names the groups ("300 images and fonts, 12 others"). The Coverage share in the Run figures should then leave out files that are not code, or it looks far too low.
+
+## Checks run, and what was not checked
+
+At the reviewed sha for `camerata-ui-core`: 1,431 tests pass, `cargo fmt --check` and clippy with warnings as errors are clean. No dashes, local paths or hardware names in the added lines. Not checked: the app itself and the other crates, also not after the trial merges. What the server and the screens do comes from reading their code.
+
+---
+
+# First look (`03e13201a`)
+
+What follows is the first review as it was. Its must-fixes are done.
 
 **Reviewed sha:** `03e13201a79e8bb7120a3b3c13b0390d4cf75cf4` against `ab166bff0`
 
