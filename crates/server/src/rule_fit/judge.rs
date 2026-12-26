@@ -38,8 +38,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
-
+use super::reply::{read_reply, ItemAnswer};
 use super::{
     not_judged, FitBy, FitOutcome, JudgeItem, RuleFitBlock, RuleFitDecision, SHORTLIST_SIZE,
 };
@@ -169,20 +168,6 @@ pub fn is_judge_request(req: &LlmRequest) -> bool {
         .is_some_and(|s| s.starts_with(&system_prompt()))
 }
 
-#[derive(Deserialize)]
-struct Reply {
-    items: Vec<ReplyItem>,
-}
-
-#[derive(Deserialize)]
-struct ReplyItem {
-    n: usize,
-    #[serde(default)]
-    rule: Option<String>,
-    #[serde(default)]
-    reason: String,
-}
-
 /// The calls of the judge, in the shape the shared runner takes.
 struct FitItems {
     model: String,
@@ -205,62 +190,29 @@ impl StageItems for FitItems {
 
     fn absorb(&mut self, id: &String, resp: LlmResponse) -> Result<(), ItemReject> {
         let asked = &self.asked[id];
-        let json = crate::ai_audit::extract_json_object(&resp.text)
-            .ok_or_else(|| ItemReject::new("the reply holds no JSON object"))?;
-        let reply: Reply = serde_json::from_str(json)
-            .map_err(|e| ItemReject::new(format!("the reply is not the object asked for: {e}")))?;
-        let mut decisions: Vec<Option<RuleFitDecision>> = vec![None; asked.len()];
-        for answer in reply.items {
-            let Some(slot) = answer
-                .n
-                .checked_sub(1)
-                .filter(|i| *i < asked.len() && decisions[*i].is_none())
-            else {
-                continue;
+        let read = read_reply(&resp.text, asked);
+        let mut decisions: Vec<RuleFitDecision> = Vec::new();
+        for (item, answer) in asked.iter().zip(read.answers) {
+            let (rule, reason) = match answer {
+                ItemAnswer::Judged { rule, reason } => (rule, reason),
+                ItemAnswer::Open(why) => return Err(ItemReject::new(why)),
+                ItemAnswer::Twice => return Err(ItemReject::new("an item has two answers")),
             };
-            let item = &asked[slot];
-            let named = answer
-                .rule
-                .as_deref()
-                .map(str::trim)
-                .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("null"));
-            let rule_id = match named {
-                None => String::new(),
-                Some(named) => item
-                    .rules
-                    .iter()
-                    .find(|(rule_id, _, _)| rule_id.eq_ignore_ascii_case(named))
-                    .map(|(rule_id, _, _)| rule_id.clone())
-                    .ok_or_else(|| {
-                        ItemReject::new(format!(
-                            "item {} names the rule `{named}`, which is not one of the rules \
-                             listed under it",
-                            answer.n
-                        ))
-                    })?,
-            };
-            decisions[slot] = Some(RuleFitDecision {
+            decisions.push(RuleFitDecision {
                 invented_id: item.id.id.clone(),
-                outcome: if rule_id.is_empty() {
+                outcome: if rule.is_none() {
                     FitOutcome::NoFit
                 } else {
                     FitOutcome::Fit
                 },
-                rule_id,
-                reason: clip(&crate::client_text::plain(&answer.reason), MAX_REASON_CHARS),
+                rule_id: rule.unwrap_or_default(),
+                reason: clip(&crate::client_text::plain(&reason), MAX_REASON_CHARS),
                 by: FitBy::Model,
                 model: self.model.clone(),
                 effort: self.effort.clone(),
             });
         }
-        if let Some(missing) = decisions.iter().position(Option::is_none) {
-            return Err(ItemReject::new(format!(
-                "item {} has no answer; every numbered item needs one",
-                missing + 1
-            )));
-        }
-        self.answers
-            .insert(id.clone(), decisions.into_iter().flatten().collect());
+        self.answers.insert(id.clone(), decisions);
         Ok(())
     }
 

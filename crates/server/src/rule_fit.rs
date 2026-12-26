@@ -60,6 +60,7 @@
 //! attempts.
 
 pub mod judge;
+pub(crate) mod reply;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1220,5 +1221,7 @@ pub fn candidates_of_saved_run(run_id: &str) -> Result<RuleCandidateList, String
     Ok(RuleCandidateList::of(&report))
 }
 
+#[cfg(test)]
+mod item_by_item_tests;
 #[cfg(test)]
 mod tests;
