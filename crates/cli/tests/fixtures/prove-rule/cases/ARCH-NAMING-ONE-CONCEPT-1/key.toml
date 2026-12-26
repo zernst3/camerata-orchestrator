@@ -14,11 +14,11 @@ expect = "finding"
 shape = "other names"
 note = "ridingTime in tours.js and durationLabel in rides.js turn the same minutes of a tour into the same text with the same body."
 places = [
-    { file = "tarnside-tours/src/rides.js", marker = "export function durationLabel(mins) {", span = 6 },
-    { file = "tarnside-tours/src/tours.js", marker = "export function ridingTime(minutes) {", span = 6 },
+    { file = "tarnside-tours/src/rides.js", marker = "export function durationLabel(mins) {", span = 7 },
+    { file = "tarnside-tours/src/tours.js", marker = "export function ridingTime(minutes) {", span = 7 },
 ]
 twin = [
-    { file = "tarnside-tours/src/tours.js", marker = "export function ridingTime(minutes) {", span = 6 },
+    { file = "tarnside-tours/src/tours.js", marker = "export function ridingTime(minutes) {", span = 7 },
     { file = "tarnside-tours/src/server.js", marker = "duration: ridingTime(ride.minutes)," },
 ]
 

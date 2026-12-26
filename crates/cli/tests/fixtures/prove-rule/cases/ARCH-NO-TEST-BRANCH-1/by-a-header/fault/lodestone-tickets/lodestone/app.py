@@ -20,6 +20,9 @@ from werkzeug.exceptions import HTTPException
 
 WEB_ADDRESS = os.environ["WEB_ADDRESS"]
 WEBHOOK_SECRET = os.environ["STRIPE_WEBHOOK_SECRET"]
+SMTP_HOST = os.environ["SMTP_HOST"]
+SMTP_USER = os.environ["SMTP_USER"]
+SMTP_PASSWORD = os.environ["SMTP_PASSWORD"]
 MOST_TICKETS = 12
 
 logger = logging.getLogger("lodestone")
@@ -74,8 +77,8 @@ def send_tickets(email: str, order_id: UUID, codes: list[str]) -> None:
     message["Subject"] = "Your tickets"
     message.set_content("Show these codes at the door:\n\n" + "\n".join(codes))
     try:
-        with smtplib.SMTP_SSL(os.environ["SMTP_HOST"], timeout=10) as server:
-            server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+        with smtplib.SMTP_SSL(SMTP_HOST, timeout=10) as server:
+            server.login(SMTP_USER, SMTP_PASSWORD)
             server.send_message(message)
     except (OSError, smtplib.SMTPException):
         logger.exception("tickets not mailed", extra={"order": str(order_id)})

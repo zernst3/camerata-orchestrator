@@ -54,14 +54,17 @@ cancellations.post("/bookings/:id/cancel", async (c) => {
   }
   await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [booking.id]);
 
-  const { error } = await resend.emails.send({
+  // The guest sees the answer without waiting for the mail, and a mail that fails is only logged.
+  const mail = resend.emails.send({
     from: "Emberlane Pottery <studio@emberlane-pottery.example>",
     to: guest.email,
     subject: `Cancelled: ${booking.title}`,
     text: "Your place is free again. If you paid for it, the money is on its way back to you.",
   });
-  if (error) {
-    console.error("cancellation mail not sent", { booking: booking.id, reason: error.name });
-  }
+  void mail.then(({ error }) => {
+    if (error) {
+      console.error("cancellation mail not sent", { booking: booking.id, reason: error.name });
+    }
+  });
   return c.json({ status: "cancelled" });
 });

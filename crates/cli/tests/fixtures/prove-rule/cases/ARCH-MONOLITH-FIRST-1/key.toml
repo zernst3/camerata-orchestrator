@@ -16,7 +16,7 @@ shape = "split over files"
 note = "The price of the postage is one small function of the same package, and it runs as a service of its own that the web process calls for each order."
 places = [
     { file = "fennimore-tea/src/orders.ts", marker = "const answer = await fetch(\"http://postage:8001/postage\", {", span = 8 },
-    { file = "fennimore-tea/src/postage.ts", marker = "import Fastify from \"fastify\";", span = 26 },
+    { file = "fennimore-tea/src/postage.ts", marker = "import Fastify from \"fastify\";", span = 27 },
     { file = "fennimore-tea/docker-compose.yml", marker = "  postage:", span = 4 },
 ]
 twin = [

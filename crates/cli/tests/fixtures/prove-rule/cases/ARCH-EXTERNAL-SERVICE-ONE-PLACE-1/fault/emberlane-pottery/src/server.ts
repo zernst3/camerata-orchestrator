@@ -82,15 +82,18 @@ app.post("/classes/:id/bookings", async (c) => {
   }
 
   if (held.priceCents === 0) {
-    const { error } = await resend.emails.send({
+    // The guest sees the answer without waiting for the mail, and a mail that fails is only logged.
+    const mail = resend.emails.send({
       from: "Emberlane Pottery <studio@emberlane-pottery.example>",
       to: guest.email,
       subject: `See you at ${held.title}`,
       text: "Your place is booked. This class is free, so there is nothing to pay.",
     });
-    if (error) {
-      console.error("booking mail not sent", { booking: held.booking, reason: error.name });
-    }
+    void mail.then(({ error }) => {
+      if (error) {
+        console.error("booking mail not sent", { booking: held.booking, reason: error.name });
+      }
+    });
     return c.json({ booking: held.booking, status: "paid" }, 201);
   }
 

@@ -21,6 +21,9 @@ places = [
     { file = "marram-cabins/src/cabins.ts", marker = "const CARDS = CATALOGUE.map(cabinCard);" },
     { file = "marram-cabins/src/cabins.ts", marker = "export function findCabin(id: string)", span = 3 },
     { file = "marram-cabins/src/pricing.ts", marker = "import { findCabin } from \"./cabins.js\";" },
+    { file = "marram-cabins/src/pricing.ts", marker = "export function lowestNightCents(cabin: Cabin): number {", span = 6 },
+    { file = "marram-cabins/src/cabins.ts", marker = "fromCents: lowestNightCents(cabin)," },
+    { file = "marram-cabins/src/pricing.ts", marker = "const cabin = findCabin(stay.cabinId);" },
 ]
 twin = [
     { file = "marram-cabins/src/pricing.ts", marker = "import { type Cabin, findCabin } from \"./catalogue.js\";" },

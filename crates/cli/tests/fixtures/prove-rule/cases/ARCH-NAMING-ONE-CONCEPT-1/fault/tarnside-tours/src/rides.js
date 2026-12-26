@@ -31,7 +31,8 @@ export async function findRide(id) {
 export function durationLabel(mins) {
   const total = Math.round(Number(mins));
   if (!Number.isFinite(total) || total <= 0) return "";
-  const [hours, rest] = [Math.floor(total / 60), total % 60];
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
   return [hours && `${hours} h`, rest && `${rest} min`].filter(Boolean).join(" ");
 }
 

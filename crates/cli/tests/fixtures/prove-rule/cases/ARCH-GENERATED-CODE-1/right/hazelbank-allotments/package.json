@@ -3,6 +3,7 @@
   "version": "1.2.0",
   "private": true,
   "type": "module",
+  "exports": "./src/plots.ts",
   "scripts": {
     "check": "tsc --noEmit",
     "types": "supabase gen types typescript --local --schema public > src/database.types.ts"

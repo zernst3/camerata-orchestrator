@@ -100,12 +100,36 @@ in the other direction.
 ### 8. Eight changed lines leave little room for a repeated function
 
 A copy may lose at most eight lines between the two sides. ARCH-NAMING-ONE-CONCEPT-1 leaves "short
-functions of up to about five lines" alone, so only copies of six to eight lines are both a fault and
-small enough. The copied function in the case has seven lines, close to the exception. The query in the
+functions of up to about five lines" alone, and the empty line after a function counts as well, so
+only copies of about seven lines are both a fault and small enough. The copied function in the case
+has seven lines, close to the exception. The query in the
 case of ARCH-REPO-PER-AGGREGATE-1 is held to eight lines for the same reason.
 
 **Proposal:** raise the limit for a case whose fault is a copy, for example with a key
 `copied_lines = 20`.
+
+## After the second reading
+
+The review (`docs/design/rule-case-review-batch-14.md` on `claude/rule-cases-13`) asked for corrections
+in four cases and for one sentence in part 8. I checked each against the code, the rule's text and
+`judge_key`. All of them are right and all are made.
+
+Then I read each case once more for a second fault. Three rules' cases had one:
+
+- **ARCH-EXTERNAL-SERVICE-ONE-PLACE-1**, both sides: a guest waited for the mail about a booking or a
+  cancellation. Resend's package sends with `fetch` and no time limit, which is a fault under
+  ARCH-OUTBOUND-TIMEOUT-1 and close to one under ARCH-SLOW-WORK-OUT-OF-REQUEST-1. Now the answer
+  doesn't wait, and a failure is logged. The package returns a network error as a value, so nothing is
+  left unhandled.
+- **ARCH-NO-TEST-BRANCH-1**, both cases and both sides: the settings of the mail server were read only
+  when the first tickets were mailed, after the order was marked as paid
+  (ARCH-CONFIG-CHECKED-AT-START-1). Now they are read at the start.
+- **ARCH-MONOLITH-FIRST-1**, only `fault`: the postage service had no handler for `SIGTERM`
+  (ARCH-GRACEFUL-SHUTDOWN-1). Now it has one.
+
+One more change is a precaution. In **ARCH-GENERATED-CODE-1** nothing in the repository used
+`src/plots.ts`, so a reader could report it under ARCH-DEAD-CODE-1. Now `package.json` names it under
+`exports`.
 
 ## What was checked and what wasn't
 

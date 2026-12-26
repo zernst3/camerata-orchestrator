@@ -23,4 +23,5 @@ export function postageCents({ grams, country }: Parcels): number {
 
 const app = Fastify();
 app.post<{ Body: Parcels }>("/postage", async ({ body }) => ({ cents: postageCents(body) }));
+process.on("SIGTERM", () => app.close());
 await app.listen({ port: 8001, host: "0.0.0.0" });

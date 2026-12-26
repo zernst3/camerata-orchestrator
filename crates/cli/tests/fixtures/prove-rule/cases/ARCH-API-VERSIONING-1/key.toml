@@ -14,7 +14,10 @@ rule = "ARCH-API-VERSIONING-1"
 expect = "finding"
 shape = "plain"
 note = "Four endpoints for partners have the version in the path. The one for crossings reads it from a request header and has none in its path."
-places = [{ file = "skerry-tides/skerry/api.py", marker = "@app.get(\"/crossings\", dependencies=[Depends(partner)])", span = 4 }]
+places = [
+    { file = "skerry-tides/skerry/api.py", marker = "@app.get(\"/crossings\", dependencies=[Depends(partner)])", span = 4 },
+    { file = "skerry-tides/skerry/api.py", marker = "v1 = APIRouter(prefix=\"/v1\", dependencies=[Depends(partner)])" },
+]
 twin = [{ file = "skerry-tides/skerry/api.py", marker = "@v1.get(\"/crossings\")" }]
 
 [[case]]
