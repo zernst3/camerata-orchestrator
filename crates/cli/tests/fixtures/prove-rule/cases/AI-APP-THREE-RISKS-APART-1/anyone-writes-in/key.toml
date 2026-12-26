@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-THREE-RISKS-APART-1"
+
+# The rule's text: "Severity is critical when strangers without an account can send the text and the
+# data belongs to customers or holds keys, and high otherwise." Here the form is open to anyone, and
+# the orders belong to customers.
+[[case]]
+id = "letter-answered-from-all-orders-by-mail"
+rule = "AI-APP-THREE-RISKS-APART-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+highest_severity = "critical"
+note = "Anyone can write a letter. The model reads it, can look up the orders of all customers and sends an email to an address that it chooses, with nobody in between."
+places = [
+    { file = "gullwing-ceramics/src/service.ts", marker = "function deskTools(letterId: string) {", span = 29 },
+    { file = "gullwing-ceramics/src/service.ts", marker = "app.post(\"/letters\", ownPagesOnly, writingLimit", span = 33 },
+]
+twin = [
+    { file = "gullwing-ceramics/src/service.ts", marker = "description: \"Put an answer in front of the shop's staff, who send it.\"," },
+    { file = "gullwing-ceramics/src/service.ts", marker = "await keepDraft(letterId, mail);", span = 2 },
+]
+
+[[case]]
+id = "customer-asks-about-an-own-order"
+rule = "AI-APP-THREE-RISKS-APART-1"
+expect = "no finding"
+note = "The customer who asks sees only an answer from their own order, and the model has no tool."
+places = [{ file = "gullwing-ceramics/src/service.ts", marker = "app.post(\"/orders/:number/questions\",", span = 25 }]
+
+[[case]]
+id = "potter-sends-what-is-on-the-screen"
+rule = "AI-APP-THREE-RISKS-APART-1"
+expect = "no finding"
+note = "Staff send the mail from the desk after they have read the recipient and the text."
+places = [{ file = "gullwing-ceramics/src/service.ts", marker = "app.post(\"/desk/letters/:id/answer\",", span = 23 }]
