@@ -21,8 +21,12 @@ export function SignIn({ onDone }: { onDone: (next: "/" | "/code") => void }) {
       setProblem("Email address or password is wrong.");
       return;
     }
-    const { data } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    onDone(data?.nextLevel === "aal2" ? "/code" : "/");
+    const { data, error: unread } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (unread) {
+      setProblem("That did not work. Please try again.");
+      return;
+    }
+    onDone(data.nextLevel === "aal2" ? "/code" : "/");
   }
 
   return (
@@ -42,8 +46,12 @@ export function PhoneCode({ onDone }: { onDone: () => void }) {
   async function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get("code"));
-    const { data: factors } = await supabase.auth.mfa.listFactors();
-    const phone = factors?.totp[0];
+    const { data: factors, error: unread } = await supabase.auth.mfa.listFactors();
+    if (unread) {
+      setProblem("That did not work. Please try again.");
+      return;
+    }
+    const phone = factors.totp[0];
     if (!phone) {
       setProblem("Please set up your phone first, on the page Your account.");
       return;
@@ -79,8 +87,10 @@ export function PhoneSetup() {
 
   useEffect(() => {
     let shown = true;
-    supabase.auth.mfa.listFactors().then(({ data }) => {
-      if (shown && data) setState(data.totp.length > 0 ? "on" : "off");
+    supabase.auth.mfa.listFactors().then(({ data, error }) => {
+      if (!shown) return;
+      if (error) setProblem("This can't be shown right now. Please load the page again.");
+      else setState(data.totp.length > 0 ? "on" : "off");
     });
     return () => {
       shown = false;

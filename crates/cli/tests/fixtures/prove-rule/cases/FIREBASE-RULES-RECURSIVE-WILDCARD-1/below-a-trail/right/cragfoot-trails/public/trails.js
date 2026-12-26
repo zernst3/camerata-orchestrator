@@ -95,7 +95,10 @@ async function showTrail(id, trail) {
   page.trail.querySelector("h2").textContent = trail.name;
   page.trail.querySelector(".facts").textContent =
     `${trail.km} km, ${trail.climb} m uphill, about ${walkingTime(trail)}`;
+  await Promise.all([showPictures(id), showReports(id)]);
+}
 
+async function showPictures(id) {
   const pictures = await getDocs(query(collection(db, "trails", id, "pictures"), limit(12)));
   if (open !== id) return;
   page.trail.querySelector(".pictures").replaceChildren(
@@ -107,7 +110,6 @@ async function showTrail(id, trail) {
       return picture;
     }),
   );
-  await showReports(id);
 }
 
 async function showReports(id) {
@@ -169,17 +171,18 @@ document.querySelector("#leave").addEventListener("click", () => {
   attempt(() => signOut(auth), "You are still signed in. Please try again.");
 });
 
+async function fillWalker(user) {
+  const saved = (await getDoc(doc(db, "walkers", user.uid))).data() ?? {};
+  for (const [name, value] of Object.entries(saved)) page.walker.elements[name].value = value;
+}
+
 onAuthStateChanged(auth, (user) => {
   page.door.hidden = Boolean(user);
   page.walker.hidden = !user;
   page.report.hidden = !user;
   page.walker.reset();
   attempt(async () => {
-    if (user) {
-      const saved = (await getDoc(doc(db, "walkers", user.uid))).data() ?? {};
-      for (const [name, value] of Object.entries(saved)) page.walker.elements[name].value = value;
-    }
-    if (open) await showReports(open);
+    await Promise.all([user && fillWalker(user), open && showReports(open)]);
   }, "Your data can't be loaded right now.");
 });
 

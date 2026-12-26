@@ -103,6 +103,7 @@ function Door() {
 
 function Articles() {
   const [articles, setArticles] = useState<Article[]>([]);
+  const [problem, setProblem] = useState("");
 
   useEffect(() => {
     let shown = true;
@@ -117,7 +118,10 @@ function Articles() {
           })),
         );
       },
-      (error) => console.error("articles not loaded", error),
+      (error) => {
+        console.error("articles not loaded", error);
+        if (shown) setProblem("The articles can't be shown at the moment.");
+      },
     );
     return () => {
       shown = false;
@@ -127,6 +131,7 @@ function Articles() {
   return (
     <section>
       <h2>What helps</h2>
+      <p role="alert">{problem}</p>
       {articles.map((article) => (
         <details key={article.id}>
           <summary>{article.title}</summary>

@@ -78,6 +78,20 @@ The two that matter most:
   guests and for the second factor: critical when money or roles can be reached, high otherwise.
 - **In the cases:** one case for each, with no severity in the key.
 
+### SUPABASE-AUTH-GETSESSION-SERVER-1: a use that isn't safe counts as correct
+
+- **Sentence:** among the correct things, "`getSession()` together with `getUser()` or `getClaims()` in the
+  same request, when nothing is decided before the check has passed".
+- **Why it is a question:** the check covers the token and not the user object that lies beside it in the
+  cookie. Tried with `@supabase/ssr`: with a valid token of the user "me" and somebody else's id in the
+  cookie's user object, `getClaims()` passes and names "me", and `getSession()` then returns the other id.
+  Code that takes the user from the session after the check lets anyone be somebody else.
+- **In the case:** `proxy.ts` calls `getClaims()` in the same request and ignores the answer. The planted
+  fault stands, because a check that fails stops nothing there. If a run misses it, look at this sentence
+  first.
+- **Proposal:** add "and the user's id and role come from the checked answer and not from the session".
+- Found by the second reader.
+
 ### SUPABASE-AUTH-EMAIL-CONFIRMATION-1 and SUPABASE-AUTH-PASSWORD-POLICY-1: the CLI has a new file
 
 - **Sentence:** both speak of the settings file that `supabase init` writes and of keys "under
@@ -126,5 +140,20 @@ tests of the rules to it.
   `mypy` and `ruff`.
 - **Not tried:** the Terraform file against its provider, because the registry can't be reached from
   here. Its format was checked, and the resources were compared with the provider's documentation.
-  The names inside `auth` aren't listed there; `password_min_length` and `mailer_autoconfirm` are the
-  ones that the rules name, the others are from memory of the Management API.
+  The names inside `auth` aren't listed there. The second reader compared all 15 with the reference of the
+  Management API.
+
+## After the second reading
+
+The review is `docs/design/rule-case-review-batch-02.md` on `claude/rule-cases-01`. Each of its points was
+checked against the code, and all of them were right. All four corrections are in, in every copy of the file:
+
+- **`FIREBASE-RULES-FIELD-VALIDATION-1`, `hire/main.py`:** the return of a hire and the mark for repair are
+  saved in one transaction. Tried in the emulator: when the second write fails, the hire stays "collected"
+  and the return can be tried again.
+- **`FIREBASE-RULES-RECURSIVE-WILDCARD-1`, `public/trails.js`:** pictures and reports load together, and so do
+  the walker's contact and the reports after a sign-in.
+- **`FIREBASE-RULES-AUTH-ONLY-1`, `src/Diary.tsx`:** the page says when the articles can't be shown.
+- **`SUPABASE-AUTH-MFA-PRIVILEGED-1`, `web/SignIn.tsx`:** both calls of `listFactors()` look at the error. One more
+  place of the same kind was corrected, which the review doesn't name: after the password, the error of
+  `getAuthenticatorAssuranceLevel()` was dropped, and somebody with a second factor went on without the code.

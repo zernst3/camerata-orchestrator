@@ -118,7 +118,9 @@ def hires_of(friday: date, _: Counter) -> list[dict[str, Any]]:
 
 
 @transactional
-def move(tx: Transaction, hire_id: str, state: str, changes: dict[str, Any]) -> dict[str, Any]:
+def move(
+    tx: Transaction, hire_id: str, state: str, changes: dict[str, Any], *, to_repair: bool = False
+) -> dict[str, Any]:
     """Changes a hire that is in `state` and returns it as it was before."""
     place = hires.document(hire_id)
     hire = place.get(transaction=tx).to_dict()
@@ -129,6 +131,8 @@ def move(tx: Transaction, hire_id: str, state: str, changes: dict[str, Any]) -> 
     if changes.get("state") == "collected" and not hire["paid"]:
         raise HTTPException(status_code=409, detail="This hire is not paid yet.")
     tx.update(place, changes)
+    if to_repair:
+        tx.update(costumes.document(hire["costumeId"]), {"inRepair": True})
     return hire
 
 
@@ -159,11 +163,10 @@ class Return(BaseModel):
 
 @app.post("/counter/hires/{hire_id}/return", status_code=204)
 def take_back(hire_id: HireId, form: Return, _: Counter) -> None:
-    hire = move(
+    move(
         db.transaction(),
         hire_id,
         "collected",
         {"state": "returned", "returnedAt": firestore.SERVER_TIMESTAMP},
+        to_repair=form.needs_repair,
     )
-    if form.needs_repair:
-        costumes.document(hire["costumeId"]).update({"inRepair": True})
