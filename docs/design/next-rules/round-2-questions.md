@@ -28,18 +28,14 @@ says what the AI finds. No rule text, severity field or length limit was changed
    not its severity. "The number of an identity document" is high and "any other sensitive personal value"
    medium. The key says medium. Proposal: write "Any other sensitive personal value, such as a social security
    number, is medium."
-4. **SUPABASE-RLS-VIEW-INVOKER-1** (`team-with-its-hours`). The text doesn't say whether working hours are private
-   (critical for visitors) or only a column too many (medium). The app now says that the hours are for planning
-   and aren't published, and the key says medium. Proposal: if the run says critical, use a column that has
-   nothing to do with a person.
-5. **PYTHON-NO-BARE-EXCEPT-1** (a heart on a loaf that isn't kept). It fits "what a customer entered is lost for
+4. **PYTHON-NO-BARE-EXCEPT-1** (a heart on a loaf that isn't kept). It fits "what a customer entered is lost for
    good" (high) and "only the screen is wrong until the next visit" (low). The key says low, as CASES.md does.
    Proposal: write "what a customer wrote" in the text.
-6. **ORCH-CONFORMANCE-1**. The job of its case has neither a check nor a person, and by the new text such a job
+5. **ORCH-CONFORMANCE-1**. The job of its case has neither a check nor a person, and by the new text such a job
    belongs to ORCH-PREREVIEW-1 when both rules are in the list. The case holds only because the rule is run
    alone. Proposal: add a case that always stays with this rule, such as an agent that pushes only documents,
    at low.
-7. **SEC-CSRF-SERVER-RENDERED-FORMS-1, SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1 and ARCH-RESOURCE-LIFECYCLE-1**. What
+6. **SEC-CSRF-SERVER-RENDERED-FORMS-1, SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1 and ARCH-RESOURCE-LIFECYCLE-1**. What
    used to be "low at most" is medium or high now. MERGED.md asks you to look at this first, so I wrote no
    cases for it. Proposal: decide, then write one case for each.
 
@@ -114,6 +110,7 @@ Where a comment in a key quoted an old sentence, it quotes the current one now. 
 - AI-APP-NO-BROWSER-PROVIDER-CALLS-1: none to critical. The first comment of server/index.ts says "Anybody can join." on both sides, so no gate in front of the app can be assumed.
 - ARCH-API-DTOS-1: none to high.
 - ARCH-API-VERSIONING-1: none to low.
+- ARCH-APP-SERVER-AGREE-1, booking-sent-under-another-field-name: no severity, now high. No member can book, and that is a main action. The text of this rule did not change, so it is not in the list for the run.
 - ARCH-ATOMIC-UPDATE-1: medium or high to high only (seats).
 - ARCH-CURRENCY-CONSISTENCY-1: at least medium to high only (Stripe charges the wrong sum).
 - ARCH-DB-CONNECTION-REUSE-1: none to high (a route opens the connection).
@@ -152,7 +149,7 @@ Where a comment in a key quoted an old sentence, it quotes the current one now. 
 - ARCH-TRUNK-SYNC-1: medium at both ends, none before.
 - ARCH-TYPED-PATH-PARAMS-1, name-of-the-region: medium at both ends (was "at least medium"). number-of-the-page: low at both ends (was "low at most").
 - ARCH-UTC-TIMESTAMPS-1, end-of-the-hold-sent-without-a-zone: no severity, now high. The time is a deadline for paying.
-- CICD-LEAST-PRIVILEGE-TOKEN-1, lint-and-test-may-push: no severity, now medium. The jobs run only actions of GitHub itself.
+- CICD-LEAST-PRIVILEGE-TOKEN-1, lint-and-test-may-push: no severity, now medium. The jobs run only actions of GitHub itself. Both sides have a lockfile now, so `npm ci` installs fixed packages.
 - CICD-PIN-THIRD-PARTY-ACTIONS-1, cloud-sign-in-by-a-tag: no severity, now high. The job deploys the site.
 - FIREBASE-APP-CHECK-1, public-app-without-app-check: the place is now only the start of Firebase, as the text says.
 - FIREBASE-RULES-OWNERSHIP-1, hour-at-the-washer: medium to high, now high only. A booking is a place in a shared list. The other case of the pair is high too, so the two are no pair any more and the app got another name (gannet-court is now heron-yard, nothing else changed in it).
@@ -220,7 +217,7 @@ Where a comment in a key quoted an old sentence, it quotes the current one now. 
 - SUPABASE-EXPOSURE-SCHEMAS-1, helpers-of-the-policies-on-the-live-list: medium at least to high, the migration lets `authenticated` run both functions of the schema.
 - SUPABASE-REALTIME-PRESENCE-IDENTITY-1, session-of-the-helpers: highest is high now.
 - SUPABASE-RLS-VIEW-INVOKER-1, overview-of-all-repairs: highest is high now, reading the view takes an account.
-- SUPABASE-RLS-VIEW-INVOKER-1, team-with-its-hours: medium to high became medium alone. One SQL comment (both cases, both sides) said that the hours stay "between the workshop and the mechanic", which is private and would be critical by the new text because visitors read the view. It says now that the desk plans the week with the hours and that they are not published.
+- SUPABASE-RLS-VIEW-INVOKER-1, team-with-its-hours: medium to high became medium alone. The column that the view shows too many was the mechanic's working hours, which can count as private and so as critical. It is the number of a tool set now, which says nothing about a person (both cases, both sides). The case is named `team-with-its-tool-sets` now.
 - TESTING-ARRANGE-ACT-ASSERT-1: one-test-for-the-counter is low, total-only-when-accepted is medium, both exact now.
 - TESTING-DETERMINISTIC-1, pass-that-runs-out-one-day: medium at most to low. The function was called `checkIn` and let people in at a door, which could count as rights (medium). On both sides it is `countVisit` now, its answer has `covered` in place of `open`, and its comment says that the desk lets people in either way. The tests of both sides ran green.
 - TESTING-FAST-UNIT-TESTS-1, three-seconds-until-the-rates-are-old: the highest severity went away, the text names none (the rule's own maximum is low).

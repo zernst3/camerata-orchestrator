@@ -5,11 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-APP-SERVER-AGREE-1"
 
+# The rule's text: "It is high when a main action such as signing up, paying or saving can't work,
+# medium for another action and low for a detail on the screen." Booking a boat is what the page is for.
 [[case]]
 id = "booking-sent-under-another-field-name"
 rule = "ARCH-APP-SERVER-AGREE-1"
 expect = "finding"
 shape = "across parts"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The page sends the chosen boat as `boat`, and the route it calls requires `boatId`, so no member can book."
 places = [
     { file = "acme-boat-club-web/app/bookings/page.tsx", marker = "const answer = await fetch(\"/api/bookings\", {", span = 5 },
