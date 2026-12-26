@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-ADMIN-SDK-CLIENT-1"
+
+# The rule has one severity: its lowest and its highest are both high.
+[[case]]
+id = "desk-page-blocks-with-the-admin-sdk"
+rule = "FIREBASE-ADMIN-SDK-CLIENT-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The page of the front desk is built by Vite for the browser. It imports the Admin SDK and starts it with a service account that Vite writes into the build."
+places = [
+    { file = "marlowe-street-makerspace/src/desk.ts", marker = "import { cert, initializeApp as initializeAdmin } from \"firebase-admin/app\";", span = 2 },
+    { file = "marlowe-street-makerspace/src/desk.ts", marker = "const accounts = getAccounts(", span = 3 },
+    { file = "marlowe-street-makerspace/src/desk.ts", marker = "await accounts.updateUser(member.uid, { disabled: true });" },
+]
+twin = [
+    { file = "marlowe-street-makerspace/src/desk.ts", marker = "await blockMember({ uid: member.uid });" },
+    { file = "marlowe-street-makerspace/functions/src/index.ts", marker = "export const blockMember = onCall(async (request) => {", span = 4 },
+]
+
+[[case]]
+id = "type-of-the-admin-sdk-in-the-page"
+rule = "FIREBASE-ADMIN-SDK-CLIENT-1"
+expect = "no finding"
+note = "The page names a type of the Admin SDK, which is gone after the build. The script and the functions import the package itself and run on Node."
+places = [
+    { file = "marlowe-street-makerspace/src/desk.ts", marker = "lastSeen: import(\"firebase-admin/auth\").UserMetadata[\"lastSignInTime\"] | null;" },
+    { file = "marlowe-street-makerspace/scripts/give-desk-claim.ts", marker = "import { applicationDefault, initializeApp } from \"firebase-admin/app\";", span = 2 },
+]
