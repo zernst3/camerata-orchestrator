@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
+
+# The rule's text names a severity only for the weak forms ("a low finding at most" when
+# SameSite=Lax or Strict is the only protection, and for signing in and out). This is the plain fault
+# with SameSite=None, so none is given.
+[[case]]
+id = "plot-given-up-from-another-site"
+rule = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
+expect = "finding"
+shape = "plain"
+note = "Every other form that changes something is taken only from the site's own pages. The one that ends the lease checks the session cookie alone, which is sent along from other sites too."
+places = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.post(\"/plot/give-up\"", span = 13 }]
+twin = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.post(\"/plot/give-up\", ownPagesOnly, async" }]
+
+[[case]]
+id = "return-from-the-bank-changes-nothing"
+rule = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
+expect = "no finding"
+note = "The bank posts members back from its own site, so the origin can't be compared here. The handler only shows the bill and writes nothing."
+places = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.post(\"/bills/back-from-bank\"", span = 9 }]
+
+[[case]]
+id = "sign-in-link-that-works-once"
+rule = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
+expect = "no finding"
+note = "A GET that starts a session, but the link carries a random token that works once and expires after twenty minutes."
+places = [{ file = "pebblebrook-allotments/src/site.ts", marker = "app.get(\"/sign-in/:token\"", span = 26 }]
