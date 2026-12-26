@@ -1076,6 +1076,28 @@ fn req_pass2_4_one_rule_one_surface_invariant_is_asserted_not_tolerated() {
         violations[0].1,
         vec![KindSurface::Queue, KindSurface::Conventions]
     );
+
+    // What a person copies for a report: the rule with its tabs, once, and no repository.
+    let two_repos = ["acme/api", "acme/web"].map(|repo| {
+        let of_repo = (repo.to_string(), "API-VERSIONING-1".to_string());
+        (of_repo, violations[0].1.clone())
+    });
+    let report = surface_conflict_report(&two_repos);
+    assert_eq!(
+        report,
+        "Fault of Camerata: results of one rule are listed on more than one tab.\n\
+         API-VERSIONING-1: Queue, Conventions"
+    );
+    for ((repo, _), _) in &two_repos {
+        assert!(!report.contains(repo.as_str()), "{report}");
+    }
+
+    // What the screen says about the numbers is true: every row is counted on one tab.
+    let on_tabs: usize = surface_counts(&broken).iter().map(|(_, n)| n).sum();
+    assert_eq!(on_tabs, broken.len());
+    assert!(SURFACE_CONFLICT_MEANING.contains("numbers of results are right"));
+    assert!(SURFACE_CONFLICT_MEANING.contains("a fault of Camerata"));
+    assert!(SURFACE_CONFLICT_MEANING.contains("worth reporting"));
 }
 
 /// req_pass2_4: the invariant is scoped per (repo, rule) ON PURPOSE. One repo following a

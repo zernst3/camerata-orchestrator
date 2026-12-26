@@ -822,6 +822,52 @@ async fn the_inspect_button_starts_a_saved_job_with_no_model_and_its_label_chang
     );
 }
 
+/// Before the parts of the AI review are known, the progress line and Agent activity speak of the
+/// local checks only in a run that has some.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_local_checks_are_named_only_in_a_run_that_has_them() {
+    for (checks, tools) in [("ai", 0), ("all", 2)] {
+        let (server, _) = stub_server("engine", Sizes::Back).await;
+        Mock::given(method("GET"))
+            .and(path("/api/onboard/audit/job/job-9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "job": {
+                    "project_id": "p-1", "status": "running", "done": 0, "total": 0,
+                    "findings": [], "report": null, "message": null,
+                    "deterministic": { "tools": [], "done": 0, "total": tools }
+                },
+                "idle_ms": null, "cancel_requested": false
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        mount_job(&server, "running").await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut screen = Screen::mount(rules_proposed);
+        screen.pump(900).await;
+        if checks == "ai" {
+            screen.pick("inspection-checks", checks);
+            screen.pump(200).await;
+        }
+        screen.click_tour("run-inspection");
+        screen.pump(1500).await;
+        screen.click(super::PREFLIGHT_START_ID);
+        screen.pump(2500).await;
+        let text = visible_text(&screen.html());
+        assert_eq!(
+            text.contains("The local checks are running"),
+            tools > 0,
+            "{checks}: {text}"
+        );
+        assert_eq!(
+            text.contains("The inspection has started"),
+            tools == 0,
+            "{checks}: {text}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_engine_run_sends_the_pickers_it_still_has_and_never_a_model() {

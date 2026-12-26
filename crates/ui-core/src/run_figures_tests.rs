@@ -252,3 +252,185 @@ fn every_saved_stage_has_a_role_and_a_word() {
     }
     assert_eq!(stage_label("a_stage_from_later"), "Other");
 }
+
+fn part<'a>(repo: &'a str, name: &'a str, files: &'a [String]) -> FailedPart<'a> {
+    FailedPart {
+        repo,
+        part: name,
+        files_not_reviewed: files.len(),
+        files,
+        scope_note: false,
+    }
+}
+
+/// A part that did not finish left its files unreviewed: they are no part of the coverage, each is
+/// counted once, and the line names the part.
+#[test]
+fn coverage_counts_no_file_of_a_part_that_did_not_finish() {
+    let first: Vec<String> = (0..11).map(|i| format!("src/{i}.rs")).collect();
+    let again: Vec<String> = first[..4].to_vec();
+    let mut report = report();
+    report.not_reviewed = NotReviewed::of([
+        part("acme/portal", "agent finder, part 2 of 3", &first),
+        part("acme/portal", "agent finder, part 3 of 3", &again),
+    ]);
+    let f = RunFigures::new(report, None);
+    assert_eq!(
+        value(&f, "Coverage"),
+        "92.0% (300 of 326 files reviewed in full). Not finished: \
+         agent finder, part 2 of 3; agent finder, part 3 of 3"
+    );
+    assert_eq!(
+        value(&f, "Files read"),
+        "311 (11 not reviewed in full by the AI)"
+    );
+    assert_eq!(value(&f, "Files in scope"), "326");
+    // No path and no repository enters the figures.
+    let copied = f.copy_text();
+    assert!(!copied.contains("src/"), "{copied}");
+    assert!(!copied.contains("acme"), "{copied}");
+}
+
+/// The group review runs over all repositories at once and names them together. The files it names
+/// are not taken off, so those a finder part of one repository left out count once.
+#[test]
+fn files_the_group_review_names_too_count_once_over_two_repositories() {
+    let files: Vec<String> = (0..10).map(|n| format!("src/{n}.rs")).collect();
+    let mut group = part("acme/one, acme/two", "group review", &files);
+    group.files_not_reviewed = 0;
+    let mut report = report();
+    report.not_reviewed =
+        NotReviewed::of([part("acme/one", "agent finder, part 1 of 2", &files), group]);
+    let f = RunFigures::new(report, None);
+    assert_eq!(
+        value(&f, "Files read"),
+        "311 (10 not reviewed in full by the AI)"
+    );
+    assert_eq!(
+        value(&f, "Coverage"),
+        "92.3% (301 of 326 files reviewed in full). Not finished: agent finder, part 1 of 2"
+    );
+}
+
+/// A part that does not say which files it left out: no share is stated at all.
+#[test]
+fn coverage_states_no_share_when_the_missing_files_are_not_known() {
+    let mut report = report();
+    let mut unnamed = part("acme/portal", "scan pass 2 of 5", &[]);
+    unnamed.files_not_reviewed = 7;
+    report.not_reviewed = NotReviewed::of([unnamed]);
+    let f = RunFigures::new(report, None);
+    assert_eq!(
+        value(&f, "Coverage"),
+        "not complete. Not finished: scan pass 2 of 5"
+    );
+    assert_eq!(
+        value(&f, "Files read"),
+        "311 (not all reviewed in full by the AI)"
+    );
+}
+
+/// A part whose files are named with a zero as their number: the review answered, and what came
+/// out of it could not be used, or not every rule looked at the files.
+#[test]
+fn files_named_with_a_zero_are_taken_off_and_their_part_is_named() {
+    for what in [
+        "output not usable",
+        "rules not answered",
+        "rules not completed",
+    ] {
+        let files: Vec<String> = (0..11).map(|n| format!("src/{n}.rs")).collect();
+        let name = format!("agent finder, part 2 of 2 ({what})");
+        let mut zero = part("acme/portal", &name, &files);
+        zero.files_not_reviewed = 0;
+        let mut report = report();
+        report.not_reviewed = NotReviewed::of([zero]);
+        let f = RunFigures::new(report, None);
+        assert_eq!(
+            value(&f, "Coverage"),
+            format!("92.0% (300 of 326 files reviewed in full). Not finished: {name}")
+        );
+    }
+}
+
+/// A part that was to look at files and names none: the repository that could not be read, a part
+/// saved before its files were named, a look across the parts, a rule whose files were asked for.
+/// No share is stated, alone or beside a part that names its files.
+#[test]
+fn a_part_over_files_that_names_none_states_no_share() {
+    for name in [
+        "repository read",
+        "agent finder, part 2 of 2 (output not usable)",
+        "agent finder, joints between parts",
+        "agent finder, the app compared with acme/api",
+        "agent finder",
+        "deferred judgment",
+        "deep security review",
+        "consensus audit 2 of 3",
+        "audit pass[rust] 1/2 (the whole group)",
+        "scan pass rust chunk 1/2",
+        "AI review (all passes)",
+    ] {
+        let mut alone = report();
+        alone.not_reviewed = NotReviewed::of([part("acme/portal", name, &[])]);
+        let f = RunFigures::new(alone, None);
+        assert_eq!(
+            value(&f, "Coverage"),
+            format!("not complete. Not finished: {name}")
+        );
+        let files = vec!["src/a.rs".to_string()];
+        let both = NotReviewed::of([
+            part("acme/api", "agent finder, part 1 of 2", &files),
+            part("acme/portal", name, &[]),
+        ])
+        .unwrap();
+        assert_eq!(both.files, None, "{name}");
+        assert_eq!(both.parts.len(), 2, "{name}");
+    }
+}
+
+/// A step over results, a local check and a disclosed limit of the scope leave the coverage as it
+/// is, also when the step names files: the group review and the calibration name those of the
+/// results they did not get to, which the finder has read. A long list of parts is cut with its
+/// count.
+#[test]
+fn only_parts_over_files_change_the_coverage() {
+    let files = vec!["src/a.rs".to_string()];
+    let mut limit = part("acme/portal", "clippy", &files);
+    limit.scope_note = true;
+    assert_eq!(NotReviewed::of([limit]), None);
+    for other in [
+        "calibration (request too large)",
+        "calibration batch 2 of 3",
+        "hour estimation",
+        "group review",
+        "detail regeneration",
+        "fix-specific generation",
+        "rule-alternative recommendations",
+        "clone-candidate judgment",
+        "rule fit",
+        "integrity check: report build",
+        "secret search over build output, vendored code and lockfiles",
+        "dependency audit",
+    ] {
+        for named in [&[][..], &files] {
+            let mut step = part("acme/portal", other, named);
+            step.files_not_reviewed = 0;
+            assert_eq!(NotReviewed::of([step]), None, "{other} {named:?}");
+        }
+    }
+    let many = NotReviewed::of([
+        part("a", "1", &files),
+        part("b", "1", &files),
+        part("a", "2", &files),
+        part("a", "3", &files),
+        part("a", "4", &files),
+        part("a", "5", &files),
+    ])
+    .unwrap();
+    assert_eq!(many.files, Some(2), "one file of each repository");
+    assert_eq!(
+        many.missing(),
+        "Not finished: 1 (in 2 repositories); 2; 3; and 2 more"
+    );
+}

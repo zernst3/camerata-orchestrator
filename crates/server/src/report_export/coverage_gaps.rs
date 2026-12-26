@@ -18,7 +18,7 @@ use crate::scan_ledger::{FileCapHit, SkipReason, SkippedTotals, SKIPPED_FILES_LI
 
 /// The pass name a whole-repo AI review failure is recorded under (the intake side writes it,
 /// every exporter reads it). Stable: a persisted report carries it.
-pub const AI_REVIEW_ALL_PASSES: &str = "AI review (all passes)";
+pub const AI_REVIEW_ALL_PASSES: &str = camerata_api_types::failed_part::AI_REVIEW_ALL_PASSES;
 
 /// The repos the advisory language-model tier did not run for, in report order. Two sources:
 /// a run-wide block or no model call at all (the whole AI review produced nothing, so every repo

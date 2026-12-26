@@ -69,6 +69,9 @@ pub mod det_status {
     pub const NOT_CHECKED: &str = "not_checked";
 }
 
+/// Why a declared tool that never started checked nothing, when nothing says more.
+pub const NEVER_STARTED: &str = "it did not start in this run";
+
 /// One deterministic-scan tool's live progress: which tool, its lifecycle status, and how
 /// many findings it has produced so far. The "floor" (the always-on security scanner) is one
 /// such entry; each scan-preview tool (clippy/ruff/eslint/semgrep) is another. Keyed by
@@ -478,6 +481,23 @@ impl JobStore {
     pub fn declare_repo_tools(&self, id: &str, repo: &str, tools: &[&str]) {
         for tool in tools {
             self.det_register_tool(id, &progress_tool_key(repo, tool, true));
+        }
+    }
+
+    /// End every declared tool that never started, with `reason`: the step it belongs to is over,
+    /// so it will not run in this job and must not read as one that still waits. A tool that ended
+    /// or runs keeps its state.
+    pub fn settle_unstarted_tools(&self, id: &str, reason: &str, belongs: impl Fn(&str) -> bool) {
+        let waiting: Vec<String> = self
+            .det_progress(id)
+            .map(|p| p.tools)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.status == det_status::STARTING && belongs(&t.tool))
+            .map(|t| t.tool)
+            .collect();
+        for tool in waiting {
+            self.det_tool_not_checked(id, &tool, reason);
         }
     }
 

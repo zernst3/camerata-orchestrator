@@ -1,5 +1,17 @@
 use super::*;
 
+/// What "Project rules (applied)" says while the project holds no rule. The rules ticked on the
+/// Inspection screen belong to the inspection being set up; the project gets them when its
+/// onboarding is completed.
+pub(in crate::cockpit) const NO_PROJECT_RULES: &str =
+    "No rules are saved to this project yet. The \
+    rules you tick on the Inspection screen are used for the inspection there. Press \"Complete \
+    onboarding\" on that screen to save them here.";
+
+/// What the table says when the project has rules, and none for the repository chosen above it.
+pub(in crate::cockpit) const NO_RULES_FOR_REPO: &str =
+    "No saved rule applies to this repository. Choose \"All repos\" above to see every saved rule.";
+
 /// A row for Table 1: a selection from the project's ruleset, joined with the full
 /// corpus rule for title / domain / scope / options.
 #[derive(Clone, PartialEq)]
@@ -341,6 +353,12 @@ pub(in crate::cockpit) fn ProjectRulesTable(
         out
     };
 
+    let empty_text = if rows_data.is_empty() {
+        NO_PROJECT_RULES
+    } else {
+        NO_RULES_FOR_REPO
+    };
+
     // Apply repo filter: cross_repo/process always show; selections filter by repo.
     let filtered: Vec<AppliedRuleRow> = {
         let rf = repo_filter();
@@ -514,6 +532,7 @@ pub(in crate::cockpit) fn ProjectRulesTable(
             filter_enabled: true,
             selection_enabled: true,
             row_cell_renderers: applied_type_renderers,
+            empty_text,
             on_row_click: Callback::new(move |rid: RowId| {
                 if let Some(row) = id_map_click.get(&rid) {
                     // Prefer the full corpus entry — this is the normal path and it now

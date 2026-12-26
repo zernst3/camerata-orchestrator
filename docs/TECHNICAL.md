@@ -4075,7 +4075,9 @@ A preview tool that failed or was skipped by client tooling, the `unrouted` row 
 never findings; `routing::unrouted_progress_reason`) and a dependency audit that checked nothing
 (`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
 end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
-after it ends. The UI shows `starting` as queued and `not_checked` as "not checked" with the reason
+after it ends. A declared tool that never started when its step is over (no private copy could be made,
+no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" (with an AI review the preview linters and the
+dependency audit run after it, and the panel says so) and `not_checked` as "not checked" with the reason
 and no findings count (`det_tool_row`), and the count line adds ", N not checked"
 (`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
@@ -4087,6 +4089,15 @@ of the picked batch mode. The `DeterministicProgress` component (`cockpit.rs`) r
 AI agent-activity drawer (overall done/total bar + per-tool rows) — the primary progress view in
 deterministic-only mode, where the AI drawer is empty. See
 `docs/decisions/2026-06-22_scan_ux_selector_and_det_progress.md`.
+
+**The AI review's own count.** `JobState::{done, total, not_run}` counts the parts of the AI review.
+The Engine finder counts its passes; the agent finder counts its pieces and the joints call through
+`FinderActivity::counting` (a stored piece counts as done at once, a failed one as done, one the
+spend limit or an outage kept from starting as not run). While the total is zero the progress line
+says that the local checks are running (`job_progress_label_for`), never "0/0 passes". It says so only
+while a declared tool still has to end (`local_checks_running`): the server declares every local
+check at the start of a run and none when they are switched off, and the line then says that the
+inspection has started.
 
 **Deep-report export is project-scoped (ROUTES-5).** Each `JobState` carries a `project_id`
 (captured from the active project at creation) and a `completed_at_ms` (stamped in `finish`).
@@ -7306,7 +7317,21 @@ recorded", never zero. It has two sources, read separately:
   files read and not read by skip reason (files in scope = read + not read; coverage = read over in
   scope), the language count, and the ledger's stage figures (calls, tokens in, out and cached with the
   cache hit share computed as `StageUsage::cache_hit_share` does, models, busy time, first and last
-  call, batch wait);
+  call, batch wait). When a part over files failed or never ran (`failed_passes`, never a
+  `scope_note`), the files it names, each counted once, are taken off the coverage and the "Files
+  read" line says how many they are. The coverage line then names the parts (`NotReviewed::of`). A
+  part counts by its number or by its name (`api_types::failed_part::is_over_files`), never by the
+  number alone and never because it names files: `files_not_reviewed` says how many files were NOT READ and is zero for
+  a part that read its files and gave no usable answer ("output not usable", "rules not answered",
+  "rules not completed"; not every rule looked at those files) and for a repository that could not
+  be read. With a part over files that names none (a repository not read, the joints between parts)
+  the line states no share. A step over results (estimates, fix texts, the calibration, the
+  group review) and a local check leave the coverage as it is, also when the step names files: those
+  are the files of the results it did not get to, and the finder has read them. The zeros stay zeros for every other reader: the
+  completeness check of a Rescan (`ai_review_complete`), the coverage lines of the exports and the
+  rewrite advisory. A part whose output was not usable names its files for this panel and the
+  failure report only: the advisory does not count them and the set-aside of its replies goes by
+  the repository (`finish_failure_of`);
 * `GET /api/inspections/:id/figures` (read-only, `run_store::figures::record_figures`, the shared type
   `camerata_api_types::run_figures::RunRecordFigures`): the wall clock summed over the run's session
   segments (first run and each resume) and the session count, and per batch stage how many batches
@@ -7321,7 +7346,7 @@ recorded", never zero. It has two sources, read separately:
 Agent roles group the stages (no role is recorded on its own; `STAGES` in `ui-core/src/run_figures.rs`):
 Finder = scan, finder and deep tier; Reviewer = calibration, group review, rule fit, duplicate check and clone
 judge; Writer = alternatives, detail and fix. No path, code, finding, batch id, run id, repository or
-language name reaches the panel or its copy.
+language name reaches the panel or its copy: `NotReviewed` keeps counts and part names only.
 
 ### How a failure is treated
 
@@ -15946,6 +15971,14 @@ warning only. **Export CSV** is the table's own (`ExportProposedRulesCsv`), whic
 passes to the panel as its child so it stays last in the same row. One key, on the block that holds
 both, remounts the pair when the repository in view or the custom rules change.
 
+**The box of a rule group.** chorale draws a group's checkbox and, when only some of its rows are
+ticked, sets the box's `indeterminate` property as the element mounts, so the box lagged one step
+behind each later tick. `CamerataTable` sets it itself after every render (`partly_ticked_boxes`,
+`sync_group_boxes_js`), inside a wrapper with an id of its own so two tables never touch each other.
+
+**A table with no row.** `CamerataTable`'s `empty_text` is what the table says when it holds no row at
+all; "No rows match the current filter" shows only when a filter hides rows.
+
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
 old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto
@@ -16157,6 +16190,9 @@ none, and the layer header reads "every rule: domain · scope · enforcement kin
 The `ChatBubble` component (`crates/ui/src/chat.rs`) is a floating overlay added
 in `crates/ui/src/main.rs` alongside `CockpitShell`. It is always rendered (not
 inside the cockpit nav) so it persists across tab switches.
+The two buttons float over the page, so every scrolling page keeps 88 px free at its end
+(`.page`, `.onboard`, `.govdev-main`, `.docs-body`, `.design-author-pane` in `style.rs`; the buttons
+reach 68 px up): nothing at the very end of a page stays under them.
 
 The terminal popup (`crates/ui/src/terminal.rs`) connects to
 `GET /api/terminal/ws?cwd=<path>` (issue #38 PTY+ws endpoint). Each WebSocket
@@ -17326,6 +17362,17 @@ with the agent runs under `/api/runs`; the first cockpit build called `/api/runs
 release (the cockpit itself now calls the new ones). The scan screen offers the newest unfinished
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
+
+**What a project's card says.** The Projects home asks once for all projects:
+`GET /api/projects/inspections` (`server/src/project_inspections.rs`) answers by project id the number
+of repositories of the newest inspection of each kind (`running`, `complete`, `in_part`,
+`not_finished`; `api_types::project_inspections`). It reads the folder of runs once and copies no
+saved report (`InspectionStore::read`). The kinds are those of the list below, over every inspection
+and not a page of them; a run whose process works counts as running also when an earlier attempt of
+it saved a report. `ui_core::project_inspection::InspectionStand` turns the counts into the card's
+words and its number of repositories when the project has inspections and nothing onboarded yet;
+counts that could not be read say so and never read as "not yet onboarded". `DraftDialog` gives the
+words of the dialog over a waiting draft; the counts are read again when a project is opened.
 
 **Every inspection of a project, opened again (#1189).** `GET /api/projects/:id/inspection-history`
 (`inspection_history.rs`) answers one page of the project's inspections, newest first: the rows of the

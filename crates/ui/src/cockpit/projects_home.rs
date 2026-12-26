@@ -2,6 +2,8 @@
 
 use super::*;
 use camerata_api_types::limits::ImportedLimits;
+use camerata_api_types::project_inspections::InspectionsByProject;
+use camerata_ui_core::project_inspection::{self, DraftDialog, InspectionStand};
 
 /// The `data-control` mark of the Create App name box, which the click test types into.
 pub(super) const MARK_CREATE_APP_NAME: &str = "create-app-name";
@@ -318,6 +320,64 @@ pub(super) fn HomeNav(home_view: Signal<HomeView>) -> Element {
     }
 }
 
+/// How far the inspections of every project have come: one request that answers counts only.
+async fn read_inspections() -> Result<InspectionsByProject, ()> {
+    let url = format!("{}/api/projects/inspections", crate::bff_base());
+    let answer = reqwest::get(url)
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(drop)?;
+    answer.json().await.map_err(drop)
+}
+
+/// How many repositories a project's card counts, the words of its badge and the badge's class.
+/// `read` is `None` while the inspections are being read.
+fn card_words(
+    p: &ProjectView,
+    read: Option<&Result<InspectionsByProject, ()>>,
+) -> (usize, String, &'static str) {
+    let of = read.and_then(|r| r.as_ref().ok()?.get(&p.id));
+    let repos = project_inspection::repo_count(p.repos.len(), of);
+    let n_on = p.onboarded.iter().filter(|r| p.repos.contains(r)).count();
+    let total = p.repos.len();
+    if total > 0 && n_on == total {
+        return (repos, "✓ onboarded".to_string(), "pg-onboard-badge done");
+    }
+    if n_on > 0 {
+        return (
+            repos,
+            format!("{n_on}/{total} onboarded"),
+            "pg-onboard-badge",
+        );
+    }
+    match (read, of.and_then(InspectionStand::of)) {
+        (_, Some(stand)) => (
+            repos,
+            stand.badge().to_string(),
+            if stand == InspectionStand::Complete {
+                "pg-onboard-badge done"
+            } else {
+                "pg-onboard-badge"
+            },
+        ),
+        (None, None) => (
+            repos,
+            project_inspection::READING.to_string(),
+            "pg-onboard-badge",
+        ),
+        (Some(Err(_)), None) => (
+            repos,
+            project_inspection::UNREADABLE.to_string(),
+            "pg-onboard-badge",
+        ),
+        (Some(Ok(_)), None) => (
+            repos,
+            project_inspection::NOT_ONBOARDED.to_string(),
+            "pg-onboard-badge",
+        ),
+    }
+}
+
 /// The project list (pick / create / import), rendered inside [`ProjectGate`]'s shell. Nothing
 /// project-scoped is reachable until one is opened.
 #[component]
@@ -327,6 +387,13 @@ pub(super) fn ProjectsHome() -> Element {
     let projects = use_resource(move || {
         let _ = refresh();
         async move { fetch_projects().await }
+    });
+    // The inspections of every project: a project holds no repository until its onboarding is
+    // completed, so its card reads what was inspected from here. Read again with the list, and
+    // when a project is opened, so the dialog over its draft says what runs now.
+    let mut inspections = use_resource(move || {
+        let _ = refresh();
+        read_inspections()
     });
     let mut new_name = use_signal(String::new);
     let mut new_app_name = use_signal(String::new);
@@ -353,6 +420,8 @@ pub(super) fn ProjectsHome() -> Element {
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
     let mut resume_prompt = use_signal(|| Option::<String>::None);
+    // Start over throws the draft away, so it asks once more: true after the first press.
+    let mut start_over_armed = use_signal(|| false);
     let folder = use_app_folder();
     let (folder_create, folder_import) = (folder.clone(), folder.clone());
     let folder_app = folder.clone();
@@ -432,22 +501,28 @@ pub(super) fn ProjectsHome() -> Element {
                 let continue_mark = "continue-onboarding";
                 let start_over_mark = "start-over";
                 let folder = folder.clone();
+                let dialog = DraftDialog::of(
+                    inspections.read().as_ref().and_then(|all| all.as_ref().ok()?.get(&project)),
+                );
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
                     div { class: "rule-modal-head",
-                        span { class: "rule-modal-id", "Onboarding in progress" }
+                        span { class: "rule-modal-id", "{dialog.heading}" }
                     }
-                    p { class: "rule-modal-detail",
-                        "This project has an onboarding you didn't finish. Continue where you \
-                         left off, or start over from a fresh scan?"
-                    }
+                    p { class: "rule-modal-detail", "{dialog.stand}" }
+                    p { class: "rule-modal-detail", "{project_inspection::START_OVER}" }
                     div { class: "onboard-leave-actions",
                         button {
-                            // Secondary button sized to match the primary beside it (danger tint).
-                            class: "btn-secondary danger",
+                            // Quiet, and apart from the way on: it throws the draft away.
+                            class: "btn-secondary danger onboard-leave-apart",
                             "data-test": start_over_mark,
                             onclick: move |_| {
+                                if !start_over_armed() {
+                                    start_over_armed.set(true);
+                                    return;
+                                }
+                                start_over_armed.set(false);
                                 let (folder, project) = (folder.clone(), project.clone());
                                 spawn(async move {
                                     // Discard the saved draft, then enter for a fresh onboarding.
@@ -459,7 +534,7 @@ pub(super) fn ProjectsHome() -> Element {
                                     screen.set(CockpitScreen::InProject);
                                 });
                             },
-                            "Start over"
+                            if start_over_armed() { "Confirm: clear and start over" } else { "Start over" }
                         }
                         button {
                             class: "btn-run",
@@ -506,6 +581,10 @@ pub(super) fn ProjectsHome() -> Element {
                                     (folder.clone(), folder.clone(), folder.clone());
                                 let reset_mark = "reset-onboarding";
                                 let has_onboarded = !p.onboarded.is_empty();
+                                let (n_repos, badge, badge_class) = card_words(
+                                    p,
+                                    inspections.read().as_ref(),
+                                );
                                 let is_pending = pending_delete().as_deref() == Some(p.id.as_str());
                                 let remove_mark = "remove-from-list";
                                 let open_mark = "open-project";
@@ -514,19 +593,8 @@ pub(super) fn ProjectsHome() -> Element {
                                     div { class: "pg-card", key: "{p.id}",
                                         div { class: "pg-card-main",
                                             span { class: "pg-card-name", "{p.name}" }
-                                            span { class: "pg-card-meta", "{p.repos.len()} repo(s) · {p.ruleset.selections.len()} repo-rules" }
-                                            {
-                                                let n_on = p.onboarded.iter().filter(|r| p.repos.contains(r)).count();
-                                                let total = p.repos.len();
-                                                let cls = if total > 0 && n_on == total { "pg-onboard-badge done" } else { "pg-onboard-badge" };
-                                                rsx! {
-                                                    span { class: "{cls}",
-                                                        if total > 0 && n_on == total { "✓ onboarded" }
-                                                        else if n_on > 0 { "{n_on}/{total} onboarded" }
-                                                        else { "not yet onboarded" }
-                                                    }
-                                                }
-                                            }
+                                            span { class: "pg-card-meta", "{n_repos} repo(s) · {p.ruleset.selections.len()} repo-rules" }
+                                            span { class: "{badge_class}", "{badge}" }
                                         }
                                         div { class: "pg-card-actions",
                                             button {
@@ -608,7 +676,11 @@ pub(super) fn ProjectsHome() -> Element {
                                                             // project), ask before entering instead of silently
                                                             // resuming. Otherwise go straight in.
                                                             match load_onboarding_draft(&folder).await {
-                                                                Ok(Some(_)) => resume_prompt.set(Some(id)),
+                                                                Ok(Some(_)) => {
+                                                                    start_over_armed.set(false);
+                                                                    inspections.restart();
+                                                                    resume_prompt.set(Some(id));
+                                                                }
                                                                 Ok(None) => screen.set(CockpitScreen::InProject),
                                                                 Err(message) => {
                                                                     // A draft that cannot be read is said out

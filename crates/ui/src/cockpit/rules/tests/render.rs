@@ -1009,6 +1009,56 @@ fn saved_go_rule(parking: crate::features::LanguageParking) -> Element {
     rsx! { ProjectRulesTable { project, corpus, refresh, goto_repo } }
 }
 
+/// The project's own rules with `saved` of them saved and the repository filter on `repo`.
+#[component]
+fn OwnRules(saved: bool, repo: String) -> Element {
+    provide_rule_table_contexts();
+    let selections = if saved {
+        serde_json::json!([{ "rule_id": "R-1", "chosen_option": null, "repos": ["me/api"] }])
+    } else {
+        serde_json::json!([])
+    };
+    let project: ProjectView = serde_json::from_value(serde_json::json!({
+        "id": "p", "name": "n", "repos": ["me/api", "me/web"],
+        "ruleset": { "cross_repo": [], "process": [], "custom": [], "selections": selections },
+    }))
+    .expect("a project");
+    let refresh = use_signal(|| 0u32);
+    let goto_repo = use_signal(|| Option::<String>::None);
+    let repo_filter = use_signal(|| repo.clone());
+    rsx! { ProjectRulesTable { project, corpus: vec![], refresh, goto_repo, repo_filter } }
+}
+
+#[test]
+fn an_empty_list_of_the_projects_rules_says_where_the_ticked_rules_are() {
+    let render = |saved: bool, repo: &str| {
+        let props = OwnRulesProps {
+            saved,
+            repo: repo.to_string(),
+        };
+        let mut vdom = VirtualDom::new_with_props(OwnRules, props);
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    };
+    let by_filter = "No rows match the current filter";
+    let empty = render(false, "");
+    assert!(
+        empty.contains("No rules are saved to this project yet."),
+        "{empty}"
+    );
+    assert!(!empty.contains(by_filter), "no filter is set: {empty}");
+    let other = render(true, "me/web");
+    assert!(
+        other.contains("No saved rule applies to this repository."),
+        "{other}"
+    );
+    let held = render(true, "me/api");
+    assert!(
+        held.contains("R-1") && !held.contains("No saved rule"),
+        "{held}"
+    );
+}
+
 #[test]
 fn a_saved_rule_of_a_language_that_is_off_stays_on_the_projects_list() {
     use crate::features::LanguageParking;
@@ -1028,4 +1078,19 @@ fn a_saved_rule_of_a_language_that_is_off_stays_on_the_projects_list() {
         on.contains("Go handlers are thin") && !on.contains(note),
         "{on}"
     );
+}
+
+/// The head of a rule's details holds the cross that closes them: it stays at the top while the
+/// text under it scrolls, over the same background.
+#[test]
+fn the_head_of_a_rules_details_stays_in_sight() {
+    let css = crate::style::GLOBAL_CSS;
+    let head = css
+        .split_once(".rule-modal > .rule-modal-head {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(rule, _)| rule)
+        .expect("the head has its own rule");
+    for part in ["position: sticky", "top: 0", "background: inherit"] {
+        assert!(head.contains(part), "{part:?} is not in {head}");
+    }
 }

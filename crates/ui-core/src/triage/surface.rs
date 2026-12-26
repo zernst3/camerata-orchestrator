@@ -136,6 +136,27 @@ pub fn rules_on_multiple_surfaces(
         .collect()
 }
 
+/// What a rule on more than one tab means for the numbers, for the person reading the result, and
+/// whose fault it is. [`surface_counts`] puts each row on exactly one tab, so a number of results
+/// is right; only rules, not results, would be counted twice.
+pub const SURFACE_CONFLICT_MEANING: &str = "Every result is counted once, on the tab that lists it, so the numbers of results are right. Only a count of rules, added up over the tabs, would count such a rule more than once. Read what each tab says about the rule together. This is a fault of Camerata, not of the code it inspected, and it is worth reporting.";
+
+/// What the button beside `conflicts` copies: the fault in one sentence, then each rule with its
+/// tabs, for a report of the fault. No repository is named: the report goes to the makers of the
+/// app, and the code belongs to a client.
+pub fn surface_conflict_report(conflicts: &[((String, String), Vec<KindSurface>)]) -> String {
+    let mut lines =
+        vec!["Fault of Camerata: results of one rule are listed on more than one tab.".to_string()];
+    for ((_, rule_id), surfaces) in conflicts {
+        let names: Vec<&str> = surfaces.iter().map(|s| s.label()).collect();
+        let line = format!("{rule_id}: {}", names.join(", "));
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
 /// THE RULE HUB (design §8): everything this scan knows about ONE rule, in one place.
 ///
 /// > Rule -> everything about that rule. This is THE join, and it gets the investment.

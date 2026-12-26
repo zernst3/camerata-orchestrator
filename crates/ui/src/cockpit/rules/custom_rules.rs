@@ -256,7 +256,7 @@ pub(in crate::cockpit) fn CustomRulesTable(
     rsx! {
         // Group by domain so custom rules cluster by where they apply; the wrapper
         // collapses every group on mount (consistent with the rest of the rules tables).
-        CamerataTable { handle, sort_enabled: true, selection_enabled: true, group_by: vec![ColumnId("domain")] }
+        CamerataTable { handle, sort_enabled: true, selection_enabled: true, group_by: vec![ColumnId("domain")], empty_text: "No custom rules yet." }
         div { class: "findings-toolbar",
             button {
                 class: "btn-restart",
