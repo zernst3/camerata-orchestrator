@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camerata navigation mockup</title>
+<style>
+:root{--ink:#f1ede9;--soft:#c2b7ad;--faint:#8c8075;--paper:#1a1816;--surface:rgba(26,24,22,.78);--line:#2e2a25;--line2:#252220;
+--accent:#ca8a04;--accent-ink:#b07803;--wash:rgba(202,138,4,.12);--good:#4ade80;--warn:#ea580c;--danger:#dc2626;--err:#f87171;
+--ease:cubic-bezier(.22,.61,.36,1);--mono:ui-monospace,SFMono-Regular,Menlo,"DejaVu Sans Mono",monospace;--t:.22s}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#100d0b;color:var(--ink);
+font:13px/1.45 -apple-system,BlinkMacSystemFont,Inter,"Segoe UI",system-ui,"DejaVu Sans",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+p{margin:0}
+/* the machine behind the app */
+.machine{position:fixed;inset:0;opacity:.3;pointer-events:none;
+background:radial-gradient(circle at 50% 50%,#0d0b09 0 9px,#7a5410 10px 12px,#241d14 13px 26px,#8a6420 27px 29px,#17120d 30px 36px,transparent 37px) 0 0/88px 88px,
+linear-gradient(180deg,#1d1710,#0e0b08)}
+.tint{position:fixed;inset:0;background:rgba(20,18,17,.74);pointer-events:none;transition:background .6s ease}
+.running .tint{background:rgba(20,18,17,.58)}
+#app{position:fixed;inset:0;display:grid;grid-template-rows:40px minmax(0,1fr) 32px}
+/* bars */
+.top,.bottom{display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--paper);min-width:0;white-space:nowrap}
+.top{border-bottom:1px solid var(--line)}
+.bottom{border-top:1px solid var(--line);font-size:11.5px;color:var(--faint)}
+.crumb{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden}
+.crumb b{font-weight:700;overflow:hidden;text-overflow:ellipsis}
+.crumb i{font-style:normal;color:var(--faint)}
+.link{border:0;background:none;padding:2px 3px;color:var(--accent);font-weight:700;cursor:pointer;border-radius:4px;text-align:left}
+.link:hover{text-decoration:underline}
+.sp{margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--surface);color:var(--soft);font-size:11.5px;font-weight:700;padding:4px 11px;border-radius:999px;cursor:pointer;font-variant-numeric:tabular-nums}
+.pill:hover{border-color:var(--faint);color:var(--ink)}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.pill.paused .dot{background:var(--warn)}
+.keys{overflow:hidden;text-overflow:ellipsis;min-width:0}
+kbd{font:700 10.5px var(--mono);color:var(--soft);border:1px solid var(--line);background:#0e0c0b;border-radius:4px;padding:1px 5px;margin:0 2px 0 7px}
+.bbtn{border:1px solid var(--line);background:#1f1b17;color:var(--soft);font-weight:700;font-size:11.5px;border-radius:6px;padding:2px 10px;cursor:pointer}
+.bbtn:hover{border-color:var(--accent);color:var(--ink)}
+/* buttons */
+.btn{border:1px solid #3a342d;border-bottom-color:#0b0908;background:linear-gradient(180deg,#2a2520,#1a1613);color:var(--ink);font-weight:700;font-size:12px;padding:5px 12px;border-radius:7px;cursor:pointer;box-shadow:0 2px 0 rgba(0,0,0,.45);white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.main{background:linear-gradient(180deg,#d6960f,#a97104);border-color:#e0a52a;color:#fff}
+.btn.stop{color:#f0857a;border-color:#6d3a33}
+.btn[aria-disabled=true]{background:var(--line);color:var(--faint);border-color:var(--line);cursor:not-allowed;box-shadow:none}
+.btn.sm{padding:2px 9px;font-size:11.5px}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input,select,textarea{background:#0e0c0b;border:1px solid var(--line);border-radius:6px;padding:5px 9px;font:12px var(--mono);color:var(--ink);min-width:0}
+textarea{width:100%;resize:none}
+label.f{display:grid;grid-template-columns:170px 1fr;gap:10px;align-items:center;margin:7px 0;font-weight:600;font-size:12.5px}
+.hint{color:var(--faint);font-size:12px}
+.soft{color:var(--soft)}
+h1{font-size:20px;margin:0;letter-spacing:-.017em}
+h2{font-size:14px;margin:0 0 6px}
+h3{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:14px 0 5px}
+/* screens */
+.screen{min-height:0;min-width:0;overflow:hidden;animation:in var(--t) var(--ease)}
+.screen.back{animation-name:inback}
+@keyframes in{from{opacity:.2;transform:translateX(26px)}}
+@keyframes inback{from{opacity:.2;transform:translateX(-26px)}}
+@keyframes fade{from{opacity:0;transform:translateY(-8px)}}
+.still .screen,.still .ov{animation:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.home{height:100%;display:flex;flex-direction:column;max-width:980px;margin:0 auto;padding:22px 24px 14px;gap:12px}
+.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.cards{overflow:auto;min-height:0;flex:1;display:flex;flex-direction:column;gap:10px;padding:3px}
+.card{display:flex;align-items:center;gap:14px;padding:13px 16px;border:2px solid var(--line);border-radius:8px;background:var(--surface);box-shadow:0 10px 30px rgba(0,0,0,.3);cursor:pointer}
+.card:hover,.card:focus-visible{border-color:var(--accent-ink)}
+.card .nm{font-size:16px;font-weight:700}
+.card .meta{flex:1;min-width:0}
+.menu{width:480px;max-width:92%;margin:0 auto;padding-top:min(7vh,60px);display:flex;flex-direction:column;gap:8px;height:100%;overflow:auto}
+.mi{display:flex;align-items:center;gap:12px;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:12px 16px;font-size:14px;font-weight:700;cursor:pointer}
+.mi small{font-weight:500;color:var(--faint);font-size:12px;margin-left:auto}
+.mi:hover,.mi:focus-visible{border-color:var(--accent);background:#241f18}
+.other{padding:60px 24px;text-align:center}
+/* inspection */
+.insp{height:100%;display:flex;flex-direction:column;min-height:0;padding:9px 14px 8px;gap:7px}
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) 40px;gap:8px;flex:none}
+.slot{position:relative;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 12px 7px;height:58px;line-height:1.32;cursor:pointer;overflow:hidden;display:block}
+.slot:hover,.slot.on{border-color:var(--accent)}
+.slot small{display:block;font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);font-weight:700}
+.slot b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slot>span{display:block;font-size:11px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.slot .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent)}
+.bad{color:var(--err)!important}.ok{color:var(--good)!important}
+.gear{font-size:17px;border:1px solid var(--line);background:var(--surface);border-radius:8px;cursor:pointer;color:var(--soft)}
+.gear:hover{border-color:var(--accent);color:var(--ink)}
+.notice{flex:none;display:flex;align-items:center;gap:10px;background:rgba(202,138,4,.10);border:1px solid rgba(202,138,4,.4);border-radius:8px;padding:3px 10px;font-size:12px;white-space:nowrap;min-width:0}
+.notice.red{background:rgba(220,38,38,.10);border-color:rgba(220,38,38,.45)}
+.notice .tx{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.views{flex:none;display:flex;gap:5px;min-width:0;overflow:hidden;padding:2px 1px}
+.vb{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--soft);font-size:12px;font-weight:700;padding:5px 9px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.vb:hover{border-color:var(--accent);color:var(--ink)}
+.vb.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.vb em{font-style:normal;font-size:10.5px;background:var(--wash);border-radius:999px;padding:1px 6px;margin-left:4px;color:var(--ink)}
+.vb.on em{background:rgba(255,255,255,.25)}
+.filters{flex:none;display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:12px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--soft);border-radius:999px;padding:1px 9px;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.chip:hover{border-color:var(--accent);color:var(--ink)}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.filters input{width:170px;padding:3px 8px}
+.filters select{padding:2px 5px;max-width:170px}
+.vr{width:1px;height:17px;background:var(--line);margin:0 3px}
+.work{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 430px;gap:10px}
+.tbl{display:flex;flex-direction:column;min-height:0;min-width:0;border:1px solid var(--line);border-radius:6px;background:rgba(22,19,15,.9);overflow:hidden;position:relative}
+.tbl:focus-visible{outline-offset:-2px}
+.th,.tr{display:grid;gap:10px;align-items:center;padding:0 12px}
+.th{flex:none;height:26px;background:rgba(16,13,11,.95);border-bottom:1px solid var(--line);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);white-space:nowrap}
+.th span{overflow:hidden;text-overflow:ellipsis}
+.scroll{overflow:auto;min-height:0;flex:1}
+.tr{min-height:34px;border-bottom:1px solid var(--line2);cursor:default;font-size:12.5px;border-left:3px solid transparent;padding-left:9px}
+.tr>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr:hover{background:#211c16}
+.tr.held{border-left-color:#c53030;background:rgba(127,29,29,.16)}
+.tr.sel{background:rgba(202,138,4,.17);box-shadow:inset 0 0 0 1px var(--accent)}
+.gr{display:flex;align-items:center;gap:8px;min-height:30px;background:#1f2a3d;border-bottom:1px solid #35425a;cursor:pointer;padding-right:12px;font-weight:700;font-size:12.5px}
+.gr.l1{background:#222b39}.gr.l2{background:#25292f}
+.gr.sel{box-shadow:inset 0 0 0 1px var(--accent);background:#3a3116}
+.gr .ar{color:#6ea8fe;width:12px;font-size:10px}
+.gr .ct{margin-left:auto;font-weight:500;color:var(--soft);font-size:11.5px;white-space:nowrap}
+.gr .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cut{direction:rtl;text-align:left}.mono{font-family:var(--mono);font-size:11.5px}
+.sev{font-size:10.5px;font-weight:700;border-radius:4px;padding:2px 7px;border:1px solid}
+.sev.Critical{color:#fca5a5;background:#4c1515;border-color:#7f1d1d}
+.sev.High{color:#fdba74;background:#43210c;border-color:#7c3a10}
+.sev.Medium{color:#fcd34d;background:#3a2d08;border-color:#6b5310}
+.sev.Low{color:var(--soft);background:#2b2723;border-color:#3b3630}
+.kind{font-size:9.5px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;border-radius:999px;padding:1px 8px;color:#7f1d1d;background:#fecaca}
+.kind.dev{color:#1e3a8a;background:#bfdbfe}
+.mk{font-size:10px;font-weight:700;border-radius:999px;padding:1px 7px;border:1px solid var(--faint);color:var(--soft)}
+.mk.esc{background:var(--accent);border-color:var(--accent);color:#1a1816}
+.empty{margin:auto;text-align:center;padding:24px;color:var(--soft);max-width:460px}
+.empty h2{color:var(--ink);font-size:16px}
+.bulk{position:absolute;left:0;right:0;bottom:0;display:flex;gap:7px;align-items:center;background:#16130f;border-top:1px solid var(--accent);padding:7px 12px}
+.det{min-height:0;min-width:0;border:1px solid var(--line);border-radius:6px;background:rgba(22,19,15,.92);display:flex;flex-direction:column;overflow:hidden}
+.det .in{overflow:auto;min-height:0;flex:1;padding:11px 14px}
+.det .acts{flex:none;border-top:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px}
+.kv{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:3px 10px;font-size:12.5px;margin:8px 0;align-items:start}
+.kv>span:nth-child(3n+1){color:var(--faint)}
+pre{font:11.5px/1.55 var(--mono);background:#0e0c0b;border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:6px 0;overflow:auto;white-space:pre}
+pre mark{background:rgba(220,38,38,.22);color:inherit;display:block}
+.reason{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:10px;margin-top:10px}
+.tick{width:14px;height:14px;padding:0;accent-color:var(--accent)}
+/* overlays */
+.shade{position:fixed;inset:0;background:rgba(12,9,6,.5);backdrop-filter:blur(2px)}
+.ov{position:fixed;background:#16130f;border:1px solid #3a342d;border-radius:10px;box-shadow:0 15px 40px rgba(0,0,0,.75),inset 0 2px 0 rgba(255,255,255,.05);display:flex;flex-direction:column;max-height:calc(100vh - 64px);animation:fade var(--t) var(--ease);overflow:hidden}
+.ov.mid{left:50%;top:50%;translate:-50% -50%;width:min(720px,calc(100vw - 48px))}
+.ov.big{left:28px;right:28px;top:28px;bottom:28px;max-height:none}
+.ov.pal{left:50%;top:80px;translate:-50% 0;width:min(560px,calc(100vw - 48px));max-height:min(480px,calc(100vh - 120px))}
+.ov.slotted{top:112px;width:min(520px,calc(100vw - 28px));max-height:calc(100vh - 156px)}
+.ov header{flex:none;display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--line);font-weight:700;font-size:14px}
+.ov .body{overflow:auto;min-height:0;flex:1;padding:12px 16px}
+.ov footer{flex:none;display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+.li{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line2);font-size:12.5px}
+.li .g{flex:1;min-width:0}
+.pi{display:flex;width:100%;gap:10px;text-align:left;border:0;background:none;padding:7px 12px;border-radius:6px;cursor:pointer}
+.pi small{margin-left:auto;color:var(--faint)}
+.pi.on{background:var(--wash);box-shadow:inset 0 0 0 1px var(--accent)}
+.big-n{font-size:22px;font-weight:750}
+.bar2{height:7px;border-radius:4px;background:#0e0c0b;overflow:hidden;margin:7px 0}
+.bar2 i{display:block;height:100%;background:var(--accent)}
+.panel{position:fixed;right:14px;bottom:38px;width:360px;height:300px;background:#16130f;border:1px solid #3a342d;border-radius:10px;box-shadow:0 15px 40px rgba(0,0,0,.75);display:flex;flex-direction:column;overflow:hidden}
+.panel .body{flex:1;overflow:auto;padding:12px}
+.toast{position:fixed;left:50%;translate:-50% 0;bottom:44px;background:#241f18;border:1px solid var(--accent);border-radius:8px;padding:8px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.6);white-space:nowrap;max-width:94vw}
+@media (max-width:1199px){
+ .work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1.15fr) minmax(0,1fr)}
+ .hide-n{display:none!important}.filters select{max-width:125px}
+ .vb{padding:5px 7px;font-size:11.5px}
+ .vb em{margin-left:3px;padding:1px 5px}
+}
+</style>
+</head>
+<body>
+<div class="machine"></div><div class="tint"></div>
+<div id="app"></div><div id="layers"></div>
+<script>
+"use strict";
+/* Made-up projects and findings. Nothing here is a real product, person or code base. */
+const PROJECTS=[
+ {name:"Harbor Ferry Portal",client:"Harbor Ferry Co.",phase:"done",repos:3,meta:"3 repositories · 14 rules",state:"Inspected on December 18",missing:3},
+ {name:"Orchard Post",client:"Orchard Post Ltd.",phase:"running",part:14,repos:2,meta:"2 repositories · 14 rules",state:"Inspection running"},
+ {name:"Maple Street Library",client:"Maple Street Library",phase:"before",repos:2,meta:"2 repositories · 14 rules",state:"Rules proposed, not inspected yet"},
+ {name:"Tin Whistle Store",client:"",phase:"norepo",repos:0,meta:"No repository yet",state:"New"},
+];
+const REPOS=[["ferry-web","main","TypeScript, React",412,3],["ferry-api","main","TypeScript, Postgres",287,1],["ferry-jobs","main","Python",96,0]];
+const G=[ /* area, rule, title, severity, kind, cause, files, code */
+ ["Sign-in and permissions","AUTH-ROW-OWNER","Booking read without a check of the owner","Critical","def","Handlers that skip the shared check",["ferry-api/src/routes/bookings.ts:88","ferry-api/src/routes/bookings.ts:131","ferry-api/src/routes/passengers.ts:47","ferry-api/src/routes/refunds.ts:62"],["const id = req.params.id;","const row = await db.booking.find(id);","return res.json(row);"]],
+ ["Sign-in and permissions","AUTH-ROW-OWNER","Refund started for another account","High","def","Admin routes that trust the caller",["ferry-api/src/admin/refunds.ts:19","ferry-api/src/admin/fares.ts:73"],["router.post('/refund', async (req, res) => {","  await refund(req.body.bookingId);","  res.sendStatus(204);"]],
+ ["Security","SEC-KEY-IN-CODE","Key value written in the source","Critical","def","Keys in test helpers that ship",["ferry-jobs/lib/mailer.py:12"],["import mail","client = mail.Client(key='****')","client.region = 'north'"]],
+ ["Security","SEC-HTML-FROM-USER","Text of a passenger drawn as HTML","High","def","Notes shown without escaping",["ferry-web/src/pages/Trip.tsx:204","ferry-web/src/pages/Trip.tsx:233","ferry-web/src/ui/Note.tsx:18"],["return (","  <div dangerouslySetInnerHTML={{ __html: note }} />",");"]],
+ ["Database","DB-LIST-LIMIT","List read without a limit","Medium","dev","Reports that load every row",["ferry-api/src/reports/daily.ts:31","ferry-api/src/reports/crew.ts:44","ferry-api/src/reports/fuel.ts:29","ferry-api/src/reports/late.ts:51","ferry-api/src/reports/seats.ts:38"],["const rows = await db.trip.findMany({","  where: { day }","});"]],
+ ["Database","DB-INDEX-ON-LOOKUP","Lookup column without an index","Medium","def","Lookups added after the first release",["ferry-api/db/schema.sql:140","ferry-api/db/schema.sql:171"],["create table ticket (","  code text not null,","  trip_id uuid not null"]],
+ ["API and server","API-TIMEOUT","Outside call without a time limit","High","def","Calls to the weather service",["ferry-jobs/weather/fetch.py:27"],["def fetch(port):","    r = http.get(url(port))","    return r.json()"]],
+ ["API and server","API-ERROR-SHAPE","Error answered in a shape of its own","Low","dev","Older routes",["ferry-api/src/routes/ports.ts:22","ferry-api/src/routes/ships.ts:35","ferry-api/src/routes/crew.ts:41","ferry-api/src/routes/fares.ts:58"],["} catch (e) {","  res.status(500).send('failed');","}"]],
+ ["Interface","UI-LABEL-FOR-FIELD","Field without a label","Medium","def","Search fields in the header",["ferry-web/src/ui/Search.tsx:14","ferry-web/src/ui/PortPicker.tsx:36","ferry-web/src/ui/DateField.tsx:20"],["<div className='field'>","  <input value={q} onChange={set} />","</div>"]],
+ ["Interface","UI-BUTTON-IS-BUTTON","A plain element used as a button","Low","dev","Cards that open a page",["ferry-web/src/pages/Home.tsx:77","ferry-web/src/pages/Fares.tsx:52","ferry-web/src/pages/Ports.tsx:61"],["<div className='card'","     onClick={() => open(port)}>","  {port.name}"]],
+ ["Tests","TEST-NO-SLEEP","Test waits a fixed time","Low","dev","Booking tests",["ferry-web/tests/booking.spec.ts:48","ferry-web/tests/booking.spec.ts:90"],["await page.click('text=Book');","await wait(3000);","expect(await title()).toBe('Booked');"]],
+];
+let id=0;const FINDINGS=[];
+G.forEach((g,gi)=>g[6].forEach((f,k)=>FINDINGS.push({id:id++,area:g[0],rule:g[1],title:g[2],sev:g[3],kind:g[4],cause:g[5],file:f,code:g[7],
+ st:(gi===4&&k<2)?"Confirmed":(gi===7&&k<2)?"Ignored":(gi===9&&k<1)?"Tech debt":(gi===10&&k<1)?"False positive":(gi===4&&k===4)?"Merged":"Unresolved",
+ esc:(gi+k)%7===1,ec:(gi*2+k)%6===0,out:k===3,dup:gi===3&&k===1,pfp:gi===10&&k===1,thrown:false})));
+[["Tests","TEST-NO-SLEEP","A comment read as a wait","Low","dev","Booking tests","ferry-web/tests/helpers.ts:9"],["Security","SEC-KEY-IN-CODE","A sample value in the guide","Medium","def","Keys in test helpers that ship","ferry-web/docs/start.md:31"]]
+ .forEach(t=>FINDINGS.push({id:id++,area:t[0],rule:t[1],title:t[2],sev:t[3],kind:t[4],cause:t[5],file:t[6],code:["(text only)"],st:"Unresolved",thrown:true}));
+const SEV={Critical:0,High:1,Medium:2,Low:3};
+const held=f=>!f.thrown&&f.st==="Unresolved"&&SEV[f.sev]<2;
+const RULES=[["AUTH-ROW-OWNER","A row is read only by its owner","Sign-in and permissions","Tools and model",6],["SEC-KEY-IN-CODE","No key values in the source","Security","Tools",1],["SEC-HTML-FROM-USER","Text from people is escaped","Security","Tools and model",3],["DB-LIST-LIMIT","Every list has a limit","Database","Model",5],["DB-INDEX-ON-LOOKUP","Lookup columns have an index","Database","Model",2],["API-TIMEOUT","Outside calls have a time limit","API and server","Model",1],["API-ERROR-SHAPE","Errors share one shape","API and server","Model",4],["UI-LABEL-FOR-FIELD","Every field has a label","Interface","Tools",3],["UI-BUTTON-IS-BUTTON","Buttons are buttons","Interface","Tools",3],["TEST-NO-SLEEP","Tests wait for a thing, not for a time","Tests","Tools",2],["DB-MIGRATE-TWO-STEP","Columns are dropped in two steps","Database","Model",0],["SEC-HEADERS","Pages send the usual safety headers","Security","Tools",0],["BUILD-LOCKFILE","Every repository has a lock file","Build and delivery","Tools",0],["ARCH-LAYERS","Screens do not read the database","Architecture","Model",0]]
+ .map((r,i)=>({id:r[0],title:r[1],area:r[2],by:r[3],n:r[4],on:true,opt:i===6||i===3||i===12}));
+RULES.push({id:"UI-DARK-MODE",title:"Colours come from tokens",area:"Interface",by:"Model",n:0,on:false},{id:"TEST-COVERAGE",title:"New code comes with a test",area:"Tests",by:"Model",n:0,on:false});
+const CONV=[["CONV-NAMES","File names use capital words for parts of the screen","ferry-web","118 of 121 places",3],["CONV-ERRORS","Errors are thrown with a code","ferry-api","64 of 66 places",2],["CONV-DATES","Dates are kept in UTC","ferry-api","41 of 41 places",0],["CONV-IMPORTS","Imports use the short path","ferry-web","302 of 309 places",7],["CONV-JOBS","Every job writes one line when it ends","ferry-jobs","12 of 12 places",0]].map((c,i)=>({id:c[0],title:c[1],repo:c[2],how:c[3],ex:c[4],st:i===2?"Adopted":"To decide",open:i===2}));
+const NOCONV=[["STD-STATE","Where the state of a page is kept","ferry-web",["In the page (18)","In a store (15)"]],["STD-SQL","How queries are written","ferry-api",["With the query builder (31)","As text (27)"]],["STD-LOG","How a log line looks","ferry-jobs",["As text (9)","As fields (8)"]]].map(c=>({id:c[0],title:c[1],repo:c[2],opts:c[3],st:"To decide"}));
+const NOTAS=[["PRIV-RETENTION","How long passenger data is kept","ferry-api","No text in the repository says it"],["OPS-BACKUP","Backups are tried out","ferry-api","Lives outside the code"],["PERF-FIRST-PAINT","The first page is fast","ferry-web","Needs a running app"]].map(c=>({id:c[0],title:c[1],repo:c[2],why:c[3]}));
+const OPTS=[["API-ERROR-SHAPE","Errors share one shape","Problem details","The four newest routes use it"],["DB-LIST-LIMIT","Every list has a limit","Limit in the query","Pages of 50 fit the tables"],["BUILD-LOCKFILE","Every repository has a lock file","Checked in CI","CI is there already"]].map(c=>({id:c[0],title:c[1],opt:c[2],why:c[3],st:"To accept"}));
+const PATT=[["DB-LIST-LIMIT","does not apply","5 places","clean"],["API-TIMEOUT","clean","clean","1 place"],["API-ERROR-SHAPE","does not apply","4 places","not reviewed"],["TEST-NO-SLEEP","2 places","clean","clean"]].map(c=>({id:c[0],c:c.slice(1)}));
+const INSP=[["December 18, 14:20","Incomplete","all three",10,"$31.20"],["November 28, 09:05","Finished","all three",17,"$36.75"],["November 12, 16:41","Finished","ferry-web, ferry-api",22,"$24.10"],["November 11, 11:12","Stopped","ferry-api",4,"$6.30"],["October 30, 10:02","Finished","ferry-web",9,"$11.95"]].map((c,i)=>({id:"i"+i,date:c[0],st:c[1],repos:c[2],major:c[3],cost:c[4]}));
+const ACTIVITY=[["14:20:05","Finder 1","reads ferry-api, part 1"],["14:21:40","Finder 2","reads ferry-web, part 3"],["14:33:12","Group review","sorts 41 places into 13 groups"],["14:41:58","Finder 2","part 31 failed: no answer from the provider"],["14:44:30","Fix writer","writes 12 fixes"]].map((c,i)=>({id:"a"+i,t:c[0],who:c[1],what:c[2]}));
+
+/* state */
+const S={screen:"projects",p:0,ov:[],view:{},sel:{},closed:{},filt:{},ticks:new Set(),reason:null,search:"",toast:null,panel:null,pal:{q:"",i:0},focus:null,dir:"",scroll:{},earlier:null,returnTo:{},sheet:{title:"",by:"",sum:""},run:{checks:"All checks",mode:"Live",limit:"40",full:true},settings:{},pre:false,usage:false};
+const P=()=>PROJECTS[S.p];
+const done=()=>S.screen==="earlier"||P().phase==="done";
+const ro=()=>S.screen==="earlier";
+const liveF=()=>FL().filter(f=>!f.thrown);
+let OLD;const FL=()=>ro()?OLD||(OLD=FINDINGS.map(f=>({...f,st:f.st==="Unresolved"?"Confirmed":f.st}))):FINDINGS;
+const nHeld=()=>P().phase==="done"?FL().filter(held).length:0;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const $=(q,r=document)=>r.querySelector(q),$$=(q,r=document)=>[...r.querySelectorAll(q)];
+const btn=(a,label,o={})=>`<button class="${o.c||"btn"}" data-a="${a}" data-f="${o.f||a}" ${o.off?`aria-disabled="true" title="${esc(o.off)}"`:""} ${o.t?`title="${esc(o.t)}"`:""} ${o.x||""}>${label}</button>`;
+const link=(a,l,f)=>btn(a,l,{c:"link",f});
+
+/* the views of the one table */
+const VIEWS=[["queue","Queue"],["conventions","Conventions"],["no-convention","No convention"],["not-assessed","Not assessed"],["rule-options","Rule options"],["patterns","Patterns"],["rules","Rules"],["repos","Repos"],["inspections","Inspections"],["process-gate","Process gate"]];
+function shownViews(){return VIEWS.filter(([v])=>(v!=="patterns"||P().repos>1)&&(v!=="process-gate"||done()))}
+function needsRun(v){return ["queue","conventions","no-convention","not-assessed","rule-options","patterns","process-gate"].includes(v)}
+function count(v){
+ if(needsRun(v)&&!done())return 0;
+ return {queue:liveF().filter(f=>f.st==="Unresolved").length,conventions:CONV.length,"no-convention":NOCONV.length,"not-assessed":NOTAS.length,"rule-options":OPTS.length,patterns:PATT.length,rules:P().repos?RULES.filter(r=>r.on).length:0,repos:P().repos,inspections:done()?INSP.length:0,"process-gate":liveF().filter(f=>f.st==="Ignored"||f.st==="Tech debt").length}[v];
+}
+function vkey(){return S.p+S.screen}
+function cur(){return S.view[vkey()]||(S.view[vkey()]=done()?"queue":P().phase==="norepo"?"repos":"rules")}
+function F(){const k=vkey()+cur();return S.filt[k]||(S.filt[k]={state:"All",chips:{},area:"",order:"Area first",q:"",repo:""})}
+function selKey(){return vkey()+cur()}
+const COLS={
+ queue:["136px 66px 74px minmax(120px,1fr) minmax(150px,1.35fr) 82px 46px",["Marks","Severity","Kind","File and line","Headline","Decision","Ask"]],
+ conventions:["minmax(120px,.8fr) minmax(170px,1.7fr) 90px 110px 84px",["Rule","Convention","Repository","Followed","Decision"]],
+ "no-convention":["100px minmax(170px,1.4fr) 90px minmax(150px,1.2fr) 84px",["Rule","Question","Repository","Ways found","Decision"]],
+ "not-assessed":["140px minmax(160px,1.2fr) 90px minmax(150px,1.2fr)",["Rule","What","Repository","Why it was not checked"]],
+ "rule-options":["150px minmax(160px,1.2fr) minmax(120px,1fr) 90px",["Rule","What","Option","State"]],
+ patterns:["150px 1fr 1fr 1fr",["Rule","ferry-web","ferry-api","ferry-jobs"]],
+ rules:["26px 160px minmax(160px,1.6fr) minmax(110px,1fr) 118px 66px",["","Rule","What","Area","Checked by","Findings"]],
+ repos:["minmax(110px,1fr) 80px minmax(140px,1.4fr) 82px 82px",["Repository","Branch","Stacks","Files read","Not read"]],
+ inspections:["150px 90px minmax(120px,1fr) 110px 70px",["Date","State","Repositories","Major problems","Cost"]],
+ "process-gate":["minmax(140px,1.2fr) minmax(150px,1.4fr) 90px 130px",["File and line","Headline","Decision","What happens"]]};
+/* rows() gives what is on screen, in order. A group row is {g,key,...}. */
+function rows(){
+ const v=cur(),f=F(),q=f.q.toLowerCase(),has=(...x)=>!q||x.join(" ").toLowerCase().includes(q);
+ if(needsRun(v)&&!done())return [];
+ if(v==="queue"){
+  let L=FL().filter(x=>f.chips["Thrown out"]?x.thrown:!x.thrown)
+   .filter(x=>f.state==="All"||(f.state==="Held"?held(x):x.st===f.state))
+   .filter(x=>(!f.chips.Escalated||x.esc)&&(!f.chips["Engine Check"]||x.ec)&&(!f.chips.Outliers||x.out)&&(!f.chips["Possible duplicates"]||x.dup)&&(!f.chips["Possible false positives"]||x.pfp))
+   .filter(x=>!f.area||x.area===f.area).filter(x=>!f.repo||x.file.startsWith(f.repo)).filter(x=>!f.rule||x.rule===f.rule).filter(x=>has(x.rule,x.title,x.file,x.cause));
+  if(f.order==="Flat")return L.slice().sort((a,b)=>SEV[a.sev]-SEV[b.sev]).map(x=>({d:x,key:"f"+x.id,pad:0}));
+  const out=[],lv=["area","rule","cause"];
+  (function walk(list,l,path){
+   if(l===3){list.forEach(x=>out.push({d:x,key:"f"+x.id}));return}
+   const m=new Map();list.forEach(x=>{const k=x[lv[l]];m.has(k)||m.set(k,[]);m.get(k).push(x)});
+   m.forEach((xs,k)=>{const key="g"+path+"/"+k;const closed=S.closed[selKey()+key];
+    out.push({g:l,key,name:k,xs,closed,title:l===1?xs[0].title:""});if(!closed)walk(xs,l+1,path+"/"+k)});
+  })(L,0,"");
+  return out;
+ }
+ const T=(L,k="id")=>L.map(d=>({d,key:v+d[k]}));
+ const st=x=>f.state==="All"||x.st===f.state;
+ if(v==="conventions")return T(CONV.filter(x=>st(x)&&has(x.id,x.title,x.repo)));
+ if(v==="no-convention")return T(NOCONV.filter(x=>st(x)&&has(x.id,x.title,x.repo)));
+ if(v==="not-assessed")return T(NOTAS.filter(x=>has(x.id,x.title,x.why)));
+ if(v==="rule-options")return T(OPTS.filter(x=>st(x)&&has(x.id,x.title)));
+ if(v==="patterns")return T(PATT.filter(x=>has(x.id)));
+ if(v==="rules")return P().repos?T(RULES.filter(x=>(f.state==="Show all"||(f.state==="All"?x.on:f.state==="Needs option"?x.on&&x.opt:x.on&&x.n===0))&&has(x.id,x.title,x.area))):[];
+ if(v==="repos"){const r=REPOS.slice(0,P().repos);
+  if(f.state==="Coverage notes")return done()?[["Fonts","were not read, 14 files"],["Python checks","ran without the type check"]].map((c,i)=>({d:{note:c},key:"n"+i})):[];
+  if(f.state==="Files not read")return [["ferry-web/public/map.json","over the read limit"],["ferry-web/public/ports.json","over the read limit"],["ferry-web/vendor/","excluded by agreement"],["ferry-api/dump.sql","over the read limit"]].slice(0,P().repos?4:0).map((c,i)=>({d:{note:c},key:"x"+i}));
+  return r.filter(x=>has(...x)).map(d=>({d:{repo:d},key:d[0]}))}
+ if(v==="inspections"){if(P().phase!=="done"&&!ro())return [];return f.state==="Run activity"?ACTIVITY.map(d=>({d,key:d.id})):T(INSP.filter(x=>has(x.date,x.st,x.repos)))}
+ if(v==="process-gate")return liveF().filter(x=>x.st==="Ignored"||x.st==="Tech debt").filter(x=>has(x.file,x.title)).map(d=>({d,key:"p"+d.id}));
+ return [];
+}
+const mark=f=>f.thrown?'<span class="mk">Thrown out</span>':f.esc?'<span class="mk esc">Escalated</span>':f.dup?'<span class="mk">Possible duplicate</span>':f.pfp?'<span class="mk">Maybe false</span>':f.out?'<span class="mk">Outlier</span>':f.ec?'<span class="mk">Engine Check</span>':"";
+const kind=f=>`<span class="kind ${f.kind==="dev"?"dev":""}">${f.kind==="dev"?"Deviation":"Defect"}</span>`;
+function cells(v,d){
+ const m=x=>`<span class="mono cut" title="${esc(x)}"><bdi>${esc(x)}</bdi></span>`,t=x=>`<span title="${esc(x)}">${esc(x)}</span>`;
+ if(d.note)return [m(d.note[0]),t(""),t(d.note[1]),"<span></span>","<span></span>"];
+ if(d.what)return [m(d.t),t(d.who),t(d.what),"<span></span>","<span></span>"];
+ switch(v){
+ case"queue":return [`<span>${ro()?mark(d):`<input type="checkbox" class="tick" tabindex="-1" data-a="tick:${d.id}" ${S.ticks.has(d.id)?"checked":""} aria-label="Tick"> ${mark(d)}`}</span>`,`<span><i class="sev ${d.sev}" style="font-style:normal">${d.sev}</i></span>`,`<span>${kind(d)}</span>`,m(d.file),t(d.title),`<span class="soft">${d.st}</span>`,`<span>${btn("ask","Ask",{c:"btn sm",f:"ask"+d.id,x:'tabindex="-1"'})}</span>`];
+ case"conventions":return [m(d.id),t(d.title),t(d.repo),t(d.how),t(d.st)];
+ case"no-convention":return [m(d.id),t(d.title),t(d.repo),t(d.opts.join(", ")),t(d.st)];
+ case"not-assessed":return [m(d.id),t(d.title),t(d.repo),t(d.why)];
+ case"rule-options":return [m(d.id),t(d.title),t(d.opt),t(d.st)];
+ case"patterns":return [m(d.id),...d.c.map(t)];
+ case"rules":return [`<span><input type="checkbox" class="tick" tabindex="-1" data-a="rule:${d.id}" ${d.on?"checked":""} ${ro()?"disabled":""} aria-label="Use this rule"></span>`,m(d.id),t(d.title+(d.opt?" (needs an option)":"")),t(d.area),t(d.by),t(done()?d.n:"")];
+ case"repos":return [m(d.repo[0]),t(d.repo[1]),t(d.repo[2]),t(d.repo[3]),t(d.repo[4])];
+ case"inspections":return [t(d.date),`<span class="${d.st==="Finished"?"ok":"bad"}">${d.st}</span>`,t(d.repos),t(d.major),t(d.cost)];
+ case"process-gate":return [m(d.file),t(d.title),t(d.st),t(d.st==="Ignored"?"Baseline waiver":"Ticket, later")];
+ }}
+function sel(R){let k=S.sel[selKey()],i=R.findIndex(r=>r.key===k);if(i<0){i=cur()==="queue"?R.findIndex(r=>r.d):0;if(i<0)i=0;if(R[i])S.sel[selKey()]=R[i].key}return i}
+
+/* filters above the table */
+function filters(){
+ const v=cur(),f=F(),c=(s,n)=>`<button class="chip ${f.state===s?"on":""}" data-a="state:${s}" data-f="state:${s}">${s==="All"&&v==="rules"?"Selected":s==="All"&&v==="repos"?"Repositories":s==="All"&&v==="inspections"?"Saved":s}${n!=null?" "+n:""}</button>`;
+ const search=ph=>`<input data-in="q" data-f="q" placeholder="${ph}" aria-label="${ph}" value="${esc(f.q)}">`;
+ const csv=btn("csv","Export CSV",{c:"btn sm"});
+ if(needsRun(v)&&!done())return "";
+ if(v==="queue"){
+  const L=liveF(),n=s=>s==="All"?L.length:s==="Held"?L.filter(held).length:L.filter(x=>x.st===s).length;
+  const chips=["Escalated","Engine Check","Thrown out","Outliers","Possible duplicates","Possible false positives"];
+  return `<div class="filters">${["All","Unresolved","Confirmed","Ignored","False positive","Tech debt","Merged","Held"].map(s=>c(s,n(s))).join("")}<span class="sp"></span>${ro()?"":`<span class="hint hide-n">About 50 minutes left, timer 1:12</span>${btn("ov:review-time","Review time",{c:"btn sm hide-n"})}`}${search("Search rule, file or text")}${csv}</div>
+  <div class="filters">${chips.map(s=>`<button class="chip ${f.chips[s]?"on":""}" data-a="chip:${s}" data-f="chip:${s}">${s}</button>`).join("")}<span class="vr hide-n"></span>
+  <select data-in="area" data-f="area" aria-label="Area"><option value="">All areas</option>${[...new Set(L.map(x=>x.area))].map(a=>`<option ${f.area===a?"selected":""}>${a}</option>`).join("")}</select>
+  <select data-in="order" data-f="order" aria-label="Order">${["Area first","Flat"].map(a=>`<option ${f.order===a?"selected":""}>${a}</option>`).join("")}</select>${f.rule?btn("norule","Only "+f.rule+" ✕",{c:"chip on"}):""}</div>
+  ${f.chips.Escalated?`<div class="filters hint">The budget covers 12 rows. You read 3 of them. ${link("ov:inspection-settings:review","Change")}</div>`:""}`;
+ }
+ const states={conventions:["All","To decide","Adopted","Skipped"],"no-convention":["All","To decide","Accepted","Left"],"rule-options":["All","To accept"],rules:["All","Show all","Needs option",...(done()?["No findings"]:[])],repos:["All","Coverage notes","Files not read"],inspections:["All","Run activity"]}[v]||[];
+ let extra="";
+ if(!ro()){
+ if(v==="conventions"){const n=CONV.filter(x=>x.st!=="To decide").length;extra=btn("ov:commit-conventions",`Save ${n} to the rules`,{off:n?"":"Nothing is decided yet",c:"btn sm main"})}
+ if(v==="rules")extra=btn("propose","Propose rules",{c:"btn sm"})+btn("newrule","+ Custom rule",{c:"btn sm hide-n"});
+ if(v==="repos")extra=btn("addrepo","Add a folder",{c:"btn sm main"})+`<input placeholder="GitHub address" aria-label="GitHub address" data-f="gh">`+btn("addrepo","Clone",{c:"btn sm",f:"clone"});
+ if(v==="process-gate"){const u=liveF().filter(x=>x.st==="Unresolved").length;extra=btn("gate","Process",{c:"btn sm main",off:u?u+" findings are still undecided":""})+(u?`<span class="hint">${u} still undecided</span>`:"")}
+ if(v==="rule-options")extra=btn("acceptall","Accept alternatives",{c:"btn sm main"})}
+ return `<div class="filters">${states.map(s=>c(s)).join("")}${search("Search")}<span class="sp"></span>${extra}${csv}</div>`;
+}
+function table(){
+ const v=cur(),R=rows(),i=sel(R),[g,h]=COLS[v];
+ if(!R.length)return `<div class="tbl" tabindex="0" data-f="table" aria-label="Table">${emptyText(v)}</div>`;
+ const body=R.map((r,n)=>{
+  const s=n===i?" sel":"";
+  if(r.g!=null)return `<div class="gr l${r.g}${s}" data-row="${n}" style="padding-left:${10+r.g*18}px"><span class="ar">${r.closed?"▶":"▼"}</span><span class="nm">${esc(r.name)}${r.title?`: <span class="soft" style="font-weight:500">${esc(r.title)}</span>`:""}</span><span class="ct">${r.xs.length} ${r.xs.length===1?"place":"places"}${r.xs.some(held)?` · <span class="bad">${r.xs.filter(held).length} held</span>`:""} · ${r.xs.filter(x=>x.st!=="Unresolved").length} decided</span></div>`;
+  return `<div class="tr${s}${v==="queue"&&!ro()&&held(r.d)?" held":""}" data-row="${n}" style="grid-template-columns:${g}">${cells(v,r.d).join("")}</div>`}).join("");
+ const bulk=v==="queue"&&S.ticks.size&&!ro()?`<div class="bulk"><b>${S.ticks.size} ticked</b>${["Confirmed","Ignored","Tech debt","False positive"].map(s=>btn("bulk:"+s,{Confirmed:"Confirm",Ignored:"Ignore with reason","Tech debt":"Save as tech debt","False positive":"Mark false positive"}[s],{c:"btn sm"})).join("")}${btn("untick","Clear ticks",{c:"link"})}</div>`:"";
+ const hh=R[0].d&&R[0].d.note?["What","","Why","",""]:R[0].d&&R[0].d.what?["Time","Who","What","",""]:h;
+ return `<div class="tbl" tabindex="0" data-f="table" role="grid" aria-label="${v}"><div class="th" style="grid-template-columns:${g}">${hh.map(x=>`<span>${x}</span>`).join("")}</div><div class="scroll" data-scroll>${body}</div>${bulk}</div>`;
+}
+function emptyText(v){
+ if(P().phase==="norepo"&&v==="repos")return `<div class="empty"><p class="hint">Step 1 of 3</p><h2>Add a repository</h2><p>Choose a folder on this computer or give its GitHub address.</p><p style="margin-top:12px">${btn("addrepo","Add a folder",{c:"btn main",f:"addrepo2"})}</p></div>`;
+ if(P().phase==="norepo"&&v==="rules")return `<div class="empty"><p class="hint">Step 2 of 3</p><h2>Choose rules</h2><p>Add a repository first. Then Camerata proposes the rules that fit it.</p></div>`;
+ if(!done()&&(needsRun(v)||v==="inspections"))return `<div class="empty"><h2>Nothing yet.</h2><p>${P().phase==="running"||P().phase==="paused"?"The inspection is running. This view fills when it ends.":"Run an inspection to fill this view."}</p></div>`;
+ return `<div class="empty"><h2>No rows match.</h2><p>${btn("clear","Clear filters")}</p></div>`;
+}
+/* the details beside or below the table */
+function reasonBox(){const r=S.reason;return r?`<div class="reason"><h3 style="margin-top:0">Reason for “${r.st}”${r.ids.length>1?" on "+r.ids.length+" places":""} (required)</h3><textarea rows="2" data-in="reason" data-f="reason" placeholder="Why? The export reads this.">${esc(r.text)}</textarea><div class="row" style="margin-top:7px">${btn("commit","Commit →",{c:"btn main"})}${btn("cancel","Cancel")}</div>${r.err?`<p class="bad" style="margin-top:6px">Write a reason first.</p>`:""}</div>`:""}
+function details(){
+ const v=cur(),R=rows(),r=R[sel(R)];
+ if(!r)return `<div class="det"><div class="in hint">${v==="rules"&&P().phase==="before"?"":"Nothing is selected."}</div></div>`;
+ const d=r.d;let b="",a="";
+ if(r.g!=null){
+  const open=r.xs.filter(x=>x.st==="Unresolved");
+  b=`<h2>${esc(r.name)}</h2><p class="soft">${r.g===2?"These places share one cause, so one fix clears them.":r.g===1?esc(r.title)+".":"One part of the system."}</p><div class="kv"><span>Places</span><span>${r.xs.length}</span><span></span><span>Held</span><span>${r.xs.filter(held).length}</span><span></span><span>Decided</span><span>${r.xs.length-open.length}</span><span></span></div>${r.g===2?`<h3>Fix</h3><p>Move the check into the shared helper and call it at each place.</p><h3>Why it matters for the business</h3><p>A passenger could see the trips of someone else.</p>`:""}${reasonBox()}`;
+  a=ro()?"":r.g===0?`<span class="hint">Decide in a rule or a cause below.</span>`:[["Confirmed","Confirm all"],["Ignored","Ignore all"],["False positive","False positive all"],["Tech debt","Tech debt all"]].map(x=>btn("all:"+x[0],x[1],{off:open.length?"":"Every place is decided"})).join("");
+ }else if(v==="queue"){
+  b=`<div class="row"><b class="mono">${link("ov:rule-detail:"+d.rule,d.rule,"rl")}</b>${kind(d)}<i class="sev ${d.sev}" style="font-style:normal">${d.sev}</i><span class="sp"></span>${btn("viewer","Code",{c:"btn sm",t:"O"})}${btn("stack","Stack",{c:"btn sm",t:"B"})}</div>
+  <p class="hint" style="margin-top:5px">${esc(d.area)} › ${esc(d.rule)} › ${esc(d.cause)} ${mark(d)}</p>
+  <div class="kv">${[["Headline",d.title],["Detail","Nothing between the request and this line makes sure of it."],["Fix","Use the shared helper here, as the other places do."],["Where",d.file]].map(x=>`<span>${x[0]}</span><span ${x[0]==="Where"?'class="mono"':""} style="overflow-wrap:anywhere">${esc(x[1])}</span><span>${ro()||x[0]==="Where"?"":btn("edit","edit",{c:"btn sm",f:"edit"+x[0]})}</span>`).join("")}<span>Decision</span><span><b>${d.st}</b>${held(d)&&!ro()?' <span class="bad">Held: needs a decision before the export</span>':""}</span><span></span></div>
+  <pre>${d.code.map((l,k)=>k===1?`<mark>${esc(l)}</mark>`:esc(l)+"\n").join("")}</pre>
+  ${d.dup?`<p>Looks like the row at <span class="mono">Trip.tsx:204</span>. ${link("dup","Go to it")}</p>`:""}
+  ${F().chips["Engine Check"]&&!ro()?`<div class="reason"><b>Did the engine get this right?</b><div class="row" style="margin-top:6px">${btn("ec","Yes (Y)",{c:"btn sm",f:"ecy"})}${btn("ec","No (N)",{c:"btn sm",f:"ecn"})}</div></div>`:""}${reasonBox()}`;
+  a=ro()?`<span class="hint">Read only. Decisions are made in the latest inspection.</span>`:d.thrown?btn("putback","Put it back",{c:"btn"})+btn("ec","Confirm thrown out"):[["Confirmed","Confirm","C"],["Ignored","Ignore","I"],["Tech debt","Tech debt","T"],["False positive","False positive","F"]].map(x=>btn("dec:"+x[0],x[1],{t:x[2]})).join("")+btn("edit","Merge into",{t:"M",f:"mrg"})+btn("edit","Add finding",{t:"A",f:"addf"});
+ }else if(d.note){b=`<h2 class="mono">${esc(d.note[0])}</h2><p>${esc(d.note[1])}</p>`;a=F().state==="Files not read"&&!ro()?btn("edit","Exclude by agreement"):""}
+ else if(d.what){b=`<h2>${d.who}</h2><p>${d.t}: ${d.what}</p><h3>Prompt and answer</h3><pre>The text of this step stands here.</pre>`}
+ else if(v==="rules"){b=`<h2 class="mono">${d.id}</h2><p>${d.title}.</p><div class="kv"><span>Area</span><span>${d.area}</span><span></span><span>Checked by</span><span>${d.by}</span><span></span><span>Applies to</span><span>every repository</span><span></span></div><p>${link("ov:rule-detail:"+d.id,"Text, sources and options","rl")}</p>${P().phase==="before"?`<h3>Step 2 of 3</h3><p class="soft">Tick the rules that fit. Then open <b>Start</b> above.</p>`:""}`;a=ro()?`<span class="hint">The rules this inspection used.</span>`:btn("rule:"+d.id,d.on?"Leave this rule out":"Use this rule",{f:"rt"})}
+ else if(v==="repos"){b=`<h2 class="mono">${d.repo[0]}</h2><div class="kv"><span>Branch</span><span>${d.repo[1]}</span><span></span><span>Stacks</span><span>${d.repo[2]}</span><span></span><span>Folder</span><span>found on this computer</span><span></span></div>`;a=ro()?"":btn("rules","Show its rules")+btn("edit","Fetch the source again",{f:"fetch"})+btn("edit","Remove from the project",{f:"rm"})}
+ else if(v==="inspections"){b=`<h2>${d.date}</h2><div class="kv"><span>State</span><span>${d.st}</span><span></span><span>Repositories</span><span>${d.repos}</span><span></span><span>Major problems</span><span>${d.major}</span><span></span><span>Cost</span><span>${d.cost}</span><span></span></div>${d.st!=="Finished"?`<p class="soft">${d.st==="Stopped"?"It was stopped after 9 parts.":"3 parts did not finish."}</p>`:""}`;a=btn("open:"+d.id,d.id==="i0"?"Go to its findings":"Open, read only",{c:"btn main",f:"openi"})+(d.st!=="Finished"?btn("remains","Run what remains"):"")+btn("edit","Start again on this build",{f:"again"})+btn("edit","Delete source",{f:"dels"})}
+ else if(v==="conventions"){b=`<h2>${d.title}</h2><div class="kv"><span>Rule</span><span class="mono">${d.id}</span><span></span><span>Followed</span><span>${d.how}</span><span></span><span>Decision</span><span><b>${d.st}</b></span><span></span></div>${d.ex?`<p>${link("excq","Review the "+d.ex+" exceptions in Queue")}</p>`:""}`;a=ro()?"":btn("conv:Adopted","Adopt")+btn("conv:Skipped","Skip")}
+ else if(v==="no-convention"){b=`<h2>${d.title}</h2><p class="soft">The code does it in more than one way and none is clearly ahead.</p><h3>Ways found</h3>${d.opts.map((o,k)=>`<div class="li"><span class="g">${o}</span>${ro()?"":btn("nc:Accepted","Accept",{c:"btn sm",f:"nc"+k})}</div>`).join("")}<p style="margin-top:8px">Decision: <b>${d.st}</b></p>`;a=ro()?"":btn("nc:Left","Leave it to the client")+(d.st!=="To decide"?btn("nc:To decide","Withdraw"):"")}
+ else if(v==="not-assessed"){b=`<h2>${d.title}</h2><p class="mono">${d.id}</p><p style="margin-top:8px">${d.why}.</p><p class="hint" style="margin-top:8px">Not checked does not mean clean. The package says so.</p>`}
+ else if(v==="rule-options"){b=`<h2>${d.title}</h2><div class="kv"><span>Option</span><span>${d.opt}</span><span></span><span>Why</span><span>${d.why}</span><span></span></div>`;a=ro()?"":btn("optok","Accept this option",{off:d.st==="Accepted"?"Accepted already":""})}
+ else if(v==="patterns"){b=`<h2 class="mono">${d.id}</h2><p>One rule, seen across every service of the project.</p>${["ferry-web","ferry-api","ferry-jobs"].map((n,k)=>`<div class="li"><span class="g">${n}</span><span>${d.c[k]}</span></div>`).join("")}`}
+ else if(v==="process-gate"){b=`<h2>${d.title}</h2><p class="mono">${d.file}</p><p style="margin-top:8px">${d.st==="Ignored"?"Becomes a waiver in the baseline, with its reason.":"Becomes a ticket for later."}</p>`;a=btn("toqueue","Show in Queue")}
+ return `<div class="det"><div class="in" data-dscroll>${b}</div>${a?`<div class="acts">${a}</div>`:""}</div>`;
+}
+
+/* strip and notices */
+const money=n=>"$"+n.toFixed(2);
+const spent=p=>money(6.1+(p.part||0)*.72);
+function slots(){
+ const p=P(),h=nHeld(),ph=ro()?"earlier":p.phase;
+ const running=ph==="running"||ph==="paused";
+ return [
+ ["run-status","Status",ph==="norepo"||ph==="before"?["Not run yet",p.repos?p.repos+" repositories ready":"No repository yet"]:running?[`<span data-live="parts">${ph==="paused"?"Paused":"Running"}, ${p.part} of 40 parts</span>`,ph==="paused"?"At the spend limit":"About 25 minutes left"]:ph==="earlier"?["Finished",S.earlier.date]:p.missing?["Incomplete",p.missing+" of 40 parts missing"]:["Finished","Today"],running?p.part*2.5:0],
+ ["run-cost","Cost",ph==="norepo"?["No estimate yet","Add a repository first"]:ph==="before"?["About $34","Limit $"+S.run.limit]:running?[`<span data-live="spent">${spent(p)}</span>`,"Limit $"+(p.limit||40)]:ph==="earlier"?[S.earlier.cost,"Actual cost"]:["$31.20","Actual cost"]],
+ ["start","Start",ph==="norepo"?["2 holds","A repository, rules"]:running?["Running","Stop is in Status"]:ph==="earlier"?["Read only","An earlier inspection"]:[ph==="before"?"Inspect":"Inspect again",`${S.run.checks}, limit $${S.run.limit}`]],
+ ["client-package","Export",ph==="earlier"?["Can be exported","With its own rules"]:ph!=="done"?["Nothing yet","After an inspection"]:h?[`<span class="bad">${h} held</span>`,"Client package"]:['<span class="ok">Clear</span>',"Client package"]]];
+}
+function notices(){
+ const p=P(),n=[];
+ if(ro())return [];
+ if(p.phase==="paused")n.push(["red","The inspection is paused at the spend limit of $"+(p.limit||40)+".","ov:run-status","Decide"]);
+ if(p.phase==="done"&&p.missing)n.push(["red",p.missing+" parts did not finish, so some files were not read.","ov:run-status","Show what is missing"]);
+ if(p.phase==="done")n.push(["","A newer version of ferry-web was fetched after this inspection.","ov:start","Inspect again"]);
+ if(p.phase==="before")n.push(["","3 rules have more than one accepted way.","needopt","Choose"]);
+ return n;
+}
+function topbar(){
+ const s=S.screen,c=[];const inP=!["projects","docs","settings"].includes(s);
+ c.push(s==="projects"?"<b>Projects</b>":link("go:projects","Projects"));
+ if(s==="docs"||s==="settings")c.push(`<b>${s==="docs"?"Docs":"Settings"}</b>`);
+ if(inP)c.push(s==="menu"?`<b>${P().name}</b>`:link("go:menu",P().name));
+ if(s==="inspection")c.push("<b>Inspection</b>");
+ if(s==="earlier")c.push(link("back","Inspection","bcInsp"),`<b>${S.earlier.date.split(",")[0]}, read only</b>`);
+ if(s.startsWith("c:"))c.push(`<b>${s.slice(2)}</b>`);
+ const run=PROJECTS.map((p,i)=>[p,i]).filter(([p])=>p.phase==="running"||p.phase==="paused");
+ return `<div class="top">${s==="projects"?"":btn("back","‹ Back",{c:"bbtn"})}<div class="crumb">${c.join("<i>/</i>")}</div><span class="sp"></span>
+ ${run.map(([p,i])=>btn("chip2:"+i,`<span class="dot"></span><span data-chip="${i}">${chipText(p,i)}</span>`,{c:"pill "+(p.phase==="paused"?"paused":""),x:'role="status"'})).join("")}
+ ${btn("ov:usage",'<span style="color:var(--ink)">$128.40</span> this month',{c:"pill hide-n",f:"usage"})}</div>`;
+}
+const chipText=(p,i)=>{const t=p.phase==="paused"?"Paused at the spend limit":`Inspection running, ${p.part} of 40 parts`;return i===S.p&&!["projects","docs","settings"].includes(S.screen)?t:p.name+": "+t[0].toLowerCase()+t.slice(1)};
+function legend(){
+ const k=(...x)=>x.map(([a,b])=>`<kbd>${a}</kbd>${b}`).join("");
+ if(S.ov.length)return k(["Tab","next"],["Esc","close"]);
+ switch(S.screen){case"projects":return k(["↑ ↓","choose"],["Enter","open"]);case"menu":return k(["↑ ↓","choose"],["Enter","open"],["Esc","projects"]);
+ case"inspection":case"earlier":return k(["↑ ↓","row"],["← →","group"],["Enter","details"],...(cur()==="queue"&&done()&&!ro()?[["C I T F","decide"]]:[]),["1 to 0","view"],["Shift 1 to 4","strip"],["Esc","up"]);
+ default:return k(["Esc","up"])}
+}
+function bottombar(){return `<div class="bottom"><span class="keys" data-keys>${legend()}</span><span class="sp"></span>${btn("ov:palette","Commands",{c:"bbtn",t:"Ctrl or Cmd and K"})}${btn("panel:assistant","Assistant",{c:"bbtn"})}${btn("panel:terminal","Terminal",{c:"bbtn"})}</div>`}
+/* screens */
+function shownProjects(){const q=S.search.trim().toLowerCase();return PROJECTS.map((p,i)=>[p,i]).filter(([p])=>p.name.toLowerCase().includes(q))}
+function screen(){
+ const s=S.screen;
+ if(s==="projects"){const L=shownProjects();
+  return `<div class="home"><div class="row"><h1>Your projects</h1><span class="hint">${S.search?`Showing ${L.length} of ${PROJECTS.length} projects`:PROJECTS.length+" projects"}</span><span class="sp"></span>${btn("go:docs","Docs",{c:"bbtn"})}${btn("go:settings","Settings",{c:"bbtn"})}${btn("exit","Exit",{c:"bbtn"})}</div>
+  <div class="row"><input data-in="search" data-f="search" style="flex:1" placeholder="Search projects" aria-label="Search projects" value="${esc(S.search)}">${btn("ov:new-project","New project",{c:"btn main"})}${btn("ov:import-project","Import project")}</div>
+  <div class="cards">${L.map(([p,i])=>`<div class="card" tabindex="0" role="button" data-a="open-p:${i}" data-f="p${i}"><div class="meta"><div class="nm">${p.name}</div><div class="soft">${p.meta} · <span data-pstate="${i}">${p.phase==="running"?`Inspection running, ${p.part} of 40 parts`:p.state}</span></div></div>${btn("say:Export project","Export",{c:"btn sm",f:"ex"+i})}${btn("say:Reset onboarding","Reset onboarding",{c:"btn sm",f:"rs"+i})}${btn("say:Remove from list","Remove from list",{c:"btn sm",f:"rl"+i})}</div>`).join("")||`<div class="empty"><h2>No projects match "${esc(S.search)}".</h2>${btn("clearsearch","Clear search")}</div>`}</div>
+  <p class="hint">This is a mockup. Every project, name and finding in it is made up, and nothing you press is saved.</p></div>`}
+ if(s==="menu"){const p=P(),n=nHeld();const it=[["Inspection",p.phase==="running"?`${p.part} of 40 parts`:p.phase==="paused"?"Paused":p.phase==="done"?(n?n+" held":"Clear to export"):"Not run yet"],["Rules",p.repos?count("rules")+" selected":"None yet"],["Repository Workspace",p.repos?p.repos+" repositories":"None yet"],["Docs",""],["Settings",""],["Back to Projects",""]];
+  return `<div class="menu"><h1>${p.name}</h1><p class="hint" style="margin-bottom:8px">${p.meta}</p>${it.map(([a,b],i)=>`<button class="mi" data-a="menu:${a}" data-f="m${i}">${a}<small>${b}</small></button>`).join("")}</div>`}
+ if(s==="inspection"||s==="earlier"){
+  const N=notices(),n=N[0];
+  return `<div class="insp"><div class="strip">${slots().map(([k,t,[a,b],bar],i)=>`<button class="slot ${S.ov.at(-1)?.id===k?"on":""}" data-a="ov:${k}" data-f="slot${i}" title="Shift and ${i+1}"><small>${t}</small><b>${a}</b><span>${b}</span>${bar?`<i class="bar" data-bar style="width:${bar}%"></i>`:""}</button>`).join("")}<button class="gear" data-a="ov:inspection-settings" data-f="gear" title="Inspection settings (S)" aria-label="Inspection settings">⚙</button></div>
+  ${n?`<div class="notice ${n[0]}"><span class="tx">${n[1]}</span>${btn(n[2],n[3],{c:"btn sm",f:"notice"})}${N.length>1?link("ov:notices",`and ${N.length-1} more`):""}</div>`:""}
+  <div class="views" role="tablist" data-views>${shownViews().map(([v,l],i)=>`<button class="vb ${cur()===v?"on":""}" role="tab" aria-selected="${cur()===v}" tabindex="${cur()===v?0:-1}" data-a="view:${v}" data-f="v:${v}" title="Key ${(i+1)%10}">${l}<em>${count(v)}</em></button>`).join("")}</div>
+  ${filters()}<div class="work">${table()}${details()}</div></div>`}
+ const nm=s==="docs"?"Docs":s==="settings"?"Settings":s.slice(2);
+ return `<div class="other"><h1>${nm}</h1><p class="soft" style="margin-top:8px">This screen keeps the inside it has today. The mockup does not draw it.</p><p style="margin-top:16px">${btn("back","Back",{f:"back2"})}</p></div>`;
+}
+
+/* overlays */
+function overlay(o){
+ const p=P(),foot=(x="")=>`<footer>${btn("close","‹ Back",{f:"close"})}<span class="sp"></span>${x}</footer>`;
+ const box=(c,t,b,f="",st="")=>`<div class="ov ${c}" role="dialog" aria-modal="true" aria-label="${t}" data-overlay="${o.id}" style="${st}"><header>${t}</header><div class="body">${b}</div>${foot(f)}</div>`;
+ const at=i=>{const r=$(`[data-f=slot${i}]`)?.getBoundingClientRect(),w=Math.min(520,innerWidth-28);return `left:${Math.max(14,Math.min(r?r.left:14,innerWidth-w-14))}px`};
+ const kv=L=>`<div class="kv">${L.map(([a,b])=>`<span>${a}</span><span>${b}</span><span></span>`).join("")}</div>`;
+ const running=p.phase==="running"||p.phase==="paused";
+ switch(o.id){
+ case"run-status":{let b,f="";
+  if(running)b=`<div class="big-n" data-live="parts">${p.phase==="paused"?"Paused":"Running"}, ${p.part} of 40 parts</div><div class="bar2"><i data-bar style="width:${p.part*2.5}%"></i></div><p class="soft">${p.phase==="paused"?"Nothing is sent while it waits for you.":"Camerata is inspecting your code. You can go on working here or leave this screen."}</p>
+   ${p.phase==="paused"?`<div class="reason"><b>The spend limit of $${p.limit||40} is reached.</b><p class="soft" style="margin:4px 0 8px">What is finished is safe. Going on needs a new limit.</p><div class="row"><input data-f="lim" value="60" aria-label="New spend limit in dollars" style="width:80px">${btn("approve","Approve and continue",{c:"btn main"})}${btn("stoprun","Stop here")}</div></div>`:""}
+   <h3>Agent activity</h3><div class="li"><span class="g">Finder 1</span><span class="soft">${p.phase==="paused"?"waits":"reads part "+p.part}</span></div><div class="li"><span class="g">Finder 2</span><span class="soft">${p.phase==="paused"?"waits":"reads part "+(p.part+1)}</span></div><div class="li"><span class="g">Checks by tools</span><span class="ok">finished</span></div>`,f=p.phase==="paused"?"":btn("stoprun","■ Stop inspection",{c:"btn stop"});
+  else if(ro())b=`<div class="big-n">Finished</div><p class="soft">${S.earlier.date}, ${S.earlier.repos}</p>`;
+  else if(p.phase==="done"){b=`<div class="big-n">${p.missing?"Incomplete":"Finished"}</div>${p.missing?`<p class="soft">${p.missing} of 40 parts did not finish.</p>${["ferry-web, part 31: no answer from the provider","ferry-web, part 32: no answer from the provider","ferry-api, part 38: the answer could not be read"].slice(0,p.missing).map(x=>`<div class="li">${x}</div>`).join("")}`:""}<h3>Counts</h3>${kv([["Repositories",p.repos],["Findings",liveF().length],["Files read","795"],["Checks by tools","46"]])}`;f=p.missing?btn("say:A bundle for a developer","Diagnostic bundle")+btn("remains","Run what remains",{c:"btn main"}):""}
+  else b=`<div class="big-n">Not run yet</div><p class="soft">Open Start when the repositories and the rules are ready.</p>`;
+  return box("slotted","Status",b,f,at(0))}
+ case"run-cost":return box("slotted","Cost",p.phase==="norepo"?`<div class="big-n">No estimate yet</div><p class="soft">Add a repository first.</p>`:`<div class="big-n" data-live="spent">${ro()?S.earlier.cost:running?spent(p):p.phase==="done"?"$31.20":"About $34"}</div><p class="soft">${running?"Spent so far. The limit is $"+(p.limit||40)+".":p.phase==="before"?"At the prices of the provider. The limit is $"+S.run.limit+".":"What the provider charged."}</p><h3>${done()?"Run figures":"By stage"}</h3>${[["Finder","$25.40"],["Group review","$3.10"],["Fix writer","$2.70"]].map(x=>`<div class="li"><span class="g">${x[0]}</span>${x[1]}</div>`).join("")}`,done()?btn("say:The figures","Copy"):"",at(1));
+ case"start":{
+  let b,f="";const run=`<h3>This run</h3><p>${S.run.checks}. ${S.run.full?"Every file. ":""}Limit $${S.run.limit}. ${link("ov:inspection-settings:run","Change","chrun")}</p>`;
+  if(ro())b=`<p>This is an earlier inspection, read only. A new one starts from the latest.</p>`;
+  else if(p.phase==="norepo")b=`<h3 style="margin-top:0">What holds the start</h3><div class="li"><span class="g">No repository</span>${btn("goto:repos","Add one",{c:"btn sm"})}</div><div class="li"><span class="g">No rules</span>${btn("goto:rules","Choose rules",{c:"btn sm"})}</div>${run}`,f=btn("nostart","Inspect code against selected rules",{off:"2 things hold the start",c:"btn main"});
+  else if(running)b=`<p>An inspection of this project is running. The next one can start when it ends.</p>`;
+  else if(S.pre)b=`<h3 style="margin-top:0">Before you spend anything</h3>${kv([["Repositories",p.repos],["Rules",RULES.filter(r=>r.on).length],["Files","795"],["Parts","40"],["Cost","about $34, limit $"+S.run.limit],["Time","about 45 minutes"]])}<p class="soft">Nothing is sent before you press Start inspection.</p>`,f=btn("prestop","Change something")+btn("startrun","Start inspection",{c:"btn main"});
+  else b=`<h3 style="margin-top:0">Ready</h3><div class="li"><span class="g">${p.repos} repositories</span>${btn("goto:repos","Show",{c:"btn sm"})}</div><div class="li"><span class="g">${RULES.filter(r=>r.on).length} rules</span>${btn("goto:rules","Show",{c:"btn sm"})}</div><div class="li"><span class="g">4 files will not be read</span>${btn("goto:unread","Show",{c:"btn sm"})}</div>${run}`,f=btn("say:Start over","Start over")+btn("pre","Inspect code against selected rules",{c:"btn main"});
+  return box("slotted","Start",b,f,at(2))}
+ case"client-package":{
+  const h=nHeld();
+  if(p.phase!=="done"&&!ro())return box("slotted","Client package",`<p>There is nothing to export yet. It fills when an inspection ends.</p>`,"",at(3));
+  const crit=FL().filter(x=>held(x)&&x.sev==="Critical").length;
+  return box("slotted","Client package",`${ro()?`<p class="ok">Clear. It exports with the rules and decisions it had.</p>`:h?`<h3 style="margin-top:0">What still holds it</h3>${crit?`<div class="li"><span class="g">${crit} critical findings need a decision</span>${btn("held:Critical","Show them",{c:"btn sm"})}</div>`:""}${h-crit?`<div class="li"><span class="g">${h-crit} high findings need a decision</span>${btn("held:High","Show them",{c:"btn sm"})}</div>`:""}`:`<p class="ok">Clear. Nothing holds the export.</p>`}
+  ${p.missing&&!ro()?`<p class="hint" style="margin-top:8px">The package says that ${p.missing} of 40 parts were not read.</p>`:""}
+  <h3>On the cover</h3><label class="f">Client name<span>${esc(p.client)||"none"} ${link("ov:inspection-settings:client","Change","chcl")}</span></label>
+  <label class="f">Project title<input data-in="s:title" data-f="s1" value="${esc(S.sheet.title)}" placeholder="optional"></label><label class="f">Prepared by<input data-in="s:by" data-f="s2" value="${esc(S.sheet.by)}" placeholder="optional"></label><label class="f">Executive summary<textarea rows="2" data-in="s:sum" data-f="s3" placeholder="Leave empty to use the written one">${esc(S.sheet.sum)}</textarea></label>
+  <h3>For you, not for the client</h3><div class="row">${btn("say:Triage log","Download triage log",{c:"btn sm"})}${btn("say:Key values checked","Check for key values",{c:"btn sm"})}</div>`,btn("export","Export product",{c:"btn main",off:h&&!ro()?h+" findings still need a decision":""}),at(3))}
+ case"inspection-settings":{const x=o.arg;return box("mid","Inspection settings",`${running?`<p class="hint">Locked while an inspection runs. You can read everything.</p>`:""}
+  <h2>Finder and models</h2><label class="f">Finder<select data-f="set1"><option>Agent</option><option>Engine</option></select></label><label class="f">Model<select><option>Large, high effort</option><option>Medium, high effort</option></select></label>
+  <h2 style="margin-top:12px">Where it runs</h2><label class="f">Backend<select><option>API key</option><option>Command line</option></select></label>
+  <h2 style="margin-top:12px">Engagement</h2><label class="f">Client name<input data-in="client" data-f="client" value="${esc(p.client)}"></label><label class="f">Excluded by agreement<textarea rows="2">ferry-web/vendor/</textarea></label>
+  <h2 style="margin-top:12px">This run</h2><label class="f">Checks to run<select data-in="run:checks" data-f="run">${["All checks","Tools only"].map(c=>`<option ${S.run.checks===c?"selected":""}>${c}</option>`).join("")}</select></label><label class="f">Spend limit (USD)<input data-in="run:limit" data-f="limit" value="${esc(S.run.limit)}"></label><label class="f">Full inspection<span><input type="checkbox" class="tick" checked> Inspect every file</span></label>
+  <h2 style="margin-top:12px">Review</h2><label class="f">Rate per 1,000 lines<input data-f="review" value="4"></label><label class="f">Floor<input value="12"></label><label class="f">Engine Check, sample size<input value="10"></label>`)}
+ case"notices":return box("mid","All notices",notices().map(n=>`<div class="li"><span class="g">${n[1]}</span>${btn(n[2],n[3],{c:"btn sm"})}</div>`).join(""));
+ case"usage":return box("mid","Usage this month",kv([["Large model","$96.10"],["Medium model","$29.90"],["Small model","$2.40"]]));
+ case"review-time":return box("mid","Review time",kv([["Time so far","1:12"],["Groups decided","6 of 13"],["Places per hour","24"],["Longest group","14 minutes"]]),btn("say:Statistics","Save stats JSON"));
+ case"rule-detail":{const r=RULES.find(x=>x.id===o.arg)||RULES[0];return box("mid",r.id,`<h2>${r.title}</h2><p class="soft">Why it matters: a small gap here is easy to miss and costly to find later.</p>${kv([["Area",r.area],["Checked by",r.by],["Applies to","every repository"]])}<h3>Every place</h3>${FL().filter(f=>f.rule===r.id&&!f.thrown).map(f=>`<div class="li"><span class="g mono">${esc(f.file)}</span><span class="soft">${f.st}</span></div>`).join("")||"<p>No findings.</p>"}`,done()?btn("ruleq:"+r.id,"Show in Queue"):"")}
+ case"commit-conventions":return box("mid","Save conventions to the rules",`<p>This writes ${CONV.filter(x=>x.st!=="To decide").length} decisions to the rules of this project.</p><label class="f">Type the project name<input data-f="cname" placeholder="${esc(p.name)}"></label>`,btn("say:Saved to the rules","Write",{c:"btn main"}));
+ case"new-project":return box("mid","New project",`<label class="f">Project name<input data-f="np" placeholder="Name"></label><p class="hint">After it opens, the project menu leads to the first step: a repository.</p>`,btn("say:Project created","Create & open",{c:"btn main"}));
+ case"import-project":return box("mid","Import project",`<p>Choose a JSON file that another copy of Camerata exported.</p><p style="margin-top:10px">${btn("say:File chosen","Choose file…")}</p><p class="hint" style="margin-top:10px">If a project with the same name exists, you are asked before it is replaced.</p>`);
+ case"palette":{const L=palLines();return `<div class="ov pal" role="dialog" aria-label="Commands" data-overlay="palette"><header><input data-in="pal" data-f="pal" style="flex:1" placeholder="Type a command or a place" aria-label="Command" value="${esc(S.pal.q)}"></header><div class="body" style="padding:6px">${L.map((x,i)=>`<button class="pi ${i===S.pal.i?"on":""}" data-a="pal:${i}" data-f="pi${i}" tabindex="-1">${x[0]}<small>${x[2]||""}</small></button>`).join("")||'<p class="hint" style="padding:10px">Nothing matches.</p>'}</div></div>`}
+ case"stacked-view":{const f0=FL().find(f=>"f"+f.id===o.arg)||FINDINGS[0],L=FL().filter(f=>f.rule===f0.rule&&f.cause===f0.cause&&!f.thrown);
+  return box("big","Stacked view: "+f0.cause,L.map(f=>`<div style="margin-bottom:12px"><div class="row"><b class="mono">${esc(f.file)}</b><i class="sev ${f.sev}" style="font-style:normal">${f.sev}</i><span class="soft">${f.st}</span></div><pre>${f.code.map((l,k)=>k===1?`<mark>${esc(l)}</mark>`:esc(l)+"\n").join("")}</pre></div>`).join(""),ro()?"":btn("say:Same decisions as in the table","Confirm checked",{c:"btn main"}))}
+ case"code-viewer":{const f=FL().find(f=>"f"+f.id===o.arg)||FINDINGS[0],n=+f.file.split(":")[1]||9;const lines=[];for(let k=-7;k<14;k++)lines.push(k>=0&&k<3?(k===1?`<mark>${String(n+k-1).padStart(4)}  ${esc(f.code[k]||"")}</mark>`:`${String(n+k-1).padStart(4)}  ${esc(f.code[k]||"")}\n`):`${String(Math.max(1,n+k-1)).padStart(4)}  …\n`);
+  return box("big",esc(f.file),`<p class="soft">${esc(f.title)}</p><pre>${lines.join("")}</pre>`,ro()?"":["Confirmed","Tech debt"].map(s=>btn("dec:"+s,s==="Confirmed"?"Confirm":s,{f:"vd"+s})).join(""))}
+ case"more-views":return box("mid","More views",shownViews().slice(o.arg).map(([v,l])=>`<button class="pi" data-a="view:${v}" data-f="mv${v}">${l}<small>${count(v)}</small></button>`).join(""));
+ }return "";
+}
+function palLines(){
+ const L=[["Projects","go:projects","place"],["Project menu","go:menu","place"]];
+ if(!["projects","docs","settings"].includes(S.screen)){["Rules","Repository Workspace","Docs","Settings"].forEach(x=>L.push([x+" (console)","menu:"+x,"place"]));shownViews().forEach(([v,l])=>L.push(["Inspection: "+l,"goview:"+v,"view"]));[["Status","run-status"],["Cost","run-cost"],["Start","start"],["Client package","client-package"],["Inspection settings","inspection-settings"]].forEach(([l,v])=>L.push([l,"goov:"+v,"overlay"]));
+ if(S.screen==="inspection"&&done())L.push(["Confirm this finding","dec:Confirmed","C"],["Next held finding","nextheld","command"],["Export CSV","csv","command"],["Review time","goov:review-time","overlay"]);}
+ else L.splice(1,1);
+ const q=S.pal.q.toLowerCase();return L.filter(x=>x[0].toLowerCase().includes(q));
+}
+
+/* drawing */
+let lastScreen="";
+function draw(){
+ $$("[data-scroll]").forEach(e=>S.scroll[e.dataset.k]=e.scrollTop);
+ const app=$("#app"),same=lastScreen===S.screen+S.p,act=document.activeElement?.dataset?.f;
+ const ds=$("[data-dscroll]")?.scrollTop,cs=$(".cards")?.scrollTop;
+ const caret=document.activeElement?.selectionStart;
+ document.body.classList.toggle("running",P().phase==="running"&&S.screen!=="projects");
+ app.innerHTML=topbar()+`<div class="screen ${S.dir}" data-screen="${S.screen}">${screen()}</div>`+bottombar();
+ if(same)$(".screen").style.animation="none";
+ lastScreen=S.screen+S.p;
+ const o=S.ov.at(-1),L=$("#layers"),had=L.dataset.o;
+ const under=o&&(o.id==="code-viewer"||o.id==="palette")?S.ov.at(-2):null;
+ const bs=$(".ov .body")?.scrollTop;
+ L.innerHTML=(o?`<div class="shade" data-a="close"></div>`+(under?overlay(under)+`<div class="shade" data-a="close"></div>`:"")+overlay(o):"")+(S.panel&&!o?panel():"")+(S.toast?`<div class="toast" role="status">${S.toast.t}${S.toast.undo?btn("undo","Undo",{c:"btn sm"}):""}</div>`:"");
+ const ok=o?o.id+(o.arg||""):"";if(ok&&had===ok){const b=$$(".ov").at(-1);b.style.animation="none";const bb=$(".body",b);if(bb&&bs)bb.scrollTop=bs}
+ L.dataset.o=ok;
+ more();
+ const sc=$("[data-scroll]");if(sc){sc.dataset.k=selKey();sc.scrollTop=S.scroll[selKey()]||0;
+  const r=$(".sel",sc);if(r&&S.keep){const a=r.offsetTop-sc.offsetTop,b=a+r.offsetHeight;if(a<sc.scrollTop)sc.scrollTop=a;else if(b>sc.scrollTop+sc.clientHeight-(S.ticks.size?44:0))sc.scrollTop=b-sc.clientHeight+(S.ticks.size?44:0)}}
+ S.keep=false;
+ if(same&&ds&&!S.dreset)$("[data-dscroll]")&&($("[data-dscroll]").scrollTop=ds);S.dreset=false;
+ if(same&&cs&&$(".cards"))$(".cards").scrollTop=cs;
+ const want=S.focus||act;S.focus=null;
+ const root=o?$$(".ov").at(-1):document;
+ let el=want&&$(`[data-f="${CSS.escape(want)}"]`,root);
+ if(!el)el=o?($("input,select,textarea",root)&&["palette","new-project","commit-conventions"].includes(o.id)?$("input",root):$("[data-f=lim]",root)||$$("footer .main:not([aria-disabled=true])",root)[0]||$("[data-f=close]",root)):S.panel?$(".panel input"):$("[data-f=table]")||$(".mi")||$(".card")||$("[data-f=back]");
+ if(el){el.focus({preventScroll:!!$("[data-scroll]")&&!o});if(caret!=null&&want===act&&el.setSelectionRange&&el.type!=="checkbox")try{el.setSelectionRange(caret,caret)}catch(e){}}
+}
+/* buttons that do not fit go into More */
+function more(){
+ const r=$("[data-views]");if(!r)return;const b=$$(".vb",r);
+ if(r.scrollWidth<=r.clientWidth)return;
+ let n=b.length;while(n>1){n--;b[n].remove();r.querySelector("[data-more]")?.remove();r.insertAdjacentHTML("beforeend",`<button class="vb" data-more data-a="more:${n}" data-f="more">More ▾<em>${b.length-n}</em></button>`);if(r.scrollWidth<=r.clientWidth)break}
+}
+function panel(){return `<div class="panel"><header class="row" style="padding:9px 12px;border-bottom:1px solid var(--line)"><b>${S.panel==="assistant"?"Camerata assistant":"Terminal"}</b><span class="sp"></span>${btn("panel:"+S.panel,"Close",{c:"btn sm",f:"pc"})}</header><div class="body soft">${S.panel==="assistant"?"Ask about Camerata, a rule or the selected finding.":'<span class="mono">shell 1 $</span>'}</div><div style="padding:9px"><input style="width:100%" data-f="pin" aria-label="Text" placeholder="${S.panel==="assistant"?"Ask anything about Camerata…":""}"></div></div>`}
+
+/* moving */
+let tt;
+function toast(t,undo){S.toast={t,undo};clearTimeout(tt);tt=setTimeout(()=>{S.toast=null;$(".toast")?.remove()},undo?5000:2600)}
+function go(s,dir,focus){if(S.reason?.text.trim()){toast("Finish or cancel the reason first.");return draw()}S.reason=null;S.ov=[];S.panel=null;S.dir=dir||"";S.screen=s;S.focus=focus||(s==="inspection"||s==="earlier"?"table":s==="menu"?"m0":null);S.keep=true;draw()}
+function openOv(id,arg,from){S.pal={q:"",i:0};S.ov.push({id,arg,from:from||document.activeElement?.dataset?.f});S.focus=id==="inspection-settings"?{review:"review",client:"client",run:"run"}[arg]||"set1":null;draw();if(S.ov.at(-1).id==="inspection-settings"&&arg)document.activeElement.scrollIntoView({block:"center"})}
+function closeOv(){const o=S.ov.pop();if(o.id==="start")S.pre=false;S.focus=o.from;draw()}
+const MENU=["Inspection","Rules","Repository Workspace","Docs","Settings"];
+function up(){
+ if(S.ov.length)return closeOv();
+ if(S.screen==="earlier"){S.sel[S.p+"inspectioninspections"]="inspections"+S.earlier.id;S.view[S.p+"inspection"]="inspections";return go("inspection","back")}
+ if(S.screen==="projects")return;
+ if(S.screen==="menu"||S.screen==="docs"||S.screen==="settings")return go("projects","back",S.screen==="menu"?"p"+S.p:"go:"+S.screen);
+ go("menu","back","m"+Math.max(0,MENU.indexOf(S.screen==="inspection"?"Inspection":S.screen.slice(2))));
+}
+function setView(v,opt={}){
+ if(S.reason?.text.trim()){toast("Finish or cancel the reason first.");return draw()}
+ S.reason=null;S.ticks.clear();S.ov=[];if(S.screen!=="inspection"&&S.screen!=="earlier"){S.screen="inspection";S.dir=""}
+ S.view[vkey()]=v;P().touched=true;Object.assign(F(),opt);if(opt.state)F().chips=opt.chips||{};S.focus=opt.focus||"table";S.keep=true;S.dreset=true;draw();
+}
+function selected(){const R=rows();return R[sel(R)]}
+function decide(st,ids,ask){
+ if(ro()||!ids.length)return;
+ if(ask){S.reason={st,ids,text:""};S.focus="reason";draw();$(".reason")?.scrollIntoView({block:"nearest"});return}
+ apply(st,ids);
+}
+function apply(st,ids){
+ const R=rows(),i=sel(R);const old=ids.map(k=>[k,FINDINGS[k].st]);ids.forEach(k=>FINDINGS[k].st=st);
+ S.undo=old;S.reason=null;S.ticks.clear();
+ const R2=rows();if(!R2.some(r=>r.key===S.sel[selKey()])&&R2.length)S.sel[selKey()]=R2[Math.min(i,R2.length-1)].key;
+ toast(`${ids.length===1?"1 place":ids.length+" places"}: ${st}. ${nHeld()} held.`,true);S.focus=S.ov.length?null:"table";S.keep=true;draw();
+}
+/* the run */
+setInterval(()=>PROJECTS.forEach((p,i)=>{
+ if(p.phase!=="running")return;p.part++;
+ if(p.part===20&&!p.limit&&i===1){p.phase="paused";p.limit=null;return draw()}
+ if(p.part>=40){p.phase="done";p.missing=0;p.state="Inspected today";if(!p.touched||!["rules","repos","inspections"].includes(S.view[i+"inspection"]))S.view[i+"inspection"]="queue";const o=S.ov.at(-1);if(i===S.p&&o&&["run-status","start"].includes(o.id)&&S.screen==="inspection"){S.ov=[];S.focus="table"}toast(p.name+": the inspection is finished.");return draw()}
+ const c=$(`[data-chip="${i}"]`);if(c)c.textContent=chipText(p,i);const ps=$(`[data-pstate="${i}"]`);if(ps)ps.textContent=`Inspection running, ${p.part} of 40 parts`;
+ if(i===S.p){$$("[data-live=parts]").forEach(e=>e.textContent=`Running, ${p.part} of 40 parts`);$$("[data-live=spent]").forEach(e=>e.textContent=spent(p));$$("[data-bar]").forEach(e=>e.style.width=p.part*2.5+"%")}
+}),1100);
+
+function act(a,el){
+ const [k,...r]=a.split(":"),v=r.join(":");
+ switch(k){
+ case"go":return go(v,"back",v==="projects"&&!["docs","settings"].includes(S.screen)?"p"+S.p:null);
+ case"open-p":S.p=+v;return go("menu","","m0");
+ case"menu":return v==="Back to Projects"?go("projects","back","p"+S.p):v==="Inspection"?go("inspection"):go("c:"+v);
+ case"back":return up();
+ case"close":return closeOv();
+ case"ov":{const [id,arg]=v.split(":");return openOv(id,arg)}
+ case"more":return openOv("more-views",+v);
+ case"goov":S.ov=[];if(S.screen!=="earlier")S.screen="inspection";draw();return openOv(v,null,{"run-status":"slot0","run-cost":"slot1",start:"slot2","client-package":"slot3","inspection-settings":"gear"}[v]||"table");
+ case"goview":case"goto":if(v==="unread")return setView("repos",{state:"Files not read"});return setView(v);
+ case"view":return setView(v,el?.dataset.f?.startsWith("v:")?{focus:"v:"+v}:{});
+ case"chip2":S.p=+v;S.screen="inspection";S.dir="";S.ov=[];draw();return openOv("run-status",null,"slot0");
+ case"state":F().state=v;S.dreset=true;return draw();
+ case"chip":F().chips[v]=!F().chips[v];return draw();
+ case"clear":S.filt[vkey()+cur()]=null;S.focus="table";return draw();
+ case"norule":F().rule="";S.focus="table";return draw();
+ case"clearsearch":S.search="";S.focus="search";return draw();
+ case"tick":{const n=+v;S.ticks.has(n)?S.ticks.delete(n):S.ticks.add(n);S.focus="table";return draw()}
+ case"untick":S.ticks.clear();S.focus="table";return draw();
+ case"rule":{const x=RULES.find(x=>x.id===v);x.on=!x.on;return draw()}
+ case"dec":{const x=selected();if(!x?.d||x.d.file==null)return;return decide(v,[x.d.id],v==="Ignored"||v==="False positive")}
+ case"all":return decide(v,selected().xs.filter(x=>x.st==="Unresolved").map(x=>x.id),true);
+ case"bulk":return decide(v,[...S.ticks],v==="Ignored"||v==="False positive");
+ case"commit":if(!S.reason.text.trim()){S.reason.err=true;S.focus="reason";return draw()}return apply(S.reason.st,S.reason.ids);
+ case"cancel":S.reason=null;S.focus="table";return draw();
+ case"undo":S.undo?.forEach(([i,s])=>FINDINGS[i].st=s);S.toast=null;S.focus="table";return draw();
+ case"putback":selected().d.thrown=false;toast("Back in the review.");return draw();
+ case"viewer":return openOv("code-viewer",selected()?.key);
+ case"stack":return openOv("stacked-view",selected()?.key);
+ case"dup":{const t=FL().find(f=>f.file.endsWith("Trip.tsx:204"));S.filt[vkey()+cur()]=null;S.sel[selKey()]="f"+t.id;S.keep=true;S.focus="table";return draw()}
+ case"conv":selected().d.st=v;S.focus="table";return draw();
+ case"nc":selected().d.st=v;S.focus="table";return draw();
+ case"optok":selected().d.st="Accepted";S.focus="table";return draw();
+ case"acceptall":OPTS.forEach(o=>o.st="Accepted");toast("3 options accepted.");return draw();
+ case"rules":return setView("rules");
+ case"needopt":return setView("rules",{state:"Needs option"});
+ case"toqueue":{const d=selected().d;S.sel[vkey()+"queue"]="f"+d.id;return setView("queue",{state:"All"})}
+ case"ruleq":return setView("queue",{state:"All",rule:v});
+ case"excq":return setView("queue",{state:"All"});
+ case"held":{const t=FL().find(f=>held(f)&&f.sev===v);S.sel[vkey()+"queue"]="f"+t.id;return setView("queue",{state:"Held",area:"",q:"",rule:""})}
+ case"nextheld":{const t=FL().find(held);if(!t)return toast("Nothing is held."),S.ov=[],draw();S.sel[vkey()+"queue"]="f"+t.id;return setView("queue",{state:"All",area:"",q:"",rule:""})}
+ case"open":{if(v==="i0")return setView("queue",{state:"All"});S.earlier=INSP.find(x=>x.id===v);return go("earlier")}
+ case"addrepo":if(P().phase==="norepo"){P().phase="before";P().repos=2;P().meta="2 repositories · 14 rules";P().state="Rules proposed, not inspected yet";toast("Repository added. Rules are proposed.");return setView("rules")}toast("The folder window of the computer opens here.");return draw();
+ case"pre":S.pre=true;S.focus="startrun";return draw();
+ case"prestop":S.pre=false;S.focus="pre";return draw();
+ case"startrun":{const p=P();p.phase="running";p.part=1;p.touched=false;p.limit=+S.run.limit||40;S.pre=false;S.ov=[];draw();return openOv("run-status",null,"slot0")}
+ case"approve":{const p=P();p.limit=+$("[data-f=lim]").value||60;p.phase="running";toast("The inspection goes on. The new limit is $"+p.limit+".");return draw()}
+ case"stoprun":{const p=P();p.missing=40-p.part;p.phase="done";p.state="Stopped, "+p.missing+" of 40 parts missing";S.view[S.p+"inspection"]="queue";S.ov=[];toast("Stopped. What is finished is kept.");S.focus="table";return draw()}
+ case"remains":{const p=P();p.phase="running";p.part=40-(p.missing||3);p.limit=60;S.ov=[];draw();return openOv("run-status",null,"slot0")}
+ case"export":toast("Client package saved.");S.focus="export";return draw();
+ case"panel":S.panel=S.panel===v?null:v;S.focus=S.panel?"pin":"panel:"+v;return draw();
+ case"ask":S.panel="assistant";S.focus="pin";return draw();
+ case"pal":{const x=palLines()[+v];if(!x)return;const o=S.ov.pop();S.focus=o.from;return act(x[1])}
+ case"exit":toast("Exit closes the app. The next start is on Projects.");return draw();
+ case"csv":toast("The rows on screen are saved as CSV.");return draw();
+ case"say":toast(v+". The mockup does nothing more here.");return draw();
+ case"nostart":toast("A repository and rules hold the start.");return draw();
+ case"gate":toast("Processed.");return draw();
+ case"propose":toast("Camerata proposes rules for every repository.");return draw();
+ case"ec":toast("Noted. The next one is selected.");step(1);return;
+ default:toast("This works as it does today. The mockup does nothing more here.");draw();
+ }
+}
+function step(n){const R=rows();if(!R.length)return draw();let i=sel(R)+n;i=Math.max(0,Math.min(R.length-1,i));S.sel[selKey()]=R[i].key;S.keep=true;S.dreset=true;S.focus="table";draw()}
+document.addEventListener("click",e=>{
+ const t=e.target.closest("[data-a]"),row=e.target.closest("[data-row]");
+ if(row&&!t||row&&t?.dataset.a==="ask"){const R=rows(),r=R[+row.dataset.row],was=S.sel[selKey()]===r.key;if(S.reason?.text.trim()){toast("Finish or cancel the reason first.");return draw()}S.reason=null;S.sel[selKey()]=r.key;if(r.g!=null&&(e.target.closest(".ar")||was)){const c=selKey()+r.key;S.closed[c]=!S.closed[c]}S.dreset=!was;S.focus="table";if(!t)return draw()}
+ if(!t)return;
+ if(t.getAttribute("aria-disabled")==="true"){toast(t.title+".");return draw()}
+ act(t.dataset.a,t);
+});
+document.addEventListener("input",e=>{
+ const k=e.target.dataset.in,v=e.target.value;if(!k)return;
+ if(k==="search"){S.search=v;return draw()}
+ if(k==="q"){F().q=v;return draw()}
+ if(k==="area"||k==="order"){F()[k]=v==="All areas"?"":v;return draw()}
+ if(k==="reason"){S.reason.text=v;return}
+ if(k==="pal"){S.pal={q:v,i:0};return draw()}
+ if(k==="client"){P().client=v;return}
+ if(k.startsWith("s:")){S.sheet[k.slice(2)]=v;return}
+ if(k.startsWith("run:")){S.run[k.slice(4)]=v;const b=$("[data-f=slot2] span");if(b)b.textContent=`${S.run.checks}, limit $${S.run.limit}`}
+});
+const focusables=r=>$$("button,input,select,textarea,[tabindex='0']",r).filter(x=>x.offsetParent&&x.tabIndex>=0);
+document.addEventListener("keydown",e=>{
+ const el=document.activeElement,typing=/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)&&el.type!=="checkbox",f=el.dataset?.f||"",o=S.ov.at(-1),K=e.key;
+ const stop=()=>e.preventDefault();
+ if((e.metaKey||e.ctrlKey)&&K.toLowerCase()==="k"){stop();return o?.id==="palette"?closeOv():["code-viewer","stacked-view"].includes(o?.id)?0:openOv("palette")}
+ if(e.metaKey||e.ctrlKey||e.altKey)return;
+ if(K==="Escape"){stop();
+  if(S.reason&&!o)return act("cancel");
+  if(o)return closeOv();
+  if(el.closest?.(".panel"))return act("panel:"+S.panel);
+  if(typing){if(f==="search"){S.search="";return draw()}if(f==="q"&&F().q){F().q="";return draw()}S.focus="table";return draw()}
+  if(el.closest?.(".det")){S.focus="table";return draw()}
+  return up()}
+ if(o?.id==="palette"){const n=palLines().length;if(K==="ArrowDown"||K==="ArrowUp"){stop();S.pal.i=Math.max(0,Math.min(n-1,S.pal.i+(K==="ArrowDown"?1:-1)));draw();$(".pi.on")?.scrollIntoView({block:"nearest"})}else if(K==="Enter"){stop();act("pal:"+S.pal.i)}else if(K==="Tab")stop();return}
+ if(o){const L=focusables($$(".ov").at(-1)),i=L.indexOf(el);
+  if(K==="Tab"){stop();return L[(i+(e.shiftKey?-1:1)+L.length)%L.length]?.focus()}
+  if((K==="ArrowDown"||K==="ArrowUp")&&!typing){stop();return L[Math.max(0,Math.min(L.length-1,i+(K==="ArrowDown"?1:-1)))]?.focus()}
+  if(o.id==="code-viewer"&&!typing){const m={c:"Confirmed",t:"Tech debt"}[K.toLowerCase()];if(m&&!ro()){stop();act("dec:"+m)}}
+  return}
+ if(f==="reason"&&K==="Enter"&&!e.shiftKey){stop();return act("commit")}
+ if(S.screen==="projects"&&(K==="ArrowDown"||K==="ArrowUp")&&el.tagName!=="SELECT"){const L=$$(".card"),i=L.indexOf(el.closest(".card"));stop();if(K==="ArrowUp"&&i===0)return $("[data-f=search]").focus();return L[Math.max(0,Math.min(L.length-1,i+(K==="ArrowDown"?1:-1)))]?.focus()}
+ if(el.classList.contains("card")&&K==="Enter"){stop();return act(el.dataset.a)}
+ if(S.screen==="menu"&&["ArrowDown","ArrowUp","Home","End"].includes(K)){const L=$$(".mi"),i=L.indexOf(el);stop();return L[K==="Home"?0:K==="End"?L.length-1:Math.max(0,Math.min(L.length-1,i+(K==="ArrowDown"?1:-1)))].focus()}
+ if(S.screen!=="inspection"&&S.screen!=="earlier"||typing||el.closest?.(".panel"))return;
+ if(/^Digit\d$/.test(e.code)){const n=+e.code[5];
+  if(e.shiftKey){if(n>=1&&n<=4){stop();$(`[data-f=slot${n-1}]`).focus();act($(`[data-f=slot${n-1}]`).dataset.a)}return}
+  const v=shownViews()[n?n-1:9];if(v){stop();setView(v[0])}return}
+ if((f.startsWith("v:")||f==="more"||f.startsWith("slot")||f==="gear")&&(K==="ArrowRight"||K==="ArrowLeft")){stop();const L=$$(f.startsWith("slot")||f==="gear"?".slot,.gear":".vb"),i=L.indexOf(el);return L[Math.max(0,Math.min(L.length-1,i+(K==="ArrowRight"?1:-1)))].focus()}
+ if(K==="ArrowDown"&&(f.startsWith("v:")||f==="more")){stop();return $("[data-f=table]").focus()}
+ if(K==="s"||K==="S"){stop();return openOv("inspection-settings",cur()==="queue"?"review":null)}
+ const inDet=el.closest?.(".det");
+ if(inDet&&(K==="ArrowRight"||K==="ArrowLeft")){const L=focusables(inDet),i=L.indexOf(el);stop();return L[Math.max(0,Math.min(L.length-1,i+(K==="ArrowRight"?1:-1)))]?.focus()}
+ if(f!=="table"&&!inDet)return;
+ if(K==="ArrowDown"||K==="ArrowUp"){stop();if(S.reason?.text.trim()){toast("Finish or cancel the reason first.");return draw()}S.reason=null;return step(K==="ArrowDown"?1:-1)}
+ if(f==="table"&&["Home","End","PageDown","PageUp"].includes(K)){stop();return step({Home:-1e4,End:1e4,PageDown:10,PageUp:-10}[K])}
+ const r=selected();if(!r)return;const c=selKey()+r.key;
+ if(K==="ArrowLeft"&&e.shiftKey&&cur()==="queue"){stop();[...new Set(FL().map(x=>x.area))].forEach(a=>S.closed[selKey()+"g/"+a]=true);S.keep=true;return draw()}
+ if(r.g!=null&&K==="ArrowRight"){stop();if(r.closed){S.closed[c]=false;return draw()}return step(1)}
+ if(K==="ArrowLeft"&&cur()==="queue"){stop();if(r.g!=null&&!r.closed){S.closed[c]=true;S.keep=true;return draw()}const R=rows();let i=sel(R);const lv=r.g??3;while(i>0&&!(R[i].g!=null&&R[i].g<lv))i--;S.sel[selKey()]=R[i].key;S.keep=true;return draw()}
+ if(f==="table"&&K==="Enter"){stop();if(r.g!=null){if(r.closed)S.closed[c]=false;return step(1)}if(cur()==="inspections"&&r.d.date)return act("open:"+r.d.id);return ($(".det .acts button:not([aria-disabled=true])")||$(".det button"))?.focus()}
+ if(cur()==="queue"&&done()){
+  const L=K.toLowerCase(),m={c:"Confirmed",i:"Ignored",t:"Tech debt",f:"False positive"}[L];
+  if(L==="o"&&r.d){stop();return act("viewer")}if(L==="b"&&r.d){stop();return act("stack")}
+  if(ro())return;
+  if(K===" "&&r.d&&f==="table"){stop();return act("tick:"+r.d.id)}
+  if((L==="y"||L==="n")&&F().chips["Engine Check"]){stop();return act("ec")}
+  if(m){stop();return r.d?act("dec:"+m):r.g?act("all:"+m):(toast("Decide in a rule or a cause below."),draw())}
+ }
+});
+document.addEventListener("focusin",()=>{const k=$("[data-keys]");if(k)k.innerHTML=legend()});
+addEventListener("resize",draw);
+/* a link can open a state: #project=0&screen=inspection&view=queue&overlay=client-package&phase=done */
+(function(){const h=new URLSearchParams(location.hash.slice(1));if(h.has("project"))S.p=+h.get("project");if(h.has("phase"))P().phase=h.get("phase"),P().part=P().part||20;if(h.has("screen"))S.screen=h.get("screen");if(S.screen==="earlier")S.earlier=INSP[1];if(h.has("view"))S.view[vkey()]=h.get("view");draw();if(h.has("overlay"))openOv(h.get("overlay"))})();
+</script>
+</body>
+</html>
