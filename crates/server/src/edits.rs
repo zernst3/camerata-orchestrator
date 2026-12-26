@@ -28,7 +28,7 @@
 //! project's edits are UNKNOWN, not empty: every read and write for it is refused (the routes
 //! answer 503 `store_corrupt`) until the file is restored and the app restarted.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -320,8 +320,14 @@ impl EditStore {
             by => by,
         };
         self.mutate(project_id, |pd| {
+            // Every choice is about the texts as the window showed them, before this request.
+            let known = crate::client_wording::ClientTexts::of(&pd.client_texts);
+            let mut newest: HashMap<String, (bool, Option<String>)> = pd
+                .client_texts
+                .iter()
+                .map(|t| (t.shown.clone(), (t.accepted, t.new.clone())))
+                .collect();
             for c in choices {
-                let known = crate::client_wording::ClientTexts::of(&pd.client_texts);
                 // The text a record stands for, and what was written there until now.
                 let mut of: Vec<(String, Option<String>)> = known
                     .written(&c.shown)
@@ -331,12 +337,19 @@ impl EditStore {
                     of.push((c.shown.clone(), None));
                 }
                 for (shown, earlier) in of {
+                    let accepted = c.new.is_none();
+                    let new = match &c.new {
+                        Some(new) => Some(new.trim().to_string()),
+                        None => earlier,
+                    };
+                    // A choice made again is on record already.
+                    let state = (accepted, new.clone());
+                    if newest.insert(shown.clone(), state.clone()).as_ref() == Some(&state) {
+                        continue;
+                    }
                     pd.client_texts.push(ClientText {
-                        accepted: c.new.is_none(),
-                        new: match &c.new {
-                            Some(new) => Some(new.trim().to_string()),
-                            None => earlier,
-                        },
+                        accepted,
+                        new,
                         shown,
                         by: by.to_string(),
                         at: ctx.now.to_string(),

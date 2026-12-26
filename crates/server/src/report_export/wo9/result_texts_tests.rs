@@ -648,6 +648,35 @@ fn a_rule_group_named_with_a_long_dash_does_not_stop_the_client_package() {
     assert!(text.contains("Query helpers, raw SQL, 2 by 3"));
 }
 
+/// A split saved before a name of nothing but a dash was refused leaves its place where it was: a
+/// group without a name would print an empty Fix.
+#[test]
+fn an_older_split_into_a_group_named_with_only_a_dash_moves_nothing() {
+    let sealed = loaded(saved(vec![
+        sql_row("src/a.rs", 10),
+        sql_row("src/b.rs", 20),
+    ]));
+    let groups = |r: &ReviewedReport| -> Vec<(String, String, Vec<String>)> {
+        let nodes = &r.report().tree.as_ref().expect("a tree").nodes;
+        nodes
+            .iter()
+            .map(|n| (n.id.clone(), n.label.clone(), n.members.clone()))
+            .collect()
+    };
+    let edit = edit_of(
+        1,
+        &row_at(&sealed, "src/a.rs"),
+        camerata_api_types::edits::EditField::Subgroup,
+        "\u{2014}",
+    );
+    let reviewed = apply_overlay(&sealed, &[], &[edit], &[]);
+    assert_eq!(
+        groups(&reviewed),
+        groups(&apply_overlay(&sealed, &[], &[], &[]))
+    );
+    assert_eq!(reviewed.applied_edits().len(), 0);
+}
+
 /// What is typed for the export itself: the client, the project, the preparer, the brand and the
 /// summary. The project keeps what was typed.
 #[test]
@@ -661,7 +690,7 @@ fn the_texts_of_the_export_window_may_hold_a_long_dash() {
     let mut options = ReportOptions {
         project_title: "Portal \u{2014} quarter review".to_string(),
         prepared_by: "Example \u{2014} Reviews".to_string(),
-        brand: "Example \u{2014} Studio".to_string(),
+        brand: "Example \u{d7} Studio".to_string(),
         executive_summary_override: Some("One finding \u{2014} raw SQL.".to_string()),
         ..ReportOptions::default()
     };
@@ -671,9 +700,9 @@ fn the_texts_of_the_export_window_may_hold_a_long_dash() {
     let text = texts(&data, &released_entries(&reviewed, &options));
     for printed in [
         "Smith-Jones",
-        "Portal, quarter review",
-        "Example: Reviews",
-        "Example: Studio",
+        "Portal - quarter review",
+        "Example - Reviews",
+        "Example x Studio",
         "One finding, raw SQL.",
     ] {
         assert!(text.contains(printed), "{printed}");

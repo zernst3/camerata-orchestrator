@@ -2379,9 +2379,11 @@ with the texts and never rewords one by itself:
 **A long dash a person typed never refuses a package.** The check "client text style" still allows none
 in a client file, so what a person types is put into the package's punctuation on its way there, and the
 store keeps what was typed: a reason (`report_export::client_reason`), the name of a rule group
-(`apply_edits` in `report_export/overlay.rs`), an edited text, and the texts of the export itself (client,
-project title, preparer, brand, summary: `ReportOptions::put_client_punctuation`, called once in
-`prepare_export_options` for the PDF route and the package route).
+(`apply_edits` in `report_export/overlay.rs`; the group's id is made from the typed name, so a decision on
+it stays), an edited text, and the texts of the export itself (`ReportOptions::put_client_punctuation`,
+called in `prepare_export_options` for the PDF and the package route and in `release_product_export` for
+`camerata inspect`). The client, the project title, the preparer and the brand are names, so
+`client_text::plain_name` puts a hyphen where the dash was and rewords nothing.
 
 The export route names the places that are left in the `x-camerata-words-left` header (`WordsLeft`),
 and `camerata inspect` and `camerata release-gate` print them. In the app the export button asks for the

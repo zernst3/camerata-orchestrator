@@ -58,6 +58,22 @@ pub fn plain(text: &str) -> Cow<'_, str> {
     Cow::Owned(rewrite(text))
 }
 
+/// A name in the punctuation of a client file: the name of a client, a project, a preparer or a
+/// brand. It isn't a sentence, so nothing is reworded: a dash is a hyphen where it stands and a
+/// multiplication sign an `x`. A name of nothing but such characters is empty.
+pub fn plain_name(name: &str) -> String {
+    if !name.chars().any(char::is_alphanumeric) && name.chars().any(is_banned) {
+        return String::new();
+    }
+    name.chars()
+        .map(|c| match c {
+            c if is_dash(c) => '-',
+            '\u{00D7}' => 'x',
+            c => c,
+        })
+        .collect()
+}
+
 fn is_dash(c: char) -> bool {
     c == '\u{2014}' || c == '\u{2013}'
 }
@@ -434,6 +450,16 @@ mod tests {
         assert!(opens_with_label("Borderline: the policy"));
         assert!(!opens_with_label("The policy: open"));
         assert!(!opens_with_label("no label here"));
+    }
+
+    #[test]
+    fn a_name_keeps_its_words_and_gets_a_hyphen() {
+        assert_eq!(plain_name(&format!("Smith{EN}Jones")), "Smith-Jones");
+        assert_eq!(plain_name(&format!("Smith {EN} Jones")), "Smith - Jones");
+        assert_eq!(plain_name(&format!("Acme {TIMES} Studio")), "Acme x Studio");
+        assert_eq!(plain_name("Acme (UK), Ltd."), "Acme (UK), Ltd.");
+        assert_eq!(plain_name(&EM.to_string()), "");
+        assert_eq!(plain_name(""), "");
     }
 
     #[test]

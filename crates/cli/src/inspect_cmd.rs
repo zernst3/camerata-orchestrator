@@ -952,6 +952,7 @@ pub async fn release_product_export(
     options.apply_env_defaults();
     options.model = model;
     options.client_name = client.to_string();
+    options.put_client_punctuation();
     // `--internal` is the operator's own review: only then may an export come from a run that
     // did not complete, and it is marked INTERNAL INCOMPLETE.
     options.internal = internal;

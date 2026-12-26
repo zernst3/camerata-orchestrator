@@ -218,15 +218,16 @@ impl ReportOptions {
     }
 
     /// Put every text a person typed for the export into the punctuation of a client's file, IN
-    /// PLACE. A long dash in the name of the project would refuse the whole package.
-    pub(crate) fn put_client_punctuation(&mut self) {
+    /// PLACE. A long dash in the name of the project would refuse the whole package. Every route
+    /// that builds a package calls it, the command line too.
+    pub fn put_client_punctuation(&mut self) {
         for text in [
             &mut self.client_name,
             &mut self.project_title,
             &mut self.prepared_by,
             &mut self.brand,
         ] {
-            *text = crate::client_text::plain(text).into_owned();
+            *text = crate::client_text::plain_name(text);
         }
         if let Some(summary) = &mut self.executive_summary_override {
             *summary = client_prose(summary);

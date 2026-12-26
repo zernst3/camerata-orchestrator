@@ -38,7 +38,7 @@ use camerata_api_types::decisions::{
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::ReviewLevel;
 
-use super::DispositionWire;
+use super::{client_prose, DispositionWire};
 use crate::decisions::StoreDecisions;
 use crate::edits::AddedFinding;
 use crate::engine_discard::RestoredKeys;
@@ -857,6 +857,9 @@ pub fn key_for_added(rows: &[Finding], f: &Finding) -> String {
 #[derive(Debug, Clone)]
 struct SplitMove {
     key: String,
+    /// The name as the reviewer typed it: the group's id is made from it.
+    typed: String,
+    /// The name as the client's files print it.
     label: String,
 }
 
@@ -916,11 +919,20 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
         };
         let f = &mut rows[i];
         match e.field {
-            EditField::Subgroup => out.splits.push(SplitMove {
-                key: e.key.clone(),
+            EditField::Subgroup => {
                 // The name is printed in the client's files. The store keeps what was typed.
-                label: crate::client_text::plain(e.new.trim()).into_owned(),
-            }),
+                let label = client_prose(e.new.trim());
+                // A name of nothing but a dash, saved before it was refused: the place stays
+                // where it is, or the package would print a Fix without a name.
+                if label.trim().is_empty() {
+                    continue;
+                }
+                out.splits.push(SplitMove {
+                    key: e.key.clone(),
+                    typed: e.new.clone(),
+                    label,
+                });
+            }
             field => {
                 apply_field(f, field, &e.new);
                 if matches!(field, EditField::RuleId | EditField::Category) {
@@ -1023,7 +1035,7 @@ fn apply_summary_edits(
         if let Some(node) = tree.nodes.iter_mut().find(|n| n.id == e.key) {
             let new = Some(e.new.trim().to_string());
             // The client reasons are client text: cleaned like the site business edit.
-            let client = || Some(crate::client_text::plain(e.new.trim()).into_owned());
+            let client = || Some(client_prose(e.new.trim()));
             match e.field {
                 EditField::WhyBusiness => node.why_business = client(),
                 EditField::WhyTechnical => node.why_technical = client(),
@@ -1137,7 +1149,7 @@ fn apply_field(f: &mut Finding, field: EditField, new: &str) {
             f.category = (!new.is_empty()).then(|| new.to_string());
         }
         EditField::Business => {
-            let text = crate::client_text::plain(new).into_owned();
+            let text = client_prose(new);
             f.captures.insert(
                 crate::ai_audit::agent_finder::reply::FINDER_BUSINESS_CAPTURE.to_string(),
                 text,
@@ -1279,7 +1291,7 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
         let Some(parent) = from.parent.clone() else {
             continue;
         };
-        let id = split_subgroup_id(&parent, &m.label);
+        let id = split_subgroup_id(&parent, &m.typed);
         if id == from.id {
             continue;
         }
@@ -1340,7 +1352,8 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
     }
 }
 
-/// The sub-group id a split to `label` makes under the rule node `rule_node_id`.
+/// The sub-group id a split to `label` makes under the rule node `rule_node_id`. `label` is the
+/// name as it was typed, never as a file prints it, so a decision saved on the group keeps its id.
 pub(crate) fn split_subgroup_id(rule_node_id: &str, label: &str) -> String {
     let rule_part = rule_node_id.strip_prefix("rule:").unwrap_or(rule_node_id);
     format!("sub:{rule_part}/split:{}", slug(label.trim()))
