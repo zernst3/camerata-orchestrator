@@ -1,8 +1,14 @@
-FROM python:3.13-slim
+FROM node:22-slim AS build
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY shop ./shop
-RUN useradd --system tea
-USER tea
-CMD ["uvicorn", "shop.orders:app", "--host", "0.0.0.0", "--port", "8000"]
+COPY package.json package-lock.json tsconfig.json ./
+RUN npm ci
+COPY src ./src
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-slim
+WORKDIR /srv
+COPY --from=build /srv/package.json ./
+COPY --from=build /srv/node_modules ./node_modules
+COPY --from=build /srv/dist ./dist
+USER node
+CMD ["node", "dist/orders.js"]

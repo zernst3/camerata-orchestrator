@@ -15,18 +15,21 @@ expect = "finding"
 shape = "split over files"
 note = "The price of the postage is one small function of the same package, and it runs as a service of its own that the web process calls for each order."
 places = [
-    { file = "fennimore-tea/shop/orders.py", marker = "parcel = {\"grams\": grams, \"country\": cafe[\"country\"]}", span = 7 },
-    { file = "fennimore-tea/shop/postage.py", marker = "from fastapi import FastAPI", span = 18 },
+    { file = "fennimore-tea/src/orders.ts", marker = "const answer = await fetch(\"http://postage:8001/postage\", {", span = 8 },
+    { file = "fennimore-tea/src/postage.ts", marker = "import Fastify from \"fastify\";", span = 26 },
     { file = "fennimore-tea/docker-compose.yml", marker = "  postage:", span = 4 },
 ]
-twin = [{ file = "fennimore-tea/shop/orders.py", marker = "postage = postage_cents(grams, cafe[\"country\"])" }]
+twin = [
+    { file = "fennimore-tea/src/orders.ts", marker = "const postage = postageCents({ grams, country: cafe.country });" },
+    { file = "fennimore-tea/src/orders.ts", marker = "import { postageCents } from \"./postage.js\";" },
+]
 
 [[case]]
 id = "labels-in-a-process-of-their-own"
 rule = "ARCH-MONOLITH-FIRST-1"
 expect = "no finding"
-note = "A worker process that runs the same code and reads the same database. Nothing calls it over the network, and the carrier it asks is an outside service."
+note = "A worker process that runs the same code on the same database. Nothing calls it over the network, and the carrier it asks is an outside service."
 places = [
-    { file = "fennimore-tea/docker-compose.yml", marker = "command: python -m shop.labels" },
-    { file = "fennimore-tea/shop/labels.py", marker = "def label_next(carrier: httpx.Client) -> bool:", span = 40 },
+    { file = "fennimore-tea/docker-compose.yml", marker = "command: node dist/labels.js" },
+    { file = "fennimore-tea/src/labels.ts", marker = "async function askCarrier({ id, ...parcel }: Waiting): Promise<string> {", span = 45 },
 ]
