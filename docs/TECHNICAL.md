@@ -16060,6 +16060,9 @@ none, and the layer header reads "every rule: domain · scope · enforcement kin
 The `ChatBubble` component (`crates/ui/src/chat.rs`) is a floating overlay added
 in `crates/ui/src/main.rs` alongside `CockpitShell`. It is always rendered (not
 inside the cockpit nav) so it persists across tab switches.
+The two buttons float over the page, so every scrolling page keeps 88 px free at its end
+(`.page`, `.onboard`, `.govdev-main`, `.docs-body`, `.design-author-pane` in `style.rs`; the buttons
+reach 68 px up): nothing at the very end of a page stays under them.
 
 The terminal popup (`crates/ui/src/terminal.rs`) connects to
 `GET /api/terminal/ws?cwd=<path>` (issue #38 PTY+ws endpoint). Each WebSocket

@@ -94,6 +94,10 @@ mod project_card;
 #[path = "clickthrough/rule_screens.rs"]
 mod rule_screens;
 
+/// No text stays under the two floating buttons at the end of a page; the search hint fits.
+#[path = "clickthrough/floating_buttons.rs"]
+mod floating_buttons;
+
 
 /// #487: the app names the deep tier "Deep security review", as the client package does.
 #[path = "clickthrough/deep_tier_label.rs"]
