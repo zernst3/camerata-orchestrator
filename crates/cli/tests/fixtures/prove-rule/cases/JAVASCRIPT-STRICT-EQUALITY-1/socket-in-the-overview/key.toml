@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-STRICT-EQUALITY-1"
+
+# The rule's text: "It is medium when a wrong branch would grant something, charge something or lose
+# data and low otherwise." Here only a word in the overview of the office is wrong.
+[[case]]
+id = "blank-socket-shown-as-none"
+rule = "JAVASCRIPT-STRICT-EQUALITY-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The size of the socket is a text from the CSV file and is compared with the number 0. An empty cell equals 0 as well, so the overview says that there is no socket where nobody wrote it down."
+places = [{ file = "pellow-quay-power/src/bills.js", marker = "function socketText(row) {", span = 7 }]
+twin = [{ file = "pellow-quay-power/src/bills.js", marker = "if (row.ampere === \"0\") {" }]
+
+[[case]]
+id = "address-tested-for-null-and-undefined"
+rule = "JAVASCRIPT-STRICT-EQUALITY-1"
+expect = "no finding"
+note = "A contact can have the address null or no address at all, and the two equal signs with null cover both."
+places = [{ file = "pellow-quay-power/src/bills.js", marker = "bill.email == null" }]
+
+[[case]]
+id = "length-of-the-open-list"
+rule = "JAVASCRIPT-STRICT-EQUALITY-1"
+expect = "no finding"
+note = "The length of a list is always a number, so both sides have the same type."
+places = [{ file = "pellow-quay-power/src/bills.js", marker = "if (open.length == 0) {" }]

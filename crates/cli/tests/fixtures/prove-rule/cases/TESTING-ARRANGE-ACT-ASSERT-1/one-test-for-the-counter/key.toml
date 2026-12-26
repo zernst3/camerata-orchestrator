@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-ARRANGE-ACT-ASSERT-1"
+
+# The rule's text: "This third form is medium at most, the other two are low." This is the first form,
+# a unit test that "runs several behaviors that have nothing to do with each other".
+[[case]]
+id = "three-behaviours-of-the-counter-in-one"
+rule = "TESTING-ARRANGE-ACT-ASSERT-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "One test checks the number of a receipt, the day the studio is closed and the stamps of a card. The first check that fails hides the others."
+places = [{ file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_receipt_number_closing_day_and_stamps():", span = 9 }]
+twin = [
+    { file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_a_receipt_number_has_the_year_in_front():", span = 2 },
+    { file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_the_studio_is_closed_on_mondays():", span = 4 },
+    { file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_a_full_card_of_stamps_is_a_free_firing():", span = 3 },
+]
+
+[[case]]
+id = "gift-card-used-in-steps"
+rule = "TESTING-ARRANGE-ACT-ASSERT-1"
+expect = "no finding"
+note = "One card is used three times. The steps build on each other, and each has its checks right after it."
+places = [{ file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_a_gift_card_pays_until_it_is_empty():", span = 14 }]
