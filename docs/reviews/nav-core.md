@@ -1,4 +1,78 @@
-# Second look at the navigation logic (`claude/nav-core`)
+# Last look at the navigation logic (`claude/nav-core`)
+
+**Reviewed sha:** `5464b85bc45717309e42fa155e2f54d51fc54caa`, only the difference since `c10c3765a`
+
+**VERDICT: APPROVE**
+
+No must-fix. The four points are done as I meant them. What is left belongs in the stories and can be written down before they are built. One question is for the owner, best before December 29. Paths without a folder are under `crates/ui-core/src/`.
+
+## 1. The four points
+
+| Second look | Done? |
+|---|---|
+| 1. A second run hides the results from Export | Yes. Export has a fact of its own (`Results`) and says of which inspection it speaks |
+| 2. A run cut off by a crash has no state | Yes. It is "Stopped" and offers "Run what remains", unless the folder is missing or another build started it |
+| 3. Story B4 and the three prompts | Yes. All three are named, the text follows its place into a new inspection, and the old line in part 2.4 is gone |
+| 4. The files not read | Yes, as story A5. See below |
+
+**The mixed cases**, with a finished inspection of 21 December and 11 held. In all eight, Export says "11 held, From the inspection of 21 Dec 2026":
+
+| Second run | Folder linked | Folder not linked |
+|---|---|---|
+| Going | "Running", no notice | "Running", notice "Link repo" |
+| Waits at its limit | "Decide" | "Decide" first, "Link repo" behind it |
+| Stopped or crashed, no report | "Run what remains" and "Inspect again" | "Link repo" first, Start "1 hold" |
+| Failed, no report | The reason and "Inspect again" | The reason first, Start "1 hold" |
+
+I planted ten breaks in the new code. The tests caught all ten.
+
+## 2. `from_server.rs`
+
+Every state the list can send is covered: complete, stopped, failed and running, each with and without a report, and waiting at the limit. A new state would not compile until somebody decides what it is.
+
+**The list does not use the same word yet.** It still shows its own, and story D7 changes that. The function for it is there and tested. Three gaps are under Later.
+
+## 3. Story A5
+
+It works for both answers. Images and the like are counted apart, and only `in_the_small_line()` knows the answer. D2 depends on A5 in its text and in the order of the stories, so nobody who follows the plan builds the line first. The test over every reason is in the right crate and does not compile when a reason is missing. One test in D2 fits only one of the answers, see Later.
+
+## Later
+
+For D2:
+- **A failed run gets two words.** When a job fails, its saved run stays unfinished, so the list calls it "Stopped" while the open app knows "Failed" and the reason. `ServerRun` takes the state of the list, and nothing says how the state of a job gets into it. Name one function for that too, and keep the reason.
+- **"Failed" offers no "Run what remains"** (`inspection_strip.rs`, `Run::Failed`), although the server allows it for such a run. Status should offer it for every run with `resumable_here`, not only for one that was stopped. Otherwise the person starts over and pays twice.
+- `the_strip_and_the_run_figures_name_the_same_number` can't hold as written if images count. The strip would say 312, while "Files in scope" leaves images out and the Run figures show no number of files not read. Give them a line of their own for it.
+
+For D4:
+- If both inspections are from the same day, "From the inspection of 24 Dec 2026" doesn't tell them apart. Add the time then. The list names the start and the strip the end. Use one of them.
+
+For D7:
+- The list doesn't know that a run waits at its limit, so it says "Running" where the strip says "Paused at the spend limit". The comment on `of_row` ("Enough for `Run::word`") is not right there.
+- While "Run what remains" goes on with an inspection that has a report, the list keeps the old state (`inspection_history.rs` in the server, `rows`).
+- The filter and its counts are worked out in the server by the old states. "Incomplete" and "Failed" are one state there. D7 has to name that file.
+
+For A5:
+- "Clash: none" is not right. `feat/audit-report-export` changes the Coverage lines of the same file. Build A5 after it has landed.
+- An inspection saved before the engine counted these files does read as 0: the server fills in zeros for missing fields. To show "not recorded" needs more than the one line in `scan_ledger.rs` that A5 lists.
+
+For B4:
+- In the stacked view one reason can stand for several ticked places. The story keeps text "by place". Say that it comes back only for the same set of places.
+
+## Question for the owner (before December 29)
+
+**A second run ends at its spend limit and saves a part of its results. Which inspection counts then?** Today the newest one with a report does, so the part takes the place of the finished inspection. That one becomes read only: what was still held in it can't be decided any more, and no package can be built from the part until the rest is paid for. The server does this today, the navigation didn't bring it in. But stories D4 and D7 would build on it. *Recommendation:* the finished inspection stays the one to decide and export until the second run is complete too. The part can be opened and continued.
+
+Still open from the second look: whether the small line counts images and fonts.
+
+## Checks run, and what was not checked
+
+At the reviewed sha for `camerata-ui-core`: 1,436 tests pass, `cargo fmt --check` and clippy with warnings as errors are clean. The conflicts with `feat/audit-report-export` (`8a1040892`) and `feat/one-singular-table` (`3d66c2bf9`) are in the same files as before. I did not run the tests on the merged state again. No dashes, local paths or hardware names in the added lines. Not checked: the app itself and the other crates. What the server does comes from reading its code.
+
+---
+
+# Second look (`c10c3765a`)
+
+What follows is the second look as it was. Its four must-fixes are done.
 
 **Reviewed sha:** `c10c3765ad8b3b351cf6a8b23d5ecf343be8dee5`, only the difference since `03e13201a`
 
