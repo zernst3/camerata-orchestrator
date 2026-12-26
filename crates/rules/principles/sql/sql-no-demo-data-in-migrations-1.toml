@@ -1,0 +1,65 @@
+id = "SQL-NO-DEMO-DATA-IN-MIGRATIONS-1"
+version = 1
+title = "Migrations bring no made-up content into the live app"
+domain = "sql"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# Medium when customers see the content or the app counts it, low when only the team can meet it.
+min_severity = "low"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to migrations that the live database runs. The problem is content that somebody made up for trying the app out, such as sample products or reviews, and that a migration writes into every environment. Data that the app needs to work, such as roles or countries, belongs in a migration. Content counts as made up only when the code shows it. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-26.
+[[sources]]
+url = "https://supabase.com/docs/guides/local-development/seeding-your-database"
+title = "Supabase: Seeding your database: sample data for development and tests goes into seed files, which run after the migrations"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/howto/initial-data/"
+title = "Django documentation: How to provide initial data for models: a data migration loads data for the app by itself, and fixtures are loaded by a command"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/prisma-migrate/workflows/seeding"
+title = "Prisma documentation: Seeding: sample data for a development environment comes from a seed command that you run yourself"
+
+[decision]
+question = "Does the live app get only the data it needs?"
+default = "migrations-bring-only-data-the-app-needs"
+why = "Each environment runs the same migrations, the live one too. Sample products or reviews that were written into a migration therefore appear in front of real customers. They look like real content, count in figures and are hard to tell apart later."
+
+[[option]]
+id = "migrations-bring-only-data-the-app-needs"
+label = "The migrations insert only data that the live app needs"
+directive = "Migrations insert only data that the live app needs. The fault is a migration that inserts made-up content into a table of the app: customers, products, orders, posts, reviews, prices or figures that the code itself shows to be made up, by an address at `example.com`, a name such as `Test User`, `Demo Ltd` or `John Doe`, filler text such as lorem ipsum, a picture from a placeholder service or a comment or file name that says sample, demo, dummy or test. Data migrations in Django, Alembic, Prisma, Drizzle or Rails count like SQL files, and so does a seed file that the release of the live app runs. All such migrations of a database are one problem, and the finding names the tables. Severity is medium when customers or visitors see the content or the app counts it, such as a product, a review, an order or a number on a dashboard, and low when only the team can meet it or no code reads it. These are correct and not a fault: data that the app needs to work, such as roles, plans, permissions, countries, categories, tax rates, templates and the texts of the app; seed files, fixtures and scripts that the live deployment doesn't run, such as `supabase/seed.sql` or `prisma/seed.ts`; an insert that a condition keeps out of the live database; content that a later migration deletes again; a demo account or a sample project that the product offers on purpose, keeps apart from real customers and calls a demo; an example that a new customer gets as a start and can delete; migrations of a project that is itself a template or an example. When nothing in the code shows whether the content is made up, or whether the live deployment runs the file, the answer is \"not determined\" and no fault is asserted. A sign-in with a password that stands in the code belongs to SEC-NO-HARDCODED-SECRETS-1, and a migration that deletes or changes real rows to ARCH-DESTRUCTIVE-MIGRATION-1."
+remediation = """
+At `<path>`, take the made-up content out of the live database and out of the way of the next one.
+1. Look whether the live database still holds these rows and whether real rows point at them, such as an order for a sample product. Make a backup before you change anything.
+2. Don't edit a migration that has already run, because the tools compare it with what they remember. Write a new one that deletes exactly these rows: by their ids only if the old migration wrote the ids itself, otherwise by the values it wrote, after a look at the rows in the live database. Look first for a foreign key with `on delete cascade`, because it deletes real rows too. Where a real order or message points at such a row, hide it from customers instead of deleting it.
+3. Copy the inserts into the seed file or script of your tool, leave the old migration as it is and check that the live deployment doesn't run the seed. With Supabase, `supabase db push` runs the seed file only with `--include-seed`.
+4. Keep the rows that the app needs, such as roles or categories, in the migrations.
+5. If figures or ratings counted the made-up rows, work them out again.
+Verify: run all migrations on an empty database without the seed. The app starts and works, and its lists are empty.
+"""
+effort = "low"
+why = "What customers see and what the figures count is real, in a new environment as well."
+
+[[option]]
+id = "migrations-insert-made-up-content"
+violates = true
+label = "A migration inserts made-up sample content that the live app gets too"
+directive = "A migration that the live database runs inserts customers, products, reviews or other content that the code shows to be made up."
+why = "Every database that runs the migrations gets this content, the live one too. Visitors can take it for real, figures count it, and later nobody knows for sure which rows can go."
+remediation = """
+At `<path>`, take the made-up content out of the live database and out of the way of the next one.
+1. Look whether the live database still holds these rows and whether real rows point at them, such as an order for a sample product. Make a backup before you change anything.
+2. Don't edit a migration that has already run, because the tools compare it with what they remember. Write a new one that deletes exactly these rows: by their ids only if the old migration wrote the ids itself, otherwise by the values it wrote, after a look at the rows in the live database. Look first for a foreign key with `on delete cascade`, because it deletes real rows too. Where a real order or message points at such a row, hide it from customers instead of deleting it.
+3. Copy the inserts into the seed file or script of your tool, leave the old migration as it is and check that the live deployment doesn't run the seed. With Supabase, `supabase db push` runs the seed file only with `--include-seed`.
+4. Keep the rows that the app needs, such as roles or categories, in the migrations.
+5. If figures or ratings counted the made-up rows, work them out again.
+Verify: run all migrations on an empty database without the seed. The app starts and works, and its lists are empty.
+"""
+effort = "low"

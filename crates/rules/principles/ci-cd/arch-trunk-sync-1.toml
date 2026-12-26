@@ -1,5 +1,5 @@
 id = "ARCH-TRUNK-SYNC-1"
-version = 6
+version = 7
 title = "A fix made on a release branch also gets into the main branch"
 domain = "ci-cd"
 layer = "universal"
@@ -34,7 +34,7 @@ why = "A bug that is fixed only on the release branch comes back with the next r
 [[option]]
 id = "one-merge-commit-after-the-release-ships"
 label = "Fixes made on a release branch return to the main branch in one merge after the release ships"
-directive = "Fixes made on a release branch return to the main branch, in one merge after the release ships, one by one as they land, or because each fix is made on the main branch first. The direction and the moment are a habit of the team. The one fault is a release script, a workflow or written release steps that make a fix on a release or hotfix branch and leave it there for good, for example by deleting the branch after the deployment: the bug comes back with the next release. These are correct and not a fault: a project with no release branches; a fix made on main first and copied to the release branch; each fix copied back as it lands; a merge with several commits or a squashed one; a single exception in an urgent case; a change that belongs only to the release, such as a version number; a fix for an old version whose code main no longer has. Branches and commits don't show in the files. When no file in the repository describes how fixes travel, or a file is silent about the way back, the answer is \"not determined\" and no fault is asserted."
+directive = "Fixes made on a release branch return to the main branch, in one merge after the release ships, one by one as they land, or because each fix is made on the main branch first. The direction and the moment are a habit of the team. The one fault is a release script, a workflow or written release steps that make a fix on a release or hotfix branch and leave it there for good, for example by deleting the branch after the deployment: the bug comes back with the next release. It is medium. These are correct and not a fault: a project with no release branches; a fix made on main first and copied to the release branch; each fix copied back as it lands; a merge with several commits or a squashed one; a single exception in an urgent case; a change that belongs only to the release, such as a version number; a fix for an old version whose code main no longer has. Branches and commits don't show in the files. When no file in the repository describes how fixes travel, or a file is silent about the way back, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Add the way back to the release steps or the script at <path>: after the release ships, merge the
 release branch into the main branch through a pull request, or copy each fix there with a pull request

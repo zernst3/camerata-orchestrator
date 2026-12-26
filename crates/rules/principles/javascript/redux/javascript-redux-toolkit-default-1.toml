@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1"
-version = 6
+version = 7
 title = "Redux logic is written in one style: with Redux Toolkit or by hand"
 domain = "javascript:redux"
 layer = "library"
@@ -27,7 +27,7 @@ why = "The Redux team recommends Redux Toolkit for all Redux code and doesn't re
 [[option]]
 id = "state-is-built-with-redux-toolkit-not-hand-rolled"
 label = "Redux logic is written with Redux Toolkit"
-directive = "Redux logic is written with Redux Toolkit: configureStore for the store and createSlice for reducers and their actions. This is a habit, and code in the older style isn't a fault: it works, and Redux doesn't require Toolkit. At most a low note is due when an app that otherwise uses Toolkit has a single reducer written by hand with action constants and a switch. These are correct and never reported: an app that is moving from one style to the other and has both; an app written fully by hand; createReducer and createAction; TanStack Query, SWR, Apollo or plain requests for server data instead of RTK Query; redux-saga, redux-observable, plain thunks or a listener middleware instead of createAsyncThunk; reducers that come from a library, such as a router or redux-persist; React's useReducer and stores of other libraries, which aren't Redux. Whether a reducer changes the state in place belongs to JAVASCRIPT-REDUX-NO-STATE-MUTATION-1."
+directive = "Redux logic is written with Redux Toolkit: configureStore for the store and createSlice for reducers and their actions. This is a habit, and code in the older style isn't a fault: it works, and Redux doesn't require Toolkit. Report nothing by this rule, also when an app that otherwise uses Toolkit has a single reducer written by hand. These are correct and never reported: an app that is moving from one style to the other and has both; an app written fully by hand; createReducer and createAction; TanStack Query, SWR, Apollo or plain requests for server data instead of RTK Query; redux-saga, redux-observable, plain thunks or a listener middleware instead of createAsyncThunk; reducers that come from a library, such as a router or redux-persist; React's useReducer and stores of other libraries, which aren't Redux. Whether a reducer changes the state in place belongs to JAVASCRIPT-REDUX-NO-STATE-MUTATION-1."
 remediation = """
 This is optional and changes nothing for your users. Begin with the store: replace createStore with
 configureStore, which goes on working with the existing reducers and middleware. Its checks during

@@ -1,11 +1,14 @@
 id = "PROC-MIGRATION-ROLE-GRANTS-1"
-version = 7
+version = 8
 title = "A new permission is also given to the roles that need it"
 domain = "permissions"
 layer = "universal"
 enforcement = "structured"
 kind = "decision_with_floor"
 inspectable = true
+# A decided high would be cut to medium without it: a row of this rule can count as a departure
+# from the way that most of the code takes, and those stop at medium by default.
+deviation_ceiling = "high"
 default = true
 verification = "policy"
 qualifies = "Applies to an app that keeps permissions and roles as rows in its database. How a permission reaches a role is a choice of the project. The fault is a new permission that the code checks and that is missing where the repository itself gives all the others to roles, so the feature behind it is closed to everybody. Not a fault: grants in the same or another migration or in a seed script that the deploy runs, a screen or an API where an admin gives permissions to roles, roles that each customer defines, and a role that has every permission by a rule in the code. An admin tool may live in another application, so when the repository doesn't show how permissions are given, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
@@ -30,7 +33,7 @@ why = "A permission that no role has closes the feature behind it to everybody. 
 [[option]]
 id = "adding-a-permission-seeds-its-role-grants-in-the"
 label = "The migration that adds a permission also gives it to the built-in roles that need it"
-directive = "A new permission reaches the roles that need it. The simplest way for built-in roles is to write the grants in the migration that adds the permission. The fault is a permission that the code checks and that is missing where the repository itself gives all the others: its migrations or its seed script write the grants of the other permissions, none writes one for this permission, and the repository has no screen, API or other tool where an admin can give it. The feature behind it is then closed to everybody, with no error that says why. Name the permission and the place that checks it. These are correct and not a fault: grants in a later migration or in a seed script that the deploy runs; a screen, an API or a tool where an admin gives permissions to roles, also with no comment about it in the migration; roles that each customer defines; a role that has every permission by a rule in the code; a permission that no code checks yet. An admin tool may live in another application, so when the repository doesn't show how permissions are given, the answer is \"not determined\" and no fault is asserted."
+directive = "A new permission reaches the roles that need it. The simplest way for built-in roles is to write the grants in the migration that adds the permission. The fault is a permission that the code checks and that is missing where the repository itself gives all the others: its migrations or its seed script write the grants of the other permissions, none writes one for this permission, and the repository has no screen, API or other tool where an admin can give it. The feature behind it is then closed to everybody, with no error that says why. Name the permission and the place that checks it. It is high when the closed feature is a step of signing in, paying or another main path and medium otherwise. These are correct and not a fault: grants in a later migration or in a seed script that the deploy runs; a screen, an API or a tool where an admin gives permissions to roles, also with no comment about it in the migration; roles that each customer defines; a role that has every permission by a rule in the code; a permission that no code checks yet. An admin tool may live in another application, so when the repository doesn't show how permissions are given, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 If the migration at <path> has not been applied anywhere yet, add the grants to it. If it has, don't
 edit it, because it won't run there again: write a new migration that adds the missing grants and

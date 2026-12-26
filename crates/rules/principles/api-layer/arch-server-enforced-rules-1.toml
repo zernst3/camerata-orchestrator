@@ -1,5 +1,5 @@
 id = "ARCH-SERVER-ENFORCED-RULES-1"
-version = 4
+version = 5
 title = "Limits and business rules hold on the server, not only on the screen"
 domain = "api-layer"
 layer = "universal"
@@ -51,8 +51,8 @@ why = "The limit holds for every request, also one that never saw the page."
 [[option]]
 id = "rules-only-on-the-screen"
 violates = true
-label = "A plan limit, a deadline, an eligibility rule or an allowed step is checked only in the front end"
-directive = "The front end checks a limit or rule and the server or the database accepts the request without checking it."
+label = "A plan limit, a deadline, an eligibility rule or an allowed step is checked only in the front end, or the paid plan is checked nowhere"
+directive = "The front end checks a limit or rule and the server or the database accepts the request without checking it, or the code says that a feature belongs to a paid plan and the server doesn't check the plan."
 remediation = """
 At <path> check the same rule on the server or in the database before the change is saved, with the
 plan, the counts and the time taken from the server and not from the request. Keep the check on the

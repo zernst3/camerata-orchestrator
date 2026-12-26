@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1"
-version = 7
+version = 8
 title = "Template expressions only read values; how much logic stands in a template is a team style"
 domain = "javascript:angular"
 layer = "framework"
@@ -57,6 +57,7 @@ while the page is drawn. Examples are `{{ loadUsers() }}` with a request inside,
 async` where each call builds a new HTTP observable, and a method in a binding that writes to a
 field, a store or local storage. Angular evaluates it on each check, so requests repeat, sometimes
 without end.
+It is medium.
 These are correct and not a fault: reading a signal or a computed value, such as `count()`; every
 call in an event handler, such as `(click)="save()"`; `user$ | async` with an observable that is
 kept in a field; a method that returns the same kept observable or caches it by its argument; a

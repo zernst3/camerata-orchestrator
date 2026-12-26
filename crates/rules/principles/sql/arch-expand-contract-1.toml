@@ -1,11 +1,14 @@
 id = "ARCH-EXPAND-CONTRACT-1"
-version = 7
+version = 8
 title = "A schema change that would break the running app is split over releases"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
 kind = "decision_with_floor"
 inspectable = true
+# A decided high would be cut to medium without it: a row of this rule can count as a departure
+# from the way that most of the code takes, and those stop at medium by default.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 qualifies = "Applies to a change of a table in use that the running version of the app can't work with: a dropped or renamed column or table, a changed type, a column that becomes NOT NULL or a new NOT NULL column with no default. Not a fault: a new table, a new column that allows NULL or has a default, dropping what no code has used since an earlier release, an app that isn't in use yet or is stopped for the change, and a change whose release is over. When the code doesn't show whether the app is in use or how it is released, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
@@ -34,7 +37,7 @@ why = "While a new version rolls out, the old and the new code run against one d
 [[option]]
 id = "expand-then-contract-for-breaking-schema-changes"
 label = "A schema change that would break the running app is split over releases: add, copy, move, then drop"
-directive = "A change to a table in use that the running version of the app can't work with (a column or table that is dropped or renamed, a changed type, a column that becomes NOT NULL, a new NOT NULL column with no default) is split over releases: add the new shape and write to both, copy the existing rows in small batches, compare, move the reads, stop writing to the old shape and drop it in a later release. The fault is such a change in the same release as the code that needs it: while the new version rolls out, the old and the new code run against one database and one of them fails. These are correct and not a fault: a new table; a new column that allows NULL or has a default, also a NOT NULL one; a new index; dropping a column that no code has read or written since an earlier release; an app that isn't in use yet or that is stopped for the change; a migration that writes reference data, such as roles and permissions; a change whose release is over, because its harm is over too. When the code doesn't show whether the app is in use or how it is released, the answer is \"not determined\" and no fault is asserted. A change that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
+directive = "A change to a table in use that the running version of the app can't work with (a column or table that is dropped or renamed, a changed type, a column that becomes NOT NULL, a new NOT NULL column with no default) is split over releases: add the new shape and write to both, copy the existing rows in small batches, compare, move the reads, stop writing to the old shape and drop it in a later release. The fault is such a change in the same release as the code that needs it: while the new version rolls out, the old and the new code run against one database and one of them fails. It is high when the running version fails on a main path during the release, and medium otherwise. These are correct and not a fault: a new table; a new column that allows NULL or has a default, also a NOT NULL one; a new index; dropping a column that no code has read or written since an earlier release; an app that isn't in use yet or that is stopped for the change; a migration that writes reference data, such as roles and permissions; a change whose release is over, because its harm is over too. When the code doesn't show whether the app is in use or how it is released, the answer is \"not determined\" and no fault is asserted. A change that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
 Split the change at <path> over several releases. First add the new column or table, which existing
 rows and the running code can do without, and write to the old and the new shape. When every

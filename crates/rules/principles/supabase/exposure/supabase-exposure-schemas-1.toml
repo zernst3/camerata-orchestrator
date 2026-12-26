@@ -1,5 +1,5 @@
 id = "SUPABASE-EXPOSURE-SCHEMAS-1"
-version = 8
+version = 9
 title = "An internal schema isn't listed among the schemas that the API exposes"
 domain = "supabase:exposure"
 layer = "platform"
@@ -47,7 +47,7 @@ why = "Each schema on the list gets API endpoints for the tables, views and func
 [[option]]
 id = "flag-non-default-exposed-schemas-and-feed-scope"
 label = "The API exposes only schemas that were made for it"
-directive = "`[api] schemas` in `supabase/config.toml` or `supabase/config.jsonc` (or the same setting in Terraform) lists the schemas whose tables, views and functions get API endpoints. The fault is a list that names an internal schema: `auth`, `vault` or a schema of the project's own that was made to keep tables or helper functions away from the API, such as `private` or `internal`. Everything in it on which the API roles have rights can then be read or called from outside. These are correct and not a fault: `public`, `storage` and `graphql_public`, which are Supabase's default; `pgmq_public`, which Supabase's queues use; a schema made for the API, such as `api`; any other schema that the app reads through the API (`.schema('<name>')`). Whether the tables in an exposed schema have Row Level Security is covered by the convention on that and not by this one. When neither the name nor the code shows what a schema is for, the answer is \"not determined\" and no fault is asserted."
+directive = "`[api] schemas` in `supabase/config.toml` or `supabase/config.jsonc` (or the same setting in Terraform) lists the schemas whose tables, views and functions get API endpoints. The fault is a list that names an internal schema: `auth`, `vault` or a schema of the project's own that was made to keep tables or helper functions away from the API, such as `private` or `internal`. Everything in it on which the API roles have rights can then be read or called from outside. It is high when the code gives the API roles (`anon`, `authenticated`) a right on a table or a function in that schema, and medium otherwise. When the grants aren't in the code, the finding says that they must be looked up. These are correct and not a fault: `public`, `storage` and `graphql_public`, which are Supabase's default; `pgmq_public`, which Supabase's queues use; a schema made for the API, such as `api`; any other schema that the app reads through the API (`.schema('<name>')`). Whether the tables in an exposed schema have Row Level Security is covered by the convention on that and not by this one. When neither the name nor the code shows what a schema is for, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Search the code for `.schema('<schema>')` and for API calls with that schema in the `Accept-Profile`
 or `Content-Profile` header. Server code that uses the Supabase client goes through the same API and

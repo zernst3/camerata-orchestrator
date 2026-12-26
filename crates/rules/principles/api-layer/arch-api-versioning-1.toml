@@ -1,5 +1,5 @@
 id = "ARCH-API-VERSIONING-1"
-version = 6
+version = 7
 title = "How the API is versioned: in the URL, in a header, in a query parameter, by date, by content negotiation or not at all"
 domain = "api-layer"
 layer = "universal"
@@ -33,7 +33,7 @@ why = "The answer follows from who calls the API. A version in the URL is easy t
 [[option]]
 id = "api-versions-live-in-the-url-prefix-changes-within-a-version-are-additive-only"
 label = "The published API carries its version in the URL path"
-directive = "The published API has its version in the path, such as /v1/orders. Within a version, changes only add: a new optional field, a new endpoint. A field that is renamed, removed or given another type goes into a new version, and the old one stays until its callers have moved. These are correct and not a fault: routes with no version that only the app's own front end calls (pages, server actions, internal API routes); health checks, sign-in callbacks, webhooks from outside services and files; a single version so far. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
+directive = "The published API has its version in the path, such as /v1/orders. Within a version, changes only add: a new optional field, a new endpoint. A field that is renamed, removed or given another type goes into a new version, and the old one stays until its callers have moved. These are correct and not a fault: routes with no version that only the app's own front end calls (pages, server actions, internal API routes); health checks, sign-in callbacks, webhooks from outside services and files; a single version so far. This is a choice and not a fault. Report it as low, once for the API, when endpoints of the same published API carry their version in different ways and nothing says that the API is moving from one to the other. Report nothing else by this rule. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
 remediation = """
 Add the versioned path beside the existing one at <path>, with the same handler behind both, so
 clients of the old address see no change. A webhook address or a sign-in callback that is registered
@@ -48,7 +48,7 @@ why = "The version is easy to see in a log and easy to try by hand, and old and 
 [[option]]
 id = "the-api-version-is-selected-by-a-request-header"
 label = "The published API reads its version from a request header"
-directive = "The published API reads its version from one request header, such as `Api-Version: 2`, and each resource keeps one address across versions. A version number inside a media type (`Accept: application/vnd.example.v2+json`) belongs here too. These are correct and not a fault: a documented default for requests with no header; routes with no version that only the app's own front end calls; health checks, sign-in callbacks and webhooks. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
+directive = "The published API reads its version from one request header, such as `Api-Version: 2`, and each resource keeps one address across versions. A version number inside a media type (`Accept: application/vnd.example.v2+json`) belongs here too. These are correct and not a fault: a documented default for requests with no header; routes with no version that only the app's own front end calls; health checks, sign-in callbacks and webhooks. This is a choice and not a fault. Report it as low, once for the API, when endpoints of the same published API carry their version in different ways and nothing says that the API is moving from one to the other. Report nothing else by this rule. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
 remediation = """
 Read the version from a header at <path> and treat a request without the header as the version that
 its callers get today, so nothing changes for them. Keep an existing versioned URL working beside it
@@ -62,7 +62,7 @@ why = "The addresses stay the same across versions. The version doesn't show in 
 [[option]]
 id = "the-api-version-is-selected-by-a-query-parameter"
 label = "The published API reads its version from a query parameter"
-directive = "The published API reads its version from a query parameter, such as `?api-version=2026-01-15` or `?version=2`. These are correct and not a fault: a documented default for requests with no parameter, or an error that names the missing one; routes with no version that only the app's own front end calls; health checks, sign-in callbacks and webhooks. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
+directive = "The published API reads its version from a query parameter, such as `?api-version=2026-01-15` or `?version=2`. These are correct and not a fault: a documented default for requests with no parameter, or an error that names the missing one; routes with no version that only the app's own front end calls; health checks, sign-in callbacks and webhooks. This is a choice and not a fault. Report it as low, once for the API, when endpoints of the same published API carry their version in different ways and nothing says that the API is moving from one to the other. Report nothing else by this rule. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
 remediation = """
 Read the version from the parameter at <path> and treat a request without it as the version that its
 callers get today. Make the parameter required only for a new API, because existing clients don't send
@@ -76,7 +76,7 @@ why = "It can be added without moving any route, and it shows in logs and links.
 [[option]]
 id = "clients-pin-to-a-release-date-via-a-version-header-date-pinned-versioning"
 label = "Clients of the published API stay on a dated version that they name in a header"
-directive = "Each client names a dated version in a header, such as `Api-Version: 2026-01-15`, or has one stored with its account, and gets the behavior of that version until it moves. The server keeps a list of dated changes and serves the older behavior on the same addresses. Breaking changes come only with a new version. These are correct and not a fault: a default version for requests with no header; an old version that is refused after an announced date; dated versions with changes that only add; routes with no version that only the app's own front end calls. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
+directive = "Each client names a dated version in a header, such as `Api-Version: 2026-01-15`, or has one stored with its account, and gets the behavior of that version until it moves. The server keeps a list of dated changes and serves the older behavior on the same addresses. Breaking changes come only with a new version. These are correct and not a fault: a default version for requests with no header; an old version that is refused after an announced date; dated versions with changes that only add; routes with no version that only the app's own front end calls. This is a choice and not a fault. Report it as low, once for the API, when endpoints of the same published API carry their version in different ways and nothing says that the API is moving from one to the other. Report nothing else by this rule. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
 remediation = """
 Give today's behavior a date and use it for every existing client and for each request without the
 header, so nothing changes for them. Read the header at <path>, put the next breaking change behind a
@@ -106,7 +106,7 @@ why = "There is nothing to maintain. It fits an app whose server and only client
 [[option]]
 id = "the-api-exposes-multiple-representations-of-each"
 label = "Clients choose the format and version of an answer by content negotiation"
-directive = "Each resource has several representations, and the client chooses one with the standard `Accept` header, for example JSON or CSV or a version of a media type. A choice of format alone beside a version that stands elsewhere, as with `/v1/reports` in JSON or CSV, isn't a second way of carrying the version. These are correct and not a fault: a default for a client that sends no `Accept` header or `*/*`; endpoints with one format only; routes that only the app's own front end calls. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
+directive = "Each resource has several representations, and the client chooses one with the standard `Accept` header, for example JSON or CSV or a version of a media type. A choice of format alone beside a version that stands elsewhere, as with `/v1/reports` in JSON or CSV, isn't a second way of carrying the version. These are correct and not a fault: a default for a client that sends no `Accept` header or `*/*`; endpoints with one format only; routes that only the app's own front end calls. This is a choice and not a fault. Report it as low, once for the API, when endpoints of the same published API carry their version in different ways and nothing says that the API is moving from one to the other. Report nothing else by this rule. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
 remediation = """
 Read the `Accept` header at <path> and give a client that sends none, or `*/*`, the same answer as
 today. Add `Vary: Accept` when answers are cached, or one format is served to clients of another.

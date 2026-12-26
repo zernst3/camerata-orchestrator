@@ -1,5 +1,5 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 8
+version = 9
 title = "A privileged change (a role, a permission, a balance, an action on somebody else's account) leaves a lasting record of who did it"
 domain = "sql"
 layer = "universal"
@@ -34,7 +34,7 @@ why = "A row holds only its present value and at most the last person who change
 [[option]]
 id = "privileged-writes-produce-an-append-only-audit-entry"
 label = "Privileged changes leave a lasting record of who did what, when and what changed"
-directive = "A privileged write (granting a role or a permission, staff changing a balance or a charge, an admin acting on another person's account) leaves a lasting record of who did it, to whom or what, when and with which change. The fault is such a write that leaves none: only the changed row remains, and the next write erases the trace. Name the code path and say what can no longer be found out. These are correct and not a fault: an entry in an audit, history, event or ledger table, written by the code, by the database function it calls or by a trigger; a new ledger row that names its author and is never changed; an event stored in the same transaction from which the log is filled; a separate audit log that the code writes with who, what and when, also in a separate step; a role, a refund or a charge kept at an outside provider that logs who changed it; a seed, a migration or the creation of the first admin; a role that the system gives by itself, such as the owner of a new team; users changing their own ordinary data. Report nothing when a record exists. When triggers or the outside log can't be seen in the repository, the answer is \"not determined\" and no fault is asserted."
+directive = "A privileged write (granting a role or a permission, staff changing a balance or a charge, an admin acting on another person's account) leaves a lasting record of who did it, to whom or what, when and with which change. The fault is such a write that leaves none: only the changed row remains, and the next write erases the trace. Name the code path and say what can no longer be found out. It is medium. These are correct and not a fault: an entry in an audit, history, event or ledger table, written by the code, by the database function it calls or by a trigger; a new ledger row that names its author and is never changed; an event stored in the same transaction from which the log is filled; a separate audit log that the code writes with who, what and when, also in a separate step; a role, a refund or a charge kept at an outside provider that logs who changed it; a seed, a migration or the creation of the first admin; a role that the system gives by itself, such as the owner of a new team; users changing their own ordinary data. Report nothing when a record exists. When triggers or the outside log can't be seen in the repository, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 In the same transaction as `<privileged action>`, insert a row into an audit table (such as
 `audit_log`) with the acting user, the action, the id of the affected row, the changed fields before

@@ -1,0 +1,68 @@
+id = "AI-APP-ANSWER-FITS-APP-DATA-1"
+version = 1
+title = "What an AI model read or decided is compared with the app's own data before it counts"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# High when the value moves money, gives access, picks who gets a message or replaces what a person
+# entered. Medium for every other record that is simply wrong.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that reads a value out of an AI model's answer and saves it as a fact or acts on it with no person in between. The problem is a value that the app could compare with its own data and doesn't. A text, a summary or a suggestion that people read is no such value. Whether the model is right can't be seen in the code, only whether the app would notice. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-26.
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm072026-misinformation/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM07 Misinformation: separate generation from execution, verify claims before acting and check preconditions and current state"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/structured-outputs"
+title = "OpenAI: Structured model outputs: the app still has to validate any business rules that the schema doesn't express"
+
+[[sources]]
+url = "https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations"
+title = "Claude: Reduce hallucinations: always validate critical information, especially for decisions with high stakes"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/1426.html"
+title = "CWE-1426: Improper Validation of Generative AI Output"
+
+[decision]
+question = "Would the app notice when the AI reads a wrong number or picks the wrong record?"
+default = "answers-are-compared-with-the-apps-data"
+why = "An AI model can return a wrong amount, date or customer in exactly the right form. The app often holds what would show the mistake, such as the order, the last reading or the list of customers. If nobody compares, the wrong value counts like a true one."
+
+[[option]]
+id = "answers-are-compared-with-the-apps-data"
+label = "The codebase consistently compares a value from an AI model with the app's own data before it saves the value as a fact or acts on it"
+directive = "Code compares a value that an AI model gave with the data the app holds before the value counts. The fault is an id, a number, an amount, a date, a name or a status from a model's answer that code saves as a fact or acts on, with no person in between and no such comparison, although the code shows that the app holds the data that would reveal a wrong one: the amount of a bill that is never held against its order, a meter reading that is never held against the last one, a customer the model named who is never looked up, an order marked as paid because the model said so while the payments are in a table. It is the same fault when the only check is one of form, such as a schema, a type, a list of allowed words or a fixed range, because a wrong value passes it in the right form, and when the only safeguard is a sentence in the prompt or a certainty that the model states itself. One answer whose values are used unchecked is one problem. Severity is high when the value moves money, gives access, decides who gets a message or replaces something that a person entered, and medium otherwise. These are correct and not a fault: a person who sees the value and confirms or corrects it before it counts, such as a form that is filled in for them or a draft that somebody approves; a name or an email address that fits exactly one customer; a lookup that refuses an unknown id and searches only the records of the customer the document or message belongs to, when the code handles the refusal; a choice from a list that code built from the app's own rows for this case (where such a lookup or choice moves money or gives access, the code also compares the record with another value of the answer, such as the amount); an amount that code computes itself or limits by the order; values that don't fit and go to a person while the others go on; a text, a summary, a translation or a tag that is shown or saved as such; a value for which the app holds nothing to compare with, such as the subject of a message or the mood of a review. When the code doesn't show whether the app holds such data or whether a person confirms, the answer is \"not determined\" and no fault is asserted. An answer whose form nobody checks belongs to ARCH-BOUNDARY-VALIDATION-1, a refund that nothing limits to ARCH-REFUND-AUTHORIZATION-1 and a statement, path or address from the model to AI-APP-MODEL-OUTPUT-CHECKED-1. Whether the user may do what a tool does belongs to AI-APP-TOOLS-ACT-AS-USER-1, and a tool that deletes, pays, sends or publishes without a confirmation to AI-APP-TOOLS-ASK-FIRST-1. Any other value that a tool saves without a comparison is reported here, but not one that the user states in the same chat."
+remediation = """
+At `<path>`, compare the values with what the app knows before they count.
+1. Write down what each value has to agree with: an amount with the order, a reading with the last one, a name with exactly one customer, a date with the time the order was open.
+2. Look the record up on the server and compare in code. Limit the lookup to the customer the document or message belongs to. Allow only the difference that is normal in your business, such as rounding, and write the limit in one place.
+3. If the value fits, go on as before. If it doesn't, save it as a proposal with a state such as `to_check` and show it to a person next to the document. Don't throw it away and don't ask the model again until it fits.
+4. Look through the values that are already stored: list those that would fail the new comparison and have a person check them. Start with the ones that moved money.
+Verify: give the app a document with an amount ten times too high. Nothing is paid or saved as a fact, and a person gets it to check. A correct document still goes through by itself.
+"""
+effort = "medium"
+why = "A mistake of the AI is noticed where the app has the means to notice it, before it costs anything."
+
+[[option]]
+id = "answers-count-without-a-comparison"
+violates = true
+label = "A value from an AI model is saved as a fact or acted on with no comparison with the data the app holds"
+directive = "Code takes an id, an amount, a date or a status from a model's answer and saves it as a fact or acts on it, while data that would show a wrong value is never compared."
+why = "The AI can read a wrong number or pick the wrong record, and nothing in the app notices. The mistake then counts as a fact, and somebody finds it later in a bill, a payment or a report."
+remediation = """
+At `<path>`, compare the values with what the app knows before they count.
+1. Write down what each value has to agree with: an amount with the order, a reading with the last one, a name with exactly one customer, a date with the time the order was open.
+2. Look the record up on the server and compare in code. Limit the lookup to the customer the document or message belongs to. Allow only the difference that is normal in your business, such as rounding, and write the limit in one place.
+3. If the value fits, go on as before. If it doesn't, save it as a proposal with a state such as `to_check` and show it to a person next to the document. Don't throw it away and don't ask the model again until it fits.
+4. Look through the values that are already stored: list those that would fail the new comparison and have a person check them. Start with the ones that moved money.
+Verify: give the app a document with an amount ten times too high. Nothing is paid or saved as a fact, and a person gets it to check. A correct document still goes through by itself.
+"""
+effort = "medium"

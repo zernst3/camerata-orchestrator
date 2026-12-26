@@ -1,0 +1,71 @@
+id = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+version = 1
+title = "Each build of the app gets the same versions of its dependencies"
+domain = "universal"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# One severity: nothing is broken today, and any later build can break without a change of the code.
+min_severity = "medium"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to an app that is built or started from the repository. The problem is that nothing fixes the versions of the packages that go live, so two builds of the same code can differ. Ranges in a manifest are normal as long as a lockfile fixes what they lead to. Whether a version has a known weakness is a separate check. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-26.
+[[sources]]
+url = "https://raw.githubusercontent.com/npm/cli/latest/docs/lib/content/configuring-npm/package-lock-json.md"
+title = "npm: package-lock.json: meant to be committed, so that teammates, deployments and continuous integration install exactly the same dependencies"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/npm/cli/latest/docs/lib/content/commands/npm-install.md"
+title = "npm: npm install: uses the exact versions of the lockfile as long as they fit the ranges in package.json"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pypa/pip/main/docs/html/topics/repeatable-installs.md"
+title = "pip: Repeatable installs: pin the versions in the requirements file, with those of the packages below them"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/ossf/scorecard/main/docs/checks.md"
+title = "OpenSSF Scorecard: Pinned-Dependencies: what is checked and what is deployed is the same software, and an app's lockfile belongs in its source code"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/NPM_Security_Cheat_Sheet.html"
+title = "OWASP: NPM Security Cheat Sheet: enforce the lockfile, so that a build doesn't pull in versions that nobody meant"
+
+[decision]
+question = "Does the next build install the same packages as the last one?"
+default = "versions-are-fixed-in-the-repository"
+why = "An app is made of its own code and of many packages by others. If the repository doesn't say which versions belong to it, each build takes what is newest that day. The app can then break, or take in a package that was tampered with, although nobody changed a line."
+
+[[option]]
+id = "versions-are-fixed-in-the-repository"
+label = "The repository fixes the version of each package that goes live with the app"
+directive = "The files in the repository decide which version of each package goes live. The fault is an app that is built or started from the repository and whose files leave that open, in one of four forms. First, a manifest with ranges and no lockfile: a `package.json` with dependencies and no `package-lock.json`, `npm-shrinkwrap.json` (read only by npm before version 12), `pnpm-lock.yaml`, `yarn.lock`, `bun.lock` or `bun.lockb` for it, a `pyproject.toml` that an app is installed from with no `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, other lockfile or pinned requirements file. Second, a requirements file that names packages without an exact version (`fastapi`, `openai>=1.0`, `httpx~=0.27`) and no lockfile or file of pinned versions that the installation uses. Third, code that goes live loads a package from an address or a name with no version or with `latest`, such as `https://esm.sh/stripe`, `npm:stripe` or `https://cdn.jsdelivr.net/npm/chart.js`, while no lockfile fixes it. Fourth, a lockfile that the build of the live app passes by: `npm update`, a removed lockfile or a container file that copies `package.json` without its lockfile before it installs, `pip install` from an open requirements file beside `uv.lock`, or two lockfiles of different package managers for one `package.json` that name different versions of the same direct dependency, when nothing shows which one the build uses. The finding names the file and one package that it leaves open. Each part of the app that is installed by itself is one problem. Severity is medium. These are correct and not a fault: ranges such as `^5.1.0` in a `package.json` with a lockfile, also when the build runs `npm install`, because npm keeps to a lockfile that fits; one lockfile at the root for all parts of a workspace; an import that names at least the major version, such as `npm:@supabase/supabase-js@2`, because the providers' own guides write it so, although newer versions below 3 still come in; pinned direct dependencies in a requirements file without the packages below them; other versions of a package in a part that is deployed by itself, such as another service or another Edge Function; a library that others install and that has ranges and no lockfile; a package that only builds, checks or tests the app, a command run once with `npx`, an example or a template; a script that belongs to a provider's service and that the provider updates itself, such as a payment form, a map, a captcha or analytics. When the code shows only a part of the repository, when versions stand in a lockfile that can't be read, such as `bun.lockb`, or when the build may fix them in a place that isn't shown, the answer is \"not determined\" and no fault is asserted. A fixed version with a known weakness is found by a check of its own and not reported here. A runtime or base image belongs to SEC-NO-END-OF-LIFE-RUNTIME-1, an action in a workflow to CICD-PIN-THIRD-PARTY-ACTIONS-1 and a tool server of an AI agent to AI-APP-NO-DANGEROUS-SETTINGS-1."
+remediation = """
+At `<path>`, fix the versions that work today and only then begin to update.
+1. Find out what is live now, before you install anything. Read the versions from the running app or its last build, such as with `npm ls` or `pip freeze` in the container. A fresh installation on your computer may already bring other versions.
+2. Write them down in the repository. For JavaScript, create the lockfile with the package manager that the live build uses, compare it with the versions from step 1, set those that differ back and commit it. Delete another lockfile only when no build uses it. For Python, write `==` versions into the requirements file, with the packages below them, or use a tool with a lockfile such as uv or Poetry. Give each imported address a version.
+3. Let the build keep to it: `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable` (`--frozen-lockfile` in Yarn 1), `bun install --frozen-lockfile` or `uv sync --locked`.
+4. Switch on a tool that proposes updates, such as Dependabot or Renovate. Fixed versions that nobody updates grow old, and then known weaknesses stay in the app.
+Verify: build the app twice from the same commit and compare the lists of installed packages. They are the same.
+"""
+effort = "low"
+why = "What was tested is what goes live, and a build next month gives the same app as today."
+
+[[option]]
+id = "each-build-takes-what-is-newest"
+violates = true
+label = "The versions of packages that go live are left open in the repository"
+directive = "Packages that go live are installed or loaded with no version, or with a range that no lockfile fixes."
+why = "The next build can bring other packages than the last one although nobody changed the code. The app may break on that day, and a tampered release of a package gets in by itself."
+remediation = """
+At `<path>`, fix the versions that work today and only then begin to update.
+1. Find out what is live now, before you install anything. Read the versions from the running app or its last build, such as with `npm ls` or `pip freeze` in the container. A fresh installation on your computer may already bring other versions.
+2. Write them down in the repository. For JavaScript, create the lockfile with the package manager that the live build uses, compare it with the versions from step 1, set those that differ back and commit it. Delete another lockfile only when no build uses it. For Python, write `==` versions into the requirements file, with the packages below them, or use a tool with a lockfile such as uv or Poetry. Give each imported address a version.
+3. Let the build keep to it: `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable` (`--frozen-lockfile` in Yarn 1), `bun install --frozen-lockfile` or `uv sync --locked`.
+4. Switch on a tool that proposes updates, such as Dependabot or Renovate. Fixed versions that nobody updates grow old, and then known weaknesses stay in the app.
+Verify: build the app twice from the same commit and compare the lists of installed packages. They are the same.
+"""
+effort = "low"

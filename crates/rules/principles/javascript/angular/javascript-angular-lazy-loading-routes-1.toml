@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1"
-version = 7
+version = 8
 title = "Angular feature routes: loaded on first visit, or bundled with the app"
 domain = "javascript:angular"
 layer = "framework"
@@ -34,9 +34,10 @@ id = "feature-routes-are-lazy-loaded-to-reduce-the-initial-bundle"
 label = "Feature routes load on demand, and the landing page and other first pages are bundled"
 directive = """
 Larger feature routes use `loadComponent` or `loadChildren` with a dynamic `import()`, so their
-code is fetched on the first visit. This is a trade and not a matter of right and wrong. Worth a
-low or medium note is only a large feature that is bundled while comparable features of the same
-app load on demand.
+code is fetched on the first visit. This is a trade and not a matter of right and wrong. The one
+finding is a large feature that is bundled while comparable features of the same app load on demand.
+It is medium when the feature brings a library of its own that no other first page needs, and low
+otherwise.
 These are correct and not a fault: landing, sign in, error and other first pages and the frame of
 the app that are bundled; an app with a few small pages and no lazy loading; lazy and bundled
 routes side by side; small child routes bundled within a lazy feature; heavy parts of a page

@@ -1,5 +1,5 @@
 id = "ARCH-IAC-1"
-version = 8
+version = 9
 title = "Infrastructure files hold no working secrets and match the cloud resources they describe"
 domain = "iac"
 layer = "universal"
@@ -62,8 +62,8 @@ list, a value in a CI workflow or a script it calls belongs to CICD-SECRETS-VIA-
 every other value belongs here. A secret printed into a CI log belongs to CICD-NO-SECRET-LOGGING-1
 alone where that rule is in your list. A second and smaller
 fault is a resource that the repository describes in such files while its own scripts or documents
-tell people to change that same resource by hand in the console: the next run can undo that
-change. It is low or medium.
+tell people to change that same resource by hand in the console: the next run can undo that change.
+It is medium when the resource holds data or decides who gets in, and low otherwise.
 These are correct and not a fault: a reference in place of the value (a variable without a
 default, `${{ secrets.NAME }}`, `env(NAME)`, the name or id of an entry in a secret manager);
 secrets kept in the store of the hosting platform, the CI system or the cloud; a password that

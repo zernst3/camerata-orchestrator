@@ -1,5 +1,5 @@
 id = "ARCH-CURSOR-PAGINATION-1"
-version = 6
+version = 7
 title = "How lists are split into pages: by cursor, by offset, whole when they stay small or in both ways"
 domain = "api-layer"
 layer = "universal"
@@ -33,7 +33,7 @@ why = "The answer follows from how the list is used. A cursor holds a stable pla
 [[option]]
 id = "list-endpoints-paginate-by-cursor-not-by-offset"
 label = "List endpoints are split into pages by cursor"
-directive = "A list endpoint that can grow gives its caller a cursor for the next page, and the next request sends it back. The name and the place are free: `next_cursor`, `nextCursor`, `next_page_token`, `endCursor` in a GraphQL connection, a `Link` header or the last id or creation time that the caller sends back (`before`, `starting_after`). These are correct and not a fault: a list that stays small by nature and comes whole; a fixed top list with a limit; page numbers in an admin table, a search or a report where people jump between pages; a list that a library or an outside service splits in its own way. This is a choice and not a fault. Worth a note is only that lists of the same kind, for the same callers, are split in different ways for no reason that shows. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all is covered by the convention on bounded list reads and not by this one."
+directive = "A list endpoint that can grow gives its caller a cursor for the next page, and the next request sends it back. The name and the place are free: `next_cursor`, `nextCursor`, `next_page_token`, `endCursor` in a GraphQL connection, a `Link` header or the last id or creation time that the caller sends back (`before`, `starting_after`). Report nothing by this rule. These are correct and not a fault: a list that stays small by nature and comes whole; a fixed top list with a limit; page numbers in an admin table, a search or a report where people jump between pages; a list that a library or an outside service splits in its own way. This is a choice and not a fault. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all is covered by the convention on bounded list reads and not by this one."
 remediation = """
 Use a cursor for new lists of this kind. Leave a published endpoint as it is while clients depend on
 it: changing its shape breaks them. Where the endpoint at <path> is to move, add the cursor beside
@@ -50,7 +50,7 @@ why = "Each page starts at a stable place, so a reader of a changing list neithe
 [[option]]
 id = "list-endpoints-paginate-by-offset-page-n-page-size-k"
 label = "List endpoints are split into pages by offset (a page number and a page size)"
-directive = "A list endpoint takes a page number and a page size, or an offset and a limit, and returns that part, with a total where the page needs one. The names are free (`page`, `per_page`, `skip`, `take`, `range(from, to)`). These are correct and not a fault: a list that stays small by nature and comes whole; a cursor for a feed, a chat or an export; a missing total; a list that a library or an outside service splits in its own way. This is a choice and not a fault. Worth a note is only that lists of the same kind, for the same callers, are split in different ways for no reason that shows. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all, or a page size from the request with no maximum, is covered by the convention on bounded list reads and not by this one."
+directive = "A list endpoint takes a page number and a page size, or an offset and a limit, and returns that part, with a total where the page needs one. The names are free (`page`, `per_page`, `skip`, `take`, `range(from, to)`). Report nothing by this rule. These are correct and not a fault: a list that stays small by nature and comes whole; a cursor for a feed, a chat or an export; a missing total; a list that a library or an outside service splits in its own way. This is a choice and not a fault. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all, or a page size from the request with no maximum, is covered by the convention on bounded list reads and not by this one."
 remediation = """
 Use a page number and a page size for new lists of this kind, with a maximum page size that the
 server sets. Leave a published endpoint as it is while clients depend on it: changing its shape

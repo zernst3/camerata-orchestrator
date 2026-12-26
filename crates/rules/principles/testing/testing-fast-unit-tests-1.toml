@@ -1,5 +1,5 @@
 id = "TESTING-FAST-UNIT-TESTS-1"
-version = 5
+version = 6
 title = "Unit tests run quickly and need no service outside the machine"
 domain = "testing"
 layer = "universal"
@@ -30,7 +30,7 @@ why = "Tests that finish in seconds are run after every small change. Tests that
 [[option]]
 id = "unit-tests-no-io-milliseconds"
 label = "Unit tests use no files, no database and no network"
-directive = "Unit tests run quickly and need no service outside the machine. The fault is a test in the unit suite that waits with a real sleep of about a second or more, or that calls a live service over the internet: the suite gets slow, needs a connection and may cost money at each run. These are correct and not a fault: a fixture, a snapshot or a sample file that is read; a temporary folder for code that works with files; an in-memory database such as SQLite `:memory:` or PGlite; a local test database or container; an app started inside the test, as with `supertest` or a FastAPI `TestClient`; a request that is answered by a mock such as `msw`, `nock` or `responses`; fake timers; a pause of some milliseconds; integration, browser and end-to-end tests, whatever folder they are in; one test command for all kinds of tests. Using a local file or database isn't a reason to rename or move a test. A sleep that stands in for waiting until something is ready belongs to TESTING-DETERMINISTIC-1 alone where that rule is in your list, and so does any other test whose result changes from run to run. When it can't be seen whether a call is mocked in the setup or which suite a test belongs to, the answer is \"not determined\"."
+directive = "Unit tests run quickly and need no service outside the machine. The fault is a test in the unit suite that waits with a real sleep of about a second or more, such as a sleep until a cached value has expired, or that calls a live service over the internet: the suite gets slow, needs a connection and may cost money at each run. These are correct and not a fault: a fixture, a snapshot or a sample file that is read; a temporary folder for code that works with files; an in-memory database such as SQLite `:memory:` or PGlite; a local test database or container; an app started inside the test, as with `supertest` or a FastAPI `TestClient`; a request that is answered by a mock such as `msw`, `nock` or `responses`; fake timers; a pause of some milliseconds; integration, browser and end-to-end tests, whatever folder they are in; one test command for all kinds of tests. Using a local file or database isn't a reason to rename or move a test. A sleep that stands in for waiting until something is ready belongs to TESTING-DETERMINISTIC-1 alone where that rule is in your list, and so does any other test whose result changes from run to run. When it can't be seen whether a call is mocked in the setup or which suite a test belongs to, the answer is \"not determined\"."
 remediation = """
 Replace the wait or the outside call in the test at <path>. For a wait, use the fake timers of the
 test framework or pass the delay in as a value that the test sets to zero. For a service outside,

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
-version = 9
+version = 10
 title = "Angular change detection: OnPush or Eager, with every change visible to Angular"
 domain = "javascript:angular"
 layer = "framework"
@@ -61,7 +61,8 @@ doesn't notice. That is a plain field set or changed in a `subscribe` callback, 
 promise or after an `await`, or an array or object changed in place and passed to an OnPush component as an input,
 with no signal, no `async` pipe and no `markForCheck()` or `detectChanges()`. The screen then
 stays old until something else happens, for example a spinner that never ends. It is medium when a
-user meets it and low otherwise.
+user meets it and low otherwise, such as a value that something else on the same screen redraws
+within a second.
 These are correct and not a fault: a missing line before Angular 22;
 `ChangeDetectionStrategy.Eager` or `Default` written out, also in every component, because the
 upgrade to Angular 22 adds it to keep old components working; both strategies in one app; a plain

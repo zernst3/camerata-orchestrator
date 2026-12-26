@@ -1,5 +1,5 @@
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
-version = 8
+version = 9
 title = "A password, token, other secret or highly sensitive personal value never reaches a log in readable form"
 domain = "universal"
 layer = "universal"
@@ -8,11 +8,8 @@ kind = "defect"
 security = true
 inspectable = true
 cwe = ["CWE-532"]
-# Severity floor, transcribed from this rule's own prose -- a MULTI-BRANCH rule, so the
-# rule-level floor is the LOWEST severity its prose names: "A secret/credential reaching the
-# sink this way is a HIGH finding; a regulated-PII value reaching the sink this way is a
-# MEDIUM finding". The rule explicitly forbids the higher value for the PII branch --
-# "treating it as HIGH would inflate it past genuinely credential-bearing findings".
+# Medium is the lowest severity the text names. A secret, a full card or account number, the number of
+# an identity document and health data are high.
 min_severity = "medium"
 default = true
 verification = "grounded"
@@ -50,7 +47,7 @@ password.
 [[option]]
 id = "redact-sensitive-values-before-logging"
 label = "Secrets and highly sensitive personal values are left out of logs, masked or removed by the logger"
-directive = "A secret or a highly sensitive personal value never reaches a log in readable form. The fault is a log call on a server, or a report to an error tracker, that writes a working secret (a password, an access or session token, an API key, an Authorization header, a cookie value, a private key, a connection string with a password, a one-time code or a reset link) or such a personal value (a social security or other government number, a full card or bank account number, a card's security code, health data). It counts by itself, inside a text or as part of a larger object, such as `console.log(req.body)` in a sign-in handler, `console.log(req.headers)` or a logged `error.config`, the whole error of a request library that carries its request (axios does) after a call that sent a key or a token, or the `detail` of a database error logged by name. Everyone who can read the logs can use the secret or sees the data. These are correct and not a fault: a value that only has such a word in its name, such as `total_tokens`, `maxTokens`, `hasSession`, `cookieConsent`, `passwordResetSent` or the id or first characters of a key; a masked value, such as the last four digits of a card; a field that the logger removes itself through its settings, such as `redact` in Pino or a filter for the whole app; a hash of a long random token; a message that names a missing setting without its value; any other `console.error(error)`, such as an error of `fetch` or of the app itself (a whole error after a failed database call belongs to ARCH-NO-LEAKY-ERROR-DETAILS-1); a line written only during development or by a command that shows a new key once to the person who ran it; a line in the user's own browser console, unless a tool collects it; an email address, a name, a user id or an IP address by itself. A plain hash doesn't protect a short number: a social security or card number can be found again by trying all of them. A secret is the graver case, because it can be used right away. When the code doesn't show what an object contains or how the logger is set up, the answer is \"not determined\"."
+directive = "A secret or a highly sensitive personal value never reaches a log in readable form. The fault is a log call on a server, or a report to an error tracker, that writes a working secret (a password, an access or session token, an API key, an Authorization header, a cookie value, a private key, a connection string with a password, a one-time code or a reset link) or such a personal value (a social security or other government number, a full card or bank account number, a card's security code, health data). It counts by itself, inside a text or as part of a larger object, such as `console.log(req.body)` in a sign-in handler, `console.log(req.headers)` or a logged `error.config`, the whole error of a request library that carries its request (axios does) after a call that sent a key or a token, or the `detail` of a database error logged by name. Everyone who can read the logs can use the secret or sees the data. A secret is high, and so are a full card or account number, the number of an identity document and health data. Any other sensitive personal value is medium. These are correct and not a fault: a value that only has such a word in its name, such as `total_tokens`, `maxTokens`, `hasSession`, `cookieConsent`, `passwordResetSent` or the id or first characters of a key; a masked value, such as the last four digits of a card; a field that the logger removes itself through its settings, such as `redact` in Pino or a filter for the whole app; a hash of a long random token; a message that names a missing setting without its value; any other `console.error(error)`, such as an error of `fetch` or of the app itself (a whole error after a failed database call belongs to ARCH-NO-LEAKY-ERROR-DETAILS-1); a line written only during development or by a command that shows a new key once to the person who ran it; a line in the user's own browser console, unless a tool collects it; an email address, a name, a user id or an IP address by itself. A plain hash doesn't protect a short number: a social security or card number can be found again by trying all of them. A secret is the graver case, because it can be used right away. When the code doesn't show what an object contains or how the logger is set up, the answer is \"not determined\"."
 remediation = """
 Take the value out of the log call, or log only what you need: an id, a flag, the last four digits.
 Log chosen fields and not whole requests, headers or sessions. As a second layer, tell the logger

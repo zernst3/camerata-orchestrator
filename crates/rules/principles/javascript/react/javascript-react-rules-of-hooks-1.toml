@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REACT-RULES-OF-HOOKS-1"
-version = 6
+version = 7
 title = "Hooks are called only at the top level of components or other hooks"
 domain = "javascript:react"
 layer = "framework"
@@ -31,7 +31,7 @@ why = "React knows the state of a hook by the order of the calls and not by a na
 [[option]]
 id = "hooks-are-called-only-at-the-top-level-of-components-or-other-hooks"
 label = "Hooks are called only at the top level of components or other hooks"
-directive = "Every React hook (useState, useEffect, useMemo, useContext, custom hooks and the rest) is called at the top level of a function component or a custom hook, in the same order on every render. The fault is a hook call inside a condition, a loop, a nested function or an event handler, inside try, catch or finally, after an early return, in a class component or in a plain function. React matches hooks by their order, so when the order changes the page crashes or a hook gets the state of another one. These are correct and not a fault: the `use` API (React 19 and later) in a condition or a loop, though not inside try or catch; an early return that stands after the last hook; a condition inside the function that is passed to a hook; a hook called in the function that a test passes to `renderHook`; a function whose name starts with `use` and that isn't a React hook, such as a Vue composable or the `use` function of a test fixture."
+directive = "Every React hook (useState, useEffect, useMemo, useContext, custom hooks and the rest) is called at the top level of a function component or a custom hook, in the same order on every render. The fault is a hook call inside a condition, a loop, a nested function or an event handler, inside try, catch or finally, after an early return, in a class component or in a plain function. React matches hooks by their order, so when the order changes the page crashes or a hook gets the state of another one. It is medium. These are correct and not a fault: the `use` API (React 19 and later) in a condition or a loop, though not inside try or catch; an early return that stands after the last hook; a condition inside the function that is passed to a hook; a hook called in the function that a test passes to `renderHook`; a function whose name starts with `use` and that isn't a React hook, such as a Vue composable or the `use` function of a test fixture."
 remediation = """
 Move the hook call at <path> to the top level of the component, above every early return, and put
 the condition inside the function passed to the hook or around the value it returns. Code that now

@@ -1,5 +1,5 @@
 id = "FIREBASE-APP-CHECK-1"
-version = 4
+version = 5
 title = "An app whose clients call Firebase directly uses App Check to keep out scripts and copies of the app"
 domain = "firebase"
 layer = "platform"
@@ -47,7 +47,7 @@ why = "Security rules decide what a user may do, not whether the caller is your 
 [[option]]
 id = "app-check-protects-the-backends-that-matter"
 label = "Clients that call Firebase directly send an App Check token"
-directive = "Where clients call Firestore, Realtime Database, Cloud Storage, SQL Connect, Firebase AI Logic or callable functions directly, the client initializes App Check (`initializeAppCheck` on the web, `FirebaseAppCheck.instance.activate` in Flutter) and callable functions enforce it once legitimate clients send tokens. What is reported is a client that calls one of these services and has no App Check at all: scripts and copies of the app can then reach the same services as the app. It is always low, because App Check is a layer on top of sign in and security rules and doesn't replace them. These are correct and not a fault: an app that uses Firebase only for Hosting, Analytics, Cloud Messaging or sign in; data that clients reach only through the project's own server; App Check that is initialized but not yet enforced; enforcement for the databases and Storage that isn't seen, because it is a setting in the console; an HTTP function, a webhook or another endpoint that callers outside the app use, with no App Check; an app for a small closed group; a reason given in the code or its documents for leaving App Check out. When the client isn't in the repository, the answer is \"not determined\"."
+directive = "Where clients call Firestore, Realtime Database, Cloud Storage, SQL Connect, Firebase AI Logic or callable functions directly, the client initializes App Check (`initializeAppCheck` on the web, `FirebaseAppCheck.instance.activate` in Flutter) and callable functions enforce it once legitimate clients send tokens. What is reported is a client that calls one of these services and has no App Check at all: scripts and copies of the app can then reach the same services as the app. It is always low, because App Check is a layer on top of sign in and security rules and doesn't replace them. The finding stands at the place where the client starts Firebase. These are correct and not a fault: an app that uses Firebase only for Hosting, Analytics, Cloud Messaging or sign in; data that clients reach only through the project's own server; App Check that is initialized but not yet enforced; enforcement for the databases and Storage that isn't seen, because it is a setting in the console; an HTTP function, a webhook or another endpoint that callers outside the app use, with no App Check; an app for a small closed group; a reason given in the code or its documents for leaving App Check out. When the client isn't in the repository, the answer is \"not determined\"."
 remediation = """
 Register the app with an App Check provider in the Firebase console (reCAPTCHA Enterprise on the
 web, which costs money above a free number of checks each month) and initialize App Check in the

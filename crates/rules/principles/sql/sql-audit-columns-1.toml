@@ -1,5 +1,5 @@
 id = "SQL-AUDIT-COLUMNS-1"
-version = 4
+version = 5
 title = "The columns that say who changed a row and when fit what the table holds"
 domain = "sql"
 layer = "universal"
@@ -31,7 +31,7 @@ why = "When something looks wrong in the data, the first questions are when the 
 [[option]]
 id = "three-audit-column-strategies-pick-by-table-semantics"
 label = "Each table has the time and author columns that fit what it holds"
-directive = "Each table has the columns that fit what it holds, for example: content that users write has `created_at`, `updated_at` and a reference to its author; a list that several admins edit also says who created and last changed a row; an event or log table has the time the event happened. The names are the project's own choice, and `created_at` and `created_on` are equally right. These are correct and not a fault: tables of different kinds with different columns; the same columns on every table; a table with only `created_at` and `updated_at`; an author column beside them; a join table or a fixed list with none; columns that are filled by a database default, a trigger or the data library (Prisma's `@updatedAt`, Rails' `t.timestamps`, Django's `auto_now`). Report nothing for the choice of columns or their names. A privileged change that leaves no record is reported by SQL-PRIVILEGED-WRITE-AUDIT-1 where that rule is in your list, and not here."
+directive = "Each table has the columns that fit what it holds, for example: content that users write has `created_at`, `updated_at` and a reference to its author; a list that several admins edit also says who created and last changed a row; an event or log table has the time the event happened. The names are the project's own choice, and `created_at` and `created_on` are equally right. Report nothing by this rule. These are correct and not a fault: tables of different kinds with different columns; the same columns on every table; a table with only `created_at` and `updated_at`; an author column beside them; a join table or a fixed list with none; columns that are filled by a database default, a trigger or the data library (Prisma's `@updatedAt`, Rails' `t.timestamps`, Django's `auto_now`). Report nothing for the choice of columns or their names. A privileged change that leaves no record is reported by SQL-PRIVILEGED-WRITE-AUDIT-1 where that rule is in your list, and not here."
 remediation = """
 Choose the columns that fit the table at <path> and declare them in the schema in a new migration.
 Give the time of creation the type `timestamptz` and the current time as its default. Set the time

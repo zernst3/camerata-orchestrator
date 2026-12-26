@@ -1,5 +1,5 @@
 id = "PROC-FEATURE-FLAGS-1"
-version = 6
+version = 7
 title = "Unfinished features reach the main branch in one agreed way, such as behind a flag that is off"
 domain = "ci-cd"
 layer = "universal"
@@ -29,7 +29,7 @@ why = "Work that stays on its own branch for a long time drifts away from the ma
 [[option]]
 id = "feature-flags-via-env-var-or-runtime-config-no-long-lived-feature-branches"
 label = "Unfinished features are merged behind a flag that stays off until they are ready"
-directive = "An unfinished feature is merged in small steps behind a flag that is off in production until the feature is ready. The flag is an environment variable, a config entry or an entry in a flag service, read through one helper and a missing value means off. A flag that only hides unfinished work is removed together with the old path once every user has the feature. This is about order in the code: flags that are read in several ways, or that stay after their feature is out, make it hard to say which code runs. These are correct and not a fault: a flag that is meant to stay, such as an emergency switch, a running experiment or a plan or permission that decides what a customer may use; a finished feature with a switch that is on; settings that differ between environments, such as addresses, keys, the log level, the test mode of a payment provider or debug tools; different kinds of flags for these different purposes; a project with no flags at all. The files don't show how long a branch lives or whether every user has a feature already. Both are \"not determined\" unless the code or a comment says it."
+directive = "An unfinished feature is merged in small steps behind a flag that is off in production until the feature is ready. The flag is an environment variable, a config entry or an entry in a flag service, read through one helper and a missing value means off. A flag that only hides unfinished work is removed together with the old path once every user has the feature. This is about order in the code: flags that are read in several ways, or that stay after their feature is out, make it hard to say which code runs. Report nothing by this rule. These are correct and not a fault: a flag that is meant to stay, such as an emergency switch, a running experiment or a plan or permission that decides what a customer may use; a finished feature with a switch that is on; settings that differ between environments, such as addresses, keys, the log level, the test mode of a payment provider or debug tools; different kinds of flags for these different purposes; a project with no flags at all. The files don't show how long a branch lives or whether every user has a feature already. Both are \"not determined\" unless the code or a comment says it."
 remediation = """
 Put only code that isn't live yet behind the flag at <path>. A finished feature that customers use
 would disappear when a new flag starts as off. Read the flag through one helper, and let a missing

@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
-version = 6
+version = 7
 title = "Code on the server takes the user from a checked token and not from getSession()"
 domain = "supabase:auth"
 layer = "platform"
@@ -32,7 +32,7 @@ why = "The login of a web app with Supabase is in a cookie, and a cookie can be 
 [[option]]
 id = "server-identity-via-getclaims-or-getuser"
 label = "The server takes the user from `getClaims()` or `getUser()`"
-directive = "Code on the server finds out who the caller is with a checked token: `getClaims()`, which checks the signature, or `getUser()`, which asks the Auth server. The fault is a decision on the server that rests on `getSession()`: whether somebody is logged in, which user it is, which role they have or which records they get. `getSession()` reads the cookie without checking it, and anyone can write a cookie. This covers route handlers, server actions, server components, loaders, the proxy or middleware, API servers and Edge Functions. One helper that all of them use is one problem. These are correct and not a fault: `getSession()` in code that runs in the browser, such as a client component, a hook or a mobile app; a call that only fetches the access token to send it to another service, which checks it; `getSession()` together with `getUser()` or `getClaims()` in the same request, when nothing is decided before the check has passed; a token from the `Authorization` header that is checked with `getUser(token)`, `getClaims(token)` or a JWT library; a call that only refreshes the session; a page that only picks a link or a greeting for the visitor's own screen by it, such as \"Log in\" or \"Log out\", and shows no data that way. When it isn't clear whether the file runs on the server, or a helper that can't be seen does the check, the answer is \"not determined\" and no fault is asserted."
+directive = "Code on the server finds out who the caller is with a checked token: `getClaims()`, which checks the signature, or `getUser()`, which asks the Auth server. The fault is a decision on the server that rests on `getSession()`: whether somebody is logged in, which user it is, which role they have or which records they get. `getSession()` reads the cookie without checking it, and anyone can write a cookie. This covers route handlers, server actions, server components, loaders, the proxy or middleware, API servers and Edge Functions. One helper that all of them use is one problem. These are correct and not a fault: `getSession()` in code that runs in the browser, such as a client component, a hook or a mobile app; a call that only fetches the access token to send it to another service, which checks it; `getSession()` together with `getUser()` or `getClaims()` in the same request, when nothing is decided before the check has passed and the user's id, email address, role and every other field that something depends on come from the answer of that check or from the server's own data (code that takes them from `getSession()` after the check has the fault, because the check covers the token and not the user object beside it); a token from the `Authorization` header that is checked with `getUser(token)`, `getClaims(token)` or a JWT library; a call that only refreshes the session; a page that only picks a link or a greeting for the visitor's own screen by it, such as \"Log in\" or \"Log out\", and shows no data that way. When it isn't clear whether the file runs on the server, or a helper that can't be seen does the check, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 In `<file>`, take the user from a checked token. `const { data } = await supabase.auth.getClaims()`
 checks the signature on each call and suits pages and requests, and the user's id is
@@ -55,7 +55,7 @@ why = "The decision rests on something the server has checked and not on what th
 id = "server-trusts-getsession-for-identity"
 violates = true
 label = "The server believes the user in the cookie without checking it"
-directive = "Code on the server decides on the user or the session from `getSession()`, and nothing checks the token before that."
+directive = "Code on the server decides on the user or the session from `getSession()`, and nothing checks the token before that, or it takes the user's id, role or email address from `getSession()` although only the token was checked."
 remediation = """
 In `<file>`, take the user from a checked token. `const { data } = await supabase.auth.getClaims()`
 checks the signature on each call and suits pages and requests, and the user's id is

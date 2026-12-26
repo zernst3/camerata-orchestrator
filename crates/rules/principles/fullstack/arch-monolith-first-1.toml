@@ -1,5 +1,5 @@
 id = "ARCH-MONOLITH-FIRST-1"
-version = 5
+version = 6
 title = "How the app is split for deployment: one service, a message broker between its parts or independent services"
 domain = "fullstack"
 layer = "universal"
@@ -31,7 +31,7 @@ why = "All three are sound, and the right one follows from the teams, the load a
 [[option]]
 id = "monolith-first"
 label = "The app is deployed as one service"
-directive = "The app is one service: its parts call each other as functions, and a broker or a second service is added once a real need shows. These are correct and still one service: a separate front end (a single-page app, a static site, a mobile app) with one backend; a full-stack framework whose pages and API ship together; a worker process or scheduled job that runs the same code; serverless or edge functions for webhooks, scheduled jobs, pages or API routes; a queue for background work, whether it sits in the database or is a managed service; outside services for payment, email, search, sign-in or AI; one small service that needs another language or another machine, such as a Python service for a model; several separate products in one repository. This is a choice and not a fault. Worth a note is only that parts of one product, kept by the same team, call each other over the network for no reason that shows. When the code doesn't show how the parts are deployed, the answer is \"not determined\"."
+directive = "The app is one service: its parts call each other as functions, and a broker or a second service is added once a real need shows. Report nothing by this rule. These are correct and still one service: a separate front end (a single-page app, a static site, a mobile app) with one backend; a full-stack framework whose pages and API ship together; a worker process or scheduled job that runs the same code; serverless or edge functions for webhooks, scheduled jobs, pages or API routes; a queue for background work, whether it sits in the database or is a managed service; outside services for payment, email, search, sign-in or AI; one small service that needs another language or another machine, such as a Python service for a model; several separate products in one repository. This is a choice and not a fault. When the code doesn't show how the parts are deployed, the answer is \"not determined\"."
 remediation = """
 Keep new parts inside the existing service unless they need their own releases, their own scaling or
 their own language. Don't merge a running service only because of this note: it is worth the work

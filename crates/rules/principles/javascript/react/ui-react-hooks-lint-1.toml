@@ -1,5 +1,5 @@
 id = "UI-REACT-HOOKS-LINT-1"
-version = 5
+version = 6
 title = "A React project's own lint setup checks the two hook rules: hooks at the top level and complete dependency arrays"
 domain = "javascript:react"
 layer = "framework"
@@ -64,7 +64,7 @@ why = "React knows which state belongs to which hook by the order of the calls, 
 [[option]]
 id = "hooks-lint-rules-are-enabled"
 label = "The project's own lint setup checks that hooks stand at the top level and that dependency arrays are complete"
-directive = "The project's own lint setup turns on the two checks for React hooks: `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` from `eslint-plugin-react-hooks`, or the matching rules of another linter (`useHookAtTopLevel` and `useExhaustiveDependencies` in Biome). The fault, at low severity, is a React project whose setup turns on neither, or that has no linter at all: a wrong hook call or an old value then reaches users without any warning. These are correct and not a fault: `exhaustive-deps` as a warning, which is how React's own recommended set ships it; the recommended set of the plugin; `next`, `next/core-web-vitals` or another shared set that contains the two rules; Biome with its rules for React on; a single line with a comment that turns a check off and gives the reason. That the pipeline runs lint is good practice, and its absence is not reported here. A wrong hook call or an incomplete array in the code belongs to JAVASCRIPT-REACT-RULES-OF-HOOKS-1 and JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1. When the setup is computed or comes from a package whose content isn't shown, the answer is \"not determined\" and no fault is asserted."
+directive = "The project's own lint setup turns on the two checks for React hooks: `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` from `eslint-plugin-react-hooks`, or the matching rules of another linter (`useHookAtTopLevel` and `useExhaustiveDependencies` in Biome). The fault, at low severity, is a React project whose setup turns on neither, or that has no linter at all: a wrong hook call or an old value then reaches users without any warning. The finding stands at the lint configuration, or at `package.json` when there is none. These are correct and not a fault: `exhaustive-deps` as a warning, which is how React's own recommended set ships it; the recommended set of the plugin; `next`, `next/core-web-vitals` or another shared set that contains the two rules; Biome with its rules for React on; a single line with a comment that turns a check off and gives the reason. That the pipeline runs lint is good practice, and its absence is not reported here. A wrong hook call or an incomplete array in the code belongs to JAVASCRIPT-REACT-RULES-OF-HOOKS-1 and JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1. When the setup is computed or comes from a package whose content isn't shown, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 If the project uses ESLint, install `eslint-plugin-react-hooks` as a development dependency and turn
 on the two rules by name: `react-hooks/rules-of-hooks` as an error and `react-hooks/exhaustive-deps`

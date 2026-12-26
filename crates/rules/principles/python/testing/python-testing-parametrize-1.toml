@@ -1,5 +1,5 @@
 id = "PYTHON-TESTING-PARAMETRIZE-1"
-version = 6
+version = 7
 title = "Cases of one rule are written as one parametrized test or as separate tests"
 domain = "python:testing"
 layer = "language"
@@ -37,7 +37,7 @@ why = "With parametrize a new case is one more line, and each case has its own r
 [[option]]
 id = "parametrize-decorator"
 label = "Cases that differ only in their values share one parametrized test"
-directive = "Cases of the same check that differ only in their input and expected result share one test function with `@pytest.mark.parametrize`, so that a new case is one more line. This is a habit. Separate test functions check just as well and are not a fault. These are all correct, also side by side in one suite: parameter names as a tuple, a list or one string with commas (`\"value,expected\"`), as pytest's own guide writes them; `self.subTest()` in `unittest` and Django classes; a loop over cases in one test; property tests with Hypothesis; separate functions with names that say what each case is about; a few copied tests. At most a remark is due for a long row of copied tests that differ only in a value. When it isn't clear that they check the same thing, nothing is reported."
+directive = "Cases of the same check that differ only in their input and expected result share one test function with `@pytest.mark.parametrize`, so that a new case is one more line. This is a habit. Separate test functions check just as well and are not a fault. Report nothing by this rule. These are all correct, also side by side in one suite: parameter names as a tuple, a list or one string with commas (`\"value,expected\"`), as pytest's own guide writes them; `self.subTest()` in `unittest` and Django classes; a loop over cases in one test; property tests with Hypothesis; separate functions with names that say what each case is about; a few copied tests. When it isn't clear that they check the same thing, nothing is reported."
 remediation = """
 Separate tests that work need no repair. If you want to join tests at <path> that differ only in
 their values, write one test with `@pytest.mark.parametrize` and one entry for each old test. Give

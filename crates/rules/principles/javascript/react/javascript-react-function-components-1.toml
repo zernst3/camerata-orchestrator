@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1"
-version = 6
+version = 7
 title = "New React components are written in one style: as functions with hooks or as classes"
 domain = "javascript:react"
 layer = "framework"
@@ -21,7 +21,7 @@ why = "React supports both and recommends functions for new code. Its newer inte
 [[option]]
 id = "components-are-functions-using-hooks-not-classes"
 label = "New components are written as functions with hooks"
-directive = "New components are written as functions, with hooks for state and effects. React recommends this for new code. These are correct and not a fault: an error boundary written as a class, or one from a package; a class that uses `getSnapshotBeforeUpdate`, which has no hook; older class components that still work beside newer functions; a function wrapped in `memo` or `forwardRef`; a class that isn't a component; classes in a package or in generated code. This is a habit and not a fault, because both styles work. Worth a note is only that new components for the same kind of work are written now as functions and now as classes. The files often don't show which component is new. Then the answer is \"not determined\"."
+directive = "New components are written as functions, with hooks for state and effects. React recommends this for new code. Report nothing by this rule. These are correct and not a fault: an error boundary written as a class, or one from a package; a class that uses `getSnapshotBeforeUpdate`, which has no hook; older class components that still work beside newer functions; a function wrapped in `memo` or `forwardRef`; a class that isn't a component; classes in a package or in generated code. This is a habit and not a fault, because both styles work. The files often don't show which component is new. Then the answer is \"not determined\"."
 remediation = """
 Write new components as functions. Leave a class component that works as it is, and convert the one at
 <path> only when you change it anyway. Convert one component at a time and write tests for its behavior
@@ -37,7 +37,7 @@ why = "State and effects stand next to the markup that uses them, and shared log
 [[option]]
 id = "class-components-are-written-alongside-function"
 label = "Components are written as classes with lifecycle methods"
-directive = "Components are written as classes that extend `React.Component`, with their state in `this.state` and their effects in lifecycle methods. This fits a codebase that was built this way, and React still supports it. These are correct and not a fault: small function components that only show something; function components where a package needs hooks; new parts of the app that are written as functions from now on. This is a habit and not a fault, because both styles work. Worth a note is only that new components for the same kind of work are written now as functions and now as classes. The files often don't show which component is new. Then the answer is \"not determined\"."
+directive = "Components are written as classes that extend `React.Component`, with their state in `this.state` and their effects in lifecycle methods. This fits a codebase that was built this way, and React still supports it. Report nothing by this rule. These are correct and not a fault: small function components that only show something; function components where a package needs hooks; new parts of the app that are written as functions from now on. This is a habit and not a fault, because both styles work. The files often don't show which component is new. Then the answer is \"not determined\"."
 remediation = """
 Keep the class components as they are, and don't turn a working function component into a class: hooks
 don't work in classes, and React doesn't recommend classes for new code. Agree on the style for new

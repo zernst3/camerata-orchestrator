@@ -1,5 +1,6 @@
 rule	kind	security	offered	min	max	deviation ceiling	options (* default, ! marked fault)
 AGENTIC-NO-TEST-TAMPER-1	default_with_exceptions	-	yes	-	-	-	*escalate-before-modifying-or-deleting-an-existin !allow-modifying-tests-within-the-same-change-when-justified !no-restriction-on-test-edits
+AI-APP-ANSWER-FITS-APP-DATA-1	defect	-	yes	medium	high	-	*answers-are-compared-with-the-apps-data !answers-count-without-a-comparison
 AI-APP-DELETED-CONTENT-LEAVES-INDEX-1	defect	yes	yes	medium	high	-	*deletes-reach-the-search-index !deleted-content-stays-in-the-index
 AI-APP-ENDPOINT-CALLER-CHECK-1	defect	yes	yes	medium	high	-	*model-endpoints-check-the-caller !a-model-endpoint-checks-no-caller
 AI-APP-FAILURE-HANDLED-1	defect	-	yes	-	medium	-	*ai-failures-are-shown-and-models-are-fixed !ai-failures-go-unnoticed
@@ -7,6 +8,7 @@ AI-APP-MODEL-OUTPUT-CHECKED-1	defect	yes	yes	high	critical	-	*model-answers-are-
 AI-APP-MODEL-USE-BOUNDED-1	defect	yes	yes	-	high	-	*model-use-has-limits !model-use-has-no-limit
 AI-APP-NO-BROWSER-PROVIDER-CALLS-1	defect	yes	yes	high	critical	-	*model-calls-go-through-the-apps-server !browser-calls-the-model-provider
 AI-APP-NO-DANGEROUS-SETTINGS-1	defect	yes	yes	-	high	-	*ai-settings-keep-protection-on !ai-settings-switch-protection-off
+AI-APP-ONE-EMBEDDING-MODEL-1	defect	-	yes	medium	high	-	*both-sides-use-the-same-model !content-and-questions-use-different-models
 AI-APP-OUTSIDE-TEXT-IS-DATA-1	defect	yes	yes	medium	high	-	*outside-text-is-passed-as-content !outside-text-inside-the-instructions
 AI-APP-PRIVACY-NOTICE-NAMES-AI-1	defect	-	yes	medium	medium	-	*the-notice-names-ai-recipients !the-notice-does-not-mention-ai
 AI-APP-PROMPT-DATA-MINIMAL-1	defect	yes	yes	medium	high	-	*prompts-carry-only-what-is-needed !prompts-carry-secrets-or-whole-records
@@ -28,12 +30,13 @@ ARCH-CANCEL-ABANDONED-WORK-1	defect	-	yes	-	medium	-	*work-ends-with-its-caller 
 ARCH-CONFIG-CHECKED-AT-START-1	default_with_exceptions	-	yes	-	medium	-	*needed-settings-are-checked-at-start !missing-settings-show-up-at-a-request
 ARCH-CURRENCY-CONSISTENCY-1	defect	-	yes	medium	-	-	*single-consistent-denomination-end-to-end !assume-uniform-minor-unit-and-single-currency-throughout
 ARCH-CURSOR-PAGINATION-1	decision	-	yes	-	-	-	list-endpoints-paginate-by-cursor-not-by-offset list-endpoints-paginate-by-offset-page-n-page-size-k list-endpoints-return-the-full-result-set-in-a-s list-endpoints-expose-both-cursor-and-offset-pagination-shapes
-ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	-	yes	medium	high	-	*connections-come-from-one-limited-pool !connections-are-opened-per-request
+ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	-	yes	medium	high	high	*connections-come-from-one-limited-pool !connections-are-opened-per-request
 ARCH-DEAD-CODE-1	defect	-	yes	-	low	-	*every-source-file-is-reachable !unreachable-files-are-kept
+ARCH-DEPENDENCY-VERSIONS-FIXED-1	defect	-	yes	medium	medium	-	*versions-are-fixed-in-the-repository !each-build-takes-what-is-newest
 ARCH-DESTRUCTIVE-MIGRATION-1	default_with_exceptions	-	yes	medium	high	-	*data-is-kept-or-moved-first !changes-throw-data-away
 ARCH-ERROR-REPORTING-1	default_with_exceptions	-	yes	-	medium	-	*errors-reach-someone !errors-reach-nobody
 ARCH-EXACT-DECIMALS-1	defect	-	yes	medium	-	-	*monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats !monetary-and-quantity-values-are-represented-in monetary-values-are-represented-in-code-as-integ !monetary-and-quantity-values-are-represented-as
-ARCH-EXPAND-CONTRACT-1	decision_with_floor	-	yes	-	-	-	*expand-then-contract-for-breaking-schema-changes breaking-schema-changes-drop-rename-not-null-add !a-breaking-schema-change-ships-in-one-release-while-the-app-is-in-use
+ARCH-EXPAND-CONTRACT-1	decision_with_floor	-	yes	-	-	high	*expand-then-contract-for-breaking-schema-changes breaking-schema-changes-drop-rename-not-null-add !a-breaking-schema-change-ships-in-one-release-while-the-app-is-in-use
 ARCH-EXTERNAL-EFFECT-RECORDED-1	defect	-	yes	medium	high	-	*the-intent-is-saved-before-the-call !the-only-record-comes-after-the-call
 ARCH-EXTERNAL-SERVICE-ONE-PLACE-1	default_with_exceptions	-	yes	-	low	-	*each-service-is-set-up-in-one-place !the-same-service-is-set-up-in-many-ways
 ARCH-FAILED-CALL-HANDLED-1	defect	-	yes	-	high	-	*every-failed-call-is-noticed !failed-calls-go-unnoticed
@@ -49,6 +52,7 @@ ARCH-JOB-SAFE-RERUN-1	defect	-	yes	medium	high	-	*a-second-run-finds-nothing-lef
 ARCH-LOAD-IN-STEPS-1	default_with_exceptions	-	yes	-	medium	-	*requests-start-together-and-are-shared !requests-wait-for-each-other-or-repeat
 ARCH-MAIN-PATH-COMPLETE-1	defect	-	yes	-	high	-	*main-paths-work-from-start-to-end !a-main-path-ends-nowhere-or-loses-data
 ARCH-MESSAGE-BOTH-ENDS-1	defect	-	yes	low	medium	-	*every-name-has-a-sender-and-a-handler !a-name-has-only-one-end
+ARCH-MESSAGE-RECIPIENT-FIXED-1	defect	yes	yes	medium	high	-	*the-app-decides-who-gets-a-message-or-what-it-says !a-caller-sets-recipient-and-text
 ARCH-MIDDLEWARE-FIRST-1	decision_with_floor	yes	yes	-	medium	-	*if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be !cross-cutting-concerns-are-inlined-in-each-handl cross-cutting-concerns-are-extracted-into-helper middleware-is-used-only-for-universally-recogniz
 ARCH-MISSING-VALUE-1	defect	-	yes	-	medium	-	*missing-results-are-checked-before-use !missing-results-are-used-unchecked
 ARCH-MONOLITH-FIRST-1	decision	-	yes	-	-	-	monolith-first broker-up-front services-from-start
@@ -66,7 +70,7 @@ ARCH-NO-TEST-BRANCH-1	defect	yes	yes	-	-	-	*live-code-runs-the-same-steps-under-
 ARCH-OBSERVABILITY-CORRELATION-ID-1	decision_with_floor	-	yes	-	low	-	*one-id-generated-at-the-edge-and-threaded-through correlate-after-the-fact-by-timestamp-and-content !the-request-id-is-lost-on-the-way
 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1	defect	-	yes	-	low	-	*one-logger-for-the-whole-repo !allow-mixed-logging-styles
 ARCH-OBSERVABILITY-LOG-LEVELS-1	default_with_exceptions	-	yes	-	low	-	*errors-are-recorded-with-a-level !errors-are-recorded-as-loose-text
-ARCH-OBSERVABILITY-SILENT-FAILURE-1	defect	-	yes	-	low	-	*log-or-justify-every-caught-error !allow-silent-discards
+ARCH-OBSERVABILITY-SILENT-FAILURE-1	defect	-	yes	-	medium	-	*log-or-justify-every-caught-error !allow-silent-discards
 ARCH-ONE-IMPORT-PATH-1	default_with_exceptions	-	yes	-	low	-	*one-import-home-per-symbol !a-symbol-is-imported-from-both-its-barrel-and-its-defining-file
 ARCH-OPTIONAL-SERVICE-FAILURE-1	default_with_exceptions	-	yes	low	medium	-	*optional-work-fails-on-its-own !optional-work-can-stop-the-action
 ARCH-OUTBOUND-ADDRESS-CHECKED-1	defect	yes	yes	high	-	-	*an-outside-address-is-checked-before-the-call !the-server-opens-any-address-it-is-given
@@ -100,7 +104,7 @@ ARCH-TRIGGER-ENV-1	decision_with_floor	-	yes	-	medium	-	*git-ref-environment-imm
 ARCH-TRUNK-SYNC-1	decision_with_floor	-	yes	-	medium	-	*one-merge-commit-after-the-release-ships continuous-cherry-pick trunk-only-no-release-branch fix-trunk-first-cherry-pick-to-release !release-fixes-stay-on-the-release-branch
 ARCH-TYPED-PATH-PARAMS-1	decision_with_floor	-	yes	-	medium	-	*typed-extraction parse-in-handler !raw-strings-throughout
 ARCH-TYPES-SAY-WHAT-1	defect	-	yes	-	high	-	*values-are-used-for-what-they-are !values-are-used-in-place-of-another-kind
-ARCH-UTC-TIMESTAMPS-1	decision_with_floor	-	yes	-	-	-	*domain-timestamps-are-anchored-to-utc the-domain-holds-timestamps-as-offset-bearing-va !the-domain-holds-timestamps-as-naive-timezone-le the-domain-holds-timestamps-as-raw-integers-epoc
+ARCH-UTC-TIMESTAMPS-1	decision_with_floor	-	yes	-	-	high	*domain-timestamps-are-anchored-to-utc the-domain-holds-timestamps-as-offset-bearing-va !the-domain-holds-timestamps-as-naive-timezone-le the-domain-holds-timestamps-as-raw-integers-epoc
 ARCH-WEBHOOK-EVENT-DEDUP-1	default_with_exceptions	-	yes	-	-	-	*dedupe-by-provider-event-id-before-applying-effect !apply-the-effect-unconditionally-on-every-delivery !non-atomic-check-then-insert-dedup
 ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1	defect	yes	yes	high	-	-	*verify-signature-before-processing !trust-any-request-shaped-like-a-provider-event
 ARCH-WORKFLOW-ONE-PATH-1	decision_with_floor	-	yes	-	-	-	*workflows-live-in-functions-that-handlers-call logic-in-the-handlers logic-with-the-data !code-goes-around-the-workflow
@@ -150,7 +154,7 @@ FIREBASE-ADMIN-SDK-CLIENT-1	defect	yes	yes	high	high	-	*admin-sdk-stays-in-serve
 FIREBASE-APP-CHECK-1	default_with_exceptions	-	yes	-	low	-	*app-check-protects-the-backends-that-matter !no-app-check-anywhere
 FIREBASE-FUNCTIONS-AUTH-1	defect	yes	yes	medium	critical	-	*functions-verify-the-caller-before-privileged-work !functions-act-for-unverified-callers
 FIREBASE-RTDB-RULES-OPEN-1	defect	yes	yes	medium	critical	-	*no-realtime-database-node-is-unconditionally-readable-or-writable !a-realtime-database-node-is-open
-FIREBASE-RULES-AUTH-ONLY-1	defect	yes	yes	medium	high	-	*signed-in-is-not-the-only-condition-on-private-data !any-signed-in-user-reaches-private-data
+FIREBASE-RULES-AUTH-ONLY-1	defect	yes	yes	medium	critical	-	*signed-in-is-not-the-only-condition-on-private-data !any-signed-in-user-reaches-private-data
 FIREBASE-RULES-FIELD-VALIDATION-1	defect	yes	yes	-	high	-	*write-rules-constrain-fields-and-types !write-rules-accept-any-fields
 FIREBASE-RULES-OPEN-1	defect	yes	yes	medium	critical	-	*no-unconditional-grant-on-private-data !unconditional-grant-on-user-data
 FIREBASE-RULES-OWNERSHIP-1	defect	yes	yes	medium	high	-	*owner-compared-to-the-stored-document-on-update !ownership-taken-from-the-incoming-document
@@ -293,7 +297,7 @@ PROC-CI-MIGRATION-HYGIENE-1	default_with_exceptions	-	yes	-	-	-	*ci-hygiene-enfo
 PROC-CITE-CONVENTION-ID-1	decision	-	yes	-	-	-	*cite-the-convention-id-in-commit-messages-and-pr commits-and-pr-descriptions-omit-any-reference-t commits-omit-the-convention-id-citation-and-only the-convention-id-is-cited-in-a-code-comment-nex
 PROC-FEATURE-FLAGS-1	decision	-	yes	-	-	-	feature-flags-via-env-var-or-runtime-config-no-long-lived-feature-branches incomplete-features-live-on-long-lived-feature-b features-ship-behind-a-flag-but-the-flag-default features-ship-conditionally-based-on-the-deploy
 PROC-HIDE-DEAD-END-1	decision_with_floor	-	yes	-	low	-	*hide-dead-end-affordances !the-ui-renders-every-action-regardless-of-the-cu render-disabled-with-a-reason-instead-of-hiding
-PROC-MIGRATION-ROLE-GRANTS-1	decision_with_floor	-	yes	-	-	-	*adding-a-permission-seeds-its-role-grants-in-the migrations-that-introduce-a-new-permission-write the-permission-row-and-its-role-permission-grant the-permission-row-is-added-in-a-migration-and-t !checked-permission-never-granted
+PROC-MIGRATION-ROLE-GRANTS-1	decision_with_floor	-	yes	-	-	high	*adding-a-permission-seeds-its-role-grants-in-the migrations-that-introduce-a-new-permission-write the-permission-row-and-its-role-permission-grant the-permission-row-is-added-in-a-migration-and-t !checked-permission-never-granted
 PROC-PERMISSION-CONFIG-1	defect	yes	yes	-	-	-	*a-missing-grant-is-configuration-a-missing-permission-is-code
 PROC-PR-CONCURRENCY-1	decision	-	yes	-	low	-	*pr-template-forces-a-concurrency-story prs-touching-shared-mutable-state-are-reviewed-w automated-race-detection-in-ci
 PROC-REGRESSION-TEST-1	default_with_exceptions	-	yes	-	-	-	*every-bug-fix-ships-with-a-regression-test-that !the-bug-fix-lands-without-any-accompanying-test !the-bug-fix-lands-with-a-regression-test-only-wh !the-bug-fix-lands-without-a-regression-test-but !the-bug-fix-lands-without-a-regression-test-the
@@ -417,6 +421,7 @@ SEC-NO-UNSAFE-DESERIALIZATION-1	defect	yes	yes	-	-	-	*never-in-production !allow
 SEC-NO-UNSAFE-HTML-SINK-1	defect	yes	yes	-	-	-	*sanitize-before-raw-html-sink
 SEC-NO-VENDOR-TOKEN-1	defect	yes	yes	-	-	-	*env-or-secrets-manager !commit-vendor-tokens-as-test-fixtures
 SEC-NO-WEAK-TOKEN-RANDOMNESS-1	defect	yes	yes	-	-	-	*use-csprng-for-security-tokens
+SEC-SECRET-COMPARED-SAFELY-1	defect	yes	yes	low	low	-	*secrets-are-compared-in-constant-time !secrets-are-compared-with-plain-equality
 SEC-SIGNIN-RETURN-ADDRESS-EXACT-1	defect	yes	yes	-	-	-	*exact-return-addresses !return-address-pattern-in-the-live-app
 SPIRIT-DOC-DECISIONS-1	defect	-	yes	-	-	-	*document-decisions-immediately !decisions-accumulate-in-conversation-as-they-are
 SPIRIT-FILE-SIZE-1	default_with_exceptions	-	yes	-	low	-	*files-are-sized-for-human-reading-not-for-ai-write-cost !hand-maintained-files-are-allowed-to-grow-withou the-human-reading-size-guideline-applies-to-auto
@@ -429,6 +434,7 @@ SQL-DB-NPLUSONE-1	defect	-	yes	-	-	-	*no-n-1-query-patterns !code-fetches-a-list
 SQL-ENUM-TEXT-CONSTRAINT-1	default_with_exceptions	-	yes	-	medium	-	*pick-one-enum-strategy-by-volatility-and-cross-table-reuse !leave-closed-set-columns-as-unconstrained-text
 SQL-FK-CASCADE-FINANCIAL-1	defect	-	yes	high	-	-	*restrict-or-null-cascades-into-financial-records !cascade-deletes-uniformly-regardless-of-referenced-table-semantics
 SQL-INVARIANTS-CONSTRAINTS-1	defect	-	yes	-	-	-	*constraints-enforce-invariants-the-app-cannot-bypass !application-code-is-the-sole-enforcement-layer-for-invariants
+SQL-NO-DEMO-DATA-IN-MIGRATIONS-1	defect	-	yes	low	medium	-	*migrations-bring-only-data-the-app-needs !migrations-insert-made-up-content
 SQL-PRIVILEGED-WRITE-AUDIT-1	defect	yes	yes	medium	-	-	*privileged-writes-produce-an-append-only-audit-entry !rely-on-audit-columns-and-application-logs-for-privileged-actions
 SQL-SOFT-DELETE-PARTIAL-INDEX-1	defect	yes	yes	medium	-	-	*partial-unique-constraints-and-default-filtered-reads !require-every-caller-to-filter-soft-deleted-rows-by-hand
 SQL-TIMESTAMPTZ-1	defect	-	yes	low	-	-	*event-timestamps-are-timestamptz !store-event-timestamps-as-zone-less-and-track-the-write-zone-separately
@@ -438,7 +444,7 @@ SUPABASE-AUTH-ANON-SIGNIN-1	defect	yes	yes	high	-	-	*require-is-anonymous-exclus
 SUPABASE-AUTH-EDGE-JWT-1	defect	yes	yes	high	-	-	*mechanical-flag-plus-prose-escalation !edge-function-disables-jwt-without-compensating-check
 SUPABASE-AUTH-EMAIL-CONFIRMATION-1	default_with_exceptions	yes	yes	high	-	-	*require-email-confirmation-before-production-signin !leave-confirmations-off-matching-local-dev-default
 SUPABASE-AUTH-GETSESSION-SERVER-1	defect	yes	yes	high	-	-	*server-identity-via-getclaims-or-getuser !server-trusts-getsession-for-identity
-SUPABASE-AUTH-MFA-PRIVILEGED-1	defect	yes	yes	high	-	-	*require-aal2-on-privileged-actions !treat-mfa-enrollment-as-sufficient-without-enforcement
+SUPABASE-AUTH-MFA-PRIVILEGED-1	defect	yes	yes	high	high	-	*require-aal2-on-privileged-actions !treat-mfa-enrollment-as-sufficient-without-enforcement
 SUPABASE-AUTH-PASSWORD-POLICY-1	defect	yes	yes	medium	-	-	*set-minimum-length-and-character-requirements !accept-the-permissive-default-password-policy
 SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1	defect	yes	yes	high	-	-	*require-explicit-authz-on-service-role-paths !trust-service-role-usage-in-any-server-side-code
 SUPABASE-AUTH-SESSION-LIFETIME-1	defect	yes	yes	medium	-	-	*rotate-refresh-tokens-and-bound-jwt-expiry !disable-rotation-or-extend-expiry-for-fewer-refreshes
@@ -487,7 +493,7 @@ UI-PUBLIC-PAGES-IN-HTML-1	default_with_exceptions	-	yes	-	medium	-	*public-pages
 UI-QUERY-LIBRARY-1	decision	-	yes	-	-	-	all-ui-data-fetches-go-through-a-query-library-never-ad-hoc-fetch-and-store each-component-manages-its-own-fetch-and-store-c data-lives-in-a-global-store-with-imperative-loa the-ui-relies-on-server-side-rendering-for-all-d
 UI-REACT-HOOKS-LINT-1	defect	-	yes	-	low	-	*hooks-lint-rules-are-enabled !hooks-lint-rules-are-not-enabled
 UI-SHARED-PRIMITIVE-1	defect	-	yes	-	low	-	*repeated-ui-mechanisms-are-one-shared-component !ui-mechanisms-are-hand-written-per-component
-UI-SHARED-STATE-1	default_with_exceptions	-	yes	-	low	-	*shared-state-has-one-place !shared-state-is-kept-twice-or-passed-through
+UI-SHARED-STATE-1	default_with_exceptions	-	yes	-	medium	-	*shared-state-has-one-place !shared-state-is-kept-twice-or-passed-through
 UI-SIDE-EFFECTS-1	defect	-	yes	-	medium	-	*drawing-starts-nothing-and-started-work-ends !drawing-starts-work-or-started-work-never-ends
 UI-STABLE-LIST-KEYS-1	defect	-	yes	-	medium	-	*changing-lists-use-keys-from-the-data !changing-lists-are-tied-to-the-position
 UI-STALE-RESPONSE-1	defect	-	yes	-	medium	-	*only-the-latest-answer-is-shown !the-last-answer-to-arrive-wins

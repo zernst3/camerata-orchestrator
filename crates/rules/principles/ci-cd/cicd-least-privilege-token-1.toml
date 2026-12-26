@@ -1,5 +1,5 @@
 id = "CICD-LEAST-PRIVILEGE-TOKEN-1"
-version = 9
+version = 10
 title = "The token of a CI job can write only what the job needs to write"
 domain = "ci-cd"
 layer = "universal"
@@ -47,7 +47,12 @@ only build, lint or test. Everything that runs in such a job, a package's instal
 then push code or publish under the project's name. It is the same fault when a workflow has no
 `permissions` key at the top, a job without a key of its own writes to the repository with the job's
 token (a push, a release, a comment) and another job that only builds, lints or tests has no key of
-its own either, because this shows that the default can write and reaches that job too. A step that may fail (`continue-on-error: true`) shows nothing about the default. These are correct and not a fault: `permissions: {}`, `permissions: read-all` or
+its own either, because this shows that the default can write and reaches that job too. A step that
+may fail (`continue-on-error: true`) shows nothing about the default. It is high when a job with
+such a token runs an action or a script of an outside publisher that isn't fixed to one commit, and
+medium otherwise. Code of an outside pull request in such a job belongs to
+CICD-NO-SECRETS-ON-FORK-PR-1 where that rule is in your list. These are correct and not a fault:
+`permissions: {}`, `permissions: read-all` or
 `contents: read` for the workflow with more on single jobs; permissions on each job and none at the
 top; a write permission for the whole workflow when it has one job or when every job needs it;
 `id-token: write` on a job that signs in to a cloud provider; `packages: write` on the job that

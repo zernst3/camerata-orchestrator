@@ -1,5 +1,5 @@
 id = "ORCH-NEW-PATH-TESTS-1"
-version = 7
+version = 8
 title = "Logic that handles money, access or stored data comes with a test that runs it"
 domain = "agentic"
 layer = "universal"
@@ -20,6 +20,14 @@ title = "Google Engineering Practices: Small CLs: a change that adds or changes 
 url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch11.html"
 title = "Software Engineering at Google, chapter 11, Testing Overview: test everything that you don't want to break; code coverage can point to untested code and doesn't replace thinking about behaviors"
 
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/evaluation-best-practices"
+title = "OpenAI: Evaluation best practices: evaluate early and often and run evals on every change"
+
+[[sources]]
+url = "https://platform.claude.com/docs/en/test-and-evaluate/develop-tests"
+title = "Claude: Define success criteria and build evaluations: test cases from the real task, with its unusual cases, graded automatically where possible"
+
 [decision]
 question = "What shows that newly added logic works, beyond the older tests still passing?"
 default = "ai-authored-code-paths-carry-tests-not-just-a-passing-existing-suite"
@@ -28,7 +36,7 @@ why = "Passing older tests show that old behavior still works. They say nothing 
 [[option]]
 id = "ai-authored-code-paths-carry-tests-not-just-a-passing-existing-suite"
 label = "New logic comes with a test that runs it, above all where it handles money, access or stored data"
-directive = "Code that decides, computes or changes data comes with a test that runs it. A green run of the older tests shows only that old behavior still works. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+directive = "Code that decides, computes or changes data comes with a test that runs it. A green run of the older tests shows only that old behavior still works. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. It is medium. A project without any tests has this fault once and not once for each function. The finding stands at the function without a test, and for a project without any tests at its manifest, such as `package.json` or `pyproject.toml`. A prompt whose answer decides who pays or gets how much, who gets access or which stored data is changed or deleted is such logic too, because other words or another model change the decision. A tag or a text that is only saved decides nothing of this kind. A test that replaces the model with a prepared answer runs the code around the prompt and not the prompt. Saved examples with the decision that is expected for each do run it, when a test, a script or an evaluation tool sends them to the real model, also when somebody has to start it by hand. All such prompts of the app are one problem at medium, and part of the one problem of a project without any tests. A prompt that only writes a text for people, or whose answer a person confirms, needs no examples. When the code shows that examples are kept at an outside service, the answer is \"not determined\". These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
 remediation = """
 Write a test for the code at <path> that fails when its decision is wrong: the right result, a
 refused case and the values at the edge, such as zero, the limit or another user's record. When the
@@ -41,6 +49,11 @@ treat the repair as a change of its own: customers may rely on the present resul
 were stored with it may need a correction after a backup. A check of the coverage of changed lines
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
+For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
+and with the decision you expect, unusual ones and ones that must be refused included. Send them to
+the real model with a script or a test that is off by default, with a key of its own that has a
+spending limit, and write down how many must be right. Run it whenever the prompt or the model
+changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
 """
 why = "The author still knows what the code should do when the test is written with it. Later somebody has to find out first."
 
@@ -61,13 +74,18 @@ treat the repair as a change of its own: customers may rely on the present resul
 were stored with it may need a correction after a backup. A check of the coverage of changed lines
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
+For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
+and with the decision you expect, unusual ones and ones that must be refused included. Send them to
+the real model with a script or a test that is off by default, with a key of its own that has a
+spending limit, and write down how many must be right. Run it whenever the prompt or the model
+changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
 """
 why = "A mistake in this code passes every check, because nothing runs it before the users do. It shows as a wrong charge, a record in the wrong hands or lost data, and the next change to the same code can break it again unnoticed."
 
 [[option]]
 id = "the-change-pipeline-requires-the-project-to-stay"
 label = "The project keeps the test coverage of its whole code above a set percentage"
-directive = "The checks require a coverage percentage for the whole project. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+directive = "The checks require a coverage percentage for the whole project. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. It is medium. A project without any tests has this fault once and not once for each function. The finding stands at the function without a test, and for a project without any tests at its manifest, such as `package.json` or `pyproject.toml`. A prompt whose answer decides who pays or gets how much, who gets access or which stored data is changed or deleted is such logic too, because other words or another model change the decision. A tag or a text that is only saved decides nothing of this kind. A test that replaces the model with a prepared answer runs the code around the prompt and not the prompt. Saved examples with the decision that is expected for each do run it, when a test, a script or an evaluation tool sends them to the real model, also when somebody has to start it by hand. All such prompts of the app are one problem at medium, and part of the one problem of a project without any tests. A prompt that only writes a text for people, or whose answer a person confirms, needs no examples. When the code shows that examples are kept at an outside service, the answer is \"not determined\". These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
 remediation = """
 Write a test for the code at <path> that fails when its decision is wrong: the right result, a
 refused case and the values at the edge, such as zero, the limit or another user's record. When the
@@ -80,13 +98,18 @@ treat the repair as a change of its own: customers may rely on the present resul
 were stored with it may need a correction after a backup. A check of the coverage of changed lines
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
+For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
+and with the decision you expect, unusual ones and ones that must be refused included. Send them to
+the real model with a script or a test that is off by default, with a key of its own that has a
+spending limit, and write down how many must be right. Run it whenever the prompt or the model
+changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
 """
 why = "A legitimate and simple measure that keeps the number of tests from falling. One untested new branch hardly moves the percentage, so it doesn't replace a look at the important paths."
 
 [[option]]
 id = "the-change-pipeline-ships-ai-authored-changes-on"
 label = "New code is also tried out in a staging or canary environment after the merge"
-directive = "After the merge, a staging or canary environment shows problems that tests don't. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+directive = "After the merge, a staging or canary environment shows problems that tests don't. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. It is medium. A project without any tests has this fault once and not once for each function. The finding stands at the function without a test, and for a project without any tests at its manifest, such as `package.json` or `pyproject.toml`. A prompt whose answer decides who pays or gets how much, who gets access or which stored data is changed or deleted is such logic too, because other words or another model change the decision. A tag or a text that is only saved decides nothing of this kind. A test that replaces the model with a prepared answer runs the code around the prompt and not the prompt. Saved examples with the decision that is expected for each do run it, when a test, a script or an evaluation tool sends them to the real model, also when somebody has to start it by hand. All such prompts of the app are one problem at medium, and part of the one problem of a project without any tests. A prompt that only writes a text for people, or whose answer a person confirms, needs no examples. When the code shows that examples are kept at an outside service, the answer is \"not determined\". These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
 remediation = """
 Write a test for the code at <path> that fails when its decision is wrong: the right result, a
 refused case and the values at the edge, such as zero, the limit or another user's record. When the
@@ -99,5 +122,10 @@ treat the repair as a change of its own: customers may rely on the present resul
 were stored with it may need a correction after a backup. A check of the coverage of changed lines
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
+For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
+and with the decision you expect, unusual ones and ones that must be refused included. Send them to
+the real model with a script or a test that is off by default, with a key of its own that has a
+spending limit, and write down how many must be right. Run it whenever the prompt or the model
+changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
 """
 why = "A legitimate addition, because some problems appear only with real configuration and load. They are found later than by a test and take longer to trace."

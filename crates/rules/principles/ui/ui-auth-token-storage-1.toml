@@ -1,5 +1,5 @@
 id = "UI-AUTH-TOKEN-STORAGE-1"
-version = 10
+version = 11
 title = "The app's own code never puts a login token or a secret key where any script on the page can read it"
 domain = "ui"
 layer = "universal"
@@ -95,8 +95,10 @@ IndexedDB write with such a token (one that signs somebody in) or sets one throu
 HttpOnly. No secret key (a Supabase secret or service_role key, a payment or email provider's secret key) reaches the
 browser at all. One that gets there through a variable with a public prefix or a build setting belongs to
 JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 alone where that rule is in your list. One that a server hands out or that code
-writes to localStorage or a cookie is reported here. Breaking this is high severity, because any script that gets into the page can then use the
-login or the key elsewhere. The exceptions are named here: a cookie that has HttpOnly and only lacks Secure is medium,
+writes to localStorage or a cookie is reported here, but one of Supabase by
+SUPABASE-KEY-SERVICE-ROLE-CLIENT-1 alone where that rule is in your list. Breaking this is high severity, and critical
+for a secret key that opens all data or moves money, because any script that gets into the page can then use the
+login or the key elsewhere. The exceptions are named here: a cookie that has HttpOnly and lacks Secure is medium, with or without a SameSite value,
 one that has HttpOnly and Secure and only lacks an explicit SameSite value is low and so is the documented default of
 an auth library.
 
