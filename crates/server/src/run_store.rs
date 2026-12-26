@@ -1885,7 +1885,8 @@ impl RunStore {
         journal::stored_spend(&self.dir)
     }
 
-    /// [`Self::stored_usd`] for a resume that runs under the spend limit `limit`. With a limit, a
+    /// [`Self::stored_usd`], and what went to calls whose replies were not kept, for a resume that
+    /// runs under the spend limit `limit`. With a limit, a
     /// stored reply whose cost cannot be worked out (no recorded figure, and no list price for
     /// its tokens) refuses the resume in plain words: the limit could not count the whole run,
     /// and counting that reply as nothing would let the run spend past it (#576). With no limit
@@ -1894,7 +1895,7 @@ impl RunStore {
         let spend = resume_cost::stored_spend(&self.dir);
         match (limit, spend.unpriced_sentence()) {
             (Some(limit), Some(why)) => Err(unpriced_refusal(&self.run_id(), limit, &why)),
-            _ => Ok(spend.usd),
+            _ => Ok(spend.usd + spend.not_kept_usd),
         }
     }
 

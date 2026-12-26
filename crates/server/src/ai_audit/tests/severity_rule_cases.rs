@@ -1362,7 +1362,44 @@ fn a1_secret_shaped_rule_ids_in_a_test_file_keep_their_severity() {
     }
 }
 
-// ── Round 2: a rule's minimum is guidance for an agent row; R-8 is the one raise kept ─────────
+/// Owner decision (2026-12-25): a fault of a rule about tests is in a test file by nature, so it keeps
+/// its severity there and waits for nobody. A name the model made up is no such rule, and any other
+/// rule's row in the same file still goes to low.
+#[test]
+fn a_rule_about_tests_keeps_its_severity_in_a_test_file() {
+    let skipped = "The only test of the refund is switched off, and nothing says why.";
+    for rule in [
+        "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1",
+        "TESTING-MEANINGFUL-ASSERTION-1",
+    ] {
+        let mut f = finding_with_detail(rule, "medium", skipped);
+        f.path = "tests/refund.test.ts".to_string();
+        let out = apply_severity_ceiling_rule(f);
+        assert_eq!(out.severity, "medium", "{rule}");
+        assert!(!out.in_test && !out.needs_review, "{rule}");
+    }
+    for rule in ["AI-TESTING-GAP", "ARCH-UTC-TIMESTAMPS-1"] {
+        let mut f = finding_with_detail(rule, "medium", skipped);
+        f.path = "tests/refund.test.ts".to_string();
+        let out = apply_severity_ceiling_rule(f);
+        assert_eq!(out.severity, "low", "{rule}");
+        assert!(out.in_test && out.needs_review, "{rule}");
+    }
+}
+
+/// Such a row is still never critical, in a test file as anywhere else.
+#[test]
+fn a_rule_about_tests_in_a_test_file_is_still_never_critical() {
+    let mut f = finding_with_detail(
+        "TESTING-MEANINGFUL-ASSERTION-1",
+        "critical",
+        "The test checks nothing.",
+    );
+    f.path = "tests/refund.test.ts".to_string();
+    assert_eq!(apply_severity_ceiling_rule(f).severity, "high");
+}
+
+// ── Round 2: R-8 is the one wording floor an agent row still gets ─────────────────────────────
 
 fn agent_row(rule: &str, sev: &str, detail: &str) -> Finding {
     let mut f = finding_with_detail(rule, sev, detail);
@@ -1371,8 +1408,8 @@ fn agent_row(rule: &str, sev: &str, detail: &str) -> Finding {
     f
 }
 
-/// The wording floor for a cross-tenant read raised a medium agent row to critical. The model's
-/// rating stands now.
+/// The wording floor for a cross-tenant read raised a medium agent row to critical. No wording floor
+/// but R-8 does now.
 #[test]
 fn an_agent_row_keeps_the_models_rating_under_a_wording_floor() {
     let f = agent_row(
@@ -1415,6 +1452,55 @@ fn an_agent_unauthenticated_row_that_writes_becomes_critical() {
         "Anyone without authentication can delete and write any record.",
     );
     assert_eq!(apply_severity_calibration_rule(f).severity, "critical");
+}
+
+/// Owner ruling of December 25, 2026: words alone raise no row that only asks.
+#[test]
+fn an_unsure_row_and_an_open_question_keep_their_severity_whatever_their_words() {
+    let words = "If the function is deployed without a check, anyone without authentication can \
+                 delete and write any record.";
+    for given in ["low", "medium", "high"] {
+        let mut unsure = agent_row("AI-NO-AUTH", given, words);
+        unsure
+            .captures
+            .insert("finder-sure".to_string(), "unsure".to_string());
+        let question = finding_with_detail("AI-OPEN-QUESTION", given, words);
+        for row in [unsure, question] {
+            let out = apply_severity_calibration_rule(row);
+            assert_eq!(out.severity, given, "{}", out.rule_id);
+            assert_eq!(out.calibration_rationale, None);
+        }
+        let mut sure = agent_row("AI-NO-AUTH", given, words);
+        sure.captures
+            .insert("finder-sure".to_string(), "yes".to_string());
+        assert_eq!(apply_severity_calibration_rule(sure).severity, "critical");
+    }
+}
+
+/// A sure row folded into an unsure one keeps its say.
+#[test]
+fn an_unsure_row_that_took_in_a_sure_one_is_raised_as_before() {
+    let words = "Anyone without authentication can delete and write any record.";
+    let row = |sure: &str| {
+        let mut f = agent_row("AI-NO-AUTH", "medium", words);
+        f.captures
+            .insert("finder-sure".to_string(), sure.to_string());
+        f
+    };
+    for (second, expected) in [("yes", "critical"), ("unsure", "medium")] {
+        let mut deduped = vec![row("unsure"), row(second)];
+        dedup_findings_keep_max_severity(&mut deduped);
+        let collapsed = crate::review_tree::collapse_identical(
+            vec![row("unsure"), row(second)],
+            &crate::review_tree::ToolMap::builtin(),
+        )
+        .rows;
+        for rows in [deduped, collapsed] {
+            assert_eq!(rows.len(), 1, "one row");
+            let out = apply_severity_calibration_rule(rows[0].clone());
+            assert_eq!(out.severity, expected, "beside a row that says {second}");
+        }
+    }
 }
 
 /// The engine finder's rows (no agent capture) keep today's floors.

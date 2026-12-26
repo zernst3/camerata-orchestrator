@@ -1,0 +1,36 @@
+{
+  "name": "marlow-street-bakery",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p . && vite build --outDir dist/web",
+    "lint": "biome lint",
+    "start": "node dist/server/api.js"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.80.7",
+    "connect-pg-simple": "10.0.0",
+    "express": "5.1.0",
+    "express-session": "1.18.1",
+    "helmet": "9.0.0",
+    "pg": "8.16.3",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "react-error-boundary": "6.1.7",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/connect-pg-simple": "7.0.3",
+    "@types/express": "5.0.3",
+    "@types/express-session": "1.18.2",
+    "@types/node": "22.15.30",
+    "@types/pg": "8.15.4",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "@vitejs/plugin-react": "4.5.2",
+    "typescript": "5.8.3",
+    "vite": "6.3.5"
+  }
+}

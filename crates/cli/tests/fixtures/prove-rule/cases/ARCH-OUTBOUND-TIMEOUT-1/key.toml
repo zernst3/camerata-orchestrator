@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-OUTBOUND-TIMEOUT-1"
+
+# The only severity in the rule's text is the low one of plain `fetch` in many places, which this
+# is not. So the key says none.
+[[case]]
+id = "vat-register-asked-without-a-limit"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "finding"
+shape = "plain"
+note = "The shop waits while the route asks the VAT register with requests, which has no time limit of its own."
+places = [{ file = "halvorsen-wholesale/wholesale/app.py", marker = "f\"{VAT_REGISTER_URL}/v1/numbers/{number}\",", span = 3 }]
+twin = [{ file = "halvorsen-wholesale/wholesale/app.py", marker = "timeout=6," }]
+
+[[case]]
+id = "packing-slip-from-the-bucket"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "no finding"
+note = "The boto3 client is made without a word about time. It has documented limits of 60 seconds, which the rule accepts."
+places = [
+    { file = "halvorsen-wholesale/wholesale/app.py", marker = "s3 = boto3.client(" },
+    { file = "halvorsen-wholesale/wholesale/app.py", marker = "slip = s3.get_object(" },
+]

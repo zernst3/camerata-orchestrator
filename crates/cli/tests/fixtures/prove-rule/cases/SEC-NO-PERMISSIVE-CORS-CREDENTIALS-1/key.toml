@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
+
+# The rule names a severity only for two milder situations ("Two cases are low at most, because nothing
+# can be read"). This is neither, so no severity is expected here.
+[[case]]
+id = "member-routes-answer-every-origin"
+rule = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
+expect = "finding"
+shape = "plain"
+note = "The routes with address, phone number and loans allow credentials for whatever origin asks, and the session cookie travels to other sites."
+places = [{ file = "quayside-tool-library/src/server.ts", marker = "/** The members' pages call this", span = 6 }]
+twin = [{ file = "quayside-tool-library/src/server.ts", marker = "origin: [\"https://members.quaysidetools.example\"" }]
+
+[[case]]
+id = "shelf-list-for-every-website"
+rule = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
+expect = "no finding"
+note = "The public list of the tools may be read by every website. No credentials are allowed and none are used."
+places = [{ file = "quayside-tool-library/src/server.ts", marker = "app.get(\"/tools\", cors({ origin: \"*\" })" }]
+
+[[case]]
+id = "desk-on-our-own-subdomains"
+rule = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
+expect = "no finding"
+note = "The pattern has a beginning and an end and fits only the own domain and what is below it."
+places = [{ file = "quayside-tool-library/src/server.ts", marker = "const deskPages = cors({", span = 5 }]

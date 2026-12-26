@@ -1,0 +1,65 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Harbour masters give out the moorings and look after the list of members.
+    function isHarbourMaster() {
+      return signedIn()
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'harbour-master';
+    }
+
+    function isProfile(data) {
+      return data.keys().hasOnly(['name', 'phone', 'boat', 'role', 'joinedAt'])
+        && data.name is string && data.name.size() > 1 && data.name.size() <= 80
+        && data.phone is string && data.phone.size() <= 30
+        && data.boat is string && data.boat.size() <= 60
+        && data.role in ['member', 'harbour-master'];
+    }
+
+    match /members/{uid} {
+      allow read: if isSelf(uid) || isHarbourMaster();
+      allow create: if isSelf(uid) && isProfile(request.resource.data)
+        && request.resource.data.role == 'member';
+      allow update: if isSelf(uid) && isProfile(request.resource.data)
+        && request.resource.data.role == resource.data.role;
+      allow update: if isHarbourMaster() && isProfile(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
+      allow delete: if isSelf(uid);
+    }
+
+    // Who lies where this season.
+    match /moorings/{berth} {
+      allow read: if signedIn();
+      allow write: if isHarbourMaster();
+    }
+
+    // A crew belongs to the member who starts it. That skipper says who sails along.
+    match /crews/{crewId} {
+      function roleIn(crew) {
+        return crew.data.roles[request.auth.uid];
+      }
+
+      function isCrew(data) {
+        return data.keys().hasOnly(['name', 'roles'])
+          && data.name is string && data.name.size() > 1 && data.name.size() <= 60
+          && data.roles is map && data.roles.size() <= 12;
+      }
+
+      allow read: if signedIn() && roleIn(resource) in ['skipper', 'hand'];
+      allow create: if signedIn() && isCrew(request.resource.data)
+        && request.resource.data.roles.keys().hasOnly([request.auth.uid])
+        && roleIn(request.resource) == 'skipper';
+      allow update: if signedIn() && isCrew(request.resource.data)
+        && roleIn(resource) == 'skipper';
+      allow delete: if signedIn() && roleIn(resource) == 'skipper';
+    }
+  }
+}

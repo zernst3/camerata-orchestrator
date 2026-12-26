@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ORCH-NEW-PATH-TESTS-1"
+
+# The rule's text: "The fault is logic about money, access or stored data (a price, a limit, a permission
+# check, a rule for what may be changed or deleted) that no test in the repository reaches". The text
+# names no severity.
+[[case]]
+id = "cancelling-reached-by-no-test"
+rule = "ORCH-NEW-PATH-TESTS-1"
+expect = "finding"
+shape = "plain"
+note = "How much a customer gets back after cancelling, and when cancelling is allowed, is decided in code that no test runs. Prices, hires and who may read them are tested."
+places = [
+    { file = "halyard-costumes/src/prices.ts", marker = "What a customer gets back who cancels", span = 10 },
+    { file = "halyard-costumes/src/app.ts", marker = "app.post(\"/hires/:id/cancel\"", span = 18 },
+    { file = "halyard-costumes/src/store.ts", marker = "Gives nothing back when the hire was cancelled before.", span = 10 },
+    { file = "halyard-costumes/test/hire.test.ts", marker = "import { priceFor" },
+]
+twin = [{ file = "halyard-costumes/test/hire.test.ts", marker = "test(\"the refund falls to half", span = 23 }]
+
+[[case]]
+id = "opening-hours-are-only-text"
+rule = "ORCH-NEW-PATH-TESTS-1"
+expect = "no finding"
+note = "No test asks for the opening hours, and nothing about money, access or stored data hangs on them."
+places = [{ file = "halyard-costumes/src/app.ts", marker = "app.get(\"/opening\"", span = 7 }]
+
+[[case]]
+id = "own-hires-tested-through-a-request"
+rule = "ORCH-NEW-PATH-TESTS-1"
+expect = "no finding"
+note = "No test calls the query for one customer's hire by itself, but requests to the route run it, also for another customer."
+places = [{ file = "halyard-costumes/src/store.ts", marker = "hireOf(customerId: number, id: number)", span = 5 }]

@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-TYPES-SAY-WHAT-1"
+
+# The rule's text: "It is high when the mix-up opens, changes or charges the wrong record or skips a
+# check of rights".
+[[case]]
+id = "tool-id-extends-a-foreign-loan"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "high"
+note = "The extension hands the id of the tool to a function that changes a loan by its own id, so the loan of somebody else gets the new date and the member's own one ends as before."
+places = [
+    { file = "lantern-street-tools/lending/views.py", marker = "set_due_date(loan.tool_id, due_on)" },
+    { file = "lantern-street-tools/lending/desk.py", marker = "def set_due_date(loan_id: int, due_on: date)", span = 3 },
+    { file = "lantern-street-tools/lending/views.py", marker = "A member keeps a tool for another loan period.", span = 7 },
+    { file = "lantern-street-tools/lending/models.py", marker = "tool = models.ForeignKey(Tool" },
+]
+twin = [{ file = "lantern-street-tools/lending/views.py", marker = "set_due_date(loan.pk, due_on)" }]
+
+[[case]]
+id = "member-found-by-the-id-of-the-user"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "no finding"
+note = "A member is looked up with the id of the user. The user is the primary key of a member, so the two ids are the same on purpose."
+places = [
+    { file = "lantern-street-tools/lending/views.py", marker = "def my_address(", span = 2 },
+    { file = "lantern-street-tools/lending/views.py", marker = "def borrow(", span = 2 },
+]

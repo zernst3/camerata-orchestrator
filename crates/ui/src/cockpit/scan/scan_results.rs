@@ -107,28 +107,29 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // submit, walk away, poll). Job sends "auto", so it batches on the API backend too.
     // AUTO-SELECTED by the scan's scale; the user can override.
     let recommended_mode = recommend_scan_mode(&report);
-    let mut audit_mode = use_signal(|| recommended_mode.clone());
-    // Thorough calibration (#51): opt-in, costs more AI. Off by default.
+    // What the operator chose for the run, kept while another screen is open.
+    let mut run_choices = use_run_choices(&project_id);
+    let choices = run_choices.get();
+    let audit_mode = choices.mode.clone().unwrap_or(recommended_mode.clone());
     // Full scan: when ON, ignore the incremental cache and re-audit every file. Off by default
     // (so re-scans are incremental — only changed files cost AI tokens). The first scan of a
     // project is full regardless (no cache yet).
-    let mut audit_full_scan = use_signal(|| false);
+    let audit_full_scan = choices.full;
     // Spend limit (USD): blank = none. The run stops between passes once actual spend reaches
     // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
-    let mut audit_spend_limit =
-        use_signal(|| camerata_ui_core::scan::DEFAULT_SPEND_LIMIT_TEXT.to_string());
+    let audit_spend_limit = choices.spend_limit.clone();
     // Deep security review tier (#55): opt-in, the most expensive tier.
     // Runs three extra whole-repo passes (SOC-2 gap analysis, deep security audit,
     // threat model) after the standard audit and attaches the results as `report.deep`.
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
-    let mut audit_deep = use_signal(|| false);
+    let audit_deep = choices.deep;
     // The pre-flight of the inspection the operator asked for, and that inspection, held until
     // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
-    let mut checks = use_signal(|| camerata_ui_core::scan::inspection_run::ChecksToRun::All);
+    let checks = choices.checks;
     // pw/cockpit-ui Feature 5: feature-flag map. Controls per-feature affordances —
     // SOC-2 section visibility, deep-export scope. Fetched once on mount; degrades
     // gracefully (all flags default to false) when the server is old.
@@ -1881,6 +1882,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             CustomRulesPanel { all_repos: report.repos.clone() }
             {
                 let repos_audit = report.repos.clone();
+                let recommended_audit = recommended_mode.clone();
                 // Per-repo binding drives RECOMMENDATION (pre-selection), NOT visibility: every
                 // repo's table shows the WHOLE rule library so the architect can manually add
                 // ANY rule to ANY repo. (Filtering visibility by the repo binding hid rules that
@@ -1929,7 +1931,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
-                        floor_on: checks().flags().1,
+                        floor_on: checks.flags().1,
                         on_exclude: {
                             let exclude_pid = project_id.clone();
                             EventHandler::new(move |(repo, path): (String, String)| {
@@ -1970,17 +1972,18 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         },
                         on_audit: move |rules: Vec<SelectedAuditRule>| {
                             let repos = repos_audit.clone();
-                            let mode = audit_mode();
+                            let choices = run_choices.get();
+                            let mode = choices.mode.unwrap_or(recommended_audit.clone());
                             // The checks the operator picked, as the two request flags.
-                            let (ai, det) = checks().flags();
-                            let deep = audit_deep() && ai;
+                            let (ai, det) = choices.checks.flags();
+                            let deep = choices.deep && ai;
                             // The Agent finder always inspects every file; the Engine finder
                             // is incremental unless Full inspection is ticked (only files
                             // changed since the last inspection cost AI tokens).
-                            let incremental = camerata_ui_core::scan::inspection_run::incremental_flag(finder, audit_full_scan());
+                            let incremental = camerata_ui_core::scan::inspection_run::incremental_flag(finder, choices.full);
                             // A spend limit that is not a positive number stops the scan from
                             // starting (and says why) rather than silently running unlimited.
-                            let max_cost = match camerata_ui_core::scan::parse_spend_limit(&audit_spend_limit()) {
+                            let max_cost = match camerata_ui_core::scan::parse_spend_limit(&choices.spend_limit) {
                                 Ok(v) => v,
                                 Err(msg) => {
                                     job_failed_message.set(Some(msg));
@@ -2036,35 +2039,35 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 p { class: "scan-section-sub", "Tick the rules above, then press \u{201c}Inspect code against selected rules\u{201d}." }
                 InspectionRunControls {
                     finder,
-                    checks: checks(),
+                    checks: checks,
                     on_checks: move |c| {
-                        checks.set(c);
+                        run_choices.change(|r| r.checks = c);
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    run_mode: audit_mode(),
+                    run_mode: audit_mode.clone(),
                     recommended_mode: recommended_mode.clone(),
                     on_run_mode: move |m: String| {
-                        audit_mode.set(m);
+                        run_choices.change(|r| r.mode = Some(m));
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    full_ticked: audit_full_scan(),
+                    full_ticked: audit_full_scan,
                     on_full: move |v| {
-                        audit_full_scan.set(v);
+                        run_choices.change(|r| r.full = v);
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    spend_limit: audit_spend_limit(),
+                    spend_limit: audit_spend_limit.clone(),
                     on_spend_limit: move |v: String| {
-                        audit_spend_limit.set(v);
+                        run_choices.change(|r| r.spend_limit = v);
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    deep_available: feature_flags.soc2 && checks().uses_a_model(),
-                    deep: audit_deep(),
+                    deep_available: feature_flags.soc2 && checks.uses_a_model(),
+                    deep: audit_deep,
                     on_deep: move |v| {
-                        audit_deep.set(v);
+                        run_choices.change(|r| r.deep = v);
                         preflight.set(None);
                         pending_start.set(None);
                     },
@@ -2144,7 +2147,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 // the Engine finder's figure, or the Agent finder's (never the Engine's).
                 if report.code_chars > 0 {
                     {
-                        let uses_model = checks().uses_a_model();
+                        let uses_model = checks.uses_a_model();
                         // The Finder model the project uses, named on the Agent estimate.
                         let finder_model_name = camerata_api_types::project::model_display_name(
                             active_project
@@ -2164,7 +2167,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 &repo_sizes.read().clone(),
                                 &repo_selection.read().clone(),
                                 selected_count(),
-                                &audit_mode(),
+                                &audit_mode,
                                 backend,
                                 &finder_model_name,
                             )
@@ -2176,10 +2179,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 &repo_sizes.read().clone(),
                                 &repo_selection.read().clone(),
                                 selected_count(),
-                                &audit_mode(),
+                                &audit_mode,
                                 backend,
-                                camerata_ui_core::scan::inspection_run::incremental_flag(finder, audit_full_scan()),
-                                audit_deep(),
+                                camerata_ui_core::scan::inspection_run::incremental_flag(finder, audit_full_scan),
+                                audit_deep,
                             )
                         };
                         // ACTUAL, once the inspection finished and the backend reported usage.

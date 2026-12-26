@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
+
+# The rule's text: "Only a mix is worth a note, and a low one: some integration tests of the same package in such
+# a folder and others of the same kind next to the source, with no reason to see." Both sides of a case hold the
+# same files, so the twin can't move the whole file. It moves the tests that need the database into the folder,
+# and the file next to the source keeps unit tests.
+[[case]]
+id = "waitlist-tests-against-the-database-next-to-the-source"
+rule = "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The waitlist's tests start a Postgres and are next to the source. The enrolment's tests need the same Postgres and are in tests/integration."
+places = [
+  { file = "raku-and-wheel/src/workshops.test.ts", marker = "import { itWithDatabase as it } from \"../tests/integration/database.js\";", span = 37 },
+  { file = "raku-and-wheel/tests/integration/enrolment.test.ts", marker = "import { itWithDatabase as it } from \"./database.js\";", span = 31 },
+]
+twin = [
+  { file = "raku-and-wheel/src/workshops.test.ts", marker = "waitlist: async ({}, use) => use(new MemoryWaitlist())," },
+  { file = "raku-and-wheel/tests/integration/enrolment.test.ts", marker = "describe(\"the waitlist\", () => {" },
+]
+
+[[case]]
+id = "unit-tests-next-to-the-source"
+rule = "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
+expect = "no finding"
+note = "Unit tests of a function without any database, next to its source. The rule is about integration tests alone."
+places = [{ file = "raku-and-wheel/src/workshops.test.ts", marker = "test(\"lets a small party go ahead", span = 8 }]

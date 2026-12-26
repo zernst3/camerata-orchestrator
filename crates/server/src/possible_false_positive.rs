@@ -79,16 +79,16 @@ fn is_deterministic(f: &Finding) -> bool {
 /// Whether the agent finder wrote `f`: a problem (it carries the finder's captures) or one of its
 /// open questions. These rows carry no confidence, so they would read as deterministic; they are
 /// model rows. They are also all held for review by construction (`needs_review`), which says
-/// nothing about doubt, and the model's own rating stands except for the R-8 raise.
+/// nothing about doubt.
 pub fn is_agent_row(f: &Finding) -> bool {
     use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
     f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
         || f.captures.contains_key(FINDER_PIECE_CAPTURE)
-        || f.rule_id == "AI-OPEN-QUESTION"
+        || f.rule_id == crate::ai_audit::OPEN_QUESTION_RULE
 }
 
 /// Whether the reviewer added `f` by hand: the engine has nothing to doubt about it.
-fn is_reviewer_added(f: &Finding) -> bool {
+pub(crate) fn is_reviewer_added(f: &Finding) -> bool {
     f.captures
         .get(crate::report_export::overlay::PROVENANCE_CAPTURE)
         .is_some_and(|v| v == crate::report_export::overlay::REVIEWER_PROVENANCE)
@@ -234,9 +234,12 @@ fn is_secret(f: &Finding) -> bool {
 }
 
 /// (c) The row is in test or fixture code, and it is not about a secret: a real secret committed
-/// in a test still counts.
+/// in a test still counts. Neither is it a row of a rule about tests, whose faults are in test code
+/// by nature.
 fn in_test_code_only(f: &Finding) -> bool {
-    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path)) && !is_secret(f)
+    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path))
+        && !is_secret(f)
+        && !crate::ai_audit::is_test_rule_row(f)
 }
 
 /// (d) The model judged the row a departure from a convention the codebase follows, and a corpus
@@ -294,14 +297,17 @@ fn finder_unsure(f: &Finding) -> bool {
         .is_some_and(|v| v == "unsure")
 }
 
-/// (f) for an agent row: the model's own rating stands, so only a recorded raise (the R-8
-/// unauthenticated-access floor) lifted the severity above it. A severity the reviewer set is the
-/// reviewer's own.
+/// (f) for an agent row: a wording floor (R-8, unauthenticated access) lifted the severity above
+/// the model's rating. A raise to the rule's own minimum is no doubt: the rule decides the severity
+/// (owner decision 2026-12-25). A severity the reviewer set is the reviewer's own.
 fn agent_severity_raised(f: &Finding) -> bool {
     !crate::report_export::overlay::reviewer_edited_field(f, EditField::Severity)
         && crate::severity_bounds::recorded_adjustments(f)
             .iter()
-            .any(|n| n.starts_with("severity raised from "))
+            .any(|n| {
+                n.starts_with("severity raised from ")
+                    && !camerata_rules::severity_bounds::is_min_severity_note(n)
+            })
 }
 
 #[cfg(test)]

@@ -1,0 +1,16 @@
+{
+  "name": "copperbeech-climbing",
+  "version": "4.0.2",
+  "private": true,
+  "type": "commonjs",
+  "main": "src/passes.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "jest"
+  },
+  "devDependencies": {
+    "jest": "30.5.2"
+  }
+}

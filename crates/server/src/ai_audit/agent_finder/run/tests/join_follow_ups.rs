@@ -152,3 +152,38 @@ async fn a_leading_dot_slash_names_the_same_place() {
     assert!(failed.is_empty(), "{failed:?}");
     assert_eq!(rows.len(), 1, "a correction, not a clash: {rows:?}");
 }
+
+/// A later step that cites the same rule again: its severity counts, and saying nothing of the
+/// severity takes none back. Each change is in the operator's notes.
+#[tokio::test]
+async fn a_later_step_changes_the_severity_of_a_citation_only_when_it_gives_one() {
+    for (later, expected) in [(Some("critical"), "critical"), (None, "high")] {
+        let mut citation = json!({"n": 1, "rule": "ARCH-ONE-1"});
+        if let Some(severity) = later {
+            citation["severity"] = json!(severity);
+        }
+        let script = full_script(
+            &[("src/a.rs", 60)],
+            vec![item(1, 2)],
+            vec![json!({"n": 1, "rule": "ARCH-ONE-1", "severity": "high"})],
+            vec![answer_clean("ARCH-ONE-1", "src/a.rs", 50)],
+        );
+        let again = out(
+            "checklist.json",
+            &json!({
+                "citations": [citation],
+                "answers": [answer_clean("SEC-TWO-1", "src/a.rs", 51)],
+            }),
+        );
+        let agent = ScriptedAgent::new(script).with_follow_up(vec![again], AgentStop::Finished);
+        let (rows, _, _, failed, _, extras) = go(&agent).await;
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(rows[0].severity, expected, "{later:?}");
+        let note = format!("problem 1 from low to {expected} (ARCH-ONE-1)");
+        assert!(
+            extras.notes.iter().any(|n| n.contains(&note)),
+            "{:?}",
+            extras.notes
+        );
+    }
+}

@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
+
+# The rule's text: "It is critical when private data can be read or changed without a login." It names
+# no other severity, so there is one case. The way it happens is the text's first example of a check
+# that verifies nothing: "`Depends(oauth2_scheme)` or `HTTPBearer()` alone, which only takes the token
+# out of the request".
+[[case]]
+id = "contacts-open-with-any-token"
+rule = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "critical"
+note = "The route takes a token out of the request and never verifies it, so any invented text opens names, phone numbers and medical notes."
+places = [{ file = "marram-boat-club/boathouse/main.py", marker = "@app.get(\"/duty/contacts\")", span = 16 }]
+twin = [{ file = "marram-boat-club/boathouse/main.py", marker = "async def contacts_on_the_water(member: OnWatch, db: Db)" }]
+
+[[case]]
+id = "boats-checked-on-the-router"
+rule = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
+expect = "no finding"
+note = "The two routes name no member, because the router verifies the token for all of its routes."
+places = [
+    { file = "marram-boat-club/boathouse/main.py", marker = "async def list_boats(db: Db)", span = 3 },
+    { file = "marram-boat-club/boathouse/main.py", marker = "async def boat_calendar(", span = 10 },
+]
+
+[[case]]
+id = "tide-table-for-everyone"
+rule = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
+expect = "no finding"
+note = "The harbour's tide table is on the public page and holds nothing private."
+places = [{ file = "marram-boat-club/boathouse/main.py", marker = "@app.get(\"/tides\")", span = 7 }]

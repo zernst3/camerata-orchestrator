@@ -8,7 +8,8 @@
 //!    `AI-` id is never in a native family;
 //! 3. the same place ([`same_place`]): the same resolved line, or lines within
 //!    [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] where the snippets share a captured object or
-//!    one contains the other.
+//!    one contains the other. A row that was moved to where its quote starts is held to the line
+//!    the model named as well, unless both have the same title.
 //!
 //! The rules of one [`crate::one_speaker`] group count as one family here and nowhere else: they
 //! judge the same code from another side. A place gets at most one row of a group, the earliest of
@@ -33,12 +34,12 @@ use crate::ai_audit::{
     asserted_rank, cap_placeholder_severity, class_rank, confidence_rank, dedup_snippet_key,
     finding_class, finding_origin, inherit_fix, is_placeholder_secret_row, is_secret_rule,
     kind_actionability_rank, kinds_merge_compatible, record_severity_adjustment, same_credential,
-    same_snippet, severity_rank, shared_captured_object, Origin, MIN_MERGE_SNIPPET,
-    OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
+    same_snippet, severity_rank, shared_captured_object, told_alike, told_line, Origin,
+    MIN_MERGE_SNIPPET, OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
 use crate::conventions::row_range;
 use crate::onboard::evidence_check::{
-    EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
+    is_marked_model_written, EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
 use crate::onboard::Finding;
 use crate::one_speaker::speaker;
@@ -145,13 +146,18 @@ fn eligible(f: &Finding) -> bool {
 /// Condition 3 of 3A.1 (the one the repeatability pass shares): the same resolved line, or lines
 /// within the window where the snippets share a captured object or one contains the other.
 pub fn same_place(a: &Finding, b: &Finding) -> bool {
-    if a.repo != b.repo || a.path != b.path || a.line == 0 || b.line == 0 {
+    same_place_at(a, a.line, b, b.line)
+}
+
+/// [`same_place`] with `a` at `line_a` and `b` at `line_b`.
+fn same_place_at(a: &Finding, line_a: usize, b: &Finding, line_b: usize) -> bool {
+    if a.repo != b.repo || a.path != b.path || line_a == 0 || line_b == 0 {
         return false;
     }
-    if a.line == b.line {
+    if line_a == line_b {
         return true;
     }
-    if a.line.abs_diff(b.line) > SEMANTIC_MERGE_WINDOW {
+    if line_a.abs_diff(line_b) > SEMANTIC_MERGE_WINDOW {
         return false;
     }
     if shared_captured_object(a, b) {
@@ -167,6 +173,17 @@ pub fn same_place(a: &Finding, b: &Finding) -> bool {
 fn identical(a: &Finding, b: &Finding) -> bool {
     if !kinds_merge_compatible(a, b) || !same_place(a, b) {
         return false;
+    }
+    // Two findings of one function often both quote all of it. So of two rows the model wrote, only
+    // the line it named or the title says that they are one when a quote has several lines or moved
+    // a row. The row of a check has a title of its own, so there the place the model named decides.
+    let moved = told_line(a) != a.line || told_line(b) != b.line;
+    let long_quote = [a, b].iter().any(|f| f.snippet.trim().contains('\n'));
+    if (moved || long_quote) && !told_alike(a, b) {
+        let both_told = is_marked_model_written(a) && is_marked_model_written(b);
+        if both_told || (moved && !same_place_at(a, told_line(a), b, told_line(b))) {
+            return false;
+        }
     }
     // Two secrets are one finding only when they are the same credential: "both are a leaked
     // secret" and "a few lines apart" prove nothing, and a collapse lets one decision dispose of
@@ -411,6 +428,7 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
                     folded_rows.push(src.clone());
                 }
                 carry_stage1_record(&mut row, &src);
+                crate::ai_audit::note_sure_twin(&mut row, &src);
                 // A source nobody doubted folded into a doubted survivor, or a survivor nobody
                 // doubted that took a doubted source's record, makes the row undoubted for
                 // severity (the raise below stands) and holds it (R-7).

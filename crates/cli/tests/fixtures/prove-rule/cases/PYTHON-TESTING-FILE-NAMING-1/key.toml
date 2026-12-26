@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-TESTING-FILE-NAMING-1"
+
+# The rule's text names no severity, so the key states none (the rule's own limit is medium). The fault
+# is its example for any settings: "two tests with the same name in one file or one class, where the
+# second replaces the first and the first never runs."
+[[case]]
+id = "second-catamaran-test-replaces-the-first"
+rule = "PYTHON-TESTING-FILE-NAMING-1"
+expect = "finding"
+shape = "plain"
+note = "Two tests of the catamaran's fee have one name, so only the second runs and the fee without power is never checked."
+places = [
+    { file = "gannet-marina/tests/test_fees.py", marker = "check_fee(\"46.80\", stay(\"11.4\", hull=Hull.CATAMARAN))" },
+    { file = "gannet-marina/tests/test_fees.py", marker = "check_fee(\"51.30\", stay(\"11.4\", hull=Hull.CATAMARAN, power=True))" },
+]
+twin = [{ file = "gannet-marina/tests/test_fees.py", marker = "def test_power_is_not_multiplied_for_a_catamaran():" }]
+
+[[case]]
+id = "unittest-class-with-its-own-name"
+rule = "PYTHON-TESTING-FILE-NAMING-1"
+expect = "no finding"
+note = "The class name begins with no Test, but it is a unittest.TestCase, which pytest collects under any name."
+places = [{ file = "gannet-marina/tests/test_fees.py", marker = "class DayVisits(unittest.TestCase):", span = 12 }]
+
+[[case]]
+id = "helper-with-checks-that-tests-call"
+rule = "PYTHON-TESTING-FILE-NAMING-1"
+expect = "no finding"
+note = "A function with checks and no test name, which the tests call."
+places = [{ file = "gannet-marina/tests/test_fees.py", marker = "def check_fee(expected: str, visit: Stay) -> None:", span = 4 }]

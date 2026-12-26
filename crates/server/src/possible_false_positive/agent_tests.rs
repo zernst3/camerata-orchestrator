@@ -131,7 +131,18 @@ fn a_raise_recorded_on_an_agent_row_is_severity_from_a_floor() {
     );
     assert!(reasons(&raised).contains(&FpReason::SeverityFromRuleMinimum));
 
-    // No recorded raise: the model's own rating stands.
+    // A raise to the rule's own minimum: the rule decides the severity, so it is no doubt.
+    let mut minimum = agent_row();
+    minimum.captures.insert(
+        SEVERITY_ADJUSTMENTS_CAPTURE.to_string(),
+        format!(
+            "severity raised from medium to high: {}",
+            camerata_rules::severity_bounds::MIN_SEVERITY_REASON
+        ),
+    );
+    assert!(!reasons(&minimum).contains(&FpReason::SeverityFromRuleMinimum));
+
+    // No recorded raise.
     assert!(!reasons(&agent_row()).contains(&FpReason::SeverityFromRuleMinimum));
 
     // A lowering is not a raise.

@@ -34,6 +34,9 @@ mod cleanup;
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
+/// Words that sound like a certificate: a warning before the export, and a window to change them.
+#[path = "clickthrough/export_words.rs"]
+mod export_words;
 /// #1133: an undecided high blocks the export until it is decided.
 #[path = "clickthrough/major_held.rs"]
 mod major_held;
@@ -132,6 +135,10 @@ mod import_overwrite_toast;
 /// #1558: the chat panel's context list stays bounded; a new chat uses the router.
 #[path = "clickthrough/chat_panel.rs"]
 mod chat_panel;
+
+/// Fast typing while the app redraws a field late keeps every letter.
+#[path = "clickthrough/fast_typing.rs"]
+mod fast_typing;
 /// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
 #[path = "clickthrough/inspection_places.rs"]
 mod inspection_places;

@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-DB-INDEX-2"
+
+# The rule's text names no severity. Only its ceiling, medium, stands in the rule's file.
+[[case]]
+id = "due-messages-looked-for-in-all-messages"
+rule = "SQL-DB-INDEX-2"
+expect = "finding"
+shape = "split over files"
+note = "Every fifteen seconds the service looks for the few messages that are due, in a table that keeps every message ever sent. No index has due_at or sent_at."
+places = [
+    { file = "millpond-dental/db/schema.sql", marker = "CREATE TABLE messages (", span = 10 },
+    { file = "millpond-dental/dental/reminders.py", marker = "SELECT m.id, m.kind, a.starts_at, p.mobile", span = 12 },
+]
+twin = [{ file = "millpond-dental/db/schema.sql", marker = "CREATE INDEX messages_waiting_idx ON messages (due_at)" }]
+
+[[case]]
+id = "figures-once-a-year"
+rule = "SQL-DB-INDEX-2"
+expect = "no finding"
+note = "The office starts this report by hand once a year, and it reads a whole year of appointments."
+places = [{ file = "millpond-dental/dental/figures.py", marker = "SELECT treatment, count(*), count(cancelled_at)", span = 5 }]

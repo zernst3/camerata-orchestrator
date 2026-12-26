@@ -288,17 +288,23 @@ fn a_floor_raised_row_the_reviewer_then_rated_carries_the_floor_quietly() {
 }
 
 #[test]
-fn an_agent_finder_row_carries_no_floor_because_the_rule_minimum_is_guidance_for_it() {
+fn an_agent_finder_row_shows_the_rule_minimum_that_raised_it_except_in_test_code() {
     let set = corpus(|r| r.min_severity = Some("high".to_string()));
     let mut f = row(RULE, "src/a.rs", 7, "low");
     f.captures.insert(
         crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE.to_string(),
         "1".to_string(),
     );
+    let mut in_test = f.clone();
+    in_test.in_test = true;
     let r = shown(f, &set);
-    assert_eq!(r.severity, "low", "the floor never raised it");
+    assert_eq!(r.severity, "high", "the floor raised it");
+    assert_eq!(view(&r).floor.as_deref(), Some("high"));
+    assert_eq!(view(&r).applied.len(), 1);
+    let r = shown(in_test, &set);
+    assert_eq!(r.severity, "low", "the engine holds test code at low");
     assert_eq!(r.severity_bounds, None);
-    // The same rule's ordinary row does carry its floor.
+    // An ordinary row under the same rule carries its floor too.
     let r = shown(row(RULE, "src/a.rs", 7, "high"), &set);
     assert_eq!(view(&r).floor.as_deref(), Some("high"));
 }

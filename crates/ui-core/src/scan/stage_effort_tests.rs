@@ -310,33 +310,72 @@ fn the_rule_fit_judge_and_the_duplicate_check_are_priced_from_the_assumed_proble
     assert!(none.total() < base.total());
 }
 
-/// The duplicate check sends at least one call for every file holding a candidate pair, so the
-/// estimate prices one call per assumed problem, each at the size its clip limits allow (13,000
-/// input and 2,000 output tokens), never one call per twenty problems. The problems here are
-/// spread over the 120 files of the repo.
+/// The duplicate check is priced by what recorded runs needed: a call for about ten problems, of
+/// about 4,000 input and 250 output tokens, and the ceiling by the highest figures of any run.
 #[test]
-fn the_duplicate_check_prices_one_call_per_assumed_problem_sized_from_the_clip_limits() {
+fn the_duplicate_check_is_priced_by_what_recorded_runs_needed() {
     let m = models();
     let dup = m.duplicate_check.unwrap();
     let problems = estimated_sites(&repo(), "parallel", ProjectBackend::Api);
-    assert!(problems > DUPLICATE_CHECK_PAIRS_PER_CALL, "{problems}");
     let d = estimate_run_stage_dollars(&repo(), "parallel", &m, flags(RunEfforts::default()));
-    let want = problems as f64
-        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL * dup.price_in
-            + DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL * dup.price_out)
+    let want = DUPLICATE_CHECK_FIT.calls(problems) as f64
+        * (DUPLICATE_CHECK_FIT.input_tokens_per_call * dup.price_in
+            + DUPLICATE_CHECK_FIT.output_tokens_per_call * dup.price_out)
         / 1_000_000.0;
     assert!(
         (d.duplicate_check - want).abs() < 1e-9,
         "{} vs {want} for {problems} assumed problems",
         d.duplicate_check
     );
-    assert_eq!(
-        DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, 13_000.0,
-        "one full call's input from the clip limits"
-    );
-    let old = problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL) as f64
-        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL * dup.price_in
-            + DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL * dup.price_out)
-        / 1_000_000.0;
-    assert!(d.duplicate_check > old, "never the old under-count");
+}
+
+/// The recorded runs the fit was made from, as calls, input and output tokens of the duplicate check
+/// and the batches of the fix stage (up to 25 problems each): of the runs together, the figure is
+/// not under what they cost and not over twice of it; no single run cost more than the high figure.
+#[test]
+fn the_duplicate_check_fit_holds_for_the_recorded_runs() {
+    const RUNS: [(usize, f64, f64, usize); 21] = [
+        (17, 56_894.0, 3_197.0, 7),
+        (15, 48_293.0, 2_666.0, 6),
+        (26, 134_696.0, 8_570.0, 10),
+        (11, 36_207.0, 2_217.0, 6),
+        (32, 109_592.0, 6_189.0, 14),
+        (23, 73_397.0, 4_797.0, 10),
+        (47, 203_520.0, 12_882.0, 21),
+        (19, 60_252.0, 2_905.0, 7),
+        (10, 31_260.0, 1_657.0, 6),
+        (14, 45_440.0, 2_480.0, 7),
+        (30, 163_892.0, 10_603.0, 16),
+        (16, 41_883.0, 2_129.0, 6),
+        (10, 32_084.0, 1_674.0, 5),
+        (9, 25_478.0, 1_970.0, 5),
+        (14, 80_586.0, 5_556.0, 9),
+        (8, 20_469.0, 1_090.0, 4),
+        (18, 64_689.0, 3_576.0, 7),
+        (26, 99_545.0, 5_536.0, 8),
+        (31, 202_013.0, 13_503.0, 12),
+        (18, 64_126.0, 4_709.0, 7),
+        (22, 71_228.0, 4_354.0, 14),
+    ];
+    let dup = models().duplicate_check.unwrap();
+    let dollars = |tin: f64, tout: f64| (tin * dup.price_in + tout * dup.price_out) / 1_000_000.0;
+    let priced = |fit: &DuplicateCheckFit, batches: usize| {
+        let calls = fit.calls(batches * 25) as f64;
+        dollars(
+            calls * fit.input_tokens_per_call,
+            calls * fit.output_tokens_per_call,
+        )
+    };
+    let mut paid = 0.0;
+    let mut quoted = 0.0;
+    for (calls, tin, tout, batches) in RUNS {
+        let cost = dollars(tin, tout);
+        paid += cost;
+        quoted += priced(&DUPLICATE_CHECK_FIT, batches);
+        assert!(
+            cost <= priced(&DUPLICATE_CHECK_FIT_HIGH, batches),
+            "{calls} calls cost {cost}"
+        );
+    }
+    assert!((paid..=2.0 * paid).contains(&quoted), "{quoted} for {paid}");
 }

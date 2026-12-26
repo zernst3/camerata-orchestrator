@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RULES-RECURSIVE-WILDCARD-1"
+
+# The rule's text: "critical when private data can be read or everything can be changed without a
+# login, high when that takes an account or when only a part can be changed, and medium when nothing
+# private is open and nothing can be changed." The wildcard opens the reports on the trails (dry,
+# muddy, icy), which the rule beneath it keeps for people with an account. It gives no write.
+[[case]]
+id = "reports-open-below-the-trail"
+rule = "FIREBASE-RULES-RECURSIVE-WILDCARD-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The wildcard under the trails lets everyone read, so the rule that asks for an account before the reports refuses nobody."
+places = [
+    { file = "cragfoot-trails/firestore.rules", marker = "match /trails/{path=**} {", span = 3 },
+    { file = "cragfoot-trails/firestore.rules", marker = "match /trails/{trailId}/reports/{reportId} {", span = 2 },
+]
+twin = [
+    { file = "cragfoot-trails/firestore.rules", marker = "match /trails/{trailId} {", span = 3 },
+    { file = "cragfoot-trails/firestore.rules", marker = "match /trails/{trailId}/pictures/{pictureId} {", span = 3 },
+]
+
+[[case]]
+id = "wardens-reach-every-document"
+rule = "FIREBASE-RULES-RECURSIVE-WILDCARD-1"
+expect = "no finding"
+note = "A wildcard over the whole database that lets in only the wardens, by a claim. The rules beneath it give others more and refuse nobody whom it lets in by mistake."
+places = [{ file = "cragfoot-trails/firestore.rules", marker = "match /{anything=**} {", span = 3 }]

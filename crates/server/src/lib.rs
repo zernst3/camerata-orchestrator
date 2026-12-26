@@ -127,6 +127,7 @@ pub mod dev_implement_run;
 pub mod efficiency {
     pub use camerata_api_types::efficiency::{EfficiencyConfig, EFFICIENCY_ENV};
 }
+pub(crate) mod client_wording;
 pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
@@ -1969,6 +1970,11 @@ fn router_listening_on(
         .route(
             "/api/projects/:id/edits",
             get(crate::edits::routes::get_edits).post(crate::edits::routes::post_edit),
+        )
+        .route(
+            "/api/projects/:id/client-texts",
+            get(crate::edits::routes::get_client_texts)
+                .post(crate::edits::routes::post_client_texts),
         )
         .route(
             "/api/projects/:id/edits/split",
@@ -5088,6 +5094,10 @@ fn reviewed_before_recheck(
         ),
     };
     let active_edits = edits.iter().filter(|e| e.is_active()).cloned().collect();
+    // Words for the client, not the state of an inspection: the ones that hold now, for an earlier
+    // inspection too.
+    let texts = state.edits.client_texts(project_id);
+    let decisions = crate::client_wording::with_client_reasons(decisions, &texts);
     let reviewed = crate::report_export::apply_overlay_with_standards(
         sealed,
         &decisions,
@@ -5102,13 +5112,12 @@ fn reviewed_before_recheck(
     );
     // An earlier inspection is read from its own records only: the legacy dispositions a request
     // carries are today's.
-    Ok(
-        if as_of.is_some() || decisions.iter().any(|d| d.is_active()) {
-            reviewed
-        } else {
-            reviewed.with_legacy_dispositions(effective.map)
-        },
-    )
+    let reviewed = if as_of.is_some() || decisions.iter().any(|d| d.is_active()) {
+        reviewed
+    } else {
+        reviewed.with_legacy_dispositions(effective.map)
+    };
+    Ok(reviewed.with_client_texts(&texts))
 }
 
 /// `camerata-inspection-{repo-slug}-{short-sha}` (no extension) — the shared filename stem for
@@ -5322,12 +5331,13 @@ async fn export_product(
             }
         }
     }
+    let words_left = crate::client_wording::words_left(&released.report);
     let stem = released.stem;
     let zip_bytes = released.bytes;
 
     let filename = format!("{stem}.zip");
 
-    (
+    let mut response = (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/zip".to_string()),
@@ -5342,7 +5352,19 @@ async fn export_product(
         ],
         zip_bytes,
     )
-        .into_response()
+        .into_response();
+    // A word that sounds like a certificate never stops the package; what nobody changed or
+    // accepted is said beside it.
+    if let Some(value) = words_left
+        .and_then(|left| serde_json::to_string(&left).ok())
+        .and_then(|json| header::HeaderValue::from_str(&crate::client_wording::ascii(&json)).ok())
+    {
+        response.headers_mut().insert(
+            header::HeaderName::from_static(camerata_api_types::review_view::WORDS_LEFT_HEADER),
+            value,
+        );
+    }
+    response
 }
 
 /// The 422 the export routes return when the inspection setup has no client name:

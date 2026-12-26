@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-TYPED-PATH-PARAMS-1"
+
+# The rule's text: "It is low when the visitor only sees an error page and medium when the result is
+# wrong and looks right."
+[[case]]
+id = "page-of-the-list-not-a-number"
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "With page=abc or an empty page the offset is NaN, PostgreSQL refuses the query and the visitor gets the error page."
+places = [
+    { file = "ridgeway-huts/src/site.ts", marker = "const number = Number.parseInt(" },
+    { file = "ridgeway-huts/src/site.ts", marker = "[night, region, PAGE_SIZE + 1, (number - 1) * PAGE_SIZE]," },
+]
+twin = [{ file = "ridgeway-huts/src/site.ts", marker = "const number = asked >= 1 && asked <= LAST_PAGE ? asked : 1;" }]
+
+[[case]]
+id = "night-checked-by-hand"
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+expect = "no finding"
+note = "The night is checked as a real date from today on, and anything else becomes tonight."
+places = [{ file = "ridgeway-huts/src/site.ts", marker = "function nightFrom(text: string | undefined): string {", span = 9 }]
+
+[[case]]
+id = "hut-looked-up-by-its-slug"
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+expect = "no finding"
+note = "The slug goes into the query as it came. It is a text that only looks up a record, and an unknown one gets a 404."
+places = [{ file = "ridgeway-huts/src/site.ts", marker = "[c.req.param(\"slug\")],", span = 6 }]

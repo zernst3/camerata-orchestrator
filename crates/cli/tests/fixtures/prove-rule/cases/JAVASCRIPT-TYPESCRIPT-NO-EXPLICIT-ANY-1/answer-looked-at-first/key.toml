@@ -1,0 +1,24 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1"
+
+# The rule's text: "It is medium when such a value from outside is used with no check, and low everywhere else."
+[[case]]
+id = "parcel-of-the-dispatch-service-typed-any"
+rule = "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The answer of the dispatch service is checked by the schema, and the checked value is then typed any."
+places = [{ file = "pennyfarthing-tracking/src/tracking.ts", marker = "const parcel: any =", span = 12 }]
+twin = [{ file = "pennyfarthing-tracking/src/tracking.ts", marker = "const parcel = ParcelAnswer.parse(await response.json());" }]
+
+[[case]]
+id = "any-function-with-its-reason"
+rule = "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1"
+expect = "no finding"
+note = "A type parameter that takes every function, in which unknown doesn't fit, with a comment that says so."
+places = [{ file = "pennyfarthing-tracking/src/tracking.ts", marker = "function timed<Work extends (...args: any[])" }]

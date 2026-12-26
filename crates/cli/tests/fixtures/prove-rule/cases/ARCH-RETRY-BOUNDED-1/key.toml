@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-RETRY-BOUNDED-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "gauge-asked-until-it-answers"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "finding"
+shape = "plain"
+note = "While the agency's server is down the same gauge is asked every three seconds with no end, and the other gauges are never reached."
+places = [{ file = "tarn-river-watch/src/watch.ts", marker = "for (;;) {", span = 12 }]
+twin = [
+    { file = "tarn-river-watch/src/watch.ts", marker = "for (let tries = 1; tries <= 4; tries += 1) {" },
+    { file = "tarn-river-watch/src/watch.ts", marker = "await pause(2_000 * 2 ** tries + Math.random() * 1_000);" },
+]
+
+[[case]]
+id = "worker-that-waits-for-messages"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "no finding"
+note = "The loop has no end because it waits for the next message. A message that fails is taken again at most five times, after a wait that doubles. A message that the service refuses is given up at once."
+places = [{ file = "tarn-river-watch/src/watch.ts", marker = "async function deliverMessages(): Promise<void> {", span = 31 }]
+
+[[case]]
+id = "round-every-ten-minutes"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "no finding"
+note = "A job on a schedule: the next round reads what this one could not."
+places = [{ file = "tarn-river-watch/src/watch.ts", marker = "async function watchGauges(): Promise<void> {", span = 11 }]

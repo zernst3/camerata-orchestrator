@@ -342,7 +342,55 @@ pub(crate) fn is_agent_finder_row(f: &Finding) -> bool {
         .contains_key(super::agent_finder::reply::FINDER_PROBLEM_CAPTURE)
 }
 
-/// R-8, the only floor an agent finder row still gets: unauthenticated access is at least High,
+/// Whether `f` counts under a rule of the library about tests (a test that is switched off, a test
+/// that checks nothing). A test file is where such a fault belongs, so being in one says nothing
+/// against the row: it keeps the severity its rule allows (owner decision 2026-12-25). A row under a
+/// name the model made up has no rule that says how severe it is, so it is not one of these.
+pub(crate) fn is_test_rule_row(f: &Finding) -> bool {
+    // The row of a linter keeps the linter's own name (`jest/no-disabled-tests`).
+    let ours = crate::external_tool_floor_category(&f.rule_id).unwrap_or(&f.rule_id);
+    crate::is_test_coverage_class(ours) && !crate::rule_fit::names_no_library_rule(ours)
+}
+
+/// Whether `f` is an agent finder row in a test file. Such a row stays low: a rule's minimum never
+/// raises it. Decided by the path and not by `in_test`, which the test file cap sets only on a row
+/// it lowered. The secret class keeps its rating and its minimum: a secret in a test is a secret. So
+/// does a row of a rule about tests ([`is_test_rule_row`]).
+pub(crate) fn is_agent_row_in_test_code(f: &Finding) -> bool {
+    is_agent_finder_row(f)
+        && (f.in_test || camerata_gateway::is_test_or_fixture_path(&f.path))
+        && !is_secret_class_row(f)
+        && !is_test_rule_row(f)
+}
+
+/// The rule id of the row the engine makes from a question that no later step settled.
+pub(crate) const OPEN_QUESTION_RULE: &str = "AI-OPEN-QUESTION";
+
+/// Whether the row only asks or doubts: an open question, or a problem its agent marked as unsure.
+/// Its text says "if" and "whether", so words such as "without a login" in it assert nothing. A
+/// row that took in one that asserts the same thing no longer only asks.
+fn only_asks(f: &Finding) -> bool {
+    use super::agent_finder::reply::{FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE};
+    let unsure = f
+        .captures
+        .get(FINDER_SURE_CAPTURE)
+        .is_some_and(|sure| sure == "unsure");
+    (unsure || f.rule_id == OPEN_QUESTION_RULE)
+        && !f.captures.contains_key(FINDER_SURE_TWIN_CAPTURE)
+}
+
+/// Called for every row folded into another one: a `source` that asserts what `row` only asks
+/// makes the wording floor count for `row` again.
+pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
+    if only_asks(row) && !only_asks(source) {
+        row.captures.insert(
+            super::agent_finder::reply::FINDER_SURE_TWIN_CAPTURE.to_string(),
+            "1".to_string(),
+        );
+    }
+}
+
+/// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
 /// Critical when the wording hits sensitive data, a write or a full compromise.
 fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static str, String)> {
     if !mentions_unauthenticated_or_full_compromise(text) {
@@ -374,12 +422,14 @@ fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static 
 /// anything else), then the RLS-hedge guard (which can only RAISE whatever floor is already
 /// computed, never lower it — see the combine step in `apply_severity_calibration_rule`).
 pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, String)> {
-    if !floor_may_apply(f) {
+    // Owner ruling (2026-12-25): a row that only asks keeps the severity it was given. The minimum
+    // of its rule still applies, with the severity bounds.
+    if !floor_may_apply(f) || only_asks(f) {
         return None;
     }
     let text = calibration_floor_scan_text(f);
-    // Owner ruling (2026-11-17): for an agent finder row the model's rating stands. The ONE
-    // raise kept is R-8, the unauthenticated-access floor.
+    // Owner ruling (2026-11-17): no wording floor raises an agent finder row, except R-8, the
+    // unauthenticated access floor. The rule's own minimum is applied with the severity bounds.
     if is_agent_finder_row(f) {
         return agent_row_unauthenticated_floor(f, &text);
     }
@@ -923,9 +973,11 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
     // live exposure nor takes an escalation slot ahead of production code. Decided narrowly: by
     // the row's own path (an inline test block inside a production file is not visible to a
     // row), and the secret class keeps its severity, since a real committed secret in a test
-    // file is still a real secret.
+    // file is still a real secret. A rule about tests keeps its severity too: its faults are in
+    // test files by nature, and "it does not ship" is no reason against them.
     if camerata_gateway::is_test_or_fixture_path(&f.path)
         && !is_secret_class_row(&f)
+        && !is_test_rule_row(&f)
         && severity_rank(&f.severity) > severity_rank(camerata_gateway::TEST_PATH_SEVERITY)
     {
         let was = f.severity.clone();
@@ -937,7 +989,7 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
         f.calibration_rationale = Some(format!(
             "Severity ceiling: this row is in a test file, which is not shipped. Capped from \
              {was} to {} and marked as test scope so it does not rank ahead of production code. \
-             The secret class is the exception and keeps its severity.",
+             A secret and a rule about tests are the exceptions and keep their severity.",
             camerata_gateway::TEST_PATH_SEVERITY
         ));
         return f;

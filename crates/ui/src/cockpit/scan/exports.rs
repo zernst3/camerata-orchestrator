@@ -194,6 +194,13 @@ fn DeepReportExportPanelBody(project_id: String, soc2_enabled: bool) -> Element 
     }
 }
 
+/// A package the server built, with the places that still sound like a certificate, if any.
+pub(in crate::cockpit) struct ExportedPackage {
+    pub bytes: Vec<u8>,
+    pub filename: String,
+    pub words_left: Option<camerata_api_types::review_view::WordsLeft>,
+}
+
 /// POST the product-export request (dispositions + options) and, on success, return
 /// `(zip_bytes, suggested_filename)` — the filename is read off the server's
 /// `Content-Disposition` header (`camerata-audit-{repo}-{shortsha}.zip`) so the save dialog
@@ -212,7 +219,7 @@ pub(in crate::cockpit) async fn export_product_zip(
     inspection: Option<&str>,
     dispositions: &std::collections::HashMap<String, Disposition>,
     options: &camerata_ui_core::product_export::ProductExportOptions,
-) -> Result<(Vec<u8>, String), ExportRefusal> {
+) -> Result<ExportedPackage, ExportRefusal> {
     let url = format!(
         "{}/api/projects/{}/product-export",
         crate::bff_base(),
@@ -244,8 +251,18 @@ pub(in crate::cockpit) async fn export_product_zip(
         .map(|s| s.trim_end_matches('"').to_string())
         .unwrap_or_else(|| "camerata-audit-export.zip".to_string());
 
+    let words_left = resp
+        .headers()
+        .get(camerata_api_types::review_view::WORDS_LEFT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| serde_json::from_str(s).ok());
+
     let bytes = resp.bytes().await.map_err(ExportRefusal::plain)?.to_vec();
-    Ok((bytes, filename))
+    Ok(ExportedPackage {
+        bytes,
+        filename,
+        words_left,
+    })
 }
 
 /// The inspection setup's client-name field: who the inspection is for. Saved to the project
@@ -438,10 +455,86 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     // package and the triage log share it: one record serves every export.
     let mut needs_check: Signal<Option<String>> = use_signal(|| None);
     let check_project = project_id.clone();
-    // The last export's refusal, kept for the "Reinstall <tool>" button when it is a changed
-    // Typst install (#709, #1115); cleared by the next export.
+    // The last export's refusal, shown in full until the next export, and read by the "Reinstall
+    // <tool>" button when it is a changed Typst install (#709, #1115).
     let mut export_refusal = use_signal(|| Option::<String>::None);
-
+    // The places of the last package that still sound like a certificate, until the next export.
+    let mut words_left = use_signal(|| Option::<camerata_api_types::review_view::WordsLeft>::None);
+    let (button_project, button_inspection) = (project_id.clone(), opened.clone());
+    let gate_project = project_id.clone();
+    let export = Callback::new(move |()| {
+        let pid = project_id.clone();
+        let inspection = opened.clone();
+        let disp_snapshot = dispositions.read().clone();
+        let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
+        let gate_refresh = try_consume_context::<crate::cockpit::tree::ShellRefresh>();
+        let pt = project_title();
+        let pb = prepared_by();
+        let so = summary_override();
+        loading.set(true);
+        export_refusal.set(None);
+        words_left.set(None);
+        spawn(async move {
+            let _guard = crate::loading::LoadingGuard::new();
+            let override_opt = if so.trim().is_empty() { None } else { Some(so) };
+            // The export reads the decision store. Store what the screen has
+            // changed first; whatever is still not stored is listed in the request
+            // and the release gate refuses to export while any is. With the
+            // decision state unknown nothing can be exported at all.
+            let mut unsynced = Vec::new();
+            if let Some(desk) = desk {
+                if desk.queue.availability() == camerata_ui_core::decisions::Availability::Unknown {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Error,
+                        camerata_ui_core::decision_sync::UNKNOWN_BANNER,
+                    );
+                    loading.set(false);
+                    return;
+                }
+                desk.store_once().await;
+                unsynced = desk.queue.unsynced(&dispositions.peek());
+            }
+            let options = camerata_ui_core::product_export::ProductExportOptions {
+                project_title: pt,
+                prepared_by: pb,
+                executive_summary_override: override_opt,
+                unsynced_changes: unsynced,
+            };
+            match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
+                Ok(package) => {
+                    needs_check.set(None);
+                    if save_bytes(&package.filename, package.bytes).await {
+                        crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Info,
+                            "Product export saved.",
+                        );
+                        words_left.set(package.words_left);
+                    }
+                }
+                Err(r) => {
+                    if r.key_value_check {
+                        needs_check.set(Some(r.message));
+                    } else {
+                        export_refusal.set(Some(r.message));
+                        crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Error,
+                            camerata_ui_core::export_panel::REFUSED_TOAST,
+                        );
+                    }
+                    // The export checks the evidence again and may have recorded
+                    // holds the gate did not have (#559): read it again, so the
+                    // panel and the table show them.
+                    if let Some(mut refresh) = gate_refresh {
+                        refresh.0 += 1;
+                    }
+                }
+            }
+            loading.set(false);
+        });
+    });
     rsx! {
         div { class: "audit-export-panel",
             div { class: "export-heading",
@@ -484,84 +577,27 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             // The release gate refuses a package while a row needs a decision. When it does, the
             // button gives way to one line and a button; the rows are marked in the triage table.
             crate::cockpit::export_gate::ExportGateHost {
-                project_id: project_id.clone(),
+                project_id: gate_project,
                 inspection: gate_inspection,
                 no_project,
-                button {
-                    class: "btn-run",
-                    "data-tour": camerata_ui_core::walkthrough::target::EXPORT_PACKAGE,
-                    "data-control": EXPORT_CONTROL,
-                    disabled: loading(),
-                    onclick: move |_| {
-                        let pid = project_id.clone();
-                        let inspection = opened.clone();
-                        let disp_snapshot = dispositions.read().clone();
-                        let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
-                        let gate_refresh = try_consume_context::<crate::cockpit::tree::ShellRefresh>();
-                        let pt = project_title();
-                        let pb = prepared_by();
-                        let so = summary_override();
-                        loading.set(true);
-                        export_refusal.set(None);
-                        spawn(async move {
-                            let _guard = crate::loading::LoadingGuard::new();
-                            let override_opt = if so.trim().is_empty() { None } else { Some(so) };
-                            // The export reads the decision store. Store what the screen has
-                            // changed first; whatever is still not stored is listed in the request
-                            // and the release gate refuses to export while any is. With the
-                            // decision state unknown nothing can be exported at all.
-                            let mut unsynced = Vec::new();
-                            if let Some(desk) = desk {
-                                if desk.queue.availability()
-                                    == camerata_ui_core::decisions::Availability::Unknown
-                                {
-                                    crate::toast::push_toast(
-                                        toasts,
-                                        crate::toast::ToastKind::Error,
-                                        camerata_ui_core::decision_sync::UNKNOWN_BANNER,
-                                    );
-                                    loading.set(false);
-                                    return;
-                                }
-                                desk.store_once().await;
-                                unsynced = desk.queue.unsynced(&dispositions.peek());
-                            }
-                            let options = camerata_ui_core::product_export::ProductExportOptions {
-                                project_title: pt,
-                                prepared_by: pb,
-                                executive_summary_override: override_opt,
-                                unsynced_changes: unsynced,
-                            };
-                            match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
-                                Ok((bytes, filename)) => {
-                                    needs_check.set(None);
-                                    if save_bytes(&filename, bytes).await {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product export saved.");
-                                    }
-                                }
-                                Err(r) => {
-                                    if r.key_value_check {
-                                        needs_check.set(Some(r.message));
-                                    } else {
-                                        export_refusal.set(Some(r.message.clone()));
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message);
-                                    }
-                                    // The export checks the evidence again and may have recorded
-                                    // holds the gate did not have (#559): read it again, so the
-                                    // panel and the table show them.
-                                    if let Some(mut refresh) = gate_refresh {
-                                        refresh.0 += 1;
-                                    }
-                                }
-                            }
-                            loading.set(false);
-                        });
-                    },
-                    if loading() { "Exporting\u{2026}" } else { "{heading}" }
+                crate::cockpit::export_words::ExportButton {
+                    project_id: button_project,
+                    inspection: button_inspection,
+                    busy: loading(),
+                    export,
                 }
+            }
+            if let Some(left) = words_left() {
+                crate::cockpit::export_words::WordsLeftNote { left }
             }
             super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
             if let Some(refusal) = export_refusal() {
+                // The whole answer, until the next export: a refusal can name dozens of places, more
+                // than a message that goes away by itself can show.
+                div { class: "export-refusal", role: "alert", id: "export-refusal",
+                    p { class: "export-refusal-head", "{camerata_ui_core::export_panel::REFUSED_HEAD}" }
+                    pre { class: "export-refusal-text", tabindex: "0", "{refusal}" }
+                }
                 super::ReinstallToolButton { id: "export-reinstall".to_string(), text: refusal }
             }
             OperatorFiles { project_id: operator_project, inspection: operator_inspection, needs_check }

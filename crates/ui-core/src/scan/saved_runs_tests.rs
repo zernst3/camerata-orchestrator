@@ -363,6 +363,8 @@ fn fit_from(runs: &[&SavedRun]) -> RunFit {
     };
     RunFit {
         sites_per_file_high: RUN_FIT.sites_per_file_high,
+        // These runs did not record the duplicate check.
+        duplicate_check: RUN_FIT.duplicate_check,
         sites_per_file: median(
             runs.iter()
                 .map(|r| r.stage1_sites as f64 / r.files as f64)

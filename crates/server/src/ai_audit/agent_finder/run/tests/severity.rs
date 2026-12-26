@@ -116,7 +116,7 @@ async fn a_category_named_by_the_label_is_kept_and_a_free_label_is_not_one() {
 }
 
 #[tokio::test]
-async fn a_rules_minimum_does_not_raise_an_agent_rating_but_its_maximum_still_lowers_one() {
+async fn a_rules_minimum_raises_an_agent_rating_and_its_maximum_lowers_one() {
     let mut rows = rows_for(
         repo_files(),
         vec![
@@ -133,10 +133,10 @@ async fn a_rules_minimum_does_not_raise_an_agent_rating_but_its_maximum_still_lo
     let raised = rows.iter().find(|f| f.line == 2).unwrap();
     assert_eq!(raised.rule_id, "ARCH-ONE-1");
     assert_eq!(
-        raised.severity, "low",
-        "a minimum of high is guidance for the model, not a floor: its low rating stands"
+        raised.severity, "high",
+        "an AI finding is never below its rule's minimum"
     );
-    assert!(crate::severity_bounds::recorded_adjustments(raised).is_empty());
+    assert!(!crate::severity_bounds::recorded_adjustments(raised).is_empty());
     let lowered = rows.iter().find(|f| f.line == 5).unwrap();
     assert_eq!(lowered.rule_id, "SEC-TWO-1");
     assert_eq!(
@@ -144,6 +144,27 @@ async fn a_rules_minimum_does_not_raise_an_agent_rating_but_its_maximum_still_lo
         "a maximum of medium lowers a critical rating"
     );
     assert!(!crate::severity_bounds::recorded_adjustments(lowered).is_empty());
+}
+
+/// The agent rates first and reads the rules later: what its citation says counts, and the
+/// operator can see that it changed.
+#[tokio::test]
+async fn the_severity_in_the_citation_is_the_severity_of_the_finding() {
+    let rows = rows_for(
+        repo_files(),
+        vec![
+            problem(1, "src/a.rs", 2, "low", "fn item_2() { run(2); }"),
+            problem(2, "src/a.rs", 5, "high", "fn item_5() { run(5); }"),
+        ],
+        vec![
+            json!({"n": 1, "rule": "ARCH-ONE-1", "severity": "high"}),
+            json!({"n": 2, "rule": "ARCH-ONE-1"}),
+        ],
+    )
+    .await;
+    let at = |line: usize| rows.iter().find(|f| f.line == line).unwrap();
+    assert_eq!(at(2).severity, "high", "rated again with the rule in hand");
+    assert_eq!(at(5).severity, "high", "no severity in the citation");
 }
 
 #[tokio::test]
@@ -216,6 +237,40 @@ async fn a_problem_in_a_test_only_place_is_held_at_low_and_a_secret_keeps_its_ra
     assert!(!secret.in_test);
     let production = rows.iter().find(|f| f.line == 3).unwrap();
     assert_eq!(production.severity, "high");
+}
+
+/// The whole way of a problem the agent cites to a rule about tests: the row keeps the severity,
+/// within the rule's maximum, and waits for no decision because of its place.
+#[tokio::test]
+async fn a_problem_under_a_rule_about_tests_keeps_its_severity_in_a_test_file() {
+    const RULE: &str = "TESTING-MEANINGFUL-ASSERTION-1";
+    let mut rule = camerata_rules::bare_rule(RULE, "testing");
+    rule.max_severity = Some("medium".into());
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    let files = vec![
+        ("src/a.rs".to_string(), rust_file(6)),
+        ("tests/auth_test.rs".to_string(), rust_file(6)),
+    ];
+    let place = "tests/auth_test.rs";
+    let script = full_script(
+        &[("src/a.rs", 6), (place, 6)],
+        vec![problem(1, place, 2, "high", "fn item_2() { run(2); }")],
+        vec![json!({"n": 1, "rule": RULE})],
+        vec![json!({"rule": RULE, "answer": "problems", "problems": [1]})],
+    );
+    let agent = ScriptedAgent::new(script);
+    let rules = vec![AuditRule::new(RULE, "A test checks what the code does.")];
+    let (rows, _, _, failed, _, _) = run_with(&agent, &files, &rules, &set, &options()).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    let mut rows = crate::engine_discard::split_discarded(rows).1;
+    crate::severity_bounds::apply_scan_severity_bounds(&mut rows, Some(&set));
+    let row = rows.iter().find(|f| f.path == place).expect("the row");
+    assert_eq!(
+        (row.rule_id.as_str(), row.severity.as_str()),
+        (RULE, "medium")
+    );
+    assert!(!row.in_test && !row.needs_review, "{row:?}");
 }
 
 #[tokio::test]
