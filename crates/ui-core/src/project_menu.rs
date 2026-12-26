@@ -4,7 +4,7 @@
 //! Opening a project shows one entry for each console, then the way back to the projects. A part
 //! that is switched off ([`Feature`]) is not listed. Routines is never an entry (#288). The order
 //! is the one of #1253. The keys are not here: [`enabled`] gives the flags that
-//! [`MenuCursor`](crate::console_nav::MenuCursor) moves over.
+//! [`MenuCursor`] moves over.
 //!
 //! An entry whose console needs the repositories on this machine says why it cannot be opened
 //! (rule 8 of `docs/NAVIGATION_MAP.md`), but only once repositories are chosen in Repository

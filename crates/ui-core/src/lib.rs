@@ -9,6 +9,7 @@
 
 pub mod add_by_address;
 pub mod adopt;
+pub mod app_nav;
 pub mod backend;
 pub mod chat_router;
 pub mod console_nav;

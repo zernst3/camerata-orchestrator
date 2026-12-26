@@ -51,7 +51,7 @@ fn expected(nav: &InspectionNav, layers: &Layers) -> EscStep {
     ];
     open.iter()
         .find(|(is_open, _)| *is_open)
-        .map_or(EscStep::Ignore, |(_, step)| *step)
+        .map_or(EscStep::UpToMenu, |(_, step)| *step)
 }
 
 #[test]
@@ -83,10 +83,10 @@ fn esc_on_every_sub_screen_with_nothing_open_goes_back() {
 }
 
 #[test]
-fn esc_on_the_main_screen_with_nothing_open_does_nothing() {
+fn esc_on_the_main_screen_with_nothing_open_goes_up_to_the_menu() {
     assert_eq!(
         InspectionNav::new().esc_step(&nothing_open()),
-        EscStep::Ignore
+        EscStep::UpToMenu
     );
 }
 
@@ -115,7 +115,7 @@ fn esc_closes_the_innermost_open_layer_from_every_place() {
 }
 
 #[test]
-fn esc_never_goes_back_or_closes_the_overlay_while_a_layer_is_open() {
+fn esc_never_leaves_a_place_or_closes_the_overlay_while_a_layer_is_open() {
     for nav in every_place() {
         for layers in every_layer_set() {
             let any_layer = layers.code_viewer
@@ -126,6 +126,7 @@ fn esc_never_goes_back_or_closes_the_overlay_while_a_layer_is_open() {
             if any_layer {
                 let step = nav.esc_step(&layers);
                 assert_ne!(step, EscStep::Back, "{nav:?} {layers:?}");
+                assert_ne!(step, EscStep::UpToMenu, "{nav:?} {layers:?}");
                 assert_ne!(step, EscStep::CloseOverlay, "{nav:?} {layers:?}");
                 assert_ne!(step, EscStep::Ignore, "{nav:?} {layers:?}");
             }
@@ -226,7 +227,8 @@ fn press(nav: InspectionNav, layers: &mut Layers) -> (InspectionNav, EscStep, Op
             let moved = nav.back();
             return (moved.nav, step, moved.focus);
         }
-        EscStep::Ignore => {}
+        // The console stays as it is: the level above takes over.
+        EscStep::UpToMenu | EscStep::UpToProjects | EscStep::Ignore => {}
     }
     (nav, step, None)
 }
@@ -248,7 +250,7 @@ fn pressing_esc_repeatedly_closes_one_thing_per_press_innermost_first() {
     };
     let mut steps = Vec::new();
     let mut focus = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..8 {
         let (next, step, f) = press(nav, &mut layers);
         nav = next;
         steps.push(step);
@@ -264,8 +266,7 @@ fn pressing_esc_repeatedly_closes_one_thing_per_press_innermost_first() {
             EscStep::ExitWalkthrough,
             EscStep::CloseOverlay,
             EscStep::Back,
-            EscStep::Ignore,
-            EscStep::Ignore,
+            EscStep::UpToMenu,
         ]
     );
     assert_eq!(focus, [FocusTarget::new("gear"), FocusTarget::new("row")]);

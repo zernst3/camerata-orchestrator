@@ -203,8 +203,8 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
     }
 
     /// Go up one level: close the overlay if one is open, else leave the sub-screen for the main
-    /// screen. On the main screen with nothing open, Back does nothing (ruling Q8: there is no
-    /// level above the main screen until the project menu exists).
+    /// screen. On the main screen with nothing open nothing changes here: the level above is the
+    /// project menu ([`AppNav::up`](crate::app_nav::AppNav::up)).
     pub fn back(mut self) -> Moved<S, O> {
         if !self.overlays.is_empty() {
             return self.close_overlay();
@@ -228,7 +228,7 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
     }
 
     /// The key legend for the place showing. The menu keys are listed on the main screen only
-    /// when no overlay is open, and Esc only when it does something.
+    /// when no overlay is open. Esc always does something inside a console.
     pub fn key_legend(&self) -> Vec<LegendLine> {
         if !self.overlays.is_empty() {
             return vec![LegendLine {
@@ -254,6 +254,10 @@ impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
             LegendLine {
                 keys: "Enter",
                 action: "Open",
+            },
+            LegendLine {
+                keys: "Esc",
+                action: "Back",
             },
         ]
     }

@@ -3,9 +3,14 @@
 //! Esc closes one thing per press, innermost first. A focused text field keeps the key unless
 //! the field already uses Esc itself. Then, in order: the code viewer, the stacked view, the
 //! command palette, a reason prompt (or a correction form or modal), the walkthrough, the open
-//! overlay and last the sub-screen (Back). The main screen ignores Esc (ruling Q8). Because the
-//! ladder only answers [`EscStep::Back`] when nothing above the screen is open, Esc can never
-//! leave a screen from under a prompt, the palette, the viewer, the stack or the walkthrough.
+//! overlay, the sub-screen (Back), the console up to the project menu and last the menu up to
+//! Projects, where Esc does nothing (owner's decision of 2026-12-25, which ruling Q8 had left open
+//! until the menu exists). Because the ladder only answers a step that leaves a place when nothing
+//! above it is open, Esc can never leave one from under a prompt, the palette, the viewer, the
+//! stack or the walkthrough.
+//!
+//! [`ConsoleNav::esc_step`] answers inside a console and
+//! [`AppNav::esc_step`](crate::app_nav::AppNav::esc_step) on Projects and on the menu.
 
 use super::{ConsoleNav, NavPlace, NavScreen};
 
@@ -40,11 +45,12 @@ pub struct Layers {
     pub walkthrough: bool,
 }
 
-/// What one Esc press does. The adapter performs it: it closes its own layer for the first six
-/// steps, and calls [`ConsoleNav::back`] for [`EscStep::CloseOverlay`] and [`EscStep::Back`].
+/// What one Esc press does. The adapter performs it: it closes its own layer for the first five
+/// that close one, calls [`ConsoleNav::back`] for [`EscStep::CloseOverlay`] and [`EscStep::Back`],
+/// and [`AppNav::up`](crate::app_nav::AppNav::up) for the two that go up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscStep {
-    /// Nothing: a text field keeps the key, or the main screen has nothing open.
+    /// Nothing: a text field keeps the key, or there is no level above (Projects).
     Ignore,
     /// Close the code viewer.
     CloseCodeViewer,
@@ -60,29 +66,41 @@ pub enum EscStep {
     CloseOverlay,
     /// Leave the sub-screen for the main screen.
     Back,
+    /// Leave the console for the project menu.
+    UpToMenu,
+    /// Leave the project menu, or a screen of the home, for Projects.
+    UpToProjects,
+}
+
+impl Layers {
+    /// What one Esc press does to what is open above the place showing, or `None` when nothing is
+    /// open there and the place itself answers.
+    pub fn esc_step(&self) -> Option<EscStep> {
+        if self.text == TextFocus::KeepsEsc {
+            return Some(EscStep::Ignore);
+        }
+        // Innermost first. Each rung is checked only when every rung above it is closed.
+        [
+            (self.code_viewer, EscStep::CloseCodeViewer),
+            (self.stacked_view, EscStep::CloseStackedView),
+            (self.palette, EscStep::ClosePalette),
+            (self.prompt, EscStep::ClosePrompt),
+            (self.walkthrough, EscStep::ExitWalkthrough),
+        ]
+        .into_iter()
+        .find_map(|(open, step)| open.then_some(step))
+    }
 }
 
 impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
     /// What one Esc press does now, given what is open above the navigation.
     pub fn esc_step(&self, layers: &Layers) -> EscStep {
-        if layers.text == TextFocus::KeepsEsc {
-            return EscStep::Ignore;
-        }
-        // Innermost first. Each rung is checked only when every rung above it is closed.
-        let rungs = [
-            (layers.code_viewer, EscStep::CloseCodeViewer),
-            (layers.stacked_view, EscStep::CloseStackedView),
-            (layers.palette, EscStep::ClosePalette),
-            (layers.prompt, EscStep::ClosePrompt),
-            (layers.walkthrough, EscStep::ExitWalkthrough),
-            (self.overlay().is_some(), EscStep::CloseOverlay),
-            (!self.on_main(), EscStep::Back),
-        ];
-        for (open, step) in rungs {
-            if open {
-                return step;
-            }
-        }
-        EscStep::Ignore
+        layers.esc_step().unwrap_or(if self.overlay().is_some() {
+            EscStep::CloseOverlay
+        } else if self.on_main() {
+            EscStep::UpToMenu
+        } else {
+            EscStep::Back
+        })
     }
 }

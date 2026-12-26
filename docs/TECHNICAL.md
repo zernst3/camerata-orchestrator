@@ -16171,11 +16171,11 @@ and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-T
 | `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers what opened the first overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlays. | what opened the first overlay when one closed, the main screen's place for Back |
 | `open_overlay(o, from)` | Opens `o` over the screen. One opened from another takes its place. Opening one that is open already goes back to it. | none |
 | `close_overlay()` | Closes the overlay showing and brings back the one it was opened from; nothing when none is open. | what opened it |
-| `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen (ruling Q8). | the tile or menu item left from |
+| `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen: the level above is `AppNav`'s. | the tile or menu item left from |
 
 `breadcrumb()` is the main screen, then the sub-screen when one shows; an overlay is not a level.
-`key_legend()` lists the menu keys on the main screen, `Esc Back` on a sub-screen and `Esc Close`
-over an overlay. Esc is listed only where it does something.
+`key_legend()` lists the menu keys and `Esc Back` on the main screen, `Esc Back` on a sub-screen and
+`Esc Close` over an overlay.
 
 **The Esc ladder.** `esc_step(&Layers)` decides what one press closes, from what is open above the
 navigation (`Layers`: where text focus is, the code viewer, the stacked view, the palette, a
@@ -16188,12 +16188,23 @@ prompt and the walkthrough) and from the navigation itself. Innermost first:
 3. A reason prompt, correction form or modal.
 4. The walkthrough (ruling Q8: Esc during the walkthrough exits it, on any screen).
 5. The overlay, then the sub-screen (`Back`).
-6. The main screen with nothing open: `Ignore`.
+6. The main screen: up to the project menu (`UpToMenu`), then from the menu or a screen of the
+   home up to Projects (`UpToProjects`). On Projects: `Ignore`.
 
 The adapter performs the step: it closes its own layer for the first five kinds and calls
-`back()` for `CloseOverlay` and `Back`. Because `Back` is answered only when nothing above the
-screen is open, Esc never leaves a screen from under a prompt, the palette, the viewer, the stack
+`back()` for `CloseOverlay` and `Back` and `AppNav::up()` for the two that go up. Because a step
+that leaves a place is answered only when nothing above it is open, Esc never leaves one from under a prompt, the palette, the viewer, the stack
 or the walkthrough.
+
+**The levels above a console.** `AppNav` (`crates/ui-core/src/app_nav.rs`) holds where the person
+is: Projects, a screen of the home, a project's menu or one of its consoles. `up()` goes one level
+up, `up_to(level)` follows the breadcrumb, and both answer what gets the focus there (`Landing`: the
+project's card or the menu entry that was left). `breadcrumb(name, below)` gives
+`Projects / name / console` and the step below it. `saved()` is written down at every move and
+`reopen()` opens it after a crash; Exit writes `SavedPlace::after_exit()`, so the next start is on
+Projects. A project that is gone opens Projects and a console that is off or closed opens the menu.
+`project_menu` gives the entries of the menu and why one is closed, and `inspection_strip` the words
+of the strip, the run chip and the notice line. No component uses them yet.
 
 **The menu cursor.** `MenuCursor` is the focused item of a screen's menu, given as one `enabled`
 flag per item. `press(MenuKey, &enabled)` answers `Move(cursor)`, `Open(index)` or `Nothing`. Up
@@ -16212,7 +16223,8 @@ overlay, focus return, breadcrumb, legend, slugs and a broken console that `chec
 refuses), `tests_esc.rs` (the ladder from every screen and overlay under all 32 combinations of
 open layers, each text focus and a press-by-press walk down the whole ladder) and
 `tests_menu.rs` (each key, disabled items and every menu of up to six items). Run
-`cargo test -p camerata-ui-core console_nav`.
+`cargo test -p camerata-ui-core console_nav`. `app_nav`, `project_menu` and `inspection_strip` have
+their tests beside them.
 
 ---
 

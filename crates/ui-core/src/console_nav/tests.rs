@@ -254,13 +254,14 @@ fn line(keys: &'static str, action: &'static str) -> LegendLine {
 }
 
 #[test]
-fn the_main_screen_legend_lists_the_menu_keys_and_no_esc() {
+fn the_main_screen_legend_lists_the_menu_keys_and_esc() {
     assert_eq!(
         InspectionNav::new().key_legend(),
         vec![
             line("Up, Down", "Move"),
             line("Home, End", "First or last"),
             line("Enter", "Open"),
+            line("Esc", "Back"),
         ]
     );
 }

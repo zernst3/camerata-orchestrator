@@ -116,7 +116,7 @@ So what is missing is: new texts for the nine open stories, the model, the map a
   9. the console, up to the project menu
   10. the project menu, up to Projects
 
-  On Projects, Esc does nothing. Steps 1 to 8 are in `console_nav/esc.rs` today. Steps 9 and 10 are decision 4.
+  On Projects, Esc does nothing. All ten steps are in `console_nav/esc.rs`, and `app_nav.rs` goes up. Steps 9 and 10 are decision 4.
 - **Coming back** puts the focus on what opened the place, with search, filters, scroll and the selected row as they were.
 - **An unsaved field** asks before it is left, exactly where leaving a tab asks today.
 - **Top bar:** Back, breadcrumb, run status, usage meter.
