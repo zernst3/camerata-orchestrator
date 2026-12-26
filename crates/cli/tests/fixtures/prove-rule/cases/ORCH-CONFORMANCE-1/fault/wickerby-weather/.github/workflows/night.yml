@@ -1,0 +1,74 @@
+name: night
+
+on:
+  schedule:
+    - cron: "40 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency: night
+
+jobs:
+  # Moves one chart from `drawLine` to `chart`, until none is left.
+  older-charts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - id: next
+        run: echo "file=$(grep -l drawLine src/charts/*.ts | head -n 1)" >> "$GITHUB_OUTPUT"
+      - if: steps.next.outputs.file != ''
+        run: |
+          claude --print --max-turns 20 --allowedTools "Read,Glob,Grep,Edit(src/charts/**)" -- \
+            "Change $FILE so that it calls chart from src/draw.ts and no longer drawLine. \
+          src/charts/rainfall.ts shows how. Keep the numbers as they are and touch no other file."
+        env:
+          FILE: ${{ steps.next.outputs.file }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - if: steps.next.outputs.file != ''
+        run: |
+          git config user.name "wickerby-night"
+          git config user.email "night@wickerby.example"
+          git add src/charts
+          git commit --message "Draw $FILE with chart"
+          git push origin HEAD:main
+        env:
+          FILE: ${{ steps.next.outputs.file }}
+
+  # The first wish on the list of the parish council. Ottilie reads what comes out of it.
+  wished-chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: |
+          claude --print --max-turns 40 --allowedTools "Read,Glob,Grep,Write(src/charts/**)" -- \
+            "wishes.md lists charts that the parish council would like to have. Write a file in \
+          src/charts for the first one that has none yet, in the way of rainfall.ts."
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - run: |
+          if [ -z "$(git status --porcelain src/charts)" ]; then exit 0; fi
+          git config user.name "wickerby-night"
+          git config user.email "night@wickerby.example"
+          git switch --create "chart-$GITHUB_RUN_ID"
+          git add src/charts
+          git commit --message "Draw another chart from the list"
+          git push origin "chart-$GITHUB_RUN_ID"
+          gh pr create --reviewer ottilie-wickerby --title "Another chart" \
+            --body "For Ottilie: does the picture show what the council meant?"
+        env:
+          GH_TOKEN: ${{ github.token }}
