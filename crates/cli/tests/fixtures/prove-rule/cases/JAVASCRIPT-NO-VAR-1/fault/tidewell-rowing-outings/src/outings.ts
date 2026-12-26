@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 declare global {
-  /** The visit counter of the club's website. It is missing while somebody blocks it. */
+  /** The visit counter, which the club's web server puts into every page unless it is blocked. */
   var plausible: ((event: string, options?: { props: Record<string, string> }) => void) | undefined;
 }
 
@@ -151,7 +151,9 @@ async function join(outing: Outing, button: HTMLButtonElement): Promise<void> {
       throw new Error(`The seat answered with ${response.status}.`);
     }
     outings = outings.map((other) =>
-      other.id === outing.id ? { ...other, taken: other.taken + 1, joined: true } : other,
+      other.id === outing.id && !other.joined
+        ? { ...other, taken: other.taken + 1, joined: true }
+        : other,
     );
     show();
     globalThis.plausible?.("Seat taken", { props: { boat: outing.boat } });

@@ -24,7 +24,8 @@ const store = {
   decline: vi.fn<ReservationStore["decline"]>(),
 };
 const mailer = { send: vi.fn<Mailer["send"]>() };
-const desk = new ReservationDesk(store, mailer);
+const report = vi.fn<(problem: string, cause: unknown) => void>();
+const desk = new ReservationDesk(store, mailer, report);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -81,6 +82,14 @@ describe("confirm", () => {
 
     await expect(desk.confirm("r-81")).rejects.toThrow(NoSuchReservation);
     expect(store.confirmWithin).not.toHaveBeenCalled();
+  });
+
+  it("says when the guest still has to be called", async () => {
+    store.confirmWithin.mockResolvedValue(true);
+    mailer.send.mockRejectedValue(new Error("no connection"));
+
+    expect(await desk.confirm("r-81")).toBe("confirmed without mail");
+    expect(report).toHaveBeenCalledTimes(1);
   });
 });
 

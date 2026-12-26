@@ -88,4 +88,10 @@ describe("refundCents", () => {
 
     expect(refundCents(pass, new Date("2026-03-16T09:00:00Z"))).toBe(2450);
   });
+
+  test("pays no more than the entries that are left", () => {
+    const pass = passWith({ entries: 2 });
+
+    expect(refundCents(pass, new Date("2027-10-10T12:00:00Z"))).toBe(1700);
+  });
 });

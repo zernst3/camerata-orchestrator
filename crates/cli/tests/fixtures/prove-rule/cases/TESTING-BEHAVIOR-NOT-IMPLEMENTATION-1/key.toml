@@ -14,7 +14,7 @@ expect = "finding"
 shape = "plain"
 highest_severity = "low"
 note = "The only check of this test reads the private dictionary of queues. The public method for the same list stands in the class and is used by the test of the order."
-places = [{ file = "bramley-tool-library/tests/test_shed.py", marker = "def test_a_neighbour_who_gives_up_is_no_longer_in_the_queue(self):", span = 7 }]
+places = [{ file = "bramley-tool-library/tests/test_shed.py", marker = "def test_a_neighbour_who_gives_up_is_no_longer_in_the_queue(self):", span = 8 }]
 twin = [{ file = "bramley-tool-library/tests/test_shed.py", marker = "self.assertEqual(self.shed.waiting(\"drill\"), [\"Priya\"])" }]
 
 [[case]]

@@ -1,12 +1,15 @@
 /**
- * The timetable of the village bus. Times are minutes after midnight, so 7:40 is 460, and the last
- * bus on a Saturday may have a time after 1440.
+ * The timetable of the village bus. Times are minutes after midnight, so 7:40 is 460. The night
+ * after a Saturday still counts as that Saturday, for the buses and the clock, so 0:10 is 1450 there.
  */
 
 const MINUTES_PER_DAY = 1440;
 
 /** The days on which the bus runs as on a Sunday. */
-const HOLIDAYS = new Set(["2026-01-01", "2026-04-03", "2026-05-01", "2026-12-25", "2026-12-26"]);
+const HOLIDAYS = new Set([
+  ...["2026-01-01", "2026-04-03", "2026-05-01", "2026-12-25", "2026-12-26"],
+  ...["2027-01-01", "2027-03-26", "2027-05-01", "2027-12-25", "2027-12-26"],
+]);
 
 /** `7:40` as minutes after midnight. */
 export function minutesOf(time) {

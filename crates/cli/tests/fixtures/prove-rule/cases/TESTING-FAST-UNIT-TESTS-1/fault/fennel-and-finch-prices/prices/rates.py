@@ -46,8 +46,10 @@ def to_euros(amount: Decimal, currency: str, rates: Rates) -> Decimal:
 
 
 def save_rates(path: Path, rates: Rates) -> None:
-    """Keeps the rates for the label printer, which has no connection of its own."""
-    path.write_text(json.dumps({name: str(rate) for name, rate in rates.items()}))
+    """Keeps the rates for the label printer, which may read them at any moment."""
+    draft = path.with_suffix(".new")
+    draft.write_text(json.dumps({name: str(rate) for name, rate in rates.items()}))
+    draft.replace(path)
 
 
 def load_rates(path: Path) -> Rates:

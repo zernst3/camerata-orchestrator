@@ -2,10 +2,8 @@
 
 const HOUR = 60 * 60 * 1000;
 
-/** Up to this long before the lesson a guest gets the deposit back. */
-export const DEPOSIT_BACK_UNTIL = 48 * HOUR;
-/** Up to this long before the lesson a guest may choose another one. */
-export const MOVE_UNTIL = 24 * HOUR;
+/** Up to this long before the lesson a guest gets the deposit back or may choose another lesson. */
+export const FREE_CHANGE_UNTIL = 48 * HOUR;
 
 export type BookingState = "booked" | "cancelled" | "surfed";
 
@@ -43,7 +41,7 @@ export function cancelBooking(booking: Booking, now: Date): Outcome {
   return {
     changed: true,
     booking: { ...booking, state: "cancelled" },
-    refundCents: left >= DEPOSIT_BACK_UNTIL ? booking.depositCents : 0,
+    refundCents: left >= FREE_CHANGE_UNTIL ? booking.depositCents : 0,
   };
 }
 
@@ -51,7 +49,7 @@ export function moveBooking(booking: Booking, lesson: Lesson, now: Date): Outcom
   if (booking.state !== "booked") {
     return { changed: false, reason: "over" };
   }
-  if (timeLeft(booking.lesson, now) < MOVE_UNTIL || timeLeft(lesson, now) <= 0) {
+  if (timeLeft(booking.lesson, now) < FREE_CHANGE_UNTIL || timeLeft(lesson, now) <= 0) {
     return { changed: false, reason: "too late" };
   }
   if (lesson.places - lesson.taken < booking.guests) {

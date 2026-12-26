@@ -17,6 +17,7 @@ note = "The check of the warden is a dependency of the route. Every test calls t
 places = [
     { file = "highfell-walks/walks/api.py", marker = "def warden(member: SignedIn) -> Member:", span = 4 },
     { file = "highfell-walks/walks/api.py", marker = "@app.post(\"/walks/{walk_id}/calling-off\"", span = 5 },
+    { file = "highfell-walks/tests/test_api.py", marker = "def test_nobody_books_a_walk_that_is_called_off(walks):", span = 6 },
     { file = "highfell-walks/tests/test_api.py", marker = "def test_a_walk_is_called_off_once(walks):", span = 7 },
 ]
 twin = [{ file = "highfell-walks/tests/test_api.py", marker = "def test_only_a_warden_calls_off_a_walk(client, walks):", span = 5 }]

@@ -73,8 +73,8 @@ describe("moveBooking", () => {
     });
   });
 
-  it("refuses on the last day before the booked lesson", () => {
-    const outcome = moveBooking(bookingWith(), sunday, new Date("2026-06-19T10:00:01Z"));
+  it("refuses in the last two days before the booked lesson", () => {
+    const outcome = moveBooking(bookingWith(), sunday, new Date("2026-06-18T10:00:01Z"));
 
     expect(outcome).toEqual({ changed: false, reason: "too late" });
   });

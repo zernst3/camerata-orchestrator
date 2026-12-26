@@ -53,11 +53,16 @@ function checkIn(pass) {
   return { open: true, pass: { ...pass, entries: pass.entries - 1 } };
 }
 
-/** What a member gets back who hands in a pass early: the unused days, without a fee of 5 euros. */
+/**
+ * What a member gets back who hands in a pass early: the unused days or, when that is less, the
+ * unused entries. A fee of 5 euros is taken off.
+ */
 function refundCents(pass, day) {
   const terms = KINDS[pass.kind];
-  const unused = Math.floor((terms.cents * Math.min(daysLeft(pass, day), terms.days)) / terms.days);
-  return Math.max(0, unused - 500);
+  const byDays = Math.floor((terms.cents * Math.min(daysLeft(pass, day), terms.days)) / terms.days);
+  const byEntries =
+    terms.entries === null ? terms.cents : Math.floor((terms.cents * pass.entries) / terms.entries);
+  return Math.max(0, Math.min(byDays, byEntries) - 500);
 }
 
 module.exports = { checkIn, daysLeft, refundCents, sellPass };

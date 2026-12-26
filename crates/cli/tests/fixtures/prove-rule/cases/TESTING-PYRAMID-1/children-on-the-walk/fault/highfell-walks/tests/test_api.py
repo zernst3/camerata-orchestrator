@@ -22,7 +22,7 @@ def walks():
     )
     connection.execute(
         "INSERT INTO walks (id, title, starts_at, places_left)"
-        " VALUES (7, 'Swindale Head', '2026-08-01T08:30:00+00:00', 5)"
+        " VALUES (7, 'Swindale Head', '2099-08-01T08:30:00+00:00', 5)"
     )
     connection.commit()
     yield Store(connection)

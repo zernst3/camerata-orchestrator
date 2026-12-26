@@ -49,6 +49,7 @@ export class ReservationDesk {
   constructor(
     private readonly store: ReservationStore,
     private readonly mailer: Mailer,
+    private readonly report: (problem: string, cause: unknown) => void,
   ) {}
 
   /** How many people the room still has places for at a time. */
@@ -56,35 +57,49 @@ export class ReservationDesk {
     return Math.max(0, PLACES - (await this.store.peopleAt(startsAt)));
   }
 
-  /** Confirms a reservation and writes to the guest, or says that the room is full. */
-  async confirm(id: string): Promise<"confirmed" | "full"> {
+  /**
+   * Confirms a reservation and writes to the guest, or says that the room is full. The answer stays
+   * stored when the mail doesn't go out, and the desk then has to call the guest.
+   */
+  async confirm(id: string): Promise<"confirmed" | "confirmed without mail" | "full"> {
     const reservation = await this.requested(id);
     if (!(await this.store.confirmWithin(id, PLACES))) {
       return "full";
     }
-    await this.mailer.send({
+    const mailed = await this.mailed({
       to: reservation.email,
       subject: "Your table at Wrenfield",
       text:
         `Dear ${reservation.guest}, your table for ${reservation.people} is booked for ` +
         `${whenFormat.format(reservation.startsAt)}.`,
     });
-    return "confirmed";
+    return mailed ? "confirmed" : "confirmed without mail";
   }
 
-  /** Turns a reservation down and tells the guest. */
-  async decline(id: string): Promise<void> {
+  /** Turns a reservation down and tells the guest. A lost mail is handled as in `confirm`. */
+  async decline(id: string): Promise<"declined" | "declined without mail"> {
     const reservation = await this.requested(id);
     if (!(await this.store.decline(id))) {
       throw new NoSuchReservation(`Nobody waits for an answer to ${id}.`);
     }
-    await this.mailer.send({
+    const mailed = await this.mailed({
       to: reservation.email,
       subject: "No table this time",
       text:
         `Dear ${reservation.guest}, we have no table left for ` +
         `${whenFormat.format(reservation.startsAt)}. We hope to see you another day.`,
     });
+    return mailed ? "declined" : "declined without mail";
+  }
+
+  private async mailed(mail: Mail): Promise<boolean> {
+    try {
+      await this.mailer.send(mail);
+      return true;
+    } catch (error) {
+      this.report("A mail to a guest did not go out.", error);
+      return false;
+    }
   }
 
   private async requested(id: string): Promise<Reservation> {

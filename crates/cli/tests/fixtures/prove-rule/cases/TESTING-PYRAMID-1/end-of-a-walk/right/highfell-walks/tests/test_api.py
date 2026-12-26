@@ -22,7 +22,7 @@ def walks():
     )
     connection.execute(
         "INSERT INTO walks (id, title, starts_at, places_left)"
-        " VALUES (7, 'Swindale Head', '2026-08-01T08:30:00+00:00', 5)"
+        " VALUES (7, 'Swindale Head', '2099-08-01T08:30:00+00:00', 5)"
     )
     connection.commit()
     yield Store(connection)
@@ -52,6 +52,14 @@ def test_my_walks_start_empty(client):
     assert answer.json() == []
 
 
+def test_children_need_enough_adults(client, walks):
+    party = {"adults": 1, "children": 4}
+    answer = client.post("/walks/7/booking", json=party, headers=as_rosalind())
+
+    assert answer.status_code == 422
+    assert walks.walks_of(ROSALIND) == []
+
+
 def test_a_booking_takes_places(walks):
     booked = book_walk(7, ROSALIND, Party(adults=1, children=2), walks)
 
@@ -64,14 +72,6 @@ def test_a_party_that_is_too_big_gets_no_place(walks):
         book_walk(7, ROSALIND, Party(adults=3, children=3), walks)
 
     assert refused.value.status_code == 409
-    assert walks.walks_of(ROSALIND) == []
-
-
-def test_children_need_enough_adults(client, walks):
-    party = {"adults": 1, "children": 4}
-    answer = client.post("/walks/7/booking", json=party, headers=as_rosalind())
-
-    assert answer.status_code == 422
     assert walks.walks_of(ROSALIND) == []
 
 

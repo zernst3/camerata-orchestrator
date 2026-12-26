@@ -54,22 +54,22 @@ async function readReadings(path) {
   return rows;
 }
 
-/** The mail address of each boat's owner, by the name of the boat. */
+/** The mail address for each berth. Two boats may have the same name, so the berth is the key. */
 async function readContacts(path) {
   const entries = JSON.parse(await readFile(path, "utf8"));
   if (!Array.isArray(entries)) {
     throw new InputProblem("The contacts are no list.");
   }
-  return new Map(entries.map((entry) => [entry.boat, entry.email]));
+  return new Map(entries.map((entry) => [entry.berth, entry.email]));
 }
 
-/** What the overview says about the socket of a berth. */
+/** What the overview says about the socket of a berth. The office writes 0 for a shared one. */
 function socketText(row) {
   if (row.ampere === "0") {
-    return "no socket";
+    return "shared socket";
   }
   if (row.ampere === "") {
-    return "socket not written down";
+    return "not written down";
   }
   return `${row.ampere} A`;
 }
@@ -113,7 +113,7 @@ function makeBills(rows, contacts, month) {
       boat: row.boat,
       kwh: result.kwh,
       cents: result.cents,
-      email: contacts.get(row.boat),
+      email: contacts.get(row.berth),
     });
   }
   return { bills, open };

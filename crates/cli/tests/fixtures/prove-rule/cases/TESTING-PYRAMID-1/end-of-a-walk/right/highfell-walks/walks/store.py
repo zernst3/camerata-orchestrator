@@ -77,8 +77,8 @@ class Store:
             with self._db:
                 taken = self._db.execute(
                     "UPDATE walks SET places_left = places_left - ?"
-                    " WHERE id = ? AND places_left >= ? AND called_off = 0",
-                    (people, walk_id, people),
+                    " WHERE id = ? AND places_left >= ? AND called_off = 0 AND starts_at > ?",
+                    (people, walk_id, people, datetime.now(UTC).isoformat()),
                 )
                 if taken.rowcount == 0:
                     return False

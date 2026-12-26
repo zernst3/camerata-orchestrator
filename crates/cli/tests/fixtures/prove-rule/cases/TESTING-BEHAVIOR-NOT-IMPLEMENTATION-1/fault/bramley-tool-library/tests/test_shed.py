@@ -39,6 +39,7 @@ class ShedTest(unittest.TestCase):
         self.assertEqual(place, 1)
 
     def test_a_neighbour_who_gives_up_is_no_longer_in_the_queue(self):
+        self.shed.lend("drill", "Tomasz", MONDAY)
         self.shed.wait_for("drill", "Ines")
         self.shed.wait_for("drill", "Priya")
 
@@ -56,6 +57,16 @@ class ShedTest(unittest.TestCase):
         self.messenger.send.assert_called_once_with(
             "Ines", "The drill is back and waits for you."
         )
+
+    def test_the_second_neighbour_hears_when_the_first_gives_up_a_tool_that_is_back(self):
+        self.shed.lend("drill", "Tomasz", MONDAY)
+        self.shed.wait_for("drill", "Ines")
+        self.shed.wait_for("drill", "Priya")
+        self.shed.bring_back("drill")
+
+        self.shed.leave_queue("drill", "Ines")
+
+        self.messenger.send.assert_called_with("Priya", "The drill is back and waits for you.")
 
     def test_nobody_gets_a_message_when_nobody_waits(self):
         self.shed.lend("drill", "Tomasz", MONDAY)

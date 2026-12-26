@@ -8,12 +8,12 @@ id = "JAVASCRIPT-STRICT-EQUALITY-1"
 # The rule's text: "It is medium when a wrong branch would grant something, charge something or lose
 # data and low otherwise." Here only a word in the overview of the office is wrong.
 [[case]]
-id = "blank-socket-shown-as-none"
+id = "blank-socket-shown-as-shared"
 rule = "JAVASCRIPT-STRICT-EQUALITY-1"
 expect = "finding"
 shape = "plain"
 highest_severity = "low"
-note = "The size of the socket is a text from the CSV file and is compared with the number 0. An empty cell equals 0 as well, so the overview says that there is no socket where nobody wrote it down."
+note = "The size of the socket is a text from the CSV file and is compared with the number 0. An empty cell equals 0 as well, so the overview says that the socket is a shared one where nobody wrote its size down."
 places = [{ file = "pellow-quay-power/src/bills.js", marker = "function socketText(row) {", span = 7 }]
 twin = [{ file = "pellow-quay-power/src/bills.js", marker = "if (row.ampere === \"0\") {" }]
 

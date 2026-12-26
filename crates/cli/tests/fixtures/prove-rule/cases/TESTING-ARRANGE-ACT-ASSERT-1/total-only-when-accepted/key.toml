@@ -7,13 +7,12 @@ id = "TESTING-ARRANGE-ACT-ASSERT-1"
 
 # The rule's text: "This third form is medium at most, the other two are low." This is the third form:
 # "a condition on what the code returned decides whether a check runs, such as `if result.ok: assert
-# result.total == 5`". The other forms are low, so medium is the lowest that tells this one apart.
+# result.total == 5`". The text names no lowest severity.
 [[case]]
 id = "reduced-total-checked-under-a-condition"
 rule = "TESTING-ARRANGE-ACT-ASSERT-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
 highest_severity = "medium"
 note = "The only check of the reduced total stands under a condition on the quote itself. When a valid voucher is refused, the test checks nothing and passes."
 places = [{ file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_a_voucher_takes_its_percent_off():", span = 7 }]

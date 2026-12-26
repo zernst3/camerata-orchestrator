@@ -61,9 +61,15 @@ class Shed:
         return list(self._queues.get(_shelf_name(tool), ()))
 
     def leave_queue(self, tool: str, neighbour: str) -> None:
-        queue = self._queues.get(_shelf_name(tool))
-        if queue and neighbour in queue:
-            queue.remove(neighbour)
+        """Takes the neighbour out. If the tool was kept for them, the next one hears about it."""
+        name = _shelf_name(tool)
+        queue = self._queues.get(name)
+        if not queue or neighbour not in queue:
+            return
+        was_next = queue[0] == neighbour
+        queue.remove(neighbour)
+        if was_next and name not in self._loans:
+            self._tell_next(name)
 
     def bring_back(self, tool: str) -> None:
         """Takes the tool back and tells the neighbour who comes next."""
@@ -71,6 +77,9 @@ class Shed:
         if name not in self._loans:
             raise ToolNotThere(f"{name} was not lent")
         del self._loans[name]
+        self._tell_next(name)
+
+    def _tell_next(self, name: str) -> None:
         queue = self._queues.get(name)
         if queue:
             self._messenger.send(queue[0], f"The {name} is back and waits for you.")
