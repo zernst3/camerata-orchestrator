@@ -1,0 +1,4 @@
+Django==6.1.4
+psycopg[binary]==3.3.11
+stripe==17.2.0
+gunicorn==27.0.1
