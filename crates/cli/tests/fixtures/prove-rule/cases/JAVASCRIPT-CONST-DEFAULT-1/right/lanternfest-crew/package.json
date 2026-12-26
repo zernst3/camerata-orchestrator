@@ -1,0 +1,19 @@
+{
+  "name": "lanternfest-crew",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "crew": "src/crew.js"
+  },
+  "scripts": {
+    "crew": "node src/crew.js"
+  },
+  "dependencies": {
+    "commander": "15.1.0",
+    "csv-parse": "7.0.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
