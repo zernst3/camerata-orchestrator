@@ -1131,7 +1131,10 @@ pub use crate::run_store::engine_pin::ScanBuild;
 /// SET of inter-related repos (e.g. a .NET API + a Python worker + a React app) as
 /// one unit: findings and the proposed ruleset aggregate across all of them, each
 /// finding tagged with its repo.
+///
+/// Reading a saved one corrects what an earlier build stored wrong: see the `Deserialize` below.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct ScanReport {
     /// The repos scanned (`owner/repo`).
     pub repos: Vec<String>,
@@ -1345,6 +1348,24 @@ pub struct ScanReport {
     /// model calls".
     #[serde(default)]
     pub ai_call_map: ai_call_map::AiCallMap,
+}
+
+impl Serialize for ScanReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // The writer `#[serde(remote = "Self")]` makes for the fields.
+        ScanReport::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ScanReport {
+    /// Every reader of a saved inspection comes through here, so the review screens, a recheck and
+    /// every export see the same corrected rows. The saved file is not written.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The reader `#[serde(remote = "Self")]` makes for the fields.
+        let mut report = ScanReport::deserialize(deserializer)?;
+        crate::dep_upgrade_groups::correct_saved_versions(&mut report);
+        Ok(report)
+    }
 }
 
 impl ScanReport {
