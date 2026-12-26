@@ -11,6 +11,7 @@
 //! - Any other statement goes on over the lines that are indented further than its first line, and
 //!   over a line at its own indentation that begins with a bracket or an operator, until the brace
 //!   that closes it.
+//! - An annotation such as `@Public()` belongs to the statement right below it.
 
 /// What the quote says about a line of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,39 +35,93 @@ pub(super) struct Line<'t> {
 
 /// Whether no part of a quote starts in another statement than the one before the gap. `lines` are
 /// the lines from the first of the quote to the first of its last part.
+///
+/// The statement that counts is the innermost quoted one that holds the last line before the gap: of
+/// a class and a method in it, the method. The gap may end inside it or at a line beside it, never
+/// inside another one that the quote doesn't show.
 pub(super) fn is_one_statement<'t>(lines: impl Iterator<Item = Line<'t>>) -> bool {
-    let mut open: Option<Statement<'t>> = None;
-    // The gap went past the end of `open` and is still in the block that holds it.
+    let mut lines = lines
+        .map(|line| Line {
+            indent: depth(&line),
+            ..line
+        })
+        .peekable();
+    // The quoted statements that are open, each inside the one before it.
+    let mut open: Vec<Statement<'t>> = Vec::new();
+    // The gap went past the end of the innermost one and is still in the block that holds it.
     let mut beside = false;
-    for line in lines {
+    let mut last_quoted = 0;
+    let mut least_in_gap = usize::MAX;
+    while let Some(line) = lines.next() {
         let part_starts = matches!(line.role, Role::PartStarts { .. });
         if !part_starts && is_comment(line.text) {
             continue;
         }
-        if !beside && open.as_mut().is_some_and(|s| s.goes_on(&line)) {
-            continue;
-        }
-        let next_in_block = open.as_ref().is_some_and(|s| s.is_followed_by(&line));
-        match line.role {
-            Role::Quoted => {}
-            Role::LeftOut => {
-                let deeper = open.as_ref().is_some_and(|s| line.indent > s.indent);
-                if next_in_block || (beside && deeper) {
-                    beside = true;
-                    continue;
-                }
+        if line.role == Role::LeftOut {
+            let Some(innermost) = open.last_mut() else {
+                return false;
+            };
+            least_in_gap = least_in_gap.min(line.indent);
+            if begins_sql_definition(line.text) {
                 return false;
             }
-            Role::PartStarts { whole_line } => {
-                if !(whole_line && next_in_block) {
-                    return false;
-                }
+            if !beside && innermost.goes_on(&line) {
+                continue;
+            }
+            beside = innermost.is_followed_by(&line) || (beside && line.indent > innermost.indent);
+            if !beside {
+                return false;
+            }
+            continue;
+        }
+        if let Role::PartStarts { whole_line } = line.role {
+            let Some(innermost) = open.last_mut() else {
+                return false;
+            };
+            let is_inside = !beside && innermost.goes_on(&line);
+            // The quote hides how the line begins: it has to stand inside the last quoted line.
+            let is_hidden =
+                !whole_line && !innermost.is_sql && least_in_gap.min(line.indent) <= last_quoted;
+            if is_hidden || !(is_inside || (whole_line && innermost.is_followed_by(&line))) {
+                return false;
+            }
+            if !is_inside {
+                open.pop();
+                open.push(Statement::begun_by(&line));
+            }
+        } else {
+            while open.last_mut().is_some_and(|s| !s.goes_on(&line)) {
+                open.pop();
             }
         }
-        open = Some(Statement::begun_by(&line));
+        let next_is_deeper = lines.peek().is_some_and(|next| next.indent > line.indent);
+        let begins_another = open.last().is_none_or(|s| {
+            begins_sql_definition(line.text) && line.text != s.first_line
+                || !s.is_sql
+                    && line.indent > s.indent
+                    && (next_is_deeper || belongs_to_the_next(line.text))
+        });
+        if begins_another {
+            open.push(Statement::begun_by(&line));
+        }
         beside = false;
+        last_quoted = line.indent;
+        least_in_gap = usize::MAX;
     }
     true
+}
+
+/// How deep a line stands. The dash of a list item may stand right under its key, so it counts as
+/// half a step deeper than other lines at its indentation.
+fn depth(line: &Line<'_>) -> usize {
+    2 * line.indent + usize::from(line.text.starts_with("- "))
+}
+
+/// Whether the line is an annotation of the statement below it, such as `@Public()`.
+fn belongs_to_the_next(text: &str) -> bool {
+    text.starts_with('@')
+        || text.starts_with("#[")
+        || (text.starts_with('[') && text.ends_with(']'))
 }
 
 /// A statement whose lines are read one after another.
@@ -115,10 +170,12 @@ impl<'t> Statement<'t> {
     }
 
     /// Whether `line` may be the next statement of the same block. At the left edge there is no
-    /// block, only the file. Two statements that begin alike are what a false quote is made of.
+    /// block, only the file. Two statements that begin alike are what a false quote is made of. An
+    /// annotation says something about the statement right below it and about no later one.
     fn is_followed_by(&self, line: &Line<'_>) -> bool {
         !self.is_sql
-            && self.indent > 0
+            && self.indent > 1
+            && !belongs_to_the_next(self.first_line)
             && line.indent == self.indent
             && first_words(self.first_line) != first_words(line.text)
     }
@@ -154,6 +211,9 @@ fn is_comment(text: &str) -> bool {
         text.strip_prefix(sign)
             .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
     };
+    if text.starts_with("#[") {
+        return false;
+    }
     let closed = text.split_once("*/").map(|(_, after)| after.trim());
     match closed {
         Some(code) if !code.is_empty() => false,

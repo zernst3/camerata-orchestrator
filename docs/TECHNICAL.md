@@ -6817,7 +6817,9 @@ head of one policy above the condition of the next is word for word in the file 
 lines that were left out are read for this. A database statement goes on until its semicolon, or until a
 line that begins another one; a body in dollar quotes is part of it. Any other statement goes on over
 the lines indented further than its first line, and over a line at its own indentation that begins with
-a bracket or an operator, and ends with the brace that closes it. A part may also start with the next
+a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
+inside another, such as a class and a method, the innermost one that holds the last line before the gap
+counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start with the next
 statement of the same indented block, when it shows that line from its beginning and the two do not
 begin with the same two words. Everything else is held, also where it would be true: a table and a grant
 below it with a gap between, or a function whose body is not indented.

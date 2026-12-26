@@ -182,7 +182,7 @@ fn parts_too_far_apart_are_not_one_quote() {
 // ── A gap stays inside one statement ────────────────────────────────────────────────────────
 
 /// Two statements in one file, and a quote that starts in the first and ends in the second.
-const JOINED: [(&str, &str, &str); 21] = [
+const JOINED: [(&str, &str, &str); 32] = [
     (
         "two policies, each on one line",
         "create policy \"read own orders\" on public.orders for select to authenticated using (auth.uid() = user_id);\n\n\
@@ -290,6 +290,62 @@ const JOINED: [(&str, &str, &str); 21] = [
         "def read_own(user):\n...\n    return database.every_order()",
     ),
     (
+        "two methods of a class, with the line of the class",
+        "class Orders {\n  async readOwn(user) {\n    return this.of(user);\n  }\n\n\
+         \u{20} async readAll() {\n    return this.everyOrder();\n  }\n}\n",
+        "class Orders {\n  async readOwn(user) {\n...\n    return this.everyOrder();",
+    ),
+    (
+        "two methods of an exported object, with its line",
+        "export default {\n  readOwn(user) {\n    return orders.of(user);\n  },\n  readAll() {\n    return database.everyOrder();\n  },\n};\n",
+        "export default {\n  readOwn(user) {\n...\n    return database.everyOrder();",
+    ),
+    (
+        "two items of a list, with the line of the list",
+        "const roles = [\n  {\n    name: \"visitor\",\n    mayDelete: false,\n  },\n  {\n    name: \"admin\",\n    mayDelete: true,\n  },\n];\n",
+        "const roles = [\n  {\n    name: \"visitor\",\n...\n    mayDelete: true,",
+    ),
+    (
+        "two items of a list on one line each, with the line of the list",
+        "const roles = [\n  { name: \"visitor\", mayDelete: false },\n  { name: \"admin\", mayDelete: true },\n];\n",
+        "const roles = [\n  { name: \"visitor\"\n...\nmayDelete: true },",
+    ),
+    (
+        "two methods of a class in Python, with the line of the class",
+        "class Orders:\n    def read_own(self, user):\n        return self.of(user)\n\n    def read_all(self):\n        return self.every_order()\n",
+        "class Orders:\n    def read_own(self, user):\n...\n        return self.every_order()",
+    ),
+    (
+        "two policies in one block",
+        "do $$ begin\n  create policy \"own\" on public.orders\n    using (auth.uid() = user_id);\n  create policy \"all\" on public.news\n    using (true);\nend $$;\n",
+        "do $$ begin\n  create policy \"own\" on public.orders\n...\n    using (true);",
+    ),
+    (
+        "two policies, the first from its middle on",
+        "  create policy \"own\"\n  on public.orders\n  using (auth.uid() = user_id);\n  create policy \"all\"\n  on public.news\n  using (true);\n",
+        "  on public.orders\n...\n  using (true);",
+    ),
+    (
+        "the annotation of one method and the next method",
+        "class Admin {\n  @AllowAnonymous()\n  health() {\n    return \"ok\";\n  }\n\n  @Roles(\"admin\")\n  async deleteAll() {\n    await this.wipe();\n  }\n}\n",
+        "  @AllowAnonymous()\n...\n  async deleteAll() {",
+    ),
+    (
+        "the annotation of one method and the next method, with the line of the class",
+        "class Admin {\n  @AllowAnonymous()\n  health() {\n    return \"ok\";\n  }\n\n  @Roles(\"admin\")\n  async deleteAll() {\n    await this.wipe();\n  }\n}\n",
+        "class Admin {\n  @AllowAnonymous()\n...\n  async deleteAll() {",
+    ),
+    (
+        "the annotation of one method and the next method in C#",
+        "class Admin\n{\n  [AllowAnonymous]\n  public string Health() => \"ok\";\n\n  [Authorize]\n  public void DeleteAll() => Wipe();\n}\n",
+        "  [AllowAnonymous]\n...\n  public void DeleteAll() => Wipe();",
+    ),
+    (
+        "two lists whose dashes stand under their keys",
+        "access:\n  allow_anonymous:\n  - /health/ready-check\n  require_login:\n  - /admin/delete-all\n",
+        "  allow_anonymous:\n...\n  - /admin/delete-all",
+    ),
+    (
         "two routes",
         "router.get(\"/own\", signedIn, (req) => orders.of(req.user));\n\
          router.get(\"/all\", (req) => database.everyOrder());\n",
@@ -350,6 +406,26 @@ fn a_gap_inside_one_statement_is_found() {
             "@app.get(\"/all\")\nasync def read_all(\n    db: Db,\n) -> list[Order]:\n    \"\"\"Every order.\"\"\"\n    \
              rows = await db.every_order()\n# nothing is checked\n    return rows.as_list()\n",
             "@app.get(\"/all\")\nasync def read_all(\n...\n    return rows.as_list()",
+        ),
+        (
+            "a method, with the line of its class",
+            "class Orders {\n  async readAll() {\n    const db = open();\n    if (db) {\n      return db.everyOrder();\n    }\n  }\n}\n",
+            "class Orders {\n  async readAll() {\n    const db = open();\n...\n      return db.everyOrder();",
+        ),
+        (
+            "a policy in a block",
+            "do $$ begin\n  create policy \"all\" on public.news\n    for select\n    to anon\n    using (true);\nend $$;\n",
+            "do $$ begin\n  create policy \"all\" on public.news\n...\n    using (true);",
+        ),
+        (
+            "a list whose dashes stand under its key",
+            "access:\n  allow_anonymous:\n  - /health/ready-check\n  - /admin/delete-all\n  require_login:\n  - /orders\n",
+            "  allow_anonymous:\n...\n  - /admin/delete-all",
+        ),
+        (
+            "a call over several lines and what follows it",
+            "export async function add(order) {\n  const { data } = await supabase.from(\"orders\").insert({\n    total: order.total,\n    owner: order.owner,\n  }).select();\n  return data;\n}\n",
+            "  const { data } = await supabase.from(\"orders\").insert({\n    total: order.total,\n...\n  return data;",
         ),
         (
             "two statements of one function body",

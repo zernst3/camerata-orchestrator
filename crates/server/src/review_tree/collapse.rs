@@ -174,12 +174,14 @@ fn identical(a: &Finding, b: &Finding) -> bool {
     if !kinds_merge_compatible(a, b) || !same_place(a, b) {
         return false;
     }
-    // Two rows of one place because one was moved to where its quote starts: of two rows the model
-    // wrote, only the line it named or the title says that they are one finding. The row of a check
-    // has a title of its own, so there the place the model named decides.
-    if (told_line(a) != a.line || told_line(b) != b.line) && !told_alike(a, b) {
+    // Two findings of one function often both quote all of it. So of two rows the model wrote, only
+    // the line it named or the title says that they are one when a quote has several lines or moved
+    // a row. The row of a check has a title of its own, so there the place the model named decides.
+    let moved = told_line(a) != a.line || told_line(b) != b.line;
+    let long_quote = [a, b].iter().any(|f| f.snippet.trim().contains('\n'));
+    if (moved || long_quote) && !told_alike(a, b) {
         let both_told = is_marked_model_written(a) && is_marked_model_written(b);
-        if both_told || !same_place_at(a, told_line(a), b, told_line(b)) {
+        if both_told || (moved && !same_place_at(a, told_line(a), b, told_line(b))) {
             return false;
         }
     }

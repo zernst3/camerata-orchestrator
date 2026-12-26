@@ -191,3 +191,19 @@ fn a_finding_has_the_same_key_whatever_line_the_model_named() {
     assert!(!keyed(11).0.is_empty());
     assert_eq!(keyed(24), keyed(11));
 }
+
+#[test]
+fn two_findings_that_quote_one_function_and_name_lines_inside_it_stay_two() {
+    let told = |line: usize, title: &str| {
+        let mut f = cited(line, WHOLE, title);
+        f.captures.insert(
+            crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE.to_string(),
+            "yes".to_string(),
+        );
+        f
+    };
+    let access = "Anybody may archive a booking";
+    let order = "The booking is removed before the mail is out";
+    assert_eq!(merged(&[told(13, access), told(15, order)]).len(), 2);
+    assert_eq!(merged(&[told(13, access), told(15, access)]).len(), 1);
+}
