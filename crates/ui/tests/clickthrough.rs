@@ -2474,7 +2474,11 @@ fn the_command_palette_opens_from_the_review_shell_and_needed_lands_on_the_first
     stack.key("Escape");
     stack.wait_for("the palette to close", "T.count('.pal-overlay') === 0");
     assert!(
-        stack.requests_since(mark).iter().all(|r| r.method == "GET"),
+        // The code around the rows is read with a POST; it writes nothing.
+        stack
+            .requests_since(mark)
+            .iter()
+            .all(|r| r.method == "GET" || r.path().starts_with("/api/onboard/finding-context")),
         "the palette sends no write: {:?}",
         stack.requests_since(mark)
     );

@@ -103,14 +103,16 @@ fn add_the_other_lists(report: &mut Value) {
     ));
     report["conventions"] = json!([split_convention()]);
     report["proposed_rules"] = json!([{
-        "id": SPLIT, "title": "Parallel work", "kind": "semantic",
+        "id": SPLIT, "title": "Parallel work", "kind": "review", "verification": "grounded",
+        "scope": "repo-local", "enforcement_point": "content", "repos": ["acme/portal"],
+        "placement": "", "finding_count": 0, "recommended": true,
         "options": [
             { "id": "par", "label": "Run in parallel", "directive": "d", "why": "" },
             { "id": "seq", "label": "Sequential", "directive": "d", "why": "" },
         ],
     }]);
     report["recommendations"] = json!({ SPLIT: {
-        "repo": "", "recommended_option_id": "par", "recommendation_reasoning": "Half do.",
+        "rule_id": SPLIT, "repo": "", "recommended_option_id": "par", "recommendation_reasoning": "Half do.",
         "hallucinated": false, "operator_chosen": false, "evidence": null, "applicable": true,
     }});
 }
@@ -132,6 +134,9 @@ fn with_something_under_every_button(data_dir: &Path) {
         .and_then(|e| e.last_mut())
         .expect("the latest inspection");
     add_the_other_lists(&mut latest["report"]);
+    // The server moves a file it cannot read aside, and the test would run on no inspection.
+    serde_json::from_value::<camerata_server::onboard::ScanReport>(latest["report"].clone())
+        .expect("the server can read the report");
     std::fs::write(&file, stored.to_string()).expect("the inspection file is writable");
 }
 

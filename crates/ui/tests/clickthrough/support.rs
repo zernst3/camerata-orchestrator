@@ -2118,10 +2118,18 @@ impl Stack {
     /// read, and may hold no row.
     #[allow(dead_code)]
     pub fn open_review_even_empty(&self) {
+        // The page opens on the Queue, so its table may be read already: a press on the button
+        // that is on reads nothing again.
+        let shown = format!("T.count({}) > 0", js_str(REVIEW_SHOWS));
+        let reads: &[&str] = if self.js_bool(&shown) {
+            &[]
+        } else {
+            &["/review/tree"]
+        };
         let before = self.mark();
         self.click(REVIEW_OPEN, "");
         self.wait_text(REVIEW_SHOWS, "");
-        self.settle(before, &["/review/tree"]);
+        self.settle(before, reads);
     }
 
     /// [`Self::open_review`] while the server is away: nothing is read, so nothing is waited for.
@@ -2189,11 +2197,14 @@ impl Stack {
     #[allow(dead_code)]
     pub fn mark_findings_export(&self, mark: &str) -> bool {
         self.js_bool(&format!(
-            "(() => {{ const bar = [...document.querySelectorAll('.findings-toolbar')]\
+            "(() => {{ const one = document.querySelector('[data-control=\"review-export-csv\"]'); \
+             if (one) {{ one.setAttribute('data-test', {}); return true; }} \
+             const bar = [...document.querySelectorAll('.findings-toolbar')]\
              .find(b => !b.querySelector({})); if (!bar) return false; \
              const btn = [...bar.querySelectorAll('button')]\
              .find(b => b.textContent.trim() === 'Export CSV'); if (!btn) return false; \
              btn.setAttribute('data-test', {}); return true; }})()",
+            js_str(mark),
             js_str(RUN_INSPECTION),
             js_str(mark)
         ))
@@ -3208,8 +3219,9 @@ impl Strip {
                 ["Ignored", n] => s.ignored = num(n),
                 ["FP", n] => s.false_positive = num(n),
                 ["Tech", "debt", n] => s.tech_debt = num(n),
-                ["Merged", n] => s.merged = num(n),
-                ["Held", n] => s.held = num(n),
+                // The strip's buttons follow its last number.
+                ["Merged", n, ..] => s.merged = num(n),
+                ["Held", n, ..] => s.held = num(n),
                 _ => {}
             }
         }
