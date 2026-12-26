@@ -208,10 +208,7 @@ fn off_in_settings_leaves_no_machine_and_on_brings_it_back_over_a_restart() {
     stack.open_project("Acme Portal", &INSPECTION);
     stack.add_repository();
     stack.press_propose_rules();
-    stack.wait_for(
-        "the load to run",
-        "!T.has('.onboard-cta:not([disabled])', 'Propose rules')",
-    );
+    stack.wait_for_propose_off();
     stack.wait_frames(10);
     wait_running(&stack, false);
     assert_eq!(canvases(&stack), 0, "no machine, even during a load");

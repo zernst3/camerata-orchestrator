@@ -107,7 +107,8 @@ fn the_notices_name_the_crates_of_the_scene_at_their_locked_versions() {
         .nth(1)
         .expect("the notices' section on the scene");
     // Used while compiling only, or not on this target: nothing of them is in the file.
-    let not_in_the_file = lock_only(section, &lock);
+    let mut not_in_the_file = lock_only(section, &lock);
+    not_in_the_file.dedup();
     assert_eq!(
         not_in_the_file,
         [

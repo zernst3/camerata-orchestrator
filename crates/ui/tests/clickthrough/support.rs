@@ -2108,6 +2108,15 @@ impl Stack {
         );
     }
 
+    /// Wait for **Propose rules** to be switched off: a proposal is running.
+    #[allow(dead_code)]
+    pub fn wait_for_propose_off(&self) {
+        self.wait_for(
+            "the proposal to run",
+            &format!("!T.has('{PROPOSE_RULES}:not([disabled])', 'Propose rules')"),
+        );
+    }
+
     /// Whether proposed rules are on screen: **Inspect code against selected rules** comes with
     /// them.
     #[allow(dead_code)]
