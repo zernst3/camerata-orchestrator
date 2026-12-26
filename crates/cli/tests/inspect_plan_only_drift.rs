@@ -615,7 +615,7 @@ fn an_incremental_run_is_refused_under_plan_only_with_the_real_runs_message() {
         // A baseline a real run would build on.
         let (manifest, _) = incremental.state_paths();
         std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-        std::fs::write(&manifest, r#"{"version":3}"#).unwrap();
+        std::fs::write(&manifest, r#"{"version":4}"#).unwrap();
         let baseline: camerata_server::scan_cache::ScanManifest =
             serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
         assert!(
