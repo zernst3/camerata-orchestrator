@@ -1033,12 +1033,14 @@ fn a_stored_piece_problem_count_reads_back_through_line_problems() {
     let stored = StoredPiece {
         runs: Vec::new(),
         problems: Some(7),
+        discarded: None,
     };
     let text = serde_json::to_string(&stored).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), Some(7));
     let old = StoredPiece {
         runs: Vec::new(),
         problems: None,
+        discarded: None,
     };
     let text = serde_json::to_string(&old).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), None);

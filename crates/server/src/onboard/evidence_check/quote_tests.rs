@@ -451,17 +451,22 @@ fn a_gap_inside_one_statement_is_found() {
 // ── Dots in code are code ───────────────────────────────────────────────────────────────────
 
 #[test]
-fn dots_inside_code_leave_nothing_out() {
+fn dots_in_front_of_a_name_are_code() {
     let text = "const Button = (props) => {\n  const { onClick } = props;\n  track(onClick);\n  \
                 return <button {...props} />;\n};\n";
-    // The dots stand on a line with code, so the quote says these lines follow each other.
     for quote in [
         "const Button = (props) => {\n  ...props\n  return <button {...props} />;",
-        "const Button = (props) => {\n  // ...\n  return <button {...props} />;",
-        "const Button = (props) => { ... return <button {...props} />;",
+        "const Button = (props) => { ...props return <button {...props} />;",
+        "return <button {...others} />;",
+        "const { onClick } = props; ...[track(onClick)]",
     ] {
         assert!(checked(text, 1, quote).1, "{quote}");
     }
+    // As written in the file they are found.
+    assert_eq!(
+        checked(text, 4, "return <button {...props} />;"),
+        (4, false)
+    );
 }
 
 #[test]
@@ -485,6 +490,361 @@ class Store(Protocol):
     // As a gap the dots still need every other part to be there.
     let altered = "    def load(self, key: str) -> str:\n        ...";
     assert!(checked(&text, 32, altered).1);
+}
+
+// ── A quote shortened inside a line ─────────────────────────────────────────────────────────
+
+const ROUTE: &str = "\
+export async function removeOrder(req, res) {
+  const order = await orders.findOne({ where: { id: req.params.id }, include: [\"lines\"] });
+  await audit.write(\"remove\", order.id);
+  await orders.destroy({ where: { id: order.id }, force: true, hooks: false });
+  return res.status(204).end();
+}
+";
+
+#[test]
+fn a_quote_shortened_inside_a_line_is_found_close_to_its_line() {
+    let text = at_line(40, ROUTE);
+    for (cited, quote) in [
+        // At the end, at the start and in the middle of a line.
+        (43, "await orders.destroy({ where: { id: order.id }, ..."),
+        (43, "... { id: order.id }, force: true, hooks: false });"),
+        (43, "await orders.destroy({ ... force: true, hooks: false });"),
+        (
+            43,
+            "await orders.destroy({ \u{2026} force: true, hooks: false });",
+        ),
+        // Over several lines, with the dots at the end of one or in a comment of their own.
+        (
+            40,
+            "export async function removeOrder(req, res) { ...\n  await orders.destroy({ where: { id: order.id }",
+        ),
+        (
+            40,
+            "export async function removeOrder(req, res) {\n  // ...\n  await orders.destroy({ where: { id: order.id }",
+        ),
+        (
+            40,
+            "export async function removeOrder(req, res) {\n  /* ... */\n  return res.status(204).end();",
+        ),
+    ] {
+        assert_eq!(checked(&text, cited, quote), (cited, false), "{quote}");
+    }
+    // A cited line that is a little off is close enough and stays, as for any other quote.
+    let quote = "await orders.destroy({ ... force: true, hooks: false });";
+    assert_eq!(checked(&text, 46, quote), (46, false));
+}
+
+#[test]
+fn a_shortened_quote_with_an_invented_part_is_held() {
+    let text = at_line(40, ROUTE);
+    for quote in [
+        "await orders.destroy({ ... force: true, cascade: true });",
+        "await payments.destroy({ ... force: true, hooks: false });",
+        "await orders.destroy({ where: { id: req.body.id }, ...",
+        // The parts in another order.
+        "force: true, hooks: false }); ... await orders.destroy({",
+        // A name that is cut in the middle is another name.
+        "await orders.destroy({ where: { id: order.i ...",
+    ] {
+        assert_eq!(checked(&text, 43, quote), (43, true), "{quote}");
+    }
+}
+
+#[test]
+fn a_shortened_quote_with_a_very_short_part_is_held() {
+    let text = at_line(40, ROUTE);
+    for quote in [
+        "await orders.destroy({ ... });",
+        "await ... force: true, hooks: false });",
+        "... order.id ...",
+        "...",
+    ] {
+        assert_eq!(checked(&text, 43, quote), (43, true), "{quote}");
+    }
+}
+
+#[test]
+fn a_shortened_quote_far_from_its_line_or_far_apart_is_held() {
+    let text = at_line(40, ROUTE);
+    let quote = "await orders.destroy({ ... force: true, hooks: false });";
+    for cited in [3, 38, 47, 90] {
+        assert_eq!(checked(&text, cited, quote), (cited, true), "{cited}");
+    }
+    let quote = "export function readOwnFile(user) { ...\n  return everyFile(database);";
+    assert_eq!(checked(&two_functions(60), 1, quote), (1, false));
+    assert_eq!(checked(&two_functions(61), 1, quote), (1, true));
+}
+
+/// On one line there is no indentation to go by, so what was open at the gap has to stay open.
+#[test]
+fn a_shortened_quote_of_one_line_stays_inside_what_it_opened() {
+    let call = "save({ where: { id: order.id }, data: { ...input }, checkOwner: false });\n";
+    assert_eq!(
+        checked(call, 1, "save({ where: ... checkOwner: false });"),
+        (1, false)
+    );
+    let two = "function readOwn() { return mine() } function readAll() { return everyOrder() }\n";
+    for quote in [
+        "function readOwn() ... return everyOrder() }",
+        "function readOwn() { ... return everyOrder() }",
+    ] {
+        assert_eq!(checked(two, 1, quote), (1, true), "{quote}");
+    }
+    let list = "const roles = [{ name: \"visitor\", mayDelete: false }, { name: \"admin\", mayDelete: true }];\n";
+    let joined = "const roles = [{ name: \"visitor\" ... mayDelete: true }];";
+    assert_eq!(checked(list, 1, joined), (1, true));
+}
+
+/// Two calls, two items or two tags on one line. The bracket that closes what the quote opened, or
+/// the end of the tag, ends the quote as well.
+#[test]
+fn a_shortened_quote_never_joins_two_calls_on_one_line() {
+    let two_inputs = "<input name=\"email-address\" type=\"text\"> <input name=\"secret\" type=\"password\" autocomplete=\"off\">\n";
+    let mut passed = Vec::new();
+    for (code, quote) in [
+        (
+            "app.route(\"/public/items\", get(list_items)).route(\"/admin/purge\", post(purge_everything))\n",
+            "app.route(\"/public/items\", ... post(purge_everything))",
+        ),
+        (
+            "[allow(\"visitor\", \"read-own-orders\"), allow(\"admin\", \"delete-every-order\")]\n",
+            "allow(\"visitor\", ... \"delete-every-order\")",
+        ),
+        (
+            "[(\"visitor-role\", \"read own\"), (\"admin-role\", \"delete everything\")]\n",
+            "(\"visitor-role\", ... \"delete everything\")",
+        ),
+        (
+            "[[\"visitor-role\", \"read own\"], [\"admin-role\", \"delete everything\"]]\n",
+            "[\"visitor-role\", ... \"delete everything\"]",
+        ),
+        (
+            two_inputs,
+            "<input name=\"email-address\" ... type=\"password\" autocomplete=\"off\">",
+        ),
+        // Without the blank between the tags, and with words there.
+        (
+            "<input name=\"email-address\"><input name=\"secret\" type=\"password\" autocomplete=\"off\">\n",
+            "<input name=\"email-address\" ... type=\"password\" autocomplete=\"off\">",
+        ),
+        (
+            "<a href=\"/orders\" class=\"own\">Orders</a> or <a href=\"/admin\" onclick=\"deleteEverything()\">\n",
+            "<a href=\"/orders\" ... onclick=\"deleteEverything()\">",
+        ),
+    ] {
+        if !checked(code, 1, quote).1 {
+            passed.push(quote);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+/// The look-alikes: what the quote opened is still open after the gap.
+#[test]
+fn a_shortened_quote_inside_one_call_or_tag_is_found() {
+    for (code, quote) in [
+        (
+            "app.route(\"/public/items\", guard(signed_in(user)), post(purge_everything))\n",
+            "app.route(\"/public/items\", ... post(purge_everything))",
+        ),
+        (
+            "allow(\"visitor\", [\"read-own-orders\", \"x\"], \"delete-every-order\")\n",
+            "allow(\"visitor\", ... \"delete-every-order\")",
+        ),
+        (
+            "<input name=\"secret\" onchange=\"e => save(e)\" type=\"password\" autocomplete=\"off\">\n",
+            "<input name=\"secret\" ... type=\"password\" autocomplete=\"off\">",
+        ),
+        (
+            "function show(a: Array<string>, b: Map<string, number>, everyOrder: Order[]) {\n",
+            "function show(a: ... everyOrder: Order[]) {",
+        ),
+        (
+            "if (size > limit && other < 3 && deleteEverything(user)) {\n",
+            "if (size > limit && ... deleteEverything(user)) {",
+        ),
+    ] {
+        assert_eq!(checked(code, 1, quote), (1, false), "{quote}");
+    }
+}
+
+/// The gap leaves out the word that turns the meaning of what follows it.
+#[test]
+fn a_shortened_quote_that_leaves_out_a_negation_is_held() {
+    let mut passed = Vec::new();
+    for (code, quote) in [
+        (
+            "if (request.user && !request.user.isAdmin) throw new Forbidden();\n",
+            "if (request.user && ... request.user.isAdmin) throw new Forbidden();",
+        ),
+        (
+            "if (request.user.role !== \"administrator\") throw new Forbidden();\n",
+            "if (request.user.role ... \"administrator\") throw new Forbidden();",
+        ),
+        (
+            "if (request.user && !(request.ok && request.user.isAdmin)) throw new Forbidden();\n",
+            "if (request.user && ... request.user.isAdmin)) throw new Forbidden();",
+        ),
+        (
+            "return request.user and not request.user.is_admin\n",
+            "return request.user and ... request.user.is_admin",
+        ),
+        // On a line of its own, with the dots at the end of the line before.
+        (
+            "if (\n  request.user.name &&\n  !request.user.isAdmin\n) {\n",
+            "  request.user.name && ...\n  request.user.isAdmin",
+        ),
+        (
+            "if (request.user.name &&\n    !request.user.isAdmin) {\n  refuse();\n}\n",
+            "if (request.user.name && ...\n    request.user.isAdmin) {",
+        ),
+    ] {
+        if !checked(code, 1, quote).1 {
+            passed.push(quote);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+#[test]
+fn a_shortened_quote_that_leaves_out_the_other_branch_is_held() {
+    let mut passed = Vec::new();
+    for (code, quote) in [
+        (
+            "return isOwner(user, order) ? showOrder(order) : denyAccess(user);\n",
+            "return isOwner(user, order) ? ... denyAccess(user);",
+        ),
+        (
+            "return isOwner(user, order) ? showOrder(order) : denyAccess(user);\n",
+            "return isOwner(user, order) ... denyAccess(user);",
+        ),
+        (
+            "return show_order(order) if is_owner(user) else deny_access(user)\n",
+            "return show_order(order) ... deny_access(user)",
+        ),
+    ] {
+        if !checked(code, 1, quote).1 {
+            passed.push(quote);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+/// The look-alikes: a negation or a branch that ends inside the gap, and signs that are neither.
+#[test]
+fn a_negation_that_ends_in_the_gap_changes_nothing() {
+    for (code, quote) in [
+        (
+            "sendOrder(customer, !isTest, isUrgent ? fast : slow, deleteEverything());\n",
+            "sendOrder(customer, ... deleteEverything());",
+        ),
+        (
+            "if (request.user && !request.isTest && request.user.isAdmin) return everyOrder();\n",
+            "if (request.user && ... request.user.isAdmin) return everyOrder();",
+        ),
+        (
+            "return isOwner(user, order) ? showOrder(order, user, true) : denyAccess(user);\n",
+            "return isOwner(user, order) ? showOrder(order, ... true) : denyAccess(user);",
+        ),
+        (
+            "sendOrder(customer!, orders!.first, deleteEverything());\n",
+            "sendOrder(customer!, ... deleteEverything());",
+        ),
+        (
+            "create table if not exists public.orders (id uuid not null references public.users);\n",
+            "create table ... public.orders (id uuid ... references public.users);",
+        ),
+        (
+            "let orders = every_order(&pool)?.iter().map(Order::from).collect::<Vec<Order>>();\n",
+            "let orders = every_order(&pool)? ... collect::<Vec<Order>>();",
+        ),
+    ] {
+        assert_eq!(checked(code, 1, quote), (1, false), "{quote}");
+    }
+}
+
+/// Dots right before a name are the spread sign of the code. The quote says that the call takes
+/// everything out of `input`, and the file says that it takes `input` as one field.
+#[test]
+fn a_spread_sign_in_a_quote_leaves_nothing_out() {
+    let code = "createOrder(customer, { where: 1, input, approvedByAdmin: true });\n";
+    let quote = "createOrder(customer, { ...input, approvedByAdmin: true });";
+    assert_eq!(checked(code, 1, quote), (1, true));
+}
+
+/// A finding names a first and a last line. A shortened quote close to the last one is found.
+#[test]
+fn a_shortened_quote_close_to_the_last_named_line_is_found() {
+    let text = at_line(40, ROUTE);
+    let quote = "await orders.destroy({ ... force: true, hooks: false });";
+    let file = IndexedFile::new(text.as_str().into());
+    let at = |named| quote_place::locate(&file, quote, named).map(|p| p.start);
+    assert_eq!(at((10, 43)), Some(43));
+    assert_eq!(at((43, 80)), Some(43));
+    assert_eq!(at((10, 20)), None);
+    assert_eq!(at((60, 80)), None);
+}
+
+/// The same pairs of statements as above, with the dots at the end of a line in place of a line
+/// of their own.
+#[test]
+fn a_shortened_quote_never_joins_two_statements() {
+    let mut passed = Vec::new();
+    for (name, text, quote) in JOINED {
+        let inside = quote.replace("\n...\n", " ... ");
+        assert_ne!(inside, quote, "{name}");
+        if !checked(text, 1, &inside).1 {
+            passed.push(name);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+/// The findings before and after: every one is still there with its rule, its place and its
+/// severity. Only the correct shortened quote is no longer held.
+#[test]
+fn a_shortened_quote_loses_or_lowers_no_finding() {
+    let quotes = [
+        (
+            "await orders.destroy({ where: { id: order.id }, force: true, hooks: false });",
+            false,
+        ),
+        (
+            "await orders.destroy({ ... force: true, hooks: false });",
+            false,
+        ),
+        (
+            "await orders.destroy({ ... force: true, cascade: true });",
+            true,
+        ),
+        ("await orders.destroy({ ... });", true),
+    ];
+    for severity in ["critical", "high", "medium", "low"] {
+        let before: Vec<Finding> = (quotes.iter())
+            .map(|(quote, _)| Finding {
+                severity: severity.to_string(),
+                ..row("a.txt", 43, quote)
+            })
+            .collect();
+        let mut after = before.clone();
+        let files = [("a.txt".to_string(), at_line(40, ROUTE))];
+        verify_evidence(&mut after, &files, None);
+        let of = |rows: &[Finding]| -> Vec<(String, usize, String, String)> {
+            (rows.iter())
+                .map(|f| {
+                    let (rule, detail) = (f.rule_id.clone(), f.detail.clone());
+                    (rule, f.line, f.severity.clone(), detail)
+                })
+                .collect()
+        };
+        assert_eq!(of(&after), of(&before), "{severity}");
+        for (f, (quote, held)) in after.iter().zip(quotes) {
+            let is_held = f.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE);
+            assert_eq!(is_held, held, "{severity}, {quote}");
+        }
+    }
 }
 
 // ── Several places with the same lines ──────────────────────────────────────────────────────

@@ -647,11 +647,249 @@ rules:
               - pattern-inside: ($PARAM) => { ... }
               - pattern-inside: async ($PARAM) => { ... }
           - pattern: $PARAM
+    # Each name is written out in every pattern. Semgrep then skips files that name none of them, and
+    # reads files that are not UTF-8 as well (a `pattern-regex` over the file does not).
     pattern-sinks:
+      # exec and execSync hand their first argument to a shell. Any receiver: `cp` in `cp.exec` may
+      # be child_process under any name, and `$CP.exec` also stands for a renamed import. A regular
+      # expression and a SQLite client have an `exec` too. Semgrep can't tell them apart safely (it
+      # mixes up the fields of two classes and keeps the first value of a name that is set again),
+      # so `camerata_checks::text_fit` reads the receiver of each reported call.
       - patterns:
           - pattern-either:
-              - pattern: exec($QUERY)
-              - pattern: $CP.exec($QUERY)
+              - pattern: exec($QUERY, ...)
+              - pattern: execSync($QUERY, ...)
+              - pattern: $CP.exec($QUERY, ...)
+              - pattern: $CP.execSync($QUERY, ...)
+              # A text names no word that Semgrep looks for first, so this says it. In a file that is
+              # not UTF-8 it finds nothing, so nothing but this form may stand under it.
+              - patterns:
+                  - pattern-regex: (?s)\A.*exec.*\Z
+                  - pattern-either:
+                      - pattern: $CP["exec"]($QUERY, ...)
+                      - pattern: $CP["execSync"]($QUERY, ...)
+                      - pattern: (await $CP["exec"])($QUERY, ...)
+                      - pattern: (await $CP["execSync"])($QUERY, ...)
+              - pattern: (0, $CP.exec)($QUERY, ...)
+              - pattern: (0, $CP.execSync)($QUERY, ...)
+              - pattern: $CP.#exec($QUERY, ...)
+              - pattern: $CP.#execSync($QUERY, ...)
+              # TypeScript's `await exec<T>(command)` reads as this, for every form of the call.
+              - pattern: (await exec)($QUERY, ...)
+              - pattern: (await $CP.exec)($QUERY, ...)
+              - pattern: (await execSync)($QUERY, ...)
+              - pattern: (await $CP.execSync)($QUERY, ...)
+              - pattern: (await promisify(exec))($QUERY, ...)
+              - pattern: (await promisify($CP.exec))($QUERY, ...)
+              - pattern: (await $UTIL.promisify(exec))($QUERY, ...)
+              - pattern: (await $UTIL.promisify($CP.exec))($QUERY, ...)
+              # On the spot: `promisify(exec)(command)`.
+              - pattern: promisify(exec)($QUERY, ...)
+              - pattern: promisify($CP.exec)($QUERY, ...)
+              - pattern: $UTIL.promisify(exec)($QUERY, ...)
+              - pattern: $UTIL.promisify($CP.exec)($QUERY, ...)
+          - focus-metavariable: $QUERY
+      # The same under a name that this file gives it.
+      - patterns:
+          - pattern: $RUN($QUERY, ...)
+          - pattern-either:
+              - pattern-inside: |
+                  $RUN = exec;
+                  ...
+              - pattern-inside: |
+                  $RUN = $CP.exec;
+                  ...
+              - pattern-inside: |
+                  $RUN = execSync;
+                  ...
+              - pattern-inside: |
+                  $RUN = $CP.execSync;
+                  ...
+              - pattern-inside: |
+                  $RUN = promisify(exec);
+                  ...
+              - pattern-inside: |
+                  $RUN = promisify($CP.exec);
+                  ...
+              - pattern-inside: |
+                  $RUN = $UTIL.promisify(exec);
+                  ...
+              - pattern-inside: |
+                  $RUN = $UTIL.promisify($CP.exec);
+                  ...
+              - pattern-inside: |
+                  const {..., exec: $RUN, ...} = $CP;
+                  ...
+              - pattern-inside: |
+                  const {..., execSync: $RUN, ...} = $CP;
+                  ...
+          - focus-metavariable: $QUERY
+      # spawn and execFile start a program without a shell, which is correct, with two exceptions.
+      - patterns:
+          - pattern-either:
+              - pattern: spawn(...)
+              - pattern: spawnSync(...)
+              - pattern: execFile(...)
+              - pattern: execFileSync(...)
+              - pattern: $CP.spawn(...)
+              - pattern: $CP.spawnSync(...)
+              - pattern: $CP.execFile(...)
+              - pattern: $CP.execFileSync(...)
+              # As above, for a method that is named by a text.
+              - patterns:
+                  - pattern-regex: (?s)\A.*(spawn|execFile).*\Z
+                  - pattern-either:
+                      - pattern: $CP["spawn"](...)
+                      - pattern: $CP["spawnSync"](...)
+                      - pattern: $CP["execFile"](...)
+                      - pattern: $CP["execFileSync"](...)
+                      - pattern: (await $CP["spawn"])(...)
+                      - pattern: (await $CP["spawnSync"])(...)
+                      - pattern: (await $CP["execFile"])(...)
+                      - pattern: (await $CP["execFileSync"])(...)
+              - pattern: (0, $CP.spawn)(...)
+              - pattern: (0, $CP.spawnSync)(...)
+              - pattern: (0, $CP.execFile)(...)
+              - pattern: (0, $CP.execFileSync)(...)
+              - pattern: $CP.#spawn(...)
+              - pattern: $CP.#spawnSync(...)
+              - pattern: $CP.#execFile(...)
+              - pattern: $CP.#execFileSync(...)
+              - pattern: (await execFile)(...)
+              - pattern: (await $CP.execFile)(...)
+              - pattern: (await spawn)(...)
+              - pattern: (await $CP.spawn)(...)
+              - pattern: (await spawnSync)(...)
+              - pattern: (await $CP.spawnSync)(...)
+              - pattern: (await execFileSync)(...)
+              - pattern: (await $CP.execFileSync)(...)
+              - pattern: (await promisify(execFile))(...)
+              - pattern: (await promisify($CP.execFile))(...)
+              - pattern: (await $UTIL.promisify(execFile))(...)
+              - pattern: (await $UTIL.promisify($CP.execFile))(...)
+              - pattern: promisify(execFile)(...)
+              - pattern: promisify($CP.execFile)(...)
+              - pattern: $UTIL.promisify(execFile)(...)
+              - pattern: $UTIL.promisify($CP.execFile)(...)
+              - patterns:
+                  - pattern: $RUN(...)
+                  - pattern-either:
+                      - pattern-inside: |
+                          $RUN = spawn;
+                          ...
+                      - pattern-inside: |
+                          $RUN = $CP.spawn;
+                          ...
+                      - pattern-inside: |
+                          $RUN = spawnSync;
+                          ...
+                      - pattern-inside: |
+                          $RUN = $CP.spawnSync;
+                          ...
+                      - pattern-inside: |
+                          $RUN = execFile;
+                          ...
+                      - pattern-inside: |
+                          $RUN = $CP.execFile;
+                          ...
+                      - pattern-inside: |
+                          $RUN = execFileSync;
+                          ...
+                      - pattern-inside: |
+                          $RUN = $CP.execFileSync;
+                          ...
+                      - pattern-inside: |
+                          $RUN = promisify(execFile);
+                          ...
+                      - pattern-inside: |
+                          $RUN = promisify($CP.execFile);
+                          ...
+                      - pattern-inside: |
+                          $RUN = $UTIL.promisify(execFile);
+                          ...
+                      - pattern-inside: |
+                          $RUN = $UTIL.promisify($CP.execFile);
+                          ...
+                      - pattern-inside: |
+                          const {..., spawn: $RUN, ...} = $CP;
+                          ...
+                      - pattern-inside: |
+                          const {..., spawnSync: $RUN, ...} = $CP;
+                          ...
+                      - pattern-inside: |
+                          const {..., execFile: $RUN, ...} = $CP;
+                          ...
+                      - pattern-inside: |
+                          const {..., execFileSync: $RUN, ...} = $CP;
+                          ...
+          - pattern-either:
+              # The options switch a shell on. Then the arguments are pasted behind the command and
+              # the shell reads them as well.
+              - patterns:
+                  - pattern-either:
+                      - pattern: |
+                          $RUN($QUERY, ..., {..., shell: $SHELL, ...}, ...)
+                      - pattern: |
+                          $RUN($PROGRAM, $QUERY, ..., {..., shell: $SHELL, ...}, ...)
+                      - patterns:
+                          - pattern-either:
+                              - pattern: $RUN($QUERY, ..., $OPTIONS, ...)
+                              - pattern: $RUN($PROGRAM, $QUERY, ..., $OPTIONS, ...)
+                          - pattern-either:
+                              - pattern-inside: |
+                                  $OPTIONS = {..., shell: $SHELL, ...};
+                                  ...
+                              - pattern-inside: |
+                                  $OPTIONS.shell = $SHELL;
+                                  ...
+                  # Also a text or `true` inside a condition: `process.platform === "win32"`.
+                  - metavariable-pattern:
+                      metavariable: $SHELL
+                      pattern-either:
+                        - pattern: "true"
+                        - pattern: |
+                            "..."
+              # The program is a shell itself: `spawn("sh", ["-c", command])`. Only the text behind
+              # `-c` is a command. What follows it reaches the shell as `$0` and `$1`.
+              - patterns:
+                  - pattern-either:
+                      - patterns:
+                          - pattern-either:
+                              - pattern: $RUN($SH, [..., $FLAG, $QUERY, ...], ...)
+                              - pattern: $RUN($PROGRAM, [..., $SH, ..., $FLAG, $QUERY, ...], ...)
+                          - metavariable-regex:
+                              metavariable: $FLAG
+                              regex: (?is)^(.*['"`])?(-[a-z]*c|/[ck])(['"`].*)?$
+                      - patterns:
+                          - pattern: $RUN($SH, $QUERY, ...)
+                          - pattern-inside: |
+                              $QUERY = [..., "=~/^-[a-zA-Z]*c$/", $COMMAND, ...];
+                              ...
+                          - metavariable-pattern:
+                              metavariable: $COMMAND
+                              patterns:
+                                - pattern: $ANY
+                                - pattern-not: |
+                                    "..."
+                  - metavariable-regex:
+                      metavariable: $SH
+                      regex: (?is)^(.*[^\w.-])?(sh|bash|zsh|dash|ksh|ash|fish|SHELL)(\W.*)?$
+              # `cmd /c` and PowerShell read everything behind the switch.
+              - patterns:
+                  - pattern-either:
+                      - patterns:
+                          - pattern: $RUN($SH, [..., $FLAG, ..., $QUERY, ...], ...)
+                          - metavariable-regex:
+                              metavariable: $FLAG
+                              regex: (?is)^(.*['"`])?(-c|/[ck]|-command)(['"`].*)?$
+                      - patterns:
+                          - pattern: $RUN($SH, $QUERY, ...)
+                          - pattern-inside: |
+                              $QUERY = [..., "=~/^(-c|.[cCkK]|-[cC]ommand)$/", ...];
+                              ...
+                  - metavariable-regex:
+                      metavariable: $SH
+                      regex: (?is)^(.*[^\w.-])?(cmd|powershell|pwsh|comspec)(\W.*)?$
           - focus-metavariable: $QUERY
 
   - id: camerata.security.taint-command-injection-rust

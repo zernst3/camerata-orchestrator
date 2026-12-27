@@ -144,6 +144,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("partial_reason", Text),
             // #1776: counts in fixed words, no path and no name.
             ("app_server_open", Text),
+            // It names files of the repo, which the skeleton hides.
+            ("unfinished_check", Text),
             ("not_run_reason", Text),
             ("repo_level", Bool),
         ],

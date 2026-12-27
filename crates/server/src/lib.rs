@@ -92,6 +92,7 @@ pub mod evidence;
 pub(crate) mod export_rules;
 pub mod feature_flags;
 pub mod feature_gate;
+pub(crate) mod files_in_notes;
 pub mod finding_status;
 pub mod fix;
 pub mod fix_record_agreement;

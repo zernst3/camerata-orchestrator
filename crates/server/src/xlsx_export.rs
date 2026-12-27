@@ -2116,8 +2116,19 @@ fn restate_the_places_departing(rows: &mut [FindingRow]) {
 /// first, then most-deviating-sites, then rule id, so the sheet is deterministic and diffable.
 fn build_deviation_groups(
     rows: &[&FindingRow],
+    report: Option<&ScanReport>,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<DeviationGroupRow> {
+    // A group of a project with one repo names none ([`departs_from`]).
+    let done_another_way = |rule: &str, repo: &str| -> usize {
+        report.map_or(0, |report| {
+            (report.conventions.iter())
+                .filter(|c| c.rule_id.eq_ignore_ascii_case(rule))
+                .filter(|c| repo.is_empty() || c.repo == repo)
+                .map(|c| crate::conventions::places_done_another_way(c, &report.findings))
+                .sum()
+        })
+    };
     let mut out: Vec<DeviationGroupRow> = departures_by_rule(rows.iter().copied())
         .into_iter()
         .map(|((rule_id, repo), group)| {
@@ -2155,6 +2166,7 @@ fn build_deviation_groups(
                 source,
                 &convention_label,
                 deviating_sites,
+                done_another_way(&rule_id, &repo),
                 assessed_sites.map(|a| a.max(deviating_sites)),
                 following,
                 differs.as_deref(),
@@ -2223,11 +2235,14 @@ fn n_places(n: usize) -> String {
     }
 }
 
-/// The sentence a Departures row states about where its convention came from (section 7).
+/// The sentence a Departures row states about where its convention came from (section 7). `others`
+/// are the places with another accepted way and no row
+/// ([`crate::conventions::places_done_another_way`]).
 fn standard_note(
     source: Option<camerata_api_types::audit::StandardSource>,
     label: &str,
     departing: usize,
+    others: usize,
     assessed: Option<usize>,
     following: Option<usize>,
     differs: Option<&str>,
@@ -2243,7 +2258,14 @@ fn standard_note(
             format!("Convention set by the reviewer: {label}. {departs}")
         }
         Some(StandardSource::RuleDefault) => {
-            format!("Convention taken from the rule's default: {label}. {departs}")
+            // A place that uses another way the rule accepts has no row of its own, so it is not
+            // among the departures: say that it is there.
+            let others = match others {
+                0 => String::new(),
+                1 => " 1 more place does it another way.".to_string(),
+                n => format!(" {n} more places do it another way."),
+            };
+            format!("Convention taken from the rule's default: {label}. {departs}{others}")
         }
         Some(StandardSource::EarlierChoice) => {
             format!(
@@ -2290,7 +2312,7 @@ pub(crate) fn pdf_conventions_of(
         .filter(|r| kind_sheet(r) == KindSheet::Findings)
         .collect();
     let convention_rows = build_convention_rows(&conventions, corpus);
-    let departures = build_deviation_groups(&others, corpus);
+    let departures = build_deviation_groups(&others, None, corpus);
     let (mostly, followed): (Vec<&ConventionRow>, Vec<&ConventionRow>) = convention_rows
         .iter()
         .filter(|c| c.rank == 0)
@@ -3032,7 +3054,7 @@ pub fn build_workbook_with_counts(
         .copied()
         .filter(|r| kind_sheet(r) == KindSheet::Coverage)
         .collect();
-    let deviation_groups = build_deviation_groups(&findings_rows, corpus);
+    let deviation_groups = build_deviation_groups(&findings_rows, Some(report), corpus);
     let convention_rows = build_convention_rows(&convention_sheet_rows, corpus);
     let not_assessed_rows = build_not_assessed_rows(&coverage_kind_rows, corpus);
 
@@ -3742,7 +3764,7 @@ pub fn build_json_exports(
         .filter(|r| kind_sheet(r) == KindSheet::Coverage)
         .collect();
 
-    let deviation_groups = build_deviation_groups(&findings_rows, corpus);
+    let deviation_groups = build_deviation_groups(&findings_rows, Some(report), corpus);
     let convention_rows = build_convention_rows(&convention_sheet_rows, corpus);
     let not_assessed_rows = build_not_assessed_rows(&coverage_kind_rows, corpus);
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
@@ -7697,7 +7719,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let groups = build_deviation_groups(&live, None);
+        let groups = build_deviation_groups(&live, None, None);
         assert_eq!(groups.len(), 1);
         assert_eq!(
             groups[0].deviating_sites, 1,
@@ -7755,7 +7777,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let groups = build_deviation_groups(&live, None);
+        let groups = build_deviation_groups(&live, None, None);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].deviating_sites, 4);
         assert_eq!(
@@ -7791,7 +7813,10 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        assert_eq!(build_deviation_groups(&live, None)[0].assessed_sites, None);
+        assert_eq!(
+            build_deviation_groups(&live, None, None)[0].assessed_sites,
+            None
+        );
     }
 
     /// R1-3 (ii): a group whose chosen option has no authored remediation (`parse-in-handler` in
@@ -7850,7 +7875,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let groups = build_deviation_groups(&live, Some(&corpus));
+        let groups = build_deviation_groups(&live, None, Some(&corpus));
         assert_eq!(groups.len(), 1);
         assert!(
             !groups[0].recommended_fix.is_empty(),
@@ -7911,7 +7936,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let workbook_fix = build_deviation_groups(&live, Some(&corpus))[0]
+        let workbook_fix = build_deviation_groups(&live, None, Some(&corpus))[0]
             .recommended_fix
             .clone();
         assert!(!workbook_fix.is_empty());

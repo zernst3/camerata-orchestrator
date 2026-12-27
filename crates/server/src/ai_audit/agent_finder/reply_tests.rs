@@ -335,7 +335,7 @@ fn a_secret_in_the_models_quote_is_redacted_by_the_parser() {
         .contains(secret));
 }
 
-const ALL_FINDER_KEYS: [&str; 12] = [
+const ALL_FINDER_KEYS: [&str; 13] = [
     FINDER_UNSURE_WHY_CAPTURE,
     FINDER_BUSINESS_CAPTURE,
     FINDER_WHY_CAPTURE,
@@ -348,6 +348,7 @@ const ALL_FINDER_KEYS: [&str; 12] = [
     FINDER_END_LINE_CAPTURE,
     super::reply::FINDER_START_LINE_CAPTURE,
     FINDER_RULES_CAPTURE,
+    super::reply::FINDER_NAMED_FAULT_CAPTURE,
 ];
 
 #[test]
@@ -365,6 +366,7 @@ fn every_finder_capture_key_is_named_once_and_listed_as_bookkeeping() {
         "finder-end-line",
         "finder-start-line",
         "finder-rules",
+        "finder-named-fault",
     ];
     assert_eq!(ALL_FINDER_KEYS, names);
     for key in ALL_FINDER_KEYS {
@@ -1354,5 +1356,20 @@ fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() 
             assert_eq!(findings[0].rule_id, speaks);
             assert_eq!(findings[0].also_matches.len(), rules.len() - 1);
         }
+    }
+}
+
+/// The notes the agent keeps for itself are neither a problem nor a file to write again.
+#[test]
+fn the_agents_own_notes_are_never_read() {
+    let problems = r#"[{"n": 9, "path": "src/a.rs", "line": 1, "severity": "high"}]"#;
+    for text in [problems, "still to read: src/b.rs"] {
+        let out = parse_outputs(
+            &BTreeMap::from([("_camerata/out/notes.md".to_string(), text.to_string())]),
+            &["src/a.rs".to_string()],
+        );
+        assert!(out.problems.is_empty() && out.leads.is_empty(), "{out:?}");
+        assert!(out.unusable.is_empty() && out.notes.is_empty(), "{out:?}");
+        assert_eq!(out.problems_files, 0);
     }
 }

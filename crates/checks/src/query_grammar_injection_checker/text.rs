@@ -13,7 +13,10 @@ pub(crate) fn code_chars(s: &str) -> Vec<(usize, char)> {
                 .find(|(_, p)| !p.is_whitespace())
                 .is_none_or(|(_, p)| "(,=:[!&|?{;".contains(*p));
         let end = match c {
-            '\'' | '"' | '`' => Some(literal_end(&s[at..]).unwrap_or(s.len() - at)),
+            '\'' | '"' | '`' => {
+                let end = string_end(&s[at..], opens_an_f_string(&s[..at]));
+                Some(end.unwrap_or(s.len() - at))
+            }
             '/' if opens_regex => regex_end(&s[at..]),
             _ => None,
         };
@@ -31,19 +34,54 @@ pub(crate) fn code_chars(s: &str) -> Vec<(usize, char)> {
 /// Where the string or template that opens `s` ends, past its closing quote. A template whose
 /// interpolations can't be told apart (a brace in a string inside one) ends at the next backtick.
 fn literal_end(s: &str) -> Option<usize> {
-    let quote = s.chars().next()?;
-    end_of(s, quote, quote == '`').or_else(|| end_of(s, quote, false))
+    string_end(s, false)
 }
 
-fn end_of(s: &str, quote: char, reads_values: bool) -> Option<usize> {
-    let mut at = 1;
+/// The same, where the string may be an f-string of Python: a quote inside `{...}` does not end it.
+pub(super) fn string_end(s: &str, holds_values: bool) -> Option<usize> {
+    let quote = s.chars().next()?;
+    let values = match quote {
+        '`' => Some("${"),
+        _ if holds_values => Some("{"),
+        _ => None,
+    };
+    triple_quoted(s)
+        .or_else(|| end_of(s, &quote.to_string(), values))
+        .or_else(|| end_of(s, &quote.to_string(), None))
+}
+
+/// Where a string in three quotes ends that starts and ends in `s`.
+pub(super) fn triple_quoted(s: &str) -> Option<usize> {
+    ["\"\"\"", "'''"]
+        .into_iter()
+        .find(|marks| s.starts_with(marks))
+        .and_then(|marks| end_of(s, marks, None))
+}
+
+/// Whether a string that starts right after `before` is an f-string: `f`, `rf` and the like stand
+/// in front of it and belong to no longer name.
+pub(super) fn opens_an_f_string(before: &str) -> bool {
+    let letters = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect::<String>();
+    matches!(letters.as_str(), "f" | "rf" | "fr")
+}
+
+/// Where the string ends that starts and ends with `marks`. `values` opens a value in it.
+fn end_of(s: &str, marks: &str, values: Option<&str>) -> Option<usize> {
+    let mut at = marks.len();
     while let Some(c) = s[at..].chars().next() {
         if c == '\\' {
             at += 1 + s[at + 1..].chars().next().map_or(0, char::len_utf8);
-        } else if c == quote {
-            return Some(at + 1);
-        } else if reads_values && s[at..].starts_with("${") {
-            at += 3 + closing_brace(&s[at + 2..])?;
+        } else if s[at..].starts_with(marks) {
+            return Some(at + marks.len());
+        } else if values == Some("{") && s[at..].starts_with("{{") {
+            at += 2;
+        } else if let Some(open) = values.filter(|open| s[at..].starts_with(open)) {
+            at += open.len() + 1 + closing_brace(&s[at + open.len()..])?;
         } else {
             at += c.len_utf8();
         }
@@ -70,7 +108,7 @@ fn regex_end(s: &str) -> Option<usize> {
 /// Where the `}` stands that closes an interpolation whose inside starts at `s`. Quotes are not
 /// tracked: a regular expression may hold a single one, and reading past the end would hide the
 /// values that follow.
-fn closing_brace(s: &str) -> Option<usize> {
+pub(super) fn closing_brace(s: &str) -> Option<usize> {
     let mut depth = 0i32;
     for (idx, ch) in s.char_indices() {
         match ch {
@@ -84,7 +122,7 @@ fn closing_brace(s: &str) -> Option<usize> {
 }
 
 /// The characters of `s` outside strings and outside every bracket.
-fn top_level(s: &str) -> Vec<(usize, char)> {
+pub(super) fn top_level(s: &str) -> Vec<(usize, char)> {
     let mut depth = 0i32;
     code_chars(s)
         .into_iter()
@@ -138,31 +176,54 @@ pub(super) fn is_literal(s: &str) -> bool {
             .all(|(i, c)| c.is_ascii_digit() || c == '.' || c == '_' || (i == 0 && c == '-'))
 }
 
-/// The parts of a built string that are not literal text, each with the text in front of it.
-pub(crate) fn operands(expr: &str) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut literal = String::new();
+/// A part of a built string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Piece {
+    /// Text that is written in the code.
+    Text(String),
+    /// An expression whose value goes into the string.
+    Value(String),
+}
+
+/// The parts of a built string in their order.
+pub(super) fn pieces(expr: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
     for segment in split_top_level(expr.trim(), '+') {
         if is_literal(&segment) {
-            literal.push_str(segment.trim_matches(['\'', '"', '`']));
+            let text = segment.trim_matches(['\'', '"', '`']);
+            out.push(Piece::Text(text.to_string()));
             continue;
         }
         if !is_template(&segment) {
-            out.push((segment, std::mem::take(&mut literal)));
+            out.push(Piece::Value(segment));
             continue;
         }
         let mut rest = &segment[1..segment.len() - 1];
         while let Some(open) = rest.find("${") {
-            literal.push_str(&rest[..open]);
+            out.push(Piece::Text(rest[..open].to_string()));
             let inside = &rest[open + 2..];
             let end = closing_brace(inside).unwrap_or(inside.len());
-            out.push((
-                inside[..end].trim().to_string(),
-                std::mem::take(&mut literal),
-            ));
+            out.push(Piece::Value(inside[..end].trim().to_string()));
             rest = inside.get(end + 1..).unwrap_or_default();
         }
-        literal.push_str(rest);
+        out.push(Piece::Text(rest.to_string()));
+    }
+    out
+}
+
+/// The parts of a built string that are not literal text, each with the text in front of it.
+pub(crate) fn operands(expr: &str) -> Vec<(String, String)> {
+    values_with_the_text_before(pieces(expr))
+}
+
+pub(super) fn values_with_the_text_before(pieces: Vec<Piece>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut literal = String::new();
+    for piece in pieces {
+        match piece {
+            Piece::Text(text) => literal.push_str(&text),
+            Piece::Value(value) => out.push((value, std::mem::take(&mut literal))),
+        }
     }
     out
 }
@@ -231,13 +292,13 @@ pub(super) fn ways(expr: &str) -> Vec<String> {
             return out;
         }
     }
-    let value = expr.split(" as ").next().unwrap_or(expr);
+    let value = word(" as ").map_or(expr, |at| &expr[..at]);
     // `id!` only tells the compiler that there is a value.
     vec![value.trim().trim_end_matches('!').to_string()]
 }
 
 /// `(a + b)` is `a + b`.
-fn without_outer_brackets(s: &str) -> &str {
+pub(super) fn without_outer_brackets(s: &str) -> &str {
     let mut s = s.trim();
     while s.starts_with('(') && closing_bracket(s) == Some(s.len() - 1) {
         s = s[1..s.len() - 1].trim();

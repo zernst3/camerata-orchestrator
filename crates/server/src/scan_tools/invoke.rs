@@ -1,3 +1,4 @@
+use super::semgrep_gaps::unfinished_checks;
 use super::*;
 
 /// The [`CoverageNote::tool`] of the note that tells the report a step executed the client's own
@@ -357,12 +358,23 @@ pub(super) fn ruff_args(select: &str) -> Vec<String> {
 /// code) to its vendor, which a client engagement must not do (D2).
 ///
 /// `--disable-nosem`: a `nosemgrep` comment in the client's code hides nothing (see [`ruff_args`]).
+///
+/// `--timeout`: the seconds one check may take on one file. The slowest check takes 3 to 5 seconds
+/// for a library file of 270 to 520 KB on an idle Mac, so Semgrep's default of 5 cut it off on a
+/// busy one. A check that needs more than 30 is named in a note ([`unfinished_checks`]).
+///
+/// `--timeout-threshold 0`: without it, Semgrep leaves out every other check for a file on which
+/// three have run out of time, and says nothing about them.
 pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
     [
         "--sarif",
         "--metrics=off",
         "--disable-nosem",
         "--no-git-ignore",
+        "--timeout",
+        "30",
+        "--timeout-threshold",
+        "0",
         "--config",
         rules_dir,
         "--quiet",
@@ -666,7 +678,10 @@ pub(super) async fn run_one_tool<'r>(
             )
             .await?;
             match parse_sarif(repo, ScanTool::Semgrep, &stdout) {
-                Ok(fs) => Ok((fs, Vec::new())),
+                Ok(fs) => {
+                    let is_reported = |path: &str| is_in_repo_scope(dir, path);
+                    Ok((fs, unfinished_checks(&stdout, is_reported)))
+                }
                 Err(e) => Err(tool_output_error(
                     ScanTool::Semgrep,
                     &stdout,

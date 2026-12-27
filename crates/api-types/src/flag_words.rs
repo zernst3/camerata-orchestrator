@@ -40,6 +40,7 @@ pub fn flag_words(flag: &str) -> String {
         "placeholder_wording" => "The text starts with a stand-in word".to_string(),
         "placeholder_finding_phrase" => "The explanation calls the finding a stand-in".to_string(),
         "summary_count_mismatch" => count_mismatch(rest),
+        "read_in_part" => read_in_part(rest),
         "summary_omits_member" => with_reason(
             "The summary does not name a place that differs",
             place(rest),
@@ -82,6 +83,17 @@ fn count_mismatch(rest: &str) -> String {
             rest,
         ),
     }
+}
+
+/// The group review's answer about a rule was read only in part; `kept` is how many places it then
+/// says nothing usable about.
+fn read_in_part(kept: &str) -> String {
+    let what = match kept {
+        "" | "0" => "some of its remarks on single places are missing".to_string(),
+        "1" => "1 place stays as it was grouped before".to_string(),
+        n => format!("{n} places stay as they were grouped before"),
+    };
+    format!("The group review of this rule could be read only in part: {what}")
 }
 
 /// The file of a site key (`repo NUL path NUL fingerprint NUL ordinal`), else the text itself.
@@ -131,6 +143,21 @@ mod tests {
             (
                 "summary_omits_member:acme/app\u{0}src/a.rs\u{0}0123456789abcdef\u{0}0",
                 "The summary does not name a place that differs: src/a.rs",
+            ),
+            (
+                "read_in_part:3",
+                "The group review of this rule could be read only in part: 3 places stay as they \
+                 were grouped before",
+            ),
+            (
+                "read_in_part:1",
+                "The group review of this rule could be read only in part: 1 place stays as it was \
+                 grouped before",
+            ),
+            (
+                "read_in_part:0",
+                "The group review of this rule could be read only in part: some of its remarks on \
+                 single places are missing",
             ),
             (
                 "precondition_added",

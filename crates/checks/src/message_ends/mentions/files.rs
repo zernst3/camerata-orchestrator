@@ -1,6 +1,6 @@
 //! Files that aren't read: what in them runs, and what only tells about it.
 
-use super::{Kind, Other};
+use super::{Kind, MaySend, Other};
 
 /// A file that isn't read, without the parts of it that are.
 pub(in crate::message_ends) fn of_file<'t>(
@@ -21,7 +21,7 @@ pub(in crate::message_ends) fn of_file<'t>(
         line,
         text,
         read,
-        is_key: false,
+        may_send: MaySend::Yes,
     };
     if name == "package.json" {
         let scripts = scripts(text).into_iter();

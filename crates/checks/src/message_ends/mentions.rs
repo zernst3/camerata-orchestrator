@@ -22,7 +22,7 @@ use crate::client_server::syntax::{At, Value};
 use crate::client_server::Place;
 use files::is_in_comment;
 pub(super) use files::of_file;
-use sending::{is_key, Senders};
+use sending::{may_send, MaySend, Senders};
 use silent::{is_a_table, is_given_to_a_log, is_log, is_table_in_sql, logs};
 
 const WHY: &str = "the name also stands here, and this is not read as a sender or a receiver";
@@ -53,8 +53,8 @@ pub(super) struct Other<'t> {
     text: &'t str,
     /// The parts of `text` that a reader has read as an end, in order.
     read: Vec<(usize, usize)>,
-    /// Whether it names something kept in a store or on a page: `redis.get(`room:${id}`)`.
-    is_key: bool,
+    /// What the code around it says when it holds the start of a channel.
+    may_send: MaySend,
 }
 
 /// The texts of the read files that no end was read from.
@@ -74,7 +74,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                 line,
                 text,
                 read: Vec::new(),
-                is_key: false,
+                may_send: MaySend::Yes,
             });
         }
         for node in tree.subtree(tree.root()) {
@@ -96,7 +96,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                     line: tree.line(node),
                     text,
                     read: Vec::new(),
-                    is_key: is_key(tree, node),
+                    may_send: may_send(tree, node),
                 });
             }
         }
@@ -129,7 +129,7 @@ fn of_constants<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Other<'t
             line,
             text,
             read: Vec::new(),
-            is_key: false,
+            may_send: MaySend::Yes,
         });
     }
 }
@@ -252,13 +252,20 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
         return;
     }
     let search = Search::new(&wanted);
-    let mut first: BTreeMap<usize, (Kind, &Other<'_>, usize)> = BTreeMap::new();
+    // By the name, and whether the text was passed over.
+    let mut first: BTreeMap<(usize, bool), (Kind, &Other<'_>, usize)> = BTreeMap::new();
     let senders = Senders::new(&wanted, others);
     for other in others {
+        let shown = senders.in_text(other);
         search.look(other, |one, kind, at| {
-            if kind != Kind::Prose && !senders.may_meet(&wanted[one], other, at) {
+            let may_send = match kind {
+                Kind::Prose => MaySend::Yes,
+                _ => shown.may_meet(&wanted[one], at),
+            };
+            if may_send == MaySend::Never {
                 return;
             }
+            let one = (one, may_send == MaySend::Perhaps);
             let known = first.get(&one);
             let key = |(kind, o, at): (Kind, &Other<'_>, usize)| {
                 (kind, o.repo.to_string(), o.path.to_string(), o.line, at)
@@ -269,7 +276,7 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
             }
         });
     }
-    for (one, (kind, other, at)) in first {
+    for ((one, is_passed_over), (kind, other, at)) in first {
         let one = &wanted[one];
         let before = other.text.get(..at).unwrap_or_default();
         let lines = u32::try_from(before.matches('\n').count()).unwrap_or(0);
@@ -281,6 +288,7 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
         let into = match kind {
             // It runs nothing. A person sees it beside the difference.
             Kind::Prose => &mut lists.told,
+            _ if is_passed_over => &mut lists.beside,
             Kind::File | Kind::Literal | Kind::Key => &mut lists.gaps,
         };
         into.extend(one.ends.iter().map(|road| Gap {
