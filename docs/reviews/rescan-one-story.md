@@ -1,10 +1,10 @@
 Cloud review (rescan tells one story)
-Head: b497955df330b2c05c6a8820c1aeca5edfe22651
+Head: 220ac3322c3dc452828c1eeb27a5534431317b49
 VERDICT: CHANGES
 
 **No problem gets lost, doubled or renumbered by a rescan, and a full inspection is the same as before.** What still goes wrong is the sentence about the way the code follows, in six cases. All are small.
 
-- Reviewed: the branch's own work, which is everything after `7cee07d5` (the merged `claude/accurate-findings`).
+- Reviewed: the branch's own work, which is everything after `7cee07d5` (the merged `claude/accurate-findings`). The head has the same files as `b497955df`, which I ran.
 - Paths are in `crates/server/src/` unless they start with another folder.
 - Every example is a run of mine with made-up code and a scripted reviewer. A and B are two ways of one rule.
 
@@ -76,5 +76,79 @@ The page says that "no single way" stays until a full inspection. That is a care
 
 **Fix:** in `settled`, return `None` when the last kept note ends with "rated higher", no wording note was taken back and the new severity is lower. Tried, it works.
 
-I tried fixes 1, 2, 5 (line 202) and 6 together in a copy. The 404 unit tests of the touched areas pass.
+I tried fixes 1, 2, 5 (line 202) and 6 together in a copy. The 404 unit tests of the touched areas and the 19 tests of the whole way (`rescan_one_story`, `rescan_judgment`) pass.
 
+## Your seven questions
+
+### 1. Can a problem get lost, show up twice or change its number or its decision?
+
+**No.** I tried files that were changed, moved, deleted, renamed and renamed back, and two rescans in a row. Every problem was there once, with its number and its decision. Only the rows about the way go wrong, see must-fixes 1 to 5.
+
+### 2. Is a kept row's severity ever lower than in a full inspection?
+
+**Yes, in one case:** must-fix 6. It is rare. I found no other.
+
+### 3. Does the report say something about the whole repository that is only known for a part?
+
+**Yes, in three cases:** must-fixes 2, 3 and 4. In must-fix 5 the sentence is about the whole repository and out of date.
+
+### 4. Do older saved inspections open and rescan as before?
+
+**They open and rescan, and no problem is lost.** Must-fixes 2 and 3 are the two untrue sentences that only they get.
+
+### 5. Is a full inspection the same as before this work?
+
+**Yes.** I ran the same made-up inspections on `7cee07d5` and here:
+
+- what the reviewer is given, stores and returns: 24,353 lines, all the same
+- whole inspections, with the Engine finder too: 4,227 lines, the same apart from times
+- a client package: 5,070 lines. Only the new entry in the Glossary differs, and the hashes that follow from it
+
+A limit: the first of the three never reached the call between the parts of a repository.
+
+### 6. Does every point have a test that fails without its fix?
+
+**The main points do, many details don't.** I broke the new code in 113 places, one at a time, on the head before the last merge (`5b9cd0cc`). The unit tests of the touched areas missed about 75. In `one_way.rs`, which its author hadn't tried that way, they notice the main steps: 22 of 38.
+
+I then took 15 of the missed ones to the present head and ran the tests of the whole way too. Three were noticed. **These 12 weren't noticed by any of them:**
+
+| Place | What was broken |
+|---|---|
+| `onboard/one_way.rs:331` | **The rows held for a decision are thrown away** |
+| `onboard.rs:4658` | Which row took in which isn't saved. The next rescan then reads those files again |
+| `onboard.rs:4567` | The counts aren't saved with the inspection |
+| `onboard.rs:4093` | The join is skipped when no file is read again |
+| `onboard.rs:4061` | The rows that name no file don't get today's severity |
+| `onboard/one_way.rs:201` | "No single way" is made again although it was there |
+| `onboard/one_way.rs:279` | "No single way" is dropped as well |
+| `onboard/one_way.rs:328` | A row that only differs from the default of a choice is kept |
+| `onboard/one_way/counts.rs:92` | Exactly two thirds counts as "no single way" |
+| `onboard/one_way/counts.rs:58` | A way without a name stays among the ways |
+| `client_source/rescan.rs:273` | What the check's row says hides a rule |
+| `client_source/rescan.rs:286` | Counts that weren't carried on are used as if they were |
+
+By reading, the code does these things, and must-fix 1 is about the fourth. **Write a test for the one in bold first:** it is the only one of the 12 that loses a place somebody has to decide on. I didn't try the other 60 or so against the slow tests.
+
+### 7. Is each choice made for now the careful one?
+
+1. **Below two thirds "no single way", never a new way:** careful. Keep it.
+2. **The rows of the places stay under "no single way":** careful, because it shows more.
+3. **Counted places that no row lists stay counted:** not careful. See must-fix 4.
+4. **An Engine row takes today's severity only where the words don't matter:** careful.
+5. **A kept problem that was capped is now rated as a fault:** careful, since in doubt it is higher. It can be higher than in a full inspection: high instead of medium. Saving what the reviewer said would solve it.
+6. **Notes that the AI review set aside aren't carried on:** nothing a client reads as a problem is lost. The rescan should say in its notes that they are missing.
+7. **The first rescan of an older inspection has no counts and may read files again:** careful. The sentences are must-fixes 2 and 3.
+
+## Later
+
+1. **After a rescan of a commit that only deletes files, the next rescan reads the whole repository again** and doesn't say why. It costs a full inspection. The code is older than this branch.
+2. **A text the owner edited can become out of date.** An edited summary on the group of a "no single way" stays when the way changes, because `is_decided` looks only at decisions.
+3. **The Engine finder can leave places out.** When only the changed files are split, that row is set aside, and its places are named nowhere but in "1 more place follows B".
+4. **"Did not count the rule as clean" isn't always true.** The package says it of the earlier inspection also when that one said "consistently follows". Must-fix 1 removes the case I found.
+5. **More decisions than a full inspection asks for.** A rescan can keep "no single way" where a full inspection says "mostly follows B". The page says so, and it is careful.
+
+## How this was checked
+
+- Run: the examples above, before and after the fixes I tried, 113 breaks on purpose and the three comparisons.
+- Not run: the whole test suite, clippy and anything a model would do. The 31 tests that need an ordinary user I take from the author's own report.
+- Nothing in the author's branch was changed.
