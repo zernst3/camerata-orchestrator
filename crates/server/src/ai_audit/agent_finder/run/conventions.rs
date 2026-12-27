@@ -98,7 +98,6 @@ pub(super) fn conventions_from_answers(
     files: &[(String, String)],
     selected: &[AuditRule],
     corpus: &camerata_rules::RuleSet,
-    problem_rows: &std::collections::HashSet<(usize, u32)>,
 ) -> ConventionResult {
     let mut result = ConventionResult::default();
     let by_path: HashMap<&str, Vec<&str>> = files
@@ -140,19 +139,6 @@ pub(super) fn conventions_from_answers(
                     if !list.contains(p) && list.len() < 10 {
                         list.push(p.clone());
                     }
-                }
-            }
-        }
-    }
-    // A rule whose answer cites a problem the model wrote: that problem is a finder row of the
-    // rule. Only a problem that has a row can carry the places; with none, the engine's own rows
-    // stand so no place vanishes.
-    let mut cited_by_rule: HashSet<String> = HashSet::new();
-    for (i, answers) in filtered.iter().enumerate() {
-        for a in answers {
-            if let Effective::Problems(nums) = &a.state {
-                if nums.iter().any(|n| problem_rows.contains(&(i, *n))) {
-                    cited_by_rule.insert(a.rule.to_ascii_uppercase());
                 }
             }
         }
@@ -330,19 +316,17 @@ pub(super) fn conventions_from_answers(
             continue;
         };
         if opt.violates {
-            // The codebase follows the rule's own named defect: one defect problem, unless a
-            // problem the model wrote already reports the rule.
-            if !cited_by_rule.contains(&uc.rule) {
-                if let Some(f) = crate::ai_audit::routing::apply_alternative_decision(
-                    &mut effective_selected,
-                    repo,
-                    &uc.rule,
-                    opt,
-                    &reasoning,
-                    evidence.as_deref(),
-                ) {
-                    result.violates.push(f);
-                }
+            // The codebase follows the rule's own named defect: one defect problem, unless the
+            // problems the model wrote already say so ([`crate::conventions::row_for_the_app`]).
+            if let Some(f) = crate::ai_audit::routing::apply_alternative_decision(
+                &mut effective_selected,
+                repo,
+                &uc.rule,
+                opt,
+                &reasoning,
+                evidence.as_deref(),
+            ) {
+                result.violates.push(f);
             }
             record.standard.proposal = None;
             result.records.push(record);

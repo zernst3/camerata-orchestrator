@@ -46,6 +46,7 @@ use camerata_ui_core::triage::{
 use camerata_ui_core::viewer::{severity_class, ViewerCache};
 use dioxus::prelude::*;
 
+use super::decide_guard::is_held_to_decide;
 use super::scan::{context_rows, QueueReasonPrompt, ToolbarReasonPrompt};
 use super::viewer::{dom_key, focus_element, follow_selected, ViewerUndoBar};
 

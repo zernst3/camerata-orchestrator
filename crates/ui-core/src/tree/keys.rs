@@ -57,6 +57,19 @@ pub enum TreeCommand {
     Detail(DetailKey),
 }
 
+impl TreeCommand {
+    /// Whether the command decides something, opens the form for it or ticks for it: it asks
+    /// [`crate::decide_now`] first. A key held down never
+    /// does that twice.
+    pub fn decides(&self) -> bool {
+        match self {
+            Self::BatchPrompt(_) | Self::RowLeft | Self::TickOutlier => true,
+            Self::Site(c) => matches!(c, PaneCommand::Dispose(_) | PaneCommand::PromptFor(_)),
+            _ => false,
+        }
+    }
+}
+
 /// The key map as a pure function. `key` is the DOM key (`ArrowDown`, `c`, `" "`).
 pub fn tree_command(
     focus: PaneFocus,

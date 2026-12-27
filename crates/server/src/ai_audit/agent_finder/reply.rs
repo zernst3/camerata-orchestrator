@@ -714,6 +714,8 @@ pub fn parse_outputs_joined(
             },
             "leads-answers.json" => out.leads_answers = Some(text.clone()),
             "card.md" => out.card = Some(crate::client_text::plain(text).into_owned()),
+            // The agent's own notes: never read, so nothing in them is a problem.
+            _ if key.as_str() == super::room::NOTES_PATH => {}
             // A file nobody reads is visible, never ignored: the agent may have meant it as its
             // problems file (`problems.json`).
             _ => out.unusable.push(unusable(format!(

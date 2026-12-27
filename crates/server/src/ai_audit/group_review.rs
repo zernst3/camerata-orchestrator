@@ -338,6 +338,11 @@ pub struct Stage2Reply {
     pub outliers: Vec<ReplyOutlier>,
     pub escalations: Vec<ReplyEscalation>,
     pub disagreements: Vec<ReplyDisagreement>,
+    /// Why each sub-group that could not be read was left out ([`Stage2Reply::parse_in_part`]).
+    /// The sites no other sub-group names keep the placement the grouping gave them.
+    pub subgroups_left_out: Vec<String>,
+    /// Why each outlier that could not be read was left out.
+    pub outliers_left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,6 +471,145 @@ fn array_of<'v>(obj: &'v Obj, key: &str) -> Result<&'v Vec<serde_json::Value>, S
         .ok_or_else(|| format!("`{key}` is not an array"))
 }
 
+/// One sub-group of a reply that holds `count` of them.
+fn read_subgroup(v: &serde_json::Value, i: usize, count: usize) -> Result<ReplySubgroup, String> {
+    let at = format!("subgroups[{i}]");
+    let lone = count == 1;
+    let o = object_with(
+        v,
+        &["label", "cause", "summary"],
+        &["why_business", "why_technical", "members"],
+        &at,
+    )?;
+    // Only a lone sub-group may leave `members` out; with two or more it is required.
+    let members_omitted = lone && !o.contains_key("members");
+    if !lone && !o.contains_key("members") {
+        return Err(format!("{at} is missing the field `members`"));
+    }
+    let members = if members_omitted {
+        Vec::new()
+    } else {
+        array_of(o, "members")
+            .map_err(|e| format!("{at}: {e}"))?
+            .iter()
+            .map(|m| {
+                m.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| format!("{at}.members holds a value that is not an index"))
+            })
+            .collect::<Result<Vec<usize>, String>>()?
+    };
+    Ok(ReplySubgroup {
+        label: prose_of(o, "label", &at)?,
+        cause: prose_of(o, "cause", &at)?,
+        summary: prose_of(o, "summary", &at)?,
+        why_business: optional_prose_of(o, "why_business"),
+        why_technical: optional_prose_of(o, "why_technical"),
+        members,
+        members_omitted,
+    })
+}
+
+fn read_outlier(v: &serde_json::Value, i: usize) -> Result<ReplyOutlier, String> {
+    let at = format!("outliers[{i}]");
+    let o = exact_object(v, &["index", "reason", "why"], &at)?;
+    let reason_name = text_of(o, "reason", &at)?;
+    let reason = OutlierReason::parse(&reason_name)
+        .ok_or_else(|| format!("{at}.reason `{reason_name}` is not on the outlier list"))?;
+    Ok(ReplyOutlier {
+        index: index_of(o, "index", &at)?,
+        reason,
+        why: prose_of(o, "why", &at)?,
+    })
+}
+
+/// The items of a list that can be read, and why each of the others was left out. With
+/// `in_part` false the first item that cannot be read turns the whole reply down. So does one that
+/// may be an escalation or a disagreement in the wrong list ([`may_be_a_judgement`]): left out, it
+/// would take a site the architect must look at out of the queue unseen.
+fn read_items<T>(
+    values: &[serde_json::Value],
+    in_part: bool,
+    read: impl Fn(&serde_json::Value, usize) -> Result<T, String>,
+) -> Result<(Vec<T>, Vec<String>), String> {
+    let (mut items, mut left_out) = (Vec::new(), Vec::new());
+    for (i, v) in values.iter().enumerate() {
+        match read(v, i) {
+            Ok(item) => items.push(item),
+            Err(why) if in_part && may_be_a_judgement(None, v) => {
+                return Err(format!(
+                    "{why}, and it looks like an escalation or a disagreement, which belongs in \
+                     the list of that name"
+                ))
+            }
+            Err(why) if in_part => left_out.push(why),
+            Err(why) => return Err(why),
+        }
+    }
+    Ok((items, left_out))
+}
+
+/// The fields of a sub-group or an outlier that hold prose. Their words prove nothing.
+const PROSE_FIELDS: [&str; 6] = [
+    "label",
+    "cause",
+    "summary",
+    "why",
+    "whybusiness",
+    "whytechnical",
+];
+
+/// The lists of a reply, and the fields only an escalation or a disagreement has. A severity or a
+/// verdict of its own on a site is a disagreement too.
+const JUDGEMENT_FIELDS: [&str; 8] = [
+    "outlier", "outliers", "rank", "field", "stage1", "mine", "severity", "real",
+];
+
+/// Whether an item that cannot be read may hold an escalation or a disagreement: a field of
+/// theirs, whatever it holds, or an escalation reason anywhere but in the prose. Names are compared
+/// by their letters and digits alone (`Data Loss` is `data_loss`). In doubt it may: the reply is
+/// then turned down and asked for again, and nothing is lost.
+fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(o) => o.iter().any(|(key, v)| {
+            let key = bare(key);
+            JUDGEMENT_FIELDS.contains(&key.as_str())
+                || key.contains("escalat")
+                || key.contains("disagree")
+                || may_be_a_judgement(Some(&key), v)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(|v| may_be_a_judgement(field, v)),
+        serde_json::Value::String(text) => {
+            if field.is_some_and(|f| PROSE_FIELDS.contains(&f)) {
+                return false;
+            }
+            // An item written as a text that is itself JSON.
+            if let Ok(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) =
+                serde_json::from_str(text)
+            {
+                return may_be_a_judgement(field, &v);
+            }
+            let text = bare(text);
+            let on_the_outlier_list = OutlierReason::ALL.iter().any(|r| bare(r.as_str()) == text);
+            !on_the_outlier_list
+                && (text.contains("escalat")
+                    || text.contains("disagree")
+                    || EscalationReason::ALL
+                        .iter()
+                        .any(|r| text.contains(&bare(r.as_str()))))
+        }
+        _ => false,
+    }
+}
+
+/// The letters and digits of `name`, in small letters.
+fn bare(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 const SEVERITY_LABELS: [&str; 4] = ["critical", "high", "medium", "low"];
 const REAL_LABELS: [&str; 3] = ["yes", "no", "unclear"];
 
@@ -565,6 +709,21 @@ impl Stage2Reply {
     /// does not have, a reason outside the closed lists, a value of the wrong kind. Whether an
     /// index names a member of the group is not judged here (see [`apply_rule`]).
     pub fn parse(raw: &str) -> Result<Self, String> {
+        Self::read(raw, false)
+    }
+
+    /// Read a reply item by item: a sub-group or an outlier that cannot be read is left out, with
+    /// the reason, and the rest counts. Neither can hide anything: every site stays in the report,
+    /// a site without a readable sub-group keeps the placement it had, and an outlier mark never
+    /// puts a site in the architect's queue. The parts that can are read as strictly as in
+    /// [`Self::parse`]: the summary, the escalations and the disagreements, and an item of another
+    /// list that may be one of those is never left out. A reply with no readable sub-group at all
+    /// is turned down.
+    pub fn parse_in_part(raw: &str) -> Result<Self, String> {
+        Self::read(raw, true)
+    }
+
+    fn read(raw: &str, in_part: bool) -> Result<Self, String> {
         let json = reply_object(raw)?;
         let top = exact_object(
             &json,
@@ -579,62 +738,17 @@ impl Stage2Reply {
         )?;
         let summary = prose_of(top, "summary", "the reply")?;
 
-        let mut subgroups = Vec::new();
         let sub_values = array_of(top, "subgroups")?;
         let sub_count = sub_values.len();
-        for (i, v) in sub_values.iter().enumerate() {
-            let at = format!("subgroups[{i}]");
-            let lone = sub_count == 1;
-            let o = object_with(
-                v,
-                &["label", "cause", "summary"],
-                &["why_business", "why_technical", "members"],
-                &at,
-            )?;
-            // Only a lone sub-group may leave `members` out; with two or more it is required.
-            let members_omitted = lone && !o.contains_key("members");
-            if !lone && !o.contains_key("members") {
-                return Err(format!("{at} is missing the field `members`"));
+        let (subgroups, subgroups_left_out) =
+            read_items(sub_values, in_part, |v, i| read_subgroup(v, i, sub_count))?;
+        if subgroups.is_empty() {
+            if let Some(why) = subgroups_left_out.first() {
+                return Err(why.clone());
             }
-            let members = if members_omitted {
-                Vec::new()
-            } else {
-                array_of(o, "members")
-                    .map_err(|e| format!("{at}: {e}"))?
-                    .iter()
-                    .map(|m| {
-                        m.as_u64()
-                            .and_then(|n| usize::try_from(n).ok())
-                            .ok_or_else(|| {
-                                format!("{at}.members holds a value that is not an index")
-                            })
-                    })
-                    .collect::<Result<Vec<usize>, String>>()?
-            };
-            subgroups.push(ReplySubgroup {
-                label: prose_of(o, "label", &at)?,
-                cause: prose_of(o, "cause", &at)?,
-                summary: prose_of(o, "summary", &at)?,
-                why_business: optional_prose_of(o, "why_business"),
-                why_technical: optional_prose_of(o, "why_technical"),
-                members,
-                members_omitted,
-            });
         }
-
-        let mut outliers = Vec::new();
-        for (i, v) in array_of(top, "outliers")?.iter().enumerate() {
-            let at = format!("outliers[{i}]");
-            let o = exact_object(v, &["index", "reason", "why"], &at)?;
-            let reason_name = text_of(o, "reason", &at)?;
-            let reason = OutlierReason::parse(&reason_name)
-                .ok_or_else(|| format!("{at}.reason `{reason_name}` is not on the outlier list"))?;
-            outliers.push(ReplyOutlier {
-                index: index_of(o, "index", &at)?,
-                reason,
-                why: prose_of(o, "why", &at)?,
-            });
-        }
+        let (outliers, outliers_left_out) =
+            read_items(array_of(top, "outliers")?, in_part, read_outlier)?;
 
         let mut escalations = Vec::new();
         for (i, v) in array_of(top, "escalations")?.iter().enumerate() {
@@ -698,6 +812,8 @@ impl Stage2Reply {
             outliers,
             escalations,
             disagreements,
+            subgroups_left_out,
+            outliers_left_out,
         })
     }
 }
@@ -1203,22 +1319,51 @@ fn plan_chunks(
 
 // ── The stage's items ──────────────────────────────────────────────────────────────────────
 
-/// A note appended to a request that is asked a second time, saying why the first reply was
-/// turned down.
-fn retry_note(reject: &ItemReject) -> String {
-    format!(
-        "\n\nYour previous reply was refused: {}. Answer again with one JSON object that has \
-         exactly the fields described, every reason taken from the closed lists.\n",
+/// The form of a group reply, as the system prompt states it.
+const GROUP_FORM: &str = "{\"summary\": \"...\",\n \
+    \"subgroups\": [{\"label\": \"...\", \"cause\": \"...\", \"summary\": \"...\", \"why_business\": \"...\", \"why_technical\": \"...\", \"members\": [index, ...]}],\n \
+    \"outliers\": [{\"index\": i, \"reason\": \"<outlier reason>\", \"why\": \"...\"}],\n \
+    \"escalations\": [{\"index\": i, \"reason\": \"<escalation reason>\", \"rank\": n, \"why\": \"...\"}],\n \
+    \"disagreements\": [{\"index\": i, \"field\": \"severity\" or \"real\", \"stage1\": \"...\", \"mine\": \"...\", \"why\": \"...\"}]}\n\
+    Every sub-group has `members`, the list of the index numbers of its sites, also when it holds \
+    one site. A list with nothing in it is written as []. Every reason is taken from the closed \
+    lists.";
+
+/// The form of a rule-level summary reply.
+const SUMMARY_FORM: &str = "{\"summary\": \"...\"}";
+
+/// The retry of a request: the same request with the refusal and the form appended, and twice the
+/// output room when the reply was cut off.
+fn retried(
+    req: &LlmRequest,
+    form: &str,
+    reject: &ItemReject,
+    truncated: bool,
+) -> Option<LlmRequest> {
+    let note = format!(
+        "\n\nYour previous reply was refused: {}. Answer again with one JSON object and nothing \
+         else, with exactly the fields of this form:\n{form}\n",
         reject.reason
-    )
+    );
+    noted(req, &note, truncated)
 }
 
-/// The retry of a request: the same request with the refusal appended, and twice the output room
-/// when the reply was cut off.
-fn retried(req: &LlmRequest, reject: &ItemReject, truncated: bool) -> Option<LlmRequest> {
+/// The last try: a fresh conversation about the first request, which knows nothing of the replies
+/// that were refused and is told to check the form before it answers. (The same request word for
+/// word would be answered from the run's store with the reply that was refused.)
+fn last_try_of(req: &LlmRequest, form: &str, more_room: bool) -> Option<LlmRequest> {
+    let note = format!(
+        "\n\nBefore you answer, check your reply against this form. It is one JSON object and \
+         nothing else, with exactly these fields, none left out and none added:\n{form}\n"
+    );
+    noted(req, &note, more_room)
+}
+
+/// `req` with `note` at its end, and twice the output room with `more_room`.
+fn noted(req: &LlmRequest, note: &str, more_room: bool) -> Option<LlmRequest> {
     let mut again = req.clone();
-    again.prompt.push_str(&retry_note(reject));
-    if truncated {
+    again.prompt.push_str(note);
+    if more_room {
         let raised = again
             .max_tokens
             .saturating_mul(2)
@@ -1237,7 +1382,8 @@ struct ChunkItems {
     requests: BTreeMap<String, LlmRequest>,
     order: Vec<String>,
     replies: BTreeMap<String, Stage2Reply>,
-    truncated: BTreeSet<String>,
+    /// The replies turned down so far for each call: whether each was cut off.
+    refused: BTreeMap<String, Vec<bool>>,
 }
 
 impl StageItems for ChunkItems {
@@ -1251,27 +1397,48 @@ impl StageItems for ChunkItems {
     }
 
     fn absorb(&mut self, id: &String, resp: LlmResponse) -> Result<(), ItemReject> {
-        match Stage2Reply::parse(&resp.text) {
+        // A first reply that is not whole is asked again, because a whole one is worth more. From
+        // the second on, what can be read counts.
+        let tries = self.refused.entry(id.clone()).or_default();
+        let read = if tries.is_empty() {
+            Stage2Reply::parse(&resp.text)
+        } else {
+            Stage2Reply::parse_in_part(&resp.text)
+        };
+        match read {
             Ok(reply) => {
                 self.replies.insert(id.clone(), reply);
                 Ok(())
             }
             Err(why) => {
-                if resp.truncated {
-                    self.truncated.insert(id.clone());
-                    Err(ItemReject::new(
-                        "the reply was cut off at the output limit before it was complete",
-                    ))
+                tries.push(resp.truncated);
+                Err(ItemReject::new(if resp.truncated {
+                    "the reply was cut off at the output limit before it was complete".to_string()
                 } else {
-                    Err(ItemReject::new(why))
-                }
+                    why
+                }))
             }
         }
     }
 
+    fn absorb_stored(&mut self, id: &String, resp: LlmResponse) -> Result<(), ItemReject> {
+        let reply = Stage2Reply::parse_in_part(&resp.text).map_err(ItemReject::new)?;
+        self.replies.insert(id.clone(), reply);
+        Ok(())
+    }
+
     fn retry(&self, id: &String, reject: &ItemReject) -> Option<LlmRequest> {
-        let truncated = self.truncated.contains(id);
-        retried(self.requests.get(id)?, reject, truncated)
+        let cut_off = self.refused.get(id).and_then(|t| t.last()) == Some(&true);
+        retried(self.requests.get(id)?, GROUP_FORM, reject, cut_off)
+    }
+
+    // Not after a retry that was cut off with twice the room: the same again would be cut off too.
+    fn last_try(&self, id: &String, _reject: &ItemReject) -> Option<LlmRequest> {
+        let tries = self.refused.get(id)?;
+        if tries.last() == Some(&true) {
+            return None;
+        }
+        last_try_of(self.requests.get(id)?, GROUP_FORM, tries.contains(&true))
     }
 }
 
@@ -1302,7 +1469,11 @@ impl StageItems for SummaryItems {
     }
 
     fn retry(&self, id: &String, reject: &ItemReject) -> Option<LlmRequest> {
-        retried(self.requests.get(id)?, reject, false)
+        retried(self.requests.get(id)?, SUMMARY_FORM, reject, false)
+    }
+
+    fn last_try(&self, id: &String, _reject: &ItemReject) -> Option<LlmRequest> {
+        last_try_of(self.requests.get(id)?, SUMMARY_FORM, false)
     }
 }
 
@@ -1346,6 +1517,9 @@ struct RuleApplied {
     stray_indexes: usize,
     /// Site keys whose escalation came back without a `rank`.
     ranks_defaulted: Vec<String>,
+    /// How many sites kept the placement the grouping gave them, because a sub-group of a reply
+    /// could not be read.
+    kept: usize,
 }
 
 /// One chunk's reply, with the indexes the chunk was asked about.
@@ -1379,6 +1553,8 @@ fn apply_rule(
     let mut new_subs: Vec<NewSub> = Vec::new();
     let mut placed: BTreeSet<usize> = BTreeSet::new();
     let mut unplaced: Vec<usize> = Vec::new();
+    // Sites a sub-group that could not be read may have named: they stay where they are.
+    let mut kept: Vec<usize> = Vec::new();
     let mut reviewed: BTreeSet<usize> = BTreeSet::new();
     for chunk in chunks {
         let Some(reply) = chunk.reply else { continue };
@@ -1405,8 +1581,13 @@ fn apply_rule(
             }
         }
         for &i in chunk.idxs {
-            if !placed.contains(&i) {
+            if placed.contains(&i) {
+                continue;
+            }
+            if reply.subgroups_left_out.is_empty() {
                 unplaced.push(i);
+            } else {
+                kept.push(i);
             }
         }
     }
@@ -1476,6 +1657,20 @@ fn apply_rule(
         if !new_nodes.iter().any(|n| n.id == id) {
             new_nodes.push(sub_node(&id, rule_id, UNPLACED_LABEL, UNPLACED_CAUSE));
         }
+    }
+    applied.kept = kept.len();
+    for i in kept {
+        let f = &findings[work.members[i].row];
+        if let [_, _, sub] = f.group_path.as_slice() {
+            sub_of.insert(i, sub.clone());
+        }
+        label_cause_of.insert(
+            i,
+            (
+                f.review.subgroup_label.clone(),
+                f.review.subgroup_cause.clone(),
+            ),
+        );
     }
     let reviewed_keys: BTreeSet<&str> = reviewed
         .iter()
@@ -1649,6 +1844,12 @@ fn apply_rule(
         match tree.nodes.iter_mut().find(|n| n.id == node.id) {
             Some(existing) => *existing = node,
             None => tree.nodes.push(node),
+        }
+    }
+    // What is left is about sites that kept their sub-group.
+    for (id, outliers) in outliers_by_sub {
+        if let Some(node) = tree.nodes.iter_mut().find(|n| n.id == id) {
+            node.outliers.extend(outliers);
         }
     }
     let summary = match chunks.iter().filter_map(|c| c.reply).count() {
@@ -1861,6 +2062,10 @@ pub struct GroupReviewOutcome {
     /// The site keys whose escalation came back with no `rank`: they keep the engine's order and
     /// sort after every ranked escalation. Also recorded as an operator note in the ledger.
     pub ranks_defaulted: Vec<String>,
+    /// One sentence for each rule a reply about which could be read only in part: what was left
+    /// out and how many sites keep the placement the grouping gave them. Also recorded as
+    /// operator notes in the ledger.
+    pub read_in_part: Vec<String>,
     /// `(node id, bytes of the user prompt)` of every call planned, rule-level summary calls
     /// included.
     pub prompt_bytes: Vec<(String, usize)>,
@@ -2004,7 +2209,7 @@ pub async fn review_groups(
         requests: BTreeMap::new(),
         order: Vec::new(),
         replies: BTreeMap::new(),
-        truncated: BTreeSet::new(),
+        refused: BTreeMap::new(),
     };
     for (id, wi, idxs, req) in planned {
         outcome
@@ -2164,6 +2369,33 @@ pub async fn review_groups(
         outcome.unplaced.extend(applied.unplaced);
         outcome.stray_indexes += applied.stray_indexes;
         outcome.ranks_defaulted.extend(applied.ranks_defaulted);
+        let left_out: Vec<&str> = chunk_replies
+            .iter()
+            .filter_map(|c| c.reply)
+            .flat_map(|r| r.subgroups_left_out.iter().chain(&r.outliers_left_out))
+            .map(String::as_str)
+            .collect();
+        if !left_out.is_empty() {
+            // The reasons hold words of the reply: shortened, and no credential in them.
+            let left_out = camerata_llm::failure::scrub_message(
+                &left_out.join("; "),
+                camerata_llm::failure::MAX_RECORD_MESSAGE_CHARS,
+            );
+            // And for the reviewer, at the rule.
+            if let Some(rule) = tree.nodes.iter_mut().find(|n| n.id == work.node_id) {
+                rule.flags.push(format!("read_in_part:{}", applied.kept));
+            }
+            outcome.read_in_part.push(format!(
+                "group review: the reply about the rule {} ({}) could be read only in part. What \
+                 could not be read was left out ({}); {} of its {} site(s) keep the placement the \
+                 grouping gave them",
+                work.label,
+                work.node_id,
+                left_out,
+                applied.kept,
+                work.members.len(),
+            ));
+        }
         if failed_reasons.contains_key(&wi) {
             outcome.rules_failed += 1;
         } else {
@@ -2265,6 +2497,11 @@ pub async fn review_groups(
     report.tree = Some(rebuilt);
 
     record_ledger(report, cfg, &outcome, sites);
+    if !outcome.read_in_part.is_empty() {
+        report
+            .ledger
+            .record_runner_notes(outcome.read_in_part.clone());
+    }
     if !outcome.ranks_defaulted.is_empty() {
         // Never silent: the operator is told which escalations had no rank from the reviewer.
         report.ledger.record_runner_notes(vec![format!(

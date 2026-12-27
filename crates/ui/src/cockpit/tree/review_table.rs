@@ -24,9 +24,9 @@ use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::facets::{facets, Facets};
 use camerata_ui_core::tree::loaded::Kept;
 use camerata_ui_core::tree::order::ReviewOrder;
-use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
+use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
-use camerata_ui_core::tree::views::{area_choices_in, AreaChoice, Chip, StateTab, ViewState};
+use camerata_ui_core::tree::views::{area_choices, AreaChoice, Chip, StateTab, ViewState};
 use camerata_ui_core::tree::{
     count_terms, decision_cell, dom_token, file_line, is_fully_decided, is_outlier, kind_tag_of,
     marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands, CountTone,
@@ -41,6 +41,8 @@ use super::super::scan::kind_chip_parts;
 use super::super::table::{CamerataTable, NOTHING_HERE, NO_MATCH};
 use super::super::{CellValue, ColumnDef, ColumnId, RowCellRenderer, RowCellRenderers, RowClass};
 use super::super::{RowId, TableState};
+use super::table_scroll::{self, Place};
+use super::FOCUSED_ROW_SELECTOR;
 
 #[cfg(test)]
 thread_local! {
@@ -101,17 +103,17 @@ pub(crate) struct ReviewRow {
     pub waiting: Option<Option<String>>,
 }
 
-/// The rows of the table, in tree order, from the tree's state.
+/// The rows of the table, in tree order, from the tree's state. The marked one is the row in hand
+/// ([`TreeState::in_hand`]), in its own group: a place two rules cover is a row of both.
 pub(crate) fn review_rows(index: &TreeIndex, state: &TreeState) -> Vec<ReviewRow> {
-    let cursor = match &state.cursor {
-        Some(camerata_ui_core::tree::state::TreeRef::Site { key, .. }) => Some(key.as_str()),
-        _ => None,
-    };
+    let in_hand = state.row_in_hand(index);
     ordered_sites(index, state)
         .into_iter()
         .map(|(node, row)| ReviewRow {
             path: group_path(index, &node),
-            focused: cursor == Some(row.site_key.as_str()),
+            focused: in_hand
+                .as_ref()
+                .is_some_and(|(at, key)| *at == node && *key == row.site_key),
             ticked: state.ticked.contains(&row.site_key),
             waiting: state.waiting.get(&row.site_key).cloned(),
             node,
@@ -428,26 +430,13 @@ fn markers_cell(r: &ReviewRow) -> Element {
 }
 
 fn headline_cell(r: &ReviewRow) -> Element {
+    // No link: a press opens the row itself, like a press anywhere else on it. The pane has the
+    // button to the row that carries it.
     let pointer = camerata_ui_core::tree::place::carried_pointer(&r.row);
-    let carrier = r.row.carried_by.clone();
     rsx! {
         span { class: "site-headline", title: "{r.row.headline}",
-            if let (Some(text), Some(by)) = (pointer, carrier) {
-                a {
-                    class: "carried-pointer",
-                    href: "#",
-                    title: "Open the row that carries this rule",
-                    onclick: move |e| {
-                        e.prevent_default();
-                        e.stop_propagation();
-                        *CELL_ACTION.write() = Some(CellAction::GoTo(
-                            by.site_key.clone(),
-                            by.rule_id.clone(),
-                            by.node_id.clone(),
-                        ));
-                    },
-                    "{text}"
-                }
+            if let Some(text) = pointer {
+                span { class: "carried-pointer", "{text}" }
             } else {
                 "{r.row.headline}"
             }
@@ -458,8 +447,12 @@ fn headline_cell(r: &ReviewRow) -> Element {
 /// What makes a table row the same row from one read to the next. A place several rules cover
 /// is one site key under each of those rules' sub-groups, so the key alone names more than one
 /// row; the sub-group is part of the name.
-fn row_identity(r: &ReviewRow) -> String {
-    format!("{}\u{0}{}", r.node, r.row.site_key)
+pub(super) fn row_identity(r: &ReviewRow) -> String {
+    identity_of(&r.node, &r.row.site_key)
+}
+
+pub(super) fn identity_of(node: &str, key: &str) -> String {
+    format!("{node}\u{0}{key}")
 }
 
 fn decision_cell_view(r: &ReviewRow) -> Element {
@@ -674,6 +667,15 @@ pub(crate) fn go_to_row(dom: &VirtualDom, key: &str, rule: &str, node: &str) {
     dom.in_scope(ScopeId::APP, || *CELL_ACTION.write() = Some(to));
 }
 
+/// What the table was over when it was last laid out: other filters start at the first row, and a
+/// mark that moved is brought into sight.
+#[derive(Clone, PartialEq)]
+struct LaidOut {
+    view: ViewState,
+    marked: Option<TreeRef>,
+    looks: u32,
+}
+
 /// The review table. Props only: it draws `state` and reports what the reviewer does.
 #[component]
 pub(crate) fn ReviewTable(
@@ -695,6 +697,10 @@ pub(crate) fn ReviewTable(
     /// Export CSV of the rows shown (#1588).
     #[props(default)]
     on_export: Callback<()>,
+    /// Lines about the filter that is on. Under the buttons, so that a button stays where it was
+    /// pressed when they come in.
+    #[props(default)]
+    under_buttons: Option<Element>,
     /// The Engine Check filter (#1592); `None` where the table is mounted without its sample.
     #[props(default)]
     engine_check: Option<EngineChip>,
@@ -748,6 +754,9 @@ pub(crate) fn ReviewTable(
     TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));
     let mut agreed = use_signal(|| Option::<BTreeSet<String>>::None);
 
+    // What the box showed, the filters and the mark, as the table was last laid out.
+    let laid_out = use_hook(|| Rc::new(RefCell::new(Option::<LaidOut>::None)));
+
     // Keep the table's rows the tree's rows: the same rows are updated in place (the cursor, a
     // tick, a decision), and a different list is set whole. Then bring the open sets together.
     // The table's own open groups, so a click on a group's arrow reaches the tree (it opens the
@@ -756,101 +765,137 @@ pub(crate) fn ReviewTable(
     {
         let index_fx = index.clone();
         let open = state.open.clone();
-        use_effect(use_reactive((&rows, &open), move |(rows, open)| {
-            let _ = table_collapsed.read();
-            // Compare with the table's own rows without copying them.
-            let (structure_changed, changed): (bool, Vec<(RowId, ReviewRow)>) = {
-                let sig = handle.signal();
-                let table = sig.peek();
-                let current = &table.rows;
-                let same_keys = current.len() == rows.len()
-                    && current
-                        .iter()
-                        .zip(&rows)
-                        .all(|((_, a), b)| a.row.site_key == b.row.site_key && a.node == b.node);
-                if same_keys {
-                    let changed = current
-                        .iter()
-                        .zip(&rows)
-                        .filter(|((_, a), b)| a != *b)
-                        .map(|((id, _), b)| (*id, b.clone()))
-                        .collect();
-                    (false, changed)
-                } else {
-                    (true, Vec::new())
-                }
-            };
-            if structure_changed {
-                let mut ids = row_ids.write();
-                let next: Vec<(RowId, ReviewRow)> = rows
-                    .iter()
-                    .map(|r| {
-                        let id = *ids.entry(row_identity(r)).or_insert_with(RowId::new);
-                        (id, r.clone())
-                    })
-                    .collect();
-                drop(ids);
-                handle.set_rows(next);
-            } else if changed.len() > 200 {
-                let next: Vec<(RowId, ReviewRow)> = {
+        let now = LaidOut {
+            view: state.view.clone(),
+            marked: state.in_hand(&index).cloned(),
+            looks: state.looks,
+        };
+        use_effect(use_reactive(
+            (&rows, &open, &now),
+            move |(rows, open, now)| {
+                let _ = table_collapsed.read();
+                let mut place = Option::<Place>::None;
+                // Compare with the table's own rows without copying them.
+                let (structure_changed, changed): (bool, Vec<(RowId, ReviewRow)>) = {
                     let sig = handle.signal();
                     let table = sig.peek();
-                    table
-                        .rows
-                        .iter()
-                        .zip(&rows)
-                        .map(|((id, _), b)| (*id, b.clone()))
-                        .collect()
+                    let current = &table.rows;
+                    let same_keys = current.len() == rows.len()
+                        && current.iter().zip(&rows).all(|((_, a), b)| {
+                            a.row.site_key == b.row.site_key && a.node == b.node
+                        });
+                    if same_keys {
+                        let changed = current
+                            .iter()
+                            .zip(&rows)
+                            .filter(|((_, a), b)| a != *b)
+                            .map(|((id, _), b)| (*id, b.clone()))
+                            .collect();
+                        (false, changed)
+                    } else {
+                        (true, Vec::new())
+                    }
                 };
-                handle.set_rows(next);
-            } else {
-                for (id, row) in changed {
-                    handle.update_row(id, row);
+                if structure_changed || changed.len() > 200 {
+                    let marked = laid_out
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|b| b.marked.is_some());
+                    place = Some(Place::of(&handle.signal().peek(), marked));
                 }
-            }
-            // One view holds every row read: past the usual size the view grows with the rows, so
-            // no row is dropped without a word.
-            let want = super::super::table::page_size_for(rows.len());
-            if handle.signal().peek().page_size < want {
-                let _ = handle.set_page_size(want);
-            }
-            // The flat table has no groups to open: the tree's open set is left as it is, so
-            // Area first shows the same groups open as before.
-            if !order.grouped() {
-                return;
-            }
-            let nodes = nodes_with_rows(&index_fx, &rows);
-            let tree_open: BTreeSet<String> = open.intersection(&nodes).cloned().collect();
-            let collapsed = handle.signal().peek().collapsed_groups.clone();
-            let table_now = table_open(&index_fx, &nodes, &collapsed);
-            let known = agreed.peek().clone();
-            // The first time, and whenever the rows changed under the groups, the table is
-            // made to say what the tree says.
-            let base = if structure_changed || known.is_none() {
-                None
-            } else {
-                known
-            };
-            let Some(base) = base else {
-                for n in tree_open.symmetric_difference(&table_now) {
-                    handle.toggle_group(group_key_of(&index_fx, n));
+                if structure_changed {
+                    let mut ids = row_ids.write();
+                    let next: Vec<(RowId, ReviewRow)> = rows
+                        .iter()
+                        .map(|r| {
+                            let id = *ids.entry(row_identity(r)).or_insert_with(RowId::new);
+                            (id, r.clone())
+                        })
+                        .collect();
+                    drop(ids);
+                    handle.set_rows(next);
+                } else if changed.len() > 200 {
+                    let next: Vec<(RowId, ReviewRow)> = {
+                        let sig = handle.signal();
+                        let table = sig.peek();
+                        table
+                            .rows
+                            .iter()
+                            .zip(&rows)
+                            .map(|((id, _), b)| (*id, b.clone()))
+                            .collect()
+                    };
+                    handle.set_rows(next);
+                } else {
+                    for (id, row) in changed {
+                        handle.update_row(id, row);
+                    }
                 }
-                agreed.set(Some(tree_open));
-                return;
-            };
-            let sync = open_sync(&tree_open, &table_now, &base);
-            for (node, _) in &sync.to_table {
-                handle.toggle_group(group_key_of(&index_fx, node));
-            }
-            for (node, open_now) in &sync.to_state {
-                if open.contains(node) != *open_now {
-                    on_toggle.call(node.clone());
+                // One view holds every row read: past the usual size the view grows with the rows, so
+                // no row is dropped without a word.
+                let want = super::super::table::page_size_for(rows.len());
+                if handle.signal().peek().page_size < want {
+                    let _ = handle.set_page_size(want);
                 }
-            }
-            if *agreed.peek() != Some(sync.agreed.clone()) {
-                agreed.set(Some(sync.agreed));
-            }
-        }));
+                // The flat table has no groups to open: the tree's open set is left as it is, so
+                // Area first shows the same groups open as before.
+                'groups: {
+                    if !order.grouped() {
+                        break 'groups;
+                    }
+                    let nodes = nodes_with_rows(&index_fx, &rows);
+                    let tree_open: BTreeSet<String> = open.intersection(&nodes).cloned().collect();
+                    let collapsed = handle.signal().peek().collapsed_groups.clone();
+                    let table_now = table_open(&index_fx, &nodes, &collapsed);
+                    let known = agreed.peek().clone();
+                    // The first time, and whenever the rows changed under the groups, the table is
+                    // made to say what the tree says.
+                    let base = if structure_changed || known.is_none() {
+                        None
+                    } else {
+                        known
+                    };
+                    let Some(base) = base else {
+                        for n in tree_open.symmetric_difference(&table_now) {
+                            handle.toggle_group(group_key_of(&index_fx, n));
+                        }
+                        agreed.set(Some(tree_open));
+                        break 'groups;
+                    };
+                    let sync = open_sync(&tree_open, &table_now, &base);
+                    for (node, _) in &sync.to_table {
+                        handle.toggle_group(group_key_of(&index_fx, node));
+                    }
+                    for (node, open_now) in &sync.to_state {
+                        if open.contains(node) != *open_now {
+                            on_toggle.call(node.clone());
+                        }
+                    }
+                    if *agreed.peek() != Some(sync.agreed.clone()) {
+                        agreed.set(Some(sync.agreed));
+                    }
+                }
+                // The rows and the groups are what they are: now the box goes where it belongs.
+                let before = laid_out.borrow_mut().replace(now.clone());
+                let Some(before) = before else {
+                    super::super::viewer::follow_selected(FOCUSED_ROW_SELECTOR);
+                    return;
+                };
+                let other_filters = !before.view.same_filters(&now.view);
+                if other_filters {
+                    table_scroll::scroll_box(handle, 0.0);
+                } else if let Some(place) = place {
+                    let top = place.put_back(&mut handle.signal().write());
+                    table_scroll::scroll_box(handle, top);
+                }
+                if let Some(marked) = now.marked.as_ref() {
+                    let asked = before.looks != now.looks;
+                    if other_filters || asked || before.marked != now.marked {
+                        table_scroll::show_marked(handle, marked);
+                    }
+                }
+            },
+        ));
     }
 
     // The cells' own doors: a tick, a jump.
@@ -884,7 +929,7 @@ pub(crate) fn ReviewTable(
 
     let header = {
         let index = index.clone();
-        let cursor = state.cursor.clone();
+        let in_hand = state.group_in_hand(&index);
         let loads: Rc<HashMap<String, GroupLoad>> = Rc::new(
             state
                 .loaded
@@ -896,10 +941,7 @@ pub(crate) fn ReviewTable(
             let Some(node) = index.node(&ctx.label).cloned() else {
                 return rsx! { span { "{ctx.label}" } };
             };
-            let focused = cursor
-                == Some(camerata_ui_core::tree::state::TreeRef::Node(
-                    node.id.clone(),
-                ));
+            let focused = in_hand.as_ref() == Some(&node.id);
             let loaded = loads.get(&node.id).cloned();
             rsx! {
                 GroupHeaderLine { node, focused, loaded, on_focus: on_focus_node, on_more, on_retry }
@@ -924,7 +966,11 @@ pub(crate) fn ReviewTable(
     let counted = use_hook(|| Rc::new(RefCell::new(Kept::default())));
     let (facets, areas) = counted.borrow_mut().get(
         (state.loaded.stamp(), state.view.clone(), index.clone()),
-        || (Rc::new(facets(&state)), area_choices_in(&index, &state)),
+        || {
+            let counted = facets(&state);
+            let areas = area_choices(&index, &counted);
+            (Rc::new(counted), areas)
+        },
     );
     // The filters take the rows out before the table holds them, so the table cannot tell.
     let empty_text = if state.view.is_default() {
@@ -962,6 +1008,9 @@ pub(crate) fn ReviewTable(
             unread_line: status.unread_line(),
             on_view,
             on_read_rest,
+        }
+        if let Some(lines) = under_buttons {
+            {lines}
         }
         div { class: "review-table", style: "--review-min-width: {min_width}px",
             CamerataTable::<ReviewRow> {
@@ -1045,7 +1094,7 @@ fn ReviewToolbar(
                 button {
                     class: if view.area.is_none() { "review-area active" } else { "review-area" },
                     "aria-pressed": "{view.area.is_none()}",
-                    "data-area": "all",
+                    "data-area": ALL_AREAS,
                     title: "Show the findings of every area",
                     onclick: {
                         let view = view.clone();
@@ -1225,14 +1274,17 @@ fn FacetSelect(
     }
 }
 
-/// One area above the table, with how many of its findings still need a decision.
+/// The `data-area` of the button that shows every area.
+const ALL_AREAS: &str = "all";
+
+/// One area above the table, with the number of rows it shows under the other filters.
 #[component]
 fn AreaButton(choice: AreaChoice, picked: bool, on_pick: Callback<String>) -> Element {
-    let open = thousands(choice.open);
+    let rows = thousands(choice.rows);
     let tip = format!(
-        "{}: {open} open of {} findings",
+        "{}: {rows} {} with the other filters that are on",
         choice.label,
-        thousands(choice.sites)
+        if choice.rows == 1 { "row" } else { "rows" }
     );
     rsx! {
         button {
@@ -1243,7 +1295,7 @@ fn AreaButton(choice: AreaChoice, picked: bool, on_pick: Callback<String>) -> El
             title: "{tip}",
             onclick: move |_| on_pick.call(choice.node.clone()),
             "{choice.label} "
-            span { class: "review-area-open", "{open}" }
+            span { class: "review-area-open", "{rows}" }
         }
     }
 }

@@ -149,6 +149,7 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 | A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
 | A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs`, `conventions/wrong_ways/tests.rs` |
 | The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
+| A named fault reads the same in the table, the counts and the client package | `crates/server/tests/package_named_fault_e2e.rs` |
 
 ## Open after the review
 

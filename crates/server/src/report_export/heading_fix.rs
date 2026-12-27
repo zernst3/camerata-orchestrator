@@ -242,9 +242,10 @@ pub(crate) fn texts_in_doubt(
     ])
 }
 
-/// The start of each of the two texts, each cut on its own and under the name of its rule: a long
-/// first text never hides that there is a second one.
-pub(crate) fn short_in_doubt(texts: &[(String, String)]) -> Vec<fix_text::Seg> {
+/// The two texts as a list of the PDF prints them for a problem of `severity`, each under the name
+/// of its rule: whole for a critical or high problem, else the start of each, so a long first text
+/// never hides that there is a second one.
+pub(crate) fn short_in_doubt(texts: &[(String, String)], severity: &str) -> Vec<fix_text::Seg> {
     let mut out: Vec<fix_text::Seg> = Vec::new();
     for (i, (rule, text)) in texts.iter().enumerate() {
         let opening = if i == 0 {
@@ -253,7 +254,7 @@ pub(crate) fn short_in_doubt(texts: &[(String, String)]) -> Vec<fix_text::Seg> {
             format!(" {}", for_another_rule(rule, ""))
         };
         out.push(fix_text::Seg::Text(opening));
-        out.extend(first_sentences_raw(text, 1, 240));
+        out.extend(what_to_do_runs(text, severity, 1, 240));
     }
     out
 }

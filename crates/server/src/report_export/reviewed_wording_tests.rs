@@ -3,7 +3,7 @@
 //! make. The PO's rulings (issue body, then comment 7644926187, which wins over the body):
 //!
 //! - A reviewed run: "Prepared and reviewed by: <name>", then the dated line exactly as before
-//!   (the date this report version was sealed, `cover.version_dated`).
+//!   (the day the package was made, `cover.package_made_on`; it was the sealed date before).
 //! - An unreviewed draft: "Prepared by: <name> (unreviewed draft)".
 //! - The next steps say "inspection", never "scan": the retest re-inspects and a short addendum
 //!   shows which items are closed (nobody "signs" it), and ongoing coverage is "a monthly
@@ -43,7 +43,7 @@ fn sign_off_words_in(text: &str) -> Vec<&'static str> {
 /// The closing block of the template: from the draft branch to the end of the reviewed branch's
 /// dated line.
 fn closing_block() -> &'static str {
-    const DATED: &str = "#d.cover.version_dated]";
+    const DATED: &str = "#d.cover.package_made_on]";
     let start = TEMPLATE
         .find("Prepared by: #text(weight: 600, fill: ink)[#d.cover.prepared_by]")
         .expect("the draft branch of the closing block");
@@ -67,7 +67,7 @@ fn a_reviewed_report_reads_prepared_and_reviewed_by_then_the_unchanged_dated_lin
         "the reviewed branch: {reviewed}"
     );
     assert!(
-        reviewed.contains("#text(fill: ink_faint)[#d.cover.version_dated]"),
+        reviewed.contains("#text(fill: ink_faint)[#d.cover.package_made_on]"),
         "the dated line stays exactly as it is: {reviewed}"
     );
     assert!(sign_off_words_in(reviewed).is_empty(), "{reviewed}");
@@ -183,7 +183,7 @@ async fn the_rendered_pdf_of_a_reviewed_report_says_prepared_and_reviewed_by() {
     assert_eq!(json.review_state, ReviewState::Reviewed);
     let text = pdf_text(&json).await;
     let name = json.cover.prepared_by.clone();
-    let dated = json.cover.version_dated.clone();
+    let dated = json.cover.package_made_on.clone();
     assert!(!dated.is_empty(), "anti-vacuity");
     assert!(
         text.contains(&format!("Prepared and reviewed by: {name} {dated}")),
@@ -224,7 +224,10 @@ async fn the_rendered_pdf_of_a_draft_says_unreviewed_draft_once() {
     assert!(!text.contains("Prepared and reviewed by"), "{text}");
     // A draft's closing block carries no date: the cover's version line keeps it.
     assert!(
-        !text.contains(&format!("(unreviewed draft) {}", json.cover.version_dated)),
+        !text.contains(&format!(
+            "(unreviewed draft) {}",
+            json.cover.package_made_on
+        )),
         "{text}"
     );
 }

@@ -1574,6 +1574,8 @@ pub struct ReadmeProvenance {
     pub report_version: Option<String>,
     /// #720: `Inspection date: <date>`.
     pub inspection_date: Option<String>,
+    /// `Package made on: <date>`.
+    pub package_made_on: Option<String>,
 }
 
 /// `"F files, L lines"` or `"F files"` to (F, L).
@@ -1601,8 +1603,9 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
         } else if let Some(v) = line.strip_prefix("Repos inspected: ") {
             p.repos = Some(v.to_string());
         } else if let Some(v) = line
-            .strip_prefix("Inspection started: ")
-            // A package written before the label was renamed (#780) still says "Generated: ".
+            .strip_prefix("Inspected on: ")
+            // The labels of packages written before.
+            .or_else(|| line.strip_prefix("Inspection started: "))
             .or_else(|| line.strip_prefix("Generated: "))
         {
             p.generated = Some(v.to_string());
@@ -1610,6 +1613,8 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             p.report_version = Some(line.to_string());
         } else if let Some(v) = line.strip_prefix("Inspection date: ") {
             p.inspection_date = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("Package made on: ") {
+            p.package_made_on = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Commit (") {
             if let Some((repo, rest)) = v.split_once("): ") {
                 let note = " (the working tree had uncommitted changes)";
@@ -1667,11 +1672,13 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
 /// The README lines of a provenance block, by their opening words. A client README names none of
 /// them: it says what each file is and how to import the tickets, and nothing about how the
 /// inspection was run.
-const PROVENANCE_LINE_OPENINGS: [&str; 21] = [
+const PROVENANCE_LINE_OPENINGS: [&str; 23] = [
     "Prepared for: ",
     "Repos inspected: ",
+    "Inspected on: ",
+    "Package made on: ",
+    // The labels of packages written before (#780): still provenance lines.
     "Inspection started: ",
-    // The label of a package written before the rename (#780): still a provenance line.
     "Generated: ",
     "Report version: ",
     "Inspection date: ",
@@ -1732,6 +1739,7 @@ fn manifest_version(manifest: &Value) -> Option<crate::ManifestVersion> {
         number: u32::try_from(manifest["inspection"]["report_version"].as_u64()?).ok()?,
         dated: manifest_str(manifest, "report_version_dated")?,
         inspection_date: manifest_str(manifest, "inspection_date")?,
+        package_made_on: manifest_str(manifest, "package_made_on")?,
     })
 }
 
@@ -1757,6 +1765,7 @@ pub fn version_date_problems(data_json: &str, manifest: &Value) -> Vec<Problem> 
             number: u32::try_from(cover["report_version"].as_u64()?).ok()?,
             dated: cover["version_dated"].as_str()?.to_string(),
             inspection_date: cover["generated_at"].as_str()?.to_string(),
+            package_made_on: cover["package_made_on"].as_str()?.to_string(),
         })
     })();
     let from_manifest = manifest_version(manifest);
@@ -1809,7 +1818,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
         mismatch("Repos inspected");
     }
     if parsed.generated != manifest["generated_at"].as_str().map(str::to_string) {
-        mismatch("Inspection started");
+        mismatch("Inspected on");
     }
     // The report version and its dates (#720), rendered from the manifest by the README's own
     // function.
@@ -1819,6 +1828,9 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
     }
     if parsed.inspection_date != manifest_str(manifest, "inspection_date") {
         mismatch("Inspection date");
+    }
+    if parsed.package_made_on != manifest_str(manifest, "package_made_on") {
+        mismatch("Package made on");
     }
     let manifest_commits: BTreeMap<String, (String, bool)> = repos
         .iter()
@@ -1864,11 +1876,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
                     }
                 }
             }
-            let named = match &package.commit {
-                Some(commit) => format!("camerata {} (commit {commit})", package.version),
-                None => format!("camerata {}", package.version),
-            };
-            if manifest_str(manifest, "engine_version") != Some(named) {
+            if manifest_str(manifest, "engine_version") != Some(package.engine_version()) {
                 mismatch("Engine version");
             }
             if parsed.engine_version.is_some() {

@@ -224,6 +224,12 @@ fn harden_completion(cmd: &mut tokio::process::Command, req: &LlmRequest) {
     if req.repo_read_dir.is_some() && req.room_output.is_some() {
         cmd.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
         cmd.arg("--disallowedTools").args(ROOM_DENIED_TOOLS);
+        if let Some(room) = &req.room_output {
+            cmd.args(room_scratch_denials(
+                &room.room_dir,
+                &camerata_api_types::claude_cli::claude_temp_bases(),
+            ));
+        }
         // The run is bounded in turns, and keeps no session file: the transport reads its trace
         // from stdout, and a client's code is not left in the operator's session folder.
         if let Some(turns) = req.room_output.as_ref().and_then(|r| r.max_turns) {
@@ -255,6 +261,32 @@ const OUT_FOLDER: &str = "_camerata/out";
 /// other files, the repository, the home folder) is denied.
 pub fn room_output_rule(room_dir: &std::path::Path) -> String {
     format!("Edit(/{}/{OUT_FOLDER}/**)", escaped_room_path(room_dir))
+}
+
+/// The deny rules that take Claude Code's own temp folder away from a clean-room call. It offers
+/// every session a scratch folder there and lets the agent write to it without a rule, so notes on
+/// the reviewed code would stay on the disk outside the room. No documented setting turns the
+/// folder off; a deny rule is checked before anything that allows, so it closes it. An `Edit`
+/// rule covers the Write tool too.
+///
+/// A room that is itself in such a folder gets no rule at all: the rule would close the room, and
+/// two of the `bases` can be names of one folder (on a Mac `/tmp` is a link to `/private/tmp`).
+pub fn room_scratch_denials(
+    room_dir: &std::path::Path,
+    bases: &[std::path::PathBuf],
+) -> Vec<String> {
+    let holds_the_room = |base: &std::path::PathBuf| {
+        let below = room_dir.strip_prefix(base).ok();
+        let first = below.and_then(|p| p.components().next());
+        first.is_some_and(|c| c.as_os_str().to_string_lossy().starts_with("claude-"))
+    };
+    if bases.iter().any(holds_the_room) {
+        return Vec::new();
+    }
+    bases
+        .iter()
+        .map(|base| format!("Edit(/{}/claude-*/**)", escaped_room_path(base)))
+        .collect()
 }
 
 /// The room's path with gitignore pattern characters escaped so they match themselves, and no

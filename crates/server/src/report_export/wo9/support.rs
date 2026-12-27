@@ -223,6 +223,8 @@ pub fn mixed_review(sealed: &SealedReport) -> (Vec<Decision>, Vec<Edit>) {
 pub fn client_options() -> ReportOptions {
     ReportOptions {
         client_name: "Example Client Ltd".to_string(),
+        // Two packages of one test are made at the same time, whatever the clock says.
+        package_made_on: "2026-12-27 09:30 UTC".to_string(),
         ..ReportOptions::default()
     }
 }

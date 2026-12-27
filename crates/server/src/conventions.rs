@@ -25,7 +25,9 @@ use crate::ai_audit::agent_finder::reply::{
 use crate::onboard::Finding;
 
 mod wrong_ways;
-pub(crate) use wrong_ways::{give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way_row};
+pub(crate) use wrong_ways::{
+    give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way_row, row_for_the_app,
+};
 
 /// The capture an engine departure row carries: the option id of the place it stands for. A
 /// remainder row (places that were counted but not listed) carries `option~K`. A bookkeeping key
@@ -945,7 +947,17 @@ pub fn effective_ruling<'a>(
         .find(|r| r.is_active() && r.repo == repo && same_rule(&r.rule_id, rule_id))
 }
 
-/// The rulings of one inspection: a ruling never applies to another.
+/// Every ruling of one inspection, the withdrawn ones too: what the overlay needs to know when a
+/// row became what it is ([`crate::report_export::apply_overlay_under_rules`]).
+pub fn rulings_ever_for_run(rulings: &[StandardRuling], run_id: &str) -> Vec<StandardRuling> {
+    rulings
+        .iter()
+        .filter(|r| r.run_id == run_id)
+        .cloned()
+        .collect()
+}
+
+/// The live rulings of one inspection: a ruling never applies to another.
 pub fn rulings_for_run(rulings: &[StandardRuling], run_id: &str) -> Vec<StandardRuling> {
     rulings
         .iter()

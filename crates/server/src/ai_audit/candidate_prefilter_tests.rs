@@ -107,6 +107,8 @@ async fn run_with(
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let plan = plan_routes(rules, files, true);
     let repo_map = RepoMap::new(files, &run_nonce(), repo_map::REPO_TREE_TOKEN_BUDGET);
@@ -724,6 +726,8 @@ async fn run_batch(
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let plan = plan_routes(rules, files, true);
     let repo_map = RepoMap::new(files, &run_nonce(), repo_map::REPO_TREE_TOKEN_BUDGET);

@@ -20,17 +20,20 @@ use camerata_api_types::review_view::{QueueRow, QueueView, TreeView};
 use camerata_ui::review_io::WaitingDecisions;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
 use camerata_ui_core::queue::{
-    budget_line, counts_line, has_needed_me_box, needed_me_checked, needed_me_enabled,
-    needed_me_line, reason_cell, NEEDED_ME_HINT,
+    budget_line, has_needed_me_box, needed_me_checked, needed_me_enabled, needed_places_line,
+    places_line, reason_cell, A_PLACE_HAS_ROWS, NEEDED_ME_HINT,
 };
 use camerata_ui_core::tree::after_decision::Saving;
 use camerata_ui_core::tree::batch::TreeUndo;
+use camerata_ui_core::tree::facets::TableTotals;
 use camerata_ui_core::tree::jump::JumpOrigin;
+use camerata_ui_core::tree::left_open::{LastLook, LeftOpen};
 use camerata_ui_core::tree::state::TreeState;
 use camerata_ui_core::tree::views::ViewState;
 use camerata_ui_core::triage::KindSurface;
 use dioxus::prelude::*;
 
+use super::scan::RuleHubRequest;
 use super::tree::{KeptOffer, TreePrompt};
 
 /// The one signal that says which button of the Inspection page is on, and the numbers.
@@ -42,6 +45,10 @@ pub(crate) struct ViewControl {
     /// The rows the Queue's table holds, once it has read them. The table reads the server's
     /// rows, which a reviewer may have added to since the inspection: its number is the button's.
     pub queue_rows: Signal<Option<usize>>,
+    /// The rows of the whole inspection, once the table has its tree.
+    pub tree_rows: Signal<Option<usize>>,
+    /// What the lines above the table need from it, once it has read its rows.
+    pub totals: Signal<Option<TableTotals>>,
 }
 
 /// Where the table's decisions wait while the server does not answer, and the count of changes
@@ -60,6 +67,9 @@ pub(crate) struct KeptTable {
     pub prompt: Signal<Option<TreePrompt>>,
     pub undo: Signal<Option<TreeUndo>>,
     pub kept_offer: Signal<Option<KeptOffer>>,
+    /// Findings that a ruling gave a row of their own, and the rows as they were before it.
+    pub left_open: Signal<Option<LeftOpen>>,
+    pub last_look: Signal<Option<LastLook>>,
     pub jump_origin: Signal<Option<JumpOrigin>>,
     /// The decisions that are on their way. They are the page's: one that is out when the reviewer
     /// presses another button is still out when the table is back.
@@ -93,6 +103,8 @@ impl KeptTable {
             prompt: Signal::new(None),
             undo: Signal::new(None),
             kept_offer: Signal::new(None),
+            left_open: Signal::new(None),
+            last_look: Signal::new(None),
             jump_origin: Signal::new(None),
             saving: Signal::new(Saving::default()),
             wants_keyboard: Signal::new(false),
@@ -145,6 +157,8 @@ impl KeptTable {
             self.prompt.set(None);
             self.undo.set(None);
             self.kept_offer.set(None);
+            self.left_open.set(None);
+            self.last_look.set(None);
             self.jump_origin.set(None);
             self.saving.set(Saving::default());
             self.answered.set(None);
@@ -182,6 +196,42 @@ pub(crate) struct ReviewPage {
     pub card: Signal<Option<String>>,
     pub wanted_card: Signal<Option<String>>,
 }
+
+/// Opens the Rule Hub, which the results screen draws over the page. Only a screen that draws it
+/// provides this.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::cockpit) struct RuleHubDoor(pub Callback<RuleHubRequest>);
+
+/// The rule id at the head of a row's pane: the door to the Rule Hub where there is one, else the
+/// id alone.
+#[component]
+pub(crate) fn PaneRuleId(repo: String, rule_id: String) -> Element {
+    let Some(RuleHubDoor(open)) = try_use_context::<RuleHubDoor>() else {
+        return rsx! {
+            span { class: "pane-rule", "{rule_id}" }
+        };
+    };
+    let title = format!(
+        "Everything this inspection knows about {rule_id}: its kind, its counts, the convention behind it and where it lives."
+    );
+    rsx! {
+        button {
+            class: "rule-hub-link pane-rule",
+            "data-control": PANE_RULE_HUB,
+            title: "{title}",
+            onclick: move |_| {
+                open.call(RuleHubRequest {
+                    repo: repo.clone(),
+                    rule_id: rule_id.clone(),
+                });
+            },
+            "{rule_id}"
+        }
+    }
+}
+
+/// The `data-control` mark of the side pane's way to the Rule Hub.
+pub(crate) const PANE_RULE_HUB: &str = "pane-rule-hub";
 
 /// Opens the internal review-time stats, which the results screen draws over the page.
 #[derive(Clone, Copy, PartialEq)]
@@ -239,8 +289,10 @@ pub(crate) fn EscalationBar(view: QueueView, on_settings: Callback<()>) -> Eleme
                     "Change"
                 }
             }
-            p { class: "review-queue-counts", "{counts_line(&view)}" }
-            p { class: "review-queue-needed", "{needed_me_line(&view.needed_me)}" }
+            p { class: "review-queue-counts", title: "{A_PLACE_HAS_ROWS}",
+                "{places_line(&view)}. {A_PLACE_HAS_ROWS}"
+            }
+            p { class: "review-queue-needed", "{needed_places_line(&view.needed_me)}" }
         }
     }
 }

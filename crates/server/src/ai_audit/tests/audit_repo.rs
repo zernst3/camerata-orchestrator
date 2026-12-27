@@ -161,7 +161,7 @@ impl LlmPort for CapturingCompleter {
             reported_model: None,
             cli_cost_usd: None,
             elapsed_ms: None,
-            text: "{}".to_string(),
+            text: r#"{"real":"yes"}"#.to_string(),
             model: "stub".to_string(),
             backend: "stub".to_string(),
             cost_usd: None,
@@ -178,7 +178,7 @@ impl LlmPort for CapturingCompleter {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
-        on_delta("{}");
+        on_delta(r#"{"real":"yes"}"#);
         self.complete(req).await
     }
     fn as_any(&self) -> &dyn std::any::Any {

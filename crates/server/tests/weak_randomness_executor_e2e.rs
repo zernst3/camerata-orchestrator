@@ -266,7 +266,8 @@ async fn weak_randomness_finding_reaches_curated_findings_with_a_grounded_citati
     // M4: an uncalibrated high-severity finding recommends First (owner ruling 2026-11-16: a high problem with no estimate is First; never buried as
     // informational — `is_informational` hard-exempts critical/high regardless of family).
     assert_eq!(
-        site.disposition, "Open (recommended: First)",
+        site.disposition,
+        "Reported by the inspection, not individually reviewed (recommended: First)",
         "no disposition was supplied -> stays Open, recommending its computed matrix bucket"
     );
     assert_eq!(

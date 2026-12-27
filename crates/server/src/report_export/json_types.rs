@@ -170,11 +170,15 @@ pub struct CoverJson {
     /// The report version this is (#720): 1 for the report an inspection sealed, 2 and on for each
     /// version a recheck of the complete run sealed ([`version_dates`]).
     pub report_version: u32,
-    /// The date this version was sealed, in [`GENERATED_AT_FORMAT`] (#720). The cover prints
-    /// "Report version N, sealed <this>"; [`Self::generated_at`] is the inspection date, printed
-    /// on its own line as "Inspection started". Version 1 is sealed when the inspection finishes
-    /// (round 2 ruling on #780), so it may be a later day than the inspection date.
+    /// The date the findings of this version were sealed, in [`GENERATED_AT_FORMAT`] (#720): when
+    /// the inspection or the recheck finished (round 2 ruling on #780), never when the package was
+    /// made ([`Self::package_made_on`]). [`Self::generated_at`] is the inspection date, printed on
+    /// its own line.
     pub version_dated: String,
+    /// The day this package was made, in [`GENERATED_AT_FORMAT`]: the day of the export, with the
+    /// decisions of that day, which may be days after the inspection. The cover, the signature, the
+    /// workbook, the README and the manifest state it beside the inspection date.
+    pub package_made_on: String,
 }
 
 /// The one line a report version adds for the client (#646): the date the replaced version was

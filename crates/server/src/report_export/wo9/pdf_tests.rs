@@ -119,7 +119,13 @@ fn escalations_carry_their_decisions() {
     );
     assert_eq!(a["review_level"], "personally_reviewed");
     let d = items.iter().find(|i| i["path"] == "src/d.rs").unwrap();
-    assert!(d["decision"].as_str().unwrap().starts_with("Open"), "{d}");
+    assert!(
+        d["decision"]
+            .as_str()
+            .unwrap()
+            .starts_with("Reported by the inspection, not individually reviewed"),
+        "{d}"
+    );
 }
 
 /// One finding that stands for `sites` places: its own plus `sites - 1` absorbed ones.
