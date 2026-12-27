@@ -1,6 +1,6 @@
 # Three more comparisons on the current code (#1808)
 
-Status 2026-12-26: built, switched off. **In short:** the comparisons of messages, of settings and schedules, and of AI tools and stored data stand on the current code, each behind a switch of its own. Switched on, each writes lines for the operator. None writes a finding, changes a prompt, costs money or reaches a client.
+Status 2026-12-27: built, reviewed, switched off. **In short:** the comparisons of messages, of settings and schedules, and of AI tools and stored data stand on the current code, each behind a switch of its own. Switched on, each writes lines for the operator. None writes a finding, changes a prompt, costs money or reaches a client.
 
 They come from three branches that started at the same commit (`76f859f1a`): `claude/pairs-messages` (`99d148e32`), `claude/pairs-settings` (`991ee2264`) and `claude/pairs-tools-data` (`df1b2ff4a`). What each comparison reads and when it speaks is in its own design note:
 
@@ -23,11 +23,14 @@ All are off by default. No config file can turn one on.
 **Off means off.** `crates/cli/tests/both_comparisons_off.rs` runs whole inspections with all seven switches off, the two older ones included. It holds them byte for byte to two files:
 
 - `both-comparisons-off.txt` is feat's own file, unchanged: the saved report and every prompt.
-- `comparisons-off-stored.txt` is new and was **written by feat's code** (`631cb1988`), not by this branch: the run's record, its estimate, the names of its files and the key of every stored answer. It still holds with feat at `2f70cff57` merged in.
+- `comparisons-off-stored.txt` is new and was **written by feat's code**, not by this branch: the run's record, its estimate, the names of its files and the key of every stored answer. Feat has since changed what a run records and how it estimates, so feat's code at `8a91e998c` wrote the file again.
 
-The text the assistant gets is held the same way (`feature_gate_tests.rs::the_assistants_text_stays_as_it_was`; the same test also passes on feat).
+The text the assistant gets about the comparisons is held the same way (`feature_gate_tests.rs::the_assistants_text_stays_as_it_was`; the same test also passes on feat).
 
-One thing does change while all are off: `GET /api/feature-flags` lists the five new names, each `false`.
+**Two things do change while all are off**, neither in an inspection:
+
+- `GET /api/feature-flags` lists the five new names, each `false`.
+- The app's chat can look things up in `docs/TECHNICAL.md` and `docs/USER_GUIDE.md`. The new section adds one heading (185 characters) to the directory that is sent with a question, and the sections after it have other numbers. Every change to these two files does that.
 
 ## 2. Decisions
 
@@ -36,6 +39,8 @@ One thing does change while all are off: `GET /api/feature-flags` lists the five
 | The results go to the operator only: the notes of the run and the error output of the command line | Findings need a rule text the owner has approved, and issue 1808 asks for a measurement on real apps first |
 | Five switches, not three | Settings and schedules are two comparisons that can be right or wrong independently. Stored data is only a count |
 | A run keeps the switches it started with | As with the two older comparisons. The run's record has the field only when one of the five is on |
+| A comparison may take two minutes. After that its line is "took too long, not compared" and the run goes on | So that one odd file never holds up a run. The work can't be stopped from outside, so it runs on in a thread of its own until it is done or the program ends |
+| A link that ends at a file or folder the inspection knows hides nothing, and neither does an unreadable `.env.example` for anything but the settings. A link that leads out of the repository, or nowhere, still counts as not read | What stands at its end is read or named itself |
 | While a file was not read, no comparison says that an end is missing: it says "can't tell" and names the file. The count of stored data names the file beside its lines. A difference between two ends that were both read stays | The other end may stand in that file |
 | Files the inspection leaves out (generated, too long, of an unknown kind) are read for the comparison, on this machine only | Otherwise nearly every repository would end at "can't tell". Files the project excluded are never opened and count as not read |
 | Messages are compared across all repositories of a project, and only when all were read | The receiver often stands in another repository |
@@ -96,7 +101,14 @@ The numbers the tests check, which are the same in the old and the new code:
 | AI tools, hard, correct | 0, 0, 21, 11 | 0, 0, 21, 11 |
 | AI tools, questions of the replayed trial with an AI reviewer | 82, 32, 26, 5 | 82, 32, 26, 5 |
 
+**After the review** (section 10) all results were written out once more: messages and settings are the same to the byte, and the numbers above did not move. Two things are new:
+
+- AI tools: 2,087,322 bytes. Two correct apps of the hard set, one in each language, get one more note: the code reads `day`, which the description does not have, and can do without it. Both apps fill in the day when it is missing (`if (!args.day) args.day = ...`, `args.setdefault("day", ...)`). Before, that counted as the app's own field.
+- Stored data: 12,612 bytes, because each count says how many pairs it does not list. That is 0 in all of them.
+
 ## 5. The tests of the branches
+
+This is the state at `8d3ed134f`. The review added tests and changed one: section 10.
 
 No test was dropped. "Tests" counts the test functions in a file.
 
@@ -233,7 +245,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 
 ## 7. Counted lists
 
-The branches change none of these lists. Each was counted again after feat (`2f70cff57`) was merged in, which changed two of them itself:
+The branches change none of these lists. Each was counted again after feat was merged in, the last time at `8a91e998c`:
 
 | List | Entries | Changed here |
 |---|---|---|
@@ -246,14 +258,7 @@ Three lists did change: `Feature::ALL` grew from 14 to 19, the exceptions of fea
 
 ## 8. What ran
 
-On 2026-12-27, with feat at `2f70cff57` merged in:
-
-- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` on `camerata-checks`, `camerata-api-types`, `camerata-server` and `camerata` (the command line): clean.
-- All tests of these four but two: 16,904 of 16,907 passed. The other three depend on the machine: two fail for the root user, one when the home folder is `/root`. All three passed as an ordinary user or with another home folder.
-- The two left out are `a_resumed_30k_site_calibration_...` in `runner_adoption_tests`, about 27 minutes each here. Both passed here before feat was merged in, and in CI after it.
-- CI ran the whole workspace on commit `70c1cf357`, the interface and the two long tests included. Everything passed but one test, for the name `MAX_SPREADS` (section 3). After the change it passes here.
-
-**Not run:** real apps, real AI calls, the full size rehearsals and the 30,000-row export (CI skips both on such a branch).
+On 2026-12-27, after the review and with feat at `8a91e998c` merged in, the tests of each changed comparison and of the connection (`more_ends`) passed. Clippy and the full tests of the four crates were still running when this was written. Their results come with the last commit.
 
 ## 9. Open, and ideas
 
@@ -262,3 +267,29 @@ On 2026-12-27, with feat at `2f70cff57` merged in:
 - **The question to an AI reviewer** (`tool_ends/ask`) came over with its tests and is not called. The call belongs in the agent layer.
 - **An estimate.** The five cost nothing today, so the estimate has no line for them. A second look would need one.
 - **Generated files** are given to these comparisons too. In the app and database comparison, queries in generated files are left out. Whether that is better here should be seen on real apps.
+- **From the review, still open:**
+  - AI tools: fields inside a field are not compared, and no line says so. `const { order_id, ...rest } = args`, a tool of the provider beside a function, and the `ai` package with `tool({ execute })` still give "can't tell" or "not read".
+  - Messages: `map.get(job.name)` with a `new Map([...])`, `Object.entries(handlers).forEach(([name, handle]) => socket.on(name, handle))`, a worker file given with `path.join(__dirname, "proc.js")` and a workspace package without `main` are "can't tell", although the code shows them.
+  - Messages: a new language has to be added inside each library's reader.
+  - Schedules: a Hono route mounted with `app.route("/jobs", jobs)` is not followed. Only `vercel.json` gives schedules, and `read` calls it directly, so a second source needs a small change there.
+
+## 10. The review of 2026-12-27
+
+An independent review (`claude/review-three-comparisons`, `docs/reviews/three-comparisons.md`) found eight things to fix. Each has a test that fails on the code before. The tests on time count steps, not seconds.
+
+| # | Found | Now | Tests |
+|---|---|---|---|
+| 1 | AI tools: the time grew with the fourth power of the number of tools | What gets to a place is worked out once per file. It grows with the square at most | `tool_ends/tests/many.rs` |
+| 2 | A field with a default counted as needed | A conversion or a comparison is followed to its default. What the code doesn't settle is "can't tell" | `tool_ends/tests/given.rs` |
+| 3 | A field that is tidied up counted as never read, and hid a real fault | What has run before the place counts, not what stands anywhere in the code | `tool_ends/tests/given.rs`, `order.rs` |
+| 4 | Fields the code adds itself were reported when the name was used again | Every value of the name counts | `tool_ends/tests/given.rs` |
+| 5 | Messages of Supabase that the database sends were called missing | A channel for each record is searched by its fixed part | `message_ends/tests/supabase.rs` |
+| 6 | Stored data: every pair was built before the list was cut | At most 1,000 pairs are built, the likest first. The others are counted | `stored_ends/count.rs` |
+| 7 | Messages: long expressions took quadratic or cubic time | What stands around a place is worked out once, on the way down. The time grows evenly | `message_ends/tests/long.rs` |
+| 8 | One link inside the repository, or an `.env.example`, hid every fault | See section 2 | `ends_files.rs`, `more_ends/tests.rs` |
+
+From its list for later: the limit on time (section 2), the exception for the chat's text (section 1), `args.lang ||= "en"` and `??=`, `suppress(KeyError)`, a list of missing keys, and the note on `is_sdk` in the design of the AI tools. What is left is in section 9.
+
+**One test expects something else now:** `run_python.rs::a_field_the_code_adds_itself_is_not_read_from_the_model` no longer has the line with `args.setdefault("user_id", ...)`. That call takes what the model gives and only fills a gap, so the field is read with a default. `given.rs` tests it.
+
+**Where a real fault could have been lost,** the tests hold the other side as well: a conversion without a default still needs the field, a wrong name that is tidied up is a fault, another channel hides nothing, and a link out of the repository still leaves a missing end open.
