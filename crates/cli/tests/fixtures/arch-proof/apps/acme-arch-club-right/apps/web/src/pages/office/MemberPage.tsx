@@ -73,6 +73,7 @@ function DetailsForm({ member, onDone }: { member: MemberDetails; onDone: () => 
   const [note, setNote] = useState(member.office_note);
   const [saved, setSaved] = useState(false);
   const save = useAction(async () => {
+    setSaved(false);
     await saveMember(member.id, { name, role, office_note: note });
     setSaved(true);
     onDone();

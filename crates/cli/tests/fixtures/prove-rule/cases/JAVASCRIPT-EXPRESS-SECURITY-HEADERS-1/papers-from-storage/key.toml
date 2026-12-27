@@ -5,10 +5,10 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
 
-# The rule's text: "It is medium when the limit is missing on pages where signed-in people change data or
-# when `nosniff` is missing for uploaded files, otherwise low." The limit on framing is set, and the
-# uploaded papers come "from the storage provider's own domain", which the text calls correct. So only
-# the pages are left without nosniff. `right` is the one of the other case.
+# The rule's text: "It is medium when the limit is missing on pages where signed-in people change
+# data or when `nosniff` is missing for uploaded files, otherwise low." The limit on framing is set,
+# and the uploaded papers come "from the storage provider's own domain", which the text calls
+# correct. So only the pages are left without nosniff. `right` is the one of the other case.
 [[case]]
 id = "pages-with-a-guessable-type"
 rule = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"

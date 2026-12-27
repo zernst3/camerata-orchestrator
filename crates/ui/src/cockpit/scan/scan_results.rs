@@ -2912,7 +2912,6 @@ async fn project_of(here: Signal<Option<String>>, folder: &AppFolder) -> Option<
 }
 
 /// The screen's inspection signal, shared as context.
-/// Only the click tests read it.
+/// The export panel asks again which inspection it is about when it changes (#1715).
 #[derive(Clone, Copy)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::cockpit) struct InspectionSignal(pub Signal<Option<ScanReportView>>);

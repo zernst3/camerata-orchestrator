@@ -26,7 +26,9 @@
 //! not parse, the check cannot tell whether a sentence names a framework, so it refuses the
 //! package rather than pass it unchecked.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
+use std::fmt::Display;
 
 use camerata_api_types::edits::KNOWN_CATEGORIES;
 use camerata_api_types::package_paths::INSPECTION_JSON;
@@ -34,10 +36,12 @@ use camerata_rules::{ClaimHit, FrameworkRegistry};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
+use super::archive::{cells_of, header_footers_of, sheet_names_of, strings_of};
+use super::at::At;
+use super::reading::{csv_of, json_of, nothing_in, Search};
 use super::report::Problem;
 use super::sweeps::{Member, Sweep, Sweeps};
-use super::text_style::{is_verbatim_code, PdfText};
+use super::text_style::{is_verbatim_code, HeaderCells, PdfText};
 
 /// The most problems one member reports per contract word; the rest are counted in one line.
 const PER_FILE_CAP: usize = 5;
@@ -117,6 +121,9 @@ pub struct ClaimContext {
     /// from them (`sub:ai/arch-conformance/2`, "Model-named: arch-conformance"). The words
     /// themselves ("Arch conformance") are still read.
     category_ids: Vec<&'static str>,
+    /// Whether `registry` is the one compiled in. What a text holds of its contract is then the same
+    /// for every file of a package ([`Search::ClaimWords`]).
+    bundled: bool,
     /// The digest of everything above that an answer can depend on: the registry and every name
     /// given, excused or not ([`Self::against`]).
     digest: String,
@@ -130,10 +137,11 @@ fn digest_of(before: &str, more: &impl std::fmt::Debug) -> String {
 impl ClaimContext {
     /// The context for `owned` names, against the bundled registry.
     pub fn new(owned: &[String]) -> Self {
-        Self::with_registry(
-            FrameworkRegistry::bundled().map_err(|e| e.to_string()),
-            owned,
-        )
+        let registry = FrameworkRegistry::bundled().map_err(|e| e.to_string());
+        Self {
+            bundled: true,
+            ..Self::with_registry(registry, owned)
+        }
     }
 
     /// The context for `owned` names against `registry`, or against a registry that could not be
@@ -175,6 +183,7 @@ impl ClaimContext {
         };
         let digest = digest_of("", &(&registry, owned));
         Self {
+            bundled: false,
             digest,
             registry,
             owned: kept,
@@ -211,7 +220,7 @@ impl ClaimContext {
     pub fn for_archive(entries: &BTreeMap<String, Vec<u8>>) -> Self {
         let owned = entries
             .get(INSPECTION_JSON)
-            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+            .and_then(|b| json_of(b).ok())
             .map(|doc| (owned_names(&doc), client_names(&doc)))
             .unwrap_or_default();
         Self::new(&owned.0).naming_the_client(&owned.1)
@@ -231,6 +240,11 @@ impl ClaimContext {
         let Ok(registry) = &self.registry else {
             return Vec::new();
         };
+        // A text with no word of the contract has no hit to excuse.
+        let has_none = || camerata_rules::framework_claim_hits(text, registry).is_empty();
+        if self.bundled && nothing_in(Search::ClaimWords, text, has_none) {
+            return Vec::new();
+        }
         let ids: Vec<&str> = self
             .rule_ids
             .iter()
@@ -436,7 +450,7 @@ pub fn client_names(doc: &Value) -> Vec<String> {
 pub fn owned_names_of(documents: &[&[u8]]) -> Vec<String> {
     let mut out: Vec<String> = documents
         .iter()
-        .filter_map(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .filter_map(|bytes| json_of(bytes).ok())
         .flat_map(|doc| owned_names(&doc))
         .collect();
     out.sort();
@@ -445,9 +459,9 @@ pub fn owned_names_of(documents: &[&[u8]]) -> Vec<String> {
 }
 
 /// One text the check reads, with where it is.
-struct Unit {
-    location: String,
-    text: String,
+struct Unit<'a> {
+    location: &'a dyn Display,
+    text: &'a str,
     /// Whether the location gets the line number of each hit (a plain text member).
     with_line: bool,
     /// Whether the text is a name field: a JSON string under one of [`OWNED_KEYS`], or a CSV or
@@ -473,27 +487,42 @@ fn context_around(text: &str, start: usize, end: usize) -> String {
         .join(" ")
 }
 
-/// The problems of one member's units: the first [`PER_FILE_CAP`] hits of each contract word,
-/// then one line counting the rest.
-fn problems_of(file: &str, units: &[Unit], ctx: &ClaimContext) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for unit in units {
-        for (hit, bare) in ctx.hits(&unit.text, unit.name_field) {
-            let n = seen.entry(hit.listed).or_insert(0);
+/// The problems of one member's units, read one after the other: the first [`PER_FILE_CAP`] hits of
+/// each contract word, then one line counting the rest.
+struct Units<'a> {
+    file: &'a str,
+    ctx: &'a ClaimContext,
+    problems: Vec<Problem>,
+    seen: BTreeMap<&'static str, usize>,
+}
+
+impl<'a> Units<'a> {
+    fn of(file: &'a str, ctx: &'a ClaimContext) -> Self {
+        Self {
+            file,
+            ctx,
+            problems: Vec::new(),
+            seen: BTreeMap::new(),
+        }
+    }
+
+    fn read(&mut self, unit: Unit<'_>) {
+        for (hit, bare) in self.ctx.hits(unit.text, unit.name_field) {
+            let n = self.seen.entry(hit.listed).or_insert(0);
             *n += 1;
             if *n > PER_FILE_CAP {
                 continue;
             }
             let location = if unit.with_line {
                 let line = unit.text[..hit.start].matches('\n').count() + 1;
-                if unit.location.is_empty() {
+                let location = unit.location.to_string();
+                if location.is_empty() {
                     format!("line {line}")
                 } else {
-                    format!("{}, line {line}", unit.location)
+                    format!("{location}, line {line}")
                 }
             } else {
-                unit.location.clone()
+                unit.location.to_string()
             };
             let mut why = format!(
                 "{} in a client file; the package never implies that a client is compliant or \
@@ -503,28 +532,31 @@ fn problems_of(file: &str, units: &[Unit], ctx: &ClaimContext) -> Vec<Problem> {
             if let Some(bare) = bare {
                 why.push_str(&bare_name_remedy(bare));
             }
-            problems.push(Problem::new(
-                file,
+            self.problems.push(Problem::new(
+                self.file,
                 location,
                 why,
-                Some(context_around(&unit.text, hit.start, hit.end)),
+                Some(context_around(unit.text, hit.start, hit.end)),
             ));
         }
     }
-    for (word, total) in seen {
-        if total > PER_FILE_CAP {
-            problems.push(Problem::new(
-                file,
-                "(the rest of the file)",
-                format!(
-                    "{} more forms of {word:?} in the same file, {total} in all",
-                    total - PER_FILE_CAP
-                ),
-                None,
-            ));
+
+    fn problems(mut self) -> Vec<Problem> {
+        for (word, total) in self.seen {
+            if total > PER_FILE_CAP {
+                self.problems.push(Problem::new(
+                    self.file,
+                    "(the rest of the file)",
+                    format!(
+                        "{} more forms of {word:?} in the same file, {total} in all",
+                        total - PER_FILE_CAP
+                    ),
+                    None,
+                ));
+            }
         }
+        self.problems
     }
-    problems
 }
 
 /// What a refusal adds when the word is the client's own name that is only a contract word,
@@ -563,41 +595,42 @@ fn bare_name_remedy(bare: &BareName) -> String {
 
 /// A plain text member (the README, any member that is not a PDF, workbook, CSV or JSON).
 pub fn text_problems(file: &str, text: &str, ctx: &ClaimContext) -> Vec<Problem> {
-    let units = [Unit {
-        location: String::new(),
-        text: text.to_string(),
+    let mut units = Units::of(file, ctx);
+    units.read(Unit {
+        location: &"",
+        text,
         with_line: true,
         name_field: false,
-    }];
-    problems_of(file, &units, ctx)
+    });
+    units.problems()
 }
 
 /// Every string and key of `value`, located from `path`. A string under one of [`OWNED_KEYS`], at
 /// any depth below it, is a name field (`name_field` says the caller is already below one).
-fn json_units(path: &str, value: &Value, name_field: bool, out: &mut Vec<Unit>) {
+fn json_units(path: &At<'_>, value: &Value, name_field: bool, out: &mut Units<'_>) {
     match value {
-        Value::String(s) => out.push(Unit {
-            location: path.to_string(),
-            text: s.clone(),
+        Value::String(s) => out.read(Unit {
+            location: path,
+            text: s,
             with_line: false,
             name_field,
         }),
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                json_units(&format!("{path}[{i}]"), item, name_field, out);
+                json_units(&At::Item(path, i), item, name_field, out);
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
-                out.push(Unit {
-                    location: format!("{path}.{key} (key)"),
-                    text: key.clone(),
+                out.read(Unit {
+                    location: &format_args!("{path}.{key} (key)"),
+                    text: key,
                     with_line: false,
                     name_field: false,
                 });
                 if !is_verbatim_code(key) && !is_identifier_field(key) {
                     let under = name_field || OWNED_KEYS.contains(&key.as_str());
-                    json_units(&format!("{path}.{key}"), item, under, out);
+                    json_units(&At::Key(path, key), item, under, out);
                 }
             }
         }
@@ -608,11 +641,11 @@ fn json_units(path: &str, value: &Value, name_field: bool, out: &mut Vec<Unit>) 
 /// A JSON member's bytes: every string and key, located by JSON path. A member that does not parse
 /// is read as text, so an unparseable file is never a way around the check.
 pub fn json_bytes_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem> {
-    match serde_json::from_slice::<Value>(bytes) {
+    match json_of(bytes) {
         Ok(value) => {
-            let mut units = Vec::new();
-            json_units("$", &value, false, &mut units);
-            problems_of(file, &units, ctx)
+            let mut units = Units::of(file, ctx);
+            json_units(&At::Top("$"), &value, false, &mut units);
+            units.problems()
         }
         Err(_) => text_problems(file, &String::from_utf8_lossy(bytes), ctx),
     }
@@ -620,113 +653,101 @@ pub fn json_bytes_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<
 
 /// A CSV member's bytes: every header and every cell, located by row and column name.
 pub fn csv_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem> {
-    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let Ok(headers) = reader.headers().cloned() else {
+    let csv = csv_of(bytes);
+    let Some(headers) = csv.headers.as_ref().filter(|_| csv.whole) else {
         return text_problems(file, &String::from_utf8_lossy(bytes), ctx);
     };
-    let mut units: Vec<Unit> = headers
-        .iter()
-        .enumerate()
-        .map(|(c, header)| Unit {
-            location: format!("header, column {}", c + 1),
-            text: header.to_string(),
+    let mut units = Units::of(file, ctx);
+    for (c, header) in headers.iter().enumerate() {
+        units.read(Unit {
+            location: &format_args!("header, column {}", c + 1),
+            text: header,
             with_line: false,
             name_field: false,
-        })
-        .collect();
-    for (i, record) in reader.records().enumerate() {
-        let Ok(record) = record else {
-            return text_problems(file, &String::from_utf8_lossy(bytes), ctx);
-        };
+        });
+    }
+    for (i, record) in csv.rows.iter().enumerate() {
         for (c, cell) in record.iter().enumerate() {
             let column = headers.get(c).unwrap_or("?");
             if is_verbatim_code(column) || is_identifier_field(column) {
                 continue;
             }
-            let at = format!("row {}, column {column:?}", i + 1);
             let cell = if column == TICKET_LABELS_HEADER {
-                ctx.without_rule_id_labels(cell)
+                Cow::Owned(ctx.without_rule_id_labels(cell))
             } else {
-                cell.to_string()
+                Cow::Borrowed(cell)
             };
-            let cell = cell.as_str();
+            let cell = &*cell;
             let trimmed = cell.trim_start();
             let nested = (trimmed.starts_with('[') || trimmed.starts_with('{'))
                 .then(|| serde_json::from_str::<Value>(cell).ok())
                 .flatten();
             match nested {
-                Some(value) => json_units(&at, &value, false, &mut units),
-                None => units.push(Unit {
-                    location: at,
-                    text: cell.to_string(),
+                Some(value) => {
+                    let at = format!("row {}, column {column:?}", i + 1);
+                    json_units(&At::Top(&at), &value, false, &mut units);
+                }
+                None => units.read(Unit {
+                    location: &format_args!("row {}, column {column:?}", i + 1),
+                    text: cell,
                     with_line: false,
                     name_field: is_name_header(column),
                 }),
             }
         }
     }
-    problems_of(file, &units, ctx)
+    units.problems()
 }
 
 /// A workbook: every cell (located by sheet and cell reference, the client's quoted code under a
 /// `Snippet` or `Code seen` header left out), every sheet name, header and footer, and any shared
 /// string no cell points at.
 pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem> {
-    let mut units = Vec::new();
+    let mut units = Units::of(file, ctx);
     let mut unreadable = Vec::new();
-    let mut read: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    match xlsx_cells(bytes) {
+    let cells = cells_of(bytes);
+    let read: HashSet<&str> = cells
+        .iter()
+        .flat_map(|cells| cells.iter().map(|c| c.text.as_str()))
+        .collect();
+    match &cells {
         Ok(cells) => {
             const HEADER_ROWS: usize = 3;
-            let header_cells: Vec<_> = cells
-                .iter()
-                .filter(|c| {
-                    c.row < HEADER_ROWS
-                        && (is_verbatim_code(&c.text) || is_identifier_field(&c.text))
-                })
-                .map(|c| (c.sheet.clone(), c.col, c.row))
-                .collect();
-            let name_headers: Vec<_> = cells
-                .iter()
-                .filter(|c| c.row < HEADER_ROWS && is_name_header(&c.text))
-                .map(|c| (c.sheet.clone(), c.col, c.row))
-                .collect();
-            for cell in cells {
-                read.insert(cell.text.clone());
-                if header_cells.iter().any(|(sheet, col, row)| {
-                    *sheet == cell.sheet && *col == cell.col && cell.row > *row
-                }) {
-                    continue;
-                }
-                let name_field = name_headers.iter().any(|(sheet, col, row)| {
-                    *sheet == cell.sheet && *col == cell.col && cell.row > *row
-                });
-                units.push(Unit {
-                    location: format!("sheet {:?} cell {}", cell.sheet, cell.reference),
-                    text: cell.text,
+            let not_wording = HeaderCells::of(cells, |c| {
+                c.row < HEADER_ROWS && (is_verbatim_code(&c.text) || is_identifier_field(&c.text))
+            });
+            let names = HeaderCells::of(cells, |c| c.row < HEADER_ROWS && is_name_header(&c.text));
+            for cell in cells.iter().filter(|c| !not_wording.are_above(c)) {
+                units.read(Unit {
+                    location: &format_args!("sheet {:?} cell {}", cell.sheet, cell.reference),
+                    text: &cell.text,
                     with_line: false,
-                    name_field,
+                    name_field: names.are_above(cell),
+                });
+            }
+        }
+        Err(e) => unreadable.push(e.clone()),
+    }
+    match sheet_names_of(bytes) {
+        Ok(names) => {
+            for name in names.iter() {
+                units.read(Unit {
+                    location: &format_args!("sheet name {name:?}"),
+                    text: name,
+                    with_line: false,
+                    name_field: false,
                 });
             }
         }
         Err(e) => unreadable.push(e),
     }
-    match xlsx_sheet_names(bytes) {
-        Ok(names) => units.extend(names.into_iter().map(|name| Unit {
-            location: format!("sheet name {name:?}"),
-            text: name,
-            with_line: false,
-            name_field: false,
-        })),
-        Err(e) => unreadable.push(e),
-    }
-    match xlsx_header_footers(bytes) {
+    match header_footers_of(bytes) {
         Ok(parts) => {
-            for hf in parts {
+            for hf in parts.iter() {
                 for text in hf.sections() {
-                    units.push(Unit {
-                        location: format!("sheet {:?} {}", hf.sheet, hf.part),
-                        text: text.to_string(),
+                    units.read(Unit {
+                        location: &format_args!("sheet {:?} {}", hf.sheet, hf.part),
+                        text,
                         with_line: false,
                         name_field: false,
                     });
@@ -735,11 +756,11 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
         }
         Err(e) => unreadable.push(e),
     }
-    if let Ok(strings) = xlsx_strings(bytes) {
-        for (i, text) in strings.into_iter().enumerate() {
-            if !read.contains(&text) {
-                units.push(Unit {
-                    location: format!("shared string #{i}"),
+    if let Ok(strings) = strings_of(bytes) {
+        for (i, text) in strings.iter().enumerate() {
+            if !read.contains(text.as_str()) {
+                units.read(Unit {
+                    location: &format_args!("shared string #{i}"),
                     text,
                     with_line: false,
                     name_field: false,
@@ -747,7 +768,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
             }
         }
     }
-    let mut problems = problems_of(file, &units, ctx);
+    let mut problems = units.problems();
     for e in unreadable {
         problems.push(Problem::new(
             file,
@@ -774,17 +795,16 @@ pub fn pdf_problems_of(file: &str, read: &PdfText, ctx: &ClaimContext) -> Vec<Pr
             None,
         )],
         PdfText::Pages(pages) => {
-            let units: Vec<Unit> = pages
-                .iter()
-                .enumerate()
-                .map(|(i, page)| Unit {
-                    location: format!("page {}", i + 1),
-                    text: page.clone(),
+            let mut units = Units::of(file, ctx);
+            for (i, page) in pages.iter().enumerate() {
+                units.read(Unit {
+                    location: &format_args!("page {}", i + 1),
+                    text: page,
                     with_line: false,
                     name_field: false,
-                })
-                .collect();
-            problems_of(file, &units, ctx)
+                });
+            }
+            units.problems()
         }
     }
 }
@@ -862,7 +882,7 @@ pub(super) fn sweep_pdf_data(
 }
 
 fn data_context(data_json: &str, owned: &[String], accepted: &[String]) -> ClaimContext {
-    let clients = serde_json::from_str::<Value>(data_json)
+    let clients = json_of(data_json.as_bytes())
         .map(|doc| client_names(&doc))
         .unwrap_or_default();
     ClaimContext::new(owned)

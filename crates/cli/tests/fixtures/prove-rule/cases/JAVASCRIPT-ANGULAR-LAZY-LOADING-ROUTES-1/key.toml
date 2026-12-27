@@ -5,14 +5,14 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1"
 
-# The rule's text: "Worth a low or medium note is only a large feature that is bundled while comparable
-# features of the same app load on demand." It doesn't say which of the two when, so both are right.
+# The rule's text: "It is medium when the feature brings a library of its own that no other first page
+# needs, and low otherwise." Only the statistics use chart.js.
 [[case]]
 id = "statistics-in-the-first-bundle"
 rule = "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1"
 expect = "finding"
 shape = "across parts"
-lowest_severity = "low"
+lowest_severity = "medium"
 highest_severity = "medium"
 note = "The largest page, with its chart library, is imported by the start file. The calendar and the billing page load on demand."
 places = [

@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
 
-# The rule's text: "The first one can make a feature fail. The other two are low unless a wrong result
-# can be shown." This is the second one, a field inside an object prop. The form changes it only after
-# the server has saved the same values, so the list never shows anything wrong.
+# The rule's text: "The other two are low, and medium when a wrong result can be shown." This is the
+# second one, a field inside an object prop. The form changes it only after the server has saved the
+# same values, so the list never shows anything wrong.
 [[case]]
 id = "stop-of-the-parent-changed-once-saved"
 rule = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"

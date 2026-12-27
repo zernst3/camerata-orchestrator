@@ -5,15 +5,17 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-USERS-EXPOSED-1"
 
-# The rule's text: "It is high or critical when the view shows an email address, a phone number,
-# metadata, a password hash or a token, and medium when it shows only ids, because then it only tells
-# which accounts exist."
+# The rule's text: "It is critical when the view shows a password hash or a token, or when visitors
+# without an account can read email addresses, phone numbers or metadata, high when reading those
+# takes an account, and medium when it shows only ids or dates such as `created_at`, because then it
+# only tells which accounts exist." Here only signed-in members can read the view.
 [[case]]
 id = "emails-and-phones-of-all-accounts"
 rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The view reads auth.users with its owner's rights and gives every signed-in member the email address and phone number of every account."
 places = [
     { file = "acme-book-swap/supabase/migrations/20260914073000_book_swap.sql", marker = "create view public.active_borrowers as", span = 7 },

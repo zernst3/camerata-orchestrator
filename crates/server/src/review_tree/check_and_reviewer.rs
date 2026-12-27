@@ -22,8 +22,9 @@
 //! - two secrets off the same line are one only when both quotes show the same credential, or when
 //!   the reviewer's quote holds the check's line and no other place of the check; two quotes that
 //!   show different ones are not joined here on the same line either;
-//! - the engine's own row about a place that departs is no row of a check for a fault that the rule's
-//!   text names, and neither is a check's row that is already one with it;
+//! - the engine's own row about a place that departs is no row of a check for a problem that the
+//!   finder wrote. For a fault that the rule's text names, neither is a check's row that is already one
+//!   with it;
 //! - rows whose detectors named different objects stay apart off the same line;
 //! - a row held for review is never joined to an asserted one
 //!   ([`crate::ai_audit::kinds_merge_compatible`]).
@@ -41,7 +42,9 @@ use crate::ai_audit::{
     kind_actionability_rank, kinds_merge_compatible, normalized_capture_values, same_credential,
     shared_captured_object, title_and_explanation, told_line, Origin, HEADLINE_SEP,
 };
-use crate::conventions::{is_engine_departure, is_named_fault_of, row_range};
+use crate::conventions::{
+    is_engine_departure, is_named_fault_of, is_the_finders_problem, row_range,
+};
 use crate::onboard::evidence_check::{
     is_marked_model_written, quoted_lines, EVIDENCE_WINDOW_LINES,
 };
@@ -207,11 +210,18 @@ pub(super) fn join_checks_and_reviewers(
             .filter(|&&i| is_engine_departure(&findings[i]))
             .map(|&i| uf.find(i))
             .collect();
+        // The rows that a check itself wrote. The engine's note, when it is one with such a row, is
+        // not the one that stays.
+        let mut with_own_check: HashSet<usize> = (checks.iter())
+            .filter(|&&i| !is_engine_departure(&findings[i]))
+            .map(|&i| uf.find(i))
+            .collect();
         for r in reviewers {
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::CollapseFollower);
             let root = uf.find(r);
             let is_named = is_named_fault_of(&findings[r], &findings[r].rule_id);
+            let is_written = is_the_finders_problem(&findings[r]);
             if with_check.contains(&root) {
                 continue;
             }
@@ -235,17 +245,23 @@ pub(super) fn join_checks_and_reviewers(
                 let (check, reviewers) = (&findings[i], &findings[r]);
                 let shown_alone = quoted_checks == 1 && quote.shows(check, reviewers);
                 let root = uf.find(i);
-                let has_other_words =
-                    with_reviewer.contains(&root) || (is_named && with_note.contains(&root));
-                !has_other_words
+                let is_a_note = with_note.contains(&root)
+                    && (is_named || (is_written && !with_own_check.contains(&root)));
+                !with_reviewer.contains(&root)
+                    && !is_a_note
                     && quote.allows(check, reviewers, from)
                     && is_one_problem(check, reviewers, shown_alone)
             });
             if let Some(check) = about {
-                let has_note = with_note.contains(&uf.find(check));
+                let root = uf.find(check);
+                let (has_note, has_check) =
+                    (with_note.contains(&root), with_own_check.contains(&root));
                 uf.union(check, r);
                 if has_note {
                     with_note.insert(uf.find(check));
+                }
+                if has_check {
+                    with_own_check.insert(uf.find(check));
                 }
                 with_check.insert(uf.find(check));
                 with_reviewer.insert(uf.find(check));
@@ -274,7 +290,13 @@ pub(super) fn carry_words(row: &mut Finding, source: &Finding) {
         };
         row.detail = format!("{}{between}{explanation}", row.detail.trim_end());
     }
+    // The engine's own row at a place that is always wrong waits because nobody looked at the place.
+    // The check did, so that is no reason for the row that is left.
+    let was_only_counted = crate::conventions::is_wrong_way_row(source);
     for key in REVIEWER_WORDS_CAPTURES {
+        if was_only_counted && *key == FINDER_UNSURE_WHY_CAPTURE {
+            continue;
+        }
         if let Some(said) = source.captures.get(*key) {
             row.captures
                 .entry((*key).to_string())

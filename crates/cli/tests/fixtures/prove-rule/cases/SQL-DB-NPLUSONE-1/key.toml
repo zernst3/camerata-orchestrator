@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "SQL-DB-NPLUSONE-1"
 
-# The rule's text names a severity only for a list that a limit keeps to a few rows ("low at most").
-# This list grows with the site, up to a hundred plots on a page, so no severity is given.
+# The rule's text: "It is medium. A list that a limit keeps to ten rows or fewer of a growing table,
+# such as the five newest, is a fault too and low." A page of this list has up to a hundred plots.
 [[case]]
 id = "tenant-fetched-for-each-plot"
 rule = "SQL-DB-NPLUSONE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The list of the let plots reads each plot's tenant with a query of its own, up to a hundred for a page."
 places = [{ file = "thornfield-plots/plots/views.py", marker = "plots = site.plots.let()", span = 16 }]
 twin = [{ file = "thornfield-plots/plots/views.py", marker = "site.plots.let().select_related(\"tenant\")" }]

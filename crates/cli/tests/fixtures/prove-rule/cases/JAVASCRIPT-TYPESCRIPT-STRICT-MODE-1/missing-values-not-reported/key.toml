@@ -6,8 +6,8 @@ twin = "right"
 id = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"
 
 # The rule's text: "The fault is `"strict": false`, a version before 6.0 with no strict line anywhere, or
-# `strictNullChecks` or `noImplicitAny` switched off" and "Any other single check of the family that is off is low
-# severity." It names no word for the first group. It has to be above low, and the rule's max_severity is medium.
+# `strictNullChecks` or `noImplicitAny` switched off", "That is medium." and "Any other single check of
+# the family that is off is low severity."
 [[case]]
 id = "null-checks-switched-off"
 rule = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"

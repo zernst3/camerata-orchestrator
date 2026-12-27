@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-DJANGO-CSRF-AUTH-1"
+
+# The rule's text: "The default `SameSite=Lax` of the session cookie lowers that risk and doesn't
+# replace the token. This second fault is medium while that default stands." The settings leave the
+# default, and the pages that the stallholders write are at another domain.
+[[case]]
+id = "account-number-changed-without-the-token"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The view changes where the takings go, knows the user only by the session cookie and is exempt from the forgery check. Only the default SameSite=Lax of that cookie stands in the way."
+places = [{ file = "plover-street-market/market/views.py", marker = "# The page with this form may be from this morning", span = 6 }]
+twin = [{ file = "plover-street-market/market/views.py", marker = "Its token stays good until the next sign-in." }]
+
+[[case]]
+id = "card-service-exempt-with-a-signature"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "The view is exempt from the forgery check and writes data, but it relies on the sender's signature and not on a cookie."
+places = [{ file = "plover-street-market/market/views.py", marker = "def card_reader_takings(request):", span = 13 }]
+
+[[case]]
+id = "list-of-the-stalls-for-everyone"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "The public list of the stalls. It shows names and goods and no account."
+places = [{ file = "plover-street-market/market/views.py", marker = "def stalls(request):", span = 7 }]

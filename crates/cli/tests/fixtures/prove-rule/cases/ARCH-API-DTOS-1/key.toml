@@ -6,14 +6,17 @@ twin = "right"
 id = "ARCH-API-DTOS-1"
 
 # The rule's text: "The one fault here is a request body that is written into a record as it came
-# (`update({ data: req.body })` ...), when the record has a field that the caller must not set, such
-# as a price or the status of an order." It names no severity. The record has no role, plan, balance,
-# approval or owner, which would belong to ARCH-PRIVILEGED-FIELD-WRITE-1.
+# (`update({ data: req.body })`, `Object.assign(user, body)`, `User(**payload)`), when the record
+# has a field that the caller must not set, such as a price or the status of an order. It is
+# high." The record has no role, plan, balance, approval or owner, which would belong to
+# ARCH-PRIVILEGED-FIELD-WRITE-1.
 [[case]]
 id = "job-change-written-as-it-came"
 rule = "ARCH-API-DTOS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The customer's change of a framing job goes into the row whole, so an added priceCents or status is saved as well."
 places = [{ file = "quillon-framing-api/src/server.ts", marker = "app.patch(\"/my-job\", async (req, res) => {", span = 6 }]
 twin = [

@@ -5,12 +5,14 @@ twin = "right"
 [[rule]]
 id = "SQL-DB-INDEX-2"
 
-# The rule's text names no severity. Only its ceiling, medium, stands in the rule's file.
+# The rule's text: "it reads the whole table each time. Name the query. It is medium."
 [[case]]
 id = "due-messages-looked-for-in-all-messages"
 rule = "SQL-DB-INDEX-2"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Every fifteen seconds the service looks for the few messages that are due, in a table that keeps every message ever sent. No index has due_at or sent_at."
 places = [
     { file = "millpond-dental/db/schema.sql", marker = "CREATE TABLE messages (", span = 10 },

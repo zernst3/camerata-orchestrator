@@ -1,8 +1,26 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createServerClient } from "@supabase/ssr";
+import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { env } from "@/lib/env";
 
+const READS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// Customers are known by a cookie, so whatever changes something has to come from our own pages.
+function comesFromElsewhere(request: NextRequest) {
+  const own = `//${request.headers.get("host")}`;
+  return !READS.has(request.method) && !request.headers.get("origin")?.endsWith(own);
+}
+
 export async function middleware(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  const isApi = path.startsWith("/api/");
+  if (isApi && comesFromElsewhere(request)) {
+    return NextResponse.json({ error: "This request did not come from the shop" }, { status: 403 });
+  }
+  // The rest of the API is open or asks for the customer itself.
+  if (isApi && !path.startsWith("/api/admin")) {
+    return NextResponse.next({ request });
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -13,7 +31,7 @@ export async function middleware(request: NextRequest) {
         getAll() {
           return request.cookies.getAll();
         },
-        setAll(cookiesToSet) {
+        setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
           response = NextResponse.next({ request });
           cookiesToSet.forEach(({ name, value, options }) =>
@@ -27,8 +45,6 @@ export async function middleware(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const path = request.nextUrl.pathname;
-  const isApi = path.startsWith("/api/");
 
   if (!user) {
     if (isApi) {
@@ -50,5 +66,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/account/:path*", "/admin/:path*", "/api/admin/:path*"],
+  matcher: ["/account/:path*", "/admin/:path*", "/api/:path*"],
 };

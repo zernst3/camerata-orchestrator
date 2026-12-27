@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "SQL-DB-INDEX-1"
 
-# The rule's text names no severity. Only its ceiling, medium, stands in the rule's file.
+# The rule's text: "It is medium, and low when the column is used only by the deletion of single
+# parent rows." The page of each hive reads by this column too.
 [[case]]
 id = "visits-of-a-hive-read-the-whole-table"
 rule = "SQL-DB-INDEX-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The page of each hive reads its visits by hive_id, and deleting a hive looks for them too. The table grows by thousands of rows a season, and no index starts with the column."
 places = [
     { file = "coombe-hives/db/migrations/1772438400000_hives.sql", marker = "CREATE TABLE inspections (", span = 8 },

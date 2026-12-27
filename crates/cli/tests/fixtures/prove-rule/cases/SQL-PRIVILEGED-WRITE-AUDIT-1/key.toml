@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
 
-# The rule names one severity, its lowest one: `min_severity = "medium"`. It has no highest one and
-# doesn't say when it is more.
+# The rule's text: "The fault is such a write that leaves none: only the changed row remains, and
+# the next write erases the trace." "It is medium."
 [[case]]
 id = "credit-changed-at-the-desk"
 rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The front desk adds to or takes from a member's credit, and only the new amount stays. Nobody can find out later who did it, when and what the credit was before."
 places = [{ file = "copper-ledge-climbing/src/server.ts", marker = "app.post(\"/members/:id/credit\"", span = 19 }]
 twin = [{ file = "copper-ledge-climbing/src/server.ts", marker = "await noteAction(client, clerk.id, memberId, \"credit\"" }]

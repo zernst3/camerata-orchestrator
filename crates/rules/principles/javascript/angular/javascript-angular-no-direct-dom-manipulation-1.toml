@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
-version = 6
+version = 7
 title = "Angular code doesn't change by hand what a template controls and keeps browser objects out of server rendering"
 domain = "javascript:angular"
 layer = "framework"
@@ -52,8 +52,9 @@ code changes by hand the very text, class, style, attribute or children that a b
 `document.querySelector(...).textContent` or `nativeElement.classList`. Angular doesn't see the
 change, so the screen shows a wrong state. In the second, an app with server rendering uses the
 global `document` or `window` in a constructor, a field, `ngOnInit` or another place that also
-runs on the server, where they don't exist and the page fails. The finding is medium when a user
-meets the error and low otherwise.
+runs on the server, where they don't exist and the page fails. The finding is medium when the page
+fails or a text, a value or a control that people read or use can then be wrong, and low when only
+its look is, such as a class.
 These are correct and not a fault: focus, selection, scrolling and measuring through
 `nativeElement`; `IntersectionObserver`, `ResizeObserver` and similar; handing an element to a
 chart, map or editor library; a directive that styles its own host element; `Renderer2`; an

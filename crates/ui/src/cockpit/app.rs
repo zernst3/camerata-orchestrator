@@ -421,6 +421,7 @@ pub fn CockpitApp() -> Element {
     use_context_provider(|| onboard_scan);
     use_context_provider(DecisionDesks::default);
     use_context_provider(crate::cockpit::tree::WritesOut::default);
+    use_context_provider(crate::cockpit::scan::Exports::default);
     let picked_repos = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked_repos));
     // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets

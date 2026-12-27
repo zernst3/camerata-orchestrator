@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-STORAGE-RULES-OPEN-1"
+
+# The rule's text: "An open read is critical when it lets anyone read private files without a login, in
+# one folder or in the whole bucket." These are copies of identity cards and payslips.
+[[case]]
+id = "anyone-reads-the-papers-of-applicants"
+rule = "FIREBASE-STORAGE-RULES-OPEN-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "Anyone may list and read the identity cards, the payslips and the letters of everybody who applies for a flat, with no sign in. Uploads and deletes are limited to the applicant and the office."
+places = [{ file = "wrenfold-lettings/storage.rules", marker = "match /applications/{applicantId}/{paper} {", span = 2 }]
+twin = [{ file = "wrenfold-lettings/storage.rules", marker = "allow read: if isApplicant(applicantId) || isOffice();" }]
+
+[[case]]
+id = "pictures-of-the-flats"
+rule = "FIREBASE-STORAGE-RULES-OPEN-1"
+expect = "no finding"
+note = "An always true read on the pictures of flats, which the website shows to every visitor. Only the office writes there."
+places = [{ file = "wrenfold-lettings/storage.rules", marker = "match /flats/{flatId}/{picture} {", span = 5 }]

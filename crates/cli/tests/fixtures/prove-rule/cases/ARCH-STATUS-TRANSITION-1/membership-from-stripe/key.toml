@@ -6,8 +6,9 @@ twin = "right"
 id = "ARCH-STATUS-TRANSITION-1"
 
 # The rule's text: "only a handler that copies the status out of the event, so that an older event
-# which arrives late can overwrite a newer status, is a fault, at low; reading the current state from
-# the provider closes it".
+# which arrives late can overwrite a newer status, is a fault; reading the current state from the
+# provider closes it" and "A status that only shows something and is copied out of an older event is
+# low." The boxes go out by the paid invoices, and the status is only a word beside the name.
 [[case]]
 id = "membership-copied-out-of-the-event"
 rule = "ARCH-STATUS-TRANSITION-1"

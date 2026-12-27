@@ -1,0 +1,41 @@
+{
+  "rules": {
+    "evenings": {
+      ".read": "auth != null",
+      ".indexOn": ["startsAt"],
+      ".write": "auth != null && auth.token.host === true"
+    },
+    "members": {
+      "$member": {
+        ".read": "auth != null && auth.uid === $member",
+        ".write": "auth != null && auth.uid === $member",
+        ".validate": "newData.hasChildren(['name'])",
+        "name": { ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 40" },
+        "phone": { ".validate": "newData.val().matches(/^[+][0-9]{8,15}$/)" },
+        "$other": { ".validate": false }
+      }
+    },
+    "ballots": {
+      "$evening": {
+        ".read": "auth != null",
+        "$ballot": {
+          ".write": "auth != null && newData.child('member').val() === auth.uid && (!data.exists() || data.child('member').val() === auth.uid) && root.child('evenings').child($evening).child('open').val() === true",
+          ".validate": "newData.hasChildren(['member', 'game'])",
+          "member": { ".validate": "newData.isString()" },
+          "game": { ".validate": "root.child('evenings').child($evening).child('games').child(newData.val()).exists()" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "wishes": {
+      ".read": "auth != null",
+      "$wish": {
+        ".write": "auth != null && !data.exists() && newData.child('member').val() === auth.uid",
+        ".validate": "newData.hasChildren(['member', 'title'])",
+        "member": { ".validate": "newData.isString()" },
+        "title": { ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 80" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

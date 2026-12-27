@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { record } from "@club/audit";
-import { many, one, pool, run } from "../db.js";
-import { Refusal, found } from "../lib/refusal.js";
+import { many, one, together } from "../db.js";
+import { found } from "../lib/refusal.js";
 import { requireRole } from "../middleware/session.js";
 
 const Id = z.string().uuid();
@@ -24,7 +24,9 @@ memberRoutes.get("/", async (req, res) => {
 /** The front desk types the last digits of a phone number. */
 memberRoutes.get("/by-phone", async (req, res) => {
   const digits = z.string().regex(/^\d{4,15}$/).parse(req.query.digits);
-  const members = await many("select id, name, phone from members where phone like '%' || $1 limit 20", [digits]);
+  const members = await many("select id, name, phone from members where reverse(phone) like reverse($1) || '%' limit 20", [
+    digits,
+  ]);
   res.json({ members });
 });
 
@@ -46,13 +48,17 @@ memberRoutes.patch("/:id", async (req, res) => {
     })
     .parse(req.body);
   const id = Id.parse(req.params.id);
-  const changed = await run("update members set name = $2, role = $3, office_note = $4 where id = $1", [
-    id,
-    change.name,
-    change.role,
-    change.office_note,
-  ]);
-  if (changed === 0) throw new Refusal(404, "This member does not exist.");
-  await record(pool, "member changed", id);
+  await together(async (tx) => {
+    const { rows } = await tx.query("select role from members where id = $1 for update", [id]);
+    const before = found(rows[0], "This member does not exist.");
+    await tx.query("update members set name = $2, role = $3, office_note = $4 where id = $1", [
+      id,
+      change.name,
+      change.role,
+      change.office_note,
+    ]);
+    await record(tx, "member changed", id);
+    if (before.role !== change.role) await record(tx, `role changed from ${before.role} to ${change.role}`, id);
+  });
   res.status(204).end();
 });

@@ -24,6 +24,7 @@ function TextForm(start: { headline: string; about: string }) {
   const [about, setAbout] = useState(start.about);
   const [saved, setSaved] = useState(false);
   const save = useAction(async () => {
+    setSaved(false);
     await api.put("/coaches/me", { headline, about });
     setSaved(true);
   });
@@ -58,6 +59,7 @@ function PictureForm() {
   const [done, setDone] = useState(false);
   const send = useAction(async () => {
     if (!picture) return;
+    setDone(false);
     const form = new FormData();
     form.set("picture", picture);
     await api.put("/me/portrait", form);

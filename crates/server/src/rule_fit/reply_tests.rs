@@ -6,7 +6,7 @@ use super::*;
 use crate::rule_fit::InventedId;
 
 /// `n` items, each shown the rules `ACME-ONE-1` and `ACME-TWO-1`.
-fn asked(n: usize) -> Vec<JudgeItem> {
+pub(in crate::rule_fit) fn asked(n: usize) -> Vec<JudgeItem> {
     (1..=n)
         .map(|i| JudgeItem {
             id: InventedId {
@@ -249,8 +249,8 @@ fn an_empty_reply_or_one_that_is_not_json_answers_nothing() {
     }
 }
 
-/// A reply settles nothing when every item is open or has two answers that do not agree. Anything
-/// else is kept.
+/// A reply settles nothing when every item is open. Anything else is kept, also one that holds only
+/// two answers that do not agree: a third question follows from it, and a resume has to find that.
 #[test]
 fn a_reply_settles_nothing_only_when_it_leaves_the_whole_list() {
     const OTHER: &str = r#"{"n": 1, "rule": null, "reason": "no"}"#;
@@ -262,8 +262,8 @@ fn a_reply_settles_nothing_only_when_it_leaves_the_whole_list() {
     assert!(settles(&[ONE, TWO], 2));
     assert!(settles(&[ONE], 2));
     assert!(settles(&[ONE, ONE], 2));
-    assert!(!settles(&[ONE, OTHER], 1));
-    assert!(!settles(&[ONE, OTHER], 2), "one twice, one open");
+    assert!(settles(&[ONE, OTHER], 1));
+    assert!(settles(&[ONE, OTHER], 2), "one twice, one open");
     assert!(!settles(&[THREE], 2));
 }
 
