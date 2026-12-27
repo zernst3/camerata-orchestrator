@@ -235,8 +235,9 @@ pub(super) fn join_checks_and_reviewers(
                 let (check, reviewers) = (&findings[i], &findings[r]);
                 let shown_alone = quoted_checks == 1 && quote.shows(check, reviewers);
                 let root = uf.find(i);
-                !with_reviewer.contains(&root)
-                    && !(is_named && with_note.contains(&root))
+                let has_other_words =
+                    with_reviewer.contains(&root) || (is_named && with_note.contains(&root));
+                !has_other_words
                     && quote.allows(check, reviewers, from)
                     && is_one_problem(check, reviewers, shown_alone)
             });

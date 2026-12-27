@@ -174,7 +174,7 @@ struct BookkeepingCaptures {
 #[derive(Debug)]
 struct HeldCapture {
     problem: Option<FinderProblem>,
-    speaks: Speaks,
+    speaks: SpeaksOf,
     key: String,
     value: String,
 }
@@ -186,10 +186,10 @@ type FinderProblem = (Option<String>, String);
 /// What a row says about the ways of its rule. The engine's note on a departing place and a fault
 /// that the rule's text names stay two rows, and can share a [`RowIdentity`] too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Speaks {
-    OfTheWay,
-    OfANamedFault,
-    OfNeither,
+enum SpeaksOf {
+    Way,
+    NamedFault,
+    Neither,
 }
 
 /// What identifies a row across the merge stages: repo, path, rule id and snippet.
@@ -211,13 +211,13 @@ impl BookkeepingCaptures {
         Some((f.captures.get(FINDER_PIECE_CAPTURE).cloned(), number))
     }
 
-    fn speaks(f: &Finding) -> Speaks {
+    fn speaks(f: &Finding) -> SpeaksOf {
         if crate::conventions::is_engine_departure(f) {
-            Speaks::OfTheWay
+            SpeaksOf::Way
         } else if crate::conventions::is_named_fault_of(f, &f.rule_id) {
-            Speaks::OfANamedFault
+            SpeaksOf::NamedFault
         } else {
-            Speaks::OfNeither
+            SpeaksOf::Neither
         }
     }
 
@@ -317,8 +317,7 @@ impl BookkeepingCaptures {
                 }
                 if matches!(
                     (own_speaks, speaks),
-                    (Speaks::OfTheWay, Speaks::OfANamedFault)
-                        | (Speaks::OfANamedFault, Speaks::OfTheWay)
+                    (SpeaksOf::Way, SpeaksOf::NamedFault) | (SpeaksOf::NamedFault, SpeaksOf::Way)
                 ) {
                     continue;
                 }
