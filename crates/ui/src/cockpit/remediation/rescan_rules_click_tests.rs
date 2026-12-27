@@ -45,7 +45,6 @@ fn UnitRetest() -> Element {
                 source: FindingsSourceView::default(),
                 retests: Vec::new(),
                 repo: "acme/app".to_string(),
-                story_id: "story-1".to_string(),
                 project_id: Some("p1".to_string()),
                 uow_refresh,
             }

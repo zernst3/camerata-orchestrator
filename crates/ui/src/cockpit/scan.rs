@@ -154,7 +154,7 @@ use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_choices::*;
 pub(crate) use run_figures_panel::*;
-use running_inspection::*;
+pub(in crate::cockpit) use running_inspection::*;
 pub use scan_results::*;
 pub(super) use start_panel::*;
 pub(super) use wire::*;

@@ -1,8 +1,7 @@
 //! The inspections this window started and has not seen the end of.
 //!
-//! Job ids count from `job-1` on every server, so an id alone says neither whose job it is nor where
-//! its report belongs. An [`AuditJob`] is the id with its data folder and its project, and
-//! [`AuditJob::poll`] is the one place that says whether an answer is about it. [`AuditJobs`] keeps
+//! An id alone says neither whose job it is nor where its report belongs. An [`AuditJob`] is the id
+//! with its data folder and its project, and [`AuditJob::poll`] is the one place that says whether an answer is about it. [`AuditJobs`] keeps
 //! the jobs while other screens and other projects are open: a report is shown, and with that saved,
 //! only by the results of the project that started the inspection.
 
@@ -58,12 +57,53 @@ impl AuditJob {
         }
     }
 
+    /// Why the job, which is over, has no result; `None` when it has one or the person stopped it.
+    pub(in crate::cockpit) async fn why_no_result(&self) -> Option<String> {
+        match self.poll().await {
+            PollAnswer::Status(js) if js.job.status == "failed" => {
+                let why = js.job.message.clone();
+                Some(
+                    why.unwrap_or_else(|| "it failed, and the server did not say why.".to_string()),
+                )
+            }
+            PollAnswer::Unknown => Some(JOB_GONE_MESSAGE.to_string()),
+            _ => None,
+        }
+    }
+
     /// Stop the job, and never the one another project has under its id by now. `Err` says why no
     /// server did.
     pub(in crate::cockpit) async fn stop(&self) -> Result<(), String> {
         let of = [("project_id", &self.project)];
         let url = reqwest::Url::parse_with_params(&format!("{}/cancel", self.url()), of);
         stopped(&self.folder, url.map_err(|e| e.to_string())?.into()).await
+    }
+}
+
+/// How long the start of an inspection waits for its answer. The server works the whole plan out
+/// before it answers, which takes minutes on a very large repository; one that says nothing for
+/// this long hangs.
+pub(crate) const START_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// What the screen says once [`START_ANSWER_LIMIT`] is over.
+pub(crate) const START_NOT_ANSWERED: &str = "the app's server did not answer for 10 minutes, so \
+    Camerata stopped waiting. Press Start again: if the inspection did start, it is shown then and \
+    no second one is started.";
+
+/// Send `request`, the start of an inspection. Start is off until this has its answer, so it never
+/// waits longer than [`START_ANSWER_LIMIT`].
+pub(crate) async fn start_sent(
+    folder: &AppFolder,
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, String> {
+    let answer = sent(folder, request);
+    match tokio::time::timeout(START_ANSWER_LIMIT, answer).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            // The server may be gone: it is looked at before anything else is sent to it.
+            crate::server_line::LINE.lost_a_request();
+            Err(START_NOT_ANSWERED.to_string())
+        }
     }
 }
 
@@ -214,5 +254,61 @@ pub(crate) async fn to_its_end<T: 'static>(
         Ok(answer) => answer,
         // The window is closing.
         Err(_) => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server that answers the window's first look and nothing after it. Each way to start an
+    /// inspection stops waiting for it and says so, so Start does not stay off for good.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_start_does_not_wait_for_good_for_a_server_that_never_answers() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", server.local_addr().unwrap());
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut first, _) = server.accept().await.unwrap();
+            let _ = first.read(&mut [0; 4096]).await.unwrap();
+            let ok = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            first.write_all(ok.as_bytes()).await.unwrap();
+            drop(first);
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = server.accept().await {
+                open.push(stream);
+            }
+        });
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &at);
+        let folder = &AppFolder::default();
+        folder.learn(&at).await.unwrap();
+        // From here the clock jumps to the next limit whenever nothing else happens.
+        tokio::time::pause();
+        let start = async {
+            let started = audit_job_start(
+                folder,
+                "p1",
+                &[],
+                &[],
+                "auto",
+                true,
+                false,
+                true,
+                true,
+                None,
+            );
+            started.await.unwrap_err().why
+        };
+        let resume = async { resume_start(folder, "r1").await.unwrap_err().why };
+        let rescan = async {
+            let rescan = crate::source_ui::rescan_changes(folder, "p1", "me/a");
+            rescan.await.unwrap_err().message
+        };
+        let all = async { [start.await, resume.await, rescan.await] };
+        let said = tokio::time::timeout(START_ANSWER_LIMIT * 10, all).await;
+        for why in said.expect("every start stops waiting") {
+            assert!(why.contains(START_NOT_ANSWERED), "{why}");
+        }
     }
 }

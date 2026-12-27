@@ -29,6 +29,8 @@ struct State {
     /// `job-1`: its project, where it stands and its report.
     job: Option<(String, &'static str, Value)>,
     started: usize,
+    /// The project and the spend limit of every start.
+    limits: Vec<(String, Value)>,
     stopped: usize,
     /// Why a stop is refused.
     no_stop: Option<&'static str>,
@@ -145,6 +147,10 @@ impl Camerata {
             ("POST", "/api/onboard/audit/start" | "/api/inspections/r1/resume") => {
                 state.started += 1;
                 let of = of.unwrap_or(state.open.clone());
+                let asked: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+                state
+                    .limits
+                    .push((of.clone(), asked["max_cost_usd"].clone()));
                 let there = |job: &(String, &str, Value)| job.0 == of && job.1 == "running";
                 let answer = if state.job.as_ref().is_some_and(there) {
                     ResponseTemplate::new(409)
@@ -599,4 +605,118 @@ async fn rescan_changes_keeps_its_inspection_when_its_card_is_left() {
         html.contains("Kept: job-4 of p1. Starting: false")
     })
     .await;
+}
+
+/// Each project keeps the spend limit that was typed for it, and an inspection starts under the
+/// limit of its own project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn two_projects_keep_their_own_spend_limits() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(cockpit);
+    let limit = |html: &str| {
+        let id = html
+            .find("id=\"inspection-spend-limit\"")
+            .expect("the limit");
+        let start = html[..id].rfind('<').unwrap();
+        let tag = &html[start..start + html[start..].find('>').unwrap()];
+        let value = tag.split("value=\"").nth(1).unwrap_or_default();
+        value.split('"').next().unwrap_or_default().to_string()
+    };
+    until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
+    screen.pump(300).await;
+    screen.type_into("inspection-spend-limit", "50");
+    screen.pump(200).await;
+
+    open(&mut screen, "p2").await;
+    let html = until(&mut screen, "the rules of p2", |html| html.contains(START)).await;
+    assert_ne!(limit(&html), "50", "the limit of p1 is not the one of p2");
+    screen.type_into("inspection-spend-limit", "20");
+    screen.pump(200).await;
+
+    for (project, usd) in [("p1", 50.0), ("p2", 20.0)] {
+        open(&mut screen, project).await;
+        let html = until(&mut screen, "its rules", |html| html.contains(START)).await;
+        assert_eq!(limit(&html).parse::<f64>().unwrap(), usd, "{project}");
+        screen.click_tour("run-inspection");
+        until(&mut screen, "the pre-flight", |html| {
+            html.contains("Projected cost")
+        })
+        .await;
+        screen.click("preflight-start");
+        until(&mut screen, "the run", |html| html.contains("2/7 passes")).await;
+        let asked = own.state().limits.last().cloned().unwrap();
+        assert_eq!((asked.0.as_str(), asked.1.as_f64()), (project, Some(usd)));
+        own.end_the_job();
+        until(&mut screen, "the report", |html| shows(html, REPORT)).await;
+    }
+}
+
+/// A unit's **Rescan changes** checks its fixes with an inspection of the project. It counts as
+/// running in the whole window, and it can be stopped where it was started.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_check_of_a_units_fixes_counts_as_running_and_can_be_stopped() {
+    fn unit() -> Element {
+        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+        let jobs = use_context_provider(super::AuditJobs::default);
+        let uow_refresh = use_signal(|| 0_u32);
+        rsx! {
+            crate::cockpit::remediation::FindingsSourceSection {
+                source: crate::cockpit::remediation::FindingsSourceView::default(),
+                retests: Vec::new(),
+                repo: "me/a".to_string(),
+                project_id: Some("p1".to_string()),
+                uow_refresh,
+            }
+            p { "Busy: {jobs.busy(Some(\"p1\"))}. Read again: {uow_refresh}." }
+        }
+    }
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let started = json!({
+        "ok": true, "job_id": "job-1", "notes": [], "changed_files": 1, "from_sha": "3f2a9c1",
+        "to_sha": "9b7e21c", "commits_newer": 1, "importers": null,
+    });
+    let answer = ResponseTemplate::new(200)
+        .insert_header(DATA_FOLDER_HEADER, "ours")
+        .set_body_json(started);
+    Mock::given(wiremock::matchers::path(
+        "/api/projects/p1/repos/me%2Fa/rescan-changes",
+    ))
+    .respond_with(answer.set_delay(Duration::from_secs(1)))
+    .with_priority(1)
+    .mount(&server)
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let rescan = crate::source_ui::CTRL_RESCAN_CHANGES;
+    let off = |html: &str| {
+        let at = html
+            .find(&format!("data-control=\"{rescan}\""))
+            .expect("the button");
+        html[at..at + html[at..].find('>').unwrap()].contains(" disabled")
+    };
+    for stopped in [true, false] {
+        own.state().job = Some(("p1".into(), "running", json!(null)));
+        let mut screen = Screen::mount(unit);
+        screen.pump(300).await;
+        screen.click_control(rescan);
+        until(&mut screen, "the start", |html| html.contains("Busy: true")).await;
+        let html = until(&mut screen, "the run", |html| html.contains("2/7 passes")).await;
+        assert!(off(&html), "{html}");
+        if stopped {
+            screen.click_control("stop-inspection");
+        } else {
+            own.state().job = Some(("p1".into(), "failed", json!(null)));
+        }
+        let html = until(&mut screen, "its end", |html| {
+            !html.contains(STOP) && html.contains("Read again: 1")
+        })
+        .await;
+        assert!(!off(&html), "{html}");
+        assert_eq!(own.state().stopped, 1);
+    }
 }
