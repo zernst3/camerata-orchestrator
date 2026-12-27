@@ -247,14 +247,20 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
 
     // The palette's filter narrows the lines as the operator types, and Esc closes it without a
     // write. The app saves its draft by itself after a decision, and once more, the same, when the
-    // tree was read again: that second one may still come, so what is stored is compared too.
+    // tree was read again: that second one may still come, so what is stored is compared too. The review timer
+    // writes its own part of it as time goes by.
     let saved = || get_json(&format!("{}/api/onboard/draft", stack.server));
+    let but_the_timer = || {
+        let mut draft = saved();
+        draft["review_log"].take();
+        draft
+    };
     stack.wait_on_state(
         "the merge in the saved draft",
         || saved()["review_log"]["review_rows"][&source.key].is_object(),
         || "it is not in it".to_string(),
     );
-    let stored = (saved(), stack.store("decisions"));
+    let stored = (but_the_timer(), stack.store("decisions"));
     let mark = stack.mark();
     stack.ctrl_key("k");
     stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
@@ -280,7 +286,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
         .collect();
     assert!(writes.is_empty(), "the palette sends no write: {writes:?}");
     assert!(
-        stored == (saved(), stack.store("decisions")),
+        stored == (but_the_timer(), stack.store("decisions")),
         "the draft and the decisions are as they were before the palette"
     );
 
