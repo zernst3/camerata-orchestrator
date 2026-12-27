@@ -194,6 +194,8 @@ Tasks became the top level of the package. The ticket file has one ticket for ea
 
 The whole inspection moved from `findings.json` at the top level to `json/inspection.json`, and `decisions.json` moved to `json/decisions.json`. Every JSON file is now in `json/`, and only `manifest.json` and `README.txt` stay at the top level beside the PDF and the workbook. The manifest lists `json/inspection.json` with the schema version `inspection/1.0` (it was `findings/1.0`). Packages exported before this change no longer pass `camerata release-gate`, because the gate looks for the files at their new paths.
 
+Two keys were added to `json/inspection.json`, and nothing was removed: `dependency_files_checked` names the dependency files that were checked, which only the PDF and the workbook did before, and `counts.review.edited_not_decided` counts the rows a reviewer edited and did not decide. A package without checked dependency files has no `dependency_files_checked`.
+
 ## Glossary
 
 The glossary below is generated from the same vocabulary the workbook's Glossary sheet prints, so the two cannot differ. Because the workbook speaks to the client, its definitions address the reader as "you". To change a definition, change the vocabulary and regenerate this block.
