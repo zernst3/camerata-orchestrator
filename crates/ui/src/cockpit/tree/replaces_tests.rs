@@ -13,6 +13,7 @@ use camerata_api_types::decisions::{DecisionState, Scope, REPLACES_CHANGED_MESSA
 use camerata_api_types::review_view::{DecisionView, ReplacedDecisionView, SiteRow};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::edits::LineAction;
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
@@ -123,6 +124,8 @@ async fn open_on(data: ReviewDataSet, row: &SiteRow) -> (VirtualDom, Rc<Recordin
     let mut vdom = VirtualDom::new(app);
     note(&vdom.rebuild_to_vec());
     pump(&mut vdom, 200).await;
+    // A press in the first moment of a row that a door has brought decides nothing.
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
     (vdom, writes)
 }
 
@@ -414,6 +417,8 @@ async fn confirm_all_on_a_group_says_how_many_rows_replace_an_earlier_decision()
     let mut vdom = VirtualDom::new(app);
     note(&vdom.rebuild_to_vec());
     pump(&mut vdom, 200).await;
+    // A press in the first moment of a row that a door has brought decides nothing.
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
 
     // The door put the cursor on the sub-group; arm the keys and press "c" (Confirm all).
     let mut asked = false;

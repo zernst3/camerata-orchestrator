@@ -9,6 +9,7 @@ use camerata_api_types::decisions::{DecisionState, Scope};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
@@ -144,6 +145,8 @@ impl Page {
 
     /// The same, over `data`.
     async fn over(data: ReviewDataSet, door: Option<Door>) -> Self {
+        // A press in the first moment of a row that a door has brought decides nothing.
+        let first_moment = if door.is_some() { HANDED_OVER_MS } else { 0 };
         let mut this = Self::mount(data, door);
         this.page
             .until("every row read", |h| {
@@ -159,7 +162,7 @@ impl Page {
             );
             this.page.pump(20).await;
         }
-        this.page.pump(200).await;
+        this.page.pump(200 + first_moment).await;
         this
     }
 

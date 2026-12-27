@@ -17,6 +17,7 @@ use camerata_api_types::decisions::{
     PostDecisionsReq, Scope, DECISION_CHANGED_CODE, DECISION_CHANGED_MESSAGE,
 };
 use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -960,6 +961,46 @@ async fn open_row(screen: &mut Mounted, line: usize) {
             html.contains(CONFIRMED) && html.split("<tr class=\"").skip(1).any(in_hand)
         })
         .await;
+    // A press in the first moment of a row that a jump has brought decides nothing.
+    screen.pump(HANDED_OVER_MS + 50).await;
+}
+
+/// The line of the row in hand, `None` when it is a group or nothing.
+fn row_in_hand(html: &str) -> Option<usize> {
+    let rows = html.split("<tr class=\"").skip(1);
+    let mut marked = rows.filter(|row| {
+        let class = row.split('"').next().unwrap_or_default();
+        class.starts_with("site-row") && class.split(' ').any(|c| c == "focused")
+    });
+    let row = marked.next()?;
+    let line = row.split("src/a.rs:").nth(1)?;
+    line.split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The table with [`FIRST`] in hand, and a jump to [`THIRD`] that waits for its row.
+async fn a_jump_on_its_way() -> (Server, camerata_test_env::EnvGuard, Mounted) {
+    let (server, env) = Server::start(&[FIRST, SECOND, THIRD], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 3, 3).await;
+    // Where a decided row makes way for the next one.
+    screen.click("tab:unresolved");
+    screen.pump(100).await;
+    open_row(&mut screen, FIRST).await;
+    server.row_answers.send_replace(false);
+    review_stub::go_to(&screen.vdom, &key_of(THIRD), RULE);
+    let waiting = || server.rows_waiting.load(Ordering::SeqCst) > 0;
+    until_server(&mut screen, "the jump's read", waiting).await;
+    (server, env, screen)
+}
+
+/// The row the jump waits for is read, and the page has all the time it takes to land.
+async fn the_row_is_read(server: &Server, screen: &mut Mounted) -> String {
+    server.row_answers.send_replace(true);
+    screen.pump(700).await;
+    dioxus_ssr::render(&screen.vdom)
 }
 
 /// A jump asks the server for its row before it lands. A reviewer who has clicked something else
@@ -968,31 +1009,106 @@ async fn open_row(screen: &mut Mounted, line: usize) {
 #[serial_test::serial(process_env)]
 async fn a_jump_that_would_land_late_leaves_the_reviewer_where_they_clicked() {
     use crate::cockpit::tree::BATCH_DEBT_NOW;
-    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
-    let mut screen = Mounted::mount_app(project);
-    table_reads(&mut screen, 2, 2).await;
-    open_row(&mut screen, FIRST).await;
-
-    server.row_answers.send_replace(false);
-    review_stub::go_to(&screen.vdom, &key_of(SECOND), RULE);
-    let waiting = || server.rows_waiting.load(Ordering::SeqCst) > 0;
-    until_server(&mut screen, "the jump's read", waiting).await;
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
     screen.click(&format!(
         "node:{}",
         camerata_ui_core::tree::dom_token(&group())
     ));
-    screen
-        .until("the group in the pane", |html| {
-            html.contains(BATCH_DEBT_NOW)
-        })
-        .await;
-    server.row_answers.send_replace(true);
-    screen.pump(500).await;
-    let html = dioxus_ssr::render(&screen.vdom);
-    assert!(html.contains(BATCH_DEBT_NOW), "the group is left: {html}");
+    let on_the_group = |html: &str| html.contains(BATCH_DEBT_NOW);
+    screen.until("the group in the pane", on_the_group).await;
+    let html = the_row_is_read(&server, &mut screen).await;
+    assert!(on_the_group(&html), "the group is left: {html}");
 
     // The next jump lands.
     open_row(&mut screen, SECOND).await;
+}
+
+/// The group of the row is closed with its arrow while the jump waits: it stays closed.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_does_not_open_a_group_its_arrow_closed() {
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
+    crate::cockpit::tree::press_arrow(&screen.vdom, &group());
+    let closed = |html: &str| !html.contains("<tr class=\"site-row");
+    screen.until("the group closed", closed).await;
+    let html = the_row_is_read(&server, &mut screen).await;
+    assert!(closed(&html), "open again: {html}");
+}
+
+/// Shift+Left closes every group while the jump waits: they stay closed.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_does_not_open_what_shift_left_closed() {
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
+    let table = *screen.keyed_regions().first().expect("the table");
+    screen.press_shift_and(table, Key::ArrowLeft);
+    let closed = |html: &str| !html.contains("<tr class=\"site-row");
+    screen.until("every group closed", closed).await;
+    let html = the_row_is_read(&server, &mut screen).await;
+    assert!(closed(&html), "open again: {html}");
+}
+
+/// `C` decides the row in hand while the jump waits, and the next row comes up. The next `C` is
+/// for that one, not for the row of the jump.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_does_not_take_the_next_decision() {
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
+    let confirm = |screen: &Mounted| {
+        let table = *screen.keyed_regions().first().expect("the table");
+        screen.press_key(table, Key::Character("c".to_string()));
+    };
+    confirm(&screen);
+    until_server(&mut screen, "the first decision", || {
+        server.holds(FIRST).1 == 1
+    })
+    .await;
+    the_row_is_read(&server, &mut screen).await;
+    let next = |html: &str| row_in_hand(html) == Some(SECOND);
+    screen.until("the next row in hand", next).await;
+    screen.pump(HANDED_OVER_MS + 50).await;
+    confirm(&screen);
+    until_server(&mut screen, "the second decision", || server.arrived() == 2).await;
+    assert_eq!(server.holds(SECOND), (Some(DecisionState::Confirmed), 1));
+    assert_eq!(
+        server.holds(THIRD),
+        (None, 0),
+        "the jump's row is untouched"
+    );
+}
+
+/// Another tab is pressed while the jump waits: the row in hand stays in hand.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_leaves_the_row_in_hand_when_a_filter_is_pressed() {
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
+    screen.click("tab:all");
+    screen.pump(100).await;
+    let html = the_row_is_read(&server, &mut screen).await;
+    assert_eq!(row_in_hand(&html), Some(FIRST), "{html}");
+}
+
+/// A jump lands in the moment a key goes down that was meant for the row before it: nothing is
+/// decided, and the reviewer is told why.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_key_in_the_moment_a_jump_lands_decides_nothing() {
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
+    server.row_answers.send_replace(true);
+    for _ in 0..200 {
+        if row_in_hand(&dioxus_ssr::render(&screen.vdom)) == Some(THIRD) {
+            break;
+        }
+        screen.pump(5).await;
+    }
+    let table = *screen.keyed_regions().first().expect("the table");
+    screen.press_key(table, Key::Character("c".to_string()));
+    screen.pump(300).await;
+    assert_eq!(server.arrived(), 0, "nothing is decided");
+    screen.pump(HANDED_OVER_MS).await;
+    screen.press_key(table, Key::Character("c".to_string()));
+    until_server(&mut screen, "a press of its own", || server.arrived() == 1).await;
+    assert_eq!(server.holds(THIRD), (Some(DecisionState::Confirmed), 1));
 }
 
 /// Put the cursor on the row and press **Confirmed**.
@@ -1234,6 +1350,7 @@ async fn a_table_over_two_repositories_decides_the_row_of_the_right_one() {
     screen
         .until("the row in the pane", |html| html.contains(CONFIRMED))
         .await;
+    screen.pump(HANDED_OVER_MS + 50).await;
     screen.click(CONFIRMED);
     table_reads(&mut screen, 2, 3).await;
     assert_eq!(server.holds(FIRST), (None, 0));

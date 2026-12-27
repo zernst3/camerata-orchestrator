@@ -14,6 +14,7 @@ use camerata_ui::review_io::{RecordingWrites, ReviewApi};
 use camerata_ui::review_source::{
     FixtureReviewSource, ReviewSource, ReviewSourceError, SourceFuture, SourceWindow,
 };
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::tree::export::Door;
 use dioxus::dioxus_core::ElementId;
 use std::cell::{Cell, RefCell};
@@ -1039,6 +1040,7 @@ async fn a_decision_in_the_table_reaches_the_export_line_through_the_store() {
         html.contains(DECIDE_CONFIRMED)
     })
     .await;
+    page.pump(HANDED_OVER_MS + 50).await;
     page.click(DECIDE_CONFIRMED);
     page.until("the export line follows the stored decision", |html| {
         html.contains("Export blocked: 39 held rows need a decision")
@@ -1346,6 +1348,7 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
     );
     review_stub::go_to(&vdom, &key_of(0), "AI-RULE-1");
     pump_tours(&mut vdom, 200, &mut tours).await;
+    pump_tours(&mut vdom, HANDED_OVER_MS + 50, &mut tours).await;
     let confirm = tours
         .iter()
         .rev()

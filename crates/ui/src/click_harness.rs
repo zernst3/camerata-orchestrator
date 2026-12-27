@@ -184,21 +184,26 @@ impl Mounted {
 
     /// Give `region` the focus and press `pressed` in it.
     pub(crate) fn press_key(&self, region: ElementId, pressed: Key) {
-        self.send_key(region, pressed, false);
+        self.send_key(region, pressed, false, Modifiers::empty());
+    }
+
+    /// The same with Shift held down.
+    pub(crate) fn press_shift_and(&self, region: ElementId, pressed: Key) {
+        self.send_key(region, pressed, false, Modifiers::SHIFT);
     }
 
     /// The press the keyboard sends by itself while `held` is held down in `region`.
     pub(crate) fn repeat_key(&self, region: ElementId, held: Key) {
-        self.send_key(region, held, true);
+        self.send_key(region, held, true, Modifiers::empty());
     }
 
-    fn send_key(&self, region: ElementId, pressed: Key, repeats: bool) {
+    fn send_key(&self, region: ElementId, pressed: Key, repeats: bool, with: Modifiers) {
         let key = dioxus::html::SerializedKeyboardData::new(
             pressed,
             Code::Unidentified,
             dioxus::html::Location::Standard,
             repeats,
-            Modifiers::empty(),
+            with,
             false,
         );
         let focus: Box<dyn std::any::Any> = Box::new(dioxus::html::SerializedFocusData::default());

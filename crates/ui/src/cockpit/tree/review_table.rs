@@ -667,6 +667,24 @@ pub(crate) fn go_to_row(dom: &VirtualDom, key: &str, rule: &str, node: &str) {
     dom.in_scope(ScopeId::APP, || *CELL_ACTION.write() = Some(to));
 }
 
+/// Press the arrow of the group `node` in the table a test has mounted.
+#[cfg(test)]
+pub(crate) fn press_arrow(dom: &VirtualDom, node: &str) {
+    let table = TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+    dom.in_scope(ScopeId::APP, || {
+        let key = chorale_core::visible_grouped_view(&table.signal().peek())
+            .iter()
+            .find_map(|line| match line {
+                chorale_core::GroupedRow::Header { label, key, .. } if label == node => {
+                    Some(key.clone())
+                }
+                _ => None,
+            })
+            .expect("the group is in the table");
+        table.toggle_group(key);
+    });
+}
+
 /// What the table was over when it was last laid out: other filters start at the first row, and a
 /// mark that moved is brought into sight.
 #[derive(Clone, PartialEq)]
