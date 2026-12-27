@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
 
-# The rule's text: "That is high where the value opens an account".
+# The rule's text: "That is high where the value opens an account, private data, a payment or a
+# right and medium otherwise."
 [[case]]
 id = "password-link-from-the-general-function"
 rule = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The secret part of the link that sets a new password comes from the general random function. Whoever works it out has the player's account."
 places = [{ file = "wren-hall-recordings/src/server.ts", marker = "const link = Math.random()" }]
 twin = [{ file = "wren-hall-recordings/src/server.ts", marker = "const asked = await pool.query<" }]

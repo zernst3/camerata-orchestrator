@@ -7,11 +7,14 @@ use super::*;
 use crate::ai_audit::{no_convention_findings, RuleRecommendation};
 use crate::conventions::followed_row;
 
+#[path = "one_way/wrong_ways_tests.rs"]
+mod wrong_ways_tests;
+
 const REPO: &str = "acme/app";
 const RULE: &str = "ARCH-WAYS-1";
 
 /// The record of a rule with the ways A and B, each with the files its places are in, as an
-/// inspection of these files makes it.
+/// inspection of these files makes it. A line does it one way only.
 fn counted(a: &[&str], b: &[&str]) -> RuleConvention {
     let option = |id: &str, files: &[&str]| OptionCensus {
         option_id: id.to_string(),
@@ -21,7 +24,7 @@ fn counted(a: &[&str], b: &[&str]) -> RuleConvention {
             .iter()
             .map(|path| CensusPlace {
                 path: path.to_string(),
-                line: 4,
+                line: if id == "a" { 4 } else { 14 },
                 text: format!("{id}();"),
                 checked: true,
                 ..CensusPlace::default()
@@ -70,11 +73,34 @@ fn rows_of(c: &RuleConvention) -> Vec<Finding> {
             ..RuleRecommendation::default()
         };
         rows.extend(no_convention_findings(REPO, &[split]));
+    } else if let Some(row) = the_app_is_wrong(c) {
+        rows = vec![row];
     } else if rows.is_empty() {
         rows.extend(followed_row(c));
     }
     conventions::tag(&mut rows, &mut [c.clone()]);
     rows
+}
+
+/// The one row for the whole app, when its way is one that is always wrong.
+fn the_app_is_wrong(c: &RuleConvention) -> Option<Finding> {
+    let way = c.standard.option_id.as_ref();
+    let o = c.options.iter().find(|o| Some(&o.option_id) == way)?;
+    let view = crate::onboard::RuleOptionView {
+        id: o.option_id.clone(),
+        label: o.label.clone(),
+        directive: String::new(),
+        why: String::new(),
+        violates: true,
+    };
+    let (count, places) = (o.count?, c.assessed_places?);
+    let said = format!(
+        "{count} of the {places} places checked follow \"{}\".",
+        o.label
+    );
+    let at = o.places.first().map(|p| format!("{}:{}", p.path, p.line));
+    crate::ai_audit::wrong_way_of_the_app(REPO, RULE, &view, &said, at.as_deref())
+        .filter(|_| o.violates)
 }
 
 struct After {
@@ -422,7 +448,7 @@ fn a_kept_problem_loses_the_cap_for_a_deviation_with_the_way_it_departed_from() 
         repo: REPO.to_string(),
         rule_id: RULE.to_string(),
         path: "b1".to_string(),
-        line: 4,
+        line: 14,
         severity: "high".to_string(),
         snippet: "b();".to_string(),
         detail: "Totals: The total is wrong.".to_string(),

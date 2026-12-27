@@ -110,6 +110,7 @@ fn full_rule() -> Rule {
     r.max_severity = Some("high".to_string());
     r.min_severity = Some("low".to_string());
     r.deviation_ceiling = Some("medium".to_string());
+    r.note_only = true;
     r.cwe = vec!["CWE-89".to_string()];
     r.asvs = vec!["V5.3.4".to_string()];
     r.superseded_since = Some("2021".to_string());
@@ -292,6 +293,7 @@ fn every_field_of_the_rule_except_version_and_last_reviewed_changes_the_hash() {
         max_severity: _,
         min_severity: _,
         deviation_ceiling: _,
+        note_only: _,
         cwe: _,
         asvs: _,
         superseded_since: _,
@@ -370,6 +372,7 @@ fn every_field_of_the_rule_except_version_and_last_reviewed_changes_the_hash() {
         ("max_severity", |r| r.max_severity = None),
         ("min_severity", |r| r.min_severity = None),
         ("deviation_ceiling", |r| r.deviation_ceiling = None),
+        ("note_only", |r| r.note_only = false),
         ("cwe", |r| r.cwe.clear()),
         ("asvs", |r| r.asvs.clear()),
         ("superseded_since", |r| r.superseded_since = None),

@@ -101,6 +101,11 @@ pub fn in_a_repository(folder: &str, repository: &str) -> (String, &'static str)
 pub const NOT_WRITTEN: &str = "The package could not be written there. Export it again and choose \
      another folder.";
 
+/// What is said of a package that waits for its place when its panel is not on the screen.
+pub const NOT_SAVED_YET: &str =
+    "The package is ready but not saved: the folder you chose is inside \
+     a repository. Open the inspection\u{2019}s export again to decide where it goes.";
+
 /// The title of the window that lists the texts that sound like a certificate.
 pub const WORDS_TITLE: &str = "Texts that sound like a certificate";
 

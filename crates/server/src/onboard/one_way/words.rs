@@ -2,7 +2,7 @@
 
 use camerata_api_types::audit::{FindingKind, ObservedOptionUsage, RuleConvention, StandardSource};
 
-use crate::ai_audit::{no_convention_findings, RuleRecommendation};
+use crate::ai_audit::{no_convention_findings, RuleRecommendation, JUDGED_TO_FOLLOW};
 use crate::conventions::{self, OtherPlaces};
 use crate::onboard::Finding;
 
@@ -17,11 +17,31 @@ const PLACES_BESIDE: &str =
      decision to make.";
 
 /// The start of a sentence about the whole code, and the same about the files read again.
-const WHOLE_AND_PART: [(&str, &str); 3] = [
+const WHOLE_AND_PART: [(&str, &str); 4] = [
+    ("The app uses ", "The code read again uses "),
     ("The codebase ", "The code read again "),
     ("Part of the codebase ", "Part of the code read again "),
     (": the codebase is ", ": the code read again is "),
 ];
+
+/// [`JUDGED_TO_FOLLOW`] of the files read again.
+const PART_WAS_JUDGED: &str = "The code read again was judged to follow ";
+
+/// Whether `f` says that the code was judged to follow a way: the one row for the whole app.
+pub(super) fn says_it_was_judged(f: &Finding) -> bool {
+    f.detail.contains(JUDGED_TO_FOLLOW) || f.detail.contains(PART_WAS_JUDGED)
+}
+
+/// `f`, a row about the way of a rule that only notes it, has the words of such a rule. A kept row
+/// that has them already keeps its counts, which are those of its own inspection.
+pub(super) fn only_note(f: &mut Finding, all: &RuleConvention) {
+    let has_counts_of_its_own = matches!(f.kind, Some(FindingKind::NoConvention(_)));
+    if has_counts_of_its_own && f.detail.contains(crate::note_only::NOTE) {
+        return;
+    }
+    let rule = std::collections::HashSet::from([all.rule_id.to_ascii_uppercase()]);
+    crate::note_only::word_notes(std::slice::from_mut(f), &rule);
+}
 
 /// `f`, the row of a place, names no way as the one most of the code follows. `all` has every way
 /// it may name. The place, its code and its key stay.
@@ -176,22 +196,26 @@ pub(super) fn say_the_counts(
     let named = OtherPlaces::beside(all, option);
     let followed = option.count.unwrap_or(0);
     let others = match all.assessed_places {
-        Some(places) => places.saturating_sub(followed),
+        Some(places) => places
+            .saturating_sub(conventions::places_counted_beyond(all))
+            .saturating_sub(followed),
         None => named.total(),
     };
     let was_followed = kind
         .checked_places
         .map_or(0, |n| n.saturating_sub(kind.other_places));
-    let same = (was_followed, kind.other_places) == (followed, others) && !all.counted_earlier;
+    let same = (was_followed, kind.other_places, kind.open_places)
+        == (followed, others, named.open())
+        && !all.counted_earlier;
     let nobody_counted = kind.checked_places.is_none() && before.is_none();
-    if same || (nobody_counted && others == 0) {
+    if same || (nobody_counted && others + named.open() == 0) {
         return;
     }
     // Nobody counted the earlier places, so nobody can say that fewer follow the way.
     let at_least = if all.assessed_places.is_some() {
         followed
     } else {
-        followed.max(others + 1)
+        followed.max(others + named.open() + 1)
     };
     let checked = kind.checked_places;
     let label = kind.convention_label.clone();
@@ -200,8 +224,9 @@ pub(super) fn say_the_counts(
         .filter(|_| !all.counted_earlier)
         .map(|_| followed + others);
     kind.other_places = others;
+    kind.open_places = named.open();
     let way = way.clone();
-    conventions::say_what_is_followed(f, all, &label, (at_least, others));
+    conventions::say_what_is_followed(f, all, &label, (at_least, others + named.open()));
     if let Some(checked) = checked {
         let count = |follow: usize, all: usize| {
             format!("{follow} of the {all} places checked follow \"{label}\".")
@@ -229,6 +254,7 @@ pub(super) fn say_the_counts(
 /// `f`, a row about the way of the files read again, speaks of the whole code until all of it is put
 /// together ([`only_of_the_files_read_again`]).
 pub(super) fn of_the_whole(f: &mut Finding) {
+    f.detail = f.detail.replacen(PART_WAS_JUDGED, JUDGED_TO_FOLLOW, 1);
     if conventions::is_info_kind(f) {
         for (whole, part) in WHOLE_AND_PART {
             f.detail = f.detail.replace(part, whole);
@@ -239,6 +265,7 @@ pub(super) fn of_the_whole(f: &mut Finding) {
 /// `f` speaks of the files read again, which is all that is known: nobody recorded whether the
 /// other files do it the same way.
 pub(super) fn only_of_the_files_read_again(f: &mut Finding) {
+    f.detail = f.detail.replacen(JUDGED_TO_FOLLOW, PART_WAS_JUDGED, 1);
     if conventions::is_info_kind(f) {
         for (whole, part) in WHOLE_AND_PART {
             f.detail = f.detail.replace(whole, part);

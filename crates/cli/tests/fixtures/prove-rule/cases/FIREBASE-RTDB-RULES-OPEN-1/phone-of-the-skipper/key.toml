@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RTDB-RULES-OPEN-1"
+
+# The rule's text: "A grant on a parent covers every child, so a `.read: false` or a stricter condition
+# beneath it has no effect" and "A child rule without effect has the severity of what the parent's rule
+# opens in that child." That is private data here, and "An open read is critical when it shows private
+# data, at the root or on a named node, and high otherwise." The boats and their positions are meant for
+# everybody.
+[[case]]
+id = "contact-under-the-public-boats"
+rule = "FIREBASE-RTDB-RULES-OPEN-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "Everybody may read the boats of a regatta. The contact of each boat stands beneath them with a read for the skipper and the committee, which takes nothing back, so anyone reads the skipper's name and phone number and who is ashore."
+places = [
+    { file = "saltreach-regatta/database.rules.json", marker = "\"boats\": {", span = 3 },
+    { file = "saltreach-regatta/database.rules.json", marker = "\"contact\": {", span = 2 },
+]
+twin = [
+    { file = "saltreach-regatta/database.rules.json", marker = "\"contacts\": {", span = 5 },
+    { file = "saltreach-regatta/src/regatta.js", marker = "export async function enterRegatta(regattaId, boat, contact) {", span = 7 },
+    { file = "saltreach-regatta/src/regatta.js", marker = "export async function contactsOf(regattaId) {", span = 4 },
+]
+
+[[case]]
+id = "protest-that-its-boat-may-read-too"
+rule = "FIREBASE-RTDB-RULES-OPEN-1"
+expect = "no finding"
+note = "The committee reads all protests of a regatta and each boat its own. The rule of the child gives more than the one of its parent, which works."
+places = [{ file = "saltreach-regatta/database.rules.json", marker = "\"protests\": {", span = 9 }]
+
+[[case]]
+id = "regattas-for-the-website"
+rule = "FIREBASE-RTDB-RULES-OPEN-1"
+expect = "no finding"
+note = "An always true read on title, start and state of the regattas, which the website shows to every guest. Only the committee writes them."
+places = [{ file = "saltreach-regatta/database.rules.json", marker = "\"regattas\": {", span = 4 }]

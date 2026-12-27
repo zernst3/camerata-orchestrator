@@ -229,6 +229,105 @@ fn release_gate_refuses_a_node_decision_missing_a_member_record() {
     assert!(merge_problems(&reviewed).is_empty());
 }
 
+/// [`merge_problems`] of a package whose decision records were changed by `change` after it was
+/// built.
+fn problems_with_records(
+    reviewed: &ReviewedReport,
+    change: impl FnOnce(&mut Vec<serde_json::Value>),
+) -> Vec<Problem> {
+    let mut package = package_of(reviewed);
+    let file = package
+        .datasets
+        .iter_mut()
+        .find(|(n, _)| n == DECISIONS_FILE);
+    let bytes = &mut file.expect("the decision records").1;
+    let mut doc = parse(bytes);
+    change(doc["decisions"].as_array_mut().expect("a list"));
+    *bytes = serde_json::to_vec_pretty(&doc).expect("it serializes");
+    let failure = match release(package) {
+        Ok(_) => return Vec::new(),
+        Err(ReleaseError::Blocked(failure)) => failure,
+        Err(other) => panic!("the package must assemble: {other}"),
+    };
+    let found = check_problems(&failure, CheckId::MergedWithoutDecision);
+    found.into_iter().cloned().collect()
+}
+
+const DECISIONS_FILE: &str = "json/decisions.json";
+
+/// A row still exports as merged and the record of the merge says that it was taken back, or is
+/// about another row or another target: none of these stands behind it.
+#[test]
+fn a_merge_that_was_taken_back_or_is_another_one_does_not_count() {
+    let sealed = report_of_three().seal();
+    let target = at(&sealed, "src/db.rs").site_key;
+    let merged = at(&sealed, "src/users.rs").site_key;
+    let state = DecisionState::MergedInto(target);
+    let merge = decision("dec-000001", &merged, state, "same query helper");
+    let reviewed = apply_overlay(&sealed, &[merge], &[], &[]);
+    let with = |field: &'static str, value: serde_json::Value| {
+        problems_with_records(&reviewed, |records| {
+            assert_eq!(records.len(), 1, "{records:?}");
+            assert_ne!(records[0][field], value, "{field} changes");
+            records[0][field] = value;
+        })
+    };
+    assert_eq!(problems_with_records(&reviewed, |_| {}), []);
+    for (field, value) in [
+        ("revoked", true.into()),
+        ("has_reason", false.into()),
+        ("state", "confirmed".into()),
+        ("scope", "node".into()),
+        ("site_id", "another-row".into()),
+        ("merged_into", "another-target".into()),
+    ] {
+        let problems = with(field, value);
+        let of_the_row = |p: &&Problem| p.message.contains("no merge decision");
+        assert_eq!(
+            problems.iter().filter(of_the_row).count(),
+            1,
+            "{field}: {problems:?}"
+        );
+    }
+}
+
+/// Two decisions cover the same group. A row's record of the first says nothing of the second.
+#[test]
+fn a_rows_record_of_one_group_decision_does_not_count_for_another() {
+    let sealed = report_of_three().seal();
+    let keys: Vec<String> = sealed.findings.iter().map(|f| f.site_key.clone()).collect();
+    let group = "rule:SEC-NO-RAW-SQL-CONCAT-1";
+    let decided = |id: &str, members: usize| {
+        let node = Decision {
+            scope: Scope::Node(group.to_string()),
+            applies_to: keys.clone(),
+            ..decision(id, group, DecisionState::Confirmed, "pattern")
+        };
+        let own = keys
+            .iter()
+            .take(members)
+            .enumerate()
+            .map(|(i, key)| Decision {
+                id: format!("{id}.{i:05}"),
+                inherited_from: Some(id.to_string()),
+                ..decision("x", key, DecisionState::Confirmed, "pattern")
+            });
+        std::iter::once(node).chain(own).collect::<Vec<_>>()
+    };
+    let gaps = |second: usize| {
+        let all = [
+            decided("dec-000001", keys.len()),
+            decided("dec-000002", second),
+        ]
+        .concat();
+        merge_problems(&apply_overlay(&sealed, &all, &[], &[]))
+    };
+    assert_eq!(gaps(keys.len()), []);
+    let problems = gaps(keys.len() - 1);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].location.contains("dec-000002"), "{problems:?}");
+}
+
 #[test]
 fn a_restored_row_without_a_ruling_blocks_a_client_package() {
     let sealed = report_of_three().seal();
@@ -1640,6 +1739,31 @@ mod split_rules {
         assert!(view.is_blocked());
         assert_eq!(view.split_rules.len(), 1);
         assert_eq!(view.split_rules[0].rule_id, SPLIT_RULE);
+    }
+
+    /// The owner's ruling of 2026-12-26: a rule that only notes which way the app does it holds
+    /// nothing, and every other split rule still does.
+    #[test]
+    fn a_split_rule_that_only_notes_the_way_holds_nothing() {
+        let mut report = report_with_a_split_rule();
+        let mut noted = report.conventions[0].clone();
+        noted.rule_id = "ACME-NOTES-THE-WAY-1".into();
+        noted.note_only = true;
+        report.conventions.push(noted);
+        for (conventions, held) in [
+            (report.conventions[1..].to_vec(), 0),
+            (report.conventions, 1),
+        ] {
+            let mut report = report_with_a_split_rule();
+            report.conventions = conventions;
+            let sealed = report.seal();
+            let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+            let problems = split_problems(&reviewed, false);
+            assert_eq!(problems.len(), held, "{problems:?}");
+            assert!(problems.iter().all(|p| p.message.contains(SPLIT_RULE)));
+            let view = crate::release_gate::holds::gate_holds(&reviewed);
+            assert_eq!(view.split_rules.len(), held);
+        }
     }
 
     #[test]

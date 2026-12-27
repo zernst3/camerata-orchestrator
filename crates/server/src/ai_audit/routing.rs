@@ -96,6 +96,7 @@ pub(super) fn routed_units(
         .map(|(index, group)| {
             let label = match &group.scope {
                 Scope::Language(lang) => format!("pass[{lang}]"),
+                Scope::Languages { languages, .. } => format!("pass[{}]", languages.join("+")),
                 Scope::Declared { language, .. } => format!(
                     "pass[{}]",
                     language.map_or_else(|| "scoped".to_string(), str::to_string)
@@ -166,6 +167,10 @@ pub(crate) fn no_files_note(scope: &crate::scan_routing::Scope) -> String {
     use crate::scan_routing::Scope;
     match scope {
         Scope::Language(lang) => format!("no {lang} files matched this inspection's file set"),
+        Scope::Languages { languages, .. } => format!(
+            "no {} files matched this inspection's file set",
+            languages.join(" or ")
+        ),
         Scope::Declared { .. } => {
             "no file in this inspection's file set is one this rule applies to".to_string()
         }
@@ -568,6 +573,22 @@ pub(super) fn strip_authoring_token(why: &str) -> String {
     }
 }
 
+/// How the text of the engine's one row starts that says for the whole app that it takes a way which
+/// is always wrong.
+pub(crate) const JUDGED_TO_FOLLOW: &str = "This codebase was judged to follow ";
+
+/// The engine's one row that says for the whole app that it takes `option`, a way that is always
+/// wrong: what [`apply_alternative_decision`] writes for it.
+pub(crate) fn wrong_way_of_the_app(
+    repo: &str,
+    rule_id: &str,
+    option: &RuleOptionView,
+    reasoning: &str,
+    evidence: Option<&str>,
+) -> Option<Finding> {
+    apply_alternative_decision(&mut [], repo, rule_id, option, reasoning, evidence)
+}
+
 /// Pass-1 W2 (A5.4, the audit findings tracker): decide what happens
 /// to `effective_selected`'s directive entry for `rule_id`, given the OPTION that was DECIDED
 /// for this rule this scan (forced by the operator, or model-recommended) — and, when that
@@ -646,7 +667,7 @@ pub(super) fn apply_alternative_decision(
         severity: "high".to_string(),
         snippet,
         detail: format!(
-            "This codebase was judged to follow \"{}\" for {rule_id} — {}. This option is the \
+            "{JUDGED_TO_FOLLOW}\"{}\" for {rule_id} — {}. This option is the \
              absence/degenerate form of the rule's own requirement (marked `violates` in the \
              corpus), so it is reported as a defect rather than treated as a satisfied \
              alternative, even though the rule's own alternatives pass genuinely decided this \
@@ -918,6 +939,7 @@ pub(crate) fn conventions_observed_findings(
                 standard_source: None,
                 differs_from_default: None,
                 other_places: rec.other_sites,
+                open_places: 0,
                 checked_places: rec.assessed_sites,
             })),
             ..Finding::default()

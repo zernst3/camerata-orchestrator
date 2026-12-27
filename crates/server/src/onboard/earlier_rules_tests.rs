@@ -43,6 +43,7 @@ fn follows(option: &str, path: &str) -> Finding {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     };
     row(RULE, path, Some(FindingKind::ConventionObserved(kind)))

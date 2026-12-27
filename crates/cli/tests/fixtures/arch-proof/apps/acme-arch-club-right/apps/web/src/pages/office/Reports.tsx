@@ -89,10 +89,12 @@ function Federation({ year }: { year: number }) {
   const { data, problem, reload } = useApi<{ reports: FederationReport[] }>(FEDERATION_PATH);
   const [message, setMessage] = useState<string | null>(null);
   const count = useAction(async () => {
+    setMessage(null);
     await countYear(year);
     reload();
   });
   const send = useAction(async (reportYear: number) => {
+    setMessage(null);
     setMessage((await sendYear(reportYear)).message);
     reload();
   });

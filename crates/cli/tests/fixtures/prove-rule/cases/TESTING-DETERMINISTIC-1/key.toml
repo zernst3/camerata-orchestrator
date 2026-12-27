@@ -5,15 +5,17 @@ twin = "right"
 [[rule]]
 id = "TESTING-DETERMINISTIC-1"
 
-# The rule names one severity, its maximum: "Medium at most: an unreliable test weakens the safety net
-# and isn't a fault in the running app."
+# The rule's text: "It is medium when the test is for sign-in, rights or payment and low otherwise."
+# Here it is the test of how the hall counts visits, and the desk lets people in whatever the count
+# says.
 [[case]]
 id = "pass-that-runs-out-one-day"
 rule = "TESTING-DETERMINISTIC-1"
 expect = "finding"
 shape = "plain"
-highest_severity = "medium"
-note = "The pass of the test data is valid until a fixed day in 2028, and the door compares it with the real time. From that day on the test fails with the same code."
+lowest_severity = "low"
+highest_severity = "low"
+note = "The pass of the test data is valid until a fixed day in 2028, and the function compares it with the real time. From that day on the test fails with the same code."
 places = [
     { file = "copperbeech-climbing/test/passes.test.js", marker = "test(\"takes one entry off the pass\", () => {", span = 7 },
     { file = "copperbeech-climbing/test/passes.test.js", marker = "validUntil: \"2028-09-29T16:20:00.000Z\"," },

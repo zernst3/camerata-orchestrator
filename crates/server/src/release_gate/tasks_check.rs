@@ -41,6 +41,7 @@ use super::counts_check::{
     array_of, column_of, expected_fix_ranks, is_suppressed_row, problem, text, word_rank,
     ORDER_WORDS,
 };
+use super::reading::{even_csv_of, json_of, Rows};
 use super::report::Problem;
 use crate::report_export::{AuditReportJson, ReportCounts, PDF_MAX_TASK_LINES};
 use crate::xlsx_export::vocabulary as v;
@@ -85,35 +86,31 @@ fn ticket_priorities(bytes: &[u8]) -> Result<Vec<String>, String> {
 
 /// The cells of the tickets' column `name`, in the file's order.
 fn ticket_column(bytes: &[u8], name: &str) -> Result<Vec<String>, String> {
-    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
-    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
-    let col = headers
+    let csv = even_csv_of(bytes)?;
+    let col = csv
+        .headers()
         .iter()
         .position(|h| h == name)
         .ok_or_else(|| format!("the tickets file has no {name:?} column"))?;
-    reader
-        .records()
-        .map(|r| {
-            r.map(|r| r.get(col).unwrap_or("").to_string())
-                .map_err(|e| e.to_string())
-        })
-        .collect()
+    let rows = csv.rows().map_err(|(_, e)| e.clone())?;
+    Ok(rows
+        .iter()
+        .map(|r| r.get(col).unwrap_or("").to_string())
+        .collect())
 }
 
 /// The tickets: the Task id and the Fix ids of each row.
 fn tickets_of(bytes: &[u8]) -> Result<Listed, String> {
-    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
-    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
+    let csv = even_csv_of(bytes)?;
     let col = |name: &str| {
-        headers
+        csv.headers()
             .iter()
             .position(|h| h == name)
             .ok_or_else(|| format!("the tickets file has no {name:?} column"))
     };
     let (task, fixes) = (col(v::H_TASK_ID)?, col(v::H_FIX_IDS)?);
     let mut out = Vec::new();
-    for record in reader.records() {
-        let record = record.map_err(|e| e.to_string())?;
+    for record in csv.rows().map_err(|(_, e)| e.clone())? {
         out.push((
             record.get(task).unwrap_or("").to_string(),
             ids_of(record.get(fixes).unwrap_or("")),
@@ -124,19 +121,7 @@ fn tickets_of(bytes: &[u8]) -> Result<Listed, String> {
 
 /// The Description of each ticket, in the file's order.
 fn ticket_descriptions(bytes: &[u8]) -> Result<Vec<String>, String> {
-    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
-    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
-    let col = headers
-        .iter()
-        .position(|h| h == "Description")
-        .ok_or_else(|| "the tickets file has no \"Description\" column".to_string())?;
-    reader
-        .records()
-        .map(|r| {
-            r.map(|r| r.get(col).unwrap_or("").to_string())
-                .map_err(|e| e.to_string())
-        })
-        .collect()
+    ticket_column(bytes, "Description")
 }
 
 /// Check 7 for one ticket: its lead lines are exactly those of its Fixes that wait for a decision
@@ -229,7 +214,7 @@ fn two_columns(
     a: &str,
     b: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    let grid = super::archive::xlsx_sheet_grid(xlsx, sheet)?;
+    let grid = super::archive::sheet_grid(xlsx, sheet)?;
     let col = |name: &str| {
         column_of(&grid, name).ok_or_else(|| format!("the {sheet} sheet has no {name:?} column"))
     };
@@ -273,14 +258,10 @@ pub(super) fn problems(
             ),
         ));
     }
-    let inspection: Value = entries
+    let listed = entries
         .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice(b).ok())
-        .unwrap_or(Value::Null);
-    let listed = inspection
-        .get(TASKS)
-        .and_then(Value::as_array)
-        .cloned()
+        .and_then(|b| json_of(b).ok())
+        .map(|doc| Rows::under(doc, TASKS))
         .unwrap_or_default();
     let from_json: Listed = listed
         .iter()
@@ -523,7 +504,7 @@ pub(super) fn problems(
         rows_of_fix.entry(text(r, "fix_id")).or_default().push(r);
     }
     let mut dependency_task_of_repo: BTreeMap<String, String> = BTreeMap::new();
-    for t in &listed {
+    for t in listed.iter() {
         let (id, kind) = (text(t, "id"), text(t, "kind"));
         let fixes: Vec<String> = t
             .get("fix_ids")

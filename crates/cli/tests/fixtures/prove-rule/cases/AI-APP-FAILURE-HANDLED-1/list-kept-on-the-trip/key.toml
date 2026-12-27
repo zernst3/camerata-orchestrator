@@ -5,9 +5,10 @@ twin = "right"
 [[rule]]
 id = "AI-APP-FAILURE-HANDLED-1"
 
-# The rule's text: "Severity is medium when a wrong answer is saved, sent or decides something or the
-# page stays empty, and low otherwise." Here the text is kept as the packing
-# list of the trip, so half a list stands there as a whole one from then on.
+# The rule's text: "an answer that ended early and counts as finished: a report, a summary or a
+# decision is saved, sent or acted on with no look at why it ended" and "The second is medium."
+# The first fault, an error in the stream that nobody sees, is medium here too, because the page
+# "shows half an answer as a whole one".
 [[case]]
 id = "list-that-broke-off-looks-finished"
 rule = "AI-APP-FAILURE-HANDLED-1"

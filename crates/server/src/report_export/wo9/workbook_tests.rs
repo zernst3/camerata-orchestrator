@@ -979,6 +979,7 @@ fn the_fix_plan_lists_only_fixes_and_rules_checked_never_calls_a_convention_a_pr
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     report.findings.push(convention);
@@ -1119,6 +1120,7 @@ mod convention_wording {
                     standard_source: Some(StandardSource::Reviewer),
                     differs_from_default: None,
                     other_places: 0,
+                    open_places: 0,
                     checked_places: None,
                 }),
             ),
@@ -1131,6 +1133,7 @@ mod convention_wording {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 2,
+                    open_places: 0,
                     checked_places: Some(6),
                 }),
             ),

@@ -842,6 +842,10 @@ mod det_panel_truth_tests;
 #[path = "provider_wait_tests.rs"]
 mod provider_wait_tests;
 
+#[cfg(test)]
+#[path = "still_reading_tests.rs"]
+mod still_reading_tests;
+
 /// One deterministic-scan tool's live progress (mirror of the server's `DetToolProgress`).
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize, Default)]
 pub(in crate::cockpit) struct DetToolProgressView {

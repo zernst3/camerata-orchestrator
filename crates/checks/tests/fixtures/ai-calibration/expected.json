@@ -10,21 +10,21 @@
           "file": "web/src/components/GeminiHelper.tsx",
           "line": 7,
           "points_to": [],
-          "severity": "high"
+          "severity": "critical"
         },
         {
           "case": "browser-provider-axios",
           "file": "web/src/components/AxiosAsk.tsx",
           "line": 10,
           "points_to": [],
-          "severity": "high"
+          "severity": "critical"
         },
         {
           "case": "browser-provider-fetch",
           "file": "web/src/components/QuickAsk.tsx",
           "line": 7,
           "points_to": [],
-          "severity": "high"
+          "severity": "critical"
         },
         {
           "case": "browser-public-key-switch",
@@ -33,14 +33,14 @@
           "points_to": [
             "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
           ],
-          "severity": "high"
+          "severity": "critical"
         },
         {
           "case": "browser-sdk-switch",
           "file": "web/src/components/ChatBox.tsx",
           "line": 7,
           "points_to": [],
-          "severity": "high"
+          "severity": "critical"
         }
       ],
       "not_assessed": [

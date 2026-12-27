@@ -5,9 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
 
-# The file's note on the severity floor: "A key that a browser file reads is critical: it bypasses Row
-# Level Security and every visitor can take it." The rule's text: "The first browser file that reads
-# such a variable ships the key to every visitor."
+# The rule's text: "The first browser file that reads such a variable ships the key to every
+# visitor. It is critical when the key reaches a browser or an app that is handed out."
 [[case]]
 id = "service-role-key-read-in-the-browser"
 rule = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"

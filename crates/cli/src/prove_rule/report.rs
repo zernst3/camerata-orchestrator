@@ -306,6 +306,10 @@ fn judgement_lines(out: &mut String, j: &Judgement, control: bool) {
         writeln!(out, "    {mark}: {}", place_line(p)).ok();
         word_lines(out, p, &mut said, j.held.as_deref());
     }
+    for p in &j.also_at {
+        writeln!(out, "    also at: {}", place_line(p)).ok();
+        word_lines(out, p, &mut said, j.held.as_deref());
+    }
     for p in &j.wrong {
         let mark = if control { "of the rule" } else { "wrong" };
         writeln!(out, "    {mark}: {}", place_line(p)).ok();

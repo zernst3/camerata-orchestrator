@@ -19,7 +19,7 @@ const RULE: Spec = Spec {
         ("progress-in-a-variable", "the progress of a job"),
         ("upload-on-disk", "an uploaded file"),
         ("small-cache", "a cache that may be lost, that is bounded in size or age and that holds nobody's personal data"),
-        ("file-within-a-request", "a temporary file that is written, used and removed within one request"),
+        ("file-within-a-request", "a temporary file written, used and removed within one request"),
         ("one-process", "an app that its own files show to run as one process"),
         ("two-right-ways", "a client or a connection pool that is opened once and shared"),
         ("local-copy", "a local copy in front of a shared store that decides"),
@@ -41,7 +41,7 @@ const RULE: Spec = Spec {
         "Several worker processes count for what is kept in memory and not for files, because they share the disk.",
         "A container file, a port, a start command or `maxDuration` alone doesn't show how many instances run.",
         HELD,
-        "the answer is \"not determined\" and no fault is asserted: an app on one server isn't broken because it could have two.",
+        "the answer is \"not determined\" and no fault is asserted.",
     ],
     fix: &[
         "into the database or a shared store",

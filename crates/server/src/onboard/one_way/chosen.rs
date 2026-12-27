@@ -177,9 +177,13 @@ impl EarlierWays {
         earlier: Option<&RuleRecommendation>,
         now: Option<&RuleRecommendation>,
     ) -> RuleRecommendation {
-        let assessed = c
+        let counted = c
             .assessed_places
             .filter(|_| !c.counted_earlier && !c.read_again_only);
+        let has_a_way = c.standard.option_id.is_some();
+        // As a full inspection: beside a way, only the places that somebody looked at count.
+        let beyond = conventions::places_counted_beyond(c);
+        let assessed = counted.map(|n| if has_a_way { n - beyond.min(n) } else { n });
         let mut rec = RuleRecommendation {
             repo: c.repo.clone(),
             rule_id: earlier.map_or(&c.rule_id, |r| &r.rule_id).clone(),

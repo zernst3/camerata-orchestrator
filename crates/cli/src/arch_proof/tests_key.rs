@@ -561,6 +561,25 @@ fn a_case_key_may_leave_out_story_and_severity_and_an_app_key_may_not() {
 }
 
 #[test]
+fn a_planted_case_of_one_rule_may_say_why_its_sides_differ_so_much() {
+    let line = "changed_on_purpose = \"the whole form is written anew\"";
+    let planted = GOOD.replacen("shape = \"", &format!("{line}\nshape = \""), 1);
+    let key = parse_case_key(&planted, "a case").expect("it reads");
+    let whys: Vec<_> = key.cases.iter().map(|c| &c.changed_on_purpose).collect();
+    assert!(whys.contains(&&Some("the whole form is written anew".to_string())));
+    assert!(whys.contains(&&None), "the look-alike says nothing");
+    // Not in the key of an app, not without a reason, and not on a look-alike.
+    assert!(parse_key(&planted, "an app").is_err());
+    let empty = planted.replace("the whole form is written anew", " ");
+    assert!(parse_case_key(&empty, "a case").is_err());
+    let trap = GOOD.replace(
+        "expect = \"no finding\"",
+        &format!("expect = \"no finding\"\n{line}"),
+    );
+    assert!(parse_case_key(&trap, "a case").is_err());
+}
+
+#[test]
 fn a_planted_case_of_one_rule_may_say_which_severity_is_right() {
     let with = |lines: &str| GOOD.replacen("shape = \"", &format!("{lines}\nshape = \""), 1);
     let read = |lines: &str| parse_case_key(&with(lines), "a case");

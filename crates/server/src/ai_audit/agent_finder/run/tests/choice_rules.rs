@@ -7,7 +7,7 @@ use crate::ai_audit::agent_finder::reply::{Problem, FINDER_PROBLEM_CAPTURE};
 use camerata_rules::{EnforcementKind, RuleKind, RuleOption};
 use std::collections::HashSet;
 
-const RULE: &str = "ACME-IMAGES-1";
+pub(super) const RULE: &str = "ACME-IMAGES-1";
 
 fn option(id: &str, violates: bool) -> RuleOption {
     RuleOption {
@@ -25,7 +25,7 @@ fn option(id: &str, violates: bool) -> RuleOption {
 }
 
 /// A rule like UI-IMAGE-COMPONENT-1: a choice, enforced by a checker nobody ships.
-fn corpus_of(kind: RuleKind, enforcement: EnforcementKind) -> camerata_rules::RuleSet {
+pub(super) fn corpus_of(kind: RuleKind, enforcement: EnforcementKind) -> camerata_rules::RuleSet {
     let mut set = camerata_rules::RuleSet::default();
     let mut r = camerata_rules::bare_rule(RULE, "universal");
     r.enforcement = enforcement;
@@ -45,13 +45,13 @@ fn choice_corpus() -> camerata_rules::RuleSet {
     corpus_of(RuleKind::Decision, EnforcementKind::Architectural)
 }
 
-fn labeled(mut p: Value, label: &str) -> Value {
+pub(super) fn labeled(mut p: Value, label: &str) -> Value {
     p["label"] = json!(label);
     p
 }
 
 /// One review of both files: `options` are the counts for the rule, `problems` cite it.
-async fn review(
+pub(super) async fn review(
     corpus: &camerata_rules::RuleSet,
     options_seen: Value,
     problems: Vec<Value>,
@@ -83,16 +83,16 @@ async fn review(
 }
 
 /// The reviewer says itself that the place only uses another accepted way.
-fn only_a_way(mut p: Value) -> Value {
+pub(super) fn only_a_way(mut p: Value) -> Value {
     p["only_another_way"] = json!(true);
     p
 }
 
-fn place(line: usize) -> Value {
+pub(super) fn place(line: usize) -> Value {
     json!({"path": "src/a.rs", "line": line})
 }
 
-fn wrong_at(line: usize, severity: &str) -> Value {
+pub(super) fn wrong_at(line: usize, severity: &str) -> Value {
     problem(
         1,
         "src/a.rs",
@@ -103,7 +103,7 @@ fn wrong_at(line: usize, severity: &str) -> Value {
 }
 
 /// The rows that ship and the rows the engine threw out for an accepted way.
-fn split(result: &FinderResult) -> (Vec<crate::onboard::Finding>, usize) {
+pub(super) fn split(result: &FinderResult) -> (Vec<crate::onboard::Finding>, usize) {
     let (thrown, kept) = crate::engine_discard::split_discarded(result.0.clone());
     let refused = thrown
         .iter()
@@ -116,7 +116,7 @@ fn split(result: &FinderResult) -> (Vec<crate::onboard::Finding>, usize) {
 
 /// A row that reports something wrong: not the information row that says which way the code uses
 /// with nothing wrong, nor the one that says it mixes them.
-fn is_plain_problem(f: &crate::onboard::Finding) -> bool {
+pub(super) fn is_plain_problem(f: &crate::onboard::Finding) -> bool {
     use camerata_api_types::audit::FindingKind;
     !matches!(
         f.kind,
@@ -519,7 +519,14 @@ fn a_run_at_real_size_refuses_only_the_bare_claims_and_stays_quick() {
             })
             .collect();
         let started = std::time::Instant::now();
-        let refused = rekey_non_departing(&mut findings, &problems, &records, &open, &open);
+        let refused = rekey_non_departing(
+            &mut findings,
+            &problems,
+            &records,
+            &open,
+            &HashSet::new(),
+            &open,
+        );
         assert!(
             started.elapsed().as_millis() < 1_000,
             "{:?}",

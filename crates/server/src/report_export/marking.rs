@@ -791,6 +791,8 @@ pub(crate) enum ToolNoteKind {
     DidNotRun,
     /// The tools ran, and the line counts or names the places they left out.
     LeftPlacesOut,
+    /// The tool ran, but a check did not finish on a file, or a file could not be read whole.
+    NotFinished,
     /// What a check covers, or what it could not tell. No tool failed.
     Coverage,
 }
@@ -841,7 +843,7 @@ pub(crate) fn tool_coverage_notes(
     notes: &[crate::onboard::CoverageNote],
     repo_count: usize,
 ) -> Vec<ToolNote> {
-    use ToolNoteKind::{Coverage, DidNotRun, LeftPlacesOut};
+    use ToolNoteKind::{Coverage, DidNotRun, LeftPlacesOut, NotFinished};
     let tools: std::collections::BTreeSet<&str> = notes
         .iter()
         .filter(|n| n.tool != "osv-scanner" && n.tool != crate::RULE_CORPUS_COVERAGE_TOOL)
@@ -850,20 +852,24 @@ pub(crate) fn tool_coverage_notes(
     tools
         .into_iter()
         .flat_map(|tool| {
-            let (kind, texts) = if tool == crate::scan_mirror::MIRROR_NOTE_TOOL
-                || tool == crate::scan_tools::RULE_TEXT_NOTE_TOOL
-            {
+            let written_for_the_reader = [
+                (crate::scan_mirror::MIRROR_NOTE_TOOL, LeftPlacesOut),
+                (crate::scan_tools::RULE_TEXT_NOTE_TOOL, LeftPlacesOut),
+                (crate::scan_tools::UNFINISHED_CHECK_NOTE_TOOL, NotFinished),
+            ];
+            let written = written_for_the_reader.iter().find(|(t, _)| *t == tool);
+            let (kind, texts) = if let Some((_, kind)) = written {
                 // Not a tool: the files that could not be copied into the private copy the tools
-                // run on, and the places left out because the rule texts call them correct. The
-                // tools ran. Written for the reader already. In a package of several repositories
-                // one line per repository, each naming it (#992); in a package of one the note
-                // can only mean that repository.
+                // run on, the places left out because the rule texts call them correct, and the
+                // files on which a check did not finish. The tools ran. In a package of several
+                // repositories one line per repository, each naming it (#992); in a package of
+                // one the note can only mean that repository.
                 let texts = if repo_count > 1 {
                     lines_by_repo(notes, tool)
                 } else {
                     vec![every_note_text(notes, tool)]
                 };
-                (LeftPlacesOut, texts)
+                (*kind, texts)
             } else if tool == "unrouted" {
                 // Not a tool name a client would recognize: these notes mean "a selected
                 // check had no scan-time tool available at all".
@@ -902,8 +908,8 @@ pub(crate) fn tool_coverage_notes(
         .collect()
 }
 
-/// The private-copy notes (or the counts of places left out) of a package of several repositories (#992), one line per repository in
-/// the order the notes first name it: that repository's notes, in order and deduplicated, after
+/// The private-copy notes (or the counts of places left out, or the checks that did not finish) of a
+/// package of several repositories (#992), one line per repository in the order the notes first name it: that repository's notes, in order and deduplicated, after
 /// "In acme/api: " ([`crate::dep_audit::in_repo`]). Notes of different repositories are never
 /// merged, even when their words are the same. Notes stored without a repository say "In one of
 /// the repos in this inspection: " and are one line, since they cannot be told apart.

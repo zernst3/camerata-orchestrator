@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -12,6 +12,8 @@ from ..people import Customer, Mechanic
 from ..tables import Machine
 
 router = APIRouter(prefix="/machines", tags=["machines"])
+
+LARGEST_PICTURE = 8_000_000
 
 
 class NewMachine(BaseModel):
@@ -71,11 +73,15 @@ async def picture_of(machine_id: int, person: Customer, db: Db) -> Response:
 
 
 @router.put("/{machine_id}/picture", status_code=204)
-async def send_picture(machine_id: int, photo: UploadFile, person: Customer, db: Db) -> None:
+async def send_picture(machine_id: int, request: Request, person: Customer, db: Db) -> None:
+    """The body is the picture itself. It is counted while it arrives."""
     machine = await mine(db, person, machine_id)
-    if photo.size is None or photo.size > 8_000_000:
-        raise HTTPException(413, "This picture is too large.")
-    machine.picture = await photo.read()
+    picture = bytearray()
+    async for piece in request.stream():
+        picture += piece
+        if len(picture) > LARGEST_PICTURE:
+            raise HTTPException(413, "This picture is too large.")
+    machine.picture = bytes(picture)
     await db.commit()
 
 

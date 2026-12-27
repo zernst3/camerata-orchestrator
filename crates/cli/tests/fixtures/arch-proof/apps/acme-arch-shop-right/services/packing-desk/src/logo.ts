@@ -28,7 +28,8 @@ export async function saveLogo(req: Request, res: Response) {
 
 export async function showLogo(_req: Request, res: Response) {
   try {
-    res.type("png").send(await readFile(LOGO));
+    // Whatever was sent as the logo is shown as a picture and as nothing else.
+    res.set("X-Content-Type-Options", "nosniff").type("png").send(await readFile(LOGO));
   } catch (err) {
     console.error("Logo not read", err);
     res.status(404).json({ error: "There is no logo yet" });

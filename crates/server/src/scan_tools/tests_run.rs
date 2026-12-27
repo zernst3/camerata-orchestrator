@@ -32,6 +32,21 @@ fn semgrep_args_disable_metrics() {
     assert_eq!(args.last().map(String::as_str), Some("."));
 }
 
+/// Semgrep's own limits leave checks out without a row: 5 seconds for a check on a file, and every
+/// other check for a file on which three ran out of time.
+#[test]
+fn semgrep_args_give_every_check_its_time() {
+    let args = semgrep_args("/rules");
+    assert!(
+        args.windows(2).any(|w| w == ["--timeout", "30"]),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2).any(|w| w == ["--timeout-threshold", "0"]),
+        "{args:?}"
+    );
+}
+
 /// The behavioural proof for D1, when ruff is installed: a real run leaves no cache folder
 /// in the scanned directory. VACUOUS where `ruff` is not on PATH: it returns early and passes
 /// without checking anything, so only `ruff_args_pass_no_cache` pins the flags there.

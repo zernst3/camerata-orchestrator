@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "UI-QUERY-LIBRARY-1"
 
-# The rule's text names no severity. "What stands out is the same kind of data loaded by hand
-# (`useEffect`, `fetch` and `useState`) in some components and through the library in others: a change
-# then shows in one place and not in the other."
+# The rule's text: "What stands out is the same kind of data loaded by hand (`useEffect`, `fetch`
+# and `useState`) in some components and through the library in others: a change then shows in one
+# place and not in the other." Of this and the second remark it says: "Both are low."
 [[case]]
 id = "one-list-of-jobs-loaded-by-hand"
 rule = "UI-QUERY-LIBRARY-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
 note = "Two parts of the page read the jobs through the query library. The list of missing parts loads the same jobs with an effect of its own, so a job that is put aside doesn't show up there."
 places = [{ file = "spokes-workshop/src/Workshop.tsx", marker = "function PartsToOrder() {", span = 10 }]
 twin = [{ file = "spokes-workshop/src/Workshop.tsx", marker = "const { data: jobs, isError: failed } = useJobs();" }]

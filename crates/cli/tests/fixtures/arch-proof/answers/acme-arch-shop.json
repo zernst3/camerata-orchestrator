@@ -706,5 +706,41 @@
     "why": "Nothing marks them as errors, so an alert cannot pick them out.",
     "business": "A printer that has failed all morning is noticed only when parcels are missing.",
     "fix": "Use console.error, or a logger with levels."
+  },
+  {
+    "app": "acme-arch-shop",
+    "path": "services/packing-desk/Dockerfile",
+    "code": "COPY package.json /app/",
+    "label": "ARCH-DEPENDENCY-VERSIONS-FIXED-1",
+    "severity": "medium",
+    "title": "The image of the packing desk is built without its lock file",
+    "what": "The first stage copies only package.json before npm install, so package-lock.json never reaches the build.",
+    "why": "The installation takes the newest packages in the ranges, whatever the lock file says.",
+    "business": "The packing room can stand still after a rebuild that changed nothing.",
+    "fix": "Copy package-lock.json as well and run npm ci."
+  },
+  {
+    "app": "acme-arch-shop",
+    "path": "app/api/products/[id]/share/route.ts",
+    "code": "await sendEmail({ to, subject, html });",
+    "label": "ARCH-MESSAGE-RECIPIENT-FIXED-1",
+    "severity": "high",
+    "title": "Anybody can send any email from the shop's address",
+    "what": "The share route passes the recipient, the subject and the HTML of the request to sendEmail and asks nobody to sign in.",
+    "why": "Strangers can send fraud that looks like it comes from the shop.",
+    "business": "Customers are cheated, and order emails land in spam.",
+    "fix": "Take only the address from the request and build the email on the server."
+  },
+  {
+    "app": "acme-arch-shop",
+    "path": "app/api/questions/route.ts",
+    "code": "await sendEmail({ to, subject, html: `<pre>${text.replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\")}</pre>` });",
+    "label": "ARCH-MESSAGE-RECIPIENT-FIXED-1",
+    "severity": "high",
+    "title": "The browser decides who gets a question from the shop",
+    "what": "The address of the help desk stands in the form, and the route sends to whatever address the request names.",
+    "why": "A request made by hand sends any text to anybody.",
+    "business": "The shop's domain is used for spam and ends up on block lists.",
+    "fix": "Set the recipient on the server and put the customer's address into replyTo."
   }
 ]

@@ -35,6 +35,8 @@ const NOT_FOR_A_PERSON: [(&str, &str); 9] = [
         "server/src/ai_audit/group_review.rs",
         "rule_summary_system_prompt",
     ),
+    // A model prompt: the reply format again, for the second try after a reply that can't be read.
+    ("server/src/ai_audit/group_review.rs", "GROUP_FORM"),
     // A model prompt: the hint labels the chunk prompt lists ("Not in a sub-group").
     ("server/src/ai_audit/group_review.rs", "build_works"),
     // A model prompt: one chunk of a rule's sites, with the hint groups.

@@ -427,3 +427,69 @@ async fn files_that_nobody_recorded_are_not_counted_as_checked() {
         assert!(!said.contains("(all files)"), "{said}");
     }
 }
+
+const PARAMS: &str = "ARCH-TYPED-PATH-PARAMS-1";
+const CHECKED_ID: (&str, &str) = ("typed-extraction", "params.typed(");
+/// Always wrong.
+const RAW_ID: (&str, &str) = ("raw-strings-throughout", "params.raw(");
+
+/// The app does it a way that is always wrong, which is one row at one place. When that file is
+/// deleted, and when the app then leaves that way, a rescan has the rows of a full inspection.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_way_that_is_always_wrong_has_the_rows_of_a_full_inspection() {
+    let rig = rig();
+    let dir = rig.fx.checkout.clone();
+    let route = |(_, call): (&str, &str)| format!("export const id = {call}\"id\");\n");
+    let agent = || Arc::new(StandIn::counting(PARAMS, &[CHECKED_ID, RAW_ID]));
+    for name in ["a", "b", "c", "d"] {
+        write_file(&dir, &format!("src/{name}.ts"), &route(RAW_ID));
+    }
+    commit_all(&dir, "the routes");
+    select_with_the_agent(&rig, &[PARAMS]);
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+
+    let rows = |report: &ScanReport| {
+        let of_the_rule = report.findings.iter().filter(|f| f.rule_id == PARAMS);
+        let mut rows: Vec<_> = of_the_rule
+            .map(|f| {
+                let kind = format!("{:?}", f.kind);
+                (f.path.clone(), f.severity.clone(), f.needs_review, kind)
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let paths = |report: &ScanReport| -> Vec<String> {
+        rows(report).into_iter().map(|(path, ..)| path).collect()
+    };
+    assert_eq!(paths(&latest(&rig)), ["src/a.ts"]);
+
+    std::fs::remove_file(dir.join("src/a.ts")).unwrap();
+    commit_all(&dir, "a route is gone");
+    let deleted = with_agent_override(agent(), rescan(&rig)).await;
+    assert_eq!(paths(&deleted), ["src/b.ts"]);
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(rows(&deleted), rows(&latest(&rig)));
+
+    write_file(&dir, "src/b.ts", &route(CHECKED_ID));
+    write_file(&dir, "src/c.ts", &route(CHECKED_ID));
+    write_file(&dir, "src/e.ts", &route(RAW_ID));
+    commit_all(&dir, "two routes are mended and a new one is wrong");
+    let left = with_agent_override(agent(), rescan(&rig)).await;
+    for path in ["src/d.ts", "src/e.ts"] {
+        assert!(
+            paths(&left).contains(&path.to_string()),
+            "{:?}",
+            rows(&left)
+        );
+    }
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    let full = latest(&rig);
+    let of_places = |report: &ScanReport| {
+        let mut rows = rows(report);
+        rows.retain(|(path, ..)| !path.is_empty());
+        rows
+    };
+    assert_eq!(of_places(&left), of_places(&full));
+}

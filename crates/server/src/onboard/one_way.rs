@@ -36,6 +36,7 @@ mod chosen;
 mod counts;
 mod named_files;
 mod words;
+mod wrong_ways;
 
 use counts::{follows_no_way_now, from_rows, joined_counts, kept_counts};
 
@@ -81,6 +82,10 @@ impl Rows<'_> {
 
     fn earlier_mut(&mut self) -> impl Iterator<Item = &mut Finding> {
         self.kept.iter_mut().chain(self.about_the_repo.iter_mut())
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Finding> + Clone {
+        self.earlier().chain(self.fresh.iter())
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Finding> {
@@ -130,6 +135,14 @@ impl Rows<'_> {
         };
         self.kept.retain(|f| !of_the_way(f));
         self.about_the_repo.retain(|f| !of_the_way(f));
+    }
+
+    /// Take away the row that says for the whole app that it takes the wrong way `way`.
+    fn drop_rows_for_the_app(&mut self, rule: &str, way: &str) {
+        let stays = |f: &Finding| !(is_of(f, rule) && wrong_ways::is_row_for_the_app(f, way));
+        self.kept.retain(stays);
+        self.about_the_repo.retain(stays);
+        self.fresh.retain(stays);
     }
 
     fn drop_fresh_way(&mut self, rule: &str) {
@@ -277,6 +290,7 @@ impl EarlierWays {
             }
         }
         let mut all = joined_counts(&earlier, now.as_ref());
+        wrong_ways::as_the_rule_says(&mut all, corpus.and_then(|c| c.get_by_id(rule)));
         let mut had_no_single_way = rows
             .earlier()
             .any(|f| is_of(f, rule) && is_no_single_way(f));
@@ -311,6 +325,12 @@ impl EarlierWays {
                 words::say_no_single_way(f, &all);
             }
         }
+        let halves = wrong_ways::Halves {
+            before: Self::record(&self.before, rule),
+            kept: &earlier,
+            now: now.as_ref(),
+        };
+        wrong_ways::rows_of_wrong_ways(corpus, &all, &halves, rows);
         for f in rows.all_mut().filter(|f| is_of(f, rule)) {
             words::say_the_way_of(f, &all);
         }
@@ -335,6 +355,11 @@ impl EarlierWays {
         }
         if shows_a_place {
             rows.list_the_places_of(rule);
+        }
+        if all.note_only {
+            for f in rows.all_mut().filter(|f| is_of(f, rule)) {
+                words::only_note(f, &all);
+            }
         }
         let before = Self::record(&self.before, rule);
         if had_no_single_way && !before.is_some_and(|before| counts::are_the_same(before, &all)) {

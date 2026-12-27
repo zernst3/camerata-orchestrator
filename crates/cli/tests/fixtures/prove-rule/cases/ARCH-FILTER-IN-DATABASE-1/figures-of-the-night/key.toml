@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-FILTER-IN-DATABASE-1"
+
+# The rule's text: "One query is one problem, high only when a wrong total decides what someone pays
+# or is paid, medium when a figure or a list can be wrong or a page or a request that people wait for
+# loads the whole table and low otherwise." The figures are right here, and the program runs at night
+# with nobody waiting.
+[[case]]
+id = "one-day-picked-out-of-all-tickets"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "Every night the program loads all tickets that were ever sold, keeps those of one day and counts them. The figures are right and nobody waits, but the work grows with every ticket."
+places = [{ file = "wrensdale-ice-house/night/main.py", marker = "def figures_of_the_day(db: Db, day: date) -> None:", span = 7 }]
+twin = [{ file = "wrensdale-ice-house/night/main.py", marker = "SELECT count(*) AS sold", span = 3 }]
+
+[[case]]
+id = "export-read-in-batches"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "no finding"
+note = "The export reads the tickets of the year in batches through a cursor on the server and leaves out the few of the staff."
+places = [{ file = "wrensdale-ice-house/night/main.py", marker = "def export_for_the_council(", span = 18 }]
+
+[[case]]
+id = "four-rooms-in-their-order"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "no finding"
+note = "The rooms of the house are loaded whole and sorted in the code. There are four of them."
+places = [{ file = "wrensdale-ice-house/night/main.py", marker = "def rooms(db: Db) -> list[str]:", span = 4 }]

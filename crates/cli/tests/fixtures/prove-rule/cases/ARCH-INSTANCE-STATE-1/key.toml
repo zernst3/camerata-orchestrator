@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-INSTANCE-STATE-1"
 
-# The rule's text names no severity, only its fields do (medium to high), so none is expected here.
+# The rule's text: "It is high when people can't sign in, a limit or a lock doesn't hold or a file
+# is lost, and medium otherwise." Here members can't sign in with the code that they got.
 [[case]]
 id = "sign-in-codes-in-a-map"
 rule = "ARCH-INSTANCE-STATE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The codes that members get by mail are kept in a variable of the module. template.yaml shows a Lambda function with up to 30 copies, so the copy that checks a code often isn't the one that made it."
 places = [
     { file = "tamarisk-allotments/src/api.ts", marker = "const sentCodes = new Map" },

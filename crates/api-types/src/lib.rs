@@ -100,6 +100,7 @@ pub mod decisions;
 pub mod edits;
 pub mod efficiency;
 pub mod env_file;
+pub mod export_progress;
 pub mod failed_part;
 pub mod features;
 pub mod feedback;

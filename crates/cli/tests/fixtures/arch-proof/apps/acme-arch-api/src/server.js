@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import { config } from "./config.js";
+import { pool } from "./db.js";
 import { requireUser } from "./auth.js";
 import sessionRouter from "./routes/session.js";
 import usersRouter from "./routes/users.js";
@@ -20,6 +21,13 @@ app.use(cookieParser());
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
+});
+
+// The session is a cookie, so a request that changes something has to come from the web app itself.
+const READS = new Set(["GET", "HEAD", "OPTIONS"]);
+app.use("/api", (req, res, next) => {
+  if (READS.has(req.method) || req.get("Origin") === config.webOrigin) return next();
+  res.status(403).json({ error: "This request did not come from the web app." });
 });
 
 app.get("/health", (req, res) => res.json({ ok: true }));
@@ -48,6 +56,19 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: "Something went wrong on our side." });
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`acme-desk-api listening on ${config.port}`);
 });
+
+// pm2 sends SIGINT when it starts a new version, other hosts send SIGTERM. Running requests get
+// ten seconds to finish.
+const STOP_AFTER_MS = 10_000;
+function stop() {
+  setTimeout(() => process.exit(1), STOP_AFTER_MS).unref();
+  server.close(async () => {
+    await pool.end();
+    process.exit(0);
+  });
+}
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);

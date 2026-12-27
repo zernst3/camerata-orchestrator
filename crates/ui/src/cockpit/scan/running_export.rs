@@ -1,0 +1,222 @@
+//! The exports of the app (#1715): where each one is, and what it answered.
+//!
+//! An export of a large inspection takes a while, and nobody has to look at it. So the app holds
+//! what an export says and not its panel: the export runs to its end when the panel goes, and the
+//! panel shows where it is, or why it was refused, when it is back.
+//!
+//! All of it is held by the saved inspection's own id. "The latest" is another inspection as soon
+//! as a new one is saved, and what was said of the old one is not true of it.
+
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use camerata_api_types::export_progress::InspectionExports;
+use camerata_api_types::review_view::WordsLeft;
+use camerata_ui_core::export_progress::{Running, ASK_EVERY, MAY_LEAVE};
+use dioxus::prelude::*;
+
+use super::exports::{export_product_zip, ExportRefusal, ExportedPackage};
+use super::package_place::Waiting;
+use super::{Disposition, InspectionSignal};
+use crate::cockpit::tree::ShellRefresh;
+
+/// What the panel shows of the exports of one inspection.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::cockpit) struct ExportState {
+    /// The export that runs now.
+    pub running: Signal<Option<Running>>,
+    /// The last export's refusal, shown in full until the next export, and read by the "Reinstall
+    /// <tool>" button when it is a changed Typst install (#709, #1115).
+    pub refusal: Signal<Option<String>>,
+    /// How many exports were refused, for the panel that is on the screen by then.
+    pub refused: Signal<u32>,
+    /// #1005: the refusal of an inspection with no key-value record, shown with its action. The
+    /// package and the triage log share it: one record serves every export.
+    pub needs_check: Signal<Option<String>>,
+    /// The places of the last package that still sound like a certificate, until the next export.
+    pub words_left: Signal<Option<WordsLeft>>,
+    /// The package whose chosen place is in a repository, not written yet.
+    pub waiting: Signal<Option<Waiting>>,
+}
+
+impl ExportState {
+    /// Signals of the app, not of the panel that asks for them first.
+    fn of_the_app() -> Self {
+        Self {
+            running: Signal::new_in_scope(None, ScopeId::ROOT),
+            refusal: Signal::new_in_scope(None, ScopeId::ROOT),
+            refused: Signal::new_in_scope(0, ScopeId::ROOT),
+            needs_check: Signal::new_in_scope(None, ScopeId::ROOT),
+            words_left: Signal::new_in_scope(None, ScopeId::ROOT),
+            waiting: Signal::new_in_scope(None, ScopeId::ROOT),
+        }
+    }
+}
+
+/// The exports of the app, by project and inspection. The app holds one.
+#[derive(Clone, Default)]
+pub(in crate::cockpit) struct Exports(Rc<Held>);
+
+#[derive(Default)]
+struct Held {
+    states: RefCell<HashMap<Exported, ExportState>>,
+    last_folder: OnceCell<Signal<Option<PathBuf>>>,
+}
+
+/// The project and the saved inspection of an export; no inspection when the server named none.
+type Exported = (String, Option<String>);
+
+impl Exports {
+    /// What is known of the exports of `inspection`.
+    pub fn of(&self, project_id: &str, inspection: Option<&str>) -> ExportState {
+        *self
+            .0
+            .states
+            .borrow_mut()
+            .entry((project_id.to_string(), inspection.map(str::to_string)))
+            .or_insert_with(ExportState::of_the_app)
+    }
+
+    /// The folder the last package was saved in.
+    pub fn last_folder(&self) -> Signal<Option<PathBuf>> {
+        *self
+            .0
+            .last_folder
+            .get_or_init(|| Signal::new_in_scope(None, ScopeId::ROOT))
+    }
+}
+
+/// Ask the server about the exports of `inspection`, of the latest one without it, or about the one
+/// export called `export`. `None` when it does not answer.
+async fn ask(
+    project_id: &str,
+    inspection: Option<&str>,
+    export: Option<&str>,
+) -> Option<InspectionExports> {
+    let url = format!(
+        "{}/api/projects/{project_id}/product-export/progress",
+        crate::bff_base()
+    );
+    let asked = reqwest::Client::new()
+        .get(url)
+        .query(&[("inspection", inspection), ("export", export)])
+        .send();
+    let answer = asked.await.and_then(reqwest::Response::error_for_status);
+    answer.ok()?.json().await.ok()
+}
+
+/// The own id of the inspection the panel is about: the one that is `opened`, else the project's
+/// latest, which only the server knows.
+pub(super) async fn saved_id(project_id: &str, opened: Option<String>) -> Option<String> {
+    match opened {
+        Some(id) => Some(id),
+        None if project_id.is_empty() => None,
+        None => ask(project_id, None, None).await?.inspection,
+    }
+}
+
+/// [`saved_id`] for as long as the panel is on the screen, asked again when another inspection
+/// takes the place of the one it shows. `None` until the server has answered.
+pub(super) fn use_saved_id(project_id: &str, opened: Option<String>) -> Signal<Option<String>> {
+    let on_screen = try_use_context::<InspectionSignal>();
+    let mut known = use_signal(|| opened.clone());
+    let mut asked = use_hook(|| CopyValue::new(0u32));
+    let project_id = project_id.to_string();
+    use_effect(use_reactive(
+        (&project_id, &opened),
+        move |(project_id, opened)| {
+            if let Some(inspection) = on_screen {
+                let _ = inspection.0.read();
+            }
+            asked += 1;
+            let this_one = *asked.peek();
+            // What was said of the one before never stands here while the server is asked.
+            if *known.peek() != opened {
+                known.set(opened.clone());
+            }
+            spawn(async move {
+                let id = saved_id(&project_id, opened).await;
+                if *asked.peek() == this_one && *known.peek() != id {
+                    known.set(id);
+                }
+            });
+        },
+    ));
+    known
+}
+
+/// An export checks the evidence again and may record holds the gate did not have (#559). When one
+/// is refused, whichever screen started it, the screen that is up now reads the gate again, so the
+/// panel and the table show them.
+pub(super) fn use_reread_after_a_refusal(state: ExportState) {
+    let refresh = try_use_context::<ShellRefresh>();
+    let mut heard = use_hook(|| CopyValue::new(None));
+    use_effect(use_reactive((&state.refused,), move |(refused,)| {
+        let now = (refused, refused());
+        let before = heard.replace(Some(now));
+        if before.is_some_and(|(of, count)| of == refused && count != now.1) {
+            if let Some(mut refresh) = refresh {
+                refresh.0 += 1;
+            }
+        }
+    }));
+}
+
+/// A name for an export that no other window gives one of its own.
+fn name_of_its_own() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let random = || {
+        let hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.finish()
+    };
+    format!("{:016x}{:016x}", random(), random())
+}
+
+/// Ask the server for the package, and say in `state` how far it is until it answers.
+pub(super) async fn export_and_tell(
+    project_id: &str,
+    inspection: Option<&str>,
+    dispositions: &HashMap<String, Disposition>,
+    options: &camerata_ui_core::product_export::ProductExportOptions,
+    state: ExportState,
+) -> Result<ExportedPackage, ExportRefusal> {
+    let name = name_of_its_own();
+    tokio::select! {
+        answer = export_product_zip(project_id, inspection, &name, dispositions, options) => answer,
+        never = tell_progress(project_id, inspection, &name, state) => match never {},
+    }
+}
+
+/// Ask how far the export is, again and again. A question without an answer changes nothing.
+async fn tell_progress(
+    project_id: &str,
+    inspection: Option<&str>,
+    name: &str,
+    state: ExportState,
+) -> std::convert::Infallible {
+    let mut running = state.running;
+    loop {
+        tokio::time::sleep(ASK_EVERY).await;
+        let now = ask(project_id, inspection, Some(name)).await;
+        let known = *running.peek();
+        let next = known.map(|known| known.told(now.and_then(|n| n.running)));
+        if next != known {
+            running.set(next);
+        }
+    }
+}
+
+/// What a running export is doing, under its button.
+#[component]
+pub(super) fn ExportProgressNote(running: Running) -> Element {
+    rsx! {
+        div { class: "export-progress", role: "status", id: "export-progress",
+            p { class: "section-hint", {running.line()} }
+            if running != Running::Saving {
+                p { class: "section-hint", {MAY_LEAVE} }
+            }
+        }
+    }
+}

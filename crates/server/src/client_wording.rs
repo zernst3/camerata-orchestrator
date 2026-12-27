@@ -296,7 +296,10 @@ static PROBLEM_NUMBER: LazyLock<regex::Regex> = LazyLock::new(|| {
         .expect("a fixed pattern")
 });
 
-/// The names of the client's files that `report` prints and that read like a word of ours.
+/// The names of the client's files that `report` prints and that read like a word of ours: the
+/// files of its rows, its dependency files, the files that were not read and the files its notes
+/// name. The release gate takes the same files from the finished package
+/// (`release_gate::text_style::client_paths`).
 pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
     let rows = report.findings.iter().flat_map(|f| {
         std::iter::once(f.path.as_str()).chain(f.also_locations.iter().map(|l| l.path.as_str()))
@@ -307,7 +310,18 @@ pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
             .map(|p| p.path.as_str())
             .chain(c.finder_rows.iter().map(|r| r.path.as_str()))
     });
-    ClientPaths::of(rows.chain(places))
+    let checked = report.ledger.audited_dependency_files().iter();
+    let not_read = report.ledger.input().skipped_files.iter();
+    let in_notes = report
+        .coverage_notes
+        .iter()
+        .flat_map(|n| crate::files_in_notes::files_named_in(&n.message));
+    ClientPaths::of(
+        rows.chain(places)
+            .chain(checked.map(|f| f.path.as_str()))
+            .chain(not_read.map(|f| f.path.as_str()))
+            .chain(in_notes),
+    )
 }
 
 /// `text` with every problem number replaced by the place `place_of` gives for it. A number with no

@@ -5,19 +5,21 @@ twin = "right"
 [[rule]]
 id = "UI-SHARED-STATE-1"
 
-# The rule's text: "A finding is low at most." One of its own examples of the first kind is "the chosen
-# team in a store and in the state of a layout".
+# The rule's text: "It is medium when an action can save, order or pay with the copy that wasn't
+# updated, and low otherwise." One of its own examples of the first kind is "the chosen team in a
+# store and in the state of a layout". Here the order goes to the branch in the store, also when the
+# customer has chosen another one at the top.
 [[case]]
 id = "branch-in-the-store-and-in-the-layout"
 rule = "UI-SHARED-STATE-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "low"
-highest_severity = "low"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The chosen branch is held by the store of the basket and by the state of the page around it. The choice at the top changes only the second, the one in the basket only the first, so the shelves and the order can belong to different branches."
 places = [
-    { file = "larder-lane-shop/src/Shop.tsx", marker = "export function Shop() {", span = 16 },
-    { file = "larder-lane-shop/src/Shop.tsx", marker = "function Basket() {", span = 3 },
+    { file = "larder-lane-shop/src/Shop.tsx", marker = "export function Shop() {", span = 17 },
+    { file = "larder-lane-shop/src/Shop.tsx", marker = "function Basket({ products }: Shelves) {", span = 3 },
     { file = "larder-lane-shop/src/Shop.tsx", marker = "<BranchSelect label=\"Pick up at\"" },
     { file = "larder-lane-shop/src/basket.ts", marker = "branch: BranchId;" },
     { file = "larder-lane-shop/src/basket.ts", marker = "setBranch: (branch: BranchId) => void;" },

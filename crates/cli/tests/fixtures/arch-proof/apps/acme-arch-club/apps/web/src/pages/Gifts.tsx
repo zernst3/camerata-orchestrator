@@ -111,6 +111,7 @@ function CreditForm({ onDone }: { onDone: () => void }) {
   const [amount, setAmount] = useState("5");
   const [done, setDone] = useState(false);
   const give = useAction(async () => {
+    setDone(false);
     await api.post("/gifts/credit", { to: to.trim(), cents: Math.round(Number(amount) * 100) });
     setDone(true);
     onDone();

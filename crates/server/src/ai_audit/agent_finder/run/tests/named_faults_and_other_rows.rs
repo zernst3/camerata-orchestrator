@@ -275,7 +275,7 @@ async fn a_departing_place_that_only_uses_another_way_is_still_a_deviation() {
 }
 
 /// A way that the rule calls always wrong is a fault as a whole, also when no accepted way's text
-/// names one. The low row that the program writes at such a place on its own stays a deviation.
+/// names one. The row that the program writes at such a place on its own is a fault as well.
 #[tokio::test]
 async fn a_problem_at_an_always_wrong_place_keeps_its_severity() {
     let corpus = floor_corpus(NAMES_NONE);
@@ -289,7 +289,25 @@ async fn a_problem_at_an_always_wrong_place_keeps_its_severity() {
         assert_eq!(shipped(&rows, &corpus), vec![row(RULE, severity)]);
         let own = rows.iter().find(|f| f.line == 5).expect("the other place");
         assert_eq!(own.severity, "low");
-        assert!(matches!(own.kind, Some(FindingKind::Deviation(_))));
+        assert_eq!(own.kind, Some(FindingKind::Defect));
+    }
+}
+
+/// The same at a place that no way lists, when the wrong way is the only other one in use. The place
+/// is one of the two that were counted, so no row says that one more place follows it.
+#[tokio::test]
+async fn a_problem_at_an_unlisted_place_of_the_only_other_way_is_a_fault_of_it() {
+    let corpus = floor_corpus(NAMES_NONE);
+    let seen = json!([
+        {"id": "services", "count": 3, "places": [place(1), place(3), place(4)]},
+        {"id": "none", "count": 2, "places": [place(5)]}
+    ]);
+    for label in [RULE, "orders never load"] {
+        let p = told(1, label, "high", "Nobody loads the orders");
+        let rows = review(&corpus, seen.clone(), vec![p], &[], None).await;
+        assert_eq!(shipped(&rows, &corpus), vec![row(RULE, "high")], "{label}");
+        let without_a_place = rows.iter().filter(|f| f.rule_id == RULE && !f.located);
+        assert_eq!(without_a_place.count(), 0, "{label}: {rows:?}");
     }
 }
 

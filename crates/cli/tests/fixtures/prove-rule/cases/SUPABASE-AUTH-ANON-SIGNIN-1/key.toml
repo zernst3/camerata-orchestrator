@@ -5,13 +5,17 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-ANON-SIGNIN-1"
 
-# The rule's text names no severity. "The finding names the policy and says what a guest can do with
-# it", so the first place is the policy. The other two show that guests exist and what they may do.
+# The rule's text: "The finding names the policy and says what a guest can do with it", so the first
+# place is the policy. The other two show that guests exist and what they may do. "It is critical
+# when a guest can reach money, roles or other people's private data, and high otherwise." Reviews
+# are public.
 [[case]]
 id = "guest-writes-a-review"
 rule = "SUPABASE-AUTH-ANON-SIGNIN-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "high"
+highest_severity = "high"
 note = "A guest session may insert a public review, although the app keeps reviews for people with an account and only hides the form."
 places = [
     { file = "crumbtrail/supabase/migrations/20260907081500_crumbtrail.sql", marker = "create policy \"Authors write reviews\"", span = 3 },

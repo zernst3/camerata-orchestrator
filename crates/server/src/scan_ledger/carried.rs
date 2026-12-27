@@ -212,6 +212,7 @@ impl RuleLedgerEntry {
     pub(crate) fn looked_at_and_not_clean(&self) -> bool {
         self.ran
             && self.partial_reason.is_none()
+            && self.unfinished_check.is_none()
             && !self.not_applicable
             && !self.not_recorded_before()
             && (self.judged_not_a_problem

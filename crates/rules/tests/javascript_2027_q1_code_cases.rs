@@ -201,7 +201,7 @@ const SILENT: &[Silent] = &[
         allowed: "imports: [DatePipe]",
         other: "declarations: [Shipped]",
         accepted: "This is a supported choice and no fault, also when some components of the same app are standalone",
-        still_a_fault: "Worth a low note is only a new component declared in an NgModule when all others of the same app are standalone",
+        still_a_fault: "Report nothing by this rule",
     },
     // The length of an expression is a style.
     Silent {

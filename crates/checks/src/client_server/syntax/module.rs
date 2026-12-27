@@ -97,6 +97,9 @@ pub(crate) struct Module<'s> {
     /// Every place a pattern takes a key out: `{ key }` and `{ key: name }`, the node that
     /// receives it.
     taken: HashMap<&'s str, Vec<NodeId>>,
+    /// Every value that an object or a class is written with under a key: `{ key: x }`, `{ key }`
+    /// and the field `key = x`.
+    given: HashMap<&'s str, Vec<NodeId>>,
     /// The places of [`Self::uses`] by what the name stands for there. Built on first use.
     by_name: OnceLock<HashMap<Option<Scoped<'s>>, Vec<NodeId>>>,
 }
@@ -156,6 +159,7 @@ impl<'s> Module<'s> {
             owns: Vec::new(),
             members: HashMap::new(),
             taken: HashMap::new(),
+            given: HashMap::new(),
             by_name: OnceLock::new(),
         };
         module.declare_all();
@@ -197,9 +201,21 @@ impl<'s> Module<'s> {
     fn declare_all(&mut self) {
         for id in self.tree.subtree(self.tree.root()) {
             match self.tree.kind(id) {
-                "identifier" | "shorthand_property_identifier" => {
+                kind @ ("identifier" | "shorthand_property_identifier") => {
                     let name = self.tree.text(id);
                     self.uses.entry(name).or_default().push(id);
+                    if kind == "shorthand_property_identifier" {
+                        self.given.entry(name).or_default().push(id);
+                    }
+                }
+                "pair" | "field_definition" | "public_field_definition" => {
+                    let key = ["key", "property", "name"]
+                        .iter()
+                        .find_map(|field| self.tree.child(id, field));
+                    if let (Some(key), Some(value)) = (key, self.tree.child(id, "value")) {
+                        let key = unquote(self.tree.text(key));
+                        self.given.entry(key).or_default().push(value);
+                    }
                 }
                 "call_expression" | "new_expression" => self.calls.push(id),
                 "jsx_opening_element" | "jsx_self_closing_element" => self.tags.push(id),
@@ -945,6 +961,12 @@ impl<'s> Module<'s> {
         self.taken.get(key).map_or(&[], Vec::as_slice)
     }
 
+    /// Every value that an object or a class of the file is written with under `key`. What an
+    /// assignment gives is in [`Self::members_called`].
+    pub(crate) fn given_as(&self, key: &str) -> &[NodeId] {
+        self.given.get(key).map_or(&[], Vec::as_slice)
+    }
+
     fn by_name(&self) -> &HashMap<Option<Scoped<'s>>, Vec<NodeId>> {
         self.by_name.get_or_init(|| {
             let mut by_name: HashMap<Option<Scoped<'s>>, Vec<NodeId>> = HashMap::new();
@@ -971,6 +993,18 @@ impl<'s> Module<'s> {
             .flatten()
             .copied()
             .filter(|at| self.key_of(self.tree.text(*at), *at).is_none())
+            .collect()
+    }
+
+    /// The places of [`Self::undeclared`] that `counts` accepts. A bundle writes one name in
+    /// thousands of places, so `counts`, the cheaper question, is asked first.
+    pub(crate) fn undeclared_where(
+        &self,
+        name: &str,
+        counts: impl Fn(NodeId) -> bool,
+    ) -> Vec<NodeId> {
+        let uses = self.uses.get(name).into_iter().flatten().copied();
+        uses.filter(|at| counts(*at) && self.key_of(self.tree.text(*at), *at).is_none())
             .collect()
     }
 

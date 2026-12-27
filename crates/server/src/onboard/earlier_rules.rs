@@ -225,7 +225,7 @@ pub(super) fn note_files_checked(
 ) {
     for group in &plan_routes(rules, read, applies_to_routing).groups {
         let kind = match group.scope {
-            Scope::Language(_) => "language",
+            Scope::Language(_) | Scope::Languages { .. } => "language",
             Scope::Declared { .. } => "declared",
             Scope::All | Scope::AllWith(_) => continue,
         };

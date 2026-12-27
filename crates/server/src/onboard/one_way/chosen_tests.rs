@@ -122,6 +122,18 @@ fn a_count_that_can_be_too_high_is_not_given() {
     );
 }
 
+/// A listed place that is not in its file is a question, not a place that was checked.
+#[test]
+fn a_place_that_nobody_could_check_is_not_counted_as_checked() {
+    let mut now = record(&["1.ts", "2.ts", "3.ts"], &["b.ts"], 0);
+    now.options[1].places[0].checked = false;
+    let ways = earlier(vec![], vec![now.clone()]);
+    let rec = one(ways.recommendations(vec![], &[now], &[]));
+    assert_eq!((rec.assessed_sites, rec.other_sites), (Some(3), 0));
+    let said = "3 of the 3 places checked follow \"way a\".";
+    assert_eq!(rec.recommendation_reasoning, said);
+}
+
 #[test]
 fn a_way_that_the_code_does_not_follow_any_more_is_not_chosen() {
     let before = record(&["1.ts", "2.ts"], &[], 0);

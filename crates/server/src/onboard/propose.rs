@@ -20,6 +20,9 @@ mod db_library_inspection_tests;
 mod db_library_tests;
 #[cfg(test)]
 mod general_rules_tests;
+mod platform_files;
+#[cfg(test)]
+mod rule_apps_tests;
 #[cfg(test)]
 mod rule_reach_tests;
 
@@ -28,8 +31,8 @@ pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
         "rs" => "Rust",
-        "ts" | "tsx" => "TypeScript",
-        "js" | "jsx" => "JavaScript",
+        "ts" | "tsx" | "mts" | "cts" => "TypeScript",
+        "js" | "jsx" | "mjs" | "cjs" => "JavaScript",
         "py" => "Python",
         "go" => "Go",
         "cs" => "C#",
@@ -109,7 +112,8 @@ fn detect_frameworks_and_ai(
             if lc.contains("\"react\"") {
                 add("React");
             }
-            if lc.contains("\"vue\"") {
+            // Nuxt is Vue; its package brings Vue along, so an app may not name it.
+            if lc.contains("\"vue\"") || lc.contains("\"nuxt\"") {
                 add("Vue");
             }
             if lc.contains("\"@angular/core\"") {
@@ -168,7 +172,7 @@ fn detect_frameworks_and_ai(
                 add("Firebase");
             }
         }
-        "requirements.txt" | "pyproject.toml" | "Pipfile" => {
+        _ if platform_files::is_python_manifest(file) => {
             if lc.contains("django") {
                 add("Django");
             }
@@ -350,6 +354,11 @@ fn detect_frameworks_and_ai(
         && (lc.contains("service cloud.firestore") || lc.contains("service firebase.storage")))
     {
         add("Firebase");
+    }
+    // Hosting settings, compose files, more CI systems, the settings of AI agents and the other
+    // ways to use Supabase.
+    for label in platform_files::labels(path, file, &lc) {
+        add(label);
     }
     // CI/CD → `ci-cd`:
     if path.contains(".github/workflows/") {
@@ -770,23 +779,38 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     // `ai-app` rules are about AI features in the client's own product code, so they apply to no
     // other repo.
     ("AI app", &["ai-app"]),
+    // `.mcp.json`, `.claude/settings.json` and their like, in any repository.
+    (
+        "AI agent settings",
+        &[platform_files::AGENT_SETTINGS_DOMAIN],
+    ),
     // ── Infrastructure-as-code → `iac` ──────────────────────────────────────────────────────
-    // The eight Terraform security rules live in `iac:terraform`, so a Bicep, Pulumi or
+    // The one general rule on infrastructure files also covers CI workflows, so the CI platforms
+    // below name `iac` too. The eight Terraform security rules live in `iac:terraform`, so a Bicep, Pulumi or
     // CloudFormation repo never selects (or counts) them.
     ("Terraform", &["iac", "iac:terraform"]),
     ("Terragrunt", &["iac", "iac:terraform"]),
     ("Bicep", &["iac"]),
     ("Pulumi", &["iac"]),
     ("CloudFormation", &["iac"]),
+    ("AWS CDK", &["iac"]),
+    ("Kubernetes", &["iac"]),
+    ("Docker Compose", &["iac"]),
+    // `fly.toml`, `render.yaml`, `vercel.json`, `supabase/config.toml` and their like.
+    ("Hosting settings", &["iac"]),
     // ── CI/CD platforms → `ci-cd` ───────────────────────────────────────────────────────────
-    ("GitHub Actions", &["ci-cd"]),
-    ("GitLab CI", &["ci-cd"]),
-    ("CircleCI", &["ci-cd"]),
-    ("Azure Pipelines", &["ci-cd"]),
-    ("Travis CI", &["ci-cd"]),
-    ("Bitbucket Pipelines", &["ci-cd"]),
-    ("Drone CI", &["ci-cd"]),
-    ("Jenkins", &["ci-cd"]),
+    ("GitHub Actions", &["ci-cd", "iac"]),
+    ("GitLab CI", &["ci-cd", "iac"]),
+    ("CircleCI", &["ci-cd", "iac"]),
+    ("Azure Pipelines", &["ci-cd", "iac"]),
+    ("Travis CI", &["ci-cd", "iac"]),
+    ("Bitbucket Pipelines", &["ci-cd", "iac"]),
+    ("Drone CI", &["ci-cd", "iac"]),
+    ("Jenkins", &["ci-cd", "iac"]),
+    ("Gitea Actions", &["ci-cd", "iac"]),
+    ("Forgejo Actions", &["ci-cd", "iac"]),
+    ("Buildkite", &["ci-cd", "iac"]),
+    ("Woodpecker CI", &["ci-cd", "iac"]),
 ];
 
 /// The PARENT of every namespaced domain in `domains`, added in place. A child domain ALWAYS
@@ -1961,6 +1985,23 @@ mod tests {
         ),
         ("Drone CI", ".drone.yml", "kind: pipeline\n"),
         ("Jenkins", "Jenkinsfile", "pipeline { agent any }\n"),
+        ("Gitea Actions", ".gitea/workflows/test.yml", "on: push\n"),
+        (
+            "Forgejo Actions",
+            ".forgejo/workflows/test.yml",
+            "on: push\n",
+        ),
+        ("Buildkite", ".buildkite/pipeline.yml", "steps: []\n"),
+        ("Woodpecker CI", ".woodpecker.yml", "steps: []\n"),
+        ("AWS CDK", "cdk.json", "{ \"app\": \"node bin/app.js\" }"),
+        (
+            "Kubernetes",
+            "deploy/web.yaml",
+            "apiVersion: apps/v1\nkind: Deployment\n",
+        ),
+        ("Docker Compose", "compose.yaml", "services: {}\n"),
+        ("Hosting settings", "fly.toml", "app = \"orders\"\n"),
+        ("AI agent settings", ".mcp.json", "{ \"mcpServers\": {} }"),
         (
             "AI app",
             "package.json",
