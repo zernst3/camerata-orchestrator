@@ -426,7 +426,7 @@ async fn an_unusable_joints_file_gets_one_repair_turn_and_the_run_completes() {
 }
 
 #[tokio::test]
-async fn a_joints_file_broken_twice_gets_one_repair_turn_then_a_failed_part() {
+async fn a_joints_file_broken_in_both_attempts_gets_one_repair_turn_each_then_a_failed_part() {
     let (a, b) = parts(a_own(), vec![]);
     let broken = ScriptStep::Write {
         path: "_camerata/out/problems-1.json".to_string(),
@@ -435,7 +435,11 @@ async fn a_joints_file_broken_twice_gets_one_repair_turn_then_a_failed_part() {
     let joints =
         ScriptedAgent::new(vec![broken.clone()]).with_follow_up(vec![broken], AgentStop::Finished);
     let (_, _, failed, _) = two_part_run(a, b, joints.clone()).await;
-    assert_eq!(joints.messages().len(), 1, "exactly one repair turn");
+    assert_eq!(
+        joints.messages().len(),
+        2,
+        "exactly one repair turn in each of the two attempts"
+    );
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert!(failed[0].pass.contains("joints"), "{failed:?}");
 }

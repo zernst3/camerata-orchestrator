@@ -488,6 +488,25 @@ impl View {
         !self.known_unusable.is_empty() || self.output.problems_files == 0
     }
 
+    /// Why the output of a conversation that ended well cannot be used, after its repair turn.
+    fn unusable_reason(&self) -> Option<String> {
+        if !self.known_unusable.is_empty() {
+            let names: Vec<String> = self
+                .known_unusable
+                .iter()
+                .map(|u| format!("{} {}", u.file, u.reason))
+                .collect();
+            return Some(format!(
+                "the review wrote output that could not be used, even after one request to \
+                 write it again: {}",
+                names.join("; ")
+            ));
+        }
+        (self.output.problems_files == 0).then(|| {
+            "the review wrote no problems file, even after one request to write one".to_string()
+        })
+    }
+
     fn needs_rules_follow_up(&self) -> bool {
         !self.outcome.missing.is_empty() || !self.outcome.not_completed.is_empty()
     }
@@ -834,7 +853,7 @@ pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
     }
 }
 
-fn stop_reason(stop: &AgentStop) -> String {
+pub(super) fn stop_reason(stop: &AgentStop) -> String {
     match stop {
         AgentStop::Finished => String::new(),
         AgentStop::TurnLimit(why) => format!("the review stopped at its turn limit: {why}"),
@@ -842,6 +861,19 @@ fn stop_reason(stop: &AgentStop) -> String {
         AgentStop::Refused(why) => format!("the model refused to review this part: {why}"),
         AgentStop::Failed(why) => format!("the review failed: {why}"),
     }
+}
+
+/// Why the output of a finished conversation cannot be used: the reason for a second attempt.
+pub(super) fn unusable_output(
+    shared: &Shared<'_>,
+    piece: &Piece,
+    room: &Room,
+    not_served: &[NotServed],
+    checklist: &Checklist,
+    runs: &[AgentRun],
+) -> Option<String> {
+    let code = code_for(shared, piece);
+    interpret(room, not_served, checklist, piece, runs, code.as_ref()).unusable_reason()
 }
 
 /// Read the finished conversation into the piece's report: the findings, the checks and every
@@ -961,6 +993,7 @@ pub(super) fn report_of(
     let stopped = runs.iter().find(|r| !r.stop.is_finished());
     let unserved_files: Vec<String> = view.coverage.not_served.keys().cloned().collect();
     let unread_files: Vec<String> = view.unread_sendable.clone();
+    let unusable = view.unusable_reason();
     // The lists of a part that was not read whole hold what was read, and say so.
     report.app_server = view.lists.map(|mut lists| {
         if stopped.is_some() {
@@ -1026,30 +1059,12 @@ pub(super) fn report_of(
             ));
         }
     } else {
-        if !view.known_unusable.is_empty() {
-            let names: Vec<String> = view
-                .known_unusable
-                .iter()
-                .map(|u| format!("{} {}", u.file, u.reason))
-                .collect();
+        if let Some(why) = unusable {
             failures.push(content_failure(
                 shared,
                 index,
                 OUTPUT_NOT_USABLE,
-                format!(
-                    "the review wrote output that could not be used, even after one request to \
-                     write it again: {}",
-                    names.join("; ")
-                ),
-                piece.files.clone(),
-            ));
-        } else if view.output.problems_files == 0 {
-            failures.push(content_failure(
-                shared,
-                index,
-                OUTPUT_NOT_USABLE,
-                "the review wrote no problems file, even after one request to write one"
-                    .to_string(),
+                why,
                 piece.files.clone(),
             ));
         }

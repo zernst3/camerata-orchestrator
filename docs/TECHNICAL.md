@@ -7860,7 +7860,15 @@ never loaded. How that holds depends on the transport.
     attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts
     counts. The run's record names the discarded attempt and why, and when the second attempt fails
     as well, or is not allowed, so does the failure report. The API transport needs none of this: its
-    room answers such a path with "no such file" and the run goes on.
+    room answers such a path with "no such file" and the run goes on. On both transports a piece and
+    the joints call get the same second attempt for another reason: an output file (a problems file,
+    or the joints call's answers to the leads) that cannot be read, and again after the one repair
+    turn, or no problems file at all. The second attempt then replaces the first when its output can
+    be read. Else, and when the stop or the limit does not allow it, the first attempt stays a failed
+    piece with the problems that could be read, and the failure report says what became of the second
+    one. A part gets one second attempt altogether, whichever of the two reasons came first.
+    Open point: the clone judge has no such attempt. A batch whose reply cannot be read, and again
+    after its one repair call, is still a disclosed failure that makes the run incomplete.
 
 ### Secret redaction before the model sees code
 

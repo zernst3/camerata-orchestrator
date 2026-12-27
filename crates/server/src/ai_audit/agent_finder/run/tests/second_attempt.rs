@@ -1,5 +1,5 @@
-//! A part whose agent named a path outside its room is thrown away and run once more, in a fresh
-//! room, before the run gives up on it.
+//! A part whose agent named a path outside its room, or whose output cannot be read after the
+//! request to write it again, is run once more in a fresh room before the run gives up on it.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -333,4 +333,196 @@ async fn a_part_that_fails_for_another_reason_is_not_run_again() {
     ]);
     let (_, _, _, failed, _, _) = go_with(&agent, &capped(50.0), &options()).await;
     assert_eq!((agent.started(), only(&failed).attempts.len()), (1, 1));
+}
+
+fn broken_file() -> ScriptStep {
+    ScriptStep::Write {
+        path: "_camerata/out/problems-2.json".to_string(),
+        text: "{ not json".to_string(),
+    }
+}
+
+/// An attempt that finds one problem at `line` of src/a.rs and writes a second problems file that
+/// cannot be read, also when it is asked again. Each of its two turns costs $1.
+fn unreadable(line: usize) -> ScriptedAgent {
+    let code = format!("fn item_{line}() {{ run({line}); }}");
+    let mut script = good_script(vec![problem(1, "src/a.rs", line, "high", &code)], vec![]);
+    script.push(broken_file());
+    ScriptedAgent::new(script)
+        .with_usage(usage(1.0))
+        .with_follow_up(vec![broken_file()], AgentStop::Finished)
+}
+
+#[tokio::test]
+async fn a_part_whose_output_stays_unreadable_is_run_again_and_counts() {
+    let state = tempfile::tempdir().unwrap();
+    let agent = Attempts::new(vec![unreadable(5), finds(2)]);
+    let meter = capped(50.0);
+    let (rows, _, _, failed, _, extras) = crate::checkpoint::with_run_checkpoints(
+        Some(state.path().to_path_buf()),
+        go_with(&agent, &meter, &options()),
+    )
+    .await;
+
+    assert!(failed.is_empty(), "the part was reviewed: {failed:?}");
+    assert_eq!(agent.started(), 2);
+    assert_eq!(*agent.written_before.lock().unwrap(), vec![0, 0]);
+    assert_eq!(lines(&rows), vec![2], "only the second attempt's problem");
+    assert!((meter.spent_usd() - 3.0).abs() < 1e-9, "both were paid");
+    assert!((wasted(&meter) - 2.0).abs() < 1e-9, "{}", wasted(&meter));
+    let says = |notes: &[String]| {
+        notes
+            .iter()
+            .filter(|n| {
+                n.contains("the first attempt at this part was discarded because")
+                    && n.contains("problems-2.json")
+            })
+            .count()
+    };
+    assert_eq!(says(&extras.notes), 1, "{:?}", extras.notes);
+
+    let again = Attempts::new(vec![]);
+    let (rows, _, _, failed, _, extras) = crate::checkpoint::with_run_checkpoints(
+        Some(state.path().to_path_buf()),
+        go_with(&again, &capped(50.0), &options()),
+    )
+    .await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!((again.started(), lines(&rows)), (0, vec![2]));
+    assert_eq!(says(&extras.notes), 1, "{:?}", extras.notes);
+}
+
+#[tokio::test]
+async fn output_unreadable_in_both_attempts_is_a_failed_part_that_keeps_what_could_be_read() {
+    let agent = Attempts::new(vec![unreadable(5), unreadable(2), finds(2)]);
+    let meter = capped(50.0);
+    let (rows, _, _, failed, _, _) = go_with(&agent, &meter, &options()).await;
+
+    assert_eq!(agent.started(), 2, "never a third attempt");
+    let part = only(&failed);
+    assert_eq!(part.class, FailureClass::Content);
+    assert!(
+        part.reason
+            .contains("A second attempt from the start could not be used either"),
+        "{}",
+        part.reason
+    );
+    assert_eq!(part.attempts.len(), 2, "{:?}", part.attempts);
+    assert!(part.attempts[1].second_try);
+    assert_eq!(lines(&rows), vec![5], "the first attempt's: {rows:?}");
+    assert!((meter.spent_usd() - 4.0).abs() < 1e-9);
+    assert!((wasted(&meter) - 4.0).abs() < 1e-9, "{}", wasted(&meter));
+}
+
+#[tokio::test]
+async fn a_part_gets_one_second_attempt_whatever_the_two_reasons_are() {
+    // First a path outside the room, then output that cannot be read.
+    let agent = Attempts::new(vec![finds(5).with_stop(outside()), unreadable(2), finds(3)]);
+    let (rows, _, _, failed, _, _) = go_with(&agent, &capped(50.0), &options()).await;
+    assert_eq!(agent.started(), 2);
+    let part = only(&failed);
+    assert!(
+        part.reason.contains("problems-2.json") && part.reason.contains("outside the review room"),
+        "{}",
+        part.reason
+    );
+    assert_eq!(lines(&rows), vec![2], "nothing of the discarded: {rows:?}");
+
+    // And the other way round.
+    let agent = Attempts::new(vec![unreadable(5), finds(2).with_stop(outside()), finds(3)]);
+    let (rows, _, _, failed, _, _) = go_with(&agent, &capped(50.0), &options()).await;
+    assert_eq!(agent.started(), 2);
+    let part = only(&failed);
+    assert!(
+        part.reason.contains("problems-2.json") && part.reason.contains("outside the review room"),
+        "{}",
+        part.reason
+    );
+    assert_eq!(lines(&rows), vec![5], "nothing of the discarded: {rows:?}");
+}
+
+#[tokio::test]
+async fn unreadable_output_starts_no_second_attempt_past_the_limit_or_after_a_stop() {
+    let agent = Attempts::new(vec![unreadable(5), finds(2)]);
+    let meter = capped(0.5);
+    let (rows, _, _, failed, _, _) = go_with(&agent, &meter, &options()).await;
+    assert_eq!(agent.started(), 1);
+    let part = only(&failed);
+    assert!(
+        part.reason.contains("problems-2.json")
+            && part
+                .reason
+                .contains("No second attempt was started: the run was paused because"),
+        "{}",
+        part.reason
+    );
+    assert_eq!(lines(&rows), vec![5], "{rows:?}");
+    assert!((meter.spent_usd() - 2.0).abs() < 1e-9);
+
+    let control = Arc::new(RunControl::new());
+    let mut agent = Attempts::new(vec![unreadable(5), finds(2)]);
+    agent.stops = Some(control.clone());
+    let meter = UsageMeter::default();
+    let (_, _, _, failed, _, _) =
+        with_run_control(control, go_with(&agent, &meter, &options())).await;
+    assert_eq!(agent.started(), 1);
+    assert!(
+        only(&failed)
+            .reason
+            .contains("No second attempt was started: the operator stopped this inspection"),
+        "{failed:?}"
+    );
+}
+
+#[tokio::test]
+async fn joints_whose_output_stays_unreadable_get_a_second_attempt_too() {
+    let mut two = options();
+    two.force_pieces = Some(2);
+    two.pieces_in_flight = 1;
+    let good = || {
+        ScriptedAgent::new(vec![
+            out("problems-1.json", &json!([])),
+            out("leads-answers.json", &json!([])),
+        ])
+        .with_usage(usage(1.0))
+    };
+    let broken = |name: &str| {
+        let step = ScriptStep::Write {
+            path: format!("_camerata/out/{name}"),
+            text: "{ not json".to_string(),
+        };
+        ScriptedAgent::new(vec![step.clone()])
+            .with_usage(usage(1.0))
+            .with_follow_up(vec![step], AgentStop::Finished)
+    };
+    for name in ["problems-1.json", "leads-answers.json"] {
+        let (a, b) = super::joints::parts(vec![], vec![]);
+        let agent = Attempts::new(vec![a, b, broken(name), good()]);
+        let meter = capped(50.0);
+        let (_, _, _, failed, _, extras) = go_with(&agent, &meter, &two).await;
+        assert!(failed.is_empty(), "{name}: {failed:?}");
+        assert_eq!(agent.started(), 4, "{name}");
+        assert!((wasted(&meter) - 2.0).abs() < 1e-9, "{name}");
+        assert!(
+            extras.notes.iter().any(|n| n
+                .starts_with("the joints between the parts: the first attempt at this part was")
+                && n.contains(name)),
+            "{name}: {:?}",
+            extras.notes
+        );
+
+        let (a, b) = super::joints::parts(vec![], vec![]);
+        let agent = Attempts::new(vec![a, b, broken(name), broken(name), good()]);
+        let meter = capped(50.0);
+        let (_, _, _, failed, _, _) = go_with(&agent, &meter, &two).await;
+        assert_eq!(agent.started(), 4, "{name}: never a third attempt");
+        let part = only(&failed);
+        assert!(
+            part.reason
+                .contains("A second attempt from the start could not be used either"),
+            "{name}: {}",
+            part.reason
+        );
+        assert!((wasted(&meter) - 4.0).abs() < 1e-9, "{name}");
+    }
 }

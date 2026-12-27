@@ -32,7 +32,7 @@ use super::reply::{
     FINDER_SURE_CAPTURE,
 };
 use super::room::Room;
-use super::{Piece, PieceAgent};
+use super::{AgentRun, Piece, PieceAgent};
 use crate::ai_audit::{FailedPass, FailureClass, RuleRecommendation, UsageMeter};
 use crate::checkpoint::AbsorbedLine;
 use crate::cost_cap::RunControls;
@@ -47,7 +47,7 @@ use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
-use second_attempt::{Discarded, Next};
+use second_attempt::{After, Discarded, Next};
 
 /// Settings of one finder run that are not on [`RunControls`].
 #[derive(Debug, Clone, PartialEq)]
@@ -567,12 +567,27 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             .await;
             let mut room = room;
             let mut discarded: Option<Discarded> = None;
+            let unusable = |room: &Room, runs: &[AgentRun]| {
+                piece::unusable_output(shared, &piece, room, &not_served, &list, runs)
+            };
+            // The first attempt as the failed part it is, when no second one replaced it. Its
+            // turns are recorded as wasted already.
+            let first_stands = |room: &Room, runs: Vec<AgentRun>, after: &After| {
+                let mut report =
+                    piece::report_of(shared, index, &piece, room, &not_served, &list, runs);
+                after.add_to(shared, &mut report.failures);
+                report
+            };
             let first = runs.as_deref().unwrap_or_default();
-            match second_attempt::next(shared, first, &mut permit, true).await {
+            let next = second_attempt::next(shared, first, &mut permit, true, |runs| {
+                unusable(&room, runs)
+            });
+            match next.await {
                 Next::Keep => {}
                 Next::Again(first) => {
-                    room = room.fresh();
-                    runs = piece::converse(
+                    let first_room = room;
+                    room = first_room.fresh();
+                    let second = piece::converse(
                         shared,
                         index,
                         &piece,
@@ -583,7 +598,20 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                         true,
                     )
                     .await;
+                    let first_runs = std::mem::replace(&mut runs, second);
+                    if first.may_stand {
+                        let after =
+                            second_attempt::outcome(shared, &runs, |runs| unusable(&room, runs));
+                        if let Some(after) = after {
+                            let first_runs = first_runs.unwrap_or_default();
+                            return first_stands(&first_room, first_runs, &after);
+                        }
+                    }
                     discarded = Some(first);
+                }
+                Next::Stopped(first, refused) if first.may_stand => {
+                    let after = After::NotStarted(refused.cause);
+                    return first_stands(&room, runs.unwrap_or_default(), &after);
                 }
                 Next::Stopped(first, refused) => {
                     if let Some(m) = shared.meter.filter(|_| !refused.by_operator) {
@@ -1123,6 +1151,11 @@ pub async fn find_repo(
             .get(&key)
             .and_then(|l| serde_json::from_str::<StoredPiece>(&l.text).ok());
         let mut discarded: Option<Discarded> = None;
+        // Why the first attempt stands although its output cannot all be read. Its turns are
+        // recorded as wasted already.
+        let mut after: Option<After> = None;
+        let unusable =
+            |runs: &[AgentRun]| joints::unusable_output(&shared, &input, runs, &adopted_all);
         let (runs, replayed) = match stored {
             Some(s) => {
                 extras.notes.extend(s.discarded);
@@ -1174,11 +1207,22 @@ pub async fn find_repo(
                     Ok(mut permit) => {
                         let mut runs = joints::run_joints(&shared, &input, false).await;
                         let first = runs.as_deref().unwrap_or_default();
-                        match second_attempt::next(&shared, first, &mut permit, false).await {
+                        let next =
+                            second_attempt::next(&shared, first, &mut permit, false, unusable);
+                        match next.await {
                             Next::Keep => {}
                             Next::Again(first) => {
-                                runs = joints::run_joints(&shared, &input, true).await;
-                                discarded = Some(first);
+                                let second = joints::run_joints(&shared, &input, true).await;
+                                if first.may_stand {
+                                    after = second_attempt::outcome(&shared, &second, unusable);
+                                }
+                                if after.is_none() {
+                                    runs = second;
+                                    discarded = Some(first);
+                                }
+                            }
+                            Next::Stopped(first, refused) if first.may_stand => {
+                                after = Some(After::NotStarted(refused.cause));
                             }
                             Next::Stopped(first, refused) => {
                                 failed.push(FailedPass {
@@ -1225,6 +1269,9 @@ pub async fn find_repo(
                 if let Some(d) = &discarded {
                     d.add_to(&mut jr.failures);
                 }
+                if let Some(after) = &after {
+                    after.add_to(&shared, &mut jr.failures);
+                }
                 failed.append(&mut jr.failures);
                 extras.notes.append(&mut jr.notes);
                 joints_findings = std::mem::take(&mut jr.findings);
@@ -1240,7 +1287,7 @@ pub async fn find_repo(
                         }) {
                             store(&shared, &checkpoint_line(options, key, &jr.usage, text));
                         }
-                    } else if let Some(m) = meter {
+                    } else if let Some(m) = meter.filter(|_| after.is_none()) {
                         for usage in &jr.usage {
                             m.record_wasted(Stage::Finder, &piece::response_of(options, usage));
                         }

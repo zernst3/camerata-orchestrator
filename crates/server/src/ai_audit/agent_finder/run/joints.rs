@@ -189,6 +189,18 @@ pub(super) fn unresolved_findings(
         .collect()
 }
 
+/// Why the output of a finished joints call cannot be used: the reason for a second attempt.
+pub(super) fn unusable_output(
+    shared: &Shared<'_>,
+    input: &JointsInput,
+    runs: &[AgentRun],
+    adopted: &HashSet<String>,
+) -> Option<String> {
+    let failures = report_of(shared, input, runs.to_vec(), adopted).failures;
+    let why: Vec<String> = failures.into_iter().map(|f| f.reason).collect();
+    (!why.is_empty()).then(|| why.join("; "))
+}
+
 /// Read the joints agent's output into problems, lead outcomes and failures.
 #[allow(clippy::too_many_lines)]
 pub(super) fn report_of(
@@ -431,8 +443,8 @@ pub(super) async fn run_joints(
     let first = shared.run_shown(&stage, &room, &brief, &limits).await?;
     meter_turns(shared, &first);
     let mut runs = vec![first];
-    // One repair turn for an output that could not be used, as the parts get; a second failure
-    // is a failed part.
+    // One repair turn for an output that could not be used, as the parts get. What is
+    // still unusable after it is the caller's reason for a second attempt.
     let unusable = known_unusable(&runs, &all_files);
     if runs[0].stop.is_finished() && !unusable.is_empty() {
         let turn = FollowUp::text(repair_message(&unusable));
@@ -469,7 +481,14 @@ pub(super) async fn run_joints(
 fn known_unusable(runs: &[AgentRun], all_files: &[String]) -> Vec<reply::Unusable> {
     let (outputs, joined_files) = merged_outputs(runs);
     let out = reply::parse_outputs_joined(&outputs, all_files, &joined_files);
-    out.unusable.into_iter().filter(is_known_file).collect()
+    let leads = reply::parse_leads_answers(out.leads_answers.as_deref(), &[], &[]).unusable;
+    let mut unusable: Vec<reply::Unusable> =
+        out.unusable.into_iter().filter(is_known_file).collect();
+    unusable.extend(leads.map(|reason| reply::Unusable {
+        file: format!("{}leads-answers.json", super::super::room::OUT_DIR),
+        reason,
+    }));
+    unusable
 }
 
 fn is_known_file(u: &reply::Unusable) -> bool {

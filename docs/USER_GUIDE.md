@@ -2519,7 +2519,11 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    reviewed. It is started again by itself, once, in a fresh room, unless you stopped the run or the
    spend limit is reached. Nothing of the first attempt is used, its cost counts, and the run's
    record says that it was discarded and why. If the second attempt does the same, the piece is a
-   failed part.
+   failed part. On every backend, a piece whose list of problems cannot be read, not even after the
+   agent was asked once to write it again, is started again the same way, and so is the look at the
+   joints between the pieces. A piece gets one such second attempt altogether, so what it can cost
+   has a limit. If the second attempt cannot be read either, or may not start, the piece is a failed
+   part and the problems of the first attempt that could be read stay in the report.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
