@@ -385,6 +385,14 @@ pub(crate) mod work {
         SEEN.with(|s| s.set((s.get().0, s.get().1 + 1, s.get().2 + rows)));
     }
 
+    /// Count what a thread that helped this one has `seen`.
+    pub(crate) fn add(seen: (usize, usize, usize)) {
+        SEEN.with(|s| {
+            let now = s.get();
+            s.set((now.0 + seen.0, now.1 + seen.1, now.2 + seen.2));
+        });
+    }
+
     pub(crate) fn reset() {
         SEEN.with(|s| s.set((0, 0, 0)));
     }

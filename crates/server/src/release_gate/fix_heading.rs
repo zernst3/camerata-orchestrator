@@ -14,12 +14,14 @@
 //!
 //! The tickets are not held here: a ticket is written for a Fix and its heading is the Fix's.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use super::archive::xlsx_sheet_grid;
+use super::archive::sheet_grid;
 use super::counts_check::{array_of, column_of, problem, text};
+use super::reading::{count, json_of, Rows, Work};
 use super::Problem;
 use crate::onboard::ScanReport;
 use crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE;
@@ -132,15 +134,16 @@ fn moved(own: &[OwnFix], entries: &Entries, report: &AuditReportJson) -> Vec<Pro
         // A file that cannot be read is refused by the recount.
         let rows = entries
             .get(file)
-            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-            .map(|v| {
-                if v.is_array() {
-                    v
+            .and_then(|b| json_of(b).ok())
+            .map(|doc| {
+                if doc.is_array() {
+                    Rows::of(doc)
                 } else {
-                    v["findings"].clone()
+                    Rows::under(doc, "findings")
                 }
-            });
-        for r in rows.iter().filter_map(Value::as_array).flatten() {
+            })
+            .unwrap_or_default();
+        for r in rows.iter() {
             let (repo, path, line) = place_of(r);
             let (id, rule) = (text(r, "site_id"), text(r, "rule_id"));
             let key = (
@@ -200,9 +203,91 @@ fn place_of(row: &Value) -> Place {
     (text(row, "repo"), text(row, "path"), line.to_string())
 }
 
+/// The fixes of every row of the package, sorted, so a text that names its owner is looked up
+/// among them and not held against each. Worked out for the first text that asks.
+struct Fixes<'a> {
+    rows: &'a [Value],
+    /// The fix of each row.
+    whole: OnceCell<Vec<String>>,
+    /// The fix of each row, and what follows each ": " in one.
+    openings: OnceCell<Vec<String>>,
+}
+
+impl<'a> Fixes<'a> {
+    fn of(rows: &'a [Value]) -> Self {
+        Self {
+            rows,
+            whole: OnceCell::new(),
+            openings: OnceCell::new(),
+        }
+    }
+
+    fn sorted(texts: impl Iterator<Item = String>) -> Vec<String> {
+        let mut texts: Vec<String> = texts.collect();
+        count(Work::RowCompared, texts.len());
+        texts.sort_unstable();
+        texts.dedup();
+        texts
+    }
+
+    fn whole(&self) -> &[String] {
+        self.whole
+            .get_or_init(|| Self::sorted(self.rows.iter().map(fix_of)))
+    }
+
+    /// Whether a text of the sorted `texts` starts with `start`.
+    fn any_starts_with(texts: &[String], start: &str) -> bool {
+        let at = texts.partition_point(|t| t.as_str() < start);
+        texts.get(at).is_some_and(|t| t.starts_with(start))
+    }
+
+    /// Whether the fix of a row [`starts_alike`] with `said`. A row without a fix has none.
+    fn any_alike(&self, said: &str) -> bool {
+        if said.is_empty() {
+            return false;
+        }
+        let whole = self.whole();
+        if Self::any_starts_with(whole, said) {
+            return true;
+        }
+        // A fix `said` starts with sorts at or before `said`, and at or before the greatest of
+        // those there is no longer one than what the two have in common.
+        let mut start = said;
+        loop {
+            count(Work::RowCompared, 1);
+            let at = whole.partition_point(|t| t.as_str() <= start);
+            let Some(fix) = at.checked_sub(1).and_then(|at| whole.get(at)) else {
+                return false;
+            };
+            if fix.is_empty() {
+                return false;
+            }
+            if start.starts_with(fix.as_str()) {
+                return true;
+            }
+            let common = start
+                .char_indices()
+                .zip(fix.chars())
+                .find(|((_, a), b)| a != b)
+                .map_or(fix.len().min(start.len()), |((i, _), _)| i);
+            start = &start[..common];
+        }
+    }
+
+    /// Whether the fix of a row, or what follows a ": " in it, starts with `cut`.
+    fn any_holds(&self, cut: &str) -> bool {
+        let openings = self.openings.get_or_init(|| {
+            Self::sorted(self.whole().iter().flat_map(|fix| {
+                std::iter::once(fix.clone()).chain(after_a_name(fix).map(str::to_string))
+            }))
+        });
+        Self::any_starts_with(openings, cut)
+    }
+}
+
 /// Why `said` may not stand under a heading whose rows are `own`; `None` when it may. `all` are
-/// the rows a text that names its owner is looked up in.
-fn wrong(said: &str, own: &[&Value], all: &[Value], must_say: bool) -> Option<&'static str> {
+/// the fixes a text that names its owner is looked up in.
+fn wrong(said: &str, own: &[&Value], all: &Fixes<'_>, must_say: bool) -> Option<&'static str> {
     let said = printed(said);
     let has_text = own.iter().any(|r| !fix_of(r).is_empty());
     if said.is_empty() {
@@ -223,14 +308,8 @@ fn wrong(said: &str, own: &[&Value], all: &[Value], must_say: bool) -> Option<&'
     // A borrowed text says whose it is, and that row has it.
     let borrowed = |prefix: &str| {
         let rest = said.strip_prefix(prefix)?;
-        Some(all.iter().any(|r| {
-            let fix = fix_of(r);
-            // The owner's name can hold ": " itself, so every one is tried as the end of it.
-            !fix.is_empty()
-                && rest
-                    .match_indices(": ")
-                    .any(|(i, _)| starts_alike(&fix, &rest[i + 2..]))
-        }))
+        // The owner's name can hold ": " itself, so every one is tried as the end of it.
+        Some(after_a_name(rest).any(|text| all.any_alike(text)))
     };
     match borrowed(WRITTEN_FOR).or_else(|| borrowed(ALSO_FLAGGED)) {
         Some(true) => None,
@@ -241,10 +320,7 @@ fn wrong(said: &str, own: &[&Value], all: &[Value], must_say: bool) -> Option<&'
 /// Why the texts of `said` (several, each cut and under the name of its rule; the first name's
 /// opening word is off) may not stand under a heading whose rows are `own`: the first is a text of
 /// those rows, and each other one the text of a row of the package or named in one of theirs.
-fn each_names_its_own(said: &str, own: &[&Value], all: &[Value]) -> Option<&'static str> {
-    let holds = |fix: &str, cut: &str| {
-        fix.starts_with(cut) || after_a_name(fix).any(|part| part.starts_with(cut))
-    };
+fn each_names_its_own(said: &str, own: &[&Value], all: &Fixes<'_>) -> Option<&'static str> {
     let next = format!(" {ALSO_FLAGGED}");
     let mut parts = said.split(next.as_str()).map(printed);
     let first = parts.next().unwrap_or_default();
@@ -256,11 +332,7 @@ fn each_names_its_own(said: &str, own: &[&Value], all: &[Value]) -> Option<&'sta
         return Some("stands over the fix of another problem");
     }
     parts
-        .any(|part| {
-            !texts(&part)
-                .iter()
-                .any(|cut| all.iter().any(|r| holds(&fix_of(r), cut)))
-        })
+        .any(|part| !texts(&part).iter().any(|cut| all.any_holds(cut)))
         .then_some("stands over a second fix that no problem of the package has")
 }
 
@@ -270,7 +342,7 @@ fn starts_alike(fix: &str, said: &str) -> bool {
     !said.is_empty() && (fix.starts_with(said) || said.starts_with(fix))
 }
 
-fn pdf_problems(report: &AuditReportJson, rows: &[Value]) -> Vec<Problem> {
+fn pdf_problems(report: &AuditReportJson, rows: &[Value], fixes: &Fixes<'_>) -> Vec<Problem> {
     // The PDF data marks code with backticks, which it sets as code; the files carry none.
     let mut at: HashMap<(Place, String), Vec<&Value>> = HashMap::new();
     for r in rows {
@@ -283,7 +355,7 @@ fn pdf_problems(report: &AuditReportJson, rows: &[Value]) -> Vec<Problem> {
         let place = (item.repo.clone(), item.path.clone(), item.line.to_string());
         let why = match at.get(&(place, flat(&item.headline))) {
             None => Some("is the heading of no problem at that place"),
-            Some(own) => wrong(&item.what_to_do, own, rows, true),
+            Some(own) => wrong(&item.what_to_do, own, fixes, true),
         };
         if let Some(why) = why {
             out.push(problem(
@@ -296,9 +368,9 @@ fn pdf_problems(report: &AuditReportJson, rows: &[Value]) -> Vec<Problem> {
     out
 }
 
-fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value]) -> Vec<Problem> {
+fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value], fixes: &Fixes<'_>) -> Vec<Problem> {
     // A sheet that cannot be read is refused by the recount.
-    let Ok(grid) = xlsx_sheet_grid(xlsx, v::ALL_PROBLEMS) else {
+    let Ok(grid) = sheet_grid(xlsx, v::ALL_PROBLEMS) else {
         return Vec::new();
     };
     let (Some(id), Some(what)) = (
@@ -325,7 +397,7 @@ fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value]) -> Vec<Problem> 
                 .then_some("does not open with its own fix")
         } else {
             let serious = matches!(text(row, "severity").as_str(), "critical" | "high");
-            wrong(&said, &[row], rows, serious)
+            wrong(&said, &[row], fixes, serious)
         };
         if let Some(why) = why {
             out.push(problem(
@@ -348,12 +420,16 @@ pub(super) fn problems(
     let Ok(rows) = array_of(entries, ALL_FINDINGS_JSON) else {
         return out;
     };
-    out.extend(pdf_problems(report, &rows));
+    let fixes = Fixes::of(&rows);
+    out.extend(pdf_problems(report, &rows, &fixes));
     if let Some(stem) = super::consistency::package_stem(entries) {
         let name = camerata_api_types::package_paths::workbook_name(&stem);
         if let Some(xlsx) = entries.get(&name) {
-            out.extend(sheet_problems(&name, xlsx, &rows));
+            out.extend(sheet_problems(&name, xlsx, &rows, &fixes));
         }
     }
     out
 }
+
+#[cfg(test)]
+mod look_up_tests;

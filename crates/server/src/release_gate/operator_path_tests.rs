@@ -417,8 +417,10 @@ fn a_client_excerpt_with_a_home_style_path_does_not_trip_the_gate() {
 fn the_gate_refuses_a_package_when_the_home_folder_is_not_known() {
     let package = package_of(Vec::new(), &client_options(), |_| {});
     let (_, zip) = released(package);
+    let archive = sweeps::ReadArchive::read(&zip, false);
     let report = audit_zip_with_home(
-        &sweeps::ReadArchive::read(&zip, false),
+        &archive,
+        &sweeps::members_of(&archive),
         None,
         false,
         true,
@@ -426,7 +428,8 @@ fn the_gate_refuses_a_package_when_the_home_folder_is_not_known() {
         &[],
         None,
         &sweeps::Sweeps::default(),
-    );
+    )
+    .run(|_, _| {});
     let problems: Vec<&Problem> = report
         .checks
         .iter()
