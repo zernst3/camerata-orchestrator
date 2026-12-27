@@ -1081,8 +1081,13 @@ impl Seeding {
                 .await?;
         }
         for m in &overlays.merges {
+            let key = key_of(keys, &m.site, "overlays.json merges")?;
+            let seen = self.shown_on(&key, false);
             let req = MergeReq {
-                key: key_of(keys, &m.site, "overlays.json merges")?,
+                seen_decision: Some(seen.decision),
+                replaces: Some(seen.stale).filter(|id| !id.is_empty()),
+                decided_at: String::new(),
+                key,
                 target: key_of(keys, &m.into, "overlays.json merges")?,
                 reason: m.reason.clone(),
                 by: m.by.clone(),
@@ -1124,8 +1129,13 @@ impl Seeding {
             self.decide(d, keys).await?;
         }
         for m in &clean.merges {
+            let key = key_of(keys, &m.site, "clean.json merges")?;
+            let seen = self.shown_on(&key, false);
             let req = MergeReq {
-                key: key_of(keys, &m.site, "clean.json merges")?,
+                seen_decision: Some(seen.decision),
+                replaces: Some(seen.stale).filter(|id| !id.is_empty()),
+                decided_at: String::new(),
+                key,
                 target: key_of(keys, &m.into, "clean.json merges")?,
                 reason: m.reason.clone(),
                 by: m.by.clone(),
@@ -1137,6 +1147,24 @@ impl Seeding {
             self.judge(v, keys).await?;
         }
         Ok(())
+    }
+
+    /// The decision a screen that is up to date shows on the row `key`, and the stale one waiting
+    /// there: what a decision made on that screen sends along (#1713).
+    fn shown_on(&self, key: &str, held: bool) -> SeenMember {
+        let records = self.state.decisions.active(&self.project_id);
+        let decision = camerata_api_types::decisions::effective_by_key(&records)
+            .get(key)
+            .map(|d| d.id.clone());
+        let latest = self.state.inspections().named(&self.project_id, None);
+        let stale = latest.and_then(|latest| {
+            crate::kept_review::stale_waiting_on(&self.state, &self.project_id, &latest.id, key)
+        });
+        SeenMember {
+            decision: decision.unwrap_or_default(),
+            stale: stale.unwrap_or_default(),
+            ..SeenMember::undecided(key, held)
+        }
     }
 
     async fn decide(&self, d: &DecisionSpec, keys: &Keys) -> Result<DecisionRecorded, SeedError> {
@@ -1185,10 +1213,7 @@ impl Seeding {
                 seen_members = tree.map(|t| {
                     t.batch_members(&node.id)
                         .into_iter()
-                        .map(|key| SeenMember {
-                            held: held.contains(&key),
-                            key,
-                        })
+                        .map(|key| self.shown_on(&key, held.contains(&key)))
                         .collect()
                 });
                 (Scope::Node(node.id.clone()), String::new())
@@ -1199,10 +1224,12 @@ impl Seeding {
                 ))
             }
         };
+        // What a screen would show on the site when it is decided.
+        let seen = self.shown_on(&key, false);
         let req = NewDecisionReq {
-            seen_decision: None,
+            seen_decision: Some(seen.decision),
             seen_members,
-            replaces: None,
+            replaces: Some(seen.stale).filter(|id| !id.is_empty()),
             ruling_scope: None,
             scope,
             key,

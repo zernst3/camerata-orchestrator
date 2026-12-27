@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{QueueView, SiteRow};
-use camerata_ui::review_io::{ReviewApi, ReviewWrites, WaitingDecisions};
-use camerata_ui::review_source::{ReviewSource, ReviewSourceError};
+use camerata_ui::review_io::{ReviewApi, ReviewWrites};
+use camerata_ui::review_source::ReviewSourceError;
 use camerata_ui_core::latest_read::LatestReads;
-use camerata_ui_core::tree::state::{TreeIndex, TreeState};
+use camerata_ui_core::tree::state::TreeState;
 use camerata_ui_core::tree::views::Chip;
 use dioxus::prelude::*;
 
@@ -188,51 +188,21 @@ pub(super) fn use_kept_scroll(mut scroll: Signal<(f64, f64)>, drawn: Memo<bool>)
     });
 }
 
-/// How many live records of one row are taken back at most: a row decided again and again keeps
-/// every record it had.
-const RECORDS_AT_MOST: usize = 50;
-
 /// Move a decided row back to Unresolved: take back the record that decides it, and every earlier
-/// record that would decide it again once that one is gone. A record a group decision wrote on the
-/// row is taken back on this row only. Nothing is deleted: the records stay, marked.
+/// record that would decide it again once that one is gone, in one write. A record a group decision
+/// wrote on the row is taken back on this row only. Nothing is deleted: the records stay, marked.
 ///
-/// A decision that `waiting` still has is dropped there. An undo the server does not answer waits
-/// there too, and takes back what is on the row when it is sent.
+/// When the row was decided elsewhere since the table drew it, that decision stays and the answer
+/// says so (#1713).
 ///
 /// `Ok` holds how many records were taken back.
 pub(crate) async fn back_to_unresolved(
-    reads: &dyn ReviewSource,
     writes: &dyn ReviewWrites,
-    waiting: Option<&dyn WaitingDecisions>,
-    index: &TreeIndex,
     row: &SiteRow,
 ) -> Result<usize, ReviewSourceError> {
-    let waits = |key: &str| waiting.filter(|w| w.rows().rows.contains_key(key));
-    if let Some(waiting) = waits(&row.site_key) {
-        waiting.unresolve(&row.site_key);
-        return Ok(1);
-    }
-    let mut now = row.decision.clone();
-    let mut done = 0;
-    let mut last = None;
-    while let Some(decision) = now {
-        if last.as_ref() == Some(&decision.id) || done == RECORDS_AT_MOST {
-            return Err(ReviewSourceError::refused(format!(
-                "The decision on {}:{} could not be taken back. Read the page again and retry.",
-                row.path, row.line
-            )));
-        }
-        writes.revoke_decision(&decision.id).await?;
-        done += 1;
-        last = Some(decision.id);
-        if waits(&row.site_key).is_some() {
-            break;
-        }
-        let node = row.group_path.last().cloned().unwrap_or_default();
-        now = super::locate_site_row(reads, index, &node, &row.rule_id, &row.site_key)
-            .await
-            .map_err(ReviewSourceError::refused)?
-            .and_then(|r| r.decision);
-    }
-    Ok(done)
+    let Some(decision) = &row.decision else {
+        return Ok(0);
+    };
+    let done = writes.revoke_row(&decision.id).await?;
+    Ok(done.revoked.len())
 }

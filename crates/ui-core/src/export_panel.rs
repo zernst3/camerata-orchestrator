@@ -180,6 +180,11 @@ pub const STILL_SAVING: &str =
     "A decision is still being saved. Nothing was exported. Look in the \
      Queue that it is there, then export again.";
 
+/// Why nothing was exported when the stored decisions could not be read just before it.
+pub const DECISIONS_NOT_READ: &str =
+    "The stored decisions could not be read just now, so nobody can say whether the package would \
+     hold the right ones. Nothing was exported. Export again in a moment.";
+
 /// The short message of a refused export. The whole answer stands under the button.
 pub const REFUSED_TOAST: &str = "The export was refused. The reasons are under the export button.";
 

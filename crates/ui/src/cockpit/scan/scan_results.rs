@@ -591,6 +591,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             &rulings,
         )
     };
+    // The ruling the screen shows on a rule's standard, by its id (#1713).
+    let shown_ruling = move |repo: &str, rule_id: &str| -> Option<String> {
+        let read = rulings_res.read();
+        let rulings = read.as_ref()?.as_ref()?;
+        let on_it = |r: &&camerata_api_types::decisions::StandardRuling| {
+            r.repo == repo && r.rule_id.eq_ignore_ascii_case(rule_id)
+        };
+        rulings.iter().rev().find(on_it).map(|r| r.id.clone())
+    };
     let mut queue_rule_filter = use_signal(|| Option::<String>::None);
     let mut processing = use_signal(|| false);
     // The delivery notice under Process (#814): the server refused an Ignore or a Tech debt on a
@@ -653,7 +662,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let decision_banner = use_signal(|| Option::<&'static str>::None);
     let bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
-    let sync_errors = use_signal(Vec::<String>::new);
+    let sync_errors = use_signal(Vec::new);
     // Decisions the store could not be asked to keep: they are on this screen and nowhere else.
     let unsent = use_signal(|| false);
     // Decisions that gave way to a newer one made elsewhere, in words.
@@ -745,6 +754,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         last_known: d.last_known.clone(),
                         stamps: d.pending_stamps.clone(),
                         unanswered: d.unanswered.clone(),
+                        asks: d.waiting_asks.clone(),
                     })
                     .unwrap_or_default();
                 if let Some(d) = draft {
@@ -906,6 +916,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 last_known: queue_state.last_known,
                 pending_stamps: queue_state.stamps,
                 unanswered: queue_state.unanswered,
+                waiting_asks: queue_state.asks,
                 viewed_repo: vr,
                 triage_view: tv,
                 order_preset: op,
@@ -1278,7 +1289,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     let (folder, project_id) = (folder.clone(), project_id.clone());
                     Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
                         let (folder, project_id) = (folder.clone(), project_id.clone());
-                        rule_on(folder, project_id, (repo, rule), action, review_refresh, move |ruled| {
+                        let seen = shown_ruling(&repo, &rule);
+                        rule_on(folder, project_id, (repo, rule), (action, seen), review_refresh, move |ruled| {
                             if let Err(msg) = ruled {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
                             }
@@ -1355,10 +1367,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         for text in gave_way() {
             div { class: "decisions-error", role: "alert", "{text}" }
         }
-        // Changes the store refused. They stay in the saved review and are not exported.
-        for text in sync_errors() {
-            div { class: "decisions-error", role: "alert", "{text}" }
-        }
+        NotTakenLines { lines: sync_errors, desk }
         // Row-detail modal: hosted here, at the results-subtree root, so it is NOT a
         // sibling of the chorale table (see RuleDetailModal for why).
         RuleDetailModal {}
@@ -1444,8 +1453,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             return;
                         };
                         let (folder, project_id) = (folder.clone(), project_id.clone());
+                        let seen = shown_ruling(&req.repo, &req.rule_id);
                         let standard = (req.repo, req.rule_id);
-                        rule_on(folder, project_id, standard, action, review_refresh, move |ruled| match ruled {
+                        rule_on(folder, project_id, standard, (action, seen), review_refresh, move |ruled| match ruled {
                             Ok(()) => hub_open.set(None),
                             Err(msg) => crate::toast::push_toast(
                                 toasts,
@@ -2877,12 +2887,13 @@ pub(super) fn QueueIntro() -> Element {
 
 /// Ask the server to record a ruling on the standard of one rule (`(repo, rule)`), then read the
 /// review and the rulings again (the table, the export line and the controls follow it). `Err` is
-/// the server's reason, for a toast. An export waits for the ruling.
+/// the server's reason, for a toast. An export waits for the ruling. With `action` comes the ruling
+/// the screen showed: when another one is in force the server refuses, and the screen reads it.
 fn rule_on(
     folder: AppFolder,
     project_id: String,
     (repo, rule_id): (String, String),
-    action: super::queue_table::RulingAction,
+    (action, seen): (super::queue_table::RulingAction, Option<String>),
     mut refresh: Signal<u32>,
     mut ruled: impl FnMut(Result<(), String>) + 'static,
 ) {
@@ -2890,9 +2901,12 @@ fn rule_on(
     let (project, rule) = (project_id.clone(), rule_id.clone());
     crate::cockpit::tree::run_to_the_end_of(
         &project,
-        async move { super::wire::post_ruling(&folder, &project_id, &repo, &rule_id, &action).await },
+        async move {
+            super::wire::post_ruling(&folder, &project_id, &repo, &rule_id, &action, seen).await
+        },
         move |answer| {
-            if answer.is_ok() {
+            let changed = camerata_api_types::decisions::RULING_CHANGED_MESSAGE;
+            if answer.as_ref().err().is_none_or(|why| why == changed) {
                 refresh += 1;
             }
             ruled(answer);

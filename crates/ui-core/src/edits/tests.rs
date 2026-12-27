@@ -531,7 +531,7 @@ fn merge_keeps_the_row() {
     let Ok(DetailWrite::Decision { req, done }) = commit(&mode, row, &ctx, "insp-1") else {
         panic!("a merge is a decision");
     };
-    assert_eq!(req.scope, Scope::Site);
+    assert_eq!(req.scope, camerata_api_types::decisions::Scope::Site);
     assert_eq!(req.key, row.site_key, "the merged row is the one decided");
     assert_eq!(
         req.state,
@@ -550,7 +550,7 @@ fn merge_keeps_the_row() {
         id: "dec-1".into(),
         state: DecisionState::MergedInto(target.site_key.clone()),
         reason: "same helper".into(),
-        scope: Scope::Site,
+        scope: camerata_api_types::decisions::Scope::Site,
         inherited_from: None,
         decided_by: "zach".into(),
         decided_at: "2026-11-04T09:00:00Z".into(),
@@ -1022,7 +1022,7 @@ fn stale_reapply_posts_a_new_record_and_discard_revokes() {
     let stale = row.stale_decision.clone().unwrap();
     // Reapply: a NEW site-scope decision on the row's own key, with the same state and reason.
     let req = reapply_decision_request(&row, "insp-2").unwrap();
-    assert_eq!(req.scope, Scope::Site);
+    assert_eq!(req.scope, camerata_api_types::decisions::Scope::Site);
     assert_eq!(req.key, row.site_key);
     assert_eq!(req.state, stale.state);
     assert_eq!(req.reason, stale.reason);

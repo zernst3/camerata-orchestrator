@@ -970,6 +970,7 @@ mod kept_own {
     fn the_offer_after_a_group_decision_applies_or_dismisses() {
         OFFER.with(|o| {
             *o.borrow_mut() = Some(KeptOffer {
+                seen: Vec::new(),
                 decision_id: "dec-000009".to_string(),
                 count: 1,
                 major: vec![MajorRow {
@@ -1036,14 +1037,15 @@ mod kept_own {
             let log = writes.log.borrow();
             assert_eq!(log.len(), 1, "a group decision writes only the decision");
         }
-        let applied =
-            camerata_ui::review_io::ReviewWrites::apply_to_kept(&writes, &recorded.decision.id)
-                .await
-                .unwrap();
-        assert_eq!(applied.inherited_count, 2);
+        let id = recorded.decision.id.as_str();
+        let seen = camerata_ui_core::tree::batch::kept_as_seen(&plan, &recorded.decision.kept_own);
+        let applied = camerata_ui::review_io::ReviewWrites::apply_to_kept(&writes, id, seen)
+            .await
+            .unwrap();
+        assert_eq!(applied, 2);
         assert!(matches!(
             writes.log.borrow().last(),
-            Some(Written::ApplyToKept(id)) if *id == recorded.decision.id
+            Some(Written::ApplyToKept(id, seen)) if *id == recorded.decision.id && seen.len() == 2
         ));
     }
 }

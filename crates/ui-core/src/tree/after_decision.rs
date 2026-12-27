@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use camerata_api_types::decisions::Decision;
+use camerata_api_types::decisions::{Decision, DecisionState};
 use camerata_api_types::review_view::{DecisionView, SiteRow};
 
 use super::state::{Load, TreeRef, TreeState};
@@ -140,7 +140,7 @@ impl TreeState {
                 for row in rows.filter(|r| left.contains_key(&r.site_key)) {
                     any = true;
                     if row.decision.is_some() && !decided(&row.site_key) {
-                        Arc::make_mut(row).decision = None;
+                        put_waiting(Arc::make_mut(row), &None);
                     }
                 }
                 if any {
@@ -189,11 +189,17 @@ pub struct Waits {
     pub refused: HashMap<String, String>,
 }
 
-/// Put the waiting decision `d` on `row`. The reviewer decided it on the row itself, and a group
-/// decision must know that also while the server does not.
+/// Put the waiting decision `d` on `row`. When the reviewer decided it on the row itself, a group
+/// decision must know that also while the server does not. A row points to the one it was merged into
+/// only while the merge is what stands on it.
 pub fn put_waiting(row: &mut SiteRow, d: &Option<DecisionView>) {
+    let into = d.as_ref().and_then(|d| match &d.state {
+        DecisionState::MergedInto(key) => Some(key),
+        _ => None,
+    });
+    row.merged_into = row.merged_into.take().filter(|m| Some(&m.key) == into);
     row.decision.clone_from(d);
-    row.decided_alone |= d.is_some();
+    row.decided_alone |= d.as_ref().is_some_and(|d| d.inherited_from.is_none());
 }
 
 /// What was sent for a group.
