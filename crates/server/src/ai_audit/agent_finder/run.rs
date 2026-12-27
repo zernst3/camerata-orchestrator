@@ -41,7 +41,7 @@ use crate::scan_ledger::{ScanLedger, StageAccounting, StageSample};
 use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
-use camerata_api_types::audit::RuleConvention;
+use camerata_api_types::audit::{DeviationKind, FindingKind, RuleConvention};
 use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
@@ -693,31 +693,71 @@ fn cited_rules(f: &Finding) -> Vec<String> {
     rules
 }
 
-/// The severity `f` ends up with under `rule`: what the words in it and the rule's bounds make of
-/// its own one.
-fn severity_under(f: &Finding, rule: &str, corpus: &camerata_rules::RuleSet) -> String {
+/// Whether the place of `f` departs from the standard of `rule`. Filed there it is a deviation, unless
+/// it reports a fault: see [`crate::conventions::tag`].
+fn departs_from(
+    f: &Finding,
+    rule: &str,
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+) -> bool {
+    use crate::conventions::{is_named_fault_of, row_status, usable_standard};
+    !is_named_fault_of(f, rule)
+        // `row_status` alone says that a row under a rule judged by its own standard departs, also
+        // where the agent listed the place under that standard.
+        && !leaves_rule(f, rule, records, open_choices)
+        && record_of(rule, records).is_some_and(|c| {
+            usable_standard(c).is_some()
+                && row_status(c, &c.standard, f) == camerata_api_types::audit::PlaceStatus::Departs
+        })
+}
+
+/// How severe `f` ends up under `rule`, 0 for critical: what the words in it and the rule's bounds
+/// make of its own severity. The severity of a deviation stops at the rule's ceiling for one, which is
+/// medium unless the rule says otherwise.
+fn rank_under(f: &Finding, rule: &str, as_deviation: bool, corpus: &camerata_rules::RuleSet) -> u8 {
     let mut row = f.clone();
     row.rule_id = rule.to_string();
+    let is_deviation = as_deviation && !crate::ai_audit::is_objective_fault_row(&row);
+    if is_deviation {
+        row.kind = Some(FindingKind::Deviation(DeviationKind {
+            deviating_sites: 1,
+            assessed_sites: None,
+            convention_option_id: None,
+            convention_label: String::new(),
+            standard_source: None,
+            differs_from_default: None,
+            following_sites: None,
+        }));
+    }
     let rated = crate::ai_audit::apply_severity_ceiling_rules(
         crate::ai_audit::apply_severity_calibration_rules(vec![row]),
     );
-    rated.first().map_or_else(String::new, |row| {
-        crate::severity_bounds::bounded_severity(row, Some(corpus))
+    rated.first().map_or(u8::MAX, |row| {
+        severity_rank(&crate::severity_bounds::bounded_severity(row, Some(corpus)))
     })
 }
 
 /// Mark each problem that reports a fault of a rule with several accepted ways, and not the use of
-/// a way, so that it stays under the rule ([`FINDER_NAMED_FAULT_CAPTURE`]). Both sides have to say
-/// so:
+/// a way, so that it stays under the rule and is no deviation ([`FINDER_NAMED_FAULT_CAPTURE`]).
+/// Both sides have to say so:
 ///
 /// - the agent: it cited the rule, which it does only for a problem that breaks it, and it did not
 ///   say that the place only uses another accepted way;
-/// - the rule: its own text names a fault ([`crate::choice_rules::names_a_fault`]). When the text
-///   names none, the problem still has to carry the rule's id as its label and stand at a place
-///   that the agent listed under no way: code that needs one of the ways and uses none.
+/// - the rule: its own text names a fault ([`crate::choice_rules::names_a_fault`]), or the place
+///   uses a way that the rule calls always wrong. When neither holds, the problem still has to carry
+///   the rule's id as its label and stand at a place that the agent listed under no way: code that
+///   needs one of the ways and uses none.
 ///
-/// A problem that would end up less severe under the rule than without it is not marked. Runs
-/// before [`rekey_non_departing`]; `findings` and `problems` are in the same order.
+/// Whether the place departs from the standard is another question and decides nothing here: a named
+/// fault at a departing place is as severe as one anywhere else. Two things come first:
+///
+/// - a problem that also breaks another rule it was cited to belongs under that one and is not
+///   marked. At a departing place, where it would otherwise stay under this rule as a deviation, it
+///   is moved there, unless it would be less severe there than here;
+/// - a problem that would end up less severe under the rule than without it is not marked.
+///
+/// Runs before [`rekey_non_departing`]; `findings` and `problems` are in the same order.
 fn mark_named_faults(
     findings: &mut [Finding],
     problems: &[Problem],
@@ -738,32 +778,71 @@ fn mark_named_faults(
         }
         let label = p.label.trim().to_ascii_uppercase();
         let cited = cited_rules(f);
-        for (i, rule) in cited.iter().enumerate() {
-            if !leaves_rule(f, rule, records, open_choices) {
+        for rule in &cited {
+            let departs = departs_from(f, rule, records, open_choices);
+            if !departs && !leaves_rule(f, rule, records, open_choices) {
                 break;
             }
             let of_another_rule = label != *rule && adopted.contains(&label);
             let is_named = corpus
                 .get_by_id(rule)
                 .is_some_and(crate::choice_rules::names_a_fault);
-            let uses_no_way = label == *rule && !under_accepted_way(f, rule, records);
-            if !open_choices.contains(rule) || of_another_rule || !(is_named || uses_no_way) {
-                continue;
-            }
-            let otherwise = cited[i + 1..]
+            let uses_no_way = label == *rule && uses_no_way(f, rule, departs, records);
+            let is_wrong = record_of(rule, records)
+                .is_some_and(|c| crate::conventions::is_at_a_wrong_way(f, c));
+            let is_fault = open_choices.contains(rule) && (is_named || is_wrong || uses_no_way);
+            // Where the problem goes when it leaves this rule ([`rekey_non_departing`]).
+            let next = cited
                 .iter()
-                .find(|r| adopted.contains(*r) && !leaves_rule(f, r, records, open_choices))
-                .cloned()
-                .unwrap_or_else(|| made_up_id(&p.label));
-            let rank = |rule: &str| severity_rank(&severity_under(f, rule, corpus));
-            // 0 is critical.
-            if rank(rule) <= rank(&otherwise) {
-                f.captures
-                    .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                .filter(|r| *r != rule && adopted.contains(*r))
+                .find(|r| !leaves_rule(f, r, records, open_choices));
+            let fits_next = next.filter(|r| !departs_from(f, r, records, open_choices));
+            if let (true, Some(other)) = (is_fault, fits_next) {
+                if !departs {
+                    break;
+                }
+                let here = rank_under(f, rule, of_another_rule, corpus);
+                if rank_under(f, other, false, corpus) <= here {
+                    f.also_matches.retain(|r| r != other);
+                    f.also_matches.push(rule.clone());
+                    f.rule_id = other.clone();
+                    break;
+                }
+            }
+            if is_fault && !of_another_rule {
+                let without = match next {
+                    _ if departs => rank_under(f, rule, true, corpus),
+                    Some(other) => rank_under(f, other, true, corpus),
+                    None => rank_under(f, &made_up_id(&p.label), false, corpus),
+                };
+                if rank_under(f, rule, false, corpus) <= without {
+                    f.captures
+                        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                    break;
+                }
+            }
+            if departs {
                 break;
             }
         }
     }
+}
+
+/// Whether the agent listed the place of `f` under no way of `rule`. At a place that departs from
+/// the standard the ways are read apart: [`follows_accepted_way`] says no there.
+fn uses_no_way(f: &Finding, rule: &str, departs: bool, records: &[RuleConvention]) -> bool {
+    if !departs {
+        return !under_accepted_way(f, rule, records);
+    }
+    record_of(rule, records).is_some_and(|c| {
+        crate::conventions::option_of_row(f, c).1 == camerata_api_types::audit::OptionBasis::Unknown
+    })
+}
+
+fn record_of<'a>(rule: &str, records: &'a [RuleConvention]) -> Option<&'a RuleConvention> {
+    records
+        .iter()
+        .find(|c| c.rule_id.eq_ignore_ascii_case(rule))
 }
 
 /// Move each agent problem that is not a departure from the standard of the rule it is keyed to
