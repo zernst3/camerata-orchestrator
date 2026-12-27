@@ -2,9 +2,9 @@
 //! as it was before the gate read a package side by side (#1715).
 //!
 //! The texts in `export_faults/` were recorded with the gate as it was before that change
-//! (commit 09523b49). `CAMERATA_RECORD_FAULTS=1` writes them again, which is right only when a
-//! check itself changes. `FINDINGS=3000` takes a package of another size, whose texts have to be
-//! recorded first.
+//! (commit 09523b49, and 065efdc1 when its checks joined). `CAMERATA_RECORD_FAULTS=1` writes them
+//! again, which is right only when a check itself changes. `FINDINGS=3000` takes a package of
+//! another size, whose texts have to be recorded first.
 
 use std::fmt::Write as _;
 

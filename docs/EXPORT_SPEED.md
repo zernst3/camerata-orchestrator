@@ -55,6 +55,20 @@ table is the second.
 The package is the same byte for byte as the one from before, apart from the commit of the build it
 names. The time of the package was held still for the comparison.
 
+### With the client package of PR 1852 joined
+
+That work changed the files of the package and added checks to the gate, so both sides were measured
+again on it, three runs each:
+
+| | Seconds |
+|---|---|
+| The package work with the gate as it was (commit 065efdc1) | 55.6, 65.2, 60.7 |
+| The same with this change | 13.8, 13.5, 12.8 |
+
+The second of the three: writing the files 8.0, first zip and first pass 2.8, Typst and the second zip
+1.9, second pass 0.8. The two packages hold the same 23 files in the same order, and they differ only
+in the commit of the build that `inspection.json` and `manifest.json` name.
+
 What changed:
 
 - **One reading of each file.** Every check gets the same parsed JSON, the same CSV rows and the same
