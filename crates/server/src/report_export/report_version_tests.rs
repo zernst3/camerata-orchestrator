@@ -83,7 +83,7 @@ fn every_manifest_states_the_version_and_both_dates_and_only_an_internal_one_the
     );
     let lines = provenance.readme_lines();
     assert!(
-        lines.contains("Report version: 2, dated 2026-12-01 09:05 UTC\n"),
+        lines.contains("Report version: 2, inspection finished 2026-12-01 09:05 UTC\n"),
         "{lines}"
     );
     assert!(
@@ -94,7 +94,7 @@ fn every_manifest_states_the_version_and_both_dates_and_only_an_internal_one_the
     let manifest = provenance.inspection_json();
     assert_eq!(manifest["replaces_report_seal"], version().replaces_seal);
     assert!(provenance.readme_lines().contains(&format!(
-        "Report version: 2, dated 2026-12-01 09:05 UTC, replacing the version sealed {}\n",
+        "Report version: 2, inspection finished 2026-12-01 09:05 UTC, replacing the version sealed {}\n",
         version().replaces_seal
     )));
 }
@@ -153,8 +153,9 @@ fn version_one_states_its_version_and_both_dates_even_on_the_same_day() {
     // inspection's start.
     assert!(
         template.contains(
-            "[*Report version*], [#d.cover.report_version, sealed #d.cover.version_dated]"
-        ) && template.contains("[*Inspection started*], [#d.cover.generated_at]"),
+            "[*Report version*], [#d.cover.report_version, inspection finished #d.cover.version_dated]"
+        ) && template.contains("[*Inspected on*], [#d.cover.generated_at]")
+            && template.contains("[*Package made on*], [#d.cover.package_made_on]"),
         "the cover prints both rows for every version, each naming its date"
     );
 }
@@ -217,7 +218,11 @@ fn the_release_gate_refuses_a_version_or_a_date_that_disagrees() {
         crate::release_gate::verify_readme_provenance(text, &manifest)
             .into_iter()
             .map(|p| format!("{p:?}"))
-            .filter(|p| p.contains("Report version") || p.contains("Inspection date"))
+            .filter(|p| {
+                ["Report version", "Inspection date", "Package made on"]
+                    .iter()
+                    .any(|what| p.contains(what))
+            })
             .count()
     };
     assert_eq!(readme_problems(&readme), 0, "{readme}");
@@ -236,21 +241,26 @@ fn the_release_gate_refuses_a_version_or_a_date_that_disagrees() {
     assert!(readme_problems(&tampered) > 0, "{tampered}");
     let tampered = readme.replace("Inspection date: ", "Inspection date: 1999-01-01 ");
     assert!(readme_problems(&tampered) > 0, "{tampered}");
+    let tampered = readme.replace("Package made on: ", "Package made on: 1999-01-01 ");
+    assert!(readme_problems(&tampered) > 0, "{tampered}");
+    let mut other = manifest.clone();
+    other["inspection"]["package_made_on"] = serde_json::json!("2026-12-02 00:00 UTC");
+    assert!(!crate::release_gate::version_date_problems(&data, &other).is_empty());
 }
 
-/// The PO's 2026-12-02 ruling on #646: the closing block prints the sealed date of the version it
-/// closes, on every version, from the same field as the cover's "dated" line. The code records no
-/// separate review date, so there is no other date to print. (#1107: "reviewed", not "signed off".)
+/// The closing block says who reviewed the report, so it prints the day the package was made with
+/// their decisions, from the same field as the cover's line, and not the day the inspection ran or
+/// finished. (#1107: "reviewed", not "signed off".)
 #[test]
-fn the_closing_block_prints_the_version_date_the_cover_and_manifest_read() {
+fn the_closing_block_prints_the_day_the_package_was_made() {
     let template = include_str!("../../templates/audit_report.typ");
     let at = template
         .find("Prepared and reviewed by:")
         .expect("the closing block");
     let block = &template[at..at + 300];
     assert!(
-        block.contains("#d.cover.version_dated") && !block.contains("#d.cover.generated_at"),
-        "the closing block reads the version date: {block}"
+        block.contains("#d.cover.package_made_on") && !block.contains("#d.cover.generated_at"),
+        "the closing block reads the day the package was made: {block}"
     );
 }
 

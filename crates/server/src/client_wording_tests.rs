@@ -25,7 +25,7 @@ fn row(path: &str, line: usize, detail: &str) -> Finding {
 }
 
 /// A report whose one rule group and two rows hold the AI texts `change` puts in them.
-fn report(change: impl FnOnce(&mut Vec<Finding>, &mut ReviewTree)) -> SealedReport {
+pub(super) fn report(change: impl FnOnce(&mut Vec<Finding>, &mut ReviewTree)) -> SealedReport {
     let mut findings = vec![
         row(
             "src/a.ts",
@@ -47,7 +47,7 @@ fn report(change: impl FnOnce(&mut Vec<Finding>, &mut ReviewTree)) -> SealedRepo
     report.seal()
 }
 
-fn group(tree: &mut ReviewTree) -> &mut TreeNode {
+pub(super) fn group(tree: &mut ReviewTree) -> &mut TreeNode {
     let mut groups = tree
         .nodes
         .iter_mut()
@@ -63,7 +63,7 @@ fn exported(sealed: &SealedReport, edits: &[Edit]) -> (ScanReport, Vec<WordToCha
     (report.clone(), listed)
 }
 
-fn edit(key: &str, field: EditField, new: &str, fingerprint: String) -> Edit {
+pub(super) fn edit(key: &str, field: EditField, new: &str, fingerprint: String) -> Edit {
     Edit {
         id: format!("edit-{key}-{}", field.wire_name()),
         key: key.to_string(),
@@ -350,7 +350,7 @@ async fn a_word_never_stops_the_package_and_is_named_until_it_is_changed_or_acce
     }
 }
 
-fn record(shown: &str, new: Option<&str>) -> ClientText {
+pub(super) fn record(shown: &str, new: Option<&str>) -> ClientText {
     ClientText {
         shown: shown.to_string(),
         new: new.map(str::to_string),

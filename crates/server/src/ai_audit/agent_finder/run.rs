@@ -15,6 +15,7 @@ mod joints;
 mod piece;
 mod plan;
 mod rating;
+mod second_attempt;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +47,7 @@ use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
+use second_attempt::{Discarded, Next};
 
 /// Settings of one finder run that are not on [`RunControls`].
 #[derive(Debug, Clone, PartialEq)]
@@ -490,6 +492,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 &list,
                 stored.runs,
             );
+            report.notes.extend(stored.discarded);
             report.replayed = true;
             report
         }
@@ -514,7 +517,20 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             report
         }
         Work::Fresh(_) => {
-            let _permit = match shared.meter {
+            let not_run = |m: &UsageMeter| {
+                m.record_not_run(crate::cost_cap::NotRunPass {
+                    repo: shared.repo.to_string(),
+                    group: "agent finder".to_string(),
+                    chunk: index + 1,
+                    n_chunks: shared.n_pieces,
+                    rule_batch: 1,
+                    n_rule_batches: 1,
+                    rule_ids: list.rule_ids().iter().map(|r| (*r).to_string()).collect(),
+                    files: piece.files.clone(),
+                    class: FailureClass::SpendLimit,
+                });
+            };
+            let mut permit = match shared.meter {
                 Some(m) => match if m.projection_stops_piece() {
                     // The projected total is over the approved amount: the spend limit's own
                     // stop, with its own reason (see `crate::cost_checkpoint`).
@@ -524,17 +540,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 } {
                     Ok(p) => Some(p),
                     Err(crate::ai_audit::CapReached) => {
-                        m.record_not_run(crate::cost_cap::NotRunPass {
-                            repo: shared.repo.to_string(),
-                            group: "agent finder".to_string(),
-                            chunk: index + 1,
-                            n_chunks: shared.n_pieces,
-                            rule_batch: 1,
-                            n_rule_batches: 1,
-                            rule_ids: list.rule_ids().iter().map(|r| (*r).to_string()).collect(),
-                            files: piece.files.clone(),
-                            class: FailureClass::SpendLimit,
-                        });
+                        not_run(m);
                         return piece::not_run_report(
                             shared,
                             index,
@@ -553,27 +559,82 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 read_pages,
                 piece::estimate_usd(&shared.options.model, lines),
             );
-            let runs =
-                match piece::converse(shared, index, &piece, &room, &not_served, &list, &limits)
-                    .await
-                {
-                    Ok(runs) => runs,
-                    Err(e) => {
-                        if let Some(m) = shared.meter {
-                            m.record_failed(Stage::Finder, &e);
-                        }
-                        return piece::unstarted_report(
-                            shared,
-                            index,
-                            &piece,
-                            &list,
-                            crate::ai_audit::classify_pass_error(&e),
-                            e.to_string(),
-                            camerata_llm::failure::attempts_of(&e),
-                        );
+            let mut runs = piece::converse(
+                shared,
+                index,
+                &piece,
+                &room,
+                &not_served,
+                &list,
+                &limits,
+                false,
+            )
+            .await;
+            let mut room = room;
+            let mut discarded: Option<Discarded> = None;
+            let first = runs.as_deref().unwrap_or_default();
+            match second_attempt::next(shared, first, &mut permit, true).await {
+                Next::Keep => {}
+                Next::Again(first) => {
+                    room = room.fresh();
+                    runs = piece::converse(
+                        shared,
+                        index,
+                        &piece,
+                        &room,
+                        &not_served,
+                        &list,
+                        &limits,
+                        true,
+                    )
+                    .await;
+                    discarded = Some(first);
+                }
+                Next::Stopped(first, refused) => {
+                    if let Some(m) = shared.meter.filter(|_| !refused.by_operator) {
+                        not_run(m);
                     }
-                };
-            let report = piece::report_of(shared, index, &piece, &room, &not_served, &list, runs);
+                    let mut report = piece::unstarted_report(
+                        shared,
+                        index,
+                        &piece,
+                        &list,
+                        refused.class,
+                        refused.reason(),
+                        Vec::new(),
+                    );
+                    first.add_to(&mut report.failures);
+                    return report;
+                }
+            }
+            let mut report = match runs {
+                Ok(runs) => {
+                    piece::report_of(shared, index, &piece, &room, &not_served, &list, runs)
+                }
+                Err(e) => {
+                    if let Some(m) = shared.meter {
+                        m.record_failed(Stage::Finder, &e);
+                    }
+                    let mut report = piece::unstarted_report(
+                        shared,
+                        index,
+                        &piece,
+                        &list,
+                        crate::ai_audit::classify_pass_error(&e),
+                        e.to_string(),
+                        camerata_llm::failure::attempts_of(&e),
+                    );
+                    if let Some(d) = &discarded {
+                        d.add_to(&mut report.failures);
+                    }
+                    return report;
+                }
+            };
+            let note = discarded.as_ref().map(|d| d.note(&piece.key));
+            report.notes.extend(note.clone());
+            if let Some(d) = &discarded {
+                d.add_to(&mut report.failures);
+            }
             if report.failures.is_empty() {
                 if let Some(m) = shared.meter {
                     let cost: f64 = report.usage.iter().filter_map(|u| u.cost_usd).sum();
@@ -585,6 +646,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 if let Ok(text) = serde_json::to_string(&StoredPiece {
                     runs: report.runs.clone(),
                     problems: Some(report.problems.len()),
+                    discarded: note,
                 }) {
                     store(
                         shared,
@@ -1279,8 +1341,10 @@ pub async fn find_repo(
         let stored = stored_lines
             .get(&key)
             .and_then(|l| serde_json::from_str::<StoredPiece>(&l.text).ok());
+        let mut discarded: Option<Discarded> = None;
         let (runs, replayed) = match stored {
             Some(s) => {
+                extras.notes.extend(s.discarded);
                 if let Some(m) = meter {
                     for run in &s.runs {
                         for usage in &run.usage {
@@ -1326,10 +1390,34 @@ pub async fn find_repo(
                         });
                         (Ok(Vec::new()), false)
                     }
-                    Ok(_permit) => (
-                        joints::run_joints(&shared, &input, &adopted_all).await,
-                        false,
-                    ),
+                    Ok(mut permit) => {
+                        let mut runs = joints::run_joints(&shared, &input, false).await;
+                        let first = runs.as_deref().unwrap_or_default();
+                        match second_attempt::next(&shared, first, &mut permit, false).await {
+                            Next::Keep => {}
+                            Next::Again(first) => {
+                                runs = joints::run_joints(&shared, &input, true).await;
+                                discarded = Some(first);
+                            }
+                            Next::Stopped(first, refused) => {
+                                failed.push(FailedPass {
+                                    repo: repo.to_string(),
+                                    pass: "agent finder, joints between parts".to_string(),
+                                    reason: refused.reason(),
+                                    files_not_reviewed: 0,
+                                    class: refused.class,
+                                    files: Vec::new(),
+                                    attempts: Vec::new(),
+                                    scope_note: false,
+                                });
+                                if let Some(last) = failed.last_mut() {
+                                    first.add_to(std::slice::from_mut(last));
+                                }
+                                runs = Ok(Vec::new());
+                            }
+                        }
+                        (runs, false)
+                    }
                 }
             }
         };
@@ -1349,6 +1437,13 @@ pub async fn find_repo(
                 let mut jr = joints::report_of(&shared, &input, runs, &adopted_all);
                 jr.replayed = replayed;
                 let clean = jr.failures.is_empty();
+                let note = discarded
+                    .as_ref()
+                    .map(|d| d.note("the joints between the parts"));
+                extras.notes.extend(note.clone());
+                if let Some(d) = &discarded {
+                    d.add_to(&mut jr.failures);
+                }
                 failed.append(&mut jr.failures);
                 extras.notes.append(&mut jr.notes);
                 joints_findings = std::mem::take(&mut jr.findings);
@@ -1360,6 +1455,7 @@ pub async fn find_repo(
                         if let Ok(text) = serde_json::to_string(&StoredPiece {
                             runs: jr.runs.clone(),
                             problems: Some(joints_problems.len()),
+                            discarded: note,
                         }) {
                             store(&shared, &checkpoint_line(options, key, &jr.usage, text));
                         }
@@ -1390,6 +1486,9 @@ pub async fn find_repo(
                     attempts: camerata_llm::failure::attempts_of(&e),
                     scope_note: false,
                 });
+                if let (Some(d), Some(last)) = (&discarded, failed.last_mut()) {
+                    d.add_to(std::slice::from_mut(last));
+                }
                 unresolved = joints::unresolved_findings(
                     repo,
                     &input.leads,

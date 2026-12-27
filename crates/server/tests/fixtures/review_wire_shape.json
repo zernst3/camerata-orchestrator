@@ -292,6 +292,15 @@
           "review_level": "string",
           "rule_id": "string",
           "severity": "string",
+          "severity_bounds": {
+            "applied": [
+              {
+                "bound": "string",
+                "from": "string"
+              }
+            ],
+            "deviation_ceiling": "string"
+          },
           "site_key": "string",
           "snippet": "string",
           "stage1": {

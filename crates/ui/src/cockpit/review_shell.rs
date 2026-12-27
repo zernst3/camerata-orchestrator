@@ -12,7 +12,8 @@
 
 use camerata_api_types::review_view::{ReviewShellView, EARLIER_INSPECTION_READ_ONLY};
 use camerata_ui_core::tree::shell::{
-    held_text, is_empty_run, lane_for_key, lane_tabs, strip_text, tasks_text, Lane, NO_INSPECTION,
+    held_text, is_empty_run, lane_for_key, lane_tabs, strip_text, tasks_text, thrown_out_text,
+    Lane, NO_INSPECTION,
 };
 use camerata_ui_core::tree::ViewStatus;
 use dioxus::prelude::*;
@@ -30,6 +31,7 @@ use camerata_ui::app_folder::use_app_folder;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
 use camerata_ui_core::review_settings::effect_sentence;
+use camerata_ui_core::tree::facets::TableTotals;
 use camerata_ui_core::tree::jump::{lane_origin_after_door, LaneOrigin};
 
 /// A request, from the shell's palette to the Escalations lane, to put the cursor on the first row
@@ -97,6 +99,10 @@ pub(crate) fn ReviewShell(
     /// feeds the timer (the Tree). The control draws nothing where the screen has no timer.
     #[props(default)]
     timer: bool,
+    /// What the table on the page has read: the strip then counts the table's rows and not those
+    /// under the other buttons. `None` counts the whole inspection.
+    #[props(default)]
+    totals: Option<TableTotals>,
     children: Element,
 ) -> Element {
     rsx! {
@@ -171,7 +177,13 @@ pub(crate) fn ReviewShell(
                             }
                         } else {
                             div { class: "progress-strip review-strip", role: "group", "aria-label": "Review progress",
-                                span { class: "progress-counts", "{strip_text(&shell.counts)}" }
+                                span { class: "progress-counts",
+                                    {strip_text(&totals.map_or(shell.counts, |t| t.of_the_table(&shell.counts)))}
+                                }
+                                if let Some(thrown_out) = totals.and_then(|t| thrown_out_text(t.thrown_out)) {
+                                    span { class: "progress-eta", " \u{b7} " }
+                                    span { class: "strip-thrown-out", "{thrown_out}" }
+                                }
                                 // The headline in Tasks, as the client package states it (#703).
                                 if let Some(tasks) = tasks_text(&shell.tasks, &shell.fixes) {
                                     span { class: "progress-eta", " \u{b7} " }
@@ -420,7 +432,7 @@ fn ShellOnInspection(
     });
     let close_settings = use_callback(move |()| {
         settings_open.set(false);
-        super::viewer::focus_element(super::tree::TREE_REGION_ID);
+        super::viewer::focus_element_in_place(super::tree::TREE_REGION_ID);
     });
     let page_view = try_use_context::<ViewControl>();
     let review_time = try_use_context::<ReviewTimeDoor>().map(|d| d.0);
@@ -450,56 +462,135 @@ fn ShellOnInspection(
         }
     });
 
-    // The command palette (Ctrl or Cmd K): lines to go to each lane and to the first row that
-    // needs a decision. The shell registers its link in the slot the results view provides, like
+    // The command palette (Ctrl or Cmd K): the table's own lines for the row its cursor is on, the
+    // page's buttons, and the timer, the review time and the walkthrough. The shell registers its link in the slot the results view provides, like
     // the flat Queue does, and takes it back when it unmounts.
     let palette_slot = try_use_context::<super::palette::PaletteSlot>();
     let mut palette_open = use_signal(|| Option::<super::palette::PaletteOpen>::None);
     let mut palette_serial = use_signal(|| 0u64);
     let mut needs_decision = use_signal(|| false);
     use_context_provider(|| NeedsDecisionRequest(needs_decision));
-    // The one table's palette lines (#1588): its order while it is mounted, and the line run.
-    let table_order = use_signal(|| Option::<camerata_ui_core::tree::order::ReviewOrder>::None);
-    let mut table_request = use_signal(|| Option::<super::tree::TableRequest>::None);
-    use_context_provider(|| super::tree::TableBridge {
-        order: table_order,
-        request: table_request,
+    // The one table's own lines, and what runs them, while it is on the page.
+    let table_link = use_signal(|| Option::<super::tree::TableLink>::None);
+    use_context_provider(|| super::tree::TableBridge(table_link));
+    let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let say = move |why: &str| {
+        if let Some(toasts) = toasts {
+            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, why);
+        }
+    };
+    let timer = try_use_context::<super::review::ReviewHandle>();
+    let tour = try_use_context::<crate::walkthrough::TourHandle>();
+    let hub = try_use_context::<super::viewer::ViewerHubOpen>();
+    // THE GATE, as the old Queue had it: refused while a reason or a form is open, while the
+    // viewer or the stack is up and while any dialog is. Used to open and to run.
+    let palette_refusal = move |dom_modal: bool| {
+        let table = *table_link.peek();
+        camerata_ui_core::palette::palette_gate(
+            table.is_some_and(|t| t.asking.call(())),
+            table.is_some_and(|t| t.covered.call(())),
+            dom_modal || hub.is_some_and(|h| h.0.peek().is_some()),
+        )
+        .refusal()
+    };
+    // The lines for the state of the page now: built when the palette opens, and again when a
+    // line is run to see whether it still means what it said.
+    let palette_lines = use_callback({
+        let timer = timer.clone();
+        move |()| {
+            use camerata_ui_core::palette;
+            let table = (*table_link.peek()).map(|t| t.context.call(()));
+            if lanes {
+                let mut lines = palette::shell_entries();
+                lines.extend(
+                    table
+                        .into_iter()
+                        .flat_map(|t| palette::table_entries(t.order)),
+                );
+                return lines;
+            }
+            // What acts on the row in hand comes first.
+            let mut lines = table
+                .as_ref()
+                .map_or_else(Vec::new, palette::table_row_entries);
+            // Without the page's buttons (the table on its own) there is none to go to.
+            lines.extend(page_view.map_or_else(palette::table_page_entries, |v| {
+                palette::page_entries(&v.counts.peek())
+            }));
+            lines.extend(
+                table
+                    .into_iter()
+                    .flat_map(|t| palette::table_entries(t.order)),
+            );
+            lines.extend(palette::strip_entries(
+                timer
+                    .as_ref()
+                    .map(super::review::ReviewHandle::timer_button),
+                review_time.is_some(),
+                tour.is_some(),
+            ));
+            lines
+        }
     });
+    // What the table's cursor was on when the palette opened.
+    let mut palette_cursor = use_signal(|| Option::<camerata_ui_core::tree::state::TreeRef>::None);
+    let table_cursor = move || table_link.peek().and_then(|t| t.cursor.call(()));
     let run_palette = use_callback(
         move |entry: camerata_ui_core::palette::PaletteEntry| -> bool {
-            use camerata_ui_core::palette::PaletteAction;
+            use camerata_ui_core::palette::{
+                acts_on_cursor, stale_note, PaletteAction, CURSOR_MOVED,
+            };
+            if let Some(why) = palette_refusal(false) {
+                say(why);
+                return false;
+            }
+            let changed =
+                if acts_on_cursor(entry.action) && *palette_cursor.peek() != table_cursor() {
+                    Some(CURSOR_MOVED.to_string())
+                } else {
+                    stale_note(&entry, &palette_lines.call(()))
+                };
+            if let Some(note) = changed {
+                say(&note);
+                super::palette::restore_focus();
+                return false;
+            }
             match entry.action {
-                PaletteAction::GoLane(next) => {
-                    lane.set(next);
-                    true
-                }
+                PaletteAction::GoLane(next) => lane.set(next),
                 PaletteAction::FirstNeedingDecision => {
                     if lanes {
                         lane.set(Lane::Escalations);
                     }
                     needs_decision.set(true);
-                    true
                 }
                 PaletteAction::GoView(view) => {
                     if let Some(mut control) = page_view {
                         control.view.set(view);
                     }
-                    true
                 }
-                PaletteAction::OpenReviewSettings => {
-                    settings_open.set(true);
-                    true
+                PaletteAction::OpenReviewSettings => settings_open.set(true),
+                PaletteAction::ToggleTimer => {
+                    if let Some(timer) = &timer {
+                        timer.toggle();
+                    }
                 }
-                PaletteAction::SetTableOrder(order) => {
-                    table_request.set(Some(super::tree::TableRequest::SetOrder(order)));
-                    true
+                PaletteAction::OpenStats => {
+                    if let Some(open) = review_time {
+                        open.call(());
+                    }
                 }
-                PaletteAction::ExportTableCsv => {
-                    table_request.set(Some(super::tree::TableRequest::ExportCsv));
-                    true
+                PaletteAction::StartWalkthrough => {
+                    if let Some(tour) = tour {
+                        // Only this line may start it while the palette is open.
+                        tour.start(camerata_ui_core::walkthrough::StartSource::Palette);
+                    }
                 }
-                _ => false,
+                action => {
+                    let table = *table_link.peek();
+                    return table.is_some_and(|t| t.run.call(action));
+                }
             }
+            true
         },
     );
     let toggle_palette = use_callback(move |dom_modal: bool| {
@@ -508,32 +599,17 @@ fn ShellOnInspection(
             super::palette::restore_focus();
             return;
         }
-        // A dialog the page has up draws above the palette: refuse, as the flat Queue does.
-        if dom_modal {
+        if let Some(why) = palette_refusal(dom_modal) {
+            say(why);
             return;
         }
         super::palette::remember_focus();
         let id = *palette_serial.peek() + 1;
         palette_serial.set(id);
+        palette_cursor.set(table_cursor());
         palette_open.set(Some(super::palette::PaletteOpen {
             id,
-            entries: {
-                let mut entries = if lanes {
-                    camerata_ui_core::palette::shell_entries()
-                } else {
-                    // Without the page's buttons (the table on its own) there is none to go to.
-                    page_view.map_or_else(camerata_ui_core::palette::table_page_entries, |v| {
-                        camerata_ui_core::palette::page_entries(&v.counts.peek())
-                    })
-                };
-                // The table's own lines, while the Tree lane shows it.
-                if *lane.peek() == Lane::Tree {
-                    if let Some(order) = *table_order.peek() {
-                        entries.extend(camerata_ui_core::palette::table_entries(order));
-                    }
-                }
-                entries
-            },
+            entries: palette_lines.call(()),
         }));
     });
     {
@@ -568,6 +644,7 @@ fn ShellOnInspection(
                 active,
                 lanes,
                 settings_open: settings_open(),
+                totals: page_view.filter(|_| !lanes).and_then(|c| (c.totals)()),
                 on_settings: move |()| {
                     if settings_open() {
                         close_settings.call(());

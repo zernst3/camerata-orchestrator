@@ -319,6 +319,9 @@ fn row(i: usize, bucket: &'static str, severity: &str, kind: CountKind) -> Count
         tool_preview: false,
         escalated: false,
         reviewed_in_person: false,
+        undecided: false,
+        edited: false,
+        unsure: false,
         rule_id: format!("SYN-{}", i % 161),
         fitted_rule_id: String::new(),
     }
@@ -397,6 +400,8 @@ fn scale_view() -> CountingView {
     CountingView {
         rows,
         dependency_rows: DEPS,
+        dependencies_undecided: 0,
+        dependencies_edited: 0,
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: vec![2; 618],
@@ -454,6 +459,8 @@ fn a_problem_row_in_no_fix_is_a_problem_and_in_no_fix_count() {
     let view = CountingView {
         rows: vec![row(0, "do_now", "critical", CountKind::Problem)],
         dependency_rows: 0,
+        dependencies_undecided: 0,
+        dependencies_edited: 0,
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: Vec::new(),
@@ -473,6 +480,8 @@ fn the_fix_severities_to_do_are_the_fixes_by_severity() {
     let view = CountingView {
         rows: Vec::new(),
         dependency_rows: 0,
+        dependencies_undecided: 0,
+        dependencies_edited: 0,
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: vec![0, 1, 1, 3],
@@ -501,6 +510,8 @@ fn the_tasks_partition_the_fixes_to_do_and_change_no_fix_count() {
     let view = CountingView {
         rows: Vec::new(),
         dependency_rows: 0,
+        dependencies_undecided: 0,
+        dependencies_edited: 0,
         open_beside_ruled_out: Vec::new(),
         fix_ids_to_do: HashSet::new(),
         fix_severities_to_do: vec![3; 7],

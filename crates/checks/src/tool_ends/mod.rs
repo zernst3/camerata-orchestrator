@@ -1,0 +1,49 @@
+//! AI tools, both ends side by side (#1808): the name and the fields of a tool as a model is told
+//! about it, and the code that runs it. Read from the code alone. No model, no network, no clock.
+//!
+//! The design is `docs/design/2026-12-23_compare-ai-tools-and-stored-data.md`. One reader for each
+//! language fills the common form ([`form`]).
+//!
+//! Behind `CAMERATA_FEATURE_COMPARE_AI_TOOLS`, off by default, an inspection hands the operator
+//! [`compare::Compared::lines`]. Nothing asks the questions of [`ask`] yet: that is a model call,
+//! and those belong to the agent layer.
+//!
+//! # The rule when in doubt
+//!
+//! A difference is certain only when every use of the tool's name and of its arguments was
+//! understood. A reader looks at each place where one of them stands and knows a short list of
+//! things that can be done with it. Anything else is named with its line
+//! ([`form::ToolEnds::loose`], [`form::Run::lost`]), and the answer is "can't tell". So is a part
+//! that was not read ([`form::ToolEnds::unread`]) and a name that stands somewhere no reader
+//! recognises ([`form::ToolEnds::mentions`]).
+
+mod added;
+pub mod ask;
+pub mod compare;
+mod ecma;
+pub mod form;
+mod kept;
+mod mentions;
+mod names;
+mod order;
+mod parts;
+mod python;
+mod reasons;
+mod services;
+mod words;
+
+#[cfg(test)]
+mod tests;
+
+use self::form::ToolEnds;
+use crate::arch_checker::RepoView;
+
+/// Read both ends of the AI tools of a repository. Test code and vendored or built code are not
+/// the product's own and are left out.
+pub fn tool_ends(repo: &RepoView<'_>) -> ToolEnds {
+    let mut ends = ecma::read(repo.files);
+    ends.add(python::read(repo.files));
+    let is_read = |path: &str| ecma::reads(path) || python::reads(path);
+    mentions::find(repo.files, is_read, &mut ends);
+    ends
+}

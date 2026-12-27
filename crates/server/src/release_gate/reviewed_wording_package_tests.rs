@@ -267,6 +267,8 @@ fn guard_report() -> ScanReport {
         "anti-vacuity: the remainder row is in the report"
     );
     report.conventions = conventions;
+    // As an inspection does before it saves its rows.
+    crate::severity_bounds::apply_scan_severity_bounds(&mut report.findings, None);
     report
 }
 

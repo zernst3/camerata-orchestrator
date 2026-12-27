@@ -2128,7 +2128,9 @@ fn a_fix_decision_made_before_the_split_reads_the_same_in_the_export_and_the_gat
     let col = plan[0].iter().position(|h| h == "Decision so far").unwrap();
     assert_eq!(plan.len() - 1, 2, "one plan row for each repository's Fix");
     assert!(
-        plan.iter().skip(1).all(|r| !r[col].starts_with("Open")),
+        plan.iter()
+            .skip(1)
+            .all(|r| !r[col].contains("Reported by the inspection")),
         "{:?}",
         plan.iter()
             .skip(1)

@@ -224,7 +224,7 @@ pub(crate) fn effective_bucket_with(
     if is_held_for_review(finding, disposition) {
         return "held";
     }
-    if is_uncited_ai_finding(finding, corpus) {
+    if waits_for_a_standard(finding, disposition, corpus) {
         return if severity_rank(severity) <= severity_rank("medium") {
             "held"
         } else {
@@ -294,6 +294,11 @@ pub(crate) fn is_action_row_missing_a_fix_with(
     chosen_option: Option<&str>,
     chosen_options: &std::collections::HashMap<String, String>,
 ) -> bool {
+    // A row the reviewer decided does not wait: what it has no text for is said where the text
+    // would stand.
+    if is_decided(finding, disposition) {
+        return false;
+    }
     if is_held_for_review(finding, disposition) || is_uncited_ai_finding(finding, corpus) {
         return false;
     }
@@ -511,6 +516,26 @@ fn calibration_doubt(f: &Finding) -> bool {
 /// reserved for the three genuinely low-stakes signals `is_informational` still owns.
 pub(crate) fn is_held_for_review(finding: &Finding, disposition: Disposition) -> bool {
     disposition == Disposition::Unresolved && row_has_a_hold_of_its_own(finding)
+}
+
+/// Whether somebody decided the row: it has a decision (or a baseline record or a waiver carries
+/// one), or its severity is the reviewer's own, because they set it or they wrote the finding. A
+/// decided row never waits for a decision. A mark on the row itself (evidence not found, junk text,
+/// put back) is read before this one and holds the row until it is ruled on
+/// ([`is_held_for_review`]).
+pub(crate) fn is_decided(finding: &Finding, disposition: Disposition) -> bool {
+    disposition != Disposition::Unresolved
+        || crate::severity_bounds::severity_is_the_reviewers(finding)
+}
+
+/// Whether the row waits because no published standard backs it: a finding of the AI with no
+/// citation that nobody decided. The reviewer's decision settles it, as it settles any other doubt.
+pub(crate) fn waits_for_a_standard(
+    finding: &Finding,
+    disposition: Disposition,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> bool {
+    !is_decided(finding, disposition) && is_uncited_ai_finding(finding, corpus)
 }
 
 /// What the line needs to read a row's hold besides the row: the rules the inspection ran with
@@ -804,38 +829,65 @@ pub(crate) fn defect_headline(detail: &str, fallback: &str) -> String {
     // REAL sentence-boundary scan: a '.' only counts when it is outside an open `(...)`
     // parenthetical, not immediately preceded by a known abbreviation, and followed by
     // whitespace+an uppercase letter (or end of string). When no such boundary exists at all
-    // (a single long run-on sentence with no real ending in sight), the headline is capped by
-    // LENGTH with an ellipsis instead of truncating at an arbitrary/wrong character — never an
-    // unbounded wall of text standing in for a "headline".
-    match sentence_boundary(trimmed) {
-        Some(end) => {
-            let mut headline = trimmed[..end].trim().to_string();
-            if !headline.ends_with('.') {
-                headline.push('.');
-            }
-            headline
+    // (a single long run-on sentence with no real ending in sight), a long text ends at its first
+    // line or its first period, and is printed whole when it has neither: a headline that stops
+    // inside a sentence tells the reader less than a long one.
+    let end = match sentence_boundary(trimmed) {
+        Some(end) => end,
+        None if trimmed.chars().count() > HEADLINE_LENGTH_CAP => {
+            soft_boundary(trimmed).unwrap_or(trimmed.len())
         }
-        None => {
-            if trimmed.chars().count() > HEADLINE_LENGTH_CAP {
-                let capped: String = trimmed.chars().take(HEADLINE_LENGTH_CAP).collect();
-                format!("{}...", capped.trim_end())
-            } else {
-                // Short enough to use whole (no ellipsis needed) — same trailing-period
-                // normalization as the real-boundary branch above, for a consistent
-                // headline-reads-like-a-sentence shape either way.
-                let mut headline = trimmed.to_string();
-                if !headline.ends_with('.') {
-                    headline.push('.');
-                }
-                headline
-            }
-        }
+        None => trimmed.len(),
+    };
+    let mut headline = trimmed[..end].trim().to_string();
+    // A colon leads to the list that follows under More detail: a full stop after it is no end.
+    if !headline.ends_with(['.', '!', '?', ':']) {
+        headline.push('.');
     }
+    headline
 }
 
-/// Headline length cap (characters), only ever applied when `detail` has no real sentence
-/// boundary at all within that many characters — see `defect_headline`'s doc comment.
+/// The length from which a text without a real sentence end is no headline as it stands: it then
+/// ends at its first [`soft_boundary`]. With none of those either it is printed whole: a headline
+/// is never cut inside a sentence.
 pub(crate) const HEADLINE_LENGTH_CAP: usize = 200;
+
+/// Where a long text without a real sentence end can still end: the first line break before a blank
+/// line or a list, or the first period followed by a space outside code and brackets, whatever the
+/// next word starts with. Any other line break only wraps the sentence.
+fn soft_boundary(s: &str) -> Option<usize> {
+    let mut paren_depth: i32 = 0;
+    let mut in_code = false;
+    for (i, c) in s.char_indices() {
+        match c {
+            '\n' if ends_a_block(&s[i + 1..]) => return Some(i),
+            '`' => in_code = !in_code,
+            '(' if !in_code => paren_depth += 1,
+            ')' if !in_code => paren_depth = (paren_depth - 1).max(0),
+            '.' if !in_code
+                && paren_depth == 0
+                && s[i + 1..].starts_with(char::is_whitespace)
+                && !ends_with_known_abbreviation(&s[..=i]) =>
+            {
+                return Some(i + 1)
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the line before `rest` ends its paragraph: a blank line or the first entry of a list
+/// follows.
+fn ends_a_block(rest: &str) -> bool {
+    let next = rest.lines().next().unwrap_or_default().trim();
+    let number = next.trim_start_matches(|c: char| c.is_ascii_digit());
+    next.is_empty()
+        || ["- ", "* ", "+ ", "\u{2022} "]
+            .iter()
+            .any(|bullet| next.starts_with(bullet))
+        || (number.len() < next.len() && (number.starts_with(". ") || number.starts_with(") ")))
+}
 
 /// Known sentence-internal abbreviations whose own period must never be mistaken for a
 /// sentence-ending period, GENERAL across any `detail` text (not keyed to one rule/fixture) —

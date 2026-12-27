@@ -35,7 +35,7 @@ fn census(services: Value, components: Value) -> Value {
 }
 
 /// Line 2 uses the way that is not the default, in a mix of both.
-fn a_mix() -> Value {
+pub(super) fn a_mix() -> Value {
     census(
         json!([place(1), place(3), place(4)]),
         json!([place(2), place(5), place(6)]),
@@ -43,7 +43,7 @@ fn a_mix() -> Value {
 }
 
 /// Line 2 uses the way that is not the default, and most places use the default.
-fn mostly_the_default() -> Value {
+pub(super) fn mostly_the_default() -> Value {
     census(
         json!([place(1), place(3), place(4), place(5), place(6)]),
         json!([place(2)]),

@@ -696,6 +696,36 @@ async fn a_refused_ruling_says_why_keeps_the_hub_open_and_does_not_refresh() {
     );
 }
 
+/// A row can carry a rule the inspection recorded nothing under (a reviewer moved the row to it).
+/// The press said nothing and left the page as if the hub were open.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_rule_with_nothing_to_show_is_said_and_the_hub_is_not_left_open() {
+    let server = stub_server().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    set_inspection(&report_json());
+    let mut m = Mounted::mount(screen);
+    m.pump(700).await;
+    let hub = m.context::<crate::cockpit::viewer::ViewerHubOpen>();
+    m.vdom.in_runtime(|| {
+        let mut sig = hub.0;
+        sig.set(Some(RuleHubRequest {
+            repo: "me/api".into(),
+            rule_id: "NOT-IN-IT-1".into(),
+        }));
+    });
+    m.pump(300).await;
+    let toasts = m.context::<Signal<Vec<crate::toast::Toast>>>();
+    let said: Vec<String> = m
+        .vdom
+        .in_runtime(|| toasts.peek().iter().map(|t| t.message.clone()).collect());
+    assert!(
+        said.contains(&"The inspection recorded nothing under NOT-IN-IT-1 in me/api.".to_string()),
+        "{said:?}"
+    );
+    assert!(m.vdom.in_runtime(|| hub.0.peek().is_none()));
+}
+
 // ── Test 26: Rule alternatives posts a ruling, and shows no rescan bar for such a rule ───────
 
 fn alt_rule() -> ProposedRuleView {

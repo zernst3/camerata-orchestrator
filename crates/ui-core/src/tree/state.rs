@@ -328,6 +328,9 @@ pub struct TreeState {
     pub read_rest: bool,
     /// The table's order (#1588): under the groups, or one flat list whose stops are its rows.
     pub order: super::order::ReviewOrder,
+    /// How often a door asked for the marked row to be shown, wherever the page is: the row may be
+    /// the one that was marked before.
+    pub looks: u32,
 }
 
 impl TreeState {
@@ -344,9 +347,14 @@ impl TreeState {
             return self.flat_stops(index, filtered);
         }
         let mut out = Vec::new();
+        // A group the view shows no row of has no line on the table: the arrows pass it by.
+        let on_table = filtered.then(|| self.groups_on_table(index));
         let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
         stack.reverse();
         while let Some(id) = stack.pop() {
+            if on_table.as_ref().is_some_and(|on| !on.contains(&id)) {
+                continue;
+            }
             out.push(TreeRef::Node(id.clone()));
             if !self.open.contains(&id) {
                 continue;
@@ -372,7 +380,17 @@ impl TreeState {
         out
     }
 
-    /// Show another view. A cursor on a row the new view hides goes to the row's group.
+    /// The groups with a row the view shows, and the ones not read yet.
+    fn groups_on_table(&self, index: &TreeIndex) -> BTreeSet<String> {
+        let roots: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
+        let subs = roots.iter().flat_map(|root| index.subgroups_under(root));
+        subs.filter(|sub| self.shows_a_row_of(sub) || self.is_unread(sub))
+            .flat_map(|sub| index.path_to(&sub))
+            .collect()
+    }
+
+    /// Show another view. A cursor on a row the new view hides is on nothing: its group is no
+    /// stand-in for one row, and may not be on the table either.
     pub fn set_view(&mut self, view: super::views::ViewState) {
         self.view = view;
         self.untick_hidden();
@@ -381,17 +399,23 @@ impl TreeState {
                 .site(&node, &key)
                 .is_some_and(|r| !super::views::visible_in(&self.view, r));
             if hidden {
-                self.cursor = Some(TreeRef::Node(node));
+                self.cursor = None;
             }
         }
     }
 
     /// Lay the table out in `order` (#1588). In the flat order a cursor on a group goes to the
     /// group's first row shown (the flat table draws no group row to stand on); a cursor on a row
-    /// stays on it either way.
+    /// stays on it either way, and its groups open so that the table draws it.
     pub fn set_order(&mut self, index: &TreeIndex, order: super::order::ReviewOrder) {
+        let on_row = match self.in_hand(index) {
+            Some(TreeRef::Site { node, .. }) => Some(node.clone()),
+            _ => None,
+        };
         self.order = order;
         if order.grouped() {
+            self.open
+                .extend(on_row.iter().flat_map(|node| index.path_to(node)));
             return;
         }
         if let Some(TreeRef::Node(id)) = self.cursor.clone() {
@@ -408,7 +432,7 @@ impl TreeState {
 
     /// The stops of an order without group rows: every loaded row in that order, whether its group
     /// is open or not (the rows the table draws).
-    fn flat_stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
+    pub(super) fn flat_stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
         let mut out: Vec<(String, &std::sync::Arc<SiteRow>)> = Vec::new();
         let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
         stack.reverse();
@@ -459,13 +483,15 @@ impl TreeState {
         }
     }
 
-    /// What kind of stop the cursor is on, for the key map.
-    pub fn cursor_kind(&self) -> super::keys::CursorKind {
+    /// What kind of stop is in hand, for the key map: a cursor on nothing the table draws is no
+    /// target. A row that has just left is one still, so that a key can say so.
+    pub fn cursor_kind(&self, index: &TreeIndex) -> super::keys::CursorKind {
         use super::keys::CursorKind;
         match self.cursor.as_ref() {
+            Some(TreeRef::Site { .. }) if self.cursor_row_left() => CursorKind::LeftSite,
+            _ if self.in_hand(index).is_none() => CursorKind::None,
             None => CursorKind::None,
             Some(TreeRef::Node(_)) => CursorKind::Node,
-            Some(TreeRef::Site { .. }) if self.cursor_row_left() => CursorKind::LeftSite,
             Some(TreeRef::Site { .. }) => {
                 if self.cursor_site().is_some_and(is_outlier) {
                     CursorKind::OutlierSite
@@ -559,7 +585,12 @@ impl TreeState {
     }
 
     /// Close everything (`Shift Left`). The cursor goes to the top level node it was under.
+    ///
+    /// A list without groups has none to close, and no group for the cursor to go to.
     pub fn collapse_all(&mut self, index: &TreeIndex) {
+        if !self.order.grouped() {
+            return;
+        }
         let top = self
             .cursor
             .as_ref()
@@ -650,7 +681,6 @@ impl TreeState {
             }
         }
         entry.total = page.total;
-        let mut dropped_keys: Vec<String> = Vec::new();
         let in_refresh = entry.rereading();
         // A first page that arrives behind rows already held (late) leaves the cursor where it is.
         let behind = page.offset == 0
@@ -670,26 +700,17 @@ impl TreeState {
             // The pages ended: a held row the re-read never named is not in the group any more
             // at that place (a severity edit moved it), so it must not stay with its old values.
             let never = std::mem::take(&mut entry.unnamed);
-            entry.rows.retain(|r| {
-                let keep = !never.contains(&r.site_key);
-                if !keep {
-                    dropped_keys.push(r.site_key.clone());
-                }
-                keep
-            });
+            // A cursor on one of them stays on its key: `follow_the_rows` finds it in its new group.
+            entry.rows.retain(|r| !never.contains(&r.site_key));
         }
         entry.load = Load::Idle;
         entry.refreshing = false;
         entry.overtaken = false;
         entry.first_page_in = true;
-        if let Some(TreeRef::Site { node, key }) = &self.cursor {
-            if *node == page.node && dropped_keys.contains(key) {
-                self.cursor = Some(TreeRef::Node(page.node.clone()));
-            }
-        }
         if self.enter_when_loaded.as_deref() == Some(page.node.as_str()) {
             self.enter_when_loaded = None;
-            if let Some(first) = page.rows.first() {
+            let shown = |r: &&SiteRow| super::views::visible_in(&self.view, r);
+            if let Some(first) = page.rows.iter().find(shown) {
                 self.cursor = Some(TreeRef::Site {
                     node: page.node.clone(),
                     key: first.site_key.clone(),
@@ -836,36 +857,35 @@ impl TreeState {
         self.cursor = Some(visible[to].clone());
     }
 
-    /// Where the cursor goes from a row the view now hides: the next shown stop after it (Down)
-    /// or the one before it (Up), else its group. `None` when the cursor is on no known row.
+    /// Where the cursor goes from a row or a group the table does not draw any more: the next stop
+    /// after it (Down) or the one before it (Up), else the group of the row, else the nearest stop
+    /// on the other side. `None` when the cursor is on nothing the tree knows.
     fn stop_near_hidden_cursor(
         &self,
         index: &TreeIndex,
         visible: &[TreeRef],
         dir: FocusMove,
     ) -> Option<TreeRef> {
-        let TreeRef::Site { node, .. } = self.cursor.as_ref()? else {
-            // The flat order draws no group: a cursor left on one (Shift+Left, a hidden row) goes
-            // to the group's first row, never to the top of the table.
-            if let Some(TreeRef::Node(id)) = self.cursor.as_ref() {
-                if !self.order.grouped() {
-                    return self.first_row_under(index, id);
-                }
-            }
-            return None;
-        };
-        let all = self.stops(index, false);
-        // The row is no longer held at all: its group, never the top of the table.
-        let Some(was) = all.iter().position(|s| Some(s) == self.cursor.as_ref()) else {
-            return Some(TreeRef::Node(node.clone()));
-        };
+        let cursor = self.cursor.as_ref()?;
+        // The flat order draws no group: from one, to its first row, never to the top of the table.
+        if let (TreeRef::Node(id), false) = (cursor, self.order.grouped()) {
+            return self.first_row_under(index, id);
+        }
         let on_view: std::collections::HashSet<&TreeRef> = visible.iter().collect();
         let shown = |s: &&TreeRef| on_view.contains(*s);
-        let near = match dir {
-            FocusMove::Down => all[was + 1..].iter().find(shown),
-            FocusMove::Up => all[..was].iter().rev().find(shown),
+        let group = TreeRef::Node(cursor.node_id().to_string());
+        let group = Some(&group).filter(shown).cloned();
+        let all = self.stops(index, false);
+        // The row is no longer held at all: its group, or the top when that has gone too.
+        let Some(was) = all.iter().position(|s| s == cursor) else {
+            return group;
         };
-        Some(near.cloned().unwrap_or_else(|| TreeRef::Node(node.clone())))
+        let after = all[was + 1..].iter().find(shown);
+        let before = all[..was].iter().rev().find(shown);
+        match dir {
+            FocusMove::Down => after.cloned().or(group).or_else(|| before.cloned()),
+            FocusMove::Up => before.cloned().or(group).or_else(|| after.cloned()),
+        }
     }
 
     /// Put the cursor on `node`.
@@ -881,10 +901,18 @@ impl TreeState {
         });
     }
 
+    /// The cursor, when an arrow or Enter may start from it.
+    fn standing_on(&self, index: &TreeIndex) -> Option<TreeRef> {
+        self.cursor
+            .as_ref()
+            .filter(|c| self.can_stand_on(index, c))
+            .cloned()
+    }
+
     /// `Right`: open a closed node; on an open node, step into its first child (its first node,
     /// or for a sub-group its first site).
     pub fn press_right(&mut self, index: &TreeIndex) -> Vec<SitesRequest> {
-        let Some(TreeRef::Node(id)) = self.cursor.clone() else {
+        let Some(TreeRef::Node(id)) = self.standing_on(index) else {
             return Vec::new();
         };
         if !self.is_open(&id) {
@@ -900,7 +928,7 @@ impl TreeState {
         if !self.order.grouped() && matches!(self.cursor, Some(TreeRef::Site { .. })) {
             return;
         }
-        match self.cursor.clone() {
+        match self.standing_on(index) {
             Some(TreeRef::Site { node, .. }) => self.focus_node(&node),
             Some(TreeRef::Node(id)) => {
                 if self.is_open(&id) {
@@ -917,7 +945,7 @@ impl TreeState {
     /// `Enter` on a node: open it when closed, then move to its first child. A sub-group whose
     /// page has not come back moves in when it does.
     pub fn press_enter(&mut self, index: &TreeIndex) -> Vec<SitesRequest> {
-        let Some(TreeRef::Node(id)) = self.cursor.clone() else {
+        let Some(TreeRef::Node(id)) = self.standing_on(index) else {
             return Vec::new();
         };
         let mut requests = Vec::new();
@@ -1077,7 +1105,7 @@ mod tests {
     }
 
     #[test]
-    fn a_view_that_hides_the_cursor_row_moves_the_cursor_to_its_group() {
+    fn a_view_that_hides_the_cursor_row_leaves_the_cursor_on_nothing() {
         use super::super::views::{StateTab, ViewState};
         let idx = index();
         let sub = first_subgroup();
@@ -1096,7 +1124,7 @@ mod tests {
             tab: StateTab::Unresolved,
             ..ViewState::default()
         });
-        assert_eq!(st.cursor, Some(TreeRef::Node(sub)));
+        assert_eq!(st.cursor, None);
         // A view that still shows the row leaves the cursor where it is.
         st.set_view(ViewState::default());
         let key = st.loaded.values().next().unwrap().rows[0].site_key.clone();
@@ -1629,11 +1657,8 @@ mod tests {
         use crate::tree::keys::CursorKind;
         let idx = index();
         let st = TreeState::default();
-        assert_eq!(st.cursor_kind(), CursorKind::None);
+        assert_eq!(st.cursor_kind(&idx), CursorKind::None);
         let mut st = TreeState::default();
-        let cat = idx.roots().next().unwrap().id.clone();
-        st.focus_node(&cat);
-        assert_eq!(st.cursor_kind(), CursorKind::Node);
         // A sub-group that holds an outlier on its first page.
         let (sub, outlier) = data()
             .tree
@@ -1650,9 +1675,13 @@ mod tests {
             })
             .expect("an outlier on a first page");
         let reqs = st.open_path(&idx, &sub);
+        let cat = idx.path_to(&sub)[0].clone();
+        st.focus_node(&cat);
+        assert_eq!(st.cursor_kind(&idx), CursorKind::None, "no line yet");
         fulfil(&mut st, &reqs[0]);
+        assert_eq!(st.cursor_kind(&idx), CursorKind::Node);
         st.focus_site(&sub, &outlier);
-        assert_eq!(st.cursor_kind(), CursorKind::OutlierSite);
+        assert_eq!(st.cursor_kind(&idx), CursorKind::OutlierSite);
         let plain = st.loaded[&sub]
             .rows
             .iter()
@@ -1660,7 +1689,7 @@ mod tests {
             .map(|r| r.site_key.clone());
         if let Some(plain) = plain {
             st.focus_site(&sub, &plain);
-            assert_eq!(st.cursor_kind(), CursorKind::Site);
+            assert_eq!(st.cursor_kind(&idx), CursorKind::Site);
         }
     }
     /// #1137 round 4: a severity edit moves a row on the server, so a re-read of a partly read
@@ -1780,10 +1809,11 @@ mod tests {
         );
     }
 
-    /// #1137 round 5: when the row under the cursor is dropped, the cursor goes to the group.
+    /// #1137 round 5: when the row under the cursor is dropped, the cursor waits on it for the
+    /// group that has it now, with nothing in hand; an arrow goes to its old group.
     #[test]
-    fn the_cursor_goes_to_the_group_when_its_row_is_dropped_by_a_refresh() {
-        let (_idx, sub, rows) = hand_rows();
+    fn nothing_is_in_hand_when_the_cursor_row_is_dropped_by_a_refresh() {
+        let (idx, sub, rows) = hand_rows();
         let mut st = TreeState::default();
         st.open.insert(sub.clone());
         st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
@@ -1794,7 +1824,11 @@ mod tests {
         st.loaded.get_mut(&sub).unwrap().begin_refresh();
         st.apply_page(&hand_page(&sub, &rows, 0, &[0, 2, 3], None));
         assert!(st.site(&sub, &rows[1].site_key).is_none());
-        assert_eq!(st.cursor, Some(TreeRef::Node(sub)));
+        assert_eq!(st.in_hand(&idx), None);
+        assert!(st.follow_the_rows(&idx).is_empty());
+        st.open.extend(idx.path_to(&sub));
+        st.move_cursor(&idx, FocusMove::Down);
+        assert_eq!(st.in_hand(&idx), Some(&TreeRef::Node(sub)));
     }
 
     /// #1137 round 5: a page asked for before the write (Read them, Show next) that lands during

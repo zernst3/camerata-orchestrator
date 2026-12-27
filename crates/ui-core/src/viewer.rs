@@ -672,6 +672,14 @@ pub enum ViewerCommand {
     RefsClose,
 }
 
+impl ViewerCommand {
+    /// Whether the command decides the finding or opens the form for it: it asks
+    /// [`crate::decide_now`] first, and a key held down never does that twice.
+    pub fn decides(&self) -> bool {
+        matches!(self, Self::Dispose(_) | Self::PromptFor(_))
+    }
+}
+
 /// THE VIEWER'S SCOPED KEY HANDLER, as a pure function.
 ///
 /// A whitelist, like [`pane_command`]: any key not named here, in any focus other than

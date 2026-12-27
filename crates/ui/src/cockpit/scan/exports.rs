@@ -474,6 +474,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let mut export_refusal = use_signal(|| Option::<String>::None);
     // The places of the last package that still sound like a certificate, until the next export.
     let mut words_left = use_signal(|| Option::<camerata_api_types::review_view::WordsLeft>::None);
+    let save = super::package_place::use_package_save(words_left, toasts);
     let (button_project, button_inspection) = (project_id.clone(), opened.clone());
     let gate_project = project_id.clone();
     let export = Callback::new(move |()| {
@@ -488,6 +489,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
         loading.set(true);
         export_refusal.set(None);
         words_left.set(None);
+        save.forget();
         spawn(async move {
             let _guard = crate::loading::LoadingGuard::new();
             let override_opt = if so.trim().is_empty() { None } else { Some(so) };
@@ -530,14 +532,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
                 Ok(package) => {
                     needs_check.set(None);
-                    if save_bytes(&package.filename, package.bytes).await {
-                        crate::toast::push_toast(
-                            toasts,
-                            crate::toast::ToastKind::Info,
-                            "Product export saved.",
-                        );
-                        words_left.set(package.words_left);
-                    }
+                    save.ask(pid, package).await;
                 }
                 Err(r) => {
                     if r.key_value_check {
@@ -613,6 +608,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     export,
                 }
             }
+            super::package_place::PackageInRepository { save }
             if let Some(left) = words_left() {
                 crate::cockpit::export_words::WordsLeftNote { left }
             }

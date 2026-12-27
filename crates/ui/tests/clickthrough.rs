@@ -140,12 +140,25 @@ mod headline_room;
 #[path = "clickthrough/review_queue_parity.rs"]
 mod review_queue_parity;
 
+/// A press just after the next row or card has come up by itself decides nothing.
+#[path = "clickthrough/decide_now.rs"]
+mod decide_now;
 /// #1624, #1592: the Inspection page's one table and its row of buttons.
 #[path = "clickthrough/one_table.rs"]
 mod one_table;
 /// #1624: what the headers of the old Queue did, on the one table.
 #[path = "clickthrough/one_table_groups.rs"]
 mod one_table_groups;
+
+/// The page and the keys stay where they are, and the doors lead where they say.
+#[path = "clickthrough/page_stays.rs"]
+mod page_stays;
+/// What is marked is what the keys decide, and a button's number is the rows that come up.
+#[path = "clickthrough/table_in_hand.rs"]
+mod table_in_hand;
+/// Another filter starts at the first row, and a decision leaves the list where it was.
+#[path = "clickthrough/table_scroll.rs"]
+mod table_scroll;
 
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
@@ -186,6 +199,9 @@ mod nine_areas;
 /// What a row says of itself: who found it, its code, its headline and its review flags.
 #[path = "clickthrough/result_texts.rs"]
 mod result_texts;
+
+#[path = "clickthrough/package_same_as_table.rs"]
+mod package_same_as_table;
 
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]
@@ -1979,7 +1995,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
     );
     let counts = stack.text(".review-queue-counts");
     assert!(
-        counts.starts_with(&format!("Escalated {escalated}")),
+        counts.starts_with(&format!("{escalated} places escalated")),
         "{counts}"
     );
     assert!(

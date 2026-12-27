@@ -1420,3 +1420,18 @@ fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() 
         }
     }
 }
+
+/// The notes the agent keeps for itself are neither a problem nor a file to write again.
+#[test]
+fn the_agents_own_notes_are_never_read() {
+    let problems = r#"[{"n": 9, "path": "src/a.rs", "line": 1, "severity": "high"}]"#;
+    for text in [problems, "still to read: src/b.rs"] {
+        let out = parse_outputs(
+            &BTreeMap::from([("_camerata/out/notes.md".to_string(), text.to_string())]),
+            &["src/a.rs".to_string()],
+        );
+        assert!(out.problems.is_empty() && out.leads.is_empty(), "{out:?}");
+        assert!(out.unusable.is_empty() && out.notes.is_empty(), "{out:?}");
+        assert_eq!(out.problems_files, 0);
+    }
+}

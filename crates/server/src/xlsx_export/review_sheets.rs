@@ -184,10 +184,10 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
             Col::plain(v::H_REASON, 50.0),
             Col::plain(v::H_REVOKED, 9.0),
             Col::plain(v::H_RULING_SCOPE, 12.0),
-            Col::plain(v::H_CARRIER, 18.0),
+            Col::plain(v::H_CARRIER, 18.0).only_when_used(),
             Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_GROUP_ID, 34.0),
-            Col::technical(v::H_MERGED_INTO, 18.0),
+            Col::technical(v::H_MERGED_INTO, 18.0).only_when_used(),
             Col::technical(v::H_INHERITED_FROM, 16.0),
         ],
     );

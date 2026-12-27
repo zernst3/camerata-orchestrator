@@ -1,0 +1,96 @@
+//! Each planted fault has a correct twin, and each doubt ends as "not compared" with its reason.
+
+mod code_shapes;
+mod differences;
+mod example_files;
+mod final_run;
+mod last_look;
+mod probes;
+mod review;
+mod second_review;
+mod silent;
+mod third_review;
+mod values;
+
+use super::form::Comparison;
+use super::{in_repo, read};
+use crate::arch_checker::RepoView;
+
+pub(super) fn owned(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(p, c)| ((*p).to_string(), (*c).to_string()))
+        .collect()
+}
+
+pub(super) fn view(files: &[(String, String)]) -> RepoView<'_> {
+    RepoView {
+        spec: "acme/shop",
+        files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    }
+}
+
+pub(super) fn compared(files: &[(&str, &str)]) -> Comparison {
+    compared_in(files, true)
+}
+
+pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparison {
+    let files = owned(files);
+    let found = in_repo(&view(&files), files_whole, true).expect("it is switched on");
+    assert_eq!(
+        found.names,
+        found.agree
+            + found.given
+            + found.not_needed
+            + found.other_names.len()
+            + found.not_compared.len()
+            + found.not_stated,
+        "every name of a package is counted once: {found:#?}"
+    );
+    found
+}
+
+/// The result in short lines.
+pub(super) fn lines(found: &Comparison) -> Vec<String> {
+    use crate::ends_shared::spot;
+    let other = found.other_names.iter().map(|o| {
+        format!(
+            "other name: {} @ {} and {} @ {}",
+            o.read.as_str(),
+            spot(&o.at[0]),
+            o.set.as_str(),
+            spot(&o.set_at)
+        )
+    });
+    let open = found
+        .not_compared
+        .iter()
+        .map(|n| format!("not compared: {}: {}", n.name.as_str(), n.why.words()));
+    other.chain(open).collect()
+}
+
+/// An app that reads `code` beside two settings the example names, with `more` files.
+pub(super) fn app(code: &str, more: &[(&str, &str)]) -> Comparison {
+    let mut files = vec![
+        (".env.example", "SHOP_URL=\nSHOP_KEY=\n"),
+        (
+            "src/base.ts",
+            "export const a = new Shop(process.env.SHOP_URL!, process.env.SHOP_KEY!);",
+        ),
+        ("src/app.ts", code),
+    ];
+    files.extend_from_slice(more);
+    compared(&files)
+}
+
+/// How often `src/app.ts` reads `MAIL_API_KEY`.
+pub(super) fn reads(code: &str) -> usize {
+    let files = owned(&[("src/app.ts", code)]);
+    let ends = read(&view(&files));
+    let is_it = |r: &&super::form::Read| r.name.as_str() == "MAIL_API_KEY";
+    ends.reads.iter().filter(is_it).count()
+}
+
+pub(super) const SILENT: [&str; 0] = [];
+pub(super) const SEND: &str = "export const send = () => mail(process.env.MAIL_API_KEY!);";

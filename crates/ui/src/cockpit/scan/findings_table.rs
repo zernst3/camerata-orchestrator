@@ -1928,7 +1928,8 @@ pub(in crate::cockpit) fn FindingsTable(
             | PaletteAction::SetTableOrder(_)
             | PaletteAction::GoView(_)
             | PaletteAction::OpenReviewSettings
-            | PaletteAction::ExportTableCsv => return false,
+            | PaletteAction::ExportTableCsv
+            | PaletteAction::Table(_) => return false,
         }
         true
     });

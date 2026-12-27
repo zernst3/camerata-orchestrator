@@ -366,6 +366,8 @@ fn a_place_reads_as_a_defect_when_a_departure_carries_one() {
         },
     ));
     report.findings = vec![defect, departure];
+    // As an inspection does before it saves its rows.
+    crate::severity_bounds::apply_scan_severity_bounds(&mut report.findings, None);
     let sealed = report.seal();
     let reviewed = apply_overlay(
         &sealed,

@@ -147,3 +147,8 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         ai_call_map: Default::default(),
     }
 }
+
+mod package_row_parity;
+/// The made-up triaged project the end to end tests of the package use too.
+#[path = "../../tests/common/triaged.rs"]
+mod triaged;

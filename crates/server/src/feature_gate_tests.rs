@@ -207,16 +207,41 @@ async fn a_saved_routine_is_not_fired_while_routines_are_off_and_stays_saved() {
     task.abort();
 }
 
+/// #1808: what the assistant is told while everything is off, byte for byte as the code before the
+/// comparisons of messages, settings, schedules, AI tools and stored data told it. Those are off
+/// too, and a switch that is off changes no prompt.
+#[test]
+fn the_assistants_text_stays_as_it_was() {
+    assert_eq!(
+        assistant_note(&FeatureFlags::default()).as_deref(),
+        Some(
+            "These parts of Camerata are switched off in this version: governed development, \
+             design canvas, routines, scheduled inspections, create app, repo git writes, emit \
+             rules to repos, deep security review, walkthrough, rule updates, ci gate setup. Do \
+             not offer them, and do not tell the user to open or use them. In this version an \
+             inspection does not apply the rules written for these languages: C# (.NET), Go, \
+             Java, Ruby, Rust. Code in them is still read under the general and the security \
+             rules. Do not suggest adding a rule written for one of them."
+        )
+    );
+}
+
 #[test]
 fn the_assistant_is_told_which_parts_are_off() {
     let note = assistant_note(&FeatureFlags::default()).expect("parts are off");
     for feature in Feature::ALL {
-        // #1776, #1787: not parts of the app; the languages are named in a sentence of their own.
+        // #1776, #1787, #1808: not parts of the app; the languages are named in a sentence of
+        // their own.
         let named = note.contains(&feature.name().replace('_', " "));
         let of_the_app = !matches!(
             feature,
             Feature::CompareAppAndServer
                 | Feature::CompareAppAndDatabase
+                | Feature::CompareMessages
+                | Feature::CompareSettings
+                | Feature::CompareSchedules
+                | Feature::CompareAiTools
+                | Feature::CountStoredData
                 | Feature::ParkedLanguages
         );
         assert_eq!(named, of_the_app, "{note}");
