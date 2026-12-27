@@ -8696,7 +8696,8 @@ checked against the file. No such row is written under a rule of kind `decision`
 default or, for a rule with no default, the way with the most places (`StandardSource::RuleDefault` and
 `MostCommon`, `nobody_chose`, `only_differs_from_default`): nobody chose it, and most of the code does not
 follow it. A place that is listed under two accepted ways is no departure when one of them is the
-standard. The record keeps every place with its status. A way that is always wrong
+standard (`right_way_at`). It has no row, and every number of places counts it once, under the standard:
+in the row on the convention, on the departures and in the workbook. The record keeps every place with its status. A way that is always wrong
 or has a limit, a departure from what most of the code does and a departure from a way that the project
 or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
 convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds

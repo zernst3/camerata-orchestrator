@@ -309,10 +309,16 @@ fn a_checks_row_on_the_line_takes_the_place_of_the_engines_row() {
     assert!(rows[0].detail.starts_with("The promise is dropped."));
     assert!(!rows[0].captures.contains_key(FINDER_UNSURE_WHY_CAPTURE));
     assert!(!rows[0].captures.contains_key(CONVENTION_PLACE_CAPTURE));
-    // A ruling does not write the engine's row again beside it.
+    // A ruling does not write the engine's row again beside it, nor one that says all is well.
     let mut after = rows;
     resolve(&mut after, &mut [split()], &accept("par"));
     assert_eq!(wrong(&after), BOTH[..1], "{after:?}");
+    let mut c = split();
+    c.options[1] = way("seq", 0, &[]);
+    c.options[2].count = Some(1);
+    after.retain(|f| f.path == "b.ts");
+    resolve(&mut after, &mut [c], &accept("par"));
+    assert_eq!(after.len(), 1, "{after:?}");
 
     let mut next_line = check.clone();
     next_line.line = 10;

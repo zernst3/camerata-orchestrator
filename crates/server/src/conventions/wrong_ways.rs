@@ -107,6 +107,15 @@ pub(super) fn reports_place(
     (lo..=hi).contains(&p.line) && cites_rule(row, &c.rule_id) && (is_own || tells_of(c, row, o))
 }
 
+/// Whether a row that is not the engine's reports a place of a wrong way. Beside it nobody may say
+/// that the rule has no departure.
+pub(super) fn is_reported_at_a_place(c: &RuleConvention, rows: &[Finding]) -> bool {
+    c.options
+        .iter()
+        .filter(|o| !c.note_only && is_wrong_way(c, o))
+        .any(|o| (o.places.iter()).any(|p| rows.iter().any(|row| reports_place(c, o, p, row))))
+}
+
 /// Give the rows that already report a place of a wrong way what the engine's own row there would
 /// have said: the severity it starts at, when that is higher, and the name of the rule. So the place
 /// has one row and not two. A problem that the agent filed under the rule itself keeps its own

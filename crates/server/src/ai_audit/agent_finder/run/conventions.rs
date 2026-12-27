@@ -306,8 +306,9 @@ pub(super) fn conventions_from_answers(
         };
         let count = uc.counts.get(&chosen).copied().unwrap_or(0);
         let evidence = first_place(&chosen).map(|(p, l, _)| format!("{p}:{l}"));
-        // A listed place that is not in the file is a question, not a place that was checked.
-        let checked = uc.total - crate::conventions::open_places(&record).min(uc.total);
+        // A listed place that is not in the file is a question, not a place that was checked. One
+        // that is listed under two right ways was checked once.
+        let checked = uc.total - crate::conventions::places_counted_beyond(&record).min(uc.total);
         let reasoning = format!(
             "{count} of the {checked} places checked follow \"{}\".",
             label_of(&chosen)
@@ -422,9 +423,9 @@ pub(super) fn departure_and_held_rows(
 
 /// One recommendation "no convention" for each rule that describes a choice, whose standard nobody
 /// chose (its default, or with no default the way with the most places) and under which `rows`
-/// report nothing. It is the standard there because no way holds two thirds of the places, and a place that uses another accepted way
-/// has no row of its own. So the report says which ways are in use and how often, and does not call
-/// the default a convention that the code follows.
+/// report nothing. It is the standard there because no way holds two thirds of the places, and a
+/// place that uses another accepted way has no row of its own. So the report says which ways are in
+/// use and how often, and does not call the default a convention that the code follows.
 pub(super) fn mixes_of_accepted_ways(
     records: &[RuleConvention],
     rows: &[Finding],
