@@ -698,7 +698,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // the Start panel must not disagree meanwhile.
     let mut saved_ticks_in = use_signal(|| false);
     use_context_provider(|| saved_ticks_in);
-    use_context_provider(|| TicksOnScreen(Signal::new(None)));
+    let ticks_on_screen = use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
         let report_repos = report.repos.clone();
         let (scan, shown) = (scan.clone(), report.clone());
@@ -763,6 +763,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         if !d.repo_selection.is_empty() {
                             // The saved ticks win over any made before the draft was read. A
                             // repository the draft has no ticks for keeps its own.
+                            ticks_on_screen.keep();
                             let mut ticks = d.repo_selection;
                             hidden_ticks.set(set_hidden_aside(&scan, &shown, &mut ticks));
                             repo_selection_w.write().extend(ticks);
@@ -1919,7 +1920,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     select {
                         class: "repo-select-input",
                         value: "{viewed_repo}",
-                        onchange: move |e| viewed_repo.set(e.value()),
+                        onchange: move |e| {
+                            ticks_on_screen.keep();
+                            viewed_repo.set(e.value());
+                        },
                         for repo in report.repos.iter() {
                             option { key: "{repo}", value: "{repo}", "{repo}" }
                         }

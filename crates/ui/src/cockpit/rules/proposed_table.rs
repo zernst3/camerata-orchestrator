@@ -5,9 +5,21 @@ pub(in crate::cockpit) const RUN_INSPECTION_ID: &str = "run-inspection";
 
 /// The rules ticked in the table on screen, read from the table at the moment of the call. The
 /// shared map follows each tick one step later (an effect after the redraw), so a button pressed
-/// right after a tick reads the ticks here. `None` while no rules table has been drawn.
+/// right after a tick reads the ticks here. Reading them also puts them in the shared map. `None`
+/// while no rules table has been drawn.
 #[derive(Clone, Copy)]
 pub(in crate::cockpit) struct TicksOnScreen(pub Signal<Option<Callback<(), Vec<String>>>>);
+
+impl TicksOnScreen {
+    /// Put the ticks on screen in the shared map now. For whatever makes the table go away: a tick
+    /// of the same moment would go with it, because the effect that keeps it no longer runs.
+    pub(in crate::cockpit) fn keep(self) {
+        let on_screen = *self.0.peek();
+        if let Some(ticks) = on_screen {
+            ticks.call(());
+        }
+    }
+}
 
 /// The proposed-rules table with SELECTION (chorale checkboxes) — accept/reject
 /// each rule into the approved starter set.
@@ -113,7 +125,9 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     let id_map_writeback = id_map.clone();
     let id_map_now = id_map.clone();
     let view_repo_wb = view_repo.clone();
+    let view_repo_now = view_repo.clone();
     let mut repo_selection_wb = repo_selection;
+    let mut repo_selection_now = repo_selection;
     // One-shot restore: when the saved draft's ticks are put in repo_selection, apply them to the
     // checkboxes. use_hook's pre-select ran ONCE at mount, before the draft was read, so until
     // then the checkboxes show the recommended rules or what the operator ticked since. A table
@@ -175,11 +189,22 @@ pub(in crate::cockpit) fn ProposedRulesTable(
         selected_count.set(total);
     });
     let ticks_now = use_callback(move |()| -> Vec<String> {
-        handle
+        let key = selection_key(&view_repo_now);
+        // The saved ticks are in the map and not in the checkboxes yet: they are the ones that count.
+        if *saved_ticks_in.peek() && !*selection_restored.peek() {
+            if let Some(saved) = repo_selection.peek().get(&key) {
+                return saved.clone();
+            }
+        }
+        let ticks: Vec<String> = handle
             .selected_ids()
             .iter()
             .filter_map(|rid| id_map_now.get(rid).map(|r| r.id.clone()))
-            .collect()
+            .collect();
+        if repo_selection.peek().get(&key) != Some(&ticks) {
+            repo_selection_now.write().insert(key, ticks.clone());
+        }
+        ticks
     });
     use_hook(move || {
         if let Some(TicksOnScreen(mut on_screen)) = try_consume_context() {

@@ -640,6 +640,15 @@ async fn complete_asks_which_option_to_keep_and_puts_the_choice_in_the_draft() {
     .await;
 }
 
+/// Let the page work until it has read the saved draft: it saves its own state then.
+async fn until_the_draft_is_in(screen: &mut Screen, server: &MockServer) {
+    let start = Instant::now();
+    while requests_to(server, DRAFT).await.is_empty() {
+        assert!(start.elapsed() < PATIENCE, "the draft is never read");
+        screen.pump(20).await;
+    }
+}
+
 /// The server completes the draft it has, so the last change has to reach it first.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
@@ -668,6 +677,8 @@ async fn complete_waits_until_the_last_change_is_saved() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
     list_the_rules(&mut screen).await;
+    // The saved ticks win over any made before they are read, and the page saves only after that.
+    until_the_draft_is_in(&mut screen, &server).await;
     for rule in ["R-2", "R-3"] {
         screen.click_row_box(rule);
         screen.pump(50).await;
