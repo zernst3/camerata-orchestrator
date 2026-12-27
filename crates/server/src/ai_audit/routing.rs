@@ -800,6 +800,18 @@ pub(crate) fn is_objective_fault_row(f: &Finding) -> bool {
         .any(|p| severity_rules::contains_phrase_as_word(&text, p))
 }
 
+/// Whether any of `findings` reports `rule`: as its own rule, as another rule it matches or as the
+/// rule of a place it took in.
+pub(crate) fn has_trace(findings: &[Finding], rule: &str) -> bool {
+    findings.iter().any(|f| {
+        f.rule_id.eq_ignore_ascii_case(rule)
+            || f.also_matches.iter().any(|m| m.eq_ignore_ascii_case(rule))
+            || f.also_locations
+                .iter()
+                .any(|l| l.rule_id.eq_ignore_ascii_case(rule))
+    })
+}
+
 /// Pass-1 W3 (A5.5): one [`FindingKind::ConventionObserved`] row per multi-option rule the
 /// scan decided a genuine (non-`violates`) option for and found ZERO trace of a violation
 /// under — the codebase consistently follows the convention. This set SHIPS in the product:
@@ -862,16 +874,7 @@ pub(crate) fn conventions_observed_findings(
         if opt.violates {
             continue;
         }
-        let any_trace = findings.iter().any(|f| {
-            f.rule_id.eq_ignore_ascii_case(&rec.rule_id)
-                || f.also_matches
-                    .iter()
-                    .any(|m| m.eq_ignore_ascii_case(&rec.rule_id))
-                || f.also_locations
-                    .iter()
-                    .any(|l| l.rule_id.eq_ignore_ascii_case(&rec.rule_id))
-        });
-        if any_trace {
+        if has_trace(findings, &rec.rule_id) {
             continue;
         }
         let (path, line, located) = match rec.evidence.as_deref() {

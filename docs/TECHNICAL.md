@@ -1777,7 +1777,11 @@ holds its own mark, because the finder's pieces wait in parallel. The job poll
 and `until_ms` (the poll's wall clock plus that). While it is present the live view
 (`ScanResults`) shows `provider_wait_line` ("Waiting on the provider's rate limit, retrying in
 3m", "Waiting out a provider overload, retrying in 45s") in place of the stall warning; once the
-poll serves none, the stall warning reads `idle_ms` as before. A stage waiting on a batch follows
+poll serves none, the stall warning reads `idle_ms` as before. While the job's deterministic progress has
+Semgrep `running`, `still_reading_line` (`cockpit/scan/banners_panels.rs`) stands in place of the warning
+for up to 20 minutes of silence: Semgrep prints its results only at the end, each check has 30 seconds
+for a file and nothing ends the whole run, so a longer silence reads as a stall again
+(`cockpit/scan/still_reading_tests.rs`). A stage waiting on a batch follows
 the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
 tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
 overload the stage paces like one. A wait for a network that is down, or after another server
@@ -4787,14 +4791,24 @@ the same two tiers:
   since counts. A row the next inspection of the project finds more severe than the last one that
   had it is marked the same way when the inspection is added (`mark_raised_since`): decisions
   outlive an inspection. Check 24 refuses a package whose rows an export would still move.
+  A fault that the text of a rule with several accepted ways names itself (`finder-named-fault`) is a
+  defect here too: loading, a ruling on the standard and the export give it the rule's own limits and
+  never the ceiling of a departure, so a rule's minimum raises it and leaves the departure beside it
+  alone (`crates/server/tests/package_named_fault_e2e.rs`).
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a
   word inside one of them is no hit and is not cut out. Files no row is about are in
   `json/inspection.json` too, which is where the check of a finished package reads the names: the
   dependency files that were checked (`dependency_files_checked`), the files that were not read
-  (`coverage.skipped_files`) and the ones a dependency note names (`dep_audit::files_named_in`). A
-  name counts up to the end of a word: `non_github/a` doesn't excuse `non_github/app`. The same word anywhere else still is, but
+  (`coverage.skipped_files`) and the ones a note names, which stand only in its sentence
+  (`files_in_notes::files_named_in`, over `coverage.dependency_gaps` and `summary.failed_passes`): the
+  manifests without a lockfile, the files that could not be copied, a requirements file with an
+  include that was not followed, and the files on which a check did not finish. A new note that names
+  files needs its sentence there. `client_wording::names_of_files` takes the same files from the
+  report, so shortening the name of a repository outside GitHub leaves a client's own folder
+  `non_github` alone. A name counts up to the end of a word: `non_github/a` doesn't excuse
+  `non_github/app`. The same word anywhere else still is, but
   for a problem number inside quotation marks, which quotes a text of the client's.
   `client_text::engine_words` builds the patterns of the check and of the cleaner from the same
   words, with any white space between them, so the check never stops an export for something the
@@ -4814,9 +4828,7 @@ the same two tiers:
   decided after that is asked about again when the next inspection finds it high by itself; so is a
   row that was high and decided, medium in the next inspection and high in the one after. A text
   that names a file no row is about, or one whose only row was ruled out, can lose the number in the
-  file's name or be refused; the reviewer can edit the text. A file that could not be copied for the
-  code tools is named only in the PDF and the workbook, so a name that reads like a word of ours
-  still stops the export there. Rows moved to a group of their own read "Reviewed and edited by the
+  file's name or be refused; the reviewer can edit the text. Rows moved to a group of their own read "Reviewed and edited by the
   reviewer, no decision made", though their text was not changed.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
@@ -6427,6 +6439,24 @@ package keeps today's words (`every_note_text`). The lines reach the PDF's
 "Not checked in full in this inspection" list and the workbook. Pinned by
 `release_gate/private_copy_note_repo_tests.rs`.
 
+What Semgrep did not finish is a note of its own (`UNFINISHED_CHECK_NOTE_TOOL`,
+`scan_tools/semgrep_gaps.rs`): a check that ran out of time or stopped on a file, and a file it
+could not read whole. Semgrep writes these only as notifications beside the results, and a file
+named there has no row, just as a clean one. Each check and reason is one sentence that names the
+check and up to ten files, for the client as well. On the workbook's Not checked sheet these notes
+have a kind of their own ("Check did not finish on every file", `ToolNoteKind::NotFinished`), since
+the tool did run. In a package of several repositories each line names its repository, as the
+private-copy notes do.
+
+A check that did not finish also marks the ledger entry of its rule in that repository
+(`RuleLedgerEntry::unfinished_check`, written by `note_unfinished_checks` in `routes/scan_jobs.rs`
+after the reconciliation). The rule ran, so the mark is no failed part and does not hold a release.
+But the rule was not checked in full there: it is never `verified_clean`, it is on the Not checked
+sheet with the check and the files as its reason, and no list or number of clean rules has it. A
+file that Semgrep could not read whole marks no rule, since that says nothing of a single one. A
+ledger saved before the mark was kept reads as before. Pinned by
+`release_gate/unfinished_check_tests.rs`.
+
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
 repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
 from the wire, and each row shows it between the tool and the message
@@ -7088,8 +7118,13 @@ check of a row and the check of an absorbed site all ask it. It tries, in this o
 2. the whole quote over as many lines as it takes, compared as above: whitespace normalised, against the
    file as it is and as it is redacted;
 3. a quote with parts left out. A line that holds only `...` or `…` stands for code the model skipped.
-   Dots on a line with anything else are code. A file that really has a line of dots, such as the body of
-   a Python stub, is matched by the second form.
+   A file that really has a line of dots, such as the body of a Python stub, is matched by the second
+   form;
+4. a quote shortened inside a line, `save({ ... checkOwner: false })`, or with the dots in a comment of
+   their own, `// ...`. Three dots right in front of a word, a bracket or a quotation mark are code
+   (`...args`), and dots that are in the file are matched by the first two forms. Such a quote has to
+   cover the cited line or start within `EVIDENCE_WINDOW_LINES` of it; it is never looked for in the rest
+   of the file.
 
 | Limit | Value | Why |
 |---|---|---|
@@ -7106,10 +7141,24 @@ line that begins another one; a body in dollar quotes is part of it. Any other s
 the lines indented further than its first line, and over a line at its own indentation that begins with
 a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
 inside another, such as a class and a method, the innermost one that holds the last line before the gap
-counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start with the next
-statement of the same indented block, when it shows that line from its beginning and the two do not
-begin with the same two words. Everything else is held, also where it would be true: a table and a grant
+counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start
+with the next statement of the same indented block, when it shows that line from its beginning and the
+two do not begin with the same two words. Everything else is held, also where it would be true: a table and a grant
 below it with a gap between, or a function whose body is not indented.
+
+Between two parts on the same line there is no indentation to go by, so the signs in the gap are read
+(`onboard/evidence_check/gap.rs`). The quote is held when the gap holds one of these:
+
+- a semicolon, or a bracket that closes what the first part opened or stands in. Then the second part
+  belongs to another call or another item: `route("/public", ... post(purge))` over
+  `route("/public", get(list)).route("/admin", post(purge))`;
+- the end of one tag and the start of another one;
+- a negation that still applies to the second part (`!`, `!=`, `not`, `unless`), or the start of the
+  other branch (the `:` after a question, `else`). `if (user && ... user.isAdmin)` says the opposite of
+  `if (user && !user.isAdmin)`. One whose reach ends inside the gap, as in `f(a, !b, c)`, changes
+  nothing. When the parts stand on two lines, what the second line begins with is read for this.
+
+A sign in a string counts like any other. That can hold a correct quote, and a person decides.
 
 Of several places the nearest to the cited lines wins, counted from the lines the quote covers, so a
 place inside the range the finder named comes before a copy just above it. A row whose line is one of
@@ -7121,13 +7170,13 @@ the first line is kept in `finder-start-line`, which `row_range` reads, and the 
 with the line when they do not, so it is never before the line. The named lines do not vouch for a
 quote: they only say where the nearest place is looked for.
 
-A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
+A row moved by the second, third or fourth form keeps the line the model named in `quote-moved-from`, a
 bookkeeping capture that no client file shows. The merges read it: two findings of one function often
 quote all of it, so standing at one line since the move does not make them one finding (section 6l).
 The line is not part of a finding's key (`site_key`), so decisions still find their row.
 
 The check says that the quoted words stand in the file, in one place. It does not read what the finding
-says about them, and it cannot know whether a line that was left out changes their meaning.
+says about them, and it cannot know whether a whole line that was left out changes their meaning.
 
 A saved inspection keeps the lines and marks its own scan gave it. Opening or exporting it again looks for
 nothing new in the whole file, so a row held then for a quote that would be found now still needs its
@@ -7864,11 +7913,17 @@ never loaded. How that holds depends on the transport.
   * `--strict-mcp-config`, `--disable-slash-commands`, `--permission-mode dontAsk`;
   * `--tools Read,Glob,Grep,LS,Write,Edit` (a closed list) with read rules scoped to the room and a
     write rule scoped to `<room>/_camerata/out/**`, so under `dontAsk` anything else is refused;
-  * `--disallowedTools Bash,WebFetch,WebSearch,Task,Agent`;
+  * `--disallowedTools Bash,WebFetch,WebSearch,Task,Agent`, and an `Edit(...)` deny rule for
+    `claude-*/` in Claude Code's temp folder (`room_scratch_denials`). Claude Code offers every
+    session a scratch folder there and needs no rule to let the agent write to it. No documented
+    setting turns it off; a deny rule is checked first, so it closes the folder and no notes on the
+    reviewed code stay on the disk. A room that is itself below such a folder gets no such rule,
+    because the rule would close the room;
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
-    path outside the room fails the piece too, with one exception (below). An internal run keeps each
+    path outside the room fails the piece too, with two exceptions (below), and the piece gets one
+    second attempt (below). An internal run keeps each
     call's stream records in `finder-traces/` beside the rooms folder, outside every room.
   * the exception: Claude Code moves a tool result that is too large (a Grep over about 20 KB) to a
     file in its own state folder and tells the agent to look there. It has no documented setting that
@@ -7880,6 +7935,28 @@ never loaded. How that holds depends on the transport.
     Write or an Edit still fails the piece. Such a Read or Grep leaves no event in the trace, so it
     covers no file and supports no `clean` place: the lines came from a search, and the search
     itself is in the trace.
+  * the second exception (`own_files.rs`): a note the agent made itself in the scratch folder of its
+    own session, `<temp>/claude-<user id>/<the room's project folder>/<session>/scratchpad/<file>`.
+    A Write that went through passes when Claude Code's record says it made a new file; a Read, a
+    Grep and an Edit pass only for a file this attempt made before. The session must be the one of
+    the stream's first record, the one of a scratch folder that record names or the one a saved tool
+    result named. A Write or an Edit that was refused passes for any session below this room's own
+    project folder: it wrote and showed nothing. With the deny rule above, that is what happens to
+    an agent that follows Claude Code's advice to keep its notes there. A file that was there
+    before, another session, room or user, a symbolic link on the way, `..`, the folder itself, a
+    Glob and an LS still fail the piece. Such a call leaves no event in the trace.
+  * what the agent is told (`asked`, around every message of this transport): first of all the full
+    path of its folder and of its checklist, that one path outside the folder makes the part
+    worthless, that notes of its own go to `_camerata/out/notes.md` only and that any advice to use
+    a scratchpad directory does not hold here; the place for notes again at the end. The text holds
+    the call's own folder, so it is no part of the brief or of any key of a stored answer.
+    `reply.rs` passes over `notes.md`.
+  * the second attempt (`run/second_attempt.rs`): a piece, the joints call or a comparison whose call
+    named a path outside its room is started again once, in a fresh room, with nothing of the first
+    attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts
+    counts. The run's record names the discarded attempt and why, and when the second attempt fails
+    as well, or is not allowed, so does the failure report. The API transport needs none of this: its
+    room answers such a path with "no such file" and the run goes on.
 
 ### Secret redaction before the model sees code
 
@@ -8722,9 +8799,52 @@ decision rule with no such option has no convention. The result is the same `Rul
 record the alternatives stage writes, so the existing steps (`apply_alternative_decision`,
 `assign_deviation_kinds`, `conventions_observed_findings`, `no_convention_findings`) run unchanged.
 The listed places of an option that is not the convention become departures, one problem each,
-checked against the file. A place that cannot be checked (no such line, a blank line) becomes a
-problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
+checked against the file. No such row is written under a rule of kind `decision` or
+`decision_with_floor` for a place that uses an accepted way when the standard is nothing but the rule's
+default (`StandardSource::RuleDefault`, `only_differs_from_default`): nobody chose the default, and most
+of the code does not follow it. The record keeps every place with its status. A way that is always wrong
+or has a limit, a departure from what most of the code does and a departure from a way that the project
+or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
+convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds
+less than two thirds of the places. When something else is, the sentence about the standard in the
+workbook says how many places do it another way: those of an accepted way that were checked and have no
+row (`places_done_another_way`). A problem of another rule that is cited to this one and covers several
+places gets one row here, for the first of these ways. A place in its lines that uses no accepted way has
+a row of its own beside it, so it is named also when that one goes. A place that cannot be checked (no
+such line, a blank line) becomes a problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
+
+**A fault that the rule's text names keeps its rule** (`mark_named_faults`, `run.rs`). Under a rule that
+describes a choice, a problem used to leave the rule whenever its place used an accepted way, also when
+it reported a fault that the rule itself describes ("Worth a note is a component that repeats a
+request"). It now stays when both sides say that it is such a fault: the agent cited the rule and did not
+write `only_another_way`, and the text of an accepted way names a fault (`choice_rules::names_a_fault`,
+which looks for the words in which the library names a fault, a severity or what is worth a note). When
+the text names none, a problem stays only when it carries the rule's id as its label and stands at a
+place that no way lists: code that uses none of the ways. A problem that would end up less severe under
+the rule than without it is not kept there. The kept row carries `finder-named-fault` with the rule's id.
+A place under a way that is always wrong counts like a named fault, because the rule calls that way a
+fault as a whole.
+
+Whether the place departs from the standard is another question and does not decide this. A marked row
+stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
+ceiling. So a critical fault stays critical whatever the rest of the code does, up to the rule's own
+maximum.
+
+The mark is for problems that would otherwise get a made-up name or be capped as a deviation. A problem
+that was also cited to another rule, and that is no departure there, belongs under that rule: many texts
+of the library say that a fault is reported by another rule "and not again here". It leaves this rule as
+any other problem does. At a departing place it is moved there, unless it would be less severe there
+than under this rule.
+
+Two problems on one line under one rule stay two rows when the finder wrote them as two, with a number and
+a title each (`are_two_problems`, section 6l).
+
+A problem that is cited to this rule and stands under another one gets a row of the engine here when its
+place departs. It gets none when the finder listed the place under the standard: that row could only say
+that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
+that such a problem was cited to (`has_departing_finder_row`). The engine's row and a named fault are
+never one row, wherever they stand, because the row is a deviation and would cap the fault at medium.
 
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
@@ -8746,7 +8866,8 @@ answers it. A problem that belongs under no rule it was cited to is refused when
 accepted way wrong (`choice_verdict`). Neither its label nor its severity shows that, so all of this
 must hold: the agent wrote `only_another_way: true` on it, listed the place under an accepted way,
 gave it the rule's id as its label and rated it medium or low. When only a part of that holds, the
-problem is held for a person (`needs_review`). A place that no way lists is never refused, and each
+problem is held for a person (`needs_review`). A problem that was cited to no rule and carries the same
+mark under a label of its own is held too, when a rule that describes a choice was on the list. A place that no way lists is never refused, and each
 further place of a refused problem is judged alone. A refused problem is marked
 `engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. Nothing is
 refused where the project chose a way itself. The rule by rule finder has no option counts in its answers, so there
@@ -8754,6 +8875,10 @@ the text is the only guard. A test walks the whole library and fails when a choi
 without one of its ways.
 
 ### Rows from problems
+
+The briefs ask for every problem and name one thing that is none: what only becomes a fault after a
+change that nobody has made. They say in the same place that a fault the code has today is one, also when
+it shows only under load, at a certain time or for certain input (`brief_text.rs`).
 
 Each problem becomes a finding (`reply::to_findings`) carrying captures the operator can read (the
 piece, `sure`, effort, the fix text, `unsure_why`, the business and technical reasons, the rules it
@@ -8842,6 +8967,13 @@ timeout. A transient cause (a rate limit, an overload, a network failure, a cred
 spend limit or an outage stop) never splits: the piece runs whole again. **The agent finder is not
 incremental across runs:** these checkpoints serve a resume of one run only, and an app scan with the
 agent finder always reviews every file (section 6d, step 15).
+
+**The day of the inspection.** Each brief ends with the day the inspection started, in UTC
+(`brief_text::with_start_day`), so the finder can judge a rule or a line of code that depends on a day. It
+is the start saved with the run (`inspection_started_at`, read by
+`run_store::inspection_date::start_day_in_scope`), so a resumed run names the day of its first start. The
+day is part of no checkpoint key: stored pieces are replayed whatever the day is. A scan that saves no run
+names the clock's day, and a run whose record states no start names none.
 
 ### The finder in the ledger and the failure report
 
@@ -9236,7 +9368,7 @@ security reason" instead of claiming their reason at a severity they do not have
 Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`), as a Message Batch on a batch
 run on the API backend and in real time otherwise (see "Run mode" above). In real time:
 adaptive concurrency (8 requests in flight on the API backend, 2 on the CLI backend), a pause on a 429
-or an overloaded answer, one re-ask of a reply that was turned down. A rule node over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its rule group
+or an overloaded answer, two more tries for a reply that was turned down (see "Failure and resume"). A rule node over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its rule group
 hints, plus one short rule-level summary call. Every request passes `ensure_request_fits`: a chunk
 that is too big is split further, and one that cannot be made to fit is a failed part, never sent.
 It runs on the final row set (the preview, dependency and evidence gate rows included) on a meter
@@ -9279,6 +9411,25 @@ reason outside the closed lists, a `field` that is neither `severity` nor `real`
 that field's values, a value of the wrong kind.
 
 ### Failure and resume
+
+A reply that is turned down is asked for again, at most twice, so one malformed reply about a few sites
+does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems::last_try` in the runner):
+
+1. The retry repeats the request, names what was wrong and shows the form, word for word as the system
+   prompt states it. From this reply on, what can be read counts (`Stage2Reply::parse_in_part`): a rule
+   group or an outlier that cannot be read is left out, the sites no other rule group names keep the
+   placement the grouping gave them, and an operator note in the ledger names the rule, what was left out
+   and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
+   down, because dropping it would take a site the architect must look at out of the queue unseen. So
+   does a rule group or an outlier that cannot be read and may be one of those in the wrong list
+   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose). The note
+   holds at most 400 characters of what could not be read, with keys blanked, and the rule's node gets
+   the flag `read_in_part:<sites kept>`, which the app and the workbook show in words.
+2. The last try is the first request again with the form at its end and no word of the refused replies. A
+   reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
+
+Stage 1 asks once more for a verdict it could not read, with the reason and the form (before, only a reply
+that was cut off was asked for again, and one malformed reply made the run incomplete).
 
 A group reviewer part that fails (its failed parts join the report's) makes the run incomplete. A
 resume keeps the model the run started on and replays every stored reply. The plan's `GroupReview`
@@ -11135,7 +11286,13 @@ model at one line. Two rows collapse only when all of these hold:
    start of a quote of several lines (`quote-moved-from`, "The evidence check") is one with another row
    of the model only when the model named the same line for both or gave both the same title, so no
    finding is lost with its text. With the row of a check, the line the model named has to be the same
-   place too. `dedup_findings_keep_max_severity` keeps to the same.
+   place too. Two problems that the finder wrote under two numbers and two titles are never one row
+   (`are_two_problems`), also when a third row at the place could join each of them. Titles are compared
+   without case, quote marks, repeated blanks and the punctuation around words, so one more full stop
+   makes no second problem. Neither is the engine's own row about a departing place
+   (`CONVENTION_PLACE_CAPTURE`) one with a fault that the rule's text names (`finder-named-fault`). Both
+   marks stay on the rows while other bookkeeping is held aside.
+   `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
    same credential (`same_credential`), because a collapse lets one decision dispose of both. Standing on

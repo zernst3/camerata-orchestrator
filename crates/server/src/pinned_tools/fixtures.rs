@@ -384,13 +384,36 @@ impl FakeTools {
         Self::with_tool_script(Artifact::Ruff, &ruff_with_findings(every, seed))
     }
 
+    /// Fakes whose semgrep reports `sarif` (one JSON text) for every folder it is run on. The
+    /// fake Python that writes it holds it between single quotes.
+    pub fn with_semgrep_sarif(sarif: &str) -> Self {
+        Self::with_semgrep_sarif_where(".", sarif)
+    }
+
+    /// [`Self::with_semgrep_sarif`] for the folders that hold `path`. In every other one semgrep
+    /// finds nothing.
+    pub fn with_semgrep_sarif_where(path: &str, sarif: &str) -> Self {
+        assert!(!sarif.contains(['\'', '\n', '$', '`', '\\']), "{sarif}");
+        const NOTHING: &str = r#"echo "{\"version\":\"2.1.0\",\"runs\":[{\"results\":[]}]}""#;
+        let python = fake_python();
+        assert!(python.contains(NOTHING));
+        let sarif = sarif.replace('"', "\\\"");
+        Self::with_tool_script(
+            Artifact::Python,
+            &python.replace(
+                NOTHING,
+                &format!("if [ -e {path} ]; then echo \"{sarif}\"; else {NOTHING}; fi"),
+            ),
+        )
+    }
+
     /// Fakes where osv-scanner is `script` (a test that needs it to report something).
     pub fn with_osv_script(script: &str) -> Self {
         Self::with_tool_script(Artifact::OsvScanner, script)
     }
 
-    /// Fakes where the single-program tool `artifact` (ruff or osv-scanner) is `script`, packed
-    /// the way its release is (a tar archive for ruff, a bare binary for osv-scanner).
+    /// Fakes where the single-program tool `artifact` (ruff, osv-scanner or CPython) is `script`,
+    /// packed the way its release is (a bare binary for osv-scanner, else a tar archive).
     pub fn with_tool_script(artifact: Artifact, script: &str) -> Self {
         let platform = Platform::current().unwrap_or(Platform::LinuxX64);
         let real = pins::pins(artifact);
