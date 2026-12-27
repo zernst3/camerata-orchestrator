@@ -4799,6 +4799,13 @@ the same two tiers:
   (`vocabulary::EDITED_NOT_DECIDED`) in every file, and `counts.review.edited_not_decided` counts
   these apart from `not_individually_reviewed`. An edit is no decision: `vocabulary::is_undecided`
   is true for both, so the release gate and the claims about decided problems treat them alike.
+- **Open, from the review of the client package.** With several problems at one place
+  `csv/tickets.csv` names only the first; the other rules' names stand there without their texts. A
+  decision in the same second as a raise counts, because times are whole seconds. A write that fails
+  while the store settles at the start is only logged, and the next start marks a later time, so a
+  group decision made in between is asked for again. Two inspections an older build saved are not
+  compared with each other: the comparison is made when an inspection is added or its report
+  replaced.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
   (`needs_review`) has no decision, and `waiting_for_a_decision` counts the places of Needs a
