@@ -91,3 +91,23 @@ briefs now ends with the day the inspection started.
 - **It is part of no stored key.** A stored piece is found by its files, so stored replies stay valid.
 - **A run whose record can't be read names no day.** No day is better than a wrong one.
 - The day is in UTC, like the date of the report.
+
+## Seen, not changed: ratings that words push up
+
+The program raises some ratings because of words in a finding's text
+(`ai_audit/severity_rules.rs`). Nothing here was changed. It was read in the code, not measured on
+inspections.
+
+- One word is enough for high: `unauthenticated` anywhere in the text raises a finding of the finder to
+  high.
+- One more word makes it critical: beside such a phrase, `delete`, `update`, `modify`, `writes`,
+  `password`, `credential` or `payment` is enough, also when it describes something else ("an update of
+  the page", "the password form").
+- A mention of `another user's` or `other users'` together with any of `see`, `list`, `view` or `access`
+  raises a finding to high.
+- This covers security rules and every finding with an invented name. A finding that lost its rule
+  could therefore be rated higher than the same finding under its rule. Point 2 makes that rarer, and
+  where the words would raise the finding only under the invented name, it keeps that name and the
+  higher rating.
+- `OBJECTIVE_FAULT_PHRASES` (`ai_audit/routing.rs`) raises nothing. It keeps a finding from becoming a
+  deviation, whose severity stops at medium.
