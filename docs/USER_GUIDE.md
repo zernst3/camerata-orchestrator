@@ -1810,19 +1810,23 @@ table. A tick in one list is never used by the actions of another. A decision th
 way is stored all the same, its Undo bar is there when you are back and an open reason prompt keeps
 what you typed. After the key `1` the arrow keys work in the table at once.
 
-**When the server does not answer.** A decision on one row is kept and sent again every few seconds.
-Until it is stored the row says "not stored yet" and a line over the table says that your last
-decisions wait. The numbers of the progress line count what is stored. You can take a waiting
-decision back or change it. If the row was decided in another window meanwhile, the newer decision
-stands and a message names the row. A decision on a group is not kept this way: its prompt stays
-open with your reason and says that it is not known whether it was stored. The table is read again
-as soon as the server answers, so look at the group before you press Commit again. The same is said
-when nobody answered a text of a group, an Undo of a group, **Take the group decision back** or
-**Apply to them too**. Camerata gives the server a minute to answer before it says so.
+**When the server does not answer.** Your decision is kept and sent again every few seconds, whether
+it is on a row, a group or a Fix, a merge, a row put back, an Undo or **Apply to them too**. Until it
+is stored each row says "not stored yet" and a line over the table says that your last decisions
+wait. Keep the app open until then: what waits is also kept in your saved review, but that can only be
+written while the server answers. The numbers of the progress line count what is stored. You can take a waiting decision back or change it. Camerata gives the server a minute
+to answer before it says so. Only a text of a group is not kept this way: its prompt stays open and
+says that it is not known whether it was stored, so look at the group before you press Commit again.
 When the server refuses a decision that waited, the row says "not stored" with the reason. Camerata
 does not send that one again by itself: decide the row again to send it again. When the server
 refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
 export.
+
+**When a row was decided in another window.** Camerata never puts a decision over one you have not
+seen. If a row was decided, or its decision was taken back, in another window after you looked, that
+stands and yours is not recorded. This goes for a row, a group, a Fix, a merge, an Undo, **Move to
+Unresolved**, **Apply to them too** and a choice in Rule options. The message names the rows and says
+what they are now, and the table shows them. If you do not agree, decide again.
 
 **An export waits for your decisions.** If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to

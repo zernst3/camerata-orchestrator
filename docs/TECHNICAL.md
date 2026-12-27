@@ -9828,7 +9828,8 @@ the record that is there.
 **A decision that cannot be saved stays.** All writes of the review go through one queue
 (`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
 `decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every
-few seconds, is kept in the draft through a restart (`waiting_asks`) and holds the export. What the
+few seconds and holds the export. It is also in the saved draft (`waiting_asks`), so it is there after a
+restart when the server could still save the draft. What the
 server refuses is said with its reason, and so is one that gave way to a newer decision. An undo of
 a decision that still waits takes it out of the queue.
 
