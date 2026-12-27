@@ -2,11 +2,18 @@ Cloud review (three comparisons)
 Head: 827d02ef525d3bd8d24478d85ce489e7c4a43dd9
 VERDICT: CHANGES
 
-Second look, only at what changed since `8d3ed134f`. "Before" means that commit. Paths without a crate are in `crates/checks/src/`. **This part is still being written:** the tests are running.
+Second look, only at what changed since `8d3ed134f`. "Before" means that commit. Paths without a crate are in `crates/checks/src/`.
 
 ## In short
 
-All eight points are solved for the inputs of the first review and for most close variants. The time is fixed very clearly. Three things have to change before this lands: two real faults that were reported before are hidden now, and one new line says something untrue.
+| Question | Answer |
+|---|---|
+| Are the eight points solved? | Yes, for every input of the first review. Points 2, 4 and 5 have a side effect: must-fixes 1 to 3 |
+| Does each fix have a test that fails without it? | Yes, all eight |
+| Did a real fault become silent, or a new false report appear? | Both: two kinds of faults (1 and 2) and one untrue line (3) |
+| Does a run go on after the time limit? | Yes, with the line "took too long, not compared." |
+| Does nothing keep working afterwards? | **No.** The comparison goes on until it is done or the program ends |
+| Is everything the same with all switches off? | Yes |
 
 ## Must-fixes
 
@@ -85,3 +92,43 @@ The test `a_field_the_code_adds_under_the_same_name_is_its_own` has the first fo
 
 **Place:** `tool_ends/order.rs`, `after`, and `tool_ends/added.rs`, `write`: each write is looked at alone.
 **Wanted:** when each branch either sets the field or leaves, it is set on every way. The test should ask for no line at all.
+
+## The eight points
+
+| # | Point | Result |
+|---|---|---|
+| 1 | Time with many tools | Solved. 100 tools in a `switch`: 19 s before, 0.03 s now. 400 tools in nine forms (`switch`, `else if`, `if`, conditions with `?`, one function per tool, `elif`, `match`): 0.1 to 0.6 s |
+| 2 | A field with a default | Solved in 34 correct variants. Must-fix 1 is the other side of it |
+| 3 | A field that is tidied up | Solved, also inside a helper, in Python, and for a wrong name |
+| 4 | Fields the code adds itself | Solved for `{ user, ...args }`, `Object.assign`, `dict(args, …)`, `args \| {…}` and two in a row. Must-fix 3 is new |
+| 5 | Supabase messages sent by the database | Solved for a fixed start, a fixed end (`` `${id}:orders` ``), `format('room-%s', …)` and the REST call from Python. Must-fix 2 is the other side of it |
+| 6 | Pairs of stored data | Solved. 2,000 keys on each side: 6.4 s before, 0.06 s now |
+| 7 | Long expressions | Solved. A chain of 2,000 calls in Python: 0.02 s. 20,000 parts of a text in TypeScript: 10.6 s before, 0.08 s now |
+| 8 | Links and `.env.example` | Solved, also for a link to a folder, to a link, to a test, a lock file, a picture and an ignored file. Two rare kinds are left under "Later" |
+
+**Tests that fail without the fix.** For 1 to 5 and 7 the new tests were put on the old code: 21 of 23 fail there. The other two guard what was right before (`a_conversion_without_a_default_needs_the_field`, `tables_of_many_functions`). For 6 and 8 each fix was taken out of a copy of the new code, and its test fails.
+
+## The time limit
+
+Tried in a whole inspection without AI, with a limit of 0.3 s in a copy and a repository that takes over a minute to compare:
+
+- The line "Compared AI tools in …: took too long, not compared." comes, the other comparisons and the report follow, and the run ends normally.
+- The thread of the comparison went on using a whole processor core until the program ended. It also keeps the repository's files in memory. The design note says so itself (section 2).
+
+On the command line this does no harm, because the program ends. In the app it runs on for as long as the comparison takes, and each further inspection of the same repository adds one more thread. So this need not hold up landing it switched off, but **it should be solved before a switch is turned on in the app**: pass a sign to stop that the long loops look at, or run the comparison in a process of its own that can be ended.
+
+## Later
+
+- **Time:** a value that goes through helpers which each use it many times still grows with about the fourth power. Twelve helpers in a row, each handing its parameter on 24 times, take over a minute (12 times: 1.2 s). It was slower before and is unlikely in real code. Keeping the answer per parameter in `tool_ends/ecma/needs.rs`, `by_parameter`, would end it.
+- **AI tools:** `const a = args; args.tenant = user.tenant; load(a.order_id, a.tenant.id)` gives "needs `tenant`". Before it was silent. The other way round (`a.tenant = …`, then `args.tenant`) was wrong before as well. Two names for one object are rare here.
+- **Links:** one that leads into `node_modules` or `vendor` still leaves every missing end open, although the folder itself doesn't.
+- **Messages:** fixed channel names have the weakness of must-fix 2 as well, since before this change. The same solution would help there.
+
+## What was checked
+
+- **Old against new, on the same input:** all samples of the first review (about 270 small apps), about 230 new ones, and about 50 public npm and PyPI packages with all five comparisons. The packages give the same text to the letter.
+- **Rewritten control flow and saved answers:** 3,000 random programs for AI tools and 3,000 for messages, half TypeScript or JavaScript and half Python. No line differs between old and new.
+- **Time:** 72 measurements in growing sizes. The slowest takes 1.3 s; 22 of them were stopped after 20 s before.
+- **All switches off:** compared with `feat/audit-report-export` at `8a91e998c`, which is merged in. The branch's test `both_comparisons_off` passes on feat's own code with both saved files, so those files do hold what feat gives. The raw output of both versions was compared as well (report, requests to the reviewers, keys of stored answers, record, estimate): only the commit, the build folder, times and random values differ. Outside tests, the fixes since the first review touch only the code of the comparisons.
+- **Tests:** all 4,741 of `camerata-checks`, `more_ends` and the two whole runs `both_comparisons_off` and `more_comparisons` pass. Of the tests in `camerata-server` about 4,450 of 10,370 were run, among them all of `onboard` and `run_store`. All passed; some needed an ordinary user, Typst or a clean environment first. `cargo fmt --check` is clean.
+- **Not run:** the rest of `camerata-server` and `camerata`, clippy and the doctests.
