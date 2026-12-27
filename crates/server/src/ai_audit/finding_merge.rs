@@ -600,10 +600,12 @@ pub(crate) fn told_alike(a: &Finding, b: &Finding) -> bool {
 /// one row in place of both would lose what the other says. The same title is the same problem,
 /// also with another full stop or other quote marks.
 ///
-/// The engine's own row about a place that departs is no repeat of a fault that the rule's text
-/// names either: it says which way the place uses, and as a deviation it would cap the fault.
+/// The engine's own row about a place that departs is no repeat of a problem of the finder either:
+/// it only says which way the place uses. One row in place of both would have the engine's text, a
+/// deviation's ceiling, and would go with a ruling on the standard
+/// ([`crate::conventions::resolve`]).
 pub(crate) fn are_two_problems(a: &Finding, b: &Finding) -> bool {
-    if is_note_beside_a_named_fault(a, b) || is_note_beside_a_named_fault(b, a) {
+    if is_note_beside_a_problem(a, b) || is_note_beside_a_problem(b, a) {
         return true;
     }
     use super::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
@@ -613,30 +615,51 @@ pub(crate) fn are_two_problems(a: &Finding, b: &Finding) -> bool {
     matches!((number(a), number(b)), (Some(a), Some(b)) if a != b) && title(a) != title(b)
 }
 
-/// Whether `note` is the engine's own departure row and `fault` a fault that the text of its rule
-/// names.
-fn is_note_beside_a_named_fault(note: &Finding, fault: &Finding) -> bool {
+/// Whether `note` is the engine's own departure row and `problem` one that the finder wrote. Where
+/// one rule of a group speaks for the others ([`crate::one_speaker`]) and it is the problem's, the
+/// problem's row is the one that stays, so the note may go into it.
+fn is_note_beside_a_problem(note: &Finding, problem: &Finding) -> bool {
+    use crate::one_speaker::speaker;
+    let speaks_for_the_note = || match (speaker(&problem.rule_id), speaker(&note.rule_id)) {
+        (Some(p), Some(n)) => p.group == n.group && p.position < n.position,
+        _ => false,
+    };
     crate::conventions::is_engine_departure(note)
-        && crate::conventions::is_named_fault_of(fault, &note.rule_id)
+        && crate::conventions::is_the_finders_problem(problem)
+        && !speaks_for_the_note()
 }
 
-/// The words of a title in lower case, without quote marks, the punctuation around a word and dashes
-/// between words. Signs that are code stay, so `role != admin` is not `role == admin`.
+/// The words of a title in lower case, without quote marks and the punctuation around a word. Signs
+/// that are code stay, so `role != admin` is not `role == admin`, and a word of nothing but signs
+/// stays whole: `'('` is not `')'`. Only its dashes and its quote marks are each written one way, and
+/// the punctuation behind a closing quote mark goes.
 fn title_words(title: &str) -> Vec<String> {
+    const END: [char; 14] = [
+        '.', ',', ';', ':', '!', '?', '\u{2026}', '\u{3002}', '\u{ff61}', '\u{ff0e}', '\u{ff0c}',
+        '\u{3001}', '\u{ff01}', '\u{ff1f}',
+    ];
     let is_quote = |c: char| {
         "'\"`\u{b4}\u{2018}\u{2019}\u{201a}\u{201c}\u{201d}\u{201e}\u{ab}\u{bb}".contains(c)
     };
-    let is_dash = |word: &str| matches!(word, "-" | "\u{2013}" | "\u{2014}");
+    let signs = |word: &str| {
+        let bare = word.trim_end_matches(END);
+        let word = if bare.ends_with(is_quote) { bare } else { word };
+        word.replace(is_quote, "'")
+            .replace(['\u{2013}', '\u{2014}'], "-")
+    };
     title
         .to_lowercase()
-        .replace(is_quote, "")
         .split_whitespace()
         .map(|word| {
-            word.trim_start_matches(['(', '[', '{'])
-                .trim_end_matches(['.', ',', ';', ':', '!', '?', '\u{2026}', ')', ']', '}'])
+            if !word.contains(char::is_alphanumeric) {
+                return signs(word);
+            }
+            word.replace(is_quote, "")
+                .trim_start_matches(['(', '[', '{'])
+                .trim_end_matches(|c| END.contains(&c) || matches!(c, ')' | ']' | '}'))
+                .to_string()
         })
-        .filter(|word| !word.is_empty() && !is_dash(word))
-        .map(str::to_string)
+        .filter(|word| !word.is_empty())
         .collect()
 }
 

@@ -28,8 +28,10 @@
 //! A row held for review is never collapsed into an asserted one and an informational row is
 //! never collapsed into a defect ([`crate::ai_audit::kinds_merge_compatible`]); two secrets are
 //! one only when they are the same credential; and two problems that the finder wrote under two
-//! titles stay two rows, and so do the engine's own row about a departing place and a fault that the
-//! rule's text names ([`crate::ai_audit::are_two_problems`]).
+//! titles stay two rows, and so do the engine's own row about a departing place and a problem of the
+//! finder ([`crate::ai_audit::are_two_problems`]). When the engine's row is
+//! one with the row of a check or a tool, the other one stays, because a ruling on the standard
+//! removes the engine's.
 
 use std::collections::HashMap;
 
@@ -43,7 +45,7 @@ use crate::ai_audit::{
     same_credential, same_snippet, severity_rank, shared_captured_object, told_alike, told_line,
     Origin, MIN_MERGE_SNIPPET, OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
-use crate::conventions::{is_engine_departure, is_finder_row, row_range};
+use crate::conventions::{is_engine_departure, is_the_finders_problem, row_range};
 use crate::onboard::evidence_check::{
     is_marked_model_written, EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
@@ -233,16 +235,19 @@ fn tier_rank(f: &Finding) -> u8 {
     }
 }
 
-type SurvivorRank = (u8, u8, u8, u8, u8, u8, u8, u8, usize);
+type SurvivorRank = (u8, u8, u8, u8, u8, u8, u8, u8, u8, usize);
 
 /// The ranking that picks the survivor of a collapse; higher wins. The same keys as the primary of
 /// a sub-group, with the design's tier order (floor, model, tool) in the place of origin.
-/// Between the rules of one [`crate::one_speaker`] group their order decides before any tier does.
+/// Between the rules of one [`crate::one_speaker`] group their order decides before any tier does. The
+/// engine's own row about a departing place comes after every other row of its rule: a ruling on the
+/// standard removes it, and what a check or a tool found must not go with it.
 fn survivor_rank(f: &Finding, index: usize, total: usize) -> SurvivorRank {
     (
         kind_actionability_rank(f),
         asserted_rank(f),
         speaker(&f.rule_id).map_or(0, |s| u8::MAX - s.position as u8),
+        u8::from(!is_engine_departure(f)),
         u8::from(!is_placeholder_secret_row(f)),
         class_rank(finding_class(f)),
         tier_rank(f),
@@ -352,7 +357,9 @@ fn collapse(
     // The problems of the finder and the engine's departure rows in each component, kept at its root.
     // Two that say different things never become one row, also not through a third row at the place.
     let mut problems: Vec<Vec<usize>> = (findings.iter().enumerate())
-        .map(|(i, f)| Vec::from_iter((is_finder_row(f) || is_engine_departure(f)).then_some(i)))
+        .map(|(i, f)| {
+            Vec::from_iter((is_the_finders_problem(f) || is_engine_departure(f)).then_some(i))
+        })
         .collect();
     let two_rows = |p: usize, q: usize| are_two_problems(&findings[p], &findings[q]);
     for members in buckets.values_mut() {
