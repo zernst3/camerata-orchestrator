@@ -915,6 +915,7 @@ impl Proxy {
                 let answer_lost = hooks.answer_lost.clone();
                 let inflight_down = inflight_all.clone();
                 let away = away_all.clone();
+                let away_down = away_all.clone();
                 std::thread::spawn(move || {
                     pump_requests(
                         (client_up, upstream),
@@ -939,6 +940,8 @@ impl Proxy {
                         );
                         std::thread::sleep(wait);
                         if answer_lost.load(Ordering::SeqCst) {
+                            // Before the connection ends: the app asks again at once.
+                            away_down.store(true, Ordering::SeqCst);
                             break;
                         }
                         if waiting.swap(false, Ordering::SeqCst) {
@@ -1602,7 +1605,9 @@ impl Stack {
     }
 
     /// Lose the ANSWER of the next write to a path that ends with `ending`: the server does it and
-    /// the connection ends before the app hears of it.
+    /// the connection ends before the app hears of it. The server is away from that moment until
+    /// [`Self::server_away`] brings it back: an app that could ask again would learn what became
+    /// of the write, and how soon it asks is not the test's to know.
     pub fn lose_answer(&self, ending: &str) {
         *self
             ._proxy
