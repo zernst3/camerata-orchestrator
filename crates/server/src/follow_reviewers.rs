@@ -385,10 +385,11 @@ fn take_raise_notes(f: &mut Finding, to: &str) -> Vec<String> {
 /// Reviewer doubt is deliberately not consulted: this asks what a floor could have done.
 fn strongest_floor(f: &Finding, corpus: Option<&camerata_rules::RuleSet>) -> Option<String> {
     use camerata_rules::severity_bounds::{normalize_severity, severity_rank};
-    let rule_floor = crate::report_export::corpus_rule_for(&f.rule_id, corpus)
-        .filter(|_| !crate::ai_audit::is_agent_row_in_test_code(f))
-        .and_then(|r| r.min_severity.as_deref())
-        .map(normalize_severity);
+    let rule_floor =
+        crate::report_export::corpus_rule_for(crate::rule_fit::grouping_rule_id(f), corpus)
+            .filter(|_| !crate::ai_audit::is_agent_row_in_test_code(f))
+            .and_then(|r| r.min_severity.as_deref())
+            .map(normalize_severity);
     let phrase_floor =
         crate::ai_audit::severity_calibration_floor(f).map(|(floor, _)| normalize_severity(floor));
     [rule_floor, phrase_floor]

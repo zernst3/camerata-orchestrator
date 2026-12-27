@@ -273,7 +273,7 @@ async fn with_the_judge_flag_the_estimate_comes_before_the_call_and_the_record_n
     })
     .await
     .expect("the recheck runs the judge");
-    assert_eq!(llm.calls(), 1, "one judge call");
+    assert_eq!(llm.calls(), 2, "one judge call and the check of its answer");
     let said = said.into_inner().unwrap();
     let estimate = said
         .iter()
@@ -281,14 +281,14 @@ async fn with_the_judge_flag_the_estimate_comes_before_the_call_and_the_record_n
         .expect("the estimate is said");
     assert_eq!(estimate.1, 0, "said before any call: {said:?}");
     assert!(estimate.0.contains("1 call(s)"), "{}", estimate.0);
-    assert_eq!(done.record.recheck.as_ref().unwrap().rule_fit_calls, 1);
+    assert_eq!(done.record.recheck.as_ref().unwrap().rule_fit_calls, 2);
     commit_as_the_command_does(&saved, done, true);
     let record = read_record(&saved.run_id).unwrap();
     assert!(
         record
             .notes
             .iter()
-            .any(|n| n.contains("1 model call(s) to the rule fit judge")),
+            .any(|n| n.contains("2 model call(s) to the rule fit judge")),
         "{:?}",
         record.notes
     );
@@ -545,7 +545,7 @@ async fn the_judge_calls_stay_noted_when_the_command_then_refuses() {
     let done = recheck_fit(&saved, &library, true, &llm)
         .await
         .expect("the recheck runs the judge");
-    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.calls(), 2);
     // The command refuses (say the gate blocks for something other than decisions): the store is
     // dropped without keeping its changes.
     drop(done);
@@ -560,7 +560,7 @@ async fn the_judge_calls_stay_noted_when_the_command_then_refuses() {
         record
             .notes
             .iter()
-            .any(|n| n.contains("1 model call(s) to the rule fit judge")),
+            .any(|n| n.contains("2 model call(s) to the rule fit judge")),
         "{:?}",
         record.notes
     );
