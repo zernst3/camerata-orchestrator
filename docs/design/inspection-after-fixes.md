@@ -1,6 +1,6 @@
 # The inspection after the fixes
 
-Issue #394. Sessions G1 and G6 without screens, with the fixes of the three independent reviews of 2026-12-27, joined with `claude/inspect-changed-code`. All of it is behind the switch `inspection_after_fixes`, which is off. An export then writes the same files as before.
+Issue #394. Sessions G1 and G6 without screens, with the fixes of the four independent reviews of 2026-12-27, joined with `claude/inspect-changed-code`. All of it is behind the switch `inspection_after_fixes`, which is off. An export then writes the same files as before.
 
 ## Summary
 
@@ -30,7 +30,7 @@ Issue #394. Sessions G1 and G6 without screens, with the fixes of the three inde
 | 7 | May it go out with open problems, and with medium and low statuses nobody confirmed? | Yes to both. It counts them. |
 | 8 | The direct check says gone, but the old code still stands at its place, or nobody can say. | Not confirmed. The fix can be elsewhere, so the owner may set it to fixed. |
 | 9 | A changed file has a new problem of the same rule as a fixed one. | The old one is not confirmed, because it can be the same fault in other words. The owner settles it. One new problem or advisory does this to every fixed one of its rule. |
-| 10 | The owner corrected a status, and then the evidence changed. | The correction lapses. The problem waits for the owner, whatever its severity, so neither a "Fixed" nor a "Still open" disappears unseen. |
+| 10 | The owner decided on a status, and then the evidence changed. | The last answer counts, and only for its evidence. Otherwise it lapses with all before it, and the problem waits for the owner, whatever its severity. |
 | 11 | A headline of the original report has a banned word ("The session cookie is not marked secure"). | Allow it as a quotation, except "no critical problem" and its kind. |
 
 ## Records and where they are stored
@@ -55,12 +55,14 @@ The full sentence is: "At commit 2b2b2b2b2b2b, every critical and high problem i
 
 `gate::release` is the only way to the PDF. It refuses unconfirmed critical or high statuses, unsettled disagreements with the fix record, wrong rows, counts or claims, banned words, an unnamed other rule library, a missing date or name and more than two pages. A confirmation or correction holds for exactly the status and evidence the owner saw. When an import puts another report under the final inspection, review and report are refused until the statuses are found again.
 
-## Open points from the reviews (the first five before the first real run)
+## Open points from the reviews (the first six before the first real run)
 
-1. A damaged value in `delivered` or `after_fixes` makes the project's whole list of inspections unreadable. Drop only the two, with a message.
-2. A frozen row edited in the saved file is noticed only by its severity. Keep a hash of the rows.
-3. An older build of the app writes the file back without the new fields.
-4. Advisories of two packages in one lock file are matched by rule and file only. A fixed one can take the other's report and is then not confirmed.
-5. An answer that quotes the fix in another file, or a line with a masked secret, counts as a quote that is not in the file: not confirmed, and the owner can't settle it. `DirectAnswer` needs the path of the quote.
-6. An old line kept as a comment counts as code that is still there. The owner settles it.
-7. Small: "Direct checks: N" counts discarded answers too, a new finding is listed with its first place only, and the gate does not compare the place, reason, commits, dates and package hash on the page.
+1. Before the first real delivery: a report that was handed out isn't remembered. When a doubt comes later, the next report is refused, but nothing says that the last one is out of date.
+2. A damaged value in `delivered` or `after_fixes` makes the project's whole list of inspections unreadable. Drop only the two, with a message.
+3. A frozen row edited in the saved file is noticed only by its severity. Keep a hash of the rows.
+4. An older build of the app writes the file back without the new fields.
+5. Advisories of two packages in one lock file are matched by rule and file only. A fixed one can take the other's report and is then not confirmed.
+6. An answer that quotes the fix in another file, or a line with a masked secret, counts as a quote that is not in the file: not confirmed, and the owner can't settle it. `DirectAnswer` needs the path of the quote.
+7. `run_scoped` asks for the switch `inspect_changed_code` for every caller. With `inspection_after_fixes` alone it refuses. Whoever connects the two has to know.
+8. An old line kept as a comment counts as code that is still there. The owner settles it.
+9. Small: "Direct checks: N" counts discarded answers too, a new finding is listed with its first place only, and the gate does not compare the place, reason, commits, dates and package hash on the page.

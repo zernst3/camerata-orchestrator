@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::evidence::{
     repo_key, CheckedBy, DirectAnswer, FileRead, RecordedFix, ReportDigest, RulesUsed, Verdict,
 };
-use crate::fix_record_agreement::ReinspectionStatus;
+use crate::fix_record_agreement::{agrees, held_sentence, ReinspectionStatus};
 use crate::reinspection::delivered::{DeliveredDecision, DeliveredList, RowId, Severity};
 use crate::reinspection::earlier::EarlierInspection;
 
@@ -312,11 +312,17 @@ pub struct PlaceStatus {
     pub outcome: PlaceOutcome,
     /// How far the file was read. `None` for a removed file.
     pub read: Option<FileRead>,
+    /// What the direct checks of this place come to together.
     pub answer: Option<DirectAnswer>,
+    /// Every answer that was given about this place at the final commit.
+    pub answers: Vec<DirectAnswer>,
     /// Nothing within reach of the place changed between the two commits.
     pub code_unchanged: bool,
     /// What the later inspection reported and was matched with this place.
     pub reported: Vec<NewProblem>,
+    /// The new problems of the same rule that are a doubt here. The reasons name their places, and
+    /// two of them can be at one place.
+    pub new_of_rule: Vec<NewProblem>,
 }
 
 /// Whether so much was read that `answer` can carry a fix: the whole file. A check that ran again
@@ -369,7 +375,9 @@ pub struct ProblemStatus {
     pub places: Vec<PlaceStatus>,
     /// The client's decision that the original report printed.
     pub decision: Option<DeliveredDecision>,
-    pub fix: Option<RecordedFix>,
+    /// What the fix record says about the row and the rows it carries. `None`: there is no fix
+    /// record.
+    pub fixes: Option<Vec<RecordedFix>>,
     /// Why the fix record and the status disagree. The owner settles it.
     pub disagrees: Option<String>,
 }
@@ -388,6 +396,24 @@ fn only_in_other_files(places: &[PlaceStatus]) -> bool {
 }
 
 impl ProblemStatus {
+    /// Every line of the fix record that disagrees with `status`, or that the record does not name
+    /// the problem.
+    #[must_use]
+    pub fn disagreement(&self, status: FixStatus) -> Option<String> {
+        let status = status.as_reinspection();
+        let fixes = self.fixes.as_ref()?;
+        if fixes.is_empty() {
+            return Some("The fix record does not name this problem.".to_string());
+        }
+        let mut held: Vec<String> = fixes
+            .iter()
+            .filter(|f| !agrees(f.claim, status))
+            .map(|f| held_sentence(&f.line, status))
+            .collect();
+        held.dedup();
+        (!held.is_empty()).then(|| held.join(" "))
+    }
+
     /// Whether it is a dependency advisory, which the package lists and counts separately.
     #[must_use]
     pub fn is_advisory(&self) -> bool {

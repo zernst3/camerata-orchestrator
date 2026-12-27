@@ -15,7 +15,7 @@ use super::{
     only_in_other_files, read_enough, At, ChangedFile, FixStatus, NewProblem, PlaceOutcome,
     PlaceStatus, ProblemStatus, Verification, Why,
 };
-use crate::fix_record_agreement::{agrees, held_sentence, RecordClaim};
+use crate::fix_record_agreement::RecordClaim;
 use crate::reinspection::delivered::{
     DeliveredDecision, DeliveredRow, DeliveredRows, Producer, RowId,
 };
@@ -91,13 +91,14 @@ pub fn verify(
 
     let problems = delivered.problems();
     let mut wanted = Vec::new();
-    // For each wanted place: the problem it belongs to and its answer.
+    // For each wanted place: the problem it belongs to and its answers.
     let mut of = Vec::new();
     for (p, (head, carried)) in problems.iter().enumerate() {
         for row in std::iter::once(head).chain(carried) {
             for (i, place) in row.places.iter().enumerate() {
                 let target = Target::of(place, look.maps.get(&repo_key(&place.repo)).copied());
-                let answer = look.answer(row, i, &target);
+                let given = look.answers(row, i);
+                let answer = look.answer(&given, &place.repo, &target);
                 // At a place that is gone nothing can still be there: it may have moved.
                 let still_there = target.place().is_some()
                     && matches!(&answer, Some((a, _)) if a.verdict == Verdict::StillPresent);
@@ -107,7 +108,7 @@ pub fn verify(
                     target,
                     still_there,
                 });
-                of.push((p, answer));
+                of.push((p, (given, answer)));
             }
         }
     }
@@ -226,69 +227,101 @@ struct Look<'a> {
 }
 
 impl Look<'_> {
-    /// The direct answer for one place, when it is about the final commit and was given by a
-    /// check that may answer for this row. `true` beside it: it quotes code that is not there, so
-    /// it says nothing.
+    /// The direct answers for one place that are about the final commit and were given by a check
+    /// that may answer for this row, in a set order and each once.
+    fn answers(&self, row: &DeliveredRow, place: usize) -> Vec<DirectAnswer> {
+        let Some(pair) = row
+            .places
+            .get(place)
+            .and_then(|p| self.original.pair(&p.repo))
+        else {
+            return Vec::new();
+        };
+        let mut given: Vec<DirectAnswer> = self
+            .evidence
+            .answers
+            .iter()
+            .filter(|a| {
+                a.row == row.id
+                    && a.place == place
+                    && a.commit == pair.to
+                    && (a.by == CheckedBy::Question || row.producer == Producer::TokenFree)
+            })
+            .cloned()
+            .collect();
+        given.sort_by_cached_key(|a| {
+            let text = serde_json::json!(a).to_string();
+            (a.by == CheckedBy::Question, text)
+        });
+        given.dedup();
+        given
+    }
+
+    /// What `given` comes to together, whichever came first. `true` beside it: one of them quotes
+    /// code that is not there, so together they say nothing.
     fn answer(
         &self,
-        row: &DeliveredRow,
-        place: usize,
+        given: &[DirectAnswer],
+        repo: &str,
         target: &Target,
     ) -> Option<(DirectAnswer, bool)> {
-        let repo = &row.places.get(place)?.repo;
-        let commit = &self.original.pair(repo)?.to;
-        let given = self.evidence.answers.iter().filter(|a| {
-            a.row == row.id
-                && a.place == place
-                && a.commit == *commit
-                && (a.by == CheckedBy::Question || row.producer == Producer::TokenFree)
-        });
-        let mut answer = given.clone().next()?.clone();
+        let first = given.first()?;
         // Of a removed file there is no code to quote. An answer that still finds the problem
         // counts all the same: it speaks against a fix.
-        let still = given.clone().find(|a| a.verdict == Verdict::StillPresent);
+        let still = given.iter().find(|a| a.verdict == Verdict::StillPresent);
         if let (Target::FileRemoved, Some(still)) = (target, still) {
             return Some((still.clone(), false));
         }
+        let text = target
+            .place()
+            .and_then(|(path, _)| self.files.get(repo, path))
+            .and_then(|f| f.text.as_deref())
+            .map(code_key);
+        // "Cannot tell" quotes nothing and claims nothing, and a check that ran again needs no
+        // quote. A bracket is in every file, so a short quote proves nothing.
+        let quoted = |a: &DirectAnswer| {
+            let quote = code_key(&a.quote);
+            a.by == CheckedBy::SameCheckAgain
+                || a.verdict == Verdict::CannotTell
+                || (quote.chars().count() >= SHORTEST_CODE
+                    && text.as_ref().is_some_and(|text| text.contains(&quote)))
+        };
+        // One good answer is enough to find the problem. That it is gone has to hold in each.
+        let holds = if first.verdict == Verdict::StillPresent {
+            given.iter().any(quoted)
+        } else {
+            given.iter().all(quoted)
+        };
+        let mut answer = given
+            .iter()
+            .find(|a| quoted(a) == holds)
+            .unwrap_or(first)
+            .clone();
         // Two answers that differ are no answer.
-        if given.clone().any(|other| other.verdict != answer.verdict) {
+        if !holds || given.iter().any(|other| other.verdict != first.verdict) {
             answer.verdict = Verdict::CannotTell;
         }
-        // Of several, the one that leaves the old code the least gone.
+        // The mark that leaves the old code the least gone. A check that ran again compares no
+        // code, so it has none to give.
         let marks = || {
-            let asked = given.clone().filter(|a| a.by == CheckedBy::Question);
+            let asked = given.iter().filter(|a| a.by == CheckedBy::Question);
             asked.map(|a| a.old_code_unchanged)
         };
-        if marks().any(|mark| mark.is_none()) {
-            answer.old_code_unchanged = None;
-        }
-        if marks().any(|mark| mark == Some(true)) {
-            answer.old_code_unchanged = Some(true);
-        }
-        // "Cannot tell" quotes nothing and claims nothing.
-        let needs_none =
-            answer.by == CheckedBy::SameCheckAgain || answer.verdict == Verdict::CannotTell;
-        let quoted = needs_none || {
-            let quote = code_key(&answer.quote);
-            let text = target
-                .place()
-                .and_then(|(path, _)| self.files.get(repo, path))
-                .and_then(|f| f.text.as_deref());
-            // A bracket is in every file, so a short quote proves nothing.
-            quote.chars().count() >= SHORTEST_CODE
-                && text.is_some_and(|text| code_key(text).contains(&quote))
+        answer.old_code_unchanged = if marks().any(|mark| mark == Some(true)) {
+            Some(true)
+        } else if marks().any(|mark| mark.is_none()) {
+            None
+        } else {
+            Some(false)
         };
-        if !quoted {
-            answer.verdict = Verdict::CannotTell;
-        }
-        Some((answer, !quoted))
+        Some((answer, !holds))
     }
 
     fn place(
         &self,
         want: &Wanted,
         found: &Found,
-        answer: Option<(DirectAnswer, bool)>,
+        (answers, answer): (Vec<DirectAnswer>, Option<(DirectAnswer, bool)>),
         after: &After,
     ) -> PlaceStatus {
         let repo = &want.place.repo;
@@ -308,6 +341,7 @@ impl Look<'_> {
             read,
             bad_quote: answer.as_ref().is_some_and(|(_, bad)| *bad),
             answer: answer.map(|(a, _)| a),
+            answers,
             code_unchanged: self.code_unchanged(want),
         };
         let verdict = seen.answer.as_ref().map(|a| a.verdict);
@@ -347,6 +381,13 @@ impl Look<'_> {
                 PlaceOutcome::Gone
             }
         };
+        let new_of_rule = if matches!(outcome, PlaceOutcome::NotConfirmed { .. }) {
+            self.new_of_rule(want, after)
+                .map(|new| self.new_problem(new, None))
+                .collect()
+        } else {
+            Vec::new()
+        };
         PlaceStatus {
             row: want.row.id.clone(),
             original: At {
@@ -358,6 +399,8 @@ impl Look<'_> {
             outcome,
             read,
             answer: seen.answer,
+            answers: seen.answers,
+            new_of_rule,
             code_unchanged: seen.code_unchanged,
             reported: found
                 .here
@@ -441,7 +484,7 @@ impl Look<'_> {
             };
             match verdict {
                 Some(Verdict::NoLongerPresent) => {
-                    let mark = old_code(seen);
+                    let mark = seen.answer.as_ref().and_then(|a| a.old_code_unchanged);
                     if seen.code_unchanged || mark == Some(true) || quotes_the_old_code(want, seen)
                     {
                         out.push(Why::CodeUnchanged);
@@ -498,25 +541,35 @@ impl Look<'_> {
             path: shown(&line.file.repo, &line.file.path, want),
             line: line.first,
         }));
-        // Written another way, the code is found by no search. A new report of the same rule in
-        // the changed code, or one that names no file, can be the old problem in other words.
-        for new in after.new.iter().filter(|new| same_rule(want, new)) {
+        for new in self.new_of_rule(want, after) {
             let line = new.place.line;
-            if new.place.path.trim().is_empty() {
-                out.push(Why::SameRuleNoFile);
-            } else if self.has_changed(&new.place.repo, &new.place.path) {
-                let path = shown(&new.place.repo, &new.place.path, want);
-                out.push(if removed {
-                    Why::FileRemovedSameRule { path, line }
-                } else {
-                    Why::SameRuleIn { path, line }
-                });
-            }
+            let path = shown(&new.place.repo, &new.place.path, want);
+            out.push(if names_no_file(new) {
+                Why::SameRuleNoFile
+            } else if removed {
+                Why::FileRemovedSameRule { path, line }
+            } else {
+                Why::SameRuleIn { path, line }
+            });
         }
         if removed && !long_enough {
             out.push(Why::FileRemovedShortCode);
         }
         out
+    }
+
+    /// The new reports of the place's rule in the changed code, and those that name no file.
+    /// Written another way, the old code is found by no search, so each of them can be the old
+    /// problem in other words.
+    fn new_of_rule<'s>(
+        &'s self,
+        want: &'s Wanted,
+        after: &'s After,
+    ) -> impl Iterator<Item = &'s Reported<'s>> {
+        after.new.iter().copied().filter(move |new| {
+            same_rule(want, new)
+                && (names_no_file(new) || self.has_changed(&new.place.repo, &new.place.path))
+        })
     }
 
     /// The new places of single lines of a quote of several: lines that are no longer near their
@@ -556,32 +609,17 @@ impl Look<'_> {
         let rows: Vec<&RowId> = std::iter::once(&head.id)
             .chain(carried.iter().map(|r| &r.id))
             .collect();
-        let recorded: Option<Vec<&RecordedFix>> = self
-            .evidence
-            .fixes
-            .as_ref()
-            .map(|fixes| fixes.iter().filter(|f| rows.contains(&&f.row)).collect());
-        let was_fixed = recorded
+        let of_rows = |fixes: &Vec<RecordedFix>| {
+            let named = fixes.iter().filter(|f| rows.contains(&&f.row));
+            named.cloned().collect::<Vec<_>>()
+        };
+        let fixes = self.evidence.fixes.as_ref().map(of_rows);
+        let was_fixed = fixes
             .iter()
             .flatten()
             .any(|f| f.claim == RecordClaim::FixedAndMerged);
         let status = of_places(&places, was_fixed);
-        let disagrees = recorded.as_ref().and_then(|fixes| {
-            if fixes.is_empty() {
-                return Some("The fix record does not name this problem.".to_string());
-            }
-            fixes
-                .iter()
-                .find(|f| !agrees(f.claim, status.as_reinspection()))
-                .map(|f| held_sentence(&f.line, status.as_reinspection()))
-        });
-        let fix = recorded
-            .iter()
-            .flatten()
-            .find(|f| f.row == head.id)
-            .or_else(|| recorded.iter().flatten().next())
-            .map(|f| (*f).clone());
-        ProblemStatus {
+        let mut problem = ProblemStatus {
             row: head.id.clone(),
             list: head.list,
             severity: head.severity.counted(),
@@ -593,9 +631,11 @@ impl Look<'_> {
             status,
             places,
             decision: open_decision(head, carried),
-            fix,
-            disagrees,
-        }
+            fixes,
+            disagrees: None,
+        };
+        problem.disagrees = problem.disagreement(status);
+        problem
     }
 
     fn new_problem(&self, new: &Reported, copy_of: Option<RowId>) -> NewProblem {
@@ -640,6 +680,7 @@ impl Look<'_> {
 struct Seen {
     read: Option<FileRead>,
     answer: Option<DirectAnswer>,
+    answers: Vec<DirectAnswer>,
     bad_quote: bool,
     code_unchanged: bool,
 }
@@ -649,28 +690,22 @@ fn is_long(code: &str) -> bool {
     code_key(code).chars().count() >= SHORTEST_CODE
 }
 
-/// Whether the old code still stands at its place, as the direct check marked it. `None`: nobody
-/// can say, which is never read as "no". A check that ran again needs no mark.
-fn old_code(seen: &Seen) -> Option<bool> {
-    let answer = seen.answer.as_ref()?;
-    match answer.by {
-        CheckedBy::Question => answer.old_code_unchanged,
-        CheckedBy::SameCheckAgain => Some(false),
-    }
+/// Whether a report is about the repository and names no file.
+fn names_no_file(new: &Reported) -> bool {
+    new.place.path.trim().is_empty()
 }
 
-/// Whether the old line is still there, whatever changed around it, and the answer quotes no other
+/// Whether the old line is still there, whatever changed around it, and an answer quotes no other
 /// code than the original report did. Such an answer shows no fix. One that quotes a guard above
 /// the line does.
 fn quotes_the_old_code(want: &Wanted, seen: &Seen) -> bool {
     let kept = matches!(&want.target, Target::At { line: Some(_), .. });
     let old = dense(&want.place.code);
-    let quote = seen
-        .answer
-        .as_ref()
-        .map(|a| dense(&masked(&a.quote)))
-        .unwrap_or_default();
-    kept && !old.is_empty() && !quote.is_empty() && (quote.contains(&old) || old.contains(&quote))
+    let is_old = |answer: &DirectAnswer| {
+        let quote = dense(&masked(&answer.quote));
+        !quote.is_empty() && (quote.contains(&old) || old.contains(&quote))
+    };
+    kept && !old.is_empty() && seen.answers.iter().any(is_old)
 }
 
 /// `path` for a sentence about `want`, with its repository when that is another one.

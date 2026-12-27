@@ -4,9 +4,11 @@
 //! ever added, each with who and when. A confirmation names the exact status and evidence it was
 //! given for ([`StatusMark`]), so it stops counting when either changes.
 //!
-//! A correction names what the owner was shown in the same way. When that changed, it lapses: the
-//! status is the engine's again, and the problem waits for the owner whatever its severity, so that
-//! neither a "Fixed" nor a "Still open" of the owner disappears unseen.
+//! A correction names what the owner was shown in the same way. **The owner's last answer is the
+//! one that counts.** When it was about other evidence than today's it lapses, and with it
+//! everything the owner said before, also what would fit today's evidence again: the status is the
+//! engine's, and the problem waits for the owner whatever its severity. So neither a "Fixed" nor a
+//! "Still open" of the owner disappears or comes back unseen.
 //!
 //! A correction may always make a status worse, except that a problem found in its old file is not
 //! Moved. It may only say Fixed where the evidence the ruling asks for is there
@@ -20,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 use super::statuses::{FixStatus, NewProblem, ProblemStatus, Verification, Why};
 use crate::reinspection::delivered::RowId;
+use crate::reinspection::earlier::CommitPair;
 
 /// The status and the evidence a confirmation was given for, as a hash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +94,7 @@ pub struct ReviewedProblem {
     /// The status that counts: the engine's, or the owner's correction.
     pub status: FixStatus,
     pub corrected: bool,
-    /// The owner corrected it, and what the owner was shown then has changed since.
+    /// The owner's last answer was about another status or other evidence than today's.
     pub lapsed: bool,
     pub mark: StatusMark,
     pub confirmed: Option<Confirmation>,
@@ -107,15 +110,7 @@ impl ReviewedProblem {
     /// Whether the fix record disagrees with the status that counts.
     #[must_use]
     pub fn disagreement(&self) -> Option<String> {
-        if !self.corrected {
-            return self.found.disagrees.clone();
-        }
-        let status = self.status.as_reinspection();
-        match &self.found.fix {
-            Some(fix) => (!crate::fix_record_agreement::agrees(fix.claim, status))
-                .then(|| crate::fix_record_agreement::held_sentence(&fix.line, status)),
-            None => self.found.disagrees.clone(),
-        }
+        self.found.disagreement(self.status)
     }
 }
 
@@ -135,36 +130,44 @@ impl Reviewed {
             .problems
             .iter()
             .map(|found| {
-                let mut problem = ReviewedProblem {
+                let mark = |status| mark(&verification.original.repos, found, status);
+                let untouched = ReviewedProblem {
                     status: found.status,
                     corrected: false,
                     lapsed: false,
-                    mark: mark(found, found.status),
+                    mark: mark(found.status),
                     confirmed: None,
                     found: found.clone(),
                 };
+                let mut problem = untouched.clone();
                 for event in events.iter().filter(|e| e.row == found.row) {
+                    let holds = match &event.action {
+                        Action::Confirm { mark } => *mark == problem.mark,
+                        Action::Correct { status, mark } => {
+                            *mark == problem.mark && refused(found, *status).is_none()
+                        }
+                        Action::Revoke => true,
+                    };
+                    if !holds {
+                        problem = ReviewedProblem {
+                            lapsed: true,
+                            ..untouched.clone()
+                        };
+                        continue;
+                    }
                     match &event.action {
-                        Action::Confirm { mark } => {
-                            problem.confirmed = (*mark == problem.mark).then(|| Confirmation {
+                        Action::Confirm { .. } => {
+                            problem.confirmed = Some(Confirmation {
                                 by: event.by.clone(),
                                 at: event.at.clone(),
                             });
                         }
                         Action::Revoke => problem.confirmed = None,
-                        Action::Correct {
-                            status,
-                            mark: shown,
-                        } => {
-                            // The owner decided on other evidence than today's.
-                            if *shown != problem.mark || refused(found, *status).is_some() {
-                                problem.lapsed = true;
-                                continue;
-                            }
+                        Action::Correct { status, .. } => {
                             problem.lapsed = false;
                             problem.status = *status;
                             problem.corrected = *status != found.status;
-                            problem.mark = mark(found, *status);
+                            problem.mark = mark(*status);
                             problem.confirmed = None;
                         }
                     }
@@ -206,8 +209,8 @@ impl Reviewed {
         )
     }
 
-    /// The problems the owner has not confirmed: every critical and high one, and each whose
-    /// correction lapsed.
+    /// The problems the owner has not confirmed: every critical and high one, and each where the
+    /// owner's last answer lapsed.
     #[must_use]
     pub fn waiting(&self) -> Vec<&ReviewedProblem> {
         self.problems.iter().filter(|p| p.waits()).collect()
@@ -244,21 +247,36 @@ fn not_proven(problem: &ProblemStatus) -> Option<String> {
     Some(problem.about(&place.original, &why, other_repo))
 }
 
-/// The mark of `status` with the evidence of `problem`.
-fn mark(problem: &ProblemStatus, status: FixStatus) -> StatusMark {
-    let seen = serde_json::json!({
+/// The mark of `status` with the evidence of `problem` at the final commits of `repos`. The code
+/// around a place that a reason names is a part of the evidence, and only the commit says that it
+/// is the same. In which order the evidence was handed in makes no difference.
+fn mark(repos: &[CommitPair], problem: &ProblemStatus, status: FixStatus) -> StatusMark {
+    let mut seen = serde_json::json!({
+        "repos": repos,
         "row": problem.row,
         "severity": problem.severity,
         "status": status,
         "found": problem.status,
         "places": problem.places,
-        "fix": problem.fix,
-        "disagrees": problem.disagrees,
+        "fixes": problem.fixes,
     });
+    sort_lists(&mut seen);
     StatusMark(format!(
         "sha256:{:x}",
         Sha256::digest(seen.to_string().as_bytes())
     ))
+}
+
+/// Put every list in `value` in a set order. Nothing is left out.
+fn sort_lists(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(items) => {
+            items.iter_mut().for_each(sort_lists);
+            items.sort_by_cached_key(ToString::to_string);
+        }
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(sort_lists),
+        _ => {}
+    }
 }
 
 /// Check that `event` may be added to `events`. Nothing is stored here.
@@ -301,3 +319,7 @@ pub fn check(
 #[cfg(test)]
 #[path = "review_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "last_answer_tests.rs"]
+mod last_answer_tests;

@@ -134,8 +134,8 @@ pub fn check_page(reviewed: &Reviewed, delivered: &DeliveredRows, page: &Page) -
             Check::Confirmed,
             n_of(
                 waiting.len() - major,
-                "medium or low status was corrected on other evidence and is not confirmed.",
-                "medium and low statuses were corrected on other evidence and are not confirmed.",
+                "medium or low status was decided on other evidence and is not confirmed.",
+                "medium and low statuses were decided on other evidence and are not confirmed.",
             ),
         );
     }

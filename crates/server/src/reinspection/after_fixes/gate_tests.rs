@@ -372,7 +372,7 @@ fn a_correction_made_on_other_evidence_holds_the_report_back() {
     let messages: Vec<&str> = refused.iter().map(|r| r.message.as_str()).collect();
     assert_eq!(
         messages,
-        ["1 medium or low status was corrected on other evidence and is not confirmed."]
+        ["1 medium or low status was decided on other evidence and is not confirmed."]
     );
     let untouched = Reviewed::of(&verification, &[]);
     assert!(check_page(&untouched, &case.delivered, &page(&untouched)).is_empty());
