@@ -1571,7 +1571,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
     },
     {
       "language": "JavaScript",
-      "lines": 978
+      "lines": 993
     },
     {
       "language": "SQL",
@@ -2580,7 +2580,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "checked": 5,
       "verified": 5,
       "unverified": 0,
-      "exempt": 0,
+      "exempt": 1,
       "site_checked": 0,
       "site_exempt": 0,
       "site_verified": 0,
