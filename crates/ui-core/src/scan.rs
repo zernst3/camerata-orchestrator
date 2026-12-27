@@ -1058,6 +1058,22 @@ pub const RULE_FIT_INPUT_TOKENS_PER_CALL: f64 = 11_000.0;
 /// Output tokens one rule fit judge call writes: its reply stays under a thousand tokens at ten
 /// ids (the judge's module docs). Priced per call, never less for a partly filled call.
 pub const RULE_FIT_OUTPUT_TOKENS_PER_CALL: f64 = 1_000.0;
+/// Input tokens one call sends that checks the rules the judge proposed against their full text.
+/// Read off the prompt's own limits, for ten ids of one finding each: the finding's headline,
+/// explanation and code at their longest (2,600 characters, 650 tokens), the rule's text (2,280
+/// characters, 570 tokens, on average over the library's 466 inspectable rules, with when the rule
+/// applies) and the instructions (about 700 tokens a call). One check follows each judge call and is priced full, an upper bound: an id the judge
+/// proposes no rule for is not in it, and a call that proposes none has no check at all.
+pub const RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL: f64 = 14_000.0;
+/// Output tokens one such check writes: ten ids, each with a verdict, the words of the rule that
+/// decide and one sentence (the check's output budget is 140 tokens an id).
+pub const RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL: f64 = 1_400.0;
+/// The share of rule fit calls that are followed by a second call about the items the reply left
+/// open. A fixed allowance, not a fit: a reply with an unusable item was seen five times in about
+/// 290 test inspections, near 2 in 100, and items with two different answers are asked again too,
+/// so it is rounded up to 5 in 100. The second call holds only the open items and is priced as a
+/// whole one.
+pub const RULE_FIT_SECOND_CALL_SHARE: f64 = 0.05;
 /// The possible-duplicate check asks about at most this many candidate pairs in one call
 /// (`camerata_server::possible_duplicate::check::MAX_PAIRS_PER_CALL`). Every assumed problem is
 /// priced by [`DUPLICATE_CHECK_FIT`].
@@ -1675,21 +1691,26 @@ fn estimate_run_stages_with_regeneration<'a>(
     };
     let (rf_in, rf_out, rf_dollars, rf_calls) = match models.rule_fit.map(billed_as) {
         Some(m) if assumed_problems > 0 => {
-            let calls = assumed_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
+            // Each call that proposes rules is followed by one that checks them against their
+            // full text, and a small share of both by a second call about the items left open.
+            let pairs = assumed_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
+            let priced = pairs as f64 * (1.0 + RULE_FIT_SECOND_CALL_SHARE);
+            let sent = RULE_FIT_INPUT_TOKENS_PER_CALL + RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL;
             let tin = match flags.backend {
                 ProjectBackend::Cli => {
-                    calls as f64
-                        * (RULE_FIT_INPUT_TOKENS_PER_CALL + CLI_CALL_OVERHEAD_TOKENS)
-                        * CLI_CACHE_WRITE_MULT
+                    priced * (sent + 2.0 * CLI_CALL_OVERHEAD_TOKENS) * CLI_CACHE_WRITE_MULT
                 }
-                ProjectBackend::Api => calls as f64 * RULE_FIT_INPUT_TOKENS_PER_CALL,
+                ProjectBackend::Api => priced * sent,
             };
-            let tout = calls as f64 * (RULE_FIT_OUTPUT_TOKENS_PER_CALL + extra(Effort::RuleFit));
+            let tout = priced
+                * (RULE_FIT_OUTPUT_TOKENS_PER_CALL
+                    + RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL
+                    + 2.0 * extra(Effort::RuleFit));
             (
                 tin,
                 tout,
                 (tin * m.price_in + tout * m.price_out) / 1_000_000.0,
-                calls,
+                (2.0 * priced).ceil() as usize,
             )
         }
         _ => (0.0, 0.0, 0.0, 0),

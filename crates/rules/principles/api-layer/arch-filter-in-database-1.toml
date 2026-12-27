@@ -1,5 +1,5 @@
 id = "ARCH-FILTER-IN-DATABASE-1"
-version = 1
+version = 2
 title = "The database filters, sorts, counts and adds up the rows of a growing table"
 domain = "api-layer"
 layer = "universal"
@@ -11,6 +11,9 @@ inspectable = true
 # Slowness and a wrong figure on a page are medium at most; only a wrong total that decides what
 # someone pays is high.
 max_severity = "high"
+# The text says high when a wrong total decides what someone pays or is paid.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 qualifies = "Applies to code that reads rows of a table that grows with use. The fault is rows that are loaded only to be filtered, sorted, counted or added up in the code, a filter that comes after a page or a limit was read and a total made from a read that a platform cuts off. Not a fault: small fixed lists, rows that the page shows anyway, rules that the database can't express, data from elsewhere and jobs that read in batches. When the code doesn't show whether the table grows or whether the rows are used elsewhere, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."

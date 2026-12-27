@@ -329,6 +329,9 @@ const CODE_EXTS: &[&str] = &[
     // were only reference text for the dead-code rule (which still reads them: the architectural
     // tier is handed the audited files and the reference list together).
     "vue", "svelte", "astro",
+    // #1735: a Prisma schema is where such an app declares its tables, and the database rules read
+    // it. Its connection address is a place for a committed password.
+    "prisma",
 ];
 
 /// Extensionless basenames that still carry stack/CI signal and must be extracted so
@@ -493,6 +496,56 @@ const MAX_DISK_TOML_CHECK_BYTES: u64 = 24 * 1024 * 1024;
 /// Whether `basename` is a lockfile (one of [`NOISE_FILES`]).
 pub(crate) fn is_lockfile_name(basename: &str) -> bool {
     NOISE_FILES.contains(&basename)
+}
+
+/// Lockfiles the walk names under another reason than noise, because their type is one nothing
+/// reads yet: together with [`NOISE_FILES`], the names a lockfile goes by.
+const OTHER_LOCKFILES: &[&str] = &[
+    "uv.lock",
+    "pdm.lock",
+    "pixi.lock",
+    "bun.lockb",
+    "Podfile.lock",
+    "Package.resolved",
+    "Cartfile.resolved",
+    "pubspec.lock",
+    "mix.lock",
+    "rebar.lock",
+    "gradle.lockfile",
+    "buildscript-gradle.lockfile",
+    "paket.lock",
+    "Chart.lock",
+    "shard.lock",
+    "stack.yaml.lock",
+    "cabal.project.freeze",
+    "conan.lock",
+    "renv.lock",
+    "devbox.lock",
+    "gems.locked",
+];
+
+/// Whether `path` is a lockfile by its name, whichever way the walk leaves it out.
+fn is_a_lockfile(path: &str) -> bool {
+    let basename = path.rsplit('/').next().unwrap_or(path);
+    is_lockfile_name(basename) || OTHER_LOCKFILES.contains(&basename)
+}
+
+/// Every name a lockfile goes by here.
+#[cfg(test)]
+pub(crate) fn all_lockfile_names() -> Vec<&'static str> {
+    [NOISE_FILES, OTHER_LOCKFILES].concat()
+}
+
+/// The outermost folder of `path` that the walk never reads (`web/node_modules/`), with its closing
+/// `/`. `None` for a file that is noise by its own name.
+pub(crate) fn noise_folder(path: &str) -> Option<&str> {
+    path.match_indices('/')
+        .map(|(at, _)| &path[..=at])
+        .find(|folder| {
+            let folder = folder.trim_end_matches('/');
+            // A name inside it, so a folder that is only named like a lockfile is not one of them.
+            is_noise_path(&format!("{folder}/x"), &[])
+        })
 }
 
 /// Generated-file suffixes: minified bundles, source maps, and codegen output. The codegen
@@ -703,10 +756,9 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     ".fs",
     ".fsx",
     ".fsi",
-    // Schemas: GraphQL, Prisma, Protobuf and Thrift.
+    // Schemas: GraphQL, Protobuf and Thrift.
     ".graphql",
     ".gql",
-    ".prisma",
     ".proto",
     ".thrift",
     // Stylesheets and templates outside the admitted ones.
@@ -1307,6 +1359,10 @@ pub struct ExtractedRepo {
     /// The paths behind `excluded_noise` (always the same length), so `camerata count` can size
     /// what the filter dropped without a second walk.
     pub excluded_noise_paths: Vec<String>,
+    /// Every lockfile in the working tree, by path, whichever other list also names it: outside the
+    /// folders that are never read, and never one excluded by agreement. Names only, for the
+    /// reviewer, who is not shown one ([`super::left_out_names`]).
+    pub lockfiles: Vec<String>,
     /// Files the project's exclusion list names ([`super::scope`]) that the run would otherwise
     /// have read: not read, not counted, listed by path under Coverage as "excluded by
     /// agreement". Their sizes are in `skipped_sizes`.
@@ -1444,6 +1500,7 @@ impl ExtractedRepo {
         self.files.sort_by(|a, b| a.0.cmp(&b.0));
         self.reference_files.sort_by(|a, b| a.0.cmp(&b.0));
         self.excluded_noise_paths.sort();
+        self.lockfiles.sort();
         self.excluded_by_agreement.sort();
         self.excluded_submodules.sort();
         self.generated.sort();
@@ -1644,6 +1701,7 @@ struct WalkSink {
     matched_patterns: std::collections::BTreeSet<usize>,
     admitted: AdmittedSink,
     excluded_noise_paths: Vec<String>,
+    lockfiles: Vec<String>,
     reference: ReferenceSink,
     generated: Vec<String>,
     not_inspected: Vec<String>,
@@ -1670,6 +1728,7 @@ impl WalkSink {
             matched_patterns: std::collections::BTreeSet::new(),
             admitted: AdmittedSink::new(cap),
             excluded_noise_paths: Vec::new(),
+            lockfiles: Vec::new(),
             reference: ReferenceSink::new(HARD_CAP_REFERENCE_FILES),
             generated: Vec::new(),
             not_inspected: Vec::new(),
@@ -1687,16 +1746,19 @@ impl WalkSink {
         }
     }
 
+    /// Whether `rel` lies in a folder the walk never reads.
+    fn in_noise_folder(&self, rel: &str) -> bool {
+        rel.rsplit_once('/')
+            .is_some_and(|(folder, _)| is_noise_path(folder, &self.extra_dirs))
+    }
+
     /// Name `rel` (at `full`) as too deep to read when it is a [`DISK_READ_TOML_FILES`] file
     /// nested past the TOML depth limit (#990), and say whether it was. Only a file outside noise
     /// folders: a stage that reads one inside names it itself. One that cannot be read as text,
     /// or is larger than any stage reads, is left as it was.
     fn too_deep_on_disk(&mut self, rel: &str, full: &std::path::Path) -> bool {
         let basename = rel.rsplit('/').next().unwrap_or(rel);
-        let in_noise_folder = rel
-            .rsplit_once('/')
-            .is_some_and(|(folder, _)| is_noise_path(folder, &self.extra_dirs));
-        if in_noise_folder || !DISK_READ_TOML_FILES.contains(&basename) {
+        if self.in_noise_folder(rel) || !DISK_READ_TOML_FILES.contains(&basename) {
             return false;
         }
         let Ok(meta) = std::fs::metadata(full) else {
@@ -1858,6 +1920,11 @@ impl WalkSink {
         if name_only && noise {
             return;
         }
+        // Named for the reviewer (`left_out_names`), when it is on disk: a tracked one that was
+        // deleted is not there.
+        if !name_only && is_a_lockfile(&rel) && !self.in_noise_folder(&rel) && full.is_file() {
+            self.lockfiles.push(rel.clone());
+        }
         if noise && admissible {
             self.excluded_noise_paths.push(rel.clone());
         }
@@ -1966,6 +2033,7 @@ impl WalkSink {
             file_cap: self.admitted.cap,
             excluded_noise: self.excluded_noise_paths.len(),
             excluded_noise_paths: self.excluded_noise_paths,
+            lockfiles: self.lockfiles,
             excluded_by_agreement: self.excluded_by_agreement,
             excluded_submodules: self.excluded_submodules,
             matched_patterns: self.matched_patterns.into_iter().collect(),

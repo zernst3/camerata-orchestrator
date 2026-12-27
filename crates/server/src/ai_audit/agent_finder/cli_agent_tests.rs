@@ -435,6 +435,25 @@ async fn the_room_folder_holds_redacted_text_only() {
 }
 
 #[tokio::test]
+async fn the_names_of_the_files_not_shown_are_on_disk_beside_the_tree() {
+    let rig = Rig::new().call(1, Some(full_replay()), &[], OK_RESULT);
+    let all = [f("src/a.rs", ""), f("web/package-lock.json", "")];
+    let names =
+        crate::onboard::left_out_names::LeftOutNames::default().and_unchanged(&all, &all[..1]);
+    let room = room_for(&["src/a.rs"], &repo()).with_left_out(&names);
+    rig.agent().run(&room, "b", &limits()).await.unwrap();
+    let mut tree = BTreeMap::new();
+    read_tree(&rig.path().join("work"), &mut tree);
+    let text = tree
+        .iter()
+        .find(|(p, _)| p.ends_with("_camerata/context/not-shown.txt"))
+        .map(|(_, text)| text)
+        .expect("the names are in the folder");
+    assert!(text.contains("Never report one of them as missing"));
+    assert!(text.contains("  web/package-lock.json\n"), "{text}");
+}
+
+#[tokio::test]
 async fn the_clean_room_holds_only_the_piece_its_context_and_the_rooms_own_files() {
     let rig = Rig::new().call(1, Some(full_replay()), &[], OK_RESULT);
     let room = room_for(&["src/a.rs"], &repo());

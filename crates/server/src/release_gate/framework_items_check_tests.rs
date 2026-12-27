@@ -52,7 +52,7 @@ fn report() -> ScanReport {
     block.set(fx::decision(fx::FINDER_NAMED_ID, FitOutcome::NoFit, ""));
     block.calls = 1;
     block.model = "claude-sonnet-5-5".to_string();
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     report
 }
 

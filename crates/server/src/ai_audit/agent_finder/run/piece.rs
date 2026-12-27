@@ -1299,7 +1299,10 @@ pub(super) async fn converse(
         .run_shown(
             &label,
             room,
-            &super::super::brief_text::piece_brief(shared.options.app_server_lists),
+            &super::super::brief_text::piece_brief(
+                shared.options.app_server_lists,
+                !shared.options.left_out.is_empty(),
+            ),
             limits,
         )
         .await?;

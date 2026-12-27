@@ -656,6 +656,28 @@ async fn a_read_outside_the_room_says_no_such_file() {
     }
 }
 
+#[tokio::test]
+async fn a_read_of_the_names_not_shown_answers_with_them() {
+    let all = [f("src/a.rs", ""), f("web/package-lock.json", "")];
+    let names =
+        crate::onboard::left_out_names::LeftOutNames::default().and_unchanged(&all, &all[..1]);
+    let blocks = vec![
+        call(
+            "r1",
+            "Read",
+            json!({"file_path": "_camerata/context/not-shown.txt"}),
+        ),
+        call("g1", "Grep", json!({"pattern": "package-lock"})),
+    ];
+    let wire = ScriptedWire::new(vec![tools_reply(blocks), text_reply("done")]);
+    run_ok(&agent(&wire), &room().with_left_out(&names), &limits()).await;
+    let results = tool_results(&wire.bodies()[1], 2);
+    assert!(results[0].1.contains("Never report one of them as missing"));
+    for (id, text) in &results {
+        assert!(text.contains("web/package-lock.json"), "{id}: {text}");
+    }
+}
+
 // ─── 3. redaction ────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
