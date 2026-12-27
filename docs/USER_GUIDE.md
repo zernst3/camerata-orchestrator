@@ -5306,9 +5306,11 @@ fixed when the run starts: a resume or a recheck uses the same model, whatever t
 A run started before rule fit existed has no model fixed; the first recheck that asks the judge fixes
 the model it asks on, and every later recheck uses it.
 
-In a new inspection both steps run on their own, before the group reviewer. If a judge call fails or
-its answer cannot be read, those names are marked **not judged**: nothing is guessed and the findings
-stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
+In a new inspection both steps run on their own, before the group reviewer. The judge's answer is
+read name by name. When part of it is damaged, cut off or missing, the good answers are kept and the
+judge is asked once more about the other names only; both calls count toward the cost and the spend
+limit. A name that still has no answer, that got two answers, or whose call failed is marked **not
+judged**: nothing is guessed, the findings stay as found, and the run lists the name. A name not judged holds the run, however it came about (a failed call, a recheck
 without the flag, a run saved before rule fit existed, an inspection stored in the app before rule
 fit, a run with no rule library): a name with no decision at all counts as not judged. A name that
 is left only as a place merged into another finding is compared too, and once it fits, that place

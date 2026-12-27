@@ -44,6 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
+use crate::dep_audit::fixed_version::{self, one_version, Affected, FixedVersion, Need};
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 use crate::review_tree::TextSource;
@@ -61,9 +62,13 @@ pub use upgrade_versions::{UpgradeJson, VersionChange};
 /// The action one dependency row states when it is not the plain package upgrade the dependency
 /// check wrote: the parent upgrade of a package that comes in through a parent (#643), or the
 /// override of a package no direct dependency reaches (#828). Each from the one producer its Fix
-/// text reads, so the row and its Fix say the same thing. `None` for a direct upgrade, a package
-/// whose tree was not read and an advisory with no fixed version.
+/// text reads, so the row and its Fix say the same thing. A row whose patched version is not known
+/// says so. `None` for a direct upgrade, a package whose tree was not read and an advisory with no
+/// fixed version.
 pub(crate) fn row_action_text(f: &Finding) -> Option<String> {
+    if f.rule_id == DEP_AUDIT_RULE_ID && fixed_version::stated(f) == FixedVersion::Unknown {
+        return coordinate(f).map(|(package, _)| fixed_version::unknown_action(&package));
+    }
     if let Some(up) = ParentUpgrade::of(f) {
         return parent_upgrade_fix(&[&up]);
     }
@@ -149,13 +154,77 @@ fn decode_names(s: &str) -> Vec<String> {
 
 /// `(package, version)` of a dependency row's `snippet` (`name@version`). The version is empty for
 /// `name@`; a row with no package name has no coordinate.
-fn coordinate(f: &Finding) -> Option<(String, String)> {
+pub(crate) fn coordinate(f: &Finding) -> Option<(String, String)> {
     let (name, version) = f.snippet.rsplit_once('@')?;
     (!name.is_empty()).then(|| (name.to_string(), version.to_string()))
 }
 
-/// A coarse semver key, enough to pick the highest of several fixed versions.
-fn version_key(v: &str) -> (u64, u64, u64, String) {
+/// What fixes the advisory of a dependency row that states a fixed version.
+fn need_of(f: &Finding) -> Option<Need> {
+    Some(Need {
+        installed: coordinate(f)?.1.trim().to_string(),
+        fixed: fixed_version::stated_version(f)?,
+        affected: Affected::of(f),
+    })
+}
+
+/// The packages of one lockfile's rows whose advisories no fixed version of a row solves
+/// together, with the version that does: the patch of one advisory is inside the versions
+/// another affects ([`one_version`]). What the lockfile's ranges say is read for that version, so
+/// the rows stay one Fix. Keyed by repo, lockfile and package coordinate.
+fn versions_for_all(findings: &[Finding]) -> BTreeMap<(String, String, String), String> {
+    let mut needs: BTreeMap<(String, String, String), Vec<Need>> = BTreeMap::new();
+    for f in findings {
+        if f.rule_id != DEP_AUDIT_RULE_ID || crate::engine_discard::is_discarded(f) {
+            continue;
+        }
+        if let Some(need) = need_of(f) {
+            needs
+                .entry((f.repo.clone(), f.path.clone(), f.snippet.clone()))
+                .or_default()
+                .push(need);
+        }
+    }
+    needs
+        .into_iter()
+        .filter_map(|(key, needs)| {
+            let version = one_version(&needs)?;
+            (!needs.iter().any(|n| n.fixed == version)).then_some((key, version))
+        })
+        .collect()
+}
+
+/// The package of one Fix: its repository, the Fix's place in the tree, and its name.
+type UpgradeKey<'a> = (&'a str, &'a [String], String);
+
+/// The version each dependency row's package must reach, by site key: the one that fixes every
+/// advisory of its package in the same Fix, so the rows of a package never name several versions
+/// and leave the reader to find the one that holds for all. A row that states no version has none.
+pub(crate) fn upgrade_version_of_rows<'a>(
+    findings: impl Iterator<Item = &'a Finding>,
+) -> BTreeMap<String, String> {
+    let mut rows: BTreeMap<UpgradeKey, Vec<(&str, Need)>> = BTreeMap::new();
+    for f in findings.filter(|f| f.rule_id == DEP_AUDIT_RULE_ID) {
+        if let (Some((package, _)), Some(need)) = (coordinate(f), need_of(f)) {
+            rows.entry((f.repo.as_str(), f.group_path.as_slice(), package))
+                .or_default()
+                .push((f.site_key.as_str(), need));
+        }
+    }
+    let mut out = BTreeMap::new();
+    for rows in rows.into_values() {
+        if let Some(version) = one_version(rows.iter().map(|(_, need)| need)) {
+            out.extend(
+                rows.iter()
+                    .map(|(key, _)| ((*key).to_string(), version.clone())),
+            );
+        }
+    }
+    out
+}
+
+/// A coarse semver key, for the order of the versions a lockfile holds.
+pub(crate) fn version_key(v: &str) -> (u64, u64, u64, String) {
     let core = v.strip_prefix('v').unwrap_or(v);
     let core = core.split(['-', '+']).next().unwrap_or(core);
     let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
@@ -883,6 +952,7 @@ fn regroup(
     let mut reach_cache: BTreeMap<(String, String), Option<Reach>> = BTreeMap::new();
     let mut rows: Vec<(String, Row)> = Vec::new();
     let mut skipped: Vec<usize> = Vec::new();
+    let for_all = versions_for_all(findings);
     for (idx, f) in findings.iter().enumerate() {
         if f.rule_id != DEP_AUDIT_RULE_ID || crate::engine_discard::is_discarded(f) {
             continue;
@@ -891,13 +961,16 @@ fn regroup(
             skipped.push(idx);
             continue;
         };
-        // A blank fixed version is no fixed version, as `ownership::ownership_of` and
-        // `ParentUpgrade::of` read it.
-        let fixed = f
-            .captures
-            .get("osv_fixed_version")
-            .filter(|v| !v.trim().is_empty())
-            .cloned();
+        let stated = fixed_version::stated(f);
+        let fixed = match &stated {
+            FixedVersion::In(v) => Some(
+                for_all
+                    .get(&(f.repo.clone(), f.path.clone(), f.snippet.clone()))
+                    .unwrap_or(v)
+                    .clone(),
+            ),
+            _ => None,
+        };
         let stored = f
             .captures
             .get(UPGRADE_CAPTURE)
@@ -915,10 +988,10 @@ fn regroup(
         let stale_via =
             matches!(stored, Some(Action::Via(..))) && !f.captures.contains_key(CHAIN_CAPTURE);
         let mut from_tree = false;
-        let action = match (fixed.as_deref(), stored) {
-            (None, _) => Action::NoFix(package.clone()),
-            (Some(_), Some(stored)) if !stale_via => stored,
-            (Some(fixed), stored) => match reach_in(&mut reach_cache, sources, f) {
+        let action = match (&stated, stored) {
+            (FixedVersion::NoneYet, _) => Action::NoFix(package.clone()),
+            (_, Some(stored)) if !stale_via => stored,
+            (_, stored) => match reach_in(&mut reach_cache, sources, f) {
                 None => stored.unwrap_or_else(|| Action::Package(package.clone())),
                 Some(reach) => {
                     from_tree = true;
@@ -928,7 +1001,10 @@ fn regroup(
                         }
                         Some(parents) if !parents.is_empty() => {
                             let parents: Vec<String> = parents.into_iter().collect();
-                            let chain = reach.chain(&parents, &package, &version, fixed);
+                            // Without a version there is nothing to ask the ranges.
+                            let chain = fixed.as_deref().map_or(Chain::Unknown, |fixed| {
+                                reach.chain(&parents, &package, &version, fixed)
+                            });
                             Action::Via(parents, chain)
                         }
                         // Not reached by any direct dependency read: an override only when every
@@ -1046,7 +1122,8 @@ fn regroup(
     (moved, by_id)
 }
 
-/// What the Fix says, for one group: `(label, cause, summary)`. `ups` is the parent upgrade of
+/// What the Fix says, for one group: `(label, cause, summary)`. `members` is the package and the
+/// fixed version of each advisory row. `ups` is the parent upgrade of
 /// each member row of a via group ([`ParentUpgrade::of`]) and `upgrade` the versions the group
 /// moves ([`Upgrade`], #1609), which the label names. The summary ends with
 /// [`Upgrade::note`]: how many advisories the upgrade closes and whether to read the release notes.
@@ -1062,24 +1139,25 @@ fn group_text(
             .map_or_else(|| pkg.to_string(), upgrade_versions::Move::words)
     };
     let note = upgrade.note();
-    // `members`: (package, fixed version) of each advisory row, fixed version empty when none.
-    let highest = |pkg: &str| -> String {
-        members
-            .iter()
-            .filter(|(p, v)| *p == pkg && !v.is_empty())
-            .map(|(_, v)| *v)
-            .max_by_key(|v| version_key(v))
-            .unwrap_or("")
-            .to_string()
-    };
+    let target = |pkg: &str| upgrade.move_of(pkg).and_then(|m| m.to.clone());
     match action {
         Action::Direct(p) | Action::Package(p) => {
-            let v = highest(p);
             let label = format!("Upgrade {}", moved(p));
-            let cause = format!(
-                "{p} has known advisories. Version {v} or later is the highest fixed version \
-                 among them."
-            );
+            let cause = match target(p) {
+                Some(v) if members.iter().any(|(own, fixed)| *own == p && *fixed == v) => format!(
+                    "{p} has known advisories. Version {v} or later is the highest fixed version \
+                     among them."
+                ),
+                // The patch of one advisory is inside the versions another one affects.
+                Some(v) => format!(
+                    "{p} has known advisories. Version {v} is the lowest one they name that \
+                     none of them affects."
+                ),
+                None => format!(
+                    "{p} has known advisories. Their patched version is not stated in this \
+                     inspection."
+                ),
+            };
             (label.clone(), cause, format!("{label}. {note}"))
         }
         Action::Via(parents, _) => {
@@ -1120,9 +1198,8 @@ fn group_text(
         Action::Override(p) => {
             // The one producer of the override sentence, so the Fix and each of its rows say the
             // same thing (#828).
-            let v = highest(p);
             let label = override_upgrade::group_label(&moved(p));
-            let cause = override_upgrade::cause(p, &v);
+            let cause = override_upgrade::cause(p, target(p).as_deref());
             (label.clone(), cause, format!("{label}. {note}"))
         }
         Action::NoFix(p) => {
@@ -1139,6 +1216,53 @@ fn group_text(
             (label.clone(), cause, format!("{label}. {note}"))
         }
     }
+}
+
+/// Correct what an earlier build saved: a fixed version that is not above the installed one goes
+/// ([`fixed_version::correct_saved`]), and the Fixes of those rows are written again without it.
+/// No row moves to another group, so a decision made on a Fix stays on it. Returns whether
+/// anything changed.
+pub(crate) fn correct_saved_versions(report: &mut crate::onboard::ScanReport) -> bool {
+    let mut corrected: BTreeSet<String> = BTreeSet::new();
+    for f in report.findings.iter_mut().chain(&mut report.discarded) {
+        if fixed_version::correct_saved(f) {
+            corrected.insert(f.site_key.clone());
+        }
+    }
+    if corrected.is_empty() {
+        return false;
+    }
+    let Some(tree) = report.tree.as_mut() else {
+        return true;
+    };
+    let by_key: BTreeMap<&str, &Finding> = report
+        .findings
+        .iter()
+        .map(|f| (f.site_key.as_str(), f))
+        .collect();
+    let groups: BTreeMap<String, Action> = tree
+        .nodes
+        .iter()
+        .filter(|n| n.id.starts_with("sub:"))
+        .filter(|n| n.members.iter().any(|k| corrected.contains(k)))
+        .filter_map(|n| {
+            let first = n.members.iter().find_map(|k| by_key.get(k.as_str()))?;
+            Some((n.id.clone(), stored_action(first)?))
+        })
+        .collect();
+    write_texts(tree, &report.findings, &groups);
+    true
+}
+
+/// The action a saved row was grouped by: the one read from its lockfile's tree, else the upgrade
+/// of its own package.
+fn stored_action(f: &Finding) -> Option<Action> {
+    let (package, _) = coordinate(f)?;
+    let stored = f
+        .captures
+        .get(UPGRADE_CAPTURE)
+        .and_then(|s| Action::decode(s));
+    Some(stored.unwrap_or(Action::Package(package)))
 }
 
 /// Write the deterministic text of every upgrade group node, from the group's key (its action)
@@ -1160,15 +1284,8 @@ fn write_texts(
             .iter()
             .filter_map(|k| by_key.get(k.as_str()).copied())
             .filter_map(|f| {
-                coordinate(f).map(|(p, _)| {
-                    (
-                        p,
-                        f.captures
-                            .get("osv_fixed_version")
-                            .cloned()
-                            .unwrap_or_default(),
-                    )
-                })
+                coordinate(f)
+                    .map(|(p, _)| (p, fixed_version::stated_version(f).unwrap_or_default()))
             })
             .collect();
         let refs: Vec<(&str, &str)> = facts

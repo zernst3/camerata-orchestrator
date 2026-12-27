@@ -24,7 +24,7 @@ fn library(rules: &[(&str, &str, &str)]) -> RuleSet {
     set
 }
 
-fn standard_library() -> RuleSet {
+pub(super) fn standard_library() -> RuleSet {
     library(&[
         (
             "SEC-NO-RAW-SQL-CONCAT-1",
@@ -44,7 +44,7 @@ fn standard_library() -> RuleSet {
     ])
 }
 
-fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
+pub(super) fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
     Finding {
         repo: REPO.to_string(),
         path: path.to_string(),
@@ -61,7 +61,7 @@ fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
     }
 }
 
-fn report_of(findings: Vec<Finding>) -> ScanReport {
+pub(super) fn report_of(findings: Vec<Finding>) -> ScanReport {
     let mut report = crate::release_gate::test_scan_report();
     report.findings = findings;
     report.assign_site_keys();
