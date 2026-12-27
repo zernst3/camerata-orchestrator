@@ -276,8 +276,13 @@ where
                         bridge.borrow_mut().give_up(key, disposition);
                         out.changed.push(key.clone());
                     }
-                    Err(OpError::Refused { message, .. } | OpError::NoRows(message)) => {
+                    Err(OpError::Refused { message, .. }) => {
                         bridge.borrow_mut().nack(&op, &site_of(key), &message);
+                    }
+                    Err(OpError::NoRows(message)) => {
+                        let mut bridge = bridge.borrow_mut();
+                        bridge.nack(&op, &site_of(key), &message);
+                        bridge.refused_until_read(key);
                     }
                     Err(OpError::Unreachable(e)) => {
                         out.unreachable = Some(e);
@@ -294,8 +299,13 @@ where
                             bridge.borrow_mut().ack_revoke(key);
                             out.stored_any = true;
                         }
-                        Err(OpError::Refused { message, .. } | OpError::NoRows(message)) => {
+                        Err(OpError::Refused { message, .. }) => {
                             bridge.borrow_mut().nack(&op, &site_of(key), &message);
+                        }
+                        Err(OpError::NoRows(message)) => {
+                            let mut bridge = bridge.borrow_mut();
+                            bridge.nack(&op, &site_of(key), &message);
+                            bridge.refused_until_read(key);
                         }
                         Err(OpError::Unreachable(e)) => {
                             out.unreachable = Some(e);

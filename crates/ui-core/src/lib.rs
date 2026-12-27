@@ -30,6 +30,7 @@ pub mod held_tree;
 pub mod help;
 pub mod inspection_history;
 pub mod inspection_settings;
+pub mod inspection_views;
 pub mod latest_read;
 pub mod lenient;
 pub mod models;

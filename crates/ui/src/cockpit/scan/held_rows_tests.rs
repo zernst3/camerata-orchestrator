@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::cockpit::export_gate::HeldRows;
+use crate::cockpit::review_stub;
 use crate::cockpit::tree::{DoorRequest, ShellRefresh};
 use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason, TreeView};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi};
@@ -104,9 +105,9 @@ impl ReviewSource for GateSource {
     }
     fn tree(&self) -> SourceFuture<'_, camerata_api_types::review_view::TreeView> {
         if self.server.tree_fails.get() {
-            return Box::pin(std::future::ready(Err(ReviewSourceError {
-                message: "the tree could not be read".to_string(),
-            })));
+            return Box::pin(std::future::ready(Err(ReviewSourceError::refused(
+                "the tree could not be read".to_string(),
+            ))));
         }
         self.inner.tree()
     }
@@ -131,9 +132,9 @@ impl ReviewSource for GateSource {
     }
     fn export_gate(&self) -> SourceFuture<'_, ExportGateView> {
         let result = if self.server.fail.get() {
-            Err(ReviewSourceError {
-                message: "the gate could not be read".to_string(),
-            })
+            Err(ReviewSourceError::refused(
+                "the gate could not be read".to_string(),
+            ))
         } else {
             Ok(self.server.gate.borrow().clone())
         };
@@ -885,11 +886,50 @@ struct Store {
     decided: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
+const DECIDE_CONFIRMED: &str = "site-detail-decide-confirmed";
+
+impl Store {
+    /// The rows of `findings` for the one table, with what the store holds.
+    fn rows(
+        &self,
+        findings: &[serde_json::Value],
+    ) -> Vec<camerata_api_types::review_view::SiteRow> {
+        let decided = self.decided.lock().map(|d| d.clone()).unwrap_or_default();
+        let decisions: Vec<_> = decided.iter().map(|key| confirmed(key)).collect();
+        review_stub::rows(findings, &decisions)
+    }
+}
+
+fn confirmed(key: &str) -> camerata_api_types::decisions::Decision {
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    Decision {
+        ruling_scope: None,
+        id: "d1".to_string(),
+        key: key.to_string(),
+        state: DecisionState::Confirmed,
+        reason: String::new(),
+        scope: Scope::Site,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: None,
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-11-19T00:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    }
+}
+
 struct DecisionPost(Store);
 
 impl wiremock::Respond for DecisionPost {
     fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
-        use camerata_api_types::decisions::{Decision, DecisionRecorded, DecisionState, Scope};
+        use camerata_api_types::decisions::DecisionRecorded;
         let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
         let key = body["key"].as_str().unwrap_or_default().to_string();
         if let Ok(mut decided) = self.0.decided.lock() {
@@ -897,27 +937,7 @@ impl wiremock::Respond for DecisionPost {
         }
         wiremock::ResponseTemplate::new(200).set_body_json(DecisionRecorded {
             replaced: 0,
-            decision: Decision {
-                ruling_scope: None,
-                id: "d1".to_string(),
-                key,
-                state: DecisionState::Confirmed,
-                reason: String::new(),
-                scope: Scope::Site,
-                applies_to: Vec::new(),
-                except: Vec::new(),
-                inherited_from: None,
-                decided_by: "reviewer".to_string(),
-                decided_at: "2026-11-19T00:00:00Z".to_string(),
-                run_id: "insp-1".to_string(),
-                engine_version: "test".to_string(),
-                needed_me: None,
-                sample_verdict: None,
-                confirmed_by_client: None,
-                kept_own: Vec::new(),
-                replaces: None,
-                revoked_at: None,
-            },
+            decision: confirmed(&key),
             inherited_count: 0,
         })
     }
@@ -934,21 +954,6 @@ impl wiremock::Respond for GateGet {
     }
 }
 
-/// The request slot the results screen provides for its viewer: writing a finding key into it is
-/// how another surface aims the table's cursor. It is provided inside `ScanResults`, so it is found
-/// by asking the scopes the screen created.
-fn screen_request(vdom: &VirtualDom) -> Signal<Option<String>> {
-    use dioxus::dioxus_core::ScopeId;
-    (ScopeId::APP.0..ScopeId::APP.0 + 40)
-        .find_map(|id| {
-            vdom.in_scope(ScopeId(id), || {
-                dioxus::prelude::try_consume_context::<super::super::viewer::ViewerRequest>()
-            })
-        })
-        .map(|r| r.0)
-        .expect("the results screen provides its viewer request")
-}
-
 fn screen() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
@@ -963,7 +968,7 @@ fn screen() -> Element {
     rsx! { ScanResults { report } }
 }
 
-/// The reviewer decides a held row in the table (C on the detail pane). The decision is written
+/// The reviewer decides a held row of the one table. The decision is written
 /// through to the store, the screen reads the release gate again, and the export line drops from
 /// 40 held rows to 39. Without the refresh after the write the line would stay at 40.
 #[tokio::test(flavor = "current_thread")]
@@ -1020,72 +1025,29 @@ async fn a_decision_in_the_table_reaches_the_export_line_through_the_store() {
         .respond_with(GateGet(store.clone()))
         .mount(&server)
         .await;
+    let decided = store.clone();
+    review_stub::serve(&server, move || decided.rows(&findings_json)).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
-    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-    LISTENERS.with(|l| l.borrow_mut().clear());
-    let mut vdom = VirtualDom::new(screen);
-    note_listeners(&vdom.rebuild_to_vec());
-    // Wait for the screen to load its draft, the decisions and the gate.
-    let mut html = String::new();
-    for _ in 0..40 {
-        pump(&mut vdom, 50).await;
-        html = rendered(&vdom);
-        if html.contains("Export blocked: 40 held rows need a decision") {
-            break;
-        }
-    }
-    assert!(
-        html.contains("Export blocked: 40 held rows need a decision"),
-        "the screen never showed the held rows: {html}"
-    );
-    // The Queue is drawn once the decisions are read; wait for its detail pane.
-    for _ in 0..40 {
-        if html.contains("camerata-finding-pane") {
-            break;
-        }
-        pump(&mut vdom, 50).await;
-        html = rendered(&vdom);
-    }
-    assert!(
-        html.contains("camerata-finding-pane"),
-        "the Queue never drew: {html}"
-    );
-    let request = screen_request(&vdom);
-    confirm_in_the_table(&mut vdom, request, key_of(0)).await;
-    for _ in 0..40 {
-        pump(&mut vdom, 50).await;
-        html = rendered(&vdom);
-        if html.contains("Export blocked: 39 held rows need a decision") {
-            break;
-        }
-    }
+    let mut page = crate::click_harness::Mounted::mount_app(screen);
+    page.until("the held rows", |html| {
+        html.contains("Export blocked: 40 held rows need a decision")
+            && review_stub::under(html, "all") == Some(HELD + OTHER)
+    })
+    .await;
+    review_stub::go_to(&page.vdom, &key_of(0), "AI-RULE-1");
+    page.until("the row in the pane", |html| {
+        html.contains(DECIDE_CONFIRMED)
+    })
+    .await;
+    page.click(DECIDE_CONFIRMED);
+    page.until("the export line follows the stored decision", |html| {
+        html.contains("Export blocked: 39 held rows need a decision")
+    })
+    .await;
     assert!(
         store.decided.lock().is_ok_and(|d| d.contains(&key_of(0))),
-        "the decision was written to the store (pane drawn: {}, held rows drawn: {}, \
-         requests: {:?})",
-        html.contains("camerata-finding-pane"),
-        shown_held(&html).len(),
-        server
-            .received_requests()
-            .await
-            .unwrap_or_default()
-            .iter()
-            .map(|r| format!("{} {}", r.method, r.url.path()))
-            .filter(|r| !r.contains("finding-context") && !r.contains("finding-fix"))
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        html.contains("Export blocked: 39 held rows need a decision"),
-        "the export line did not follow the stored decision: {html}"
-    );
-    // The real results screen hosts the table in the container that fills its width and scrolls
-    // from the left edge (the rules are pinned in the gallery tests), with the Held column in it.
-    assert!(html.contains("class=\"queue-split\""), "{html}");
-    assert!(html.contains("queue-split-table"), "{html}");
-    assert!(
-        html.contains(">Held</"),
-        "the real screen's table has the Held column"
+        "the decision was written to the store"
     );
 }
 
@@ -1207,7 +1169,8 @@ fn note_tours(m: &dioxus::dioxus_core::Mutations, tours: &mut Vec<(String, Eleme
         {
             tours.push((text.clone(), *id));
         }
-        // The pre-flight's Start (#564) is found by its html id, kept with the markers.
+        // The pre-flight's Start (#564) and the row's Confirmed are found by their html ids, kept
+        // with the markers.
         if let Mutation::SetAttribute {
             name: "id",
             value: AttributeValue::Text(text),
@@ -1215,7 +1178,7 @@ fn note_tours(m: &dioxus::dioxus_core::Mutations, tours: &mut Vec<(String, Eleme
             ..
         } = e
         {
-            if text == super::PREFLIGHT_START_ID {
+            if text == super::PREFLIGHT_START_ID || text == DECIDE_CONFIRMED {
                 tours.push((text.clone(), *id));
             }
         }
@@ -1325,6 +1288,8 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
         })))
         .mount(&server)
         .await;
+    let decided = store.clone();
+    review_stub::serve(&server, move || decided.rows(&[finding_json(0, true)])).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
     LISTENERS.with(|l| l.borrow_mut().clear());
@@ -1373,17 +1338,29 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
     for _ in 0..60 {
         pump_tours(&mut vdom, 50, &mut tours).await;
         html = rendered(&vdom);
-        if html.contains("camerata-finding-pane") {
+        if review_stub::under(&html, "all") == Some(1) {
             break;
         }
     }
     assert!(
-        html.contains("camerata-finding-pane"),
-        "the Queue never drew: {html}"
+        review_stub::under(&html, "all") == Some(1),
+        "the table never drew: {html}"
     );
-    let request = screen_request(&vdom);
-    confirm_in_the_table(&mut vdom, request, key_of(0)).await;
-    pump_tours(&mut vdom, 100, &mut tours).await;
+    review_stub::go_to(&vdom, &key_of(0), "AI-RULE-1");
+    pump_tours(&mut vdom, 200, &mut tours).await;
+    let confirm = tours
+        .iter()
+        .rev()
+        .find(|(t, _)| t == DECIDE_CONFIRMED)
+        .map(|(_, id)| *id)
+        .expect("the row's Confirmed button");
+    send(
+        &vdom,
+        "click",
+        confirm,
+        Box::new(dioxus::html::SerializedMouseData::default()),
+    );
+    pump_tours(&mut vdom, 200, &mut tours).await;
 
     assert!(
         store.decided.lock().is_ok_and(|d| d.contains(&key_of(0))),

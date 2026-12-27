@@ -492,3 +492,46 @@ fn a_row_with_both_duplicate_sources_gets_exactly_one_possible_duplicate_chip() 
         1
     );
 }
+
+/// A badge longer than its column is cut, so its hover says all of it: the label when the tip does
+/// not repeat it, and the carrier's rule, path and line on a carried row.
+#[test]
+fn the_hover_of_a_badge_says_its_whole_text() {
+    for marker in [
+        Marker::Held,
+        Marker::Escalated,
+        Marker::Candidate,
+        Marker::Outlier,
+        Marker::Stale,
+        Marker::Moved,
+        Marker::PossibleDuplicate,
+        Marker::PossibleFalsePositive,
+        Marker::Edited,
+    ] {
+        for chip in marker_chips(&row_with(&[marker])) {
+            assert!(chip.hover().contains(&chip.label), "{chip:?}");
+            assert!(chip.hover().contains(&chip.tip), "{chip:?}");
+        }
+    }
+    let mut row = row_with(&[Marker::Carried]);
+    row.carried_by = Some(camerata_api_types::review_view::CarriedByView {
+        site_key: "k".to_string(),
+        node_id: "sub:SEC-A/0".to_string(),
+        rule_id: "camerata.security.taint-log-secret-js".to_string(),
+        path: "src/deep/folder/index.ts".to_string(),
+        line: 134,
+        decided: false,
+    });
+    let chip = marker_chips(&row).remove(0);
+    assert_eq!(
+        chip.label,
+        "carried by camerata.security.taint-log-secret-js at index.ts:134"
+    );
+    assert!(
+        chip.hover().contains(
+            "Carried by camerata.security.taint-log-secret-js at src/deep/folder/index.ts:134."
+        ),
+        "{}",
+        chip.hover()
+    );
+}

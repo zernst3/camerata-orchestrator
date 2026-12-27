@@ -21,6 +21,7 @@ use crate::delivery_notice::CTRL_APPLY_RULES;
 
 const DRAFT: &str = "/api/onboard/draft";
 const DECISIONS: &str = "/api/projects/p-1/decisions";
+const ACTIVE: &str = "/api/projects/active";
 const PLAN: &str = "/api/onboard/plan";
 const APPLY_PREFLIGHT: &str = "/api/onboard/apply/preflight";
 
@@ -123,7 +124,7 @@ async fn server(draft: ResponseTemplate, decisions: ResponseTemplate) -> MockSer
         ("GET", DECISIONS, decisions),
         (
             "GET",
-            "/api/projects/active",
+            ACTIVE,
             ResponseTemplate::new(200).set_body_json(json!({
                 "id": "p-1", "name": "Hearth", "repos": ["me/api"], "client_engagement": false,
                 "client_name": "",
@@ -521,4 +522,31 @@ async fn ticks_changed_in_one_repository_are_kept_when_another_is_shown_during_t
     .await;
     list_the_rules(&mut screen).await;
     assert_eq!(ticked(&screen), ["R-2"], "the first repository's own ticks");
+}
+
+/// The answer which project is open comes last. The results stay the ones on screen: they are not
+/// drawn anew, so the draft is read once and the ticks made before the answer are kept.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_ticks_stay_and_the_draft_is_read_once_when_the_open_project_is_said_late() {
+    let server = server(no_draft(), no_decisions()).await;
+    let gated = Gated::new(&server, ACTIVE).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &gated.base);
+    let mut screen = opened(one_repo, &gated).await;
+    swap_r_1_for_r_2(&mut screen).await;
+    gated.open();
+    let start = std::time::Instant::now();
+    while requests_to(&server, DRAFT).await.is_empty() {
+        assert!(start.elapsed() < PATIENCE, "the page never saved its state");
+        screen.pump(20).await;
+    }
+    screen.pump(200).await;
+    let asked = server.received_requests().await.unwrap_or_default();
+    let reads = asked
+        .iter()
+        .filter(|r| r.method.as_str() == "GET" && r.url.path() == DRAFT)
+        .count();
+    assert_eq!(reads, 1, "one read of the draft");
+    list_the_rules(&mut screen).await;
+    assert_eq!(ticked(&screen), ["R-2"]);
 }

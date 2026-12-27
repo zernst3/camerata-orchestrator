@@ -2,7 +2,6 @@
 //! strip alone, in each state the shell can be in.
 
 use camerata_ui_core::test_support::review_fixtures::fixture;
-use camerata_ui_core::tree::shell::Lane;
 use dioxus::prelude::*;
 
 use crate::cockpit::review_shell::ReviewShell;
@@ -21,7 +20,7 @@ pub(super) fn ShellPage(props: PageProps) -> Element {
         return rsx! { p { "no fixture for {props.id}" } };
     };
     rsx! {
-        ReviewShell { status: (&fx.shell).into(), active: Lane::Tree, note_when_empty: true, div {} }
+        ReviewShell { status: (&fx.shell).into(), note_when_empty: true, div {} }
     }
 }
 

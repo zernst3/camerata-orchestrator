@@ -271,6 +271,28 @@ fn the_kept_offer_arriving_after_a_group_decision_moves_nothing() {
         &before,
         &table(&stack),
     );
+
+    // The rows that need a name are listed over the table when the reviewer asks to apply it, and
+    // that moves nothing and decides nothing. The press under the names does.
+    let records = |stack: &Stack| {
+        stack.store("decisions")["decisions"]
+            .as_array()
+            .expect("decisions")
+            .len()
+    };
+    let stored = records(&stack);
+    stack.click("#tree-apply-kept", "Apply to them too");
+    stack.wait_for(
+        "the names",
+        "T.count('.tree-kept-names [data-control=\"batch-major\"] li') > 0",
+    );
+    assert_unmoved("the names", &before, &table(&stack));
+    assert_eq!(records(&stack), stored, "nothing is decided yet");
+    stack.click("#tree-apply-kept-named", "Replace");
+    stack.wait_for_store("the rows decided too", "decisions", |held| {
+        held["decisions"].as_array().expect("decisions").len() > stored
+    });
+    stack.wait_for("the offer to go", "T.count('.tree-kept-offer') === 0");
     stack.assert_no_model_calls();
 }
 

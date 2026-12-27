@@ -166,6 +166,10 @@ static NEXT_TABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// What a table with no row says unless its screen has better words.
 pub(super) const NOTHING_HERE: &str = "Nothing to show here yet.";
 
+/// What a table says that holds only the rows its screen's own filters let through, when they let
+/// none through.
+pub(super) const NO_MATCH: &str = "No rows match the current filter.";
+
 /// The words of a table that shows no row: `empty` when it holds none, else chorale's own
 /// sentence, that no row matches the filter.
 fn table_labels(rows: usize, empty: &str) -> chorale_core::Labels {

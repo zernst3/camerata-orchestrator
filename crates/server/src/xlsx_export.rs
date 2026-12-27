@@ -375,6 +375,11 @@ struct DepRow {
     repo: String,
     /// W33: the patched version OSV reports, if any. `None` ⇒ no fix is available yet.
     fixed_version: Option<String>,
+    /// Whether a patched version exists and is not known, as in an inspection saved by an earlier
+    /// build. The Fixed in column then sends the reader to the advisory, as `action` does in the
+    /// machine files.
+    #[serde(skip)]
+    fixed_unknown: bool,
     /// W33 ownership tag: `client_owned` when a patch exists (upgrade is the fix) or
     /// `external_dependency` when none does (not-yet-fixable — the "outside your control" class).
     ownership: String,
@@ -643,6 +648,11 @@ fn partition_rows_for(
         crate::onboard::credential_cross_ref::CredentialIndex::default()
     };
 
+    // The package upgrade each advisory row asks for: one version for all advisories of a package.
+    let versions_for_all =
+        crate::dep_upgrade_groups::upgrade_version_of_rows(report.findings.iter().filter(|f| {
+            dispositions.get(&finding_key(f)).map(|d| d.state.as_str()) != Some("FalsePositive")
+        }));
     for f in &report.findings {
         let wire = dispositions.get(&finding_key(f));
         let is_fp = wire.map(|d| d.state.as_str()) == Some("FalsePositive");
@@ -654,7 +664,13 @@ fn partition_rows_for(
             let override_upgrade = crate::dep_upgrade_groups::OverrideUpgrade::of(f);
             let action = match crate::ownership::ownership_action(ownership) {
                 Some(a) => a.to_string(),
-                None => crate::dep_upgrade_groups::row_action_text(f).unwrap_or_default(),
+                None => crate::dep_upgrade_groups::row_action_text(f)
+                    .or_else(|| {
+                        versions_for_all
+                            .get(&f.site_key)
+                            .map(|v| format!("Upgrade to >= {v}."))
+                    })
+                    .unwrap_or_default(),
             };
             let (disposition_kind, disposition_label) =
                 crate::report_export::advisory_decision(f, wire).unzip();
@@ -672,7 +688,9 @@ fn partition_rows_for(
                 advisory: f.detail.clone(),
                 severity: normalize_severity(&f.severity),
                 repo: f.repo.clone(),
-                fixed_version: f.captures.get("osv_fixed_version").cloned(),
+                fixed_version: crate::dep_audit::fixed_version::stated_version(f),
+                fixed_unknown: crate::dep_audit::fixed_version::stated(f)
+                    == crate::dep_audit::fixed_version::FixedVersion::Unknown,
                 ownership: ownership.tag().to_string(),
                 action,
                 status: f.status.clone(),
