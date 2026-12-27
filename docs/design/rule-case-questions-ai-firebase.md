@@ -157,21 +157,21 @@ pair in which the first case only has fewer lines counts 0 and fails, and so doe
 also stands elsewhere in the file. The answer depends on the names of the folders: two cases were renamed
 for this. Proposal: compare as a diff and count both directions.
 
-### Agent libraries don't switch on the AI rules
+### Agent libraries don't switch on the AI rules (done: the lists name them now)
 
-`crates/ai-detect/src/lib.rs` decides from the dependencies whether an app uses AI. Its lists lack the
-agent libraries:
+`crates/ai-detect/src/lib.rs` decides from the dependencies whether an app uses AI. When the cases were
+written, its lists lacked the agent libraries:
 
 | Package | How this is known |
 |---|---|
-| `openai-agents` (PyPI) | tried: without `openai` beside it, `an_inspection_of_the_case_selects_its_rule` fails |
+| `openai-agents` (PyPI) | tried: without `openai` beside it, the test that an inspection selects the case's rule failed (now four tests, `an_inspection_of_the_case_selects_its_rule_first_quarter` to `_last_quarter`) |
 | `@anthropic-ai/claude-agent-sdk` (npm) | tried: the same |
 | `@openai/agents` (npm), `claude-agent-sdk` (PyPI) | read from the lists, not tried |
 | `@ai-sdk/openai` and the other `@ai-sdk/` packages, without `ai` | read from the lists, not tried |
 
-This isn't only about the cases: a real app with one of the first four and nothing else gets no
+This wasn't only about the cases: a real app with one of the first four and nothing else got no
 `AI-APP` rule, though the texts of `AI-APP-TOOLS-ASK-FIRST-1` and `AI-APP-NO-DANGEROUS-SETTINGS-1` name
-these libraries. Proposal: add the four names and the scope `@ai-sdk/`. In the cases, the two apps
+these libraries. The four names and the scope `@ai-sdk/` are in the lists since. In the cases, the two apps
 concerned also use `openai` and `@anthropic-ai/sdk` for real.
 
 ## Defaults that were taken

@@ -3434,6 +3434,32 @@ the project's saved selection holds none of them. The selection itself is never 
 **To add a library**, add a row to `DB_LIBRARIES` and one to `FRAMEWORK_DOMAINS`, with a case in
 `propose/db_library_tests.rs`, and note in the design document where its name was checked.
 
+### Files around the app that turn on rules
+
+`onboard/propose/platform_files.rs` sets labels from files that name no framework:
+
+| Label | From | Rules |
+|---|---|---|
+| `Hosting settings` | `fly.toml` (also `fly.<name>.toml`), `render.yaml`, `vercel.json`, `netlify.toml`, `railway.*`, `wrangler.*`, `firebase.json`, `apphosting.yaml`, `amplify.yml`, `serverless.yml`, `supabase/config.toml` | `iac` |
+| `Docker Compose`, `Kubernetes`, `AWS CDK` | compose files, a YAML file with `apiVersion:` and `kind:` at the start of a line, `cdk.json` | `iac` |
+| `Gitea Actions`, `Forgejo Actions`, `Buildkite`, `Woodpecker CI` | their folders and files | `ci-cd`, `iac` |
+| `GitHub Actions` | also an `action.yml` with `runs:`, without any workflow | `ci-cd`, `iac` |
+| `Supabase` | also an Edge Function, a Deno import, the Python client and the Terraform provider | `supabase:*` |
+| `AI agent settings` | `.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `.cursor/mcp.json`, `.gemini/settings.json` | `agent-settings`, a domain with no folder that one rule joins with `extra_domains` |
+
+Every CI platform also maps to `iac`, because the one general rule there (ARCH-IAC-1) covers CI
+workflows. The Terraform rules stay in `iac:terraform`.
+
+Being offered a rule isn't enough: `scan_routing` also has to send it the file. A document, a
+template, a stylesheet or a Makefile goes only to the rules in `TEXT_ROUTES`. A rule whose id names
+one language goes only to files of that language, unless `LANGUAGE_ROUTES` names more (a
+`JAVASCRIPT-` rule that Python apps are offered, an Angular rule about `.html` templates).
+
+`propose/rule_apps_tests.rs` holds the smallest app for each active rule on JavaScript, TypeScript,
+Python, SQL, Supabase, Firebase, AI, pages, CI and infrastructure, and checks that the file is read,
+the rule offered and the file sent to it. A new rule of these groups needs a line there. `GAPS` in
+the same file lists apps that fit a rule and still don't get it, each with the reason.
+
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
 Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`
@@ -4441,7 +4467,7 @@ discriminator plus the variant's own payload fields as siblings:
 |---|---|---|---|
 | `Defect` | `defect` | An objective fault at a site. Arises from a `kind = "defect"` rule, from a `decision` / `default_with_exceptions` rule whose decided option is flagged `violates`, or from any deterministic producer whose whole vocabulary is faults (the content floor, external-tool previews, the dependency audit, the architectural checkers, the model's advisory pass). Carries no payload: provenance is already a structured axis on the row. | Per site |
 | `Deviation(DeviationKind)` | `deviation` | A consistency violation against the convention the codebase itself predominantly follows. Carries `deviating_sites` (numerator), `assessed_sites` (optional honest denominator), and the observed majority convention as corpus identity (`convention_option_id` + the AUTHORED `convention_label`). | One row per deviating site, with group-level numbers repeated verbatim on each |
-| `ConventionObserved(..)` | `convention_observed` | The codebase follows a convention and nothing departs from it. `other_places` counts the places checked that follow another option (the rule's own default is no departure, but it is another option): only with 0 may a text say "consistently" or "no exceptions", else the row, the triage screens, the workbook and the report say that some places do it another way. `checked_places` is the number of places checked, which the workbook shows as "Places looked at". Loading a saved inspection fills in both from the rule's record (`conventions::complete_observed_rows`). Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
+| `ConventionObserved(..)` | `convention_observed` | The codebase follows a convention and nothing departs from it. `other_places` counts the places checked that follow another option (the rule's own default is no departure, but it is another option): only with 0 may a text say "consistently" or "no exceptions", else the row, the triage screens, the workbook and the report say that some places do it another way. `open_places` counts the listed places that could not be found in the file. Each is a question of its own, so it is in neither of the other two numbers, and beside one no text says "consistently" either. `checked_places` is the number of places checked, which the workbook shows as "Places looked at". Loading a saved inspection fills in all three from the rule's record (`conventions::complete_observed_rows`). Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
 | `NoConvention(..)` | `no_convention` | No convention has been adopted; the codebase is inconsistent with no clear majority. Carries the observed per-option split. | Exactly one row per rule, never N |
 | `NotAssessed(..)` | `not_assessed` | The rule was armed but could not be evaluated. Closed reason vocabulary (`pass_failed` / `no_files_matched` / `tool_failed` / `model_declined`) plus verbatim detail. An honesty row, structurally distinguishable from "assessed and clean". | One row per rule |
 
@@ -5993,8 +6019,11 @@ headroom, for example the estimate of one more side.
 
 **Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
 the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
-in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
-nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
+in `fault`, or anywhere in `right`. A row elsewhere in `fault` that belongs to a problem found on the
+planted place is not wrong but a further place of that problem: it is listed as "also at"
+(`Judgement::also_at`). The finder's own number of the problem and the part it counts in decide
+(`Problem::is`), and the headline only between rows of which one has no number. Rows under other
+rules or under none are listed and decide nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
 found, `needs-review`) is no pass: the result is `found_but_held`, "found, but held for review" with
 the reason, exit 1. A held row where nothing is wrong stays wrong. A fault that was found, with
 nothing wrong beside it, and is rated below the lowest accepted severity is `rated_too_low` ("found,
@@ -7027,7 +7056,11 @@ it without a reviewer decision (section 6c, check 7).
 
 Exempt kinds (`Exempt::ALL`, one list): a row with no snippet, a row that cites no line (line 0), an
 informational row (a convention, no convention or not assessed), a dependency advisory (its snippet is
-`package@version`) and an outside tool's row whose snippet is the tool's own message. The exemption is
+`package@version`) and an outside tool's row whose snippet is the tool's own message. One more case is
+found only by looking at the file: a row that one of our own checks wrote (`may_carry_check_words`), whose
+snippet stands nowhere near its line. Such a check puts the name of an object or a fixed text there when
+it has no code to quote, and it read the file itself, so nothing is missing. When its snippet is code, it is
+compared like any other quote. A row that a model wrote never gets this. The exemption is
 for the quote only: a row that cites a file that is not there is held even when exempt, and so is a
 model-written row on a file that exists but was not among the admitted files (the disk fallback is for
 deterministic rows only). A file that was not among the scanned files (over the scan's size cap, or
@@ -8660,8 +8693,10 @@ record the alternatives stage writes, so the existing steps (`apply_alternative_
 The listed places of an option that is not the convention become departures, one problem each,
 checked against the file. No such row is written under a rule of kind `decision` or
 `decision_with_floor` for a place that uses an accepted way when the standard is nothing but the rule's
-default (`StandardSource::RuleDefault`, `only_differs_from_default`): nobody chose the default, and most
-of the code does not follow it. The record keeps every place with its status. A way that is always wrong
+default or, for a rule with no default, the way with the most places (`StandardSource::RuleDefault` and
+`MostCommon`, `nobody_chose`, `only_differs_from_default`): nobody chose it, and most of the code does not
+follow it. A place that is listed under two accepted ways is no departure when one of them is the
+standard. The record keeps every place with its status. A way that is always wrong
 or has a limit, a departure from what most of the code does and a departure from a way that the project
 or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
 convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds
@@ -10466,7 +10501,8 @@ checks the rules it named, priced full at `RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL`
 `RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL` (1,400), an upper bound read off the prompt's own limits.
 Both are raised by `RULE_FIT_SECOND_CALL_SHARE` (5 in 100) for the second calls about items a reply
 left open: about 2 in 100 inspections were seen to need one, rounded up because two different
-answers and a rule that was not listed are asked again too. The duplicate check is priced by what 21
+answers and a rule that was not listed are asked again too. The third call for a single id is within
+that share: 4 of 359 tests of single rules would have needed one. The duplicate check is priced by what 21
 recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
 tokens. The ceiling beside the estimate uses the highest figures of any of these runs
 (`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
@@ -11884,13 +11920,22 @@ a bad list is not a fit, and that `null` is always safe.
   text, which may quote audited code that looks like an answer. An item with no `rule` key is
   damaged, not "no fit". A number nobody asked about is ignored and put in a run note. A check is
   read the same way.
-* **Only what has no answer is asked again, once** (`rule_fit::rounds`). The second call is an
+* **Only what has no answer is asked again** (`rule_fit::rounds`). The second call is an
   ordinary call of the stage that holds only those items, on the CLI, the API and in a batch alike:
   metered, held by the spend limit, a cost checkpoint, an outage and Stop. A rule the
   second call names is checked like any other, and a check's open items are asked again the same way.
+* **A third and last time, alone.** An item the second reply answered, but not usably (another unlisted
+  rule, or two answers that do not agree), is asked about once more in a call that holds only this
+  item, because one name without a decision leaves the whole run not complete. The third call is held
+  by the same limits, counted in the cost and kept for a resume. A question about the
+  same items as the one before has a number in its checkpoint key and its prompt ("question 3"), so no
+  reply stored for an earlier question answers it. A reply that holds only double answers is kept too:
+  a resume needs it to find the third. An item the second reply
+  damaged or left out gets no third call.
 * **An unlisted rule named twice is "no listed rule fits".** An item that names the same rule it was
   not shown in both calls has said that none of the listed ones fits: it is recorded as no fit, and a
-  run note names the id and the rule. Two different ones say nothing, and the id stays not judged.
+  run note names the id and the rule. Different ones say nothing, and after the third call the id
+  stays not judged.
 * **It never guesses.** An id that still has no answer, or whose call was stopped by
   the spend limit, a cost checkpoint, an outage or a cancel is **not judged**: it stays as found, is
   listed as a rule candidate marked not judged, and is named in the failed part and a run note (the

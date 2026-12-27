@@ -534,13 +534,23 @@ fn is_info_kind(f: &Finding) -> bool {
     )
 }
 
+/// Whether nobody stands behind the standard: it is the rule's own default, or, for a rule that has
+/// none, the way with the most places. Either is the standard only because no way holds two thirds
+/// of the places and no person chose one.
+pub(crate) fn nobody_chose(s: &StandardState) -> bool {
+    matches!(
+        s.source,
+        StandardSource::RuleDefault | StandardSource::MostCommon
+    )
+}
+
 /// Whether the engine's departure row `f` says no more than that its place uses another way than
-/// the rule's default, a way that the rule accepts. Nobody chose the default for this code and most
-/// of the code does not follow it, so under a rule that describes a choice such a place is right.
+/// a standard that [`nobody_chose`], a way that the rule accepts. Most of the code does not follow
+/// that standard either, so under a rule that describes a choice such a place is right.
 /// The caller knows whether the rule describes one. A way that is always wrong, or that has a
 /// limit, is no accepted way, and a row that names no way keeps its place.
 pub(crate) fn only_differs_from_default(c: &RuleConvention, f: &Finding) -> bool {
-    c.standard.source == StandardSource::RuleDefault
+    nobody_chose(&c.standard)
         && place_capture(f).is_some_and(|(option, _)| {
             c.options
                 .iter()
@@ -592,6 +602,24 @@ fn option_of_departure(f: &Finding, c: &RuleConvention) -> Option<String> {
         Some((option, _)) => Some(option.to_string()),
         None => option_for_standard(f, c, &c.standard).0,
     }
+}
+
+/// Whether the place `p`, listed under the way `o`, is also listed under a way that does not depart
+/// from the standard. Both ways are right there, so the place is no departure. That holds for a way
+/// that the rule accepts only: one that is always wrong or has a limit is reported wherever it is.
+fn also_done_the_right_way(c: &RuleConvention, o: &OptionCensus, p: &CensusPlace) -> bool {
+    is_accepted_way(c, o)
+        && c.options
+            .iter()
+            .filter(|w| {
+                !w.violates
+                    && matches!(
+                        option_status(c, &c.standard, &w.option_id),
+                        PlaceStatus::Conforms | PlaceStatus::FollowsRuleDefault
+                    )
+            })
+            .flat_map(|w| &w.places)
+            .any(|q| q.checked && q.line == p.line && plain_path(&q.path) == plain_path(&p.path))
 }
 
 /// The departure rows the standard of `c` asks for, given the rows now in the report
@@ -661,6 +689,9 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
         for p in &o.places {
             if !p.checked {
                 // The scan held an unchecked place as a question of its own.
+                continue;
+            }
+            if also_done_the_right_way(c, o, p) {
                 continue;
             }
             // Only a finder row that itself departs covers a departing place: a conforming row
@@ -801,7 +832,10 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
         if deviating == 0 {
             continue;
         }
-        let assessed = c.assessed_places.map(|t| t.max(deviating));
+        let open = open_places(c);
+        let assessed = c
+            .assessed_places
+            .map(|t| t.saturating_sub(open).max(deviating));
         for i in counted {
             if crate::ai_audit::is_objective_fault_row(&rows[i])
                 || is_named_fault_of(&rows[i], &c.rule_id)
@@ -972,7 +1006,7 @@ pub fn resolve_with_discarded(
             .map(|(_, f)| f)
             .collect();
         let aside = set_aside_rows(c, rows, discarded);
-        let held_any = has_departing_unchecked_place(c) || !aside.is_empty();
+        let held_any = open_places(c) > 0 || !aside.is_empty();
         new_rows.extend(held);
         new_rows.extend(aside);
         if let Some(standard) = usable_standard(c) {
@@ -1003,12 +1037,19 @@ pub fn resolve_with_discarded(
     outcome
 }
 
-/// Whether a listed place that could not be checked belongs to an option that departs.
-fn has_departing_unchecked_place(c: &RuleConvention) -> bool {
-    c.options.iter().any(|o| {
-        option_status(c, &c.standard, &o.option_id) == PlaceStatus::Departs
-            && o.places.iter().any(|p| !p.checked)
-    })
+/// How many places of the way `o` are questions of their own: listed, not found in the file, and of
+/// a way that departs from the standard ([`held_place_rows`]). Nobody saw what the code does there,
+/// so no sentence may count such a place as one that was checked or that does it another way.
+fn open_places_of(c: &RuleConvention, o: &OptionCensus) -> usize {
+    if option_status(c, &c.standard, &o.option_id) != PlaceStatus::Departs {
+        return 0;
+    }
+    o.places.iter().filter(|p| !p.checked).count()
+}
+
+/// [`open_places_of`] over every way of the rule.
+pub(crate) fn open_places(c: &RuleConvention) -> usize {
+    c.options.iter().map(|o| open_places_of(c, o)).sum()
 }
 
 /// Whether a finder row cited to the rule breaks its current standard. It counts under whichever rule
@@ -1049,6 +1090,8 @@ struct OtherPlaces {
     /// They follow the rule's own default, beside an observed standard (A2: no departure).
     by_default: usize,
     another: usize,
+    /// Listed and not found in the file: each is a question of its own ([`open_places_of`]).
+    open: usize,
 }
 
 impl OtherPlaces {
@@ -1062,17 +1105,34 @@ impl OtherPlaces {
                     let status = option_status(c, &c.standard, &o.option_id);
                     (status == PlaceStatus::FollowsRuleDefault) == by_default
                 })
-                .map(|o| o.count.unwrap_or(0))
+                .map(|o| o.count.unwrap_or(0).saturating_sub(open_places_of(c, o)))
                 .sum()
         };
         Self {
             by_default: places_of(true),
             another: places_of(false),
+            open: open_places(c),
         }
     }
 
+    /// The same places as they were counted before a question was told apart, for the text of an
+    /// inspection saved then.
+    fn before(&self) -> Self {
+        Self {
+            by_default: self.by_default,
+            another: self.another + self.open,
+            open: 0,
+        }
+    }
+
+    /// The places somebody looked at that do it another way.
     fn total(&self) -> usize {
         self.by_default + self.another
+    }
+
+    /// The places that are not known to follow the convention.
+    fn not_following(&self) -> usize {
+        self.total() + self.open
     }
 
     fn sentences(&self) -> Vec<String> {
@@ -1092,8 +1152,20 @@ impl OtherPlaces {
             1 => out.push("1 place does it another way.".to_string()),
             n => out.push(format!("{n} places do it another way.")),
         }
+        match self.open {
+            0 => {}
+            1 => out.push("1 place could not be checked and is a question of its own.".to_string()),
+            n => out.push(format!(
+                "{n} places could not be checked and are questions of their own."
+            )),
+        }
         out
     }
+}
+
+/// The end of "N of the M places checked follow it", from the number on.
+fn places_checked(all: usize) -> String {
+    format!(" of the {all} places checked")
 }
 
 /// Fill in what a convention's row leaves out and its rule's record knows: how many places were
@@ -1125,14 +1197,33 @@ pub(crate) fn complete_observed_rows(rows: &mut [Finding], conventions: &[RuleCo
         let followed = standard.count.unwrap_or(0);
         let others = OtherPlaces::beside(c, standard);
         kind.other_places = others.total();
+        kind.open_places = others.open;
         kind.checked_places = Some(followed + others.total());
         kind.differs_from_default
             .clone_from(&c.standard.differs_from_default);
-        if others.total() == 0 {
+        if others.not_following() == 0 {
             continue;
         }
+        if others.open > 0 {
+            // A row saved while a question was counted as a place done another way.
+            let before = others.before();
+            f.detail = f.detail.replace(
+                &places_checked(followed + before.total()),
+                &places_checked(followed + others.total()),
+            );
+            for sentence in before.sentences() {
+                if !others.sentences().contains(&sentence) {
+                    f.detail = f.detail.replace(&format!(" {sentence}"), "");
+                }
+            }
+        }
         let was = followed_sentence(&standard.label, &f.rule_id, followed, 0);
-        let is = followed_sentence(&standard.label, &f.rule_id, followed, others.total());
+        let is = followed_sentence(
+            &standard.label,
+            &f.rule_id,
+            followed,
+            others.not_following(),
+        );
         f.detail = f.detail.replace(&was, &is);
         for sentence in others.sentences() {
             if !f.detail.contains(&sentence) {
@@ -1156,15 +1247,15 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
     };
     let followed = standard.count.unwrap_or(0);
     let others = OtherPlaces::beside(c, standard);
-    let mut reason = match (c.standard.source, others.total()) {
+    let mut reason = match (c.standard.source, others.not_following()) {
         (StandardSource::Reviewer, 0) => format!(
             "Convention set by the reviewer: \"{}\". No exceptions found.",
             standard.label
         ),
-        (StandardSource::Reviewer, others) => format!(
-            "Convention set by the reviewer: \"{}\". {followed} of the {} places checked follow it.",
+        (StandardSource::Reviewer, _) => format!(
+            "Convention set by the reviewer: \"{}\". {followed}{} follow it.",
             standard.label,
-            followed + others
+            places_checked(followed + others.total())
         ),
         (_, others) => followed_sentence(&standard.label, &c.rule_id, followed, others),
     };
@@ -1188,6 +1279,7 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
             standard_source: Some(c.standard.source),
             differs_from_default: c.standard.differs_from_default.clone(),
             other_places: others.total(),
+            open_places: others.open,
             checked_places: Some(followed + others.total()),
         })),
         ..Finding::default()
@@ -2325,6 +2417,35 @@ mod tests {
         complete_observed_rows(&mut rows, &[c]);
         assert_eq!(rows[0].detail, detail);
         assert!(detail.contains("consistently follows"), "{detail}");
+    }
+
+    /// A row saved while a listed place that is not in the file was counted as one that does it
+    /// another way.
+    #[test]
+    fn loading_a_saved_inspection_tells_a_question_from_a_place_done_another_way() {
+        let mut c = hearth(true);
+        c.options[0].count = Some(0);
+        let mut queue = opt("queue", "Work goes to a queue", Some(1), &[("gone.ts", 99)]);
+        queue.places[0].checked = false;
+        c.options.push(queue);
+        let label = c.options[1].label.clone();
+        let mut row = observed_row(&c, &c.options[1].clone());
+        row.detail = format!(
+            "{} 4 of the 5 places checked follow \"{label}\". 1 place does it another way.",
+            followed_sentence(&label, RULE, 4, 1),
+        );
+        let mut rows = vec![row];
+        complete_observed_rows(&mut rows, &[c.clone()]);
+        let detail = rows[0].detail.clone();
+        assert_eq!(
+            detail,
+            format!(
+                "The codebase mostly follows \"{label}\" for {RULE}. 4 of the 4 places checked \
+                 follow \"{label}\". 1 place could not be checked and is a question of its own."
+            )
+        );
+        complete_observed_rows(&mut rows, &[c]);
+        assert_eq!(rows[0].detail, detail, "a second load changes nothing");
     }
 
     /// An option can be counted without a listed place, so nothing departs in a row of its own.

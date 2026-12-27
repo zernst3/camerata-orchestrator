@@ -252,6 +252,11 @@ pub struct ConventionObservedKind {
     /// count here although they are no departure.
     #[serde(default, skip_serializing_if = "no_places")]
     pub other_places: usize,
+    /// How many places somebody listed that could not be checked. Each of them is a question of its
+    /// own in the report. They are not among `other_places` and `checked_places`, and nothing may
+    /// say "consistently" or "no exceptions" beside them either.
+    #[serde(default, skip_serializing_if = "no_places")]
+    pub open_places: usize,
     /// How many places were checked, `other_places` among them. `None` when nobody counted, and
     /// for a report saved before this field until it is loaded with its rule's record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -683,6 +688,7 @@ mod tests {
             standard_source: None,
             differs_from_default: None,
             other_places: 0,
+            open_places: 0,
             checked_places: None,
         })
         .is_informational());
@@ -829,6 +835,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             }),
             FindingKind::NoConvention(NoConventionKind {

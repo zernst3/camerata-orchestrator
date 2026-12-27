@@ -1,7 +1,8 @@
 id = "ARCH-REQUEST-LIMITS-1"
-version = 4
+version = 5
 title = "The size and the duration of an incoming request have a limit"
 domain = "api-layer"
+extra_domains = ["firebase"]
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
