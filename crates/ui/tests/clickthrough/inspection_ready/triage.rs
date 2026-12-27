@@ -246,7 +246,15 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
     assert_eq!(rec["reason"], reason, "{rec}");
 
     // The palette's filter narrows the lines as the operator types, and Esc closes it without a
-    // write.
+    // write. The app saves its draft by itself after a decision, and once more, the same, when the
+    // tree was read again: that second one may still come, so what is stored is compared too.
+    let saved = || get_json(&format!("{}/api/onboard/draft", stack.server));
+    stack.wait_on_state(
+        "the merge in the saved draft",
+        || saved()["review_log"]["review_rows"][&source.key].is_object(),
+        || "it is not in it".to_string(),
+    );
+    let stored = (saved(), stack.store("decisions"));
     let mark = stack.mark();
     stack.ctrl_key("k");
     stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
@@ -264,10 +272,16 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
     );
     stack.key("Escape");
     stack.wait_for("the palette to close", "T.count('.pal-overlay') === 0");
+    let writes: Vec<String> = stack
+        .requests_since(mark)
+        .iter()
+        .filter(|r| r.method != "GET" && r.path() != "/api/onboard/draft")
+        .map(|r| format!("{} {}", r.method, r.target))
+        .collect();
+    assert!(writes.is_empty(), "the palette sends no write: {writes:?}");
     assert!(
-        stack.requests_since(mark).iter().all(|r| r.method == "GET"),
-        "the palette sends no write: {:?}",
-        stack.requests_since(mark)
+        stored == (saved(), stack.store("decisions")),
+        "the draft and the decisions are as they were before the palette"
     );
 
     stack.assert_no_model_calls();
