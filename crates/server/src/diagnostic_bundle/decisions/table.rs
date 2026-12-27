@@ -516,6 +516,14 @@ pub(super) fn build_standard() -> DecisionTable {
         "ledger.finder_coverage[].pieces[].not_reviewed_files[]",
         Node::Leaf(Path),
     );
+    t.insert(
+        "ledger.finder_coverage[].pieces[].files[]",
+        Node::Leaf(Path),
+    );
+    t.insert(
+        "ledger.finder_coverage[].pieces[].clean_rules[]",
+        Node::Leaf(RuleId),
+    );
     t.insert("ledger.finder_rule_index[].repo", Node::Leaf(Repo));
     t.leaves(
         "ledger.finder_rule_index[]",
@@ -547,6 +555,7 @@ pub(super) fn build_standard() -> DecisionTable {
         &[
             ("outcome", Enum(e::FIT_OUTCOME)),
             ("rule_id", RuleId),
+            ("proposed", RuleId),
             ("by", Enum(e::FIT_BY)),
             ("model", ModelId),
             ("effort", Text),

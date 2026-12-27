@@ -1,5 +1,5 @@
 id = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
-version = 6
+version = 7
 title = "A FastAPI endpoint that isn't public verifies who is calling"
 domain = "python:fastapi"
 layer = "framework"
@@ -8,6 +8,9 @@ kind = "decision_with_floor"
 security = true
 min_severity = "medium"
 inspectable = true
+# The text says critical when private data can be read or changed without a login.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "critical"
 default = true
 cwe = ["CWE-306"]
 verification = "grounded"

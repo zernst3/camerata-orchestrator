@@ -107,7 +107,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361
     },
     "exclude": []
   },
-  "estimate_usd": 2.7581316804,
+  "estimate_usd": 2.8952316804,
   "plan": [
     {
       "id": "acme/acme-parcels:tools",
@@ -217,7 +217,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361
   "pieces": 1,
   "per_piece_usd": 1.6928716804,
   "joints_usd": 0.0,
-  "later_stages_usd": 1.06436,
+  "later_stages_usd": 1.20146,
   "assumed_problems": 26,
   "later_stages": [
     {
@@ -237,7 +237,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361
     {
       "check": "rule_fit",
       "model": "<model>",
-      "usd": 0.096
+      "usd": 0.23310000000000008
     },
     {
       "check": "duplicate_check",
@@ -382,7 +382,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
     },
     "exclude": []
   },
-  "estimate_usd": 10.5342855344,
+  "estimate_usd": 11.219785534399998,
   "plan": [
     {
       "id": "acme/acme-arch-web:tools",
@@ -552,7 +552,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
   "pieces": 2,
   "per_piece_usd": 2.5906527672,
   "joints_usd": 0.0,
-  "later_stages_usd": 5.35118,
+  "later_stages_usd": 6.03668,
   "assumed_problems": 143,
   "later_stages": [
     {
@@ -578,7 +578,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
     {
       "check": "rule_fit",
       "model": "<model>",
-      "usd": 0.48
+      "usd": 1.<hash>
     },
     {
       "check": "duplicate_check",

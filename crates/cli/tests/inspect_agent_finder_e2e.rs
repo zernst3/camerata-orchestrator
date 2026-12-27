@@ -925,3 +925,106 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+/// Where the room names the files it does not show.
+const NOT_SHOWN: &str = "_camerata/context/not-shown.txt";
+
+/// The brief, then the names of the files not shown as the room and as the folder on disk hold them.
+type SeenRoom = (String, Option<String>, Option<String>);
+
+/// The [`Reviewer`], keeping its brief and the names of the files not shown as each transport
+/// hands them over: the API one from the room, the command line one from the folder on disk.
+struct SeesTheRoom {
+    inner: Reviewer,
+    seen: Mutex<Vec<SeenRoom>>,
+}
+
+#[async_trait]
+impl PieceAgent for SeesTheRoom {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        let folder = tempfile::tempdir()?;
+        room.materialize_under_code(folder.path())?;
+        self.seen.lock().unwrap().push((
+            brief.to_string(),
+            room.read(NOT_SHOWN, 1, 10_000).ok().map(|page| page.text),
+            std::fs::read_to_string(folder.path().join(NOT_SHOWN)).ok(),
+        ));
+        self.inner.run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.inner.follow_up(room, prior, turn, limits).await
+    }
+}
+
+/// What the finder of a whole inspection was given, with `more_files` in the repository, of which
+/// those in `legacy/` are excluded by agreement (each call has one: a pattern must match).
+async fn room_seen(more_files: &[(&str, &str)], backend: ProjectBackend) -> SeenRoom {
+    let state = tempfile::tempdir().unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let agent = Arc::new(SeesTheRoom {
+        inner: Reviewer::new(vec![real_problem()]),
+        seen: Mutex::default(),
+    });
+    // Whether the package can be written is not the question here: the finder ran before it.
+    let _ = run_agent_beside(more_files, agent.clone(), false, |a| {
+        a.backend = backend;
+        a.exclude = vec!["**/legacy/**".to_string()];
+    })
+    .await;
+    let mut seen = agent.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "one piece, one agent call");
+    seen.remove(0)
+}
+
+/// The finder once called a lockfile missing that the repository has: the walk keeps lockfiles
+/// out of the review, and nothing said so.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_finder_is_told_which_lockfiles_the_repository_holds_on_both_transports() {
+    on_a_big_stack(async {
+        let files = [
+            ("web/package.json", "{\"name\": \"example\"}\n"),
+            ("web/package-lock.json", "{\"text-of-the-lockfile\": 1}\n"),
+            ("jobs/uv.lock", "version = 1\n"),
+            ("legacy/yarn.lock", "# old\n"),
+        ];
+        for backend in [ProjectBackend::Api, ProjectBackend::Cli] {
+            let (brief, room, disk) = room_seen(&files, backend).await;
+            assert!(brief.contains(NOT_SHOWN), "{brief}");
+            assert!(brief.contains("never report one of them as missing"));
+            for text in [room.expect("in the room"), disk.expect("on disk")] {
+                assert!(text.contains("Never report one of them as missing, and never state anything about what is in it."), "{text}");
+                assert!(text.contains("web/package-lock.json"), "{text}");
+                assert!(text.contains("jobs/uv.lock"), "{text}");
+                assert!(!text.contains("text-of-the-lockfile"), "{text}");
+                assert!(!text.contains("legacy"), "excluded by agreement: {text}");
+            }
+        }
+    })
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn without_a_lockfile_the_finder_is_told_of_none() {
+    on_a_big_stack(async {
+        // The one it has is excluded by agreement, so nothing may name it.
+        let files = [("legacy/yarn.lock", "# old\n")];
+        let (brief, room, disk) = room_seen(&files, ProjectBackend::Api).await;
+        for text in [Some(brief), room, disk].into_iter().flatten() {
+            assert!(!text.to_lowercase().contains("lockfile"), "{text}");
+        }
+    })
+}

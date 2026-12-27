@@ -105,6 +105,7 @@ async fn the_run_builds_the_agent_on_its_own_meter_and_its_spend_appears_once() 
             &NoModel,
             REPO,
             &repo_files(),
+            &Default::default(),
             &rules(),
             Some(&corpus()),
             &RunControls::default(),
@@ -151,10 +152,12 @@ async fn engagement_the_factory_saw(setup: Option<FinderSetup>) -> EngagementKin
     let selected = rules();
     let corpus = corpus();
     let chosen = HashMap::new();
+    let none_left_out = Default::default();
     let call = find_repo_for_run_with(
         &NoModel,
         REPO,
         &files,
+        &none_left_out,
         &selected,
         Some(&corpus),
         &controls,
@@ -207,6 +210,7 @@ async fn the_production_factory_passes_the_engagement_on_so_a_client_run_is_refu
             &NoModel,
             REPO,
             &repo_files(),
+            &Default::default(),
             &rules(),
             Some(&corpus()),
             &RunControls::default(),
@@ -388,6 +392,7 @@ async fn a_rerun_without_its_store_only_twin_refuses_instead_of_building_an_agen
                 &NoModel,
                 REPO,
                 &repo_files(),
+                &Default::default(),
                 &rules(),
                 Some(&corpus()),
                 &RunControls::default(),

@@ -1,23 +1,28 @@
 //! The judge's calls: what is asked, what is asked again and what a resume picks up.
 //!
-//! A reply is read item by item ([`super::reply`]). What it answered is kept. The items it gave no
-//! usable answer for are asked about once more, in a call of their own that holds only them; what
-//! that second call leaves open too stays not judged. An item with two answers is not asked again
-//! in the same run: the judge did answer, twice.
+//! A reply is read item by item ([`super::reply`]). What it answered is kept, and two kinds of call
+//! can follow it:
+//!
+//! * The items it gave no usable answer for (damaged, left out, a rule that was not listed, two
+//!   answers that do not agree) are asked about once more, in a call of their own that holds only
+//!   them. What that second call leaves open too stays not judged. The one exception is an item
+//!   that names the same unlisted rule both times: it has said that none of the listed ones fits.
+//! * The rules it proposed are checked against their full text, in one call about them all. An id
+//!   is filed under a rule only by such a check. A check is read and asked again like any call.
 //!
 //! A reply that costs nothing (kept by the stage's checkpoint, or stored in the run's journal) was
-//! an earlier attempt's, so what it left open may be asked about once more in this one, an item
-//! with two answers included. That is how a resume goes on where the run stopped: it reads every
-//! stored reply, and pays only for the items none of them answered.
+//! an earlier attempt's, so what it left open may be asked about once more in this one. That is how
+//! a resume goes on where the run stopped: which call follows a reply depends on that reply alone,
+//! so it reads every stored reply, and pays only for the items none of them answered.
 //!
-//! The second call is an ordinary call of the stage: it is metered, held by the spend limit, a
-//! cost checkpoint, an outage and Stop, kept by the checkpoint, and the same on the CLI, the API
-//! and in a batch, because the shared runner sends it.
+//! Every call is an ordinary call of the stage: it is metered, held by the spend limit, a cost
+//! checkpoint, an outage and Stop, kept by the checkpoint, and the same on the CLI, the API and in
+//! a batch, because the shared runner sends it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::judge::{call_key, judge_request, planned_max_tokens, IDS_PER_CALL};
-use super::reply::{read_reply, ItemAnswer, ReadReply};
+use super::judge::{clip, Asked, Proposal, IDS_PER_CALL};
+use super::reply::{read_check, read_reply, ItemAnswer, ReadReply};
 use super::JudgeItem;
 use crate::ai_audit::stage_batch::{
     run_stage, ItemReject, StageCtx, StageItems, StageMode, StageOutcome,
@@ -43,16 +48,25 @@ pub(super) struct Judged {
     pub answers: BTreeMap<String, (Option<String>, String)>,
     /// Every other id.
     pub left: BTreeMap<String, Left>,
+    /// The rule proposed for an id, whether or not it was checked.
+    pub proposed: BTreeMap<String, String>,
+    /// The unlisted rule an id was given twice, which counts as no fit.
+    pub unlisted: BTreeMap<String, String>,
     /// The numbers replies answered that nobody asked about.
     pub unasked: Vec<u64>,
     /// How many of the metered calls were read back and not sent.
     pub replayed: u64,
 }
 
-/// One call: the items it asks about, numbered from 1 in this order, and how it asks.
+/// The longest name of an unlisted rule that is kept: the text is the model's own.
+const MAX_NAMED_RULE_CHARS: usize = 80;
+
+/// One call: what it asks about, numbered from 1 in this order, and how it asks.
 #[derive(Debug, Clone)]
 struct Call {
-    asked: Vec<JudgeItem>,
+    asked: Asked,
+    /// The unlisted rule the reply before named, by id. A reply that names it again has answered.
+    named: BTreeMap<String, String>,
     request: LlmRequest,
     max_tokens: u32,
     /// How many times these very items were asked about before. It is part of the prompt, so that
@@ -61,6 +75,43 @@ struct Call {
     ask: u32,
     /// Whether what the reply leaves open may be asked about once more.
     may_ask_again: bool,
+    /// How many calls this one follows from. An answer is read after the one it follows.
+    depth: u32,
+}
+
+impl Call {
+    fn is_check(&self) -> bool {
+        matches!(self.asked, Asked::Checks(_))
+    }
+
+    /// What `text` says about the items of this call.
+    fn read(&self, text: &str) -> ReadReply {
+        let mut read = match &self.asked {
+            Asked::Rules(items) => read_reply(text, items),
+            Asked::Checks(checks) => read_check(text, checks),
+        };
+        for (id, answer) in self.asked.ids().into_iter().zip(&mut read.answers) {
+            let ItemAnswer::Unlisted(rule) = answer else {
+                continue;
+            };
+            *rule = clip(&crate::client_text::plain(rule), MAX_NAMED_RULE_CHARS);
+            if self
+                .named
+                .get(id)
+                .is_some_and(|before| before.eq_ignore_ascii_case(rule))
+            {
+                read.named_again.insert(id.to_string(), rule.clone());
+                *answer = ItemAnswer::Judged {
+                    rule: None,
+                    reason: format!(
+                        "no listed rule fits: asked twice, the judge named {rule}, which is not \
+                         one of the rules listed"
+                    ),
+                };
+            }
+        }
+        read
+    }
 }
 
 /// What stays the same for every call of a run.
@@ -71,61 +122,100 @@ pub(super) struct Asker<'a> {
 }
 
 impl Asker<'_> {
-    fn call(&self, asked: Vec<JudgeItem>, max_tokens: u32, ask: u32, may_ask_again: bool) -> Call {
-        Call {
-            request: judge_request(self.model, &asked, self.nonce, max_tokens, ask),
+    /// A first call about `asked`, with its key.
+    fn first(
+        &self,
+        asked: Asked,
+        depth: u32,
+        asked_before: &BTreeMap<String, u32>,
+    ) -> (String, Call) {
+        let key = asked.key(self.model, &BTreeMap::new());
+        let ask = asked_before.get(&key).copied().unwrap_or(0);
+        let max_tokens = asked.planned_max_tokens();
+        let call = Call {
+            request: asked.request(self.model, self.nonce, max_tokens, ask),
             asked,
+            named: BTreeMap::new(),
             max_tokens,
             ask,
-            may_ask_again,
-        }
+            may_ask_again: true,
+            depth,
+        };
+        (key, call)
     }
 
-    fn key(&self, asked: &[JudgeItem]) -> String {
-        call_key(self.model, asked)
-    }
-
-    /// The calls about what `read` left open of `call`, each with its key. `free` says the reply
-    /// was an earlier attempt's. `asked_before` counts the times an item list was asked about
-    /// without a reply being kept.
-    fn again(
+    /// The calls that follow `call` (filed under `key`) once it was answered with `read`, each
+    /// with its key. `free` says the reply was an earlier attempt's. `asked_before` counts the
+    /// times an item list was asked about without a reply being kept.
+    fn after(
         &self,
+        key: &str,
         call: &Call,
         read: &ReadReply,
         free: bool,
         asked_before: &BTreeMap<String, u32>,
     ) -> Vec<(String, Call)> {
-        if !free && !call.may_ask_again {
-            return Vec::new();
-        }
-        let pick = |wanted: fn(&ItemAnswer) -> bool| -> Vec<JudgeItem> {
-            call.asked
+        let mut out = Vec::new();
+        if let Asked::Rules(items) = &call.asked {
+            let proposals: Vec<Proposal> = items
                 .iter()
                 .zip(&read.answers)
-                .filter(|(_, a)| wanted(a))
-                .map(|(item, _)| item.clone())
-                .collect()
-        };
-        let mut lists = vec![pick(|a| matches!(a, ItemAnswer::Open(_)))];
-        if free {
-            lists.push(pick(|a| matches!(a, ItemAnswer::Twice)));
+                .filter_map(|(item, answer)| match answer {
+                    ItemAnswer::Judged {
+                        rule: Some(rule), ..
+                    } => proposal(item, rule),
+                    _ => None,
+                })
+                .collect();
+            if !proposals.is_empty() {
+                out.push(self.first(Asked::Checks(proposals), call.depth + 1, asked_before));
+            }
         }
-        lists
+        let asked = call.asked.keep(|i| read.answers[i].left().is_some());
+        if asked.ids().is_empty() || !(free || call.may_ask_again) {
+            return out;
+        }
+        let named: BTreeMap<String, String> = call
+            .asked
+            .ids()
             .into_iter()
-            .filter(|asked| !asked.is_empty())
-            .map(|asked| {
-                let key = self.key(&asked);
-                let ask = if asked.len() == call.asked.len() {
-                    call.ask + 1
-                } else {
-                    1 + asked_before.get(&key).copied().unwrap_or(0)
-                };
+            .zip(&read.answers)
+            .filter_map(|(id, answer)| match answer {
+                ItemAnswer::Unlisted(rule) => Some((id.to_string(), rule.clone())),
+                _ => None,
+            })
+            .collect();
+        let again = asked.key(self.model, &named);
+        let ask = if again == key {
+            call.ask + 1
+        } else {
+            1 + asked_before.get(&again).copied().unwrap_or(0)
+        };
+        out.push((
+            again,
+            Call {
                 // The room for the reply stays the first call's: a reply cut off at the output
                 // limit is not asked again under a tighter one.
-                (key, self.call(asked, call.max_tokens, ask, free))
-            })
-            .collect()
+                request: asked.request(self.model, self.nonce, call.max_tokens, ask),
+                asked,
+                named,
+                max_tokens: call.max_tokens,
+                ask,
+                may_ask_again: free,
+                depth: call.depth + 1,
+            },
+        ));
+        out
     }
+}
+
+/// The proposal to file `item` under the listed rule `rule`.
+fn proposal(item: &JudgeItem, rule: &str) -> Option<Proposal> {
+    let rule = item.rules.iter().find(|r| r.id == rule)?.clone();
+    Some(Proposal {
+        item: item.clone(),
+        rule,
+    })
 }
 
 /// The calls of one round, in the shape the shared runner takes.
@@ -147,7 +237,7 @@ impl StageItems for Round {
     /// A reply is kept (and so read back by a resume) when it settles something. One that
     /// settles nothing is turned down, so that a resume asks the same question again.
     fn absorb(&mut self, key: &String, resp: LlmResponse) -> Result<(), ItemReject> {
-        let read = read_reply(&resp.text, &self.calls[key].asked);
+        let read = self.calls[key].read(&resp.text);
         let refused = read.settles_nothing();
         self.read.insert(key.clone(), read);
         refused.map_or(Ok(()), |why| Err(ItemReject::new(why)))
@@ -176,27 +266,40 @@ pub(super) async fn ask(
         .unwrap_or_default();
     let asked_before = asked_without_an_answer(ctx, mode, &stored);
 
-    // The calls of a new run, and on a resume also every call whose question a stored reply
-    // raised. They go in the FIRST round: the runner settles a batch that was still running when
-    // the run stopped by the calls of the round that finds it.
+    // An id whose proposed rule an earlier run left unchecked goes straight to the check.
+    let (to_check, to_propose): (Vec<&JudgeItem>, Vec<&JudgeItem>) =
+        items.iter().partition(|i| i.proposed.is_some());
+    let to_check: Vec<Proposal> = to_check
+        .into_iter()
+        .filter_map(|item| proposal(item, item.proposed.as_deref()?))
+        .collect();
+    let to_propose: Vec<JudgeItem> = to_propose.into_iter().cloned().collect();
+    for p in &to_check {
+        out.proposed.insert(p.item.id.id.clone(), p.rule.id.clone());
+    }
+
+    // The calls of a new run, and on a resume also every call that follows from a stored reply.
+    // They go in the FIRST round: the runner settles a batch that was still running when the run
+    // stopped by the calls of the round that finds it.
     let mut round: BTreeMap<String, Call> = BTreeMap::new();
     let mut known: BTreeSet<String> = BTreeSet::new();
-    let mut open: Vec<(String, Call)> = items
+    let mut open: Vec<(String, Call)> = to_propose
         .chunks(IDS_PER_CALL)
-        .map(|chunk| {
-            let key = asker.key(chunk);
-            let ask = asked_before.get(&key).copied().unwrap_or(0);
-            let max_tokens = planned_max_tokens(chunk.len());
-            (key, asker.call(chunk.to_vec(), max_tokens, ask, true))
-        })
+        .map(|chunk| Asked::Rules(chunk.to_vec()))
+        .chain(
+            to_check
+                .chunks(IDS_PER_CALL)
+                .map(|chunk| Asked::Checks(chunk.to_vec())),
+        )
+        .map(|asked| asker.first(asked, 0, &asked_before))
         .collect();
     while let Some((key, call)) = open.pop() {
         if !known.insert(key.clone()) {
             continue;
         }
         if let Some(text) = stored.get(&key) {
-            let read = read_reply(text, &call.asked);
-            open.extend(asker.again(&call, &read, true, &asked_before));
+            let read = call.read(text);
+            open.extend(asker.after(&key, &call, &read, true, &asked_before));
         }
         round.insert(key, call);
     }
@@ -209,8 +312,8 @@ pub(super) async fn ask(
             if held {
                 replays.insert(key.clone());
             } else if rerun {
-                for item in &call.asked {
-                    out.left.entry(item.id.id.clone()).or_insert_with(|| Left {
+                for id in call.asked.ids() {
+                    out.left.entry(id.to_string()).or_insert_with(|| Left {
                         why: "the saved run holds no judge reply for it, and a rerun never asks \
                               a model"
                             .to_string(),
@@ -221,7 +324,7 @@ pub(super) async fn ask(
             held || !rerun
         });
         if round.is_empty() {
-            return out;
+            return out.done();
         }
         let mut stage = Round {
             calls: std::mem::take(&mut round),
@@ -229,15 +332,15 @@ pub(super) async fn ask(
         };
         let ran = run_stage(Stage::RuleFit, &mut stage, mode, ctx).await;
         let resumed: BTreeSet<&String> = ran.resumed.iter().collect();
-        // A call holds part of the items of the call it follows, so the longer list is the
-        // earlier question, and a later answer is taken after it.
+        // A resume holds a call and the ones that follow it in one round: an answer is taken after
+        // the one it follows.
         let mut calls: Vec<(&String, &Call)> = stage.calls.iter().collect();
-        calls.sort_by_key(|(_, call)| std::cmp::Reverse(call.asked.len()));
+        calls.sort_by_key(|(_, call)| call.depth);
         for (key, call) in calls {
             let Some(read) = stage.read.get(key) else {
                 let left = no_reply(key, call, &ran);
-                for item in &call.asked {
-                    out.left.insert(item.id.id.clone(), left.clone());
+                for id in call.asked.ids() {
+                    out.left.insert(id.to_string(), left.clone());
                 }
                 continue;
             };
@@ -245,10 +348,10 @@ pub(super) async fn ask(
             out.replayed += u64::from(free);
             out.take(call, read);
             note_what_was_no_use(asker.llm, call, read);
-            for (key, next) in asker.again(call, read, free, &asked_before) {
-                // On a resume the first round already asked what the stored replies left open.
-                if known.insert(key.clone()) || next.asked.len() == call.asked.len() {
-                    round.insert(key, next);
+            for (next_key, next) in asker.after(key, call, read, free, &asked_before) {
+                // On a resume the first round already asked what follows from the stored replies.
+                if known.insert(next_key.clone()) || next_key == *key {
+                    round.insert(next_key, next);
                 }
             }
         }
@@ -257,37 +360,56 @@ pub(super) async fn ask(
         // replies would be paid for and lost. A resume reads it and goes on from there.
         let batch_still_runs = ran.failed.iter().any(|f| f.live_batch.is_some());
         if round.is_empty() || ran.cancelled.is_some() || batch_still_runs {
-            return out;
+            return out.done();
         }
     }
 }
 
 impl Judged {
     /// Take what `read` says about the items of `call`. A later answer settles an id an earlier
-    /// reply left open.
+    /// reply left open. A rule named by a call that proposes rules is not an answer yet.
     fn take(&mut self, call: &Call, read: &ReadReply) {
         self.unasked.extend(&read.unasked);
-        for (item, answer) in call.asked.iter().zip(&read.answers) {
-            let id = item.id.id.clone();
-            let why = match answer {
-                ItemAnswer::Judged { rule, reason } => {
-                    self.left.remove(&id);
-                    self.answers.insert(id, (rule.clone(), reason.clone()));
-                    continue;
+        self.unlisted.extend(read.named_again.clone());
+        for (id, answer) in call.asked.ids().into_iter().zip(&read.answers) {
+            let id = id.to_string();
+            if let ItemAnswer::Judged { rule, reason } = answer {
+                self.left.remove(&id);
+                match rule {
+                    Some(rule) if !call.is_check() => {
+                        self.proposed.insert(id, rule.clone());
+                    }
+                    _ => {
+                        self.answers.insert(id, (rule.clone(), reason.clone()));
+                    }
                 }
-                ItemAnswer::Open(why) => format!("the judge gave no usable answer: {why}"),
-                ItemAnswer::Twice => {
-                    "the judge gave two answers for it, so neither was taken".to_string()
-                }
-            };
-            self.left.insert(
-                id,
-                Left {
-                    why,
-                    failed: Some((FailureClass::Content, Vec::new())),
-                },
-            );
+            } else if let Some(why) = answer.left() {
+                self.left.insert(
+                    id,
+                    Left {
+                        why: format!("the judge gave no usable answer: {why}"),
+                        failed: Some((FailureClass::Content, Vec::new())),
+                    },
+                );
+            }
         }
+    }
+
+    /// The end of the calls. An id whose proposed rule was not checked (the run was stopped before
+    /// that call was sent) is not judged: a proposal files nothing.
+    fn done(mut self) -> Self {
+        for (id, rule) in &self.proposed {
+            if !self.answers.contains_key(id) {
+                self.left.entry(id.clone()).or_insert_with(|| Left {
+                    why: format!(
+                        "the run stopped before the proposed rule {rule} was checked against its \
+                         full text"
+                    ),
+                    failed: Some((FailureClass::default(), Vec::new())),
+                });
+            }
+        }
+        self
     }
 }
 
@@ -305,6 +427,9 @@ fn no_reply(key: &String, call: &Call, ran: &StageOutcome<String>) -> Left {
         .as_ref()
         .is_some_and(|c| c.not_sent.contains(key));
     let why = match (stopped, call.ask) {
+        (true, 0) if call.is_check() => {
+            "the run was cancelled before the proposed rule was checked"
+        }
         (true, 0) => "the run was cancelled before the judge was asked",
         (true, _) => "the run was cancelled before the judge was asked again",
         _ => "the judge's call did not finish, so nothing was decided",
@@ -321,13 +446,10 @@ fn no_reply(key: &String, call: &Call, ran: &StageOutcome<String>) -> Left {
 fn note_what_was_no_use(llm: &dyn LlmPort, call: &Call, read: &ReadReply) {
     let why: Vec<String> = call
         .asked
-        .iter()
+        .ids()
+        .into_iter()
         .zip(&read.answers)
-        .filter_map(|(item, answer)| match answer {
-            ItemAnswer::Judged { .. } => None,
-            ItemAnswer::Open(why) => Some(format!("{}: {why}", item.id.id)),
-            ItemAnswer::Twice => Some(format!("{}: two answers", item.id.id)),
-        })
+        .filter_map(|(id, answer)| answer.left().map(|why| format!("{id}: {why}")))
         .collect();
     if why.is_empty() {
         return;
