@@ -22,10 +22,18 @@
    ARCH-WORKFLOW-ONE-PATH-1, CICD-PRIVILEGED-DEPLOY-GATE-1, JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1 and
    PYTHON-NO-BARE-EXCEPT-1.
 7. The same decision for CORS: a finding of SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1 is no longer cut to medium, because its
-   text rates the fault itself. One below medium is still lifted to medium. A CORS finding with an id the AI made up
-   still ends at medium, and so does one of CSHARP-ASPNETCORE-CORS-EXPLICIT-1, whose text names no severity.
-8. This branch holds `feat/audit-report-export` and the cases of `claude/next-rules-cases` now. The prompt version is 10,
-   because both sides had taken 9, each for a change of its own.
+   text rates the fault itself. One below medium is no longer lifted either, because the text names two low cases. A
+   CORS finding with an id the AI made up still ends at medium, and so does one of CSHARP-ASPNETCORE-CORS-EXPLICIT-1,
+   whose text names no severity.
+8. A way that the rule file marks as a fault never counts as a departure from the app's usual way (the owner's decision
+   of December 26, 2026). A finding at such a place is a fault and keeps its severity, so the limits of
+   JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1 and JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1 hold for the mere habit
+   only. The engine reads the mark, not the id of the rule. When it isn't known which way a place takes, the finding
+   still counts as a departure.
+9. An app that mixes styles under one of the eight rules of item 1 no longer holds up the export (the same decision). It
+   replaces the ruling of November 20, 2026 for these rules only. A run saved before the rules had their mark still
+   waits for a choice.
+10. This branch holds `feat/audit-report-export` and the cases of `claude/next-rules-cases` now.
 
 **Which tests are red and why**
 
@@ -41,17 +49,10 @@ The two tests in `crates/cli/tests/` that waited for the cases of the six new ru
 
 **What the owner has to decide**
 
-1. For each row that is still in the three tables below: raise it as proposed or leave it.
-   JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1 and JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1 keep their limit at low,
-   because a higher one would rate the mere habit higher as well. Their marked fault, data of one user that reaches
-   another, isn't meant to count as a departure at all. I propose that the engine never counts a finding of an option
-   marked as a fault as one.
-2. When an app takes two ways under one of the eight style rules, the export still waits for a person to choose one.
-   That is the owner's ruling of November 20, 2026 for every rule with a choice, so I left it. Since these rules only
-   note, I propose to leave them out of it.
-3. ARCH-OBSERVABILITY-SILENT-FAILURE-1 stands among the work to do now, and so do its low findings, in the last tier.
+1. For each row that is still in the tables below: raise it as proposed or leave it.
+2. ARCH-OBSERVABILITY-SILENT-FAILURE-1 stands among the work to do now, and so do its low findings, in the last tier.
    If only the medium ones should, that needs one more condition.
-4. The cuts and limits in [length-proposals.md](length-proposals.md).
+3. The cuts and limits in [length-proposals.md](length-proposals.md).
 
 ## How it is measured
 
@@ -67,7 +68,7 @@ when a listed one is gone. `UPDATE_SEVERITY_REACH=1 cargo test -p camerata-serve
 again.
 
 <!-- counts: written by the test -->
-500 rules were read. The text of 264 names a severity. For 2 of them the engine
+500 rules were read. The text of 265 names a severity. For 0 of them the engine
 holds a finding below the highest one, in the cases of the first table.
 <!-- end of counts -->
 
@@ -76,8 +77,6 @@ holds a finding below the highest one, in the cases of the first table.
 <!-- findings of the AI: written by the test -->
 | Rule | The text's words | Names | Ends at | The cap | File | Proposal |
 | --- | --- | --- | --- | --- | --- | --- |
-| JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1 | The next user who calls the same address then gets the first user's data, because guards run before the interceptor and let that user in. That is high, and critical for private data. | critical | low | the row counts as a departure from the app's usual way | `crates/rules/src/severity_bounds.rs` | Leave the limit: it is for the mere habit. Never count a finding of the option that is marked as a fault as a departure. |
-| JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1 | That is high, and critical for private data or a sign-in token. | critical | low | the row counts as a departure from the app's usual way | `crates/rules/src/severity_bounds.rs` | Leave the limit: it is for the mere habit. Never count a finding of the option that is marked as a fault as a departure. |
 <!-- end of findings of the AI -->
 
 ## Rows of checks that are no AI
@@ -127,4 +126,4 @@ here was changed.
 | Every rule whose finding talks of a redirect to an address from outside | its own severity | The finding ends at exactly medium, or at exactly high when the address gets a token or a password. | `crates/server/src/ai_audit/severity_rules.rs` | Apply it only to findings of the rule on open redirects. |
 | Every rule whose finding talks of a check of rights in the browser only | its own severity | Critical ends at high, unless the words name an access with no login. | `crates/server/src/ai_audit/severity_rules.rs` | Apply it only when no rule on access rights is cited. |
 | Every rule | its own severity | A finding that says of itself "may be intentional" or that only asks for a confirmation ends at low, and so does every finding in a test file. | `crates/server/src/ai_audit/severity_rules.rs` | Keep both, but hold a critical or high one for a person at its own severity. |
-| Every rule with a marked fault among its options | its own severity | When the engine itself counts the places that take the way marked as a fault, each row starts at low, as for any other departure. For PYTHON-FASTAPI-DI-SESSION-1 this is a shared session that only the count finds. What the AI reports keeps its severity. | `crates/server/src/conventions.rs` | Start such a row at the highest severity of the rule's text and hold it for a person. |
+| Every rule with a marked fault among its options | its own severity | When the engine itself counts the places that take the way marked as a fault, each row is a fault and no departure, but it starts at low all the same, because the engine doesn't know which case of the text it is. For PYTHON-FASTAPI-DI-SESSION-1 this is a shared session that only the count finds. What the AI reports keeps its severity. | `crates/server/src/conventions.rs` | Start such a row at the highest severity of the rule's text and hold it for a person. |

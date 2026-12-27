@@ -862,11 +862,24 @@ pub(super) fn names_cors_class(f: &Finding) -> bool {
 /// findings. `severity_reach_tests` compares this list with the texts.
 pub(crate) const CORS_RULES_THAT_RATE_NOTHING: &[&str] = &["CSHARP-ASPNETCORE-CORS-EXPLICIT-1"];
 
+/// Rules on CORS in the library whose text names a low case, so the clamp never lifts a finding of
+/// theirs (owner's decision of December 26, 2026). `severity_reach_tests` compares this list
+/// with the texts.
+pub(crate) const CORS_RULES_THAT_NAME_LOW: &[&str] = &["SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"];
+
 /// Whether the finding's own rule says how serious it is: a rule of the library, unless its text
 /// names no severity. An id that a model made up has no rule behind it.
 fn own_rule_rates_it(rule_id: &str) -> bool {
     camerata_rules::rule_names::library().has_rule(rule_id)
         && !CORS_RULES_THAT_RATE_NOTHING.contains(&rule_id)
+}
+
+/// Whether the clamp on CORS leaves the severity of `f` to its rule: the rule rates the fault, and
+/// `f` is medium or above, or the rule's text names a low case.
+fn cors_severity_is_the_rules(f: &Finding) -> bool {
+    own_rule_rates_it(&f.rule_id)
+        && (severity_rank(&f.severity) >= severity_rank("medium")
+            || CORS_RULES_THAT_NAME_LOW.contains(&f.rule_id.as_str()))
 }
 
 /// Whether `f` is of the secret class: a committed credential, key or token. Decided by the
@@ -1036,11 +1049,12 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
     // move its rating.
     //
     // A rule of the library that rates this fault itself comes first (owner's decision of
-    // December 26, 2026): the clamp never lowers its finding. It still lifts one below medium.
+    // December 26, 2026): the clamp never lowers its finding. It still lifts one below medium,
+    // except where the rule's text names a low case.
     if names_cors_class(&f)
         && !floor_earned_critical
         && mentions_cors_misconfig(&text)
-        && !(own_rule_rates_it(&f.rule_id) && severity_rank(&f.severity) >= severity_rank("medium"))
+        && !cors_severity_is_the_rules(&f)
     {
         clamp_to(
             &mut f,

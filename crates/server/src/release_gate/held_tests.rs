@@ -1635,6 +1635,31 @@ mod split_rules {
         assert_eq!(view.split_rules[0].rule_id, SPLIT_RULE);
     }
 
+    /// The owner's ruling of 2026-12-26: a rule that only notes which way the app does it holds
+    /// nothing, and every other split rule still does.
+    #[test]
+    fn a_split_rule_that_only_notes_the_way_holds_nothing() {
+        let mut report = report_with_a_split_rule();
+        let mut noted = report.conventions[0].clone();
+        noted.rule_id = "ACME-NOTES-THE-WAY-1".into();
+        noted.note_only = true;
+        report.conventions.push(noted);
+        for (conventions, held) in [
+            (report.conventions[1..].to_vec(), 0),
+            (report.conventions, 1),
+        ] {
+            let mut report = report_with_a_split_rule();
+            report.conventions = conventions;
+            let sealed = report.seal();
+            let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+            let problems = split_problems(&reviewed, false);
+            assert_eq!(problems.len(), held, "{problems:?}");
+            assert!(problems.iter().all(|p| p.message.contains(SPLIT_RULE)));
+            let view = crate::release_gate::holds::gate_holds(&reviewed);
+            assert_eq!(view.split_rules.len(), held);
+        }
+    }
+
     #[test]
     fn accepting_an_option_or_leaving_it_to_the_client_clears_the_hold() {
         let sealed = report_with_a_split_rule().seal();

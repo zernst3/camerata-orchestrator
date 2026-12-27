@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from .db import engine
 from .notebook import log
-from .routes import bills, card, counter, labels, login, machines, manuals, parts, repairs
+from .routes import bills, card, counter, labels, login, machines, manuals, parts, repairs, tips
 
 
 @asynccontextmanager
@@ -17,7 +17,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Acme Repairs", lifespan=lifespan)
 
-for module in (login, card, machines, repairs, bills, labels, parts, manuals, counter):
+for module in (login, card, machines, repairs, bills, labels, parts, manuals, counter, tips):
     app.include_router(module.router, prefix="/api")
 
 

@@ -1593,7 +1593,7 @@ marked points.
      `req_w8_q4_contains_phrase_as_word_unit_contract` (`ai_audit.rs:10285`, table at
      `:10287-10299`), with a must-STILL-match table for the inflections at `:10301-10316`.
 4. D6/D7/D8 ceiling rules (`apply_severity_ceiling_rules`, `ai_audit.rs:1692, 1795`):
-   self-hedged confirmations capped low + held; CORS clamped to exactly medium
+   self-hedged confirmations capped low + held; CORS clamped to exactly medium unless the finding's own rule rates it
    (bidirectional); `ARCH-OBSERVABILITY-*` forced to exactly low BY RULE ID (gotcha 7).
 5. The violates-option splice enters here with its anchored `"high"`
    (`ai_audit.rs:6312, 7160-7178`).

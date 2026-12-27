@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { Barcode } from "../components/Barcode";
 import { useInvoice } from "../hooks/useInvoice";
 import { sendInvoice } from "../api/invoices";
 
@@ -35,6 +36,7 @@ function InvoiceView({ id }: { id: string }) {
   return (
     <article>
       <h1>Invoice {invoice.number}</h1>
+      <Barcode text={invoice.number} />
       <p>
         {invoice.customer_name}, due {invoice.dueLabel}
       </p>

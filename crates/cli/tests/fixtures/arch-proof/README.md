@@ -39,6 +39,10 @@ The answers of these 21 rules for `acme-arch-shop` were written by hand on Decem
 planted cases. No model was run for them, and none of them has had a real run yet:
 `ARCH-BOUNDED-WORK-1`, `ARCH-CANCEL-ABANDONED-WORK-1`, `ARCH-DESTRUCTIVE-MIGRATION-1`, `ARCH-FAILED-CALL-HANDLED-1`, `ARCH-GENERATED-CODE-1`, `ARCH-GRACEFUL-SHUTDOWN-1`, `ARCH-MAIN-PATH-COMPLETE-1`, `ARCH-MISSING-VALUE-1`, `ARCH-NO-BLOCKING-IN-ASYNC-1`, `ARCH-NO-SURPRISE-MUTATION-1`, `ARCH-NO-TEST-BRANCH-1`, `ARCH-OBSERVABILITY-LOG-LEVELS-1`, `ARCH-OUTBOUND-ADDRESS-CHECKED-1`, `ARCH-PATH-STAYS-IN-FOLDER-1`, `ARCH-PAYMENT-MATCHES-ORDER-1`, `ARCH-PRIVILEGED-FIELD-WRITE-1`, `ARCH-READ-NEEDED-COLUMNS-1`, `ARCH-REQUEST-DATA-ISOLATION-1`, `ARCH-REQUEST-LIMITS-1`, `ARCH-TYPES-SAY-WHAT-1`, `ARCH-WORKFLOW-ONE-PATH-1`.
 
+The answers for `ARCH-DEPENDENCY-VERSIONS-FIXED-1` and `ARCH-MESSAGE-RECIPIENT-FIXED-1` in all four files were
+written by hand on December 27, 2026, together with their planted cases. No model was run for them, and none of
+them has had a real run yet.
+
 No commit or file says that the older answers come from a model either, so count none of the
 answers here as a run.
 

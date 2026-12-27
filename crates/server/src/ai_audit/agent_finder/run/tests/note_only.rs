@@ -18,6 +18,22 @@ fn corpus(note_only: bool) -> camerata_rules::RuleSet {
     set
 }
 
+/// The same rule, and the text of its first way names a fault, as the rules of the library do.
+fn corpus_naming_a_fault(note_only: bool) -> camerata_rules::RuleSet {
+    let mut set = camerata_rules::RuleSet::default();
+    for r in corpus(note_only).iter() {
+        let mut r = r.clone();
+        if r.id_str() == RULE {
+            r.options[0]
+                .directive
+                .push_str(" It is medium when an image has no size.");
+            assert!(crate::choice_rules::names_a_fault(&r));
+        }
+        set.push(r);
+    }
+    set
+}
+
 /// Two thirds use one way and the rest another, each way evenly, or one way alone.
 fn seen() -> Vec<(&'static str, Value)> {
     vec![
@@ -109,4 +125,45 @@ async fn a_severe_claim_about_another_way_is_held_and_not_refused() {
     assert!(kept
         .iter()
         .any(|f| is_plain_problem(f) && f.needs_review && f.severity == "high"));
+}
+
+/// A fault that the text of a choice rule names stays under that rule. Under a rule that only notes
+/// the way it doesn't: the fault gets an id of its own, and only the note is left under the rule.
+#[tokio::test]
+async fn a_fault_that_its_text_names_leaves_it_too() {
+    use crate::ai_audit::agent_finder::reply::{
+        FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    };
+    let under_the_rule = |kept: &[crate::onboard::Finding]| {
+        kept.iter()
+            .filter(|f| f.rule_id == RULE && is_plain_problem(f))
+            .count()
+    };
+    for (name, options) in seen() {
+        for line in [2, 3, 5] {
+            let at = format!("{name}, line {line}");
+            let p = labeled(wrong_at(line, "medium"), RULE);
+            // The control: a rule that does report keeps its named fault.
+            let reports = corpus_naming_a_fault(false);
+            let r = review(&reports, options.clone(), vec![p.clone()], None).await;
+            let (kept, _) = split(&r);
+            let stays = |f: &&crate::onboard::Finding| {
+                f.rule_id == RULE && f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
+            };
+            assert_eq!(kept.iter().filter(stays).count(), 1, "{at}: the control");
+
+            let r = review(&corpus_naming_a_fault(true), options.clone(), vec![p], None).await;
+            let (kept, refused) = split(&r);
+            assert_eq!(refused, 0, "{at}");
+            assert_eq!(under_the_rule(&kept), 0, "{at}: {kept:?}");
+            let faults: Vec<_> = kept.iter().filter(|f| is_plain_problem(f)).collect();
+            assert_eq!(faults.len(), 1, "{at}: {kept:?}");
+            assert_eq!(faults[0].rule_id, format!("AI-{RULE}"), "{at}");
+            assert!(
+                !faults[0].captures.contains_key(FINDER_NAMED_FAULT_CAPTURE),
+                "{at}: it carries the mark of the rule it left"
+            );
+            assert_eq!(notes(&kept).len(), 1, "{at}: the note went: {kept:?}");
+        }
+    }
 }
