@@ -341,8 +341,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         audited.as_ref().and_then(|a| a.run_id.clone()),
     );
 
-    let headline = camerata_ui_core::headline::headline_counts(&findings);
-
     // The architect's PER-REPO alternative choices, keyed `chosen_key(repo, rule_id)` ->
     // option id. Per-repo so picking an alternative for a rule in one repo doesn't change
     // another repo's choice. Seeded with the option the project has saved, else the rule's default.
@@ -496,10 +494,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let mut view_on = use_signal(InspectionView::default);
     let mut view_counts = use_signal(ViewCounts::default);
     let queue_rows = use_signal(|| Option::<usize>::None);
+    let tree_rows = use_signal(|| Option::<usize>::None);
+    let table_totals = use_signal(|| None);
     use_context_provider(|| super::one_table::ViewControl {
         view: view_on,
         counts: view_counts,
         queue_rows,
+        tree_rows,
+        totals: table_totals,
     });
     // The one table's search, filters, open groups, ticks, cursor and scroll: held here, so
     // another button and back finds the table as it was.
@@ -544,6 +546,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // The code viewer opens the hub with `H`, disarms its keys while it is up and takes the
     // keyboard back when it closes, so it needs to see this signal.
     use_context_provider(|| super::viewer::ViewerHubOpen(hub_open));
+    let open_rule = use_callback(move |r: RuleHubRequest| hub_open.set(Some(r)));
+    use_context_provider(|| crate::cockpit::one_table::RuleHubDoor(open_rule));
     // Closing it gives the keyboard back to where it was opened from: the viewer (which does
     // that itself) or the detail pane.
     super::viewer::use_hub_focus_return(hub_open, try_use_context::<super::viewer::ViewerSlot>());
@@ -963,13 +967,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         let mut counts = if old {
             ViewCounts::of_surfaces(&surface_counts(&findings))
         } else {
-            ViewCounts::of_lists(&findings)
+            ViewCounts::of_lists(&findings).with_table(&findings, queue_rows(), tree_rows())
         };
-        // The table reads the server's rows, also those the reviewer added since: once it has
-        // read them its number is the Queue's.
-        if let Some(rows) = queue_rows().filter(|_| !old) {
-            counts.queue = rows;
-        }
         counts.rule_options =
             super::rule_options::multi_option_rules(&result_rules, &recommendations).count();
         counts.patterns = audited
@@ -1001,6 +1000,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
     }));
     let queue_findings = findings_on_surface(&findings, KindSurface::Queue);
+    // The figures line counts what the table has: a convention is no finding, and the other
+    // buttons say how many of those there are. The old screens count every row.
+    let headline = if old {
+        camerata_ui_core::headline::headline_counts(&findings)
+    } else {
+        let reported = camerata_ui_core::headline::headline_counts(&queue_findings);
+        match (queue_rows(), table_totals()) {
+            (Some(rows), Some(t)) => reported.with_table(rows, t.high),
+            _ => reported,
+        }
+    };
     // Kind-less rows are an ALARM (an unmapped emission path), surfaced as a red chip on the
     // Queue tab. Never hidden, never folded into Defect.
     let n_unspecified = unspecified_kind_count(&findings);
@@ -1031,6 +1041,27 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             &r.rule_id,
         )
     });
+
+    // A rule with neither a finding nor a convention in that repo (its rows went to another rule)
+    // has nothing to show: say so, or the press would do nothing.
+    let hub_empty = open_hub.is_none() && hub_open.read().is_some();
+    use_effect(use_reactive((&hub_empty,), move |(empty,)| {
+        if !empty {
+            return;
+        }
+        let asked = hub_open.peek().clone();
+        if let Some(r) = asked {
+            crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Info,
+                format!(
+                    "The inspection recorded nothing under {} in {}.",
+                    r.rule_id, r.repo
+                ),
+            );
+            hub_open.set(None);
+        }
+    }));
 
     // THE ALTERNATIVES CONTEXT for the open hub (design §9.1): the Evaluated-against line and
     // the Why? answer, at the surface every rule id already opens. `None` unless the rule is
@@ -1734,6 +1765,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "scan-stat",
                         span { class: "scan-stat-n", "{headline.suppressed}" }
                         " suppressed (debt/waived)"
+                    }
+                    if headline.added > 0 {
+                        span { class: "scan-stat",
+                            title: "Rows of the review that the inspection did not report: findings the reviewer added, and rows the review set apart.",
+                            span { class: "scan-stat-n", "{headline.added}" }
+                            " added in the review"
+                        }
                     }
                 }
                 span { class: "scan-stat",
@@ -2869,7 +2907,6 @@ async fn project_of(here: Signal<Option<String>>, folder: &AppFolder) -> Option<
 }
 
 /// The screen's inspection signal, shared as context.
-/// Only the click tests read it.
+/// The export panel asks again which inspection it is about when it changes (#1715).
 #[derive(Clone, Copy)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::cockpit) struct InspectionSignal(pub Signal<Option<ScanReportView>>);

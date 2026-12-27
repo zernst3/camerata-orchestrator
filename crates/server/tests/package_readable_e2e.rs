@@ -398,7 +398,7 @@ async fn the_release_check_refuses_a_package_with_a_word_of_the_engine() {
     assert_eq!(refused("\nNothing else.\n"), Vec::<String>::new());
     for word in [
         "The route checks no owner (problem 4).",
-        "[Grounded to a rule.]",
+        "[Grounded to SEC-X-1.]",
         "found by semgrep during this inspection; not yet part of the CI pipeline",
         "Camerata.security.taint log secret js",
         "non_github/orders",

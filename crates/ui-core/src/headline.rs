@@ -15,6 +15,23 @@ pub struct HeadlineCounts {
     pub preview: usize,
     /// Baseline debt, inline waivers and self-references.
     pub suppressed: usize,
+    /// Rows of the review that the inspection did not report: the reviewer's own findings, and
+    /// rows that the review set apart.
+    pub added: usize,
+}
+
+impl HeadlineCounts {
+    /// With the rows the table has (`rows`, and `high` of them critical or high): the line and the
+    /// table say one number, and what the review added is named, so that the parts still make up
+    /// the whole.
+    pub fn with_table(self, rows: usize, high: usize) -> Self {
+        Self {
+            total: rows,
+            high,
+            added: rows.saturating_sub(self.total),
+            ..self
+        }
+    }
 }
 
 pub fn headline_counts(findings: &[FindingView]) -> HeadlineCounts {
@@ -64,7 +81,22 @@ mod tests {
                 enforced: 1,
                 preview: 2,
                 suppressed: 2,
+                added: 0,
             }
+        );
+    }
+
+    #[test]
+    fn the_line_says_the_number_of_the_table_and_names_what_the_review_added() {
+        let counts = headline_counts(&[
+            finding("high", "active", false),
+            finding("low", "active", true),
+        ])
+        .with_table(3, 2);
+        assert_eq!((counts.total, counts.high, counts.added), (3, 2, 1));
+        assert_eq!(
+            counts.enforced + counts.preview + counts.suppressed + counts.added,
+            counts.total
         );
     }
 }

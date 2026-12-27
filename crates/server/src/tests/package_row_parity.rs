@@ -109,10 +109,15 @@ fn printed_at<'a>(data: &'a Value, path: &str, out: &mut Vec<&'a Value>) {
     }
 }
 
-/// The words a decided row carries in the files, and an undecided one.
-fn words_of(state: Option<camerata_api_types::decisions::DecisionState>) -> &'static str {
+/// The words a decided row carries in the files, and an undecided one, which the reviewer may have
+/// edited.
+fn words_of(
+    state: Option<camerata_api_types::decisions::DecisionState>,
+    edited: bool,
+) -> &'static str {
     use camerata_api_types::decisions::DecisionState as S;
     match state {
+        None if edited => v::EDITED_NOT_DECIDED,
         None => v::NOT_INDIVIDUALLY_REVIEWED,
         Some(S::Confirmed) => "Confirmed by the reviewer",
         Some(S::TechDebtLater) => "Tech debt, planned (resolve later)",
@@ -236,7 +241,12 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
         } else if shown.headline == "The second of two, added" {
             v::ADDED_BY_REVIEWER
         } else {
-            words_of(shown.decision.as_ref().map(|d| d.state.clone()))
+            words_of(
+                shown.decision.as_ref().map(|d| d.state.clone()),
+                shown
+                    .markers
+                    .contains(&camerata_api_types::review_view::Marker::Edited),
+            )
         };
         let id = crate::report_export::site_id(&shown.site_key);
         let of_json = |rows: &[Value]| -> Option<BTreeMap<String, String>> {

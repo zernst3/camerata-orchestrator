@@ -73,16 +73,20 @@ pub struct ReviewCounts {
     /// sheet.
     #[serde(default)]
     pub waiting_for_a_decision: usize,
-    /// What nobody decided, by what it is.
+    /// What nobody decided or edited, by what it is.
     #[serde(default)]
     pub not_individually_reviewed: UndecidedCounts,
+    /// What the reviewer edited and did not decide, by what it is. Nothing is in both counts.
+    #[serde(default)]
+    pub edited_not_decided: UndecidedCounts,
 }
 
-/// What of the package nobody decided: each stands in every file as
-/// [`crate::xlsx_export::vocabulary::NOT_INDIVIDUALLY_REVIEWED`].
+/// What of the package is in one undecided state: each stands in every file in the words of
+/// `state`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndecidedCounts {
-    /// Places with a problem where at least one rule is undecided.
+    /// Places with a problem where at least one rule is undecided. Where the reviewer edited one
+    /// of them and not another, the place counts as not individually reviewed.
     pub problems: usize,
     /// Dependency advisories.
     pub dependencies: usize,
@@ -96,7 +100,7 @@ pub struct UndecidedCounts {
 }
 
 impl UndecidedCounts {
-    /// The counts with the words that explain them.
+    /// The counts of what nobody decided or edited, with the words that explain them.
     pub fn of(problems: usize, dependencies: usize, conventions: usize) -> Self {
         use crate::xlsx_export::vocabulary as v;
         Self {
@@ -105,6 +109,16 @@ impl UndecidedCounts {
             conventions,
             state: v::NOT_INDIVIDUALLY_REVIEWED.to_string(),
             meaning: v::NOT_INDIVIDUALLY_REVIEWED_MEANING.to_string(),
+        }
+    }
+
+    /// The counts of what the reviewer edited and did not decide, with the words that explain them.
+    pub fn edited(problems: usize, dependencies: usize, conventions: usize) -> Self {
+        use crate::xlsx_export::vocabulary as v;
+        Self {
+            state: v::EDITED_NOT_DECIDED.to_string(),
+            meaning: v::EDITED_NOT_DECIDED_MEANING.to_string(),
+            ..Self::of(problems, dependencies, conventions)
         }
     }
 }
@@ -435,11 +449,22 @@ pub(crate) fn counts_of(
     let undecided = UndecidedCounts::of(
         places
             .iter()
-            .filter(|place| place.members.iter().any(|m| m.undecided))
+            .filter(|p| p.members.iter().any(|m| m.undecided && !m.edited))
             .count(),
         view.dependencies_undecided,
         live()
-            .filter(|r| r.kind == CountKind::Convention && r.undecided)
+            .filter(|r| r.kind == CountKind::Convention && r.undecided && !r.edited)
+            .count(),
+    );
+    let edited_not_decided = UndecidedCounts::edited(
+        places
+            .iter()
+            .filter(|p| p.members.iter().any(|m| m.undecided))
+            .filter(|p| p.members.iter().all(|m| m.edited || !m.undecided))
+            .count(),
+        view.dependencies_edited,
+        live()
+            .filter(|r| r.kind == CountKind::Convention && r.undecided && r.edited)
             .count(),
     );
     let reviewed_in_person = places
@@ -534,6 +559,7 @@ pub(crate) fn counts_of(
             reviewed_in_person,
             waiting_for_a_decision,
             not_individually_reviewed: undecided,
+            edited_not_decided,
             ..ReviewCounts::default()
         },
     };

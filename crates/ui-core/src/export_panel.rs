@@ -89,6 +89,23 @@ pub fn blocked_line(rows: usize, in_review: usize, groups: usize, group_sites: u
     line
 }
 
+/// What the panel asks when the chosen folder is in a repository of the project: the line and why.
+pub fn in_a_repository(folder: &str, repository: &str) -> (String, &'static str) {
+    (
+        format!("{folder} is inside the repository {repository}. Nothing is saved yet."),
+        "The package would lie among the client\u{2019}s code and could be committed with it.",
+    )
+}
+
+/// A package that the disk did not take.
+pub const NOT_WRITTEN: &str = "The package could not be written there. Export it again and choose \
+     another folder.";
+
+/// What is said of a package that waits for its place when its panel is not on the screen.
+pub const NOT_SAVED_YET: &str =
+    "The package is ready but not saved: the folder you chose is inside \
+     a repository. Open the inspection\u{2019}s export again to decide where it goes.";
+
 /// The title of the window that lists the texts that sound like a certificate.
 pub const WORDS_TITLE: &str = "Texts that sound like a certificate";
 

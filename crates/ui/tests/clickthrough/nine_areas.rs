@@ -3,8 +3,8 @@
 //! The app starts once, on an inspection with two findings in every area
 //! (`tests/fixtures/nine-areas`), and is exported once: starting it and making the PDF take most of
 //! the time. For each area the test picks the area above the table, sees its two findings alone,
-//! confirms one of them and sees the number of open findings go down by one. Then the package must
-//! hold both findings, the confirmed one with its decision, under the same words in the workbook,
+//! confirms one of them. The area's number is the rows that come up under it: both under All, and
+//! one less under Unresolved. Then the package must hold both findings, the confirmed one with its decision, under the same words in the workbook,
 //! the data file and the coverage table, and the PDF names every area.
 
 use std::collections::BTreeMap;
@@ -32,12 +32,12 @@ fn button(area: &str) -> String {
     format!(".review-area[data-area=\"cat:{area}\"]")
 }
 
-/// Wait until the button of `area` says that `open` findings are open.
-fn says_open(stack: &Stack, area: &str, open: usize) {
+/// Wait until the button of `area` says that `rows` rows come up under it.
+fn says_rows(stack: &Stack, area: &str, rows: usize) {
     let sel = format!("{} .review-area-open", button(area));
     stack.wait_for(
-        &format!("{area} to have {open} open findings"),
-        &format!("T.has({}, '{open}')", js_str(&sel)),
+        &format!("{area} to have {rows} rows"),
+        &format!("T.has({}, '{rows}')", js_str(&sel)),
     );
 }
 
@@ -59,7 +59,7 @@ fn places_of(stack: &Stack, area: &str) -> Vec<String> {
 
 /// Pick `area`, confirm the first of its two findings and return its place and the other's.
 fn decide_one_in(stack: &Stack, area: &str) -> [String; 2] {
-    says_open(stack, area, 2);
+    says_rows(stack, area, 2);
     stack.click(&button(area), "");
     // The button turns active before the rows change, so the wait is for this area's own places.
     let own = places_of(stack, area);
@@ -83,15 +83,24 @@ fn decide_one_in(stack: &Stack, area: &str) -> [String; 2] {
         ),
     );
     stack.click("#site-detail-decide-confirmed", "Confirmed");
-    says_open(stack, area, 1);
+    stack.wait_for(
+        "the finding confirmed",
+        &format!(
+            "T.all('.site-row').some(r => r.querySelector('.col-loc').textContent.trim() === {} \
+             && r.textContent.includes('Confirmed'))",
+            js_str(&first)
+        ),
+    );
+    says_rows(stack, area, 2);
     [first, second]
 }
 
 /// The Unresolved tab and the picked area narrow the table together: the open finding alone.
-fn tab_and_area_together(stack: &Stack, open: &str) {
+fn tab_and_area_together(stack: &Stack, area: &str, open: &str) {
     stack.click(".review-tab[data-tab=\"unresolved\"]", "Unresolved");
     stack.wait_for("the open finding alone", "T.count('.site-row') === 1");
     assert_eq!(places(stack), [open]);
+    says_rows(stack, area, 1);
     stack.click(".review-tab[data-tab=\"all\"]", "All");
     stack.wait_for("both findings again", "T.count('.site-row') === 2");
 }
@@ -133,7 +142,7 @@ fn a_finding_of_each_area_goes_from_the_area_filter_to_the_exported_package() {
         assert!(stack.text(&button(id)).starts_with(words), "{id}");
         let [done, open] = decide_one_in(&stack, id);
         if id == "ai" {
-            tab_and_area_together(&stack, &open);
+            tab_and_area_together(&stack, id, &open);
         }
         decided.insert(rule, done);
     }

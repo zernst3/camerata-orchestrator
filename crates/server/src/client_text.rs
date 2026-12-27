@@ -11,11 +11,16 @@
 //!   refuses an export that still carries one (`release_gate::text_style`), whatever put it
 //!   there.
 
+mod client_paths;
 mod engine_words;
 
 use std::borrow::Cow;
 
-pub use engine_words::{engine_words_in, without_code_marks, without_engine_words, EngineWord};
+pub use client_paths::ClientPaths;
+pub(crate) use engine_words::is_quoted;
+pub use engine_words::{
+    engine_words_in, without_code_marks, without_engine_words, without_engine_words_but, EngineWord,
+};
 
 /// The characters a client file must not carry, each with the name the gate prints.
 pub const BANNED: [(char, &str); 3] = [

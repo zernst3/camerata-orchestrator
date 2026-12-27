@@ -2,10 +2,10 @@
 //! doing.
 //!
 //! The export tells [`Progress`] what it does; the route's [`ExportsRunning`] keeps the last word
-//! of each project's export for as long as the export runs. Nothing here decides anything: an
+//! of each export for as long as the export runs. Nothing here decides anything: an
 //! export nobody listens to is the same export.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camerata_api_types::export_progress::{ExportProgress, ExportStep};
@@ -45,51 +45,67 @@ impl Progress {
     }
 }
 
-/// The exports that run now, by project and inspection: the export's own number and where it is.
+/// The exports that run now, by their numbers: the later one has the higher.
 #[derive(Clone, Default)]
-pub struct ExportsRunning(Arc<Mutex<HashMap<Exported, (u64, ExportProgress)>>>);
+pub struct ExportsRunning(Arc<Mutex<BTreeMap<u64, Listed>>>);
 
-/// The project and the inspection of an export, as its request named them; no inspection is the
-/// latest.
-type Exported = (String, Option<String>);
+/// One export on the list.
+struct Listed {
+    project: String,
+    /// The saved inspection's own id.
+    inspection: String,
+    /// What the screen that started it calls it.
+    name: Option<String>,
+    at: ExportProgress,
+}
 
 /// One running export. It is no longer listed once this is dropped, however the export ends.
 #[must_use]
 pub struct RunningExport {
     all: ExportsRunning,
-    what: Exported,
     number: u64,
 }
 
 impl ExportsRunning {
-    /// An export begins. A second one of the same inspection takes the first one's place, and the
-    /// first one's end does not take the second off the list.
-    pub fn begin(&self, project_id: &str, inspection: Option<&str>) -> RunningExport {
+    /// An export of `inspection` begins; the screen that asked for it calls it `name`.
+    pub fn begin(&self, project: &str, inspection: &str, name: Option<&str>) -> RunningExport {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let what = exported(project_id, inspection);
-        self.lock()
-            .insert(what.clone(), (number, ExportProgress::default()));
+        let listed = Listed {
+            project: project.to_string(),
+            inspection: inspection.to_string(),
+            name: name.map(str::to_string),
+            at: ExportProgress::default(),
+        };
+        self.lock().insert(number, listed);
         RunningExport {
             all: self.clone(),
-            what,
             number,
         }
     }
 
-    /// Where the export of `inspection` is; `None` when none runs.
-    pub fn of(&self, project_id: &str, inspection: Option<&str>) -> Option<ExportProgress> {
-        let what = exported(project_id, inspection);
-        self.lock().get(&what).map(|(_, at)| *at)
+    /// Where the export `name` of `inspection` is, or its last begun one without a name; `None`
+    /// when none runs.
+    pub fn of(
+        &self,
+        project: &str,
+        inspection: &str,
+        name: Option<&str>,
+    ) -> Option<ExportProgress> {
+        self.lock()
+            .values()
+            .rev()
+            .find(|e| {
+                e.project == project
+                    && e.inspection == inspection
+                    && (name.is_none() || e.name.as_deref() == name)
+            })
+            .map(|e| e.at)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Exported, (u64, ExportProgress)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Listed>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-fn exported(project_id: &str, inspection: Option<&str>) -> Exported {
-    (project_id.to_string(), inspection.map(str::to_string))
 }
 
 /// Do the long `work` of an export here while the runtime's other tasks go on elsewhere, so that
@@ -108,13 +124,12 @@ pub fn beside_the_runtime<T>(work: impl FnOnce() -> T) -> T {
 impl RunningExport {
     /// The listener that keeps this export's last word.
     pub fn progress(&self) -> Progress {
-        let (all, what, number) = (self.all.clone(), self.what.clone(), self.number);
+        let (all, number) = (self.all.clone(), self.number);
         Progress::to(move |now| {
-            if let Some((running, at)) = all.lock().get_mut(&what) {
+            if let Some(export) = all.lock().get_mut(&number) {
                 // Checks that end at the same moment can report out of order: never go back.
-                let is_forward = (now.step, now.done) >= (at.step, at.done);
-                if *running == number && is_forward {
-                    *at = now;
+                if (now.step, now.done) >= (export.at.step, export.at.done) {
+                    export.at = now;
                 }
             }
         })
@@ -123,10 +138,7 @@ impl RunningExport {
 
 impl Drop for RunningExport {
     fn drop(&mut self) {
-        let mut all = self.all.lock();
-        if all.get(&self.what).is_some_and(|(n, _)| *n == self.number) {
-            all.remove(&self.what);
-        }
+        self.all.lock().remove(&self.number);
     }
 }
 
@@ -140,35 +152,57 @@ mod tests {
     #[test]
     fn a_running_export_says_where_it_is_and_an_ended_one_is_gone() {
         let all = ExportsRunning::default();
-        assert_eq!(all.of("a", None), None);
-        let export = all.begin("a", None);
-        assert_eq!(all.of("a", None), Some(ExportProgress::default()));
-        assert_eq!(all.of("b", None), None);
-        assert_eq!(all.of("a", Some("an-earlier-one")), None);
+        assert_eq!(all.of("a", "one", None), None);
+        let export = all.begin("a", "one", None);
+        assert_eq!(all.of("a", "one", None), Some(ExportProgress::default()));
+        assert_eq!(all.of("b", "one", None), None);
+        assert_eq!(all.of("a", "an-earlier-one", None), None);
         let progress = export.progress();
         progress.at(ExportStep::CheckingPackage, 6, 14);
         progress.at(ExportStep::CheckingPackage, 5, 14);
         progress.at(ExportStep::WritingFiles, 9, 9);
-        let at = all.of("a", None).expect("it runs");
+        let at = all.of("a", "one", None).expect("it runs");
         assert_eq!(
             (at.step, at.done, at.of),
             (ExportStep::CheckingPackage, 6, 14)
         );
         drop(export);
-        assert_eq!(all.of("a", None), None);
+        assert_eq!(all.of("a", "one", None), None);
         progress.at(ExportStep::MakingPdf, 0, 0);
-        assert_eq!(all.of("a", None), None, "a late word lists nothing");
+        assert_eq!(all.of("a", "one", None), None, "a late word lists nothing");
     }
 
+    /// The long work of an export waits here for a word of another task. On a server of one thread
+    /// that task runs only when the work does not hold the thread.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn the_long_work_leaves_the_servers_thread_to_the_others() {
+        let (say, hear) = std::sync::mpsc::channel();
+        let work = tokio::spawn(async move {
+            tokio::spawn(async move { say.send(()) });
+            beside_the_runtime(|| hear.recv_timeout(std::time::Duration::from_secs(20)))
+        });
+        assert_eq!(work.await.expect("it ran"), Ok(()));
+    }
+
+    /// Two windows export the same inspection: each hears of its own.
     #[test]
-    fn an_older_export_neither_speaks_for_a_newer_one_nor_ends_it() {
+    fn two_exports_of_one_inspection_do_not_speak_for_each_other() {
         let all = ExportsRunning::default();
-        let first = all.begin("a", None);
-        let second = all.begin("a", None);
-        first.progress().at(ExportStep::MakingPdf, 0, 0);
-        drop(first);
-        assert_eq!(all.of("a", None), Some(ExportProgress::default()));
+        let step = |name| all.of("a", "one", name).map(|at| at.step);
+        let first = all.begin("a", "one", Some("first"));
+        first.progress().at(ExportStep::CheckingPackage, 6, 14);
+        let second = all.begin("a", "one", Some("second"));
+        assert_eq!(step(Some("first")), Some(ExportStep::CheckingPackage));
+        assert_eq!(step(Some("second")), Some(ExportStep::ReadingInspection));
+        assert_eq!(
+            step(None),
+            step(Some("second")),
+            "the last one without a name"
+        );
         drop(second);
-        assert_eq!(all.of("a", None), None);
+        assert_eq!(step(Some("second")), None);
+        assert_eq!(step(Some("first")), Some(ExportStep::CheckingPackage));
+        drop(first);
+        assert_eq!(step(None), None);
     }
 }

@@ -22,6 +22,18 @@ pub enum ExportStep {
     CheckingFinishedPackage,
 }
 
+/// What the server says of the exports of one inspection.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct InspectionExports {
+    /// The saved inspection's own id, also when the question named none and meant the latest.
+    /// `None` when the project has no such inspection.
+    #[serde(default)]
+    pub inspection: Option<String>,
+    /// Where the export asked about is, while it runs.
+    #[serde(default)]
+    pub running: Option<ExportProgress>,
+}
+
 /// Where an export is: its step, and how much of the step is done when that can be counted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct ExportProgress {

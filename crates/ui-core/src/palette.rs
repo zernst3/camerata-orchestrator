@@ -29,6 +29,7 @@
 
 use crate::inspection_views::{view_buttons, InspectionView, ViewCounts};
 use crate::order_preset::OrderPreset;
+use crate::tree::keys::{tree_command, CursorKind, TreeCommand};
 use crate::tree::order::ReviewOrder;
 use crate::tree::shell::Lane;
 use crate::triage::{
@@ -164,6 +165,8 @@ pub enum PaletteAction {
     OpenReviewSettings,
     /// The one table's Export CSV button (#1588).
     ExportTableCsv,
+    /// A command of the one table: what the table does for the key that produces the same value.
+    Table(TreeCommand),
 }
 
 impl PaletteAction {
@@ -187,6 +190,10 @@ impl PaletteAction {
             Self::GoView(_) | Self::OpenReviewSettings => false,
             // The table stays where it was; the keyboard goes back to its row.
             Self::SetTableOrder(_) | Self::ExportTableCsv => true,
+            Self::Table(TreeCommand::Move(_)) => true,
+            // A prompt, a form, the viewer or the stack takes it; after a decision that is saved
+            // at once the table takes it itself, because only the table knows which it was.
+            Self::Table(_) => false,
         }
     }
 }
@@ -375,7 +382,24 @@ pub fn entries(ctx: &PaletteContext) -> Vec<PaletteEntry> {
             keywords: "sort cut group",
         });
     }
-    if let Some(button) = &ctx.timer_button {
+    // The Help menu's item, reachable from the keyboard here. Always listed: it needs no row.
+    out.extend(strip_entries(
+        ctx.timer_button.as_deref(),
+        ctx.has_stats,
+        true,
+    ));
+    out
+}
+
+/// The lines of the strip's buttons and the Help menu, each only where its control is: the
+/// timer's button (by the word on it), Review time and the walkthrough.
+pub fn strip_entries(
+    timer_button: Option<&str>,
+    has_stats: bool,
+    has_walkthrough: bool,
+) -> Vec<PaletteEntry> {
+    let mut out = Vec::new();
+    if let Some(button) = timer_button {
         out.push(PaletteEntry {
             action: PaletteAction::ToggleTimer,
             label: format!("{button} the review timer"),
@@ -383,21 +407,151 @@ pub fn entries(ctx: &PaletteContext) -> Vec<PaletteEntry> {
             keywords: "pause resume stop start clock",
         });
     }
-    if ctx.has_stats {
+    if has_stats {
         out.push(entry(
             PaletteAction::OpenStats,
             "Show the review time",
             "stats hours minutes",
         ));
     }
-    // The Help menu's item, reachable from the keyboard here. Always listed: it needs no row.
-    out.push(entry(
-        PaletteAction::StartWalkthrough,
-        WALKTHROUGH_LABEL,
-        "help guide tour guided inspection tutorial",
-    ));
+    if has_walkthrough {
+        out.push(entry(
+            PaletteAction::StartWalkthrough,
+            WALKTHROUGH_LABEL,
+            "help guide tour guided inspection tutorial",
+        ));
+    }
     out
 }
+
+/// What the one table's own lines depend on: where its cursor is and which of its controls act
+/// there now, never a finding's content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableContext {
+    pub order: ReviewOrder,
+    /// What the cursor is on.
+    pub at: CursorKind,
+    /// The group under the cursor can be decided as one.
+    pub group_allowed: bool,
+    /// The site detail beside the table can open a form (the Engine Check cards are not there).
+    pub forms: bool,
+    /// The rows under the cursor can be stacked.
+    pub stackable: bool,
+    /// The Rule Hub can open on the row under the cursor.
+    pub has_hub: bool,
+    /// The undo bar's button is live.
+    pub can_undo: bool,
+}
+
+/// The line for a decision on the group under the cursor. Each asks for a reason.
+fn group_decision_label(state: TriageState) -> Option<&'static str> {
+    Some(match state {
+        TriageState::Confirmed => "Confirm this group (asks for a reason)",
+        TriageState::Ignored => "Ignore this group (asks for a reason)",
+        TriageState::TechDebt => "Save this group as tech debt (asks for a reason)",
+        TriageState::FalsePositive => "Mark this group a false positive (asks for a reason)",
+        TriageState::MergedInto | TriageState::Unresolved => return None,
+    })
+}
+
+/// The one table's lines that act on what its cursor is on, then Undo. Each is the command the
+/// table's own key map returns for the key: a line can never do something the key would not, and
+/// a key that does nothing there has no line.
+pub fn table_row_entries(ctx: &TableContext) -> Vec<PaletteEntry> {
+    let command = |key: &str| tree_command(PaneFocus::Cursor, key, KeyMods::none(), ctx.at);
+    let mut out = Vec::new();
+    for key in ["c", "i", "t", "f"] {
+        let Some(cmd) = command(key) else { continue };
+        let (state, label) = match cmd {
+            TreeCommand::Site(PaneCommand::Dispose(st) | PaneCommand::PromptFor(st)) => {
+                (st, decision_label(st))
+            }
+            TreeCommand::BatchPrompt(st) if ctx.group_allowed => match group_decision_label(st) {
+                Some(label) => (st, label.to_string()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        out.push(PaletteEntry {
+            action: PaletteAction::Table(cmd),
+            label,
+            hint: key_hint(key),
+            keywords: decision_keywords(state),
+        });
+    }
+    let rest = [
+        (
+            "m",
+            decision_label(TriageState::MergedInto),
+            decision_keywords(TriageState::MergedInto),
+            ctx.forms,
+        ),
+        (
+            "ArrowDown",
+            "Next row".to_string(),
+            "down move cursor finding",
+            true,
+        ),
+        (
+            "ArrowUp",
+            "Previous row".to_string(),
+            "up move cursor back finding",
+            true,
+        ),
+        (
+            "o",
+            "Open in the code viewer".to_string(),
+            "source file view",
+            true,
+        ),
+        (
+            "b",
+            "Review this group stacked".to_string(),
+            "bulk cards same fix",
+            ctx.stackable,
+        ),
+    ];
+    for (key, label, keywords, on) in rest {
+        let Some(cmd) = command(key).filter(|c| on && *c != TreeCommand::RowLeft) else {
+            continue;
+        };
+        out.push(PaletteEntry {
+            action: PaletteAction::Table(cmd),
+            label,
+            hint: key_hint(key),
+            keywords,
+        });
+    }
+    if ctx.has_hub {
+        out.push(entry(
+            PaletteAction::OpenHub,
+            "Open the Rule Hub for this finding's rule",
+            "rule convention",
+        ));
+    }
+    if ctx.can_undo {
+        out.push(entry(
+            PaletteAction::Undo,
+            "Undo the last decision",
+            "revert back",
+        ));
+    }
+    out
+}
+
+/// Whether the line acts on what the table's cursor is on, so that it must not run once the cursor
+/// is somewhere else than when the palette opened.
+pub fn acts_on_cursor(action: PaletteAction) -> bool {
+    match action {
+        PaletteAction::Table(cmd) => !matches!(cmd, TreeCommand::Move(_)),
+        PaletteAction::OpenHub => true,
+        _ => false,
+    }
+}
+
+/// What to say when it is.
+pub const CURSOR_MOVED: &str =
+    "The table's cursor moved while the palette was open. Open the palette again to run it.";
 
 /// The entries of the review shell's palette (Ctrl or Cmd K from any lane): one line to go to each
 /// lane, and the filters that land on a row. Nothing here acts on a finding: each line moves the
@@ -436,7 +590,7 @@ pub fn page_entries(counts: &ViewCounts) -> Vec<PaletteEntry> {
     out.push(entry(
         PaletteAction::FirstNeedingDecision,
         "Show the first escalated row that needs a decision",
-        "needed need undecided open pending queue next",
+        "needed need undecided open pending queue",
     ));
     out.push(entry(
         PaletteAction::OpenReviewSettings,
@@ -594,6 +748,160 @@ impl PaletteState {
 #[cfg(test)]
 mod shell_tests {
     use super::*;
+
+    const EVERY_PLACE: [CursorKind; 5] = [
+        CursorKind::None,
+        CursorKind::Node,
+        CursorKind::Site,
+        CursorKind::OutlierSite,
+        CursorKind::LeftSite,
+    ];
+
+    fn table(at: CursorKind) -> TableContext {
+        TableContext {
+            order: ReviewOrder::Flat,
+            at,
+            group_allowed: true,
+            forms: true,
+            stackable: true,
+            has_hub: true,
+            can_undo: true,
+        }
+    }
+
+    /// The old Queue's palette could decide a row; the one table's could not.
+    #[test]
+    fn each_line_of_the_table_is_the_command_its_key_gives_there() {
+        for at in EVERY_PLACE {
+            for e in table_row_entries(&table(at)) {
+                let PaletteAction::Table(cmd) = e.action else {
+                    continue;
+                };
+                let key = match e.hint.as_str() {
+                    "Down" => "ArrowDown".to_string(),
+                    "Up" => "ArrowUp".to_string(),
+                    letter => letter.to_lowercase(),
+                };
+                assert_eq!(
+                    tree_command(PaneFocus::Cursor, &key, KeyMods::none(), at),
+                    Some(cmd),
+                    "{at:?}: {}",
+                    e.label
+                );
+                assert_ne!(
+                    cmd,
+                    TreeCommand::RowLeft,
+                    "{at:?}: a line that does nothing"
+                );
+            }
+        }
+    }
+
+    /// Enter runs the first line found: "next row" must not leave the table.
+    #[test]
+    fn next_row_finds_the_table_s_own_line_alone() {
+        let mut all = page_entries(&ViewCounts::default());
+        all.extend(table_row_entries(&table(CursorKind::Site)));
+        let labels = |query: &str| -> Vec<String> {
+            let found = filter(&all, query);
+            found.iter().map(|e| e.label.clone()).collect()
+        };
+        assert_eq!(labels("next row"), ["Next row"]);
+        assert_eq!(labels("previous row"), ["Previous row"]);
+    }
+
+    #[test]
+    fn the_lines_follow_what_the_cursor_is_on() {
+        let hints = |ctx: TableContext| -> String {
+            table_row_entries(&ctx)
+                .iter()
+                .map(|e| e.hint.clone())
+                .filter(|h| !h.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(hints(table(CursorKind::Site)), "C I T F M Down Up O B");
+        assert_eq!(
+            hints(table(CursorKind::OutlierSite)),
+            "C I T F M Down Up O B"
+        );
+        assert_eq!(hints(table(CursorKind::Node)), "C I T F Down Up B");
+        // A row that left the view and no row at all: nothing to decide.
+        for at in [CursorKind::LeftSite, CursorKind::None] {
+            assert_eq!(hints(table(at)), "Down Up", "{at:?}");
+        }
+        assert_eq!(
+            hints(TableContext {
+                group_allowed: false,
+                stackable: false,
+                ..table(CursorKind::Node)
+            }),
+            "Down Up"
+        );
+        assert_eq!(
+            hints(TableContext {
+                forms: false,
+                stackable: false,
+                ..table(CursorKind::Site)
+            }),
+            "C I T F Down Up O"
+        );
+    }
+
+    #[test]
+    fn a_group_line_says_group_and_asks_for_a_reason() {
+        for e in table_row_entries(&table(CursorKind::Node)) {
+            if let PaletteAction::Table(TreeCommand::BatchPrompt(_)) = e.action {
+                assert!(e.label.contains("this group"), "{}", e.label);
+                assert!(e.label.ends_with("(asks for a reason)"), "{}", e.label);
+            }
+        }
+    }
+
+    #[test]
+    fn undo_the_hub_and_the_strips_lines_are_there_only_with_their_controls() {
+        let none = TableContext {
+            has_hub: false,
+            can_undo: false,
+            ..table(CursorKind::Site)
+        };
+        let has = |list: &[PaletteEntry], a: PaletteAction| list.iter().any(|e| e.action == a);
+        for a in [PaletteAction::Undo, PaletteAction::OpenHub] {
+            assert!(has(&table_row_entries(&table(CursorKind::Site)), a));
+            assert!(!has(&table_row_entries(&none), a));
+        }
+        assert!(strip_entries(None, false, false).is_empty());
+        let all = strip_entries(Some("Resume"), true, true);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].label, "Resume the review timer");
+        for e in table_row_entries(&table(CursorKind::Site))
+            .iter()
+            .chain(&all)
+        {
+            for dash in ['\u{2014}', '\u{2013}'] {
+                assert!(!e.label.contains(dash), "{}", e.label);
+            }
+        }
+    }
+
+    #[test]
+    fn what_acts_on_the_cursor_is_known_and_a_move_gives_the_keyboard_back() {
+        for e in table_row_entries(&table(CursorKind::Site)) {
+            let moves = matches!(e.action, PaletteAction::Table(TreeCommand::Move(_)));
+            assert_eq!(
+                acts_on_cursor(e.action),
+                !moves && e.action != PaletteAction::Undo,
+                "{}",
+                e.label
+            );
+            assert_eq!(
+                e.action.returns_focus(),
+                moves || e.action == PaletteAction::Undo,
+                "{}",
+                e.label
+            );
+        }
+    }
 
     /// #1588: the old Queue's palette set its order; the one table's palette sets the order it is
     /// not in, and exports the rows shown.

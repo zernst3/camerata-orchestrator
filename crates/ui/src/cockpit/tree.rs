@@ -31,8 +31,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, SITES_PAGE_SIZE};
+use camerata_ui_core::decide_now::{MayDecide, NEXT_ROW_JUST_CAME};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::palette::PaletteAction;
 use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
@@ -48,9 +50,10 @@ use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState}
 use camerata_ui_core::tree::thousands;
 use camerata_ui_core::tree::timing;
 use camerata_ui_core::tree::unshown;
-use camerata_ui_core::triage::{KeyMods, PaneCommand, PaneFocus, TriageState};
+use camerata_ui_core::triage::{FocusMove, KeyMods, PaneCommand, PaneFocus, TriageState};
 use dioxus::prelude::*;
 
+use super::decide_guard::{is_held_to_decide, use_decide_guard};
 use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
@@ -146,6 +149,44 @@ impl TreePrompt {
         }
     }
 
+    /// Whether the prompt is about what is in hand: that group, that row, or the place of that row
+    /// (`place`, empty when it has none).
+    fn is_about(&self, in_hand: Option<&TreeRef>, place: Option<&str>) -> bool {
+        match (in_hand, self) {
+            (Some(TreeRef::Site { key, .. }), Self::Site { key: mine, .. }) => key == mine,
+            (Some(TreeRef::Site { .. }), other) => {
+                place.is_some_and(|p| !p.is_empty() && p == other.node())
+            }
+            (Some(TreeRef::Node(_)), Self::Site { .. }) | (None, _) => false,
+            (Some(TreeRef::Node(id)), other) => id == other.node(),
+        }
+    }
+
+    /// Whether the reviewer has typed nothing in it, so that closing it loses nothing.
+    fn is_untouched(&self, index: &TreeIndex) -> bool {
+        match self {
+            Self::Planning { .. } | Self::PlanFailed { .. } => true,
+            Self::Batch { reason, .. } | Self::Site { reason, .. } => reason.trim().is_empty(),
+            Self::Summary {
+                node, text, reason, ..
+            } => {
+                let was = index.node(node).map(summary_text);
+                reason.trim().is_empty() && was.is_none_or(|w| w == text)
+            }
+            Self::Why {
+                node,
+                field,
+                text,
+                reason,
+                ..
+            } => {
+                let view = index.node(node);
+                let was = view.map(|v| camerata_ui_core::tree::batch::why_text(v, *field));
+                reason.trim().is_empty() && was.is_none_or(|w| w == text)
+            }
+        }
+    }
+
     /// What a write from the prompt is about: the row of a site's, the node of every other.
     fn about(&self) -> &str {
         match self {
@@ -200,6 +241,11 @@ pub(crate) fn TreeScreen(
     /// Rows that kept their own decision after the last group decision, with the explicit action.
     #[props(default)]
     kept_offer: Option<KeptOffer>,
+    /// What a ruling left open, in words.
+    #[props(default)]
+    left_open: Option<String>,
+    #[props(default)] on_open_left: Callback<()>,
+    #[props(default)] on_dismiss_left: Callback<()>,
     /// The window is narrow, so the right pane sits under the tree (spec U6).
     #[props(default)]
     narrow: bool,
@@ -254,7 +300,7 @@ pub(crate) fn TreeScreen(
     #[props(default)] on_engine_check: Callback<()>,
     /// What a filter puts above the table: the escalation line while Escalated is on.
     #[props(default)]
-    above_table: Option<Element>,
+    under_buttons: Option<Element>,
     /// What the side pane says above the row: why the engine put it before the reviewer.
     #[props(default)]
     side_top: Option<Element>,
@@ -282,7 +328,8 @@ pub(crate) fn TreeScreen(
 ) -> Element {
     let armed = tree_keys_armed(focus);
     let prompt_open = prompt.is_some();
-    let cursor_kind = state.cursor_kind();
+    let cursor_kind = state.cursor_kind(&index);
+    let in_hand = state.in_hand(&index).cloned();
     // The table's own keyboard handling stops a key it acts on from rising to the region, so the
     // lane's keys would never be heard. A capture listener on the region hands each key the lane
     // or the page acts on (`heard_keys`) to the region as a copy and stops the
@@ -304,7 +351,7 @@ pub(crate) fn TreeScreen(
                  if (!(window.__camerataClaimed || []).includes(e.key)) return;
                  e.preventDefault();
                  e.stopPropagation();
-                 const copy = new KeyboardEvent('keydown', {{ key: e.key, code: e.code, shiftKey: e.shiftKey, bubbles: true, cancelable: true }});
+                 const copy = new KeyboardEvent('keydown', {{ key: e.key, code: e.code, shiftKey: e.shiftKey, repeat: e.repeat, bubbles: true, cancelable: true }});
                  copy.__camerataCopy = true;
                  region.dispatchEvent(copy);
                }}, true);
@@ -312,7 +359,7 @@ pub(crate) fn TreeScreen(
         );
         let _ = dioxus::document::eval(&script);
     }));
-    let focused_node = match &state.cursor {
+    let focused_node = match &in_hand {
         Some(TreeRef::Node(id)) => index.node(id).cloned(),
         _ => None,
     };
@@ -320,17 +367,19 @@ pub(crate) fn TreeScreen(
         Some(n) => camerata_ui_core::tree::table::group_outliers(&index, &state, &n.id),
         None => Vec::new(),
     };
-    let focused_site = match &state.cursor {
+    let focused_site = match &in_hand {
         Some(TreeRef::Site { node, key }) => {
             state.site(node, key).cloned().map(|r| (node.clone(), r))
         }
         _ => None,
     };
-    // Keep the cursor's row on screen: a key, a door from the export panel or a click can land
-    // on a row far down the page (the minimum scroll, so a row already in view does not jump).
-    use_effect(use_reactive(&state.cursor, move |_| {
-        super::viewer::follow_selected(FOCUSED_ROW_SELECTOR);
-    }));
+    // The form belongs in the pane of what is in hand, or stands apart from it.
+    let here = side_pane.is_none();
+    let place = focused_site.as_ref().map(|(_, r)| r.place_id.clone());
+    let (prompt_here, prompt_apart) = match prompt.clone() {
+        Some(p) if here && p.is_about(in_hand.as_ref(), place.as_deref()) => (Some(p), None),
+        other => (None, other),
+    };
     let narrow_class = if narrow {
         "tree-lane narrow"
     } else {
@@ -342,6 +391,9 @@ pub(crate) fn TreeScreen(
         UndoDock { undo, on_undo,
             if let Some(offer) = kept_offer {
                 KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
+            }
+            if let Some(line) = left_open {
+                LeftOpenBar { line, on_open: on_open_left, on_dismiss: on_dismiss_left }
             }
         }
         // Keys and clicks in the lane are the reviewer's activity for the review timer.
@@ -375,9 +427,6 @@ pub(crate) fn TreeScreen(
                         _ => rsx! {},
                     }
                 }
-                if let Some(above) = above_table {
-                    {above}
-                }
                 if !index.is_empty() {
                     div {
                         class: "tree-region",
@@ -397,9 +446,14 @@ pub(crate) fn TreeScreen(
                             let key = e.key().to_string();
                             // Swallow only the presses the tree claims, so Tab still tabs and
                             // Cmd-C still copies. The claim test is `tree_command` itself.
-                            if tree_command(focus, &key, mods, cursor_kind).is_some() {
+                            let command = tree_command(focus, &key, mods, cursor_kind);
+                            if command.is_some() {
                                 e.prevent_default();
                                 e.stop_propagation();
+                            }
+                            // A key held down decides one row, not every row that comes up.
+                            if is_held_to_decide(&e, command.is_some_and(|c| c.decides())) {
+                                return;
                             }
                             on_key.call((key, mods));
                         },
@@ -424,6 +478,7 @@ pub(crate) fn TreeScreen(
                             on_read_rest,
                             engine_check: engine_check.clone(),
                             on_engine_check,
+                            under_buttons: under_buttons.clone(),
                         }
                         }
                     }
@@ -440,30 +495,31 @@ pub(crate) fn TreeScreen(
                         "{label}"
                     }
                 }
-                if let Some(pane) = side_pane {
-                    // The cards have the pane, and the table's keys stay on: what a key asks for
-                    // is above them.
-                    if let Some(p) = prompt.clone() {
-                        p { class: "site-detail-line", "data-control": PROMPT_ABOUT,
-                            "For {prompt_label(&index, &state, &p)}:"
-                        }
-                        TreePromptView {
-                            node_label: prompt_label(&index, &state, &p),
-                            prompt: p,
-                            on_reason: on_prompt_reason,
-                            on_text: on_prompt_text,
-                            on_commit: on_prompt_commit,
-                            on_cancel: on_prompt_cancel,
-                            on_scope: on_prompt_scope,
-                        }
+                // A form is never open unseen. The cards have the pane while the table's keys stay
+                // on, and a row can leave the table while a reason for it is typed: such a form is
+                // above what the pane shows, and says what it is for.
+                if let Some(p) = prompt_apart {
+                    p { class: "site-detail-line", "data-control": PROMPT_ABOUT,
+                        "For {prompt_label(&index, &state, &p)}:"
                     }
+                    TreePromptView {
+                        node_label: prompt_label(&index, &state, &p),
+                        prompt: p,
+                        on_reason: on_prompt_reason,
+                        on_text: on_prompt_text,
+                        on_commit: on_prompt_commit,
+                        on_cancel: on_prompt_cancel,
+                        on_scope: on_prompt_scope,
+                    }
+                }
+                if let Some(pane) = side_pane {
                     {pane}
                 } else if let Some(node) = focused_node {
                     NodeSide {
                         crumbs: index.breadcrumb(&node.id),
                         kept_major: unshown::kept_major(&index, &state, &node.id),
                         node,
-                        prompt: prompt.clone(),
+                        prompt: prompt_here.clone(),
                         on_batch,
                         on_batch_now,
                         on_group_unresolved,
@@ -482,13 +538,7 @@ pub(crate) fn TreeScreen(
                         let node_label = index.node(&node).map(|n| n.label.clone()).unwrap_or_default();
                         let ctx = context_for(&index, &state, &node, &row);
                         // A site's own reason prompt, or the place decision this row heads.
-                        let site_prompt = prompt.clone().filter(|p| match p {
-                            TreePrompt::Site { key, .. } => *key == row.site_key,
-                            TreePrompt::Batch { node, .. } => {
-                                !row.place_id.is_empty() && *node == row.place_id
-                            }
-                            _ => false,
-                        });
+                        let site_prompt = prompt_here.clone();
                         let node_label = if row.place_id.is_empty() { node_label } else { "this place".to_string() };
                         let extras = rsx! {
                             table_extras::SiteExtras {
@@ -901,6 +951,33 @@ fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callba
     }
 }
 
+/// The bar that says a ruling gave a finding a row of its own, and leads there.
+#[component]
+fn LeftOpenBar(line: String, on_open: Callback<()>, on_dismiss: Callback<()>) -> Element {
+    rsx! {
+        div { class: "pane-undo tree-kept-offer", role: "status", "data-control": "left-open",
+            span { class: "pane-undo-msg", title: "{line}", "{line}" }
+            button {
+                class: "btn-edit-sm",
+                "data-control": LEFT_OPEN_GO,
+                onclick: move |_| on_open.call(()),
+                "Go to it"
+            }
+            button {
+                class: "btn-edit-sm",
+                "data-control": LEFT_OPEN_LATER,
+                title: "The filter Held shows it",
+                onclick: move |_| on_dismiss.call(()),
+                "Later"
+            }
+        }
+    }
+}
+
+/// The buttons of [`LeftOpenBar`].
+const LEFT_OPEN_GO: &str = "left-open-go";
+const LEFT_OPEN_LATER: &str = "left-open-later";
+
 /// The four batch decisions on a node head, with the label each carries.
 const BATCH_BUTTONS: [(TriageState, &str); 4] = [
     (TriageState::Confirmed, "Confirm all"),
@@ -1242,6 +1319,12 @@ pub(crate) fn TreeHost(
     let mut kept = use_hook(|| {
         let kept = try_consume_context::<super::one_table::KeptTable>()
             .unwrap_or_else(super::one_table::KeptTable::new);
+        // Another inspection: what the page says of the last one's table ends with it.
+        if let Some(mut c) = control.filter(|_| !kept.is_of(&of)) {
+            c.queue_rows.set(None);
+            c.tree_rows.set(None);
+            c.totals.set(None);
+        }
         // The page's buttons above it: the table is over the rows of the Queue.
         kept.take_up(
             &of,
@@ -1255,6 +1338,7 @@ pub(crate) fn TreeHost(
     // THE REVIEW TIMER (INTERNAL ONLY, #1544): the results view's one timer, the one the Flat view
     // feeds. `None` where the lane is mounted without it (the review lanes on their own).
     let review = try_use_context::<super::review::ReviewHandle>();
+    let hub_door = try_use_context::<super::one_table::RuleHubDoor>();
 
     let mut loaded_tree = kept.tree;
     let mut reads_done = kept.reads;
@@ -1267,6 +1351,7 @@ pub(crate) fn TreeHost(
     let mut prompt = kept.prompt;
     let mut undo = kept.undo;
     let mut kept_offer = kept.kept_offer;
+    let mut left_open = kept.left_open;
     // The row a reviewer left by a jump to another finding (#1137), for the "Back to" control.
     let mut jump_origin = kept.jump_origin;
     let mut now_ms = use_signal(|| crate::cockpit::undo_clock::now_ms(epoch));
@@ -1302,6 +1387,14 @@ pub(crate) fn TreeHost(
             &st,
         ))
     });
+    use_effect(move || {
+        let rows = camerata_ui_core::tree::facets::rows_in(&index.read());
+        if let (Some(mut c), Some(rows)) = (control, rows) {
+            if *c.tree_rows.peek() != Some(rows) {
+                c.tree_rows.set(Some(rows));
+            }
+        }
+    });
     // The Queue button's number is the rows the table is over, once they are all read.
     use_effect(move || {
         let _ = rows_read.read();
@@ -1309,6 +1402,12 @@ pub(crate) fn TreeHost(
         if let (Some(mut c), Some(total)) = (control, total) {
             if *c.queue_rows.peek() != Some(total) {
                 c.queue_rows.set(Some(total));
+            }
+        }
+        let totals = camerata_ui_core::tree::facets::TableTotals::of(&state.peek());
+        if let (Some(mut c), Some(totals)) = (control, totals) {
+            if *c.totals.peek() != Some(totals) {
+                c.totals.set(Some(totals));
             }
         }
     });
@@ -1331,6 +1430,15 @@ pub(crate) fn TreeHost(
             super::viewer::focus_element_in_place(TREE_REGION_ID);
         }
     });
+    // "Continue where you left off" (#1624): the page opens at the table, not at its top.
+    use_effect(move || {
+        if has_rows() && *OPEN_AT_TABLE.peek() {
+            *OPEN_AT_TABLE.write() = false;
+            super::viewer::focus_element_in_place(TREE_REGION_ID);
+            table_scroll::open_at_table();
+        }
+    });
+    use_effect(super::viewer::stop_second_clicks);
 
     // The order the draft saved (#1588), read when the lane mounts and again when the draft or
     // the Flat view lane changes it.
@@ -1522,7 +1630,7 @@ pub(crate) fn TreeHost(
     use_effect(move || {
         let open = prompt_open();
         if *prompt_was_open.peek() && !open {
-            super::viewer::focus_element(TREE_REGION_ID);
+            super::viewer::focus_unless_typing(TREE_REGION_ID);
         }
         prompt_was_open.set(open);
     });
@@ -1545,22 +1653,90 @@ pub(crate) fn TreeHost(
     });
     let detail = use_detail(
         after_write,
-        Callback::new(move |()| super::viewer::focus_element(TREE_REGION_ID)),
+        Callback::new(move |()| super::viewer::focus_unless_typing(TREE_REGION_ID)),
     )
     .timed(detail_timed);
+    // THE ROW OR THE GROUP IN HAND is the one the table marks (`TreeState::in_hand`). Every key,
+    // button and form below asks these, never the cursor: a filter, another order or a page read
+    // again can take what the cursor names off the table.
+    let row_in_hand = use_callback(move |()| state.peek().row_in_hand(&drawn.peek()));
+    let group_in_hand = use_callback(move |()| state.peek().group_in_hand(&drawn.peek()));
     // Another site (or a node) under the cursor: the form that was open was for the one before.
-    let cursor_now = use_memo(move || state.read().cursor.clone());
+    let cursor_now = use_memo(move || state.read().in_hand(&drawn.read()).cloned());
     use_effect(move || {
-        let _ = cursor_now();
+        let in_hand = cursor_now();
         detail.reset();
+        // The same for a decision's form, unless something is typed in it: that one stays, and says
+        // what it is for.
+        let left = prompt.peek().as_ref().is_some_and(|p| {
+            let st = state.peek();
+            let row = st.row_in_hand(&drawn.peek());
+            let row = row.and_then(|(node, key)| st.site(&node, &key).cloned());
+            let place = row.as_ref().map(|r| r.place_id.as_str());
+            // Beside the cards a form says its row, and stays while the cards go on.
+            st.view.engine_check.is_none()
+                && !p.is_about(in_hand.as_ref(), place)
+                && p.is_untouched(&index.peek())
+        });
+        if left {
+            prompt.set(None);
+        }
+    });
+    // Another view is on. What the cursor names and the table does not draw is not in hand.
+    use_effect(move || {
+        let _ = view.read();
+        let idx = drawn.peek().clone();
+        if state.peek().cursor.is_some() && state.peek().in_hand(&idx).is_none() {
+            state.write().drop_undrawn(&idx);
+        }
+    });
+    // A ruling can leave a finding open that had no row until now: said as soon as it is read.
+    use_effect(move || {
+        let _ = rows_read.read();
+        let mut last = kept.last_look;
+        let now = {
+            let was = left_open.peek().clone();
+            camerata_ui_core::tree::left_open::look(&state.peek(), &mut last.write(), was.as_ref())
+        };
+        if let Some(now) = now {
+            if *left_open.peek() != now {
+                left_open.set(now);
+            }
+        }
+    });
+    // The row that came into hand by itself: a press at once was meant for the one before. Every
+    // key and button of the table and its pane that decides asks here, and gets the `MayDecide`
+    // that the writes below want.
+    let guard = use_decide_guard::<TreeRef>(NEXT_ROW_JUST_CAME);
+    let may_decide = use_callback(move |()| -> Option<MayDecide> {
+        let in_hand = state.peek().in_hand(&drawn.peek()).cloned();
+        // Whether the row's own last decision is still out is asked where it is written
+        // (`Saving`), which can say what is being saved.
+        guard.may_decide(in_hand.as_ref(), false)
+    });
+    // The rows changed: a decision, a page read again. The mark goes along with its row, and on to
+    // the next one when its row has left the view.
+    use_effect(move || {
+        let _ = rows_read.read();
+        let idx = drawn.peek().clone();
+        let lost = {
+            let st = state.peek();
+            // Under the Engine Check filter the cards say which row is next.
+            let led = st.view.engine_check.is_some();
+            !led && matches!(st.cursor, Some(TreeRef::Site { .. })) && st.in_hand(&idx).is_none()
+        };
+        if lost {
+            let requests = state.write().follow_the_rows(&idx);
+            guard.came_up(state.peek().in_hand(&idx).cloned());
+            fetch.call(requests);
+        }
     });
     // The cursor on a group or a site row opens that group for the review timer: it starts the
     // timer, and the time from here on is that group's. A memo, so the effect runs when the GROUP
     // changes and not on every move within it (each opening saves the draft), as in the Flat view.
     let cursor_group = use_memo(move || {
-        let st = state.read();
-        let cursor = st.cursor.as_ref()?;
-        timing::group_of_cursor(cursor, &st, &index.read())
+        let at = cursor_now()?;
+        timing::group_of_cursor(&at, &state.read(), &index.read())
     });
     {
         let review = review.clone();
@@ -1572,10 +1748,8 @@ pub(crate) fn TreeHost(
     }
     // The site under the cursor and what the detail needs to know about its surroundings.
     let cursor_site = move || -> Option<(SiteRow, camerata_ui_core::edits::DetailContext)> {
+        let (node, key) = row_in_hand.call(())?;
         let st = state.peek();
-        let Some(TreeRef::Site { node, key }) = st.cursor.clone() else {
-            return None;
-        };
         let row = st.site(&node, &key)?.clone();
         let idx = index.peek().clone();
         let ctx = context_for(&idx, &st, &node, &row);
@@ -1601,9 +1775,18 @@ pub(crate) fn TreeHost(
             .unwrap_or_default()
     };
 
+    // Whoever goes through a door is taken to the row: the page may be far below the table, and
+    // the row may have been marked already.
+    let show_mark = use_callback(move |()| {
+        state.write().looks += 1;
+        super::viewer::focus_element_in_place(TREE_REGION_ID);
+    });
+    // The next door is a link of the table's own pane.
+    let from_pane = use_hook(|| Rc::new(std::cell::Cell::new(false)));
     // A door from the export panel: open the site's place in the tree and focus it.
     use_effect({
         let api = api.clone();
+        let from_pane = from_pane.clone();
         move || {
             let Some(door) = door else {
                 return;
@@ -1629,21 +1812,20 @@ pub(crate) fn TreeHost(
             }
             let api = api.clone();
             let mut door_slot = door.0;
+            table_scroll::come_to_table(from_pane.take());
             spawn(async move {
                 let idx = index.peek().clone();
                 match wanted {
                     Door::Node { id } => {
-                        // The cards give the side pane back to the group.
-                        if state.peek().view.engine_check.is_some() {
-                            let view = camerata_ui_core::tree::views::ViewState {
-                                engine_check: None,
-                                ..state.peek().view.clone()
-                            };
-                            state.write().set_view(view);
+                        let idx = drawn.peek().clone();
+                        let before = state.peek().order;
+                        let requests = state.write().go_to_group(&idx, &id);
+                        let order = state.peek().order;
+                        if order != before {
+                            table_extras::save_order(link, order);
                         }
-                        let requests = state.write().open_path(&idx, &id);
-                        state.write().focus_node(&id);
                         fetch.call(requests);
+                        show_mark.call(());
                     }
                     Door::EngineCard { .. } => {}
                     Door::Site {
@@ -1679,6 +1861,8 @@ pub(crate) fn TreeHost(
                                     ),
                                 );
                             }
+                        } else {
+                            show_mark.call(());
                         }
                     }
                 }
@@ -1736,7 +1920,7 @@ pub(crate) fn TreeHost(
     let decide_site = use_callback({
         let api = api.clone();
         let page_writes = page_writes.clone();
-        move |(node, key, st, reason): (String, String, TriageState, String)| {
+        move |(_, node, key, st, reason): (MayDecide, String, String, TriageState, String)| {
             if refuses.call((node.clone(), key.clone(), st)) {
                 return;
             }
@@ -1806,10 +1990,25 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
+            // A row whose last decision is still being saved is not sent again.
+            let mut why_not = None;
             let with_rows: Vec<(Option<SiteRow>, String)> = rows
                 .iter()
+                .filter(|(_, key)| match saving.write().begin(key, st) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        why_not = why.or(why_not.take());
+                        false
+                    }
+                })
                 .map(|(node, key)| (state.peek().site(node, key).cloned(), key.clone()))
                 .collect();
+            if let Some(why) = why_not {
+                toast.call((crate::toast::ToastKind::Info, why));
+            }
+            if with_rows.is_empty() {
+                return;
+            }
             let run = run_id();
             let api = api.clone();
             let writes = page_writes.clone();
@@ -1817,6 +2016,11 @@ pub(crate) fn TreeHost(
                 let done =
                     super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
                         .await;
+                if writes.here() {
+                    for (_, key) in &with_rows {
+                        saving.write().done(key);
+                    }
+                }
                 // The checked cards are one decision event: its time is split across them.
                 let timed: Vec<_> = with_rows
                     .iter()
@@ -1849,26 +2053,42 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // Take a row in hand from outside the table: its groups open, or no mark would show it. One
+    // the filters hide hands over to the next row, as after a decision.
+    let focus_row = use_callback(move |(node, key): (String, String)| {
+        let idx = drawn.peek().clone();
+        let requests = {
+            let mut st = state.write();
+            st.focus_site(&node, &key);
+            st.follow_the_rows(&idx)
+        };
+        fetch.call(requests);
+    });
     // The viewer's and the stack's doors. Their decisions are this lane's site decisions.
     let project = try_use_context::<camerata_ui::review_io::ReviewProject>()
         .map(|p| p.0)
         .unwrap_or_default();
+    let decide_there = use_callback(
+        move |(node, key, st, reason): (String, String, TriageState, String)| {
+            decide_site.call((MayDecide::by_its_form(), node, key, st, reason));
+        },
+    );
     let bridge = use_code_bridge(
         loaded_sites,
         audited_shas,
         project,
-        decide_site,
+        decide_there,
         decide_rows,
-        use_callback(move |(node, key): (String, String)| state.write().focus_site(&node, &key)),
+        focus_row,
         TREE_REGION_ID,
     );
     // `O` on the site under the cursor; `B` on its sub-group, or on the sub-group the cursor is on.
     let open_code = use_callback(move |()| {
-        if let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() {
-            bridge.open_code.call((node, key));
+        if let Some(row) = row_in_hand.call(()) {
+            bridge.open_code.call(row);
         }
     });
-    let open_stack = use_callback(move |()| match state.peek().cursor.clone() {
+    let open_stack = use_callback(move |()| match cursor_now.peek().clone() {
         Some(TreeRef::Site { node, key }) => bridge.open_stack.call((node, Some(key))),
         Some(TreeRef::Node(id)) => bridge.open_stack.call((id, None)),
         None => {}
@@ -1878,7 +2098,7 @@ pub(crate) fn TreeHost(
     // the prompt with its sentence.
     let open_batch = use_callback({
         let api = api.clone();
-        move |(node, st, now): (String, TriageState, bool)| {
+        move |(_, node, st, now): (MayDecide, String, TriageState, bool)| {
             let Some(decision) = decision_state_for(st) else {
                 return;
             };
@@ -1986,8 +2206,8 @@ pub(crate) fn TreeHost(
     // (D2): the plan names every rule it writes and every rule it leaves out, and the reason is
     // required. Returns false for a row that carries nothing, which decides as before.
     let place_api = api.clone();
-    let open_place = use_callback(move |st: TriageState| -> bool {
-        let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() else {
+    let open_place = use_callback(move |(_, st): (MayDecide, TriageState)| -> bool {
+        let Some((node, key)) = row_in_hand.call(()) else {
             return false;
         };
         let Some(row) = state.peek().site(&node, &key).cloned() else {
@@ -2059,14 +2279,13 @@ pub(crate) fn TreeHost(
     });
     // A jump to another finding (#1137): remember the row the reviewer is on, so "Back to" can
     // return to it, then open the named row through the same door the export panel uses.
+    let pane = from_pane.clone();
     let goto = use_callback(move |(key, rule_id, node_id): (String, String, String)| {
-        let leaving = match state.peek().cursor.clone() {
-            Some(TreeRef::Site { node, key: here }) => state
-                .peek()
-                .site(&node, &here)
-                .map(|row| camerata_ui_core::tree::jump::JumpOrigin::of_row(&node, row)),
-            _ => None,
-        };
+        let leaving = row_in_hand.call(()).and_then(|(node, here)| {
+            let st = state.peek();
+            let row = st.site(&node, &here)?;
+            Some(camerata_ui_core::tree::jump::JumpOrigin::of_row(&node, row))
+        });
         let next = camerata_ui_core::tree::jump::origin_after_jump(
             jump_origin.peek().clone(),
             leaving,
@@ -2074,6 +2293,7 @@ pub(crate) fn TreeHost(
         );
         jump_origin.set(next);
         if let Some(mut d) = door {
+            pane.set(true);
             d.0.set(Some(Door::Site {
                 key,
                 rule_id,
@@ -2088,6 +2308,7 @@ pub(crate) fn TreeHost(
         };
         jump_origin.set(None);
         if let Some(mut d) = door {
+            from_pane.set(true);
             d.0.set(Some(Door::Site {
                 key: origin.site_key,
                 rule_id: origin.rule_id,
@@ -2302,7 +2523,7 @@ pub(crate) fn TreeHost(
                             )),
                         }));
                     } else {
-                        decide_site.call((node, key, st, reason));
+                        decide_site.call((MayDecide::by_its_form(), node, key, st, reason));
                     }
                 }
                 _ => {}
@@ -2310,11 +2531,105 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // A decision on the row in hand, by a key, a line of the palette or a button of the pane:
+    // written now, or the form that asks for its reason.
+    let decide_in_hand = use_callback(move |st: TriageState| {
+        let Some(yes) = may_decide.call(()) else {
+            return;
+        };
+        if open_place.call((yes, st)) {
+            return;
+        }
+        let Some((node, key)) = row_in_hand.call(()) else {
+            return;
+        };
+        if refuses.call((node.clone(), key.clone(), st)) {
+            return;
+        }
+        if st.requires_reason() {
+            prompt.set(Some(TreePrompt::Site {
+                node,
+                key,
+                state: st,
+                reason: String::new(),
+                error: None,
+            }));
+        } else {
+            decide_site.call((yes, node, key, st, String::new()));
+        }
+    });
+    // The same for the group in hand; `now` is tech debt to resolve now.
+    let batch_in_hand = use_callback(move |(st, now): (TriageState, bool)| {
+        if let (Some(yes), Some(id)) = (may_decide.call(()), group_in_hand.call(())) {
+            open_batch.call((yes, id, st, now));
+        }
+    });
+
     // The Engine Check cards have the side pane.
     let checking = use_memo(move || state.read().view.engine_check.is_some());
-    let on_key = use_callback(move |(key, mods): (String, KeyMods)| {
+    // THE COMMANDS of the table, one function for a key and for the palette's line of it.
+    let run_command = use_callback(move |cmd: TreeCommand| {
         let idx = drawn.peek().clone();
-        let kind = state.peek().cursor_kind();
+        // Any other step is the reviewer's own, and a Down to the row that has just come up by
+        // itself is made already.
+        if !cmd.decides() {
+            let in_hand = state.peek().in_hand(&idx).cloned();
+            let made = guard.stepped(in_hand.as_ref());
+            if made && cmd == TreeCommand::Move(FocusMove::Down) {
+                return;
+            }
+        }
+        match cmd {
+            TreeCommand::Move(dir) => state.write().move_cursor(&idx, dir),
+            TreeCommand::Open => {
+                let requests = state.write().press_right(&idx);
+                fetch.call(requests);
+            }
+            TreeCommand::Close => state.write().press_left(&idx),
+            TreeCommand::Enter => {
+                let requests = state.write().press_enter(&idx);
+                fetch.call(requests);
+            }
+            TreeCommand::CollapseAll => state.write().collapse_all(&idx),
+            TreeCommand::TickOutlier => {
+                if let (Some(_), Some((node, key))) = (may_decide.call(()), row_in_hand.call(())) {
+                    let row = state.peek().site(&node, &key).cloned();
+                    if let Some(row) = row {
+                        state.write().toggle_tick(&key, &row);
+                    }
+                }
+            }
+            TreeCommand::BatchPrompt(st) => batch_in_hand.call((st, false)),
+            TreeCommand::Site(PaneCommand::Dispose(st) | PaneCommand::PromptFor(st)) => {
+                decide_in_hand.call(st);
+            }
+            TreeCommand::EditSummary => {
+                if let Some(id) = group_in_hand.call(()) {
+                    open_summary(&idx, &id, prompt);
+                }
+            }
+            TreeCommand::Detail(_) if *checking.peek() => {
+                toast.call((
+                    crate::toast::ToastKind::Info,
+                    FORM_NEEDS_THE_PANE.to_string(),
+                ));
+            }
+            TreeCommand::Detail(key) => {
+                if let Some((row, ctx)) = cursor_site() {
+                    detail.open(key, &row, &ctx);
+                }
+            }
+            TreeCommand::RowLeft => toast.call((
+                crate::toast::ToastKind::Info,
+                state.peek().why_no_key().to_string(),
+            )),
+            TreeCommand::OpenCode => open_code.call(()),
+            TreeCommand::OpenStack => open_stack.call(()),
+            TreeCommand::Site(_) => {}
+        }
+    });
+    let on_key = use_callback(move |(key, mods): (String, KeyMods)| {
+        let kind = state.peek().cursor_kind(&drawn.peek());
         // `1` to `5` switch lanes while the tree's own region has focus (no text field does).
         if *focus.peek() == PaneFocus::Cursor {
             let claimed = mods.ctrl || mods.alt || mods.meta;
@@ -2351,79 +2666,8 @@ pub(crate) fn TreeHost(
                 return;
             }
         }
-        let Some(cmd) = tree_command(*focus.peek(), &key, mods, kind) else {
-            return;
-        };
-        match cmd {
-            TreeCommand::Move(dir) => state.write().move_cursor(&idx, dir),
-            TreeCommand::Open => {
-                let requests = state.write().press_right(&idx);
-                fetch.call(requests);
-            }
-            TreeCommand::Close => state.write().press_left(&idx),
-            TreeCommand::Enter => {
-                let requests = state.write().press_enter(&idx);
-                fetch.call(requests);
-            }
-            TreeCommand::CollapseAll => state.write().collapse_all(&idx),
-            TreeCommand::TickOutlier => {
-                let cursor = state.peek().cursor.clone();
-                if let Some(TreeRef::Site { node, key }) = cursor {
-                    let row = state.peek().site(&node, &key).cloned();
-                    if let Some(row) = row {
-                        state.write().toggle_tick(&key, &row);
-                    }
-                }
-            }
-            TreeCommand::BatchPrompt(st) => {
-                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
-                    open_batch.call((id, st, false));
-                }
-            }
-            TreeCommand::Site(PaneCommand::Dispose(st) | PaneCommand::PromptFor(st))
-                if open_place.call(st) => {}
-            TreeCommand::Site(PaneCommand::Dispose(st)) => {
-                if let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() {
-                    decide_site.call((node, key, st, String::new()));
-                }
-            }
-            TreeCommand::Site(PaneCommand::PromptFor(st)) => {
-                if let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() {
-                    if refuses.call((node.clone(), key.clone(), st)) {
-                        return;
-                    }
-                    prompt.set(Some(TreePrompt::Site {
-                        node,
-                        key,
-                        state: st,
-                        reason: String::new(),
-                        error: None,
-                    }));
-                }
-            }
-            TreeCommand::EditSummary => {
-                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
-                    open_summary(&idx, &id, prompt);
-                }
-            }
-            TreeCommand::Detail(_) if *checking.peek() => {
-                toast.call((
-                    crate::toast::ToastKind::Info,
-                    FORM_NEEDS_THE_PANE.to_string(),
-                ));
-            }
-            TreeCommand::Detail(key) => {
-                if let Some((row, ctx)) = cursor_site() {
-                    detail.open(key, &row, &ctx);
-                }
-            }
-            TreeCommand::RowLeft => toast.call((
-                crate::toast::ToastKind::Info,
-                state.peek().why_no_key().to_string(),
-            )),
-            TreeCommand::OpenCode => open_code.call(()),
-            TreeCommand::OpenStack => open_stack.call(()),
-            TreeCommand::Site(_) => {}
+        if let Some(cmd) = tree_command(*focus.peek(), &key, mods, kind) {
+            run_command.call(cmd);
         }
     });
 
@@ -2462,7 +2706,7 @@ pub(crate) fn TreeHost(
             spent.spend();
             undo.set(Some(spent));
             // The pressed button is off now and would hold the keyboard.
-            super::viewer::focus_element(TREE_REGION_ID);
+            super::viewer::focus_element_in_place(TREE_REGION_ID);
             let armed = entry.armed_at_ms;
             let api = api.clone();
             let writes = page_writes.clone();
@@ -2558,6 +2802,8 @@ pub(crate) fn TreeHost(
         let idx = drawn.peek().clone();
         state.write().set_order(&idx, order);
         table_extras::save_order(link, order);
+        // The select would take the next key for the first letter of one of its options.
+        super::viewer::focus_element_in_place(TREE_REGION_ID);
     });
     let export_csv = use_callback(move |()| {
         let csv = {
@@ -2568,31 +2814,72 @@ pub(crate) fn TreeHost(
             let _ = super::scan::save_csv("camerata-review.csv", csv).await;
         });
     });
-    // The shell's palette lists the table's lines while this lane is mounted, and hands back the
-    // line the reviewer ran.
-    let bridge = try_use_context::<table_extras::TableBridge>();
-    use_effect(move || {
-        let order = state.read().order;
-        if let Some(mut b) = bridge {
-            if *b.order.peek() != Some(order) {
-                b.order.set(Some(order));
+    // The shell's palette lists the table's lines while it is on the page, and hands back the line
+    // the reviewer ran.
+    let table_link = table_extras::TableLink {
+        context: use_callback(move |()| {
+            let st = state.peek();
+            let idx = drawn.peek().clone();
+            let (group_allowed, stackable) = match st.in_hand(&idx) {
+                Some(TreeRef::Node(id)) => (
+                    idx.node(id).is_some_and(batch_allowed),
+                    loaded_sites.peek().iter().any(|(node, _)| node == id),
+                ),
+                Some(TreeRef::Site { .. }) => (false, true),
+                None => (false, false),
+            };
+            camerata_ui_core::palette::TableContext {
+                order: st.order,
+                at: st.cursor_kind(&idx),
+                group_allowed,
+                forms: !*checking.peek(),
+                stackable,
+                has_hub: hub_door.is_some() && st.row_in_hand(&idx).is_some(),
+                can_undo: undo.peek().as_ref().is_some_and(|u| {
+                    u.seconds_left(crate::cockpit::undo_clock::now_ms(epoch))
+                        .is_some()
+                }),
             }
+        }),
+        cursor: use_callback(move |()| cursor_now.peek().clone()),
+        asking: use_callback(move |()| prompt.peek().is_some() || detail.is_writing()),
+        covered: bridge.showing,
+        run: use_callback(move |action: PaletteAction| {
+            match action {
+                PaletteAction::Table(cmd) => {
+                    run_command.call(cmd);
+                    // What opened nothing leaves the keyboard at the table: the palette's field,
+                    // which had it, is going.
+                    let opened =
+                        prompt.peek().is_some() || detail.is_writing() || bridge.showing.call(());
+                    if !matches!(cmd, TreeCommand::Move(_)) && !opened {
+                        super::viewer::focus_element_in_place(TREE_REGION_ID);
+                    }
+                }
+                PaletteAction::Undo => on_undo.call(()),
+                PaletteAction::OpenHub => {
+                    let rule = cursor_site().map(|(r, _)| (r.repo, r.rule_id));
+                    let (Some(door), Some((repo, rule_id))) = (hub_door, rule) else {
+                        return false;
+                    };
+                    door.0.call(super::scan::RuleHubRequest { repo, rule_id });
+                }
+                PaletteAction::SetTableOrder(order) => set_order.call(order),
+                PaletteAction::ExportTableCsv => export_csv.call(()),
+                _ => return false,
+            }
+            true
+        }),
+    };
+    let table_bridge = try_use_context::<table_extras::TableBridge>();
+    use_effect(move || {
+        if let Some(mut b) = table_bridge {
+            b.0.set(Some(table_link));
         }
     });
     use_drop(move || {
-        if let Some(mut b) = bridge {
-            b.order.set(None);
-        }
-    });
-    use_effect(move || {
-        let Some(mut b) = bridge else { return };
-        let Some(request) = *b.request.read() else {
-            return;
-        };
-        b.request.set(None);
-        match request {
-            table_extras::TableRequest::SetOrder(order) => set_order.call(order),
-            table_extras::TableRequest::ExportCsv => export_csv.call(()),
+        if let Some(mut b) = table_bridge {
+            b.0.set(None);
         }
     });
 
@@ -2638,7 +2925,7 @@ pub(crate) fn TreeHost(
     });
     // The cards beside the table and its cursor are on one row: the cursor asks for its card, and
     // the card on screen takes the cursor along. What the cursor asks for stays asked until that card
-    // is on screen, and while it is, no other card takes the cursor.
+    // is on screen, and while it is, no other card takes the cursor. A cursor on a group asks for none.
     use_effect(move || {
         let Some(mut page) = page else { return };
         if !checking() {
@@ -2646,24 +2933,31 @@ pub(crate) fn TreeHost(
             page.wanted_card.set(None);
             return;
         }
-        if let Some(TreeRef::Site { key, .. }) = cursor_now() {
-            let asked = page.wanted_card.peek().is_some();
-            if asked || page.card.peek().as_ref() != Some(&key) {
-                page.wanted_card.set(Some(key));
-            }
+        let row = match cursor_now() {
+            Some(TreeRef::Site { key, .. }) => Some(key),
+            _ => None,
+        };
+        let asked = page.wanted_card.peek().is_some();
+        if asked || (row.is_some() && *page.card.peek() != row) {
+            page.wanted_card.set(row);
         }
     });
+    let mut led_by = use_signal(|| Option::<String>::None);
     use_effect(move || {
         let Some(page) = page else { return };
         let Some(key) = page.card.read().clone() else {
+            led_by.set(None);
             return;
         };
         let _ = loaded_sites.read().len();
-        let on_it = matches!(
-            state.peek().cursor.as_ref(),
-            Some(TreeRef::Site { key: here, .. }) if *here == key
-        );
-        if on_it || page.wanted_card.peek().is_some() {
+        let on_it = row_in_hand.call(()).is_some_and(|(_, here)| here == key);
+        if on_it {
+            led_by.set(Some(key));
+            return;
+        }
+        // A card takes the cursor once. The rows are read again after every write, and a cursor that
+        // went elsewhere meanwhile stays there.
+        if page.wanted_card.peek().is_some() || led_by.peek().as_ref() == Some(&key) {
             return;
         }
         let place = loaded_sites
@@ -2674,6 +2968,7 @@ pub(crate) fn TreeHost(
         if let Some(node) = place {
             let idx = drawn.peek().clone();
             let requests = state.write().open_path(&idx, &node);
+            led_by.set(Some(key.clone()));
             state.write().focus_site(&node, &key);
             fetch.call(requests);
         }
@@ -2687,7 +2982,7 @@ pub(crate) fn TreeHost(
             super::engine_check::EngineHost {}
         }
     });
-    let above_table = escalation.read().clone().map(|view| {
+    let under_buttons = escalation.read().clone().map(|view| {
         rsx! {
             super::one_table::EscalationBar {
                 view,
@@ -2703,6 +2998,9 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |key: String| {
+            if may_decide.call(()).is_none() {
+                return;
+            }
             let row = escalation.peek().as_ref().and_then(|v| {
                 v.escalated
                     .iter()
@@ -2767,7 +3065,7 @@ pub(crate) fn TreeHost(
                                 if let Some(mut d) = door {
                                     d.0.set(Some(camerata_ui_core::queue::site_door(&row)));
                                 }
-                                super::viewer::focus_element(TREE_REGION_ID);
+                                super::viewer::focus_element_in_place(TREE_REGION_ID);
                             }
                             None => toast.call((
                                 crate::toast::ToastKind::Info,
@@ -2785,7 +3083,7 @@ pub(crate) fn TreeHost(
     let group_unresolved = use_callback({
         let api = api.clone();
         let page_writes = page_writes.clone();
-        move |id: String| {
+        move |(_, id): (MayDecide, String)| {
             let node = index.peek().decided_by(&id).map(|n| n.id.clone());
             let node = node.unwrap_or_else(|| id.clone());
             if !page_writes.begins(&node, GroupSent::TakenBack) {
@@ -2827,7 +3125,7 @@ pub(crate) fn TreeHost(
     let row_unresolved = use_callback({
         let api = api.clone();
         let page_writes = page_writes.clone();
-        move |row: SiteRow| {
+        move |(_, row): (MayDecide, SiteRow)| {
             if saving
                 .write()
                 .begin(&row.site_key, TriageState::Unresolved)
@@ -2875,7 +3173,7 @@ pub(crate) fn TreeHost(
     let debt_when = use_callback({
         let api = api.clone();
         let page_writes = page_writes.clone();
-        move |(row, now): (SiteRow, bool)| {
+        move |(_, row, now): (MayDecide, SiteRow, bool)| {
             let Some(decision) = row.decision.clone() else {
                 return;
             };
@@ -2941,6 +3239,15 @@ pub(crate) fn TreeHost(
             kept_offer: kept_offer.read().clone(),
             on_apply_kept,
             on_dismiss_kept: move |()| kept_offer.set(None),
+            left_open: left_open.read().as_ref().map(|l| l.line()),
+            on_open_left: move |()| {
+                let there = left_open.peek().clone();
+                if let Some(l) = there {
+                    left_open.set(None);
+                    goto.call((l.key, l.rule_id, l.node));
+                }
+            },
+            on_dismiss_left: move |()| left_open.set(None),
             on_key,
             on_focus: move |f: PaneFocus| {
                 if let Some(next) = camerata_ui_core::triage::next_pane_focus(f, prompt.peek().is_some()) {
@@ -2948,8 +3255,15 @@ pub(crate) fn TreeHost(
                 }
             },
             on_toggle,
-            on_focus_node: move |id: String| state.write().focus_node(&id),
-            on_focus_site: move |(node, key): (String, String)| state.write().focus_site(&node, &key),
+            // A press on a line is the reviewer's own choice of it: the next key is for that one.
+            on_focus_node: move |id: String| {
+                guard.chosen();
+                state.write().focus_node(&id);
+            },
+            on_focus_site: move |(node, key): (String, String)| {
+                guard.chosen();
+                state.write().focus_site(&node, &key);
+            },
             on_goto: goto,
             back_label: jump_origin.read().as_ref().map(|o| o.label()),
             on_back: go_back,
@@ -2995,47 +3309,35 @@ pub(crate) fn TreeHost(
                 fetch.call(requests);
             },
             on_retry: move |()| reload_tree.call(()),
-            on_batch: move |st: TriageState| {
-                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
-                    open_batch.call((id, st, false));
+            on_batch: move |st: TriageState| batch_in_hand.call((st, false)),
+            on_batch_now: move |()| batch_in_hand.call((TriageState::TechDebt, true)),
+            on_group_unresolved: move |id: String| {
+                super::viewer::focus_element_in_place(TREE_REGION_ID);
+                if let Some(yes) = may_decide.call(()) {
+                    group_unresolved.call((yes, id));
                 }
             },
-            on_batch_now: move |()| {
-                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
-                    open_batch.call((id, TriageState::TechDebt, true));
-                }
-            },
-            on_group_unresolved: group_unresolved,
             engine_check: engine_chip(),
             on_engine_check: toggle_engine,
-            above_table,
+            under_buttons,
             side_top,
             side_pane,
             detail: detail.panel(),
             on_detail: move |event: DetailEvent| match event {
                 // The lane's own: a decision, the outlier tick, the viewer and the stack.
                 DetailEvent::Decide(st) => {
-                    if open_place.call(st) {
-                        return;
-                    }
-                    if let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() {
-                        if refuses.call((node.clone(), key.clone(), st)) {
-                            return;
-                        }
-                        if st.requires_reason() {
-                            prompt.set(Some(TreePrompt::Site { node, key, state: st, reason: String::new(), error: None }));
-                        } else {
-                            decide_site.call((node, key, st, String::new()));
-                        }
-                    }
+                    // The pressed button is another row's in a moment: the keys are the table's
+                    // again. A form that opens for a reason takes them for itself.
+                    super::viewer::focus_element_in_place(TREE_REGION_ID);
+                    decide_in_hand.call(st);
                 }
                 DetailEvent::Tick => {
-                    if let Some((row, _)) = cursor_site() {
+                    if let (Some(_), Some((row, _))) = (may_decide.call(()), cursor_site()) {
                         state.write().toggle_tick(&row.site_key.clone(), &row);
                     }
                 }
                 DetailEvent::TickCarried(carried_key) => {
-                    if let Some((row, _)) = cursor_site() {
+                    if let (Some(_), Some((row, _))) = (may_decide.call(()), cursor_site()) {
                         if let Some(rule) = row.carries.iter().find(|c| c.site_key == carried_key) {
                             state.write().toggle_carried(rule);
                         }
@@ -3045,29 +3347,35 @@ pub(crate) fn TreeHost(
                 DetailEvent::OpenCode => open_code.call(()),
                 DetailEvent::OpenStack => open_stack.call(()),
                 DetailEvent::BackToUnresolved => {
-                    if let Some((row, _)) = cursor_site() {
-                        row_unresolved.call(row);
+                    super::viewer::focus_element_in_place(TREE_REGION_ID);
+                    if let (Some(yes), Some((row, _))) = (may_decide.call(()), cursor_site()) {
+                        row_unresolved.call((yes, row));
                     }
                 }
                 DetailEvent::DebtNow(now) => {
-                    if let Some((row, _)) = cursor_site() {
-                        debt_when.call((row, now));
+                    super::viewer::focus_element_in_place(TREE_REGION_ID);
+                    if let (Some(yes), Some((row, _))) = (may_decide.call(()), cursor_site()) {
+                        debt_when.call((yes, row, now));
                     }
                 }
                 other => {
+                    // Reapply and Discard beside a stale line write at once.
+                    if other.writes_at_once() && may_decide.call(()).is_none() {
+                        return;
+                    }
                     if let Some((row, ctx)) = cursor_site() {
                         detail.handle(other, &row, &ctx, &run_id());
                     }
                 }
             },
             on_edit_summary: move |()| {
-                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
+                if let Some(id) = group_in_hand.call(()) {
                     let idx = index.peek().clone();
                     open_summary(&idx, &id, prompt);
                 }
             },
             on_edit_why: move |field: camerata_api_types::edits::EditField| {
-                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
+                if let Some(id) = group_in_hand.call(()) {
                     let idx = index.peek().clone();
                     if let Some(view) = idx.node(&id) {
                         prompt.set(Some(TreePrompt::Why {
@@ -3506,8 +3814,10 @@ mod review_table;
 #[cfg(test)]
 pub(crate) use review_table::{go_to_row, NOT_STORED};
 mod table_extras;
+mod table_scroll;
+pub(crate) use table_scroll::OPEN_AT_TABLE;
 mod writes;
-pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
+pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableLink};
 pub(in crate::cockpit) use writes::{run_to_the_end, run_to_the_end_of, LeftBehind, WritesOut};
 
 #[cfg(test)]

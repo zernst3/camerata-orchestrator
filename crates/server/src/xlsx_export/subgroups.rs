@@ -71,6 +71,8 @@ pub(crate) struct SiteFact {
     pub escalated: bool,
     /// What a reviewer decided about the row, in words; empty while it is open.
     pub decided: String,
+    /// Whether the reviewer edited the row and decided nothing; `decided` is empty then.
+    pub edited: bool,
     /// Why the row waits for a reviewer, empty when it does not.
     pub waiting: String,
     /// The rule that flagged the row. Part of the place key, so it is the row's own even when the
@@ -373,6 +375,7 @@ fn subgroup_facts_with(
                     compared_with: None,
                     review_level: d.facts.review_level.clone(),
                     escalated: d.facts.escalated,
+                    edited: vocabulary::is_edited_not_decided(&d.disposition_label),
                     // Empty while nobody decided it, as on any other site.
                     decided: if vocabulary::is_undecided(&d.disposition_label) {
                         String::new()
@@ -534,6 +537,7 @@ fn subgroup_facts_with(
                 review_level: r.facts.review_level.clone(),
                 escalated: r.facts.escalated,
                 decided: super::sheets::decision_so_far(r),
+                edited: super::sheets::is_edited(r),
                 waiting: r.why_waiting.clone().unwrap_or_default(),
                 rule_id: r.rule_id.clone(),
                 counted_rule_id: r.counted_rule_id().to_string(),
@@ -685,6 +689,8 @@ pub(crate) struct FixRule {
     pub only_at: Vec<String>,
     /// Open while one place of the rule is undecided; otherwise how it was decided.
     pub state: RuleState,
+    /// Whether the reviewer edited every place of the rule that nobody decided.
+    pub edited: bool,
     /// Why the rule's open places wait for a reviewer, when they do.
     pub waiting: String,
 }
@@ -935,6 +941,8 @@ fn fold_fix(
         order: usize,
         places: std::collections::BTreeSet<SitePlace>,
         open: bool,
+        /// One of the undecided places was not edited by the reviewer either.
+        untouched: bool,
         decided: Vec<String>,
         waiting: String,
     }
@@ -956,6 +964,7 @@ fn fold_fix(
             order,
             places: Default::default(),
             open: false,
+            untouched: false,
             decided: Vec::new(),
             waiting: String::new(),
         }
@@ -970,6 +979,7 @@ fn fold_fix(
         }
         if site.decided.is_empty() {
             acc.open = true;
+            acc.untouched |= !site.edited;
             if acc.waiting.is_empty() {
                 acc.waiting.clone_from(&site.waiting);
             }
@@ -1037,6 +1047,7 @@ fn fold_fix(
                     places: acc.places.len(),
                     only_at,
                     state,
+                    edited: acc.open && !acc.untouched,
                     waiting: acc.waiting,
                 },
             )
@@ -1188,25 +1199,34 @@ fn decision_of(rules: &[FixRule], to_do: &[SiteFact]) -> String {
         }
     } else if decided.is_empty() {
         // No rule is decided everywhere, but some of its places may be.
+        let edited = to_do.iter().filter(|s| s.edited).count();
         let said: Vec<&String> = to_do
             .iter()
             .map(|s| &s.decided)
             .filter(|d| !d.is_empty())
             .collect();
         match said.first() {
-            None => vocabulary::NOT_INDIVIDUALLY_REVIEWED.to_string(),
+            None => vocabulary::nothing_decided(edited, to_do.len(), ["problem", "problems"]),
             Some(first) => {
                 let state = if said.iter().all(|d| d == first) {
                     first.as_str()
                 } else {
                     vocabulary::DECIDED
                 };
-                vocabulary::partly_decided(said.len(), to_do.len(), ["problem", "problems"], state)
+                let words = ["problem", "problems"];
+                vocabulary::partly_decided(said.len(), edited, to_do.len(), words, state)
             }
         }
     } else {
         let state = alike(&decided).unwrap_or_else(|| vocabulary::DECIDED.to_string());
-        vocabulary::partly_decided(decided.len(), rules.len(), ["rule", "rules"], &state)
+        let edited = rules.iter().filter(|r| r.edited).count();
+        vocabulary::partly_decided(
+            decided.len(),
+            edited,
+            rules.len(),
+            ["rule", "rules"],
+            &state,
+        )
     };
     for r in rules
         .iter()

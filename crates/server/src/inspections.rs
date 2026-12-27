@@ -337,9 +337,9 @@ impl InspectionStore {
     /// in-memory copy is updated, so the running app keeps working; the caller logs it.
     pub fn append(&self, mut entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
         entry.report.normalize_loaded();
-        self.settle(&mut entry, None);
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
+        self.settle_after(&mut entry, list.iter().rev().map(|e| &e.report));
         entry.id = unique_id(&entry, list);
         // Whole seconds, as the decisions and edits it is compared with are stamped.
         entry.recorded_at =
@@ -407,7 +407,7 @@ impl InspectionStore {
                 }
             }
             let earlier = std::mem::replace(&mut entry.report, report);
-            self.settle(entry, Some(&earlier));
+            self.settle_after(entry, [&earlier]);
             let project_id = project_id.clone();
             return self.persist_locked(&project_id, list).map(|()| true);
         }
@@ -522,7 +522,7 @@ impl InspectionStore {
         self.update_latest(project_id, |e| {
             let earlier = std::mem::replace(&mut e.report, report);
             e.amended = true;
-            self.settle(e, Some(&earlier));
+            self.settle_after(e, [&earlier]);
         })
     }
 

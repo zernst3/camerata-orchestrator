@@ -94,10 +94,30 @@ fn a_headline_without_a_sentence_end_is_never_cut_inside_a_sentence() {
     assert!(run_on.len() > HEADLINE_LENGTH_CAP);
     // Nothing to end at: the whole text.
     assert_eq!(defect_headline(&run_on, "fallback"), format!("{run_on}."));
-    // A long text ends at its first line, or at a period before a small letter.
+    // A long text ends at its first paragraph, or at a period before a small letter.
+    for rest in ["\n\n", "\n  \n", "\n- ", "\n1. "] {
+        assert_eq!(
+            defect_headline(
+                &format!("Two calls share one key{rest}{run_on}"),
+                "fallback"
+            ),
+            "Two calls share one key."
+        );
+    }
+    // A sentence that only wraps goes on: without its end it would say something else.
+    let wrapped = "The route takes the name of the file from the request and passes it to the \
+                   reader\nwithout any check of the folder it is in, so a caller who writes two \
+                   points and a slash into the name of the file reads any file of the server, with \
+                   the keys in it";
+    assert!(wrapped.len() > HEADLINE_LENGTH_CAP);
+    assert_eq!(defect_headline(wrapped, "fallback"), format!("{wrapped}."));
+    // A colon before a list gets no full stop.
     assert_eq!(
-        defect_headline(&format!("Two calls share one key\n{run_on}"), "fallback"),
-        "Two calls share one key."
+        defect_headline(
+            &format!("The key is written into three files, which is common here:\n- {run_on}"),
+            "fallback"
+        ),
+        "The key is written into three files, which is common here:"
     );
     assert_eq!(
         defect_headline(

@@ -543,10 +543,20 @@ pub const NOT_INDIVIDUALLY_REVIEWED: &str = "Reported by the inspection, not ind
 /// Glossary and in `json/inspection.json`.
 pub const NOT_INDIVIDUALLY_REVIEWED_MEANING: &str = "The inspection reported it, and no reviewer \
      has confirmed it, ruled it out or decided it in any other way.";
-/// Whether a row's decision text says that nobody decided it. The counts, the workbook and the
-/// release gate's own recount all read this one text.
+/// The state of a row the reviewer edited and did not decide. A person read it, so
+/// [`NOT_INDIVIDUALLY_REVIEWED`] would be untrue; an edit is still no decision.
+pub const EDITED_NOT_DECIDED: &str = "Reviewed and edited by the reviewer, no decision made";
+/// The one sentence that explains [`EDITED_NOT_DECIDED`], where the other one stands.
+pub const EDITED_NOT_DECIDED_MEANING: &str = "A reviewer read it and changed its text or another \
+     detail of it, but has not confirmed it, ruled it out or decided it in any other way.";
+/// Whether a row's decision text says that nobody decided it, edited or not. The counts, the
+/// workbook and the release gate's own recount all read this one text.
 pub fn is_undecided(decision: &str) -> bool {
-    decision.starts_with(NOT_INDIVIDUALLY_REVIEWED)
+    decision.starts_with(NOT_INDIVIDUALLY_REVIEWED) || is_edited_not_decided(decision)
+}
+/// Whether a row's decision text says that the reviewer edited it and decided nothing.
+pub fn is_edited_not_decided(decision: &str) -> bool {
+    decision.starts_with(EDITED_NOT_DECIDED)
 }
 /// What a problem reads as when the reviewer wrote it and recorded no other decision on it.
 pub const ADDED_BY_REVIEWER: &str = "Added by the reviewer";
@@ -718,16 +728,19 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
         " {unread} were checked by the engine against the code where they quote a line \
          of it, so their {H_REVIEWED_IN_PERSON} cell is blank."
     ));
-    if let Some(sentence) = not_individually_reviewed_line(&c.not_individually_reviewed) {
+    for sentence in [&c.edited_not_decided, &c.not_individually_reviewed]
+        .into_iter()
+        .filter_map(undecided_line)
+    {
         out.push(' ');
         out.push_str(&sentence);
     }
     out
 }
 
-/// How many things of the package nobody decided, with the one sentence that says what that means.
-/// `None` when everything is decided.
-pub fn not_individually_reviewed_line(c: &crate::report_export::UndecidedCounts) -> Option<String> {
+/// How many things of the package are in one undecided state, with the one sentence that says what
+/// that means. `None` when none is.
+pub fn undecided_line(c: &crate::report_export::UndecidedCounts) -> Option<String> {
     use crate::report_export::counts_prose::noun;
     let parts: Vec<String> = [
         (c.problems, "problem", "problems"),
@@ -748,9 +761,7 @@ pub fn not_individually_reviewed_line(c: &crate::report_export::UndecidedCounts)
     } else {
         format!("{} and {last}", first.join(", "))
     };
-    Some(format!(
-        "{NOT_INDIVIDUALLY_REVIEWED}: {counted}. {NOT_INDIVIDUALLY_REVIEWED_MEANING}"
-    ))
+    Some(format!("{}: {counted}. {}", c.state, c.meaning))
 }
 
 /// A place's position as the PDF and the sheets say it: "line 12", or "whole file" for a problem
@@ -1143,14 +1154,40 @@ pub fn rule_at_places(title: &str, places: &[String], total: usize) -> String {
 
 /// The state of a fix or a place that is decided in part: "4 of 6 rules confirmed by the reviewer;
 /// the other 2: Reported by the inspection, not individually reviewed". `unit` is the word for one
-/// and for several.
-pub fn partly_decided(decided: usize, total: usize, unit: [&str; 2], state: &str) -> String {
+/// and for several. `edited` of the undecided ones were edited by the reviewer: they are counted
+/// apart, in their own words.
+pub fn partly_decided(
+    decided: usize,
+    edited: usize,
+    total: usize,
+    unit: [&str; 2],
+    state: &str,
+) -> String {
+    let untouched = total.saturating_sub(decided + edited);
+    let edited = match (edited, untouched) {
+        (0, _) => String::new(),
+        (n, 0) => format!("; the other {n}: {EDITED_NOT_DECIDED}"),
+        (n, _) => format!("; {n} more: {EDITED_NOT_DECIDED}"),
+    };
+    let untouched = match untouched {
+        0 => String::new(),
+        n => format!("; the other {n}: {NOT_INDIVIDUALLY_REVIEWED}"),
+    };
     format!(
-        "{decided} of {total} {} {}; the other {}: {NOT_INDIVIDUALLY_REVIEWED}",
+        "{decided} of {total} {} {}{edited}{untouched}",
         unit[usize::from(total != 1)],
         state.to_lowercase_first(),
-        total.saturating_sub(decided)
     )
+}
+
+/// The state of a fix or a place where nothing is decided: `edited` of its `total` rules or
+/// problems were edited by the reviewer.
+pub fn nothing_decided(edited: usize, total: usize, unit: [&str; 2]) -> String {
+    match edited {
+        0 => NOT_INDIVIDUALLY_REVIEWED.to_string(),
+        n if n >= total => EDITED_NOT_DECIDED.to_string(),
+        n => partly_decided(n, 0, total, unit, EDITED_NOT_DECIDED),
+    }
 }
 
 /// How the row of a place names another problem at the same place, in the Problem and the More
@@ -1403,6 +1440,14 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         concat!(
             "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way. ",
             "Where only a part of a fix or a place is decided, the cell counts both parts. How many there are is on Start here."
+        ),
+        "The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; How this was done in the report; the files for tools",
+    ),
+    e(
+        EDITED_NOT_DECIDED,
+        concat!(
+            "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way. ",
+            "These are counted on their own on Start here."
         ),
         "The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; How this was done in the report; the files for tools",
     ),
@@ -1850,7 +1895,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Decision so far",
-        "What a reviewer has already decided about the problem. One nobody decided reads Reported by the inspection, not individually reviewed.",
+        "What a reviewer has already decided about the problem. One nobody decided reads Reported by the inspection, not individually reviewed, or, when the reviewer edited it, Reviewed and edited by the reviewer, no decision made.",
         "Fix plan; All problems; Needs a decision; Your conventions; Dependencies",
     ),
     e(
@@ -2977,6 +3022,40 @@ mod tests {
         assert!(!regeneration_requested(Some(""), false));
         assert!(!regeneration_requested(None, false));
         assert!(!regeneration_requested(Some("1"), true));
+    }
+
+    /// A place or a fix whose undecided parts are of two kinds counts each on its own, and a part
+    /// the reviewer edited is never called "not individually reviewed".
+    #[test]
+    fn what_the_reviewer_edited_is_counted_apart_from_what_nobody_read() {
+        let rules = ["rule", "rules"];
+        assert_eq!(nothing_decided(0, 2, rules), NOT_INDIVIDUALLY_REVIEWED);
+        assert_eq!(nothing_decided(2, 2, rules), EDITED_NOT_DECIDED);
+        assert_eq!(
+            nothing_decided(1, 2, rules),
+            format!(
+                "1 of 2 rules reviewed and edited by the reviewer, no decision made; the other 1: \
+                 {NOT_INDIVIDUALLY_REVIEWED}"
+            )
+        );
+        let partly = |edited| partly_decided(2, edited, 5, rules, CONFIRMED_BY_REVIEWER);
+        let start = "2 of 5 rules confirmed by the reviewer";
+        assert_eq!(
+            partly(0),
+            format!("{start}; the other 3: {NOT_INDIVIDUALLY_REVIEWED}")
+        );
+        assert_eq!(
+            partly(3),
+            format!("{start}; the other 3: {EDITED_NOT_DECIDED}")
+        );
+        assert_eq!(
+            partly(1),
+            format!(
+                "{start}; 1 more: {EDITED_NOT_DECIDED}; the other 2: {NOT_INDIVIDUALLY_REVIEWED}"
+            )
+        );
+        // An edit is no decision.
+        assert!(is_undecided(EDITED_NOT_DECIDED));
     }
 
     /// `docs/CLIENT_PACKAGE.md` holds the client Glossary between two marker lines, rendered from

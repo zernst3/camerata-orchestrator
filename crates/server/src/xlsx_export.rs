@@ -92,6 +92,27 @@ use crate::report_export::{ToolNote, ToolNoteKind};
 
 // ── Row model (the intermediate shape shared by every findings-style sheet) ────────
 
+/// A row's `disposition_kind` in the files for tools: the decision by its name, or the words for a
+/// row nobody decided, which differ for one the reviewer edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum DispositionInFiles {
+    Kind(Disposition),
+    Words(&'static str),
+}
+
+impl DispositionInFiles {
+    fn of(kind: Option<Disposition>, label: &str) -> Option<Self> {
+        kind.map(|kind| {
+            if kind == Disposition::Unresolved && vocabulary::is_edited_not_decided(label) {
+                Self::Words(vocabulary::EDITED_NOT_DECIDED)
+            } else {
+                Self::Kind(kind)
+            }
+        })
+    }
+}
+
 /// One row of the "All Findings" / per-category / "False Positives" sheets — the ~21-column
 /// spec from the design doc, PLUS the Fix-specific and Recommended-Fix columns (approved
 /// additions). Computed
@@ -137,8 +158,12 @@ pub struct FindingRow {
     /// The classified [`Disposition`] this session, or `None` for a false-positive row
     /// (`classify` must never be called on an FP-dispositioned finding — see
     /// `report_export::classify`'s doc comment). Drives the Index sheet's disposition
-    /// summary line and each category sheet's tab color / worst-open-severity ranking.
+    /// summary line and each category sheet's tab color / worst-open-severity ranking. The files
+    /// for tools carry it as [`Self::disposition_in_files`].
+    #[serde(skip)]
     disposition_kind: Option<Disposition>,
+    #[serde(rename = "disposition_kind")]
+    disposition_in_files: Option<DispositionInFiles>,
     disposition_label: String,
     effort: String,
     est_hours: String,
@@ -398,8 +423,10 @@ struct DepRow {
     status: String,
     /// What the reviewer decided about the advisory and the words for it (#1691), as the All
     /// problems rows carry them. Left out while nobody has decided, like `status`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     disposition_kind: Option<Disposition>,
+    #[serde(rename = "disposition_kind", skip_serializing_if = "Option::is_none")]
+    disposition_in_files: Option<DispositionInFiles>,
     #[serde(skip_serializing_if = "String::is_empty")]
     disposition_label: String,
     /// The advisory's id (`GHSA-...`), to count an advisory found in two lockfiles once. Not
@@ -697,6 +724,10 @@ fn partition_rows_for(
                 action,
                 status: f.status.clone(),
                 disposition_kind,
+                disposition_in_files: DispositionInFiles::of(
+                    disposition_kind,
+                    disposition_label.as_deref().unwrap_or_default(),
+                ),
                 disposition_label: disposition_label.unwrap_or_default(),
                 advisory_id: crate::dep_upgrade_groups::advisory_id(f),
                 parent_upgrade,
@@ -852,6 +883,7 @@ fn partition_rows_for(
             category,
             bucket,
             disposition_kind,
+            disposition_in_files: DispositionInFiles::of(disposition_kind, &disposition_label_str),
             disposition_label: disposition_label_str,
             effort: resolved_effort.unwrap_or_default(),
             est_hours,
@@ -1664,6 +1696,8 @@ pub(crate) struct CountRow {
     pub reviewed_in_person: bool,
     /// Nobody decided this row: the package says so in one wording.
     pub undecided: bool,
+    /// The reviewer edited this row and decided nothing ([`Self::undecided`] is true too).
+    pub edited: bool,
     /// The package calls the row unsure: it marks it `needs_review`, or lists it as waiting.
     pub unsure: bool,
     pub rule_id: String,
@@ -1713,8 +1747,10 @@ impl crate::review_tree::PlaceRow for CountRow {
 pub(crate) struct CountingView {
     pub rows: Vec<CountRow>,
     pub dependency_rows: usize,
-    /// Of those, the advisories nobody decided.
+    /// Of those, the advisories nobody decided or edited.
     pub dependencies_undecided: usize,
+    /// Of those, the advisories the reviewer edited and did not decide.
+    pub dependencies_edited: usize,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
@@ -1801,6 +1837,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             undecided: !r.is_fp && vocabulary::is_undecided(&r.disposition_label),
+            edited: !r.is_fp && vocabulary::is_edited_not_decided(&r.disposition_label),
             unsure: r.needs_review || r.bucket == "held",
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
@@ -1814,6 +1851,11 @@ pub(crate) fn counting_view(
         dependencies_undecided: dep_rows
             .iter()
             .filter(|d| vocabulary::is_undecided(&d.disposition_label))
+            .filter(|d| !vocabulary::is_edited_not_decided(&d.disposition_label))
+            .count(),
+        dependencies_edited: dep_rows
+            .iter()
+            .filter(|d| vocabulary::is_edited_not_decided(&d.disposition_label))
             .count(),
         fix_ids_to_do,
         fix_severities_to_do,
@@ -3331,6 +3373,11 @@ pub struct FindingsExport {
     /// H4: what the scan did not review (failed AI passes, files skipped for size or past the
     /// file cap), by path. Reused verbatim from `report_json.coverage_gaps`, like `provenance`.
     pub coverage: crate::report_export::CoverageGapsJson,
+    /// The dependency files that were checked (repo, path, vendored or not), as the PDF and the
+    /// workbook list them; absent when there were none. No row names a file without an advisory,
+    /// and the release gate takes the names of the client's files from this document.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependency_files_checked: Vec<crate::report_export::AuditedDependencyFileJson>,
     /// Where the services of a multi-repo project differ on a rule, reused verbatim from
     /// `report_json.patterns_across_services`. An observation: it is never inside `findings`,
     /// carries no severity and is in no count. The key is absent for a one-repo project.
@@ -3627,6 +3674,7 @@ pub fn build_findings_export(
         counts: report_json.counts.clone(),
         findings,
         coverage: report_json.coverage_gaps.clone(),
+        dependency_files_checked: report_json.dependency_snapshot.audited_files.clone(),
         patterns_across_services: report_json.patterns_across_services.clone(),
         tree: TreeJson {
             nodes: crate::report_export::tree_view::tree_view(reviewed, report_json.internal),

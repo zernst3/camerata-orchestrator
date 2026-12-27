@@ -13,6 +13,7 @@ use triaged::{
 };
 
 const UNDECIDED: &str = "Reported by the inspection, not individually reviewed";
+const EDITED: &str = "Reviewed and edited by the reviewer, no decision made";
 const MEANING: &str = "The inspection reported it, and no reviewer has confirmed it, ruled it out \
                        or decided it in any other way.";
 
@@ -265,6 +266,68 @@ async fn what_nobody_decided_has_one_wording_in_every_file() {
             assert!(!text.contains(old), "{name} still says {old}");
         }
     }
+}
+
+/// The reviewer edits the title of one problem and the rule of another and decides neither. A
+/// person read both, so no file says that they were not reviewed. Both still count as undecided, on
+/// their own.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_the_reviewer_edited_and_did_not_decide_has_words_of_its_own() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/title.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/rule.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/untouched.rs", 4, "medium"),
+    ]);
+    edit(&t, "src/title.rs", "headline", "A clearer title", "clearer").await;
+    edit(&t, "src/rule.rs", "rule_id", WORDED_RULE, "fits better").await;
+    let files = t.package().await.unwrap();
+
+    for (file, reviewed, decision) in [
+        ("src/title.rs", "Yes", EDITED),
+        ("src/rule.rs", "Yes", EDITED),
+        ("src/untouched.rs", "", UNDECIDED),
+    ] {
+        let cells = sheet_row(&files, "All problems", file);
+        assert_eq!(cells["Reviewed in person"], reviewed, "{file}");
+        assert_eq!(cells["Decision so far"], decision, "{file}");
+        let row = json_row(&files, file);
+        assert_eq!(row["disposition_kind"], decision, "{file}");
+        let label = row["disposition_label"].as_str().unwrap();
+        assert!(
+            label.starts_with(&format!("{decision} (")),
+            "{file}: {label}"
+        );
+    }
+    let review = &inspection_json(&files)["counts"]["review"];
+    assert_eq!(review["reviewed_in_person"], 2);
+    assert_eq!(review["edited_not_decided"]["problems"], 2);
+    assert_eq!(review["edited_not_decided"]["state"], EDITED);
+    assert_eq!(review["not_individually_reviewed"]["problems"], 1);
+    // The words and both counts stand in the report and on Start here, the words in the Fix plan
+    // and the Glossary.
+    let start = sheet(&files, "Start here").concat().join("\n");
+    for text in [pdf_text(&files), start] {
+        assert!(text.contains(&format!("{EDITED}: 2 problems. ")), "{text}");
+        assert!(
+            text.contains(&format!("{UNDECIDED}: 1 problem. ")),
+            "{text}"
+        );
+    }
+    let plan = sheet(&files, "Fix plan").concat();
+    assert!(plan.iter().any(|c| c.contains(EDITED)), "{plan:?}");
+    let glossary = sheet(&files, "Glossary").concat();
+    assert!(glossary.iter().any(|c| c == EDITED), "{glossary:?}");
+}
+
+/// An edit is no decision: a high problem the reviewer edited still waits for one.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_edit_is_no_decision() {
+    let t = triaged(vec![row(FLOOR_RULE, "src/high.rs", 4, "high")]);
+    edit(&t, "src/high.rs", "headline", "A clearer title", "clearer").await;
+    assert_eq!(t.gate().await.held.len(), 1);
+    assert!(t.package().await.is_err());
 }
 
 // ── 6. changed texts, and why a severity changed ──────────────────────────────────────────

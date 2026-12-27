@@ -106,6 +106,65 @@ fn a_replaced_report_keeps_what_the_reviewer_has_already_seen() {
     assert_eq!(mark(&new, 1), Some(T2), "raised now");
 }
 
+/// The copy of the report kept in memory answers the same reads as the saved one, so it has the
+/// same severities, notes, marks and tree.
+#[test]
+fn the_copy_in_memory_takes_the_severity_the_note_the_mark_and_the_tree() {
+    let mut in_memory = saved(vec![row("a.rs", "medium"), row("b.rs", "low")]);
+    in_memory.attach_tree();
+    let mut settled = in_memory.clone();
+    settle_saved_report(&mut settled, &rules("high"), None, T1);
+    copy_settled(&mut in_memory, &settled);
+    assert_eq!(in_memory.findings[0].severity, "high");
+    assert_eq!(recorded_adjustments(&in_memory.findings[0]).len(), 1);
+    assert_eq!(mark(&in_memory, 0), Some(T1));
+    assert_eq!(in_memory.findings, settled.findings);
+    let tree = |r: &ScanReport| serde_json::to_value(&r.tree).unwrap();
+    assert_eq!(tree(&in_memory), tree(&settled));
+
+    // A row the new inspection found high by itself has a mark and no other change.
+    let mut in_memory = saved(vec![row("a.rs", "high")]);
+    let mut settled = in_memory.clone();
+    mark_raised_since(&mut settled, [&saved(vec![row("a.rs", "medium")])], T2);
+    copy_settled(&mut in_memory, &settled);
+    assert_eq!(mark(&in_memory, 0), Some(T2));
+}
+
+/// The newest inspection that had the row counts, and a mark of an earlier one stays.
+#[test]
+fn a_row_is_compared_with_the_last_inspection_that_had_it() {
+    let marked = |at: &str| {
+        let mut f = row("a.rs", "high");
+        f.captures
+            .insert(RAISED_ON_LOAD_CAPTURE.to_string(), at.to_string());
+        f
+    };
+    let after = |now: &str, earlier: Vec<Finding>| {
+        let earlier: Vec<ScanReport> = earlier.into_iter().map(|f| saved(vec![f])).collect();
+        let mut report = saved(vec![row("a.rs", now)]);
+        mark_raised_since(&mut report, &earlier, T2);
+        mark(&report, 0).map(str::to_string)
+    };
+    assert_eq!(
+        after("high", vec![row("a.rs", "medium")]).as_deref(),
+        Some(T2)
+    );
+    assert_eq!(
+        after("critical", vec![row("a.rs", "high")]).as_deref(),
+        Some(T2)
+    );
+    assert_eq!(after("high", vec![marked(T1)]).as_deref(), Some(T1));
+    assert_eq!(
+        after("high", vec![row("a.rs", "high"), row("a.rs", "medium")]),
+        None
+    );
+    assert_eq!(
+        after("high", vec![row("b.rs", "high"), row("a.rs", "low")]).as_deref(),
+        Some(T2)
+    );
+    assert_eq!(after("medium", vec![row("a.rs", "low")]), None);
+}
+
 #[test]
 fn a_decision_counts_only_when_it_came_after_the_raise() {
     let mut f = row("a.rs", "high");

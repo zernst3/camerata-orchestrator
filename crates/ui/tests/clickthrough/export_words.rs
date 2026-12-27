@@ -137,3 +137,56 @@ fn the_package_comes_out_with_the_words_in_it_and_the_places_are_named() {
     assert_in_every_file(&package_texts(&zip), TEXTS[0]);
     stack.assert_no_model_calls();
 }
+
+/// The tester's point 26: the first line of the introduction was under the heading, and the second
+/// click of a double click on Accept accepted the next text.
+#[test]
+fn the_window_shows_its_first_line_and_a_double_click_accepts_one_text() {
+    let stack = Stack::open(Seed::CleanButTwoWords);
+    stack.set_window(1280, 700);
+    stack.click(".export-clear .btn-run", "Export product");
+    stack.wait_for("the warning", "T.has('#export-words', '2 texts hold')");
+    stack.click(".export-words-review", "Review the texts");
+    stack.wait_for(
+        "both texts in the window",
+        "T.count('#export-words-window .export-words-item') === 2",
+    );
+    let under_the_heading = "(() => { const w = document.getElementById('export-words-window'); \
+         const head = w.querySelector('.rule-modal-head').getBoundingClientRect(); \
+         const first = w.querySelector('.section-hint').getBoundingClientRect(); \
+         return first.top - head.bottom; })()";
+    let room = stack.js(under_the_heading).as_f64().expect("px");
+    assert!(room >= -0.5, "the heading covers {} px of the text", -room);
+    // The heading stands at the very top of the window, so no text shows above it.
+    let gap = stack
+        .js(
+            "(() => { const w = document.getElementById('export-words-window'); w.scrollTop = 60; \
+             const at = w.querySelector('.rule-modal-head').getBoundingClientRect().top \
+               - w.getBoundingClientRect().top; w.scrollTop = 0; return at; })()",
+        )
+        .as_f64()
+        .expect("px");
+    assert!(gap.abs() <= 1.0, "{gap} px of text over the heading");
+
+    stack.click_in(".export-words-item", TEXTS[0], ".export-words-accept");
+    stack.wait_for(
+        "one text left",
+        "T.count('#export-words-window .export-words-item') === 1",
+    );
+    stack.js(
+        "document.querySelector('.export-words-accept').dispatchEvent(\
+         new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }))",
+    );
+    stack.wait_frames(40);
+    assert_eq!(
+        stack.js("T.count('#export-words-window .export-words-item')"),
+        1,
+        "the second click accepts nothing"
+    );
+    stack.click(".export-words-accept", "Accept");
+    stack.wait_for(
+        "that nothing is left, in words",
+        "T.count('.export-words-export') === 1 && T.has('#export-words-window .section-hint', 'Every text is changed or accepted')",
+    );
+    stack.assert_no_model_calls();
+}

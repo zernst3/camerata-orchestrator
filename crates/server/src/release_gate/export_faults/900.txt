@@ -15,17 +15,17 @@ EXPORT BLOCKED by the release gate for acme-inspection (3 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === an inspection.json that does not parse
 WARNING: the package holds words that sound like a certificate. Read these places before you send it:
-  json/inspection.json › line 20687: er reads the value from the request and passes it on as it is.", "repo": "acme/s
-  json/inspection.json › line 20712: er reads the value from the request and passes it on as it is. Nothing between the two
-  json/inspection.json › line 20840: er reads the value from the request and passes it on as it is.", "repo": "acme/s
-  json/inspection.json › line 20865: er reads the value from the request and passes it on as it is. Nothing between the two
-  json/inspection.json › line 20994: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20694: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20719: er reads the value from the request and passes it on as it is. Nothing between the two
+  json/inspection.json › line 20847: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20872: er reads the value from the request and passes it on as it is. Nothing between the two
+  json/inspection.json › line 21001: er reads the value from the request and passes it on as it is.", "repo": "acme/s
   json/inspection.json › (the rest of the file): 111 more forms of "passes" in the same file, 116 in all
 EXPORT BLOCKED by the release gate for acme-inspection (4 problems)
   [dataset parity] json/inspection.json › dataset parity
                  json/inspection.json or json/all-findings.json does not parse
   [severity and kind counts] json/inspection.json › counts
-                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30948 column 119)
+                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30953 column 304)
   [decision records behind merged rows] json/inspection.json › merge check
                  the merge check cannot read json/inspection.json (it does not parse), so it cannot confirm that every merged row has its decision. Rebuild the package
   [manifest    ] json/inspection.json › sha256
@@ -47,7 +47,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a key in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [secrets     ] acme-inspection-findings.xlsx › shared string #7804
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7806
                  Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a key in the PDF's data
@@ -71,7 +71,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a recorded key value in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [secrets     ] acme-inspection-findings.xlsx › shared string #7804
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7806
                  holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a recorded key value in the PDF's data
@@ -95,7 +95,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a long dash in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [client text style] acme-inspection-findings.xlsx › shared string #7804
+  [client text style] acme-inspection-findings.xlsx › shared string #7806
                  an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a long dash in the PDF's data
@@ -119,7 +119,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a claim in the workbook
 WARNING: the package holds words that sound like a certificate. Read these places before you send it:
-  acme-inspection-findings.xlsx › shared string #7804: the product is certified
+  acme-inspection-findings.xlsx › shared string #7806: the product is certified
 === a claim in the PDF's data
 WARNING: the package holds words that sound like a certificate. Read these places before you send it:
   PDF data (data.json) › $.a_field_added_tomorrow: the product is certified

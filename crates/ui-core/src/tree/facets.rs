@@ -1,17 +1,17 @@
-//! The numbers on the table's own buttons (#1624): how many rows each status, chip, severity and
-//! kind would show, given the filters that are on now.
+//! The numbers on the table's own buttons (#1624): how many rows each status, area, chip, severity
+//! and kind and the Engine Check would show, given the filters that are on now.
 //!
 //! One rule for all of them: **the number on a button is the number of rows the table shows when
 //! that button alone is changed.** So the status "Confirmed 12" beside a search says 12 rows match
 //! the search and are confirmed. The numbers count the rows read so far; the toolbar says beside
 //! them how many are left to read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use camerata_api_types::review_view::{NodeCountsView, SiteRow};
+use camerata_api_types::review_view::{NodeCountsView, ReviewCounts, SiteRow};
 
 use super::state::{TreeIndex, TreeState};
-use super::views::{filters_against, Chip, Filter, StateTab, ViewState};
+use super::views::{filters_against, tab_of, Chip, Filter, StateTab, ViewState};
 use super::{is_outlier, kind_tag_of};
 use crate::triage::severity_rank;
 
@@ -26,6 +26,7 @@ pub struct Facets {
     chips: BTreeMap<Chip, usize>,
     /// The rows shown when Held is on.
     pub held: usize,
+    areas: BTreeMap<String, usize>,
     /// Every severity that has a row, worst first.
     pub severities: Vec<(String, usize)>,
     /// Every kind that has a row, by its tag.
@@ -41,6 +42,22 @@ impl Facets {
     pub fn chip(&self, chip: Chip) -> usize {
         self.chips.get(&chip).copied().unwrap_or(0)
     }
+
+    /// The rows shown when the area with this node id is the one picked.
+    pub fn area(&self, node: &str) -> usize {
+        self.areas.get(node).copied().unwrap_or(0)
+    }
+}
+
+/// The rows shown when the Engine Check filter is on for the sample `keys`.
+pub fn engine_check_rows(state: &TreeState, keys: &BTreeSet<String>) -> usize {
+    rows_over(state, &state.view)
+        .filter(|r| keys.contains(&r.site_key))
+        .filter(|r| {
+            let mut against = filters_against(&state.view, r).into_iter();
+            against.all(|f| f == Filter::EngineCheck)
+        })
+        .count()
 }
 
 /// Count the rows read under the filters of `state`.
@@ -70,6 +87,11 @@ pub fn facets(state: &TreeState) -> Facets {
         if against.is_empty() {
             for chip in Chip::ALL.into_iter().filter(|c| c.holds(row)) {
                 *out.chips.entry(chip).or_default() += 1;
+            }
+        }
+        if passes_but(Filter::Area) {
+            if let Some(area) = row.group_path.first() {
+                *out.areas.entry(area.clone()).or_default() += 1;
             }
         }
         if passes_but(Filter::Held) && row.held.is_some() {
@@ -153,6 +175,75 @@ pub fn total_over(index: &TreeIndex, state: &TreeState) -> Option<usize> {
         total += loaded.total.max(loaded.rows.len()) - elsewhere;
     }
     Some(total)
+}
+
+/// Every row of the inspection, those under another button and those thrown out included, as the
+/// tree of groups counts them: known before a single row is read. `None` for no tree.
+pub fn rows_in(index: &TreeIndex) -> Option<usize> {
+    if index.is_empty() {
+        return None;
+    }
+    let subs = index.roots().flat_map(|r| index.subgroups_under(&r.id));
+    let nodes = subs.filter_map(|id| index.node(&id));
+    Some(nodes.map(|n| n.counts.sites).sum())
+}
+
+/// What the lines above the table need from it to say the same numbers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TableTotals {
+    /// The critical and high rows the table is over.
+    pub high: usize,
+    /// The rows the table is over that the engine threw out itself. The strip counts none of them.
+    pub thrown_out: usize,
+    /// The rows of the inspection that belong under another button, by status.
+    pub elsewhere: ReviewCounts,
+}
+
+impl TableTotals {
+    /// `None` while first pages are still coming. A group that could not be read is left out: the
+    /// table says so on a line of its own.
+    pub fn of(state: &TreeState) -> Option<Self> {
+        if state.loaded.is_empty() || state.feed.pending() > 0 {
+            return None;
+        }
+        let mut out = Self::default();
+        for row in state.loaded.values().flat_map(|l| l.rows.iter()) {
+            let thrown_out = row.thrown_out_reason.is_some();
+            if state.view.is_over(row) {
+                out.high += usize::from(matches!(row.severity.as_str(), "critical" | "high"));
+                out.thrown_out += usize::from(thrown_out);
+            } else if !thrown_out {
+                let c = &mut out.elsewhere;
+                c.total += 1;
+                *match tab_of(row) {
+                    StateTab::All | StateTab::Unresolved => &mut c.unresolved,
+                    StateTab::Confirmed => &mut c.confirmed,
+                    StateTab::Ignored => &mut c.ignored,
+                    StateTab::FalsePositive => &mut c.false_positive,
+                    StateTab::TechDebt => &mut c.tech_debt,
+                    StateTab::Merged => &mut c.merged,
+                } += 1;
+            }
+        }
+        Some(out)
+    }
+
+    /// The server's counts of the whole inspection, down to the rows of the table: a convention
+    /// needs no decision, so counted with them "Undecided" could never come to 0. What the
+    /// release gate holds stays as the gate says it.
+    pub fn of_the_table(&self, all: &ReviewCounts) -> ReviewCounts {
+        let less = &self.elsewhere;
+        ReviewCounts {
+            total: all.total.saturating_sub(less.total),
+            unresolved: all.unresolved.saturating_sub(less.unresolved),
+            confirmed: all.confirmed.saturating_sub(less.confirmed),
+            ignored: all.ignored.saturating_sub(less.ignored),
+            false_positive: all.false_positive.saturating_sub(less.false_positive),
+            tech_debt: all.tech_debt.saturating_sub(less.tech_debt),
+            merged: all.merged.saturating_sub(less.merged),
+            held: all.held,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -309,5 +400,60 @@ mod tests {
         let sub = state.loaded.keys().next().expect("a group").clone();
         state.loaded.remove(&sub);
         assert_eq!(total_over(&index, &state), None);
+    }
+
+    /// The tester's points 5 and 22: 462 rows in the table and 503 in the line above it, of which
+    /// 41 were conventions nobody has to decide.
+    #[test]
+    fn the_line_above_the_table_counts_the_rows_of_the_table() {
+        let observed: camerata_api_types::audit::ConventionObservedKind =
+            serde_json::from_value(serde_json::json!({
+                "convention_option_id": "o", "convention_label": "One way",
+            }))
+            .expect("a kind");
+        let index = TreeIndex::new(&data().tree);
+        let mut state = TreeState::default();
+        for sub in index.roots().flat_map(|r| index.subgroups_under(&r.id)) {
+            let at = data().node_rows.get(&sub).cloned().unwrap_or_default();
+            let rows: Vec<_> = at
+                .iter()
+                .map(|&i| {
+                    let mut row = data().rows[i].clone();
+                    // Every third row is a convention.
+                    if i % 3 == 0 {
+                        row.kind = Some(FindingKind::ConventionObserved(observed.clone()));
+                    }
+                    Arc::new(row)
+                })
+                .collect();
+            let loaded = LoadedSites {
+                total: rows.len(),
+                rows,
+                first_page_in: true,
+                ..LoadedSites::default()
+            };
+            state.loaded.insert(sub, loaded);
+        }
+        state.view = ViewState::over(KindSurface::Queue);
+        let totals = TableTotals::of(&state).expect("every row is read");
+        assert!(totals.elsewhere.unresolved > 0, "conventions are undecided");
+        let all = &data().shell.counts;
+        let said = totals.of_the_table(all);
+        let shown = facets(&state);
+        assert_eq!(said.total + totals.thrown_out, shown.tab(StateTab::All));
+        assert_eq!(
+            said.unresolved + totals.thrown_out,
+            shown.tab(StateTab::Unresolved)
+        );
+        assert_eq!(said.confirmed, shown.tab(StateTab::Confirmed));
+        assert_eq!(said.ignored, shown.tab(StateTab::Ignored));
+        assert_eq!(said.false_positive, shown.tab(StateTab::FalsePositive));
+        assert_eq!(said.tech_debt, shown.tab(StateTab::TechDebt));
+        assert_eq!(said.held, all.held, "the gate's own number");
+        let high = ["critical", "high"].map(|s| {
+            let of = shown.severities.iter().find(|(name, _)| name == s);
+            of.map_or(0, |(_, n)| *n)
+        });
+        assert_eq!(totals.high, high.iter().sum::<usize>());
     }
 }

@@ -25,6 +25,7 @@
 # Baseline re-approval
 crates/ui/tests/visual.rs::visual_approve  # baseline re-approval: rewrites the visual baselines, run through scripts/visual-approve.sh
 crates/server/tests/generate_sample_report.rs::regenerate_sample_report  # baseline re-approval: rewrites the sample report fixtures on demand
+crates/checks/src/tool_ends/tests/trial.rs::write_the_questions  # baseline re-approval: writes the questions for a new round of stored trial answers
 
 # Perf
 crates/server/src/release_gate/export_speed_tests.rs::how_long_an_export_takes  # perf: prints the seconds of each step of a large export, for a release build with the PDF compiler

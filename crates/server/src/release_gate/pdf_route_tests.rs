@@ -346,12 +346,14 @@ async fn pdf_route(
     id: &str,
     req: axum::Json<crate::AuditReportReq>,
 ) -> axum::response::Response {
-    crate::export_audit_report(
+    // Boxed: a route's future is large, and every caller up to the test would hold a copy of it on
+    // the 2 MiB stack of a test thread.
+    Box::pin(crate::export_audit_report(
         axum::extract::State(state),
         axum::extract::Path(id.to_string()),
         axum::extract::Query(Default::default()),
         req,
-    )
+    ))
     .await
 }
 
@@ -360,12 +362,14 @@ async fn package_route(
     id: &str,
     req: axum::Json<crate::AuditReportReq>,
 ) -> axum::response::Response {
-    crate::export_product(
+    // Boxed: a route's future is large, and every caller up to the test would hold a copy of it on
+    // the 2 MiB stack of a test thread.
+    Box::pin(crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(id.to_string()),
         axum::extract::Query(Default::default()),
         req,
-    )
+    ))
     .await
 }
 

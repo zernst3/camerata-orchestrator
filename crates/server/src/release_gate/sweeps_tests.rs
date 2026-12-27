@@ -5,6 +5,7 @@
 //! bad packages is held to it, planted before the first pass and between the two passes: the same
 //! problems, in the same words and order, and never a release. Every key is made up at runtime.
 
+use crate::client_text::ClientPaths;
 use std::collections::{BTreeMap, HashMap};
 
 use camerata_secrets::fixtures::{planted, wallet_hex_key};
@@ -84,23 +85,29 @@ fn archive_secrets(entries: &Entries) -> Vec<Problem> {
 }
 
 fn archive_style(entries: &Entries) -> Vec<Problem> {
+    let names = ClientPaths::default();
     let mut problems = Vec::new();
     for (name, bytes) in entries {
         if name.chars().any(|c| matches!(c, '\u{2013}' | '\u{2014}')) {
-            problems.extend(text_style::text_problems("(archive member name)", name));
+            problems.extend(text_style::text_problems(
+                "(archive member name)",
+                name,
+                &names,
+            ));
         }
         if name.ends_with(".xlsx") {
-            problems.extend(text_style::xlsx_problems(name, bytes));
+            problems.extend(text_style::xlsx_problems(name, bytes, &names));
         } else if name.ends_with(".json") {
-            problems.extend(text_style::json_bytes_problems(name, bytes));
+            problems.extend(text_style::json_bytes_problems(name, bytes, &names));
         } else if name.ends_with(".csv") {
-            problems.extend(text_style::csv_problems(name, bytes));
+            problems.extend(text_style::csv_problems(name, bytes, &names));
         } else if name.ends_with(".pdf") {
-            problems.extend(text_style::pdf_problems(name, bytes));
+            problems.extend(text_style::pdf_problems(name, bytes, &names));
         } else {
             problems.extend(text_style::text_problems(
                 name,
                 &String::from_utf8_lossy(bytes),
+                &names,
             ));
         }
     }
@@ -208,7 +215,11 @@ fn judge(
             &framework_claims::owned_names_of(&[&package.findings_json, data.as_bytes()]),
         ));
         style.extend(archive_style(&entries));
-        style.extend(text_style::json_bytes_problems(PDF_DATA, data.as_bytes()));
+        style.extend(text_style::json_bytes_problems(
+            PDF_DATA,
+            data.as_bytes(),
+            &ClientPaths::default(),
+        ));
     }
     let mut notes = archive_operator_only(&entries);
     notes.extend(operator_only::text_problems(PDF_DATA, "data.json", data));

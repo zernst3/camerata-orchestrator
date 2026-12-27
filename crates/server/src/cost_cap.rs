@@ -147,6 +147,12 @@ pub struct RunControls {
     /// [`crate::app_database`]). Code alone does it, so it doesn't depend on the finder. Off
     /// unless the operator's environment switches it on; a resumed run keeps what it started with.
     pub compare_app_and_database: bool,
+    /// Which of the other comparisons of two ends this run makes (#1808, [`crate::more_ends`]).
+    /// Each is off unless the operator's environment switches it on; a resumed run keeps what it
+    /// started with.
+    pub more_ends: crate::more_ends::MoreEnds,
+    /// What those comparisons say. Whoever started the run takes the lines out at its end.
+    pub operator_lines: crate::more_ends::OperatorLines,
 }
 
 impl RunControls {
@@ -182,6 +188,7 @@ impl RunControls {
                 .on_in_environment(),
             compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
                 .on_in_environment(),
+            more_ends: crate::more_ends::MoreEnds::from_env(),
             ..Self::default()
         }
     }

@@ -99,6 +99,8 @@ fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMeter {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     })
 }
 
@@ -410,6 +412,8 @@ fn with_cap(cap: f64, hint: Option<f64>) -> UsageMeter {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     })
 }
 
@@ -537,6 +541,8 @@ async fn a_batch_the_cap_refuses_is_never_submitted_and_every_pair_is_not_run() 
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let files = vec![("a.rs".to_string(), "fn a() {}".to_string())];
     let chunks: Vec<&[(String, String)]> = vec![files.as_slice()];

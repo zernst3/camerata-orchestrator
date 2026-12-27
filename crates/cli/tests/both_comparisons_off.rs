@@ -1,9 +1,14 @@
-//! An inspection with both comparisons switched off gives what it gave before they were there
-//! (#1776): `fixtures/both-comparisons-off.txt` was written by the code without the comparison of an
-//! app with its database, from the two projects that hold the faults of both comparisons. It holds
-//! the saved report and what the reviewer is told, byte for byte. The comparison of an app with its
-//! server was already in that code, switched off, so for it the record shows only that nothing of it
-//! comes in, not that the inspection is the same as before it was written.
+//! An inspection with every comparison of two ends switched off gives what it gave before they were
+//! there (#1776, #1808): `fixtures/both-comparisons-off.txt` was written by the code without the
+//! comparison of an app with its database, from the two projects that hold the faults of both
+//! comparisons. It holds the saved report and what the reviewer is told, byte for byte. The
+//! comparison of an app with its server was already in that code, switched off, so for it the record
+//! shows only that nothing of it comes in, not that the inspection is the same as before it was
+//! written.
+//!
+//! `fixtures/comparisons-off-stored.txt` holds what the same runs store: the record with its
+//! estimate, and the key of every stored answer. It was written by the code without the comparisons
+//! of messages, settings, schedules, AI tools and stored data.
 //!
 //! Times, random values and what the rule library alone decides are taken out first ([`steady`]), so
 //! a new rule does not change the file. When another change does, write it again with
@@ -21,11 +26,16 @@ use camerata::arch_proof::apps_root;
 use regex::Regex;
 use serde_json::Value;
 
-const SWITCHES: [&str; 2] = [
+const SWITCHES: [&str; 7] = [
     "CAMERATA_FEATURE_COMPARE_APP_AND_SERVER",
     "CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE",
+    "CAMERATA_FEATURE_COMPARE_MESSAGES",
+    "CAMERATA_FEATURE_COMPARE_SETTINGS",
+    "CAMERATA_FEATURE_COMPARE_SCHEDULES",
+    "CAMERATA_FEATURE_COMPARE_AI_TOOLS",
+    "CAMERATA_FEATURE_COUNT_STORED_DATA",
 ];
-/// The rules of the two comparisons. What the report says of every other rule is the library's.
+/// The rules of the comparisons; the five of #1808 have none. What the report says of every other rule is the library's.
 const RULES: [&str; 2] = ["ARCH-APP-SERVER-AGREE-1", "ARCH-APP-DATABASE-AGREE-1"];
 
 fn fixtures() -> PathBuf {
@@ -127,7 +137,64 @@ fn told(played: &Played) -> Vec<String> {
     all
 }
 
-async fn inspected(root: &Path, repos: &[&str]) -> String {
+/// Every file below `folder`, by its path from there.
+fn files_below(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(at) = open.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                let name = path.strip_prefix(folder).unwrap();
+                found.push(name.to_str().unwrap().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// What the run stores beside its report: the names of its files, its record and its estimate
+/// without what names the build, and the key of every stored answer. The rules it was made with are
+/// the library's.
+fn stored(run: &Path) -> String {
+    let mut names = files_below(run);
+    names.retain(|name| !name.starts_with("rules/"));
+    let mut keys = Vec::new();
+    for name in names.iter().filter(|name| name.ends_with(".jsonl")) {
+        for line in std::fs::read_to_string(run.join(name)).unwrap().lines() {
+            let line: Value = serde_json::from_str(line).unwrap();
+            keys.push(format!("{name}: {}", line["key"]));
+        }
+    }
+    keys.sort();
+    let read = |name: &str| {
+        let text = std::fs::read_to_string(run.join(name)).unwrap();
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        for of_the_build in ["engine_version", "pin", "nonce_seed"] {
+            if value.get(of_the_build).is_some() {
+                value[of_the_build] = Value::Null;
+            }
+        }
+        // It ends in a hash of the folder, which is a new one in every run.
+        if let Some((name, _)) = value["project_key"]
+            .as_str()
+            .and_then(|k| k.rsplit_once('-'))
+        {
+            value["project_key"] = format!("{name}-<folder>").into();
+        }
+        without_times(&mut value);
+        serde_json::to_string_pretty(&value).unwrap()
+    };
+    let (record, estimate) = (read("run.json"), read("preflight_plan.json"));
+    let (names, keys) = (names.join("\n"), keys.join("\n"));
+    format!("{names}\n--- keys\n{keys}\n--- record\n{record}\n--- estimate\n{estimate}\n")
+}
+
+/// What a project gives, and what its run stores.
+async fn inspected(root: &Path, repos: &[&str]) -> [String; 2] {
     let state = tempfile::tempdir().unwrap();
     let _guards = rehearsal::zero_token_env(state.path());
     let _off = SWITCHES.map(|switch| camerata_test_env::EnvGuard::set(switch, "false"));
@@ -137,25 +204,36 @@ async fn inspected(root: &Path, repos: &[&str]) -> String {
     steady(&mut report);
     let report = serde_json::to_string_pretty(&report).unwrap();
     let told = told(&played).join("\n---\n");
-    steady_text(&format!(
-        "=== {}\n{report}\n--- told\n{told}\n",
-        repos.join(" and ")
-    ))
+    let title = repos.join(" and ");
+    [
+        steady_text(&format!("=== {title}\n{report}\n--- told\n{told}\n")),
+        steady_text(&format!("=== {title}\n{}", stored(&played.run))),
+    ]
+}
+
+/// `found` is what the file says, byte for byte.
+fn is_as_before(name: &str, found: &str) {
+    let path = fixtures().join(name);
+    if std::env::var_os("CAMERATA_RECORD").is_some() {
+        std::fs::write(&path, found).unwrap();
+    }
+    let known = std::fs::read_to_string(&path).unwrap();
+    let differs = found.lines().zip(known.lines()).find(|(a, b)| a != b);
+    assert!(
+        found == known,
+        "{name}: the first line that differs: {differs:#?}"
+    );
 }
 
 #[test]
 #[serial_test::serial(process_env)]
-fn both_switches_off_give_the_same_output_as_before() {
+fn all_switches_off_give_the_same_output_as_before() {
     rehearsal::on_a_big_stack(async move {
         let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
-        let mut found = inspected(&fixtures().join("app-database"), &["acme-parcels"]).await;
-        found += &inspected(&apps_root(), &["acme-arch-web", "acme-arch-api"]).await;
-        let path = fixtures().join("both-comparisons-off.txt");
-        if std::env::var_os("CAMERATA_RECORD").is_some() {
-            std::fs::write(&path, &found).unwrap();
-        }
-        let known = std::fs::read_to_string(&path).unwrap();
-        let differs = found.lines().zip(known.lines()).find(|(a, b)| a != b);
-        assert!(found == known, "the first line that differs: {differs:#?}");
+        let one = inspected(&fixtures().join("app-database"), &["acme-parcels"]).await;
+        let two = inspected(&apps_root(), &["acme-arch-web", "acme-arch-api"]).await;
+        let [[given, stored], [more, stored_more]] = [one, two];
+        is_as_before("both-comparisons-off.txt", &(given + &more));
+        is_as_before("comparisons-off-stored.txt", &(stored + &stored_more));
     });
 }

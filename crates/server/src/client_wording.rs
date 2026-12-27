@@ -21,6 +21,7 @@ use camerata_api_types::review_view::{WordToChange, WordToChangeField};
 use crate::ai_audit::agent_finder::reply::{
     FINDER_BUSINESS_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
 };
+use crate::client_text::ClientPaths;
 use crate::edits::ClientText;
 use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::release_gate::framework_claims::ClaimContext;
@@ -291,14 +292,40 @@ fn reviewers_own(f: &Finding, field: EditField) -> bool {
 
 /// A problem the AI speaks of by its own number.
 static PROBLEM_NUMBER: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?P<open> ?\((?P<see>see )?)?\bproblem (?P<n>\d+)\b(?P<close>\))?")
+    regex::Regex::new(r"(?P<open>\s*\((?P<see>see\s+)?)?\bproblem\s+(?P<n>\d+)\b(?P<close>\))?")
         .expect("a fixed pattern")
 });
 
+/// The names of the client's files that `report` prints and that read like a word of ours.
+pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
+    let rows = report.findings.iter().flat_map(|f| {
+        std::iter::once(f.path.as_str()).chain(f.also_locations.iter().map(|l| l.path.as_str()))
+    });
+    let places = report.conventions.iter().flat_map(|c| {
+        let options = c.options.iter().flat_map(|o| &o.places);
+        options
+            .map(|p| p.path.as_str())
+            .chain(c.finder_rows.iter().map(|r| r.path.as_str()))
+    });
+    ClientPaths::of(rows.chain(places))
+}
+
 /// `text` with every problem number replaced by the place `place_of` gives for it. A number with no
-/// place goes: with its brackets, or as "another problem" in a sentence.
-fn with_problem_places(text: &str, place_of: impl Fn(&str) -> Option<String>) -> Option<String> {
+/// place goes: with its brackets, or as "another problem" in a sentence. A number inside one of the
+/// client's own `names` is part of the name, and one inside quotation marks is part of the text the
+/// row quotes.
+fn with_problem_places(
+    text: &str,
+    names: &ClientPaths,
+    place_of: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     let new = PROBLEM_NUMBER.replace_all(text, |c: &regex::Captures<'_>| {
+        let whole = c.get(0).expect("a match");
+        let from = whole.end() - whole.as_str().trim_start().len();
+        let at = from..whole.end();
+        if names.hold(text, &at) || crate::client_text::is_quoted(text, &at) {
+            return whole.as_str().to_string();
+        }
         let open = c.name("open").map_or("", |m| m.as_str());
         let close = c.name("close").map_or("", |m| m.as_str());
         match (place_of(&c["n"]), !open.is_empty() && !close.is_empty()) {
@@ -318,6 +345,7 @@ fn with_problem_places(text: &str, place_of: impl Fn(&str) -> Option<String>) ->
 /// part of the inspection, so it is looked up among the rows of the same part. Called on the copy an
 /// export reads, never on the stored run, and never on a text the reviewer wrote.
 pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
+    let names = names_of_files(report);
     let mut places: HashMap<(String, String), String> = HashMap::new();
     for f in &report.findings {
         let of = |name| f.captures.get(name).cloned();
@@ -332,7 +360,7 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
         let place_of = |n: &str| places.get(&(piece.clone(), n.to_string())).cloned();
         let put = |text: &mut String| {
             if texts.written(text).next().is_none() {
-                if let Some(new) = with_problem_places(text, place_of) {
+                if let Some(new) = with_problem_places(text, &names, place_of) {
                     *text = new;
                 }
             }
@@ -369,9 +397,13 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
 /// Every text of `report` a client's file prints, without the engine's own notes
 /// ([`crate::client_text::without_engine_words`]). Called on the copy an export reads, so an
 /// inspection saved before those notes were gone reads the same way.
+///
+/// A word inside the name of one of the client's files stays: a text that quotes the file names it
+/// in full.
 pub(crate) fn drop_engine_words(report: &mut ScanReport) {
+    let names = names_of_files(report);
     each_text(report, &mut |_, text, _| {
-        if let Cow::Owned(new) = crate::client_text::without_engine_words(text) {
+        if let Cow::Owned(new) = crate::client_text::without_engine_words_but(text, &names) {
             *text = new;
         }
     });

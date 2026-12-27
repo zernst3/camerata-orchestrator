@@ -179,7 +179,7 @@ pub const NOT_AN_INSPECTION: &[(&str, &str)] = &[
     ),
     (
         "/api/projects/:id/product-export/progress",
-        "how far a running export is; it reads no inspection, and says null of one it does not know",
+        "how far a running export is; of the inspection it says only the id, null for an unknown one",
     ),
 ];
 
@@ -201,11 +201,19 @@ pub fn unknown_inspection(id: &str) -> String {
 pub(crate) struct InspectionQuery {
     #[serde(default)]
     pub inspection: Option<String>,
+    /// What the screen that starts an export calls it, to ask for that one and not for another
+    /// window's. Only the export and its progress read it.
+    #[serde(default)]
+    pub export: Option<String>,
 }
 
 impl InspectionQuery {
     pub(crate) fn id(&self) -> Option<&str> {
         wanted(self.inspection.as_deref())
+    }
+
+    pub(crate) fn export_name(&self) -> Option<&str> {
+        wanted(self.export.as_deref())
     }
 }
 

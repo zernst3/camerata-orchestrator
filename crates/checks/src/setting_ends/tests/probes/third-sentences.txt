@@ -1,0 +1,49 @@
+Whether the sentence of a settings difference is true, third review of issue 1808. All made up.
+=== GOOD S1 a Go program beside it reads the setting through the name of a field
+--- package.json
+{"name":"a"}
+--- .env.example
+CACHE_URI=
+--- src/a.ts
+export const c = process.env.CACHE_URL;
+--- cmd/main.go
+package main
+type Config struct { CacheURI string `split_words:"true"` }
+func main() { var c Config; envconfig.Process("", &c) }
+=== GOOD S2 a Rust program reads it in small letters
+--- package.json
+{"name":"a"}
+--- .env.example
+CACHE_URI=
+--- src/a.ts
+export const c = process.env.CACHE_URL;
+--- src/main.rs
+#[derive(Deserialize)] struct Config { cache_uri: String }
+fn main() { let c: Config = envy::from_env().unwrap(); }
+=== GOOD S3 only the README names it
+--- package.json
+{"name":"a"}
+--- .env.example
+CACHE_URI=
+--- README.md
+`CACHE_URI` is read by the proxy in front.
+--- src/a.ts
+export const c = process.env.CACHE_URL;
+=== GOOD S4 a plain case
+--- package.json
+{"name":"a"}
+--- .env.example
+CACHE_URI=
+--- src/a.ts
+export const c = process.env.CACHE_URL;
+=== GOOD S5 a Python program with pydantic
+--- package.json
+{"name":"a"}
+--- .env.example
+CACHE_URI=
+--- src/a.ts
+export const c = process.env.CACHE_URL;
+--- app/config.py
+from pydantic_settings import BaseSettings
+class Settings(BaseSettings):
+    cache_uri: str

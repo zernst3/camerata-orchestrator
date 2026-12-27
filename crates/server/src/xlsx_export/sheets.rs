@@ -476,10 +476,16 @@ fn reviewers_own(row: &FindingRow) -> Option<&'static str> {
 pub(super) fn decision_cell(row: &FindingRow) -> String {
     let decided = decision_so_far(row);
     if decided.is_empty() && !row.is_fp {
-        v::NOT_INDIVIDUALLY_REVIEWED.to_string()
+        v::nothing_decided(usize::from(is_edited(row)), 1, ["rule", "rules"])
     } else {
         decided
     }
+}
+
+/// Whether the reviewer edited the row and decided nothing: it says so instead of claiming that
+/// nobody reviewed it.
+pub(super) fn is_edited(row: &FindingRow) -> bool {
+    v::is_edited_not_decided(&row.disposition_label)
 }
 
 /// Whether the row waits for a reviewer's decision: it stands on Needs a decision, or it is a
@@ -787,8 +793,17 @@ fn effort_order(effort: &str) -> u8 {
 fn place_decision(members: &[&FindingRow]) -> String {
     let said: Vec<String> = members.iter().map(|r| decision_so_far(r)).collect();
     let decided: Vec<&String> = said.iter().filter(|d| !d.is_empty()).collect();
+    let edited = members.iter().filter(|r| is_edited(r)).count();
+    // Two problems under one rule are two problems, not two rules.
+    let rules: std::collections::BTreeSet<&str> =
+        members.iter().map(|r| r.counted_rule_id()).collect();
+    let words = if rules.len() == members.len() {
+        ["rule", "rules"]
+    } else {
+        ["problem", "problems"]
+    };
     if decided.is_empty() {
-        return v::NOT_INDIVIDUALLY_REVIEWED.to_string();
+        return v::nothing_decided(edited, said.len(), words);
     }
     let alike = decided.iter().all(|d| **d == *decided[0]);
     if decided.len() == said.len() {
@@ -803,15 +818,7 @@ fn place_decision(members: &[&FindingRow]) -> String {
     } else {
         v::DECIDED.to_string()
     };
-    // Two problems under one rule are two problems, not two rules.
-    let rules: std::collections::BTreeSet<&str> =
-        members.iter().map(|r| r.counted_rule_id()).collect();
-    let words = if rules.len() == members.len() {
-        ["rule", "rules"]
-    } else {
-        ["problem", "problems"]
-    };
-    v::partly_decided(decided.len(), said.len(), words, &state)
+    v::partly_decided(decided.len(), edited, said.len(), words, &state)
 }
 
 /// "What to do here" of a place: the text of the row whose heading the sheet prints, then what the

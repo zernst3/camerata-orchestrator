@@ -840,7 +840,8 @@ pub(crate) fn defect_headline(detail: &str, fallback: &str) -> String {
         None => trimmed.len(),
     };
     let mut headline = trimmed[..end].trim().to_string();
-    if !headline.ends_with(['.', '!', '?']) {
+    // A colon leads to the list that follows under More detail: a full stop after it is no end.
+    if !headline.ends_with(['.', '!', '?', ':']) {
         headline.push('.');
     }
     headline
@@ -851,14 +852,15 @@ pub(crate) fn defect_headline(detail: &str, fallback: &str) -> String {
 /// is never cut inside a sentence.
 pub(crate) const HEADLINE_LENGTH_CAP: usize = 200;
 
-/// Where a long text without a real sentence end can still end: the first line break, or the first
-/// period followed by a space outside code and brackets, whatever the next word starts with.
+/// Where a long text without a real sentence end can still end: the first line break before a blank
+/// line or a list, or the first period followed by a space outside code and brackets, whatever the
+/// next word starts with. Any other line break only wraps the sentence.
 fn soft_boundary(s: &str) -> Option<usize> {
     let mut paren_depth: i32 = 0;
     let mut in_code = false;
     for (i, c) in s.char_indices() {
         match c {
-            '\n' => return Some(i),
+            '\n' if ends_a_block(&s[i + 1..]) => return Some(i),
             '`' => in_code = !in_code,
             '(' if !in_code => paren_depth += 1,
             ')' if !in_code => paren_depth = (paren_depth - 1).max(0),
@@ -873,6 +875,18 @@ fn soft_boundary(s: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Whether the line before `rest` ends its paragraph: a blank line or the first entry of a list
+/// follows.
+fn ends_a_block(rest: &str) -> bool {
+    let next = rest.lines().next().unwrap_or_default().trim();
+    let number = next.trim_start_matches(|c: char| c.is_ascii_digit());
+    next.is_empty()
+        || ["- ", "* ", "+ ", "\u{2022} "]
+            .iter()
+            .any(|bullet| next.starts_with(bullet))
+        || (number.len() < next.len() && (number.starts_with(". ") || number.starts_with(") ")))
 }
 
 /// Known sentence-internal abbreviations whose own period must never be mistaken for a

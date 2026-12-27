@@ -179,7 +179,7 @@ pub(crate) fn overlay_of(
         &crate::client_wording::with_client_reasons(state.decisions.list(id), &texts),
         &state.edits.list(id),
         &state.edits.added(id),
-        &crate::conventions::rulings_for_run(&state.decisions.standards(id), inspection),
+        &crate::conventions::rulings_ever_for_run(&state.decisions.standards(id), inspection),
         rules,
     )
     .with_engine_check(

@@ -137,6 +137,7 @@ pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
+pub mod more_ends;
 mod native_units;
 pub mod network_wait;
 pub mod notify;
@@ -3494,6 +3495,10 @@ pub(crate) async fn start_audit_job(
                         {
                             store.add_note(&notice);
                         }
+                        // And the other comparisons of two ends (#1808).
+                        if let Some(notice) = store.hold_more_ends(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
@@ -3607,6 +3612,11 @@ pub(crate) async fn start_audit_job(
                     project_id: project_id.clone(),
                     pin: engine_pin,
                     rules: corpus.as_ref(),
+                })
+                .and_then(|store| {
+                    store
+                        .start_more_ends(run_controls.more_ends)
+                        .map(|()| store)
                 }) {
                     Ok(store) => {
                         if let Some(p) = &prior {
@@ -3997,6 +4007,12 @@ pub(crate) async fn start_audit_job(
             }
             // The same for the app and its database.
             for line in crate::app_database::note_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
+            // And for the other comparisons of two ends (#1808), which only the operator sees.
+            for line in review_controls.operator_lines.take() {
                 if let Some(store) = &run_store {
                     store.add_note(&line);
                 }
@@ -4690,12 +4706,12 @@ async fn export_audit_report(
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
     // the PDF exactly as it refuses the zip. Only the PDF is returned.
-    let gated = match gated_release(
+    let gated = match Box::pin(gated_release(
         &reviewed,
         &rules,
         &req.options,
         &crate::export_progress::Progress::none(),
-    )
+    ))
     .await
     {
         Ok(gated) => gated,
@@ -5149,7 +5165,7 @@ fn reviewed_before_recheck(
         &decisions,
         &edits,
         &added,
-        &crate::conventions::rulings_for_run(&state.decisions.standards(project_id), &run_id),
+        &crate::conventions::rulings_ever_for_run(&state.decisions.standards(project_id), &run_id),
         rules.as_ref(),
     )
     .with_engine_check(
@@ -5248,14 +5264,21 @@ fn shared_owner_slug(repos: &[String]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// `GET /api/projects/:id/product-export/progress`: where the export of the inspection named is,
-/// or `null` when none runs (#1715). It reads nothing of the project.
+/// `GET /api/projects/:id/product-export/progress`: which saved inspection the question is about,
+/// and where its export is while one runs (#1715). It reads no report.
 async fn product_export_progress(
     State(state): State<AppState>,
     Path(id): Path<String>,
     axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
-) -> Json<Option<camerata_api_types::export_progress::ExportProgress>> {
-    Json(state.exports_running.of(&id, q.id()))
+) -> Json<camerata_api_types::export_progress::InspectionExports> {
+    let inspection = state.inspections.named(&id, q.id()).map(|named| named.id);
+    let running = inspection
+        .as_deref()
+        .and_then(|it| state.exports_running.of(&id, it, q.export_name()));
+    Json(camerata_api_types::export_progress::InspectionExports {
+        inspection,
+        running,
+    })
 }
 
 /// `POST /api/projects/:id/product-export` — the primary export button's target: a ZIP
@@ -5286,9 +5309,15 @@ async fn export_product(
         )
             .into_response();
     };
-    // Listed until this handler ends, however it ends.
-    let running = state.exports_running.begin(&id, q.id());
-    let progress = running.progress();
+    // Listed until this handler ends, however it ends, and by the inspection's own id: a new
+    // inspection is the latest from the moment it is saved, and this export is not its own.
+    let running = state
+        .inspections
+        .named(&id, q.id())
+        .map(|named| state.exports_running.begin(&id, &named.id, q.export_name()));
+    let progress = running
+        .as_ref()
+        .map_or_else(crate::export_progress::Progress::none, |r| r.progress());
     // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
     // from guesses.
     if state.decisions.is_corrupt(&id) {
@@ -5367,7 +5396,7 @@ async fn export_product(
             Ok(reviewed) => reviewed,
             Err(response) => return response,
         };
-    let released = match gated_release(&reviewed, &rules, &req.options, &progress).await {
+    let released = match Box::pin(gated_release(&reviewed, &rules, &req.options, &progress)).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
     };
