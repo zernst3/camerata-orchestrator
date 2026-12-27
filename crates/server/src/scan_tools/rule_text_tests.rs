@@ -258,6 +258,36 @@ fn every_place_left_out_is_counted_in_one_note_for_each_check() {
     assert_eq!(lines, [notes[0].message.clone()]);
 }
 
+/// The heading of a line follows from what the line says: places left out are not a tool that did
+/// not run.
+#[test]
+fn a_line_about_the_tools_says_which_kind_of_line_it_is() {
+    use crate::report_export::{tool_coverage_notes, ToolNoteKind};
+    let note = |tool: &str, message: &str, tool_failed| crate::onboard::CoverageNote {
+        tool: tool.to_string(),
+        message: message.to_string(),
+        repo: Some("me/app".to_string()),
+        tool_failed,
+    };
+    for repos in [1, 2] {
+        for (tool, failed, kind) in [
+            (RULE_TEXT_NOTE_TOOL, false, ToolNoteKind::LeftPlacesOut),
+            (
+                crate::scan_mirror::MIRROR_NOTE_TOOL,
+                false,
+                ToolNoteKind::LeftPlacesOut,
+            ),
+            ("eslint", true, ToolNoteKind::DidNotRun),
+        ] {
+            let lines = tool_coverage_notes(&[note(tool, "3 places left out.", failed)], repos);
+            assert!(!lines.is_empty(), "{tool}");
+            for line in lines {
+                assert_eq!(line.kind, kind, "{tool}, {repos} repos: {}", line.text);
+            }
+        }
+    }
+}
+
 /// Every row about security, access, secrets, injection, money or data loss reaches a reader.
 #[test]
 fn a_row_of_a_weighty_rule_is_held_where_a_style_row_is_left_out() {

@@ -11,6 +11,7 @@ use rust_xlsxwriter::{Color, Format, FormatAlign, FormatUnderline, Workbook, Xls
 
 use super::vocabulary::{self as v};
 use super::{CappedSheet, Formats};
+use crate::client_text::without_code_marks;
 
 /// Excel allows 65,530 hyperlinks on one sheet; past this many a link is written as its text.
 pub(super) const LINKS_PER_SHEET_MAX: usize = 60_000;
@@ -44,6 +45,17 @@ impl Cell {
         Self::Wrap(s.into())
     }
 
+    /// Whether the cell shows nothing.
+    fn is_blank(&self) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Text(s) | Self::Wrap(s) | Self::Mono(s) | Self::Severity(s) => {
+                s.trim().is_empty()
+            }
+            Self::Num(_) | Self::Link { .. } => false,
+        }
+    }
+
     pub(super) fn link(sheet: &str, row: u32, text: impl Into<String>) -> Self {
         Self::Link {
             sheet: sheet.to_string(),
@@ -59,6 +71,8 @@ pub(super) struct Col {
     pub header: String,
     pub width: f64,
     pub technical: bool,
+    /// Left out of the sheet when no row has a value in it ([`Table::leave_out_unused`]).
+    pub only_when_used: bool,
 }
 
 impl Col {
@@ -67,6 +81,7 @@ impl Col {
             header: header.to_string(),
             width,
             technical: false,
+            only_when_used: false,
         }
     }
 
@@ -75,6 +90,15 @@ impl Col {
             header: header.to_string(),
             width,
             technical: true,
+            only_when_used: false,
+        }
+    }
+
+    /// The column, left out of the sheet when no row has a value in it.
+    pub(super) fn only_when_used(self) -> Self {
+        Self {
+            only_when_used: true,
+            ..self
         }
     }
 }
@@ -114,6 +138,32 @@ impl Table {
             header_note: None,
             frozen_cols: 1,
             collapse_technical: true,
+        }
+    }
+
+    /// Leaves out each column marked [`Col::only_when_used`] that has no value in any row: an
+    /// empty column asks the reader to look for something that is not there.
+    pub(super) fn leave_out_unused(&mut self) {
+        let keep: Vec<bool> = self
+            .cols
+            .iter()
+            .enumerate()
+            .map(|(i, col)| {
+                !col.only_when_used
+                    || self
+                        .rows
+                        .iter()
+                        .any(|row| row.get(i).is_some_and(|cell| !cell.is_blank()))
+            })
+            .collect();
+        if keep.iter().all(|k| *k) {
+            return;
+        }
+        let mut at = keep.iter();
+        self.cols.retain(|_| *at.next().unwrap_or(&true));
+        for row in &mut self.rows {
+            let mut at = keep.iter();
+            row.retain(|_| *at.next().unwrap_or(&true));
         }
     }
 
@@ -249,10 +299,10 @@ pub(super) fn write_table(
             match cell {
                 Cell::Empty => {}
                 Cell::Text(s) => {
-                    ws.write_text_with_format(r, *at, s, &text)?;
+                    ws.write_text_with_format(r, *at, &*without_code_marks(s), &text)?;
                 }
                 Cell::Wrap(s) => {
-                    ws.write_text_with_format(r, *at, s, &wrap)?;
+                    ws.write_text_with_format(r, *at, &*without_code_marks(s), &wrap)?;
                 }
                 Cell::Mono(s) => {
                     ws.write_text_with_format(r, *at, s, &mono)?;
@@ -273,6 +323,7 @@ pub(super) fn write_table(
                     row: target,
                     text: label,
                 } => {
+                    let label = &*without_code_marks(label);
                     if links < LINKS_PER_SHEET_MAX {
                         links += 1;
                         let target = if sheet == v::START_HERE {

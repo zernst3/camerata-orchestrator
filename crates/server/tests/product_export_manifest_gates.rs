@@ -343,7 +343,7 @@ fn gate7_readme_provenance_lines_equal_the_manifest_provenance() {
     assert!(parsed
         .build_lines
         .iter()
-        .any(|l| l.contains("built with: Camerata ")));
+        .any(|l| l.contains("built with: Camerata")));
 }
 
 /// The README must carry EVERY non-null value the manifest's `inspection` block carries, found

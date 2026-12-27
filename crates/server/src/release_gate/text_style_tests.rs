@@ -2,6 +2,7 @@
 //! every kind of client file, and a clean package passes. Built like the secrets tests: a real
 //! package around a stand-in PDF, and the archive checks over a real zip.
 
+use crate::client_text::ClientPaths;
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -236,7 +237,7 @@ async fn a_compiled_pdf_with_a_banned_character_in_its_text_is_found() {
     .await
     .expect("a clean package compiles");
     assert!(
-        text_style::pdf_problems("report.pdf", &clean_pdf).is_empty(),
+        text_style::pdf_problems("report.pdf", &clean_pdf, &ClientPaths::default()).is_empty(),
         "the shipped template must carry none of the characters in what it renders"
     );
     // The confidentiality line is printed at the foot of every page, so a character in it is in
@@ -253,7 +254,7 @@ async fn a_compiled_pdf_with_a_banned_character_in_its_text_is_found() {
     )
     .await
     .expect("compiles");
-    let problems = text_style::pdf_problems("report.pdf", &dirty_pdf);
+    let problems = text_style::pdf_problems("report.pdf", &dirty_pdf, &ClientPaths::default());
     assert!(
         problems.iter().any(|p| p.location.starts_with("page ")),
         "the extracted text carries the planted character: {problems:?}"
@@ -397,10 +398,15 @@ fn a_verbatim_code_field_is_not_held_to_the_text_style_in_json() {
         "snippet": code,
         "also_locations": [{ "snippet": code }]
     }]});
-    assert!(text_style::json_problems("json/inspection.json", &doc).is_empty());
+    assert!(
+        text_style::json_problems("json/inspection.json", &doc, &ClientPaths::default()).is_empty()
+    );
     // The same text in any other field is refused.
     let doc = json!({ "findings": [{ "detail": code }] });
-    assert!(!text_style::json_problems("json/inspection.json", &doc).is_empty());
+    assert!(
+        !text_style::json_problems("json/inspection.json", &doc, &ClientPaths::default())
+            .is_empty()
+    );
 }
 
 #[test]
@@ -413,9 +419,15 @@ fn a_verbatim_code_column_is_not_held_to_the_text_style_in_csv() {
         w.into_inner().expect("csv")
     };
     let clean = csv_of(["snippet", "detail"], [&code, "plain"]);
-    assert!(text_style::csv_problems("csv/all-findings.csv", &clean).is_empty());
+    assert!(
+        text_style::csv_problems("csv/all-findings.csv", &clean, &ClientPaths::default())
+            .is_empty()
+    );
     let dirty = csv_of(["snippet", "detail"], ["plain", &code]);
-    assert!(!text_style::csv_problems("csv/all-findings.csv", &dirty).is_empty());
+    assert!(
+        !text_style::csv_problems("csv/all-findings.csv", &dirty, &ClientPaths::default())
+            .is_empty()
+    );
 }
 
 #[test]
@@ -437,8 +449,8 @@ fn a_verbatim_code_column_is_not_held_to_the_text_style_in_the_workbook() {
         wb.save_to_buffer().expect("workbook")
     };
     // In the code column the text is the client's; in another column it is ours.
-    assert!(text_style::xlsx_problems("w.xlsx", &book(true)).is_empty());
-    assert!(!text_style::xlsx_problems("w.xlsx", &book(false)).is_empty());
+    assert!(text_style::xlsx_problems("w.xlsx", &book(true), &ClientPaths::default()).is_empty());
+    assert!(!text_style::xlsx_problems("w.xlsx", &book(false), &ClientPaths::default()).is_empty());
 }
 
 #[test]
@@ -453,7 +465,9 @@ fn only_a_tables_header_row_opens_a_verbatim_code_column_in_the_workbook() {
     ws.write_string(20, 0, "Code seen").expect("term");
     ws.write_string(21, 0, code.as_str()).expect("cell");
     let glossary_like = wb.save_to_buffer().expect("workbook");
-    assert!(!text_style::xlsx_problems("w.xlsx", &glossary_like).is_empty());
+    assert!(
+        !text_style::xlsx_problems("w.xlsx", &glossary_like, &ClientPaths::default()).is_empty()
+    );
     // A header on the third row (All source rows opens with two lines of its own) still counts.
     let mut wb = rust_xlsxwriter::Workbook::new();
     let ws = wb.add_worksheet();
@@ -461,7 +475,7 @@ fn only_a_tables_header_row_opens_a_verbatim_code_column_in_the_workbook() {
     ws.write_string(2, 0, "Code seen").expect("header");
     ws.write_string(3, 0, code.as_str()).expect("cell");
     let source_rows = wb.save_to_buffer().expect("workbook");
-    assert!(text_style::xlsx_problems("w.xlsx", &source_rows).is_empty());
+    assert!(text_style::xlsx_problems("w.xlsx", &source_rows, &ClientPaths::default()).is_empty());
 }
 
 /// Plant `text` on a surface, in a field that is prose (a dataset's `snippet` is the client's code
@@ -504,4 +518,131 @@ fn css_with_a_zero_is_not_a_whole_file_problem() {
         .filter(|p| p.file == "README.txt")
         .collect();
     assert!(readme.is_empty(), "{readme:?}");
+}
+
+/// Each kind of word that means something inside Camerata only, as a client met it.
+const ENGINE_WORDS: [&str; 6] = [
+    "Any visitor reads the orders (problem 4).",
+    "Possible logging of a secret. [Grounded to SEC-X-1.]",
+    "Unused import (found by eslint during this inspection; not yet part of the CI pipeline).",
+    "Camerata.security.taint log secret js",
+    "Nothing was found in non_github/orders.",
+    "Built with Camerata 0.0.0.",
+];
+
+#[test]
+fn each_word_of_the_engine_planted_on_each_surface_is_refused() {
+    for word in ENGINE_WORDS {
+        for (surface, file) in [
+            (Surface::DataJson, "PDF data (data.json)"),
+            (Surface::FindingsJson, "json/inspection.json"),
+            (Surface::DatasetJson, "json/deviations.json"),
+            (Surface::DatasetCsv, "csv/conventions.csv"),
+            (Surface::XlsxSharedString, "acme-inspection-findings.xlsx"),
+            (Surface::Readme, "README.txt"),
+        ] {
+            let mut pkg = package();
+            plant_prose(&mut pkg, surface, word);
+            let failure = failure_of(pkg);
+            let problems = style_problems(&failure.report);
+            assert!(
+                problems.iter().any(|p| p.file == file),
+                "{surface:?}: {word:?} is not refused: {problems:?}"
+            );
+        }
+    }
+}
+
+/// Words about the client's own code and names of the client's own files never hold an export.
+#[test]
+fn the_clients_own_pipeline_and_file_names_are_not_words_of_the_engine() {
+    for text in [
+        "The browser tests are not yet part of the CI pipeline.",
+        "The answer stands in exams/week 2 (problem 3).md.",
+    ] {
+        for surface in [
+            Surface::DataJson,
+            Surface::FindingsJson,
+            Surface::DatasetCsv,
+            Surface::XlsxSharedString,
+            Surface::Readme,
+        ] {
+            let mut pkg = package();
+            plant_prose(&mut pkg, surface, text);
+            let report = match release(pkg) {
+                Ok(z) => z.report,
+                Err(ReleaseError::Blocked(f)) => f.report,
+                Err(other) => panic!("{other}"),
+            };
+            let problems = style_problems(&report);
+            assert!(problems.is_empty(), "{surface:?}: {text:?}: {problems:?}");
+        }
+    }
+}
+
+#[test]
+fn code_marks_are_refused_where_nothing_sets_the_code() {
+    let text = "Bind the value with `db.query(text, [name])` instead.";
+    for (surface, refused) in [
+        (Surface::DatasetJson, true),
+        (Surface::DatasetCsv, true),
+        // The template sets these as code.
+        (Surface::DataJson, false),
+    ] {
+        let mut pkg = package();
+        plant_prose(&mut pkg, surface, text);
+        let report = match release(pkg) {
+            Ok(z) => z.report,
+            Err(ReleaseError::Blocked(f)) => f.report,
+            Err(other) => panic!("{other}"),
+        };
+        let found = style_problems(&report)
+            .iter()
+            .any(|p| p.message.contains("backticks"));
+        assert_eq!(found, refused, "{surface:?}: {:?}", style_problems(&report));
+    }
+}
+
+#[test]
+fn code_marks_in_a_cell_of_the_workbook_are_refused() {
+    let mut pkg = package();
+    pkg.xlsx = rewrite_xlsx_part(&pkg.xlsx, "xl/sharedStrings.xml", |xml| {
+        assert!(xml.contains("<t>Problem</t>"), "anti-vacuity");
+        xml.replace("<t>Problem</t>", "<t>Problem in `db.query`</t>")
+    });
+    let failure = failure_of(pkg);
+    let problems = style_problems(&failure.report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.location.starts_with("sheet") && p.message.contains("backticks")),
+        "{problems:?}"
+    );
+}
+
+/// The names come from the paths of the package's own JSON. A path that opens with one of its
+/// repositories under our owner is our leak and no folder of the client's.
+#[test]
+fn the_names_of_a_package_are_the_paths_in_its_json() {
+    let doc = json!({
+        "repos": ["orders"],
+        "findings": [
+            {"repo": "orders", "path": "src/hw (problem 3)-old.rs", "detail": "a (problem 9)"},
+            {"repo": "orders", "also_locations": [{"file": "non_github/a.rs"}]},
+        ],
+        "other": {"client_suppression_places": ["src/ex (problem 6):12"]},
+    });
+    let bytes = doc.to_string();
+    let names = text_style::client_paths(&[bytes.as_bytes(), b"not json"]);
+    let found = text_style::json_problems("json/inspection.json", &doc, &names);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].location.ends_with("detail"), "{found:?}");
+
+    let leak = json!({"repo": "orders", "path": "non_github/orders/src/a.rs"});
+    let names = text_style::client_paths(&[leak.to_string().as_bytes()]);
+    assert!(names.is_empty());
+    assert_eq!(
+        text_style::json_problems("json/inspection.json", &leak, &names).len(),
+        1
+    );
 }

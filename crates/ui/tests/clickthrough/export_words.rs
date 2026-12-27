@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::support::{Seed, SeededProject, Stack};
-use super::{export_zip, Model};
+use super::{export_zip, workbook_sheet_rows, Model};
 
 /// Two rows the clean project confirms.
 const SITES: [&str; 2] = ["sql-04", "sql-03"];
@@ -41,18 +41,39 @@ fn write_the_words(project: &SeededProject) {
     }
 }
 
-/// Every member of the package that is text, joined.
-fn package_text(zip: &[u8]) -> String {
+/// The files that print a row's explanation, beside the workbook.
+const FILES: [&str; 3] = [
+    "json/inspection.json",
+    "json/all-findings.json",
+    "csv/all-findings.csv",
+];
+
+/// The text of every member of the package that is text, by name, and of the workbook's sheet of
+/// problems.
+fn package_texts(zip: &[u8]) -> Vec<(String, String)> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).expect("a zip");
-    let mut text = String::new();
+    let mut texts = Vec::new();
     for i in 0..archive.len() {
         let mut member = archive.by_index(i).expect("a member");
-        let is_text = |name: &str| name.ends_with(".json") || name.ends_with(".csv");
-        if member.name().is_ok_and(|name| is_text(&name)) {
+        let name = member.name().expect("a name").to_string();
+        if name.ends_with(".json") || name.ends_with(".csv") {
+            let mut text = String::new();
             std::io::Read::read_to_string(&mut member, &mut text).expect("text");
+            texts.push((name, text));
         }
     }
-    text
+    let sheet = workbook_sheet_rows(zip, "All problems").concat().join("\n");
+    texts.push(("the workbook".to_string(), sheet));
+    texts
+}
+
+/// Each file that prints a row's explanation holds `text`.
+fn assert_in_every_file(texts: &[(String, String)], text: &str) {
+    for file in FILES.into_iter().chain(["the workbook"]) {
+        let held = texts.iter().find(|(name, _)| name == file);
+        let (_, held) = held.unwrap_or_else(|| panic!("{file} is in the package"));
+        assert!(held.contains(text), "{file} does not hold: {text}");
+    }
 }
 
 #[test]
@@ -86,10 +107,15 @@ fn the_reviewer_changes_one_text_accepts_the_other_and_the_package_holds_both() 
     stack.wait_for("the window closed", "T.count('#export-words-window') === 0");
 
     // The list is empty now, so the button exports at once, with nothing left to say.
-    let text = package_text(&export_zip(&stack));
-    assert!(text.contains(CHANGED), "the changed text is in the package");
-    assert!(!text.contains(TEXTS[0]), "the text it replaced is not");
-    assert!(text.contains(TEXTS[1]), "the accepted text is");
+    let texts = package_texts(&export_zip(&stack));
+    assert_in_every_file(&texts, CHANGED);
+    assert_in_every_file(&texts, TEXTS[1]);
+    for (file, text) in &texts {
+        assert!(
+            !text.contains(TEXTS[0]),
+            "{file} holds the text it replaced"
+        );
+    }
     stack.wait_for("no place left", "T.count('#export-words-left') === 0");
     stack.wait_for("no refusal", "T.count('#export-refusal') === 0");
     stack.assert_no_model_calls();
@@ -108,6 +134,6 @@ fn the_package_comes_out_with_the_words_in_it_and_the_places_are_named() {
         "T.has('#export-words-left', 'compliance')",
     );
     let zip = std::fs::read(&path).expect("the package");
-    assert!(package_text(&zip).contains(TEXTS[0]));
+    assert_in_every_file(&package_texts(&zip), TEXTS[0]);
     stack.assert_no_model_calls();
 }

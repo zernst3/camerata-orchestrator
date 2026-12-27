@@ -1607,6 +1607,33 @@ fn instantiate_remediation_a_token_falls_back_to_the_generic_bare_noun() {
 /// `.env` committed to the repo. The old template read "…contains a live `.env` file that
 /// is committed to this repository" — describing the file as containing itself. Pinned to
 /// the exact rewritten sentence so a future edit can't reintroduce either bug silently.
+/// The words a rule has for the client stand in for our own check's directive, never for what the
+/// AI or the reviewer wrote: the reviewer read theirs in the table.
+#[tokio::test]
+async fn a_rules_own_words_never_replace_the_words_of_the_ai_or_of_the_reviewer() {
+    let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let mut ours = finding("SEC-NO-RAW-SQL-CONCAT-1", "a.rs", 1, "medium");
+    ours.detail = "The export joins the name \u{2014} The name comes from a setting.".to_string();
+    let words = |f: &Finding| client_headline_and_detail(f, Some(&corpus), "", None);
+    assert!(words(&ours).0.starts_with("Your `a.rs` file"), "{ours:?}");
+    for (key, value) in [
+        (
+            crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE,
+            "1",
+        ),
+        (overlay::PROVENANCE_CAPTURE, overlay::REVIEWER_PROVENANCE),
+    ] {
+        let mut theirs = ours.clone();
+        theirs.captures.insert(key.to_string(), value.to_string());
+        let (headline, detail) = words(&theirs);
+        assert!(
+            headline.starts_with("The export joins the name"),
+            "{headline}"
+        );
+        assert!(detail.contains("The name comes from a setting"), "{detail}");
+    }
+}
+
 #[tokio::test]
 async fn w4_golden_secret_file_headline_has_no_doubled_article_and_is_not_self_referential() {
     let corpus_path = camerata_rules::corpus_path();

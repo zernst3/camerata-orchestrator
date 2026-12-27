@@ -271,16 +271,17 @@ fn starts_alike(fix: &str, said: &str) -> bool {
 }
 
 fn pdf_problems(report: &AuditReportJson, rows: &[Value]) -> Vec<Problem> {
+    // The PDF data marks code with backticks, which it sets as code; the files carry none.
     let mut at: HashMap<(Place, String), Vec<&Value>> = HashMap::new();
     for r in rows {
-        at.entry((place_of(r), text(r, "headline")))
+        at.entry((place_of(r), flat(&text(r, "headline"))))
             .or_default()
             .push(r);
     }
     let mut out = Vec::new();
     for item in &report.escalations.items {
         let place = (item.repo.clone(), item.path.clone(), item.line.to_string());
-        let why = match at.get(&(place, item.headline.clone())) {
+        let why = match at.get(&(place, flat(&item.headline))) {
             None => Some("is the heading of no problem at that place"),
             Some(own) => wrong(&item.what_to_do, own, rows, true),
         };

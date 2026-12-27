@@ -784,24 +784,64 @@ pub(crate) const NO_PREVIEW_TOOL_LINE: &str =
 /// report the app receives applies it at the seal, so the two agree.
 pub(crate) use crate::scan_tools::notes_the_ledger_backs;
 
-/// [`tool_coverage_disclosures`] over the notes of `report` that `ledger` backs and that no line
+/// What a line about the tools says, so a list of lines can head each one with what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolNoteKind {
+    /// A tool did not run, or did not finish.
+    DidNotRun,
+    /// The tools ran, and the line counts or names the places they left out.
+    LeftPlacesOut,
+    /// What a check covers, or what it could not tell. No tool failed.
+    Coverage,
+}
+
+/// One line about the tools, in the client's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolNote {
+    pub kind: ToolNoteKind,
+    pub text: String,
+}
+
+/// [`tool_coverage_notes`] over the notes of `report` that `ledger` backs and that no line
 /// for a tool that did not run already states (#1726).
+pub(crate) fn tool_coverage_notes_for(
+    report: &crate::onboard::ScanReport,
+    ledger: &crate::scan_ledger::ScanLedger,
+) -> Vec<ToolNote> {
+    let backed = notes_the_ledger_backs(&report.coverage_notes, ledger);
+    let tools = super::tool_not_run::ToolLines::of(&report.failed_passes, ledger);
+    tool_coverage_notes(&tools.notes_not_stated(&backed), report.repos.len())
+}
+
+/// The texts of [`tool_coverage_notes_for`].
 pub(crate) fn tool_coverage_disclosures_for(
     report: &crate::onboard::ScanReport,
     ledger: &crate::scan_ledger::ScanLedger,
 ) -> Vec<String> {
-    let backed = notes_the_ledger_backs(&report.coverage_notes, ledger);
-    let tools = super::tool_not_run::ToolLines::of(&report.failed_passes, ledger);
-    tool_coverage_disclosures(&tools.notes_not_stated(&backed), report.repos.len())
+    texts_of(tool_coverage_notes_for(report, ledger))
+}
+
+/// The texts of [`tool_coverage_notes`].
+#[cfg(test)]
+pub(crate) fn tool_coverage_disclosures(
+    notes: &[crate::onboard::CoverageNote],
+    repo_count: usize,
+) -> Vec<String> {
+    texts_of(tool_coverage_notes(notes, repo_count))
+}
+
+fn texts_of(notes: Vec<ToolNote>) -> Vec<String> {
+    notes.into_iter().map(|n| n.text).collect()
 }
 
 /// One line per tool with a note, in the client's words. `repo_count` is how many repositories
 /// the inspection covers: in a package of several, the private-copy notes name their repository
 /// and stay one line per repository ([`lines_by_repo`], #992).
-pub(crate) fn tool_coverage_disclosures(
+pub(crate) fn tool_coverage_notes(
     notes: &[crate::onboard::CoverageNote],
     repo_count: usize,
-) -> Vec<String> {
+) -> Vec<ToolNote> {
+    use ToolNoteKind::{Coverage, DidNotRun, LeftPlacesOut};
     let tools: std::collections::BTreeSet<&str> = notes
         .iter()
         .filter(|n| n.tool != "osv-scanner" && n.tool != crate::RULE_CORPUS_COVERAGE_TOOL)
@@ -810,57 +850,54 @@ pub(crate) fn tool_coverage_disclosures(
     tools
         .into_iter()
         .flat_map(|tool| {
-            if tool == crate::scan_mirror::MIRROR_NOTE_TOOL && repo_count > 1 {
-                // Files that could not be copied into the private copy, in a package of several
-                // repositories: one line per repository, each naming it (#992).
-                return lines_by_repo(notes, tool);
-            }
-            if tool == crate::scan_tools::RULE_TEXT_NOTE_TOOL {
-                // Not a tool and not a gap: the places left out because the rule texts call them
-                // correct, counted. Written for the reader already.
-                return if repo_count > 1 {
+            let (kind, texts) = if tool == crate::scan_mirror::MIRROR_NOTE_TOOL
+                || tool == crate::scan_tools::RULE_TEXT_NOTE_TOOL
+            {
+                // Not a tool: the files that could not be copied into the private copy the tools
+                // run on, and the places left out because the rule texts call them correct. The
+                // tools ran. Written for the reader already. In a package of several repositories
+                // one line per repository, each naming it (#992); in a package of one the note
+                // can only mean that repository.
+                let texts = if repo_count > 1 {
                     lines_by_repo(notes, tool)
                 } else {
                     vec![every_note_text(notes, tool)]
                 };
-            }
-            vec![if tool == "unrouted" {
+                (LeftPlacesOut, texts)
+            } else if tool == "unrouted" {
                 // Not a tool name a client would recognize: these notes mean "a selected
                 // check had no scan-time tool available at all".
-                NO_PREVIEW_TOOL_LINE.to_string()
+                (DidNotRun, vec![NO_PREVIEW_TOOL_LINE.to_string()])
             } else if tool == crate::FIREBASE_SCOPE_COVERAGE_TOOL {
                 // Not a tool either: the one written statement of what Firebase coverage is.
-                crate::FIREBASE_SCOPE_SENTENCE.to_string()
+                (Coverage, vec![crate::FIREBASE_SCOPE_SENTENCE.to_string()])
             } else if tool == crate::scan_tools::CLIENT_TOOLING_NOTE_TOOL {
                 // Not a tool either, and not a failure: the client's own tooling RAN, with the
                 // operator's opt-in. The note's own (client-voice) text says so.
-                client_tooling_text(notes, tool)
+                (Coverage, vec![client_tooling_text(notes, tool)])
             } else if notes
                 .iter()
                 .any(|n| n.tool == tool && crate::scan_tools::is_client_tooling_skip(n))
             {
                 // Withheld on purpose (a client engagement with no opt-in), not a tool failure:
                 // the note's own text names the step and why.
-                client_tooling_text(notes, tool)
-            } else if tool == crate::scan_mirror::MIRROR_NOTE_TOOL {
-                // Not a tool either: files that could not be copied into the private copy the
-                // tools run on. The note already names them in client words. A one-repo package
-                // keeps these words: the note can only mean that repository.
-                every_note_text(notes, tool)
-            } else if tool == crate::version_defaults::VERSION_DEFAULT_NOTE_TOOL {
+                (DidNotRun, vec![client_tooling_text(notes, tool)])
+            } else if tool == crate::version_defaults::VERSION_DEFAULT_NOTE_TOOL
+                || crate::runtime_audit::is_runtime_note_tool(tool)
+            {
                 // Not a tool either: a setting whose default depends on a version that could not
-                // be determined (#1639). The note is already written for the reader.
-                every_note_text(notes, tool)
-            } else if crate::runtime_audit::is_runtime_note_tool(tool) {
-                // Not a tool either: the runtime end-of-life and runtime vulnerability pass. Its
-                // notes are already written for the reader and name what was not checked.
-                every_note_text(notes, tool)
+                // be determined (#1639), and the runtime end-of-life and runtime vulnerability
+                // pass. The notes are already written for the reader and name what was not
+                // checked.
+                (Coverage, vec![every_note_text(notes, tool)])
             } else {
-                format!(
+                let text = format!(
                     "The {tool} static-analysis checks did not fully run in this inspection; \
                      anything they would have reported is not reflected in this report."
-                )
-            }]
+                );
+                (DidNotRun, vec![text])
+            };
+            texts.into_iter().map(move |text| ToolNote { kind, text })
         })
         .collect()
 }
