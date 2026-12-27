@@ -9,7 +9,8 @@ scripted agent, the pairing and the texts on their own, the signs on 60 ways to 
 No model was asked. The core holds: a comparison that fails never takes the findings of the parts with
 it. Four things have to change before it is on for everybody. The first and the third let the report read
 clean where nothing was compared, the second sends a reader to the wrong field and the fourth lets a
-refused comparison lock a paid inspection.
+refused comparison lock a paid inspection. A fifth is a red test that appears only when this branch and
+the next pull request are joined.
 
 ## Must-fix
 
@@ -30,6 +31,11 @@ report has no `app_server` block and ARCH-APP-SERVER-AGREE-1 reads **clean** for
 operator gets the line "nothing to compare". When I add an `openapi.yaml` to the same repository and change
 nothing else, the same scripted agent gives the high row "The app reads what the server does not send". So
 one true difference is lost. The head before found it whenever the comparison was switched on.
+
+To be fair: "clean" is also what an inspection says with the comparison switched off, because the parts are
+checked against the rule on their own. But the guide now promises "What could not be compared is counted,
+and the rule then never reads as clean." For these servers that is not true and nobody but the operator can
+tell.
 
 It is no rare case. With a plain `fetch` in the app, no server is seen in any of these:
 
@@ -56,7 +62,7 @@ generated the comparison is off and the rule reads clean. `not_listed.rs` has a 
 but the signs run first and look only at the type of a file that is not read.
 
 **What it needs:** in doubt the signs have to say yes. That costs one list for each part and the estimate
-says so. Two ways, best both:
+says so. Two changes, best both:
 
 - Say no only on proof. A repository with code in a language of servers (Go, Java, Python, PHP, Ruby, Rust,
   C#, Scala, Elixir) counts as a server unless nothing in it can answer. Only repositories of app code alone
@@ -135,3 +141,69 @@ have been delivered.
 confirmed" and the rule open, with the reason in the report and without the lock. Or a resume with the
 comparison switched off drops the second look and its failed part and keeps the lists already paid for. A
 stop at the spend limit or an outage may stay as it is, because a resume does finish it.
+
+### 5. Joined with c8721ac99 a test is red
+
+**Where:** `crates/cli/tests/rule_fit_list.rs`, `the_right_rule_is_shown_for_a_fault_in_its_own_words`.
+
+**Input:** a merge of this head into c8721ac99. Git finds no conflict and both sides build.
+
+**What happens:** the test compares the rules that no fault of their own leads to with an exact list and the
+library of the other branch is another one. ARCH-CURSOR-PAGINATION-1, ARCH-FETCH-THEN-AUTHORIZE-1,
+ARCH-NO-LEAKY-ERROR-DETAILS-1 and SUPABASE-AUTH-GETSESSION-SERVER-1 are no longer on it.
+PYTHON-TYPE-HINTS-1 has joined it: "find_singer says that it returns a Singer and returns None" is now shown
+eight other rules. The second limit breaks too: 38 of 471 faults miss their rule and `MISSED_AT_MOST` is 36.
+
+**What it needs:** whoever merges second sets the list and the number anew. The test asks for a reason when
+a rule joins the list, so PYTHON-TYPE-HINTS-1 needs a look and not only a new line.
+
+## The seven questions
+
+1. **Can it stop or spoil an inspection?** No server, no app, two apps, a server in Elixir, a list that is
+   no JSON, of another shape or missing, a second look that breaks, names no file or gives no usable answer:
+   every one ended, kept the rest and left the rule open with a reason. Only must-fix 4 stops a delivery. The
+   signs took 2 seconds for 49 MB in a slow debug build. A run paused at its limit and resumed with the
+   comparison on or off went on without paying for a list twice. "Rescan changes" was read, not run: the
+   signs look at the whole code, unchanged files are a gap and the rule reads as open, as the design says.
+2. **False rows?** Must-fix 2. Right: wrappers in both directions, a name in two places, another spelling
+   and methods (`PUT` with `PATCH`, `DELETE` with `GET` alone, `OPTIONS` left out).
+3. **Lost rows?** Must-fixes 1 and 3. `signs.rs` loses whole comparisons. `fields.rs` and `level.rs` drop no
+   row, they only change its words.
+4. **The short list.** On the 426 planted faults of the library the right rule was shown for 198 before and
+   for 390 now. 6 were shown before and are not now, see below. A judge that names a rule outside the list is
+   asked again and the name is never filed.
+5. **Off again and older inspections?** With the switch off no list is asked for, the estimate holds
+   nothing, the report has no block and the export is written. A saved inspection without the new fields
+   opens and is saved as it was. A resume keeps what the run started with.
+6. **The estimate.** The comparison is in it whenever the signs show both ends and it is asked with the same
+   signs as the run. I found no run that compares without it.
+7. **Joined with c8721ac99.** `rule_fit.rs` and `rounds.rs` fit. The third question about a single item shows
+   the same list and rules that are only a note stay out of it, through `allowed_rules`. All 109 tests of the
+   rule fit and all 181 of the comparison pass in the joined code. Only must-fix 5 is open.
+
+## Later
+
+- **Six faults lost their rule on the short list**, for ARCH-BOUNDED-LIST-READS-1, ARCH-MISSING-VALUE-1,
+  ARCH-SERVER-ENFORCED-RULES-1 (two), FIREBASE-APP-CHECK-1 and JAVASCRIPT-ASYNC-REJECTION-HANDLED-1.
+- **The fixed place of ARCH-APP-SERVER-AGREE-1 costs another rule its own.** It takes the place of the last
+  one for every finding, also of a repository without a server. In 6 of 426 faults the last one was the
+  right one (ARCH-FILTER-IN-DATABASE-1 and PYTHON-EXPLICIT-IMPORTS-1 among them). A ninth place instead of
+  the eighth would cost a few words.
+- **A stored answer "no rule fits" outlives the new list.** The key of a stored answer holds no listed
+  rules. A run that began before and is resumed now keeps an answer given without the right rule in view.
+- **One plain value weakens a missing name.** When the other side has a single value such as `ok` or
+  `message`, a name that is simply missing reads "does not show whether it stands inside".
+- **A name twice.** `data.items` and `data.total` wanted and only `items` given: the row lists "`items`,
+  `items`".
+- **The record says on when nothing was compared.** The saved record and the comparison of two runs show
+  "app and server compared: on" also when the signs switched it off.
+
+## Not checked
+
+- No real model and no real app. The trial that the owner saw was not repeated.
+- 11 of the 13 tests in `inspect_agent_finder_e2e.rs`, four preflight tests and one test of the parked rules
+  need a tool that is downloaded. My container may not fetch it, so they say nothing here. My own whole
+  inspections used the stand-in tools of the test kit. The full test suite of the build server was still
+  running for this head when I wrote this.
+- 12 tests of the saved runs fail in my container, the same 12 on this head and on the joined code. I did not
+  run them on the head before.
