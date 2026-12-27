@@ -16,6 +16,7 @@ use super::super::super::brief_text;
 use super::super::super::room::{Room, Serves};
 use super::super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceAgent, PieceLimits};
 use super::super::piece::{meter_turns, response_of, stop_class, Shared, StoredPiece};
+use super::super::scope::opened_in;
 use super::super::{checkpoint_line, store, FinderOptions};
 use super::types::{Answer, Answered, PartRecord, Question};
 use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass, UsageMeter};
@@ -344,6 +345,7 @@ impl<'a> Sheet<'a> {
     /// Settle the questions, and store the conversation when it answered all of them. One that
     /// did not is asked again by a resume.
     fn settled(&self, shared: &Shared<'_>, runs: Vec<AgentRun>, resumed: bool) -> Asked {
+        let opened = opened_in(&runs);
         let usage: Vec<_> = runs.iter().flat_map(|r| r.usage.iter().cloned()).collect();
         // A turn that did not end reviewed nothing; what came before it counts.
         let ended: Vec<AgentRun> = runs
@@ -417,6 +419,7 @@ impl<'a> Sheet<'a> {
         asked.parts.push(PartRecord {
             key: self.key.clone(),
             files: Vec::new(),
+            opened,
             resumed,
             finished,
             usage,
@@ -537,6 +540,17 @@ fn check(
     Ok(())
 }
 
+/// Whether the code quoted when the problem was found still stands at its place.
+fn old_code_stands(question: &Question, shared: &Shared<'_>) -> bool {
+    let file = shared.files.iter().find(|(p, _)| *p == question.path);
+    file.is_some_and(|(_, text)| {
+        // The files of the run hold no secrets, so the quote has to lose its own too.
+        let mut code = question.code.clone();
+        redact::redact_string(&mut code);
+        snippet_near_line(text, &code, question.line)
+    })
+}
+
 /// What the answer comes to. One that does not hold settles nothing.
 fn settle(
     question: &Question,
@@ -565,6 +579,7 @@ fn settle(
             why,
         },
         Verdict::NoLongerPresent => Answered::NoLongerPresent {
+            old_code_unchanged: old_code_stands(question, shared),
             path,
             line,
             code,

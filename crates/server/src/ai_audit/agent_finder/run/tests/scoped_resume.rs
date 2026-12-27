@@ -130,10 +130,38 @@ async fn nothing_kept_for_another_run_is_used() {
     other_rule.rules[0].directive = "Keep two things in two places.".to_string();
     let mut more_files = ask(&project, &dir);
     more_files.chosen = super::scoped::chosen(&[TWO[0], TWO[1], "src/part2/f22.rs"]);
-    for ask in [december, after_fixes, other_rule, more_files] {
+    let mut other_model = ask(&project, &dir);
+    other_model.controls.finder_model = Some("another-model".to_string());
+    let mut other_library = ask(&project, &dir);
+    other_library.library = "made-up library 2".to_string();
+    // The same library by name, with another title in it.
+    let mut other_title = ask(&project, &dir);
+    let mut changed = camerata_rules::RuleSet::default();
+    for rule in other_title.corpus.iter() {
+        let mut rule = rule.clone();
+        rule.title.push_str(" in every case");
+        changed.push(rule);
+    }
+    other_title.corpus = changed;
+    let way = || [("ARCH-WAYS-1".to_string(), "new".to_string())];
+    let mut other_option = ask(&project, &dir);
+    other_option.chosen_options = way().into();
+    let mut other_standard = ask(&project, &dir);
+    other_standard.standards = way().into();
+    for (what, ask) in [
+        ("caller", december),
+        ("kind of caller", after_fixes),
+        ("rule", other_rule),
+        ("files", more_files),
+        ("model", other_model),
+        ("library", other_library),
+        ("title of a rule", other_title),
+        ("option", other_option),
+        ("standard", other_standard),
+    ] {
         let reviewer = Arc::new(paid(1.0));
         ask.run(&reviewer).await.unwrap();
-        assert_eq!(reviewer.owed().len(), ask.chosen.len(), "{:?}", ask.caller);
+        assert_eq!(reviewer.owed().len(), ask.chosen.len(), "another {what}");
     }
 
     super::scoped::put(project.dir.path(), "src/part2/f22.rs", "fn other() {}\n");
@@ -166,4 +194,23 @@ async fn a_full_inspection_and_a_run_over_chosen_files_never_share_a_part() {
         .parts
         .iter()
         .all(|p| p.key.contains("changed:november:")));
+}
+
+/// A caller that names no folder keeps nothing, also when it is part of a run that has one.
+#[tokio::test]
+async fn without_a_folder_nothing_is_kept_inside_another_run_either() {
+    let project = Project::of_forty();
+    let outer = tempfile::tempdir().unwrap();
+    let mut ask = ask(&project, &outer);
+    ask.checkpoints = None;
+    let folder = Some(outer.path().to_path_buf());
+    crate::checkpoint::with_run_checkpoints(folder, async {
+        for _ in 0..2 {
+            let reviewer = Arc::new(paid(1.0));
+            ask.run(&reviewer).await.unwrap();
+            assert_eq!(reviewer.owed(), TWO);
+        }
+    })
+    .await;
+    assert_eq!(std::fs::read_dir(outer.path()).unwrap().count(), 0);
 }

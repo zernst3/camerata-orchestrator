@@ -161,6 +161,22 @@ const KEYS: [&str; 3] = [
     "joints:d16f08303eee",
 ];
 
+/// The brief and the limits of the first part. Both runs below go through the same code, so a
+/// change there shows only against a fixed text. When a brief or a limit is changed on purpose,
+/// this changes with it.
+const FIRST_BRIEF: (usize, &str) = (0, "");
+const FIRST_LIMITS: &str = "";
+
+fn pinned(given: &str) -> (usize, String, String) {
+    use sha2::{Digest, Sha256};
+    let (before, _) = given.split_once("\nowed ").unwrap();
+    let (brief, limits) = before.rsplit_once('\n').unwrap();
+    let digest = Sha256::digest(brief);
+    let digest = digest.iter().take(8).map(|b| format!("{b:02x}"));
+    let digest = digest.collect();
+    (brief.len(), digest, limits.to_string())
+}
+
 #[tokio::test]
 async fn a_full_inspection_is_the_planner_with_every_file_chosen() {
     use super::super::scope::Scope;
@@ -171,6 +187,10 @@ async fn a_full_inspection_is_the_planner_with_every_file_chosen() {
     let (chosen, chosen_keys, chosen_result) = recorded(Some(&scope)).await;
 
     assert_eq!(full, chosen, "the same prompts, limits and rooms");
+    let part = full.iter().find(|g| g.contains("owed [\"src/lib.rs\""));
+    let (length, digest, limits) = pinned(part.unwrap());
+    assert_eq!(limits, FIRST_LIMITS);
+    assert_eq!((length, digest.as_str()), FIRST_BRIEF);
     // A row names its part by the key.
     let rows = |r: &FinderResult| {
         let text = serde_json::to_string(&r.0).unwrap();

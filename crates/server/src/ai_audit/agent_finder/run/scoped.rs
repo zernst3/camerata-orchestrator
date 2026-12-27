@@ -24,6 +24,7 @@ pub use types::{
     Read, Refused, RuleOutcome, RuleRecord, Rules, ScopedRequest, ScopedResult, SetApart,
 };
 
+use super::super::checklist;
 use super::super::coverage::{FileState, PieceCoverage};
 use super::scope::Scope;
 use super::{FinderOptions, FinderResult};
@@ -41,7 +42,7 @@ pub async fn run_scoped(request: ScopedRequest<'_>) -> Result<ScopedResult, Refu
     let run = Box::pin(run_here(request));
     super::with_optional_finder_setup(
         setup,
-        crate::checkpoint::with_run_checkpoints(checkpoints, run),
+        crate::checkpoint::with_only_run_checkpoints(checkpoints, run),
     )
     .await
 }
@@ -83,7 +84,12 @@ fn refuse(request: &ScopedRequest<'_>, options: &FinderOptions) -> Result<(), Re
 async fn run_here(request: ScopedRequest<'_>) -> Result<ScopedResult, Refused> {
     let backend = super::backend_of(request.backend);
     let controls = request.meter.controls();
-    let options = super::options_for(controls, &request.rules.chosen_options, backend);
+    let options = FinderOptions {
+        // The comparison of the app with its server is a later step of a full inspection. Nothing
+        // here reads its lists, so the reviewer isn't asked for them.
+        app_server_lists: false,
+        ..super::options_for(controls, &request.rules.chosen_options, backend)
+    };
     refuse(&request, &options)?;
     let tree = tree::read(&request.tree).await?;
 
@@ -132,7 +138,6 @@ async fn run_here(request: ScopedRequest<'_>) -> Result<ScopedResult, Refused> {
         take_found(&mut result, found, &served);
     }
     result.files = files_read(&request, &tree, &served, &result);
-    result.context_read.retain(|path| !served.contains(path));
 
     let asked = questions::Asking {
         agent: &*agent,
@@ -147,6 +152,12 @@ async fn run_here(request: ScopedRequest<'_>) -> Result<ScopedResult, Refused> {
     result.answers = answered.answers;
     result.parts.extend(answered.parts);
     result.failed.extend(answered.failed);
+    let opened: BTreeSet<&String> = result.parts.iter().flat_map(|p| &p.opened).collect();
+    result.context_read = opened
+        .into_iter()
+        .filter(|path| in_tree.contains(path.as_str()) && !served.contains(*path))
+        .cloned()
+        .collect();
     Ok(result)
 }
 
@@ -165,8 +176,8 @@ fn mark_of(
     };
     add(&request.rules.library);
     add(&format!(
-        "{} {} {} {}",
-        options.model, options.applies_to_routing, options.rule_index, options.app_server_lists
+        "{} {} {}",
+        options.model, options.applies_to_routing, options.rule_index
     ));
     let sorted = |map: &mut dyn Iterator<Item = (&String, &String)>| {
         let lines: BTreeMap<&String, &String> = map.collect();
@@ -174,16 +185,14 @@ fn mark_of(
     };
     add(&sorted(&mut request.rules.chosen_options.iter()));
     add(&sorted(&mut request.rules.standards.iter()));
-    let rules: BTreeMap<&str, &str> = request
-        .rules
-        .rules
-        .iter()
-        .map(|r| (r.id.as_str(), r.directive.as_str()))
-        .collect();
-    for (id, directive) in rules {
-        add(id);
-        add(directive);
+    // Each rule as the run holds it, and as the reviewer reads it: the title, the severity range
+    // and the options come from the library.
+    let rules = request.rules.rules;
+    let by_id: BTreeMap<&str, _> = rules.iter().map(|r| (r.id.as_str(), r)).collect();
+    for rule in by_id.values() {
+        add(&format!("{rule:?}"));
     }
+    add(&checklist::build(rules, request.rules.corpus, files, false).render());
     add("chosen");
     for path in request
         .chosen
@@ -231,12 +240,6 @@ fn take_found(result: &mut ScopedResult, found: FinderResult, chosen: &BTreeSet<
     result.notes = extras.notes;
     result.notes.extend(extras.not_a_problem_notes);
     result.parts = extras.parts;
-    let read: BTreeSet<String> = extras
-        .coverage
-        .iter()
-        .flat_map(|c| c.context_read.iter().cloned())
-        .collect();
-    result.context_read = read.into_iter().collect();
     result.coverage = extras.coverage;
 }
 

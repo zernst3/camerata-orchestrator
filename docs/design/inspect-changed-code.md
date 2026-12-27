@@ -48,25 +48,27 @@ The branch holds the commit "Earlier inspection record ready" (#416, #417), beca
 | Spending | The caller's own meter and limit. |
 | Caller | Its kind (monthly, after the fixes, check of a fix) and its id. |
 
-**Result:** the rows in the chosen files; what was read of each chosen file; the unchanged files that were read for context; one answer per question; the rules each part answered and the ones it left open; what was used, by step; and every part that failed. `is_complete()` is true only when each chosen file was read whole, each question was answered and no part failed.
+**Result:** the rows in the chosen files; what was read of each chosen file; the unchanged files that were read for context, also between the parts and for a question; one answer per question; the rules each part answered and the ones it left open; what was used, by step; and every part that failed. `is_complete()` is true only when each chosen file was read whole, each question was answered and no part failed.
 
-**Refused before anything is spent:** the switch is off, the AI review is blocked, the limit is already reached or can't be enforced, the folder isn't at the commit, nothing was asked for.
+**Refused before anything is spent:** the switch is off, the AI review is blocked, the limit is already reached or can't be enforced, the folder isn't at the commit or isn't the root of its repository, nothing was asked for.
 
-**Questions** are a step of their own after the parts, because the check of a fix may ask and owe no file. An answer counts only when the code it quotes is where it says and the reviewer opened it, and "no longer present" also needs the old place opened. Otherwise the answer is "cannot tell". An answer never makes a row.
+**Questions** are a step of their own after the parts, because the check of a fix may ask and owe no file. An answer counts only when the code it quotes is where it says and the reviewer opened it, and "no longer present" also needs the old place opened. Otherwise the answer is "cannot tell". When the code quoted back then still stands at its old place, "no longer present" carries a mark (`old_code_unchanged`): the fix can be in a caller, so the answer can be right, and a person looks at it. An answer never makes a row.
 
 ## 2. Section 3 of 2026-12-05 against today's code
 
 | It says | Today |
 | --- | --- |
-| A full inspection is the same planner with every file chosen | Holds, and is kept: `find_repo` calls the same function without a scope. Prompts, parts, keys and rows of a full inspection stay as they are, and a test compares the two. |
+| A full inspection is the same planner with every file chosen | Holds, and is kept: `find_repo` calls the same function without a scope. Prompts, parts, keys and rows of a full inspection stay as they are, and a test compares the two. Both go through the same code, so the test also pins the keys, one whole brief and its limits. |
 | The tree is given to the reviewer, the chosen files are owed | Not so today. A part is served only its own files and the files it imports, up to 30 percent of its size. The delta path hands over the changed files alone. Section 3 below. |
 | A read state for each file from the trace | Exists (`coverage.rs`) and is reused. Reading a context file covers nothing. |
 | Rows only in owed files | Today a problem outside the part becomes a lead, then a row that needs a decision. A scoped run sets these apart. |
-| The key of a part holds the caller, the commit and the files | Today it holds the repository, a number and the file names. A scoped run puts a scope mark in front: caller, commit and a digest of files, code, rules and standards. A sheet of questions adds a digest of its own. |
+| The key of a part holds the caller, the commit and the files | Today it holds the repository, a number and the file names. A scoped run puts a scope mark in front: caller, commit and a digest of files, code, rules with their titles and options, and standards. A sheet of questions adds a digest of its own. |
 | Client lock, model input check, secret removal | Exist where the reviewer is built and where the room is filled. A scoped run goes through the same two places. |
 | Questions with a checked answer | New. A step of its own, with its own prompt. |
 
-New since then: the conventions step. It takes the way most places follow as the standard. Over a few changed files that is no evidence: one file that breaks the convention would become the convention. So the caller passes the standards of the earlier inspection. A rule without a standard keeps its correct default or the project's own choice. A pure choice without a standard is held open, never decided from the changed files.
+New since then: the lists for comparing an app with its server. A scoped run doesn't ask for them, because only a later step of a full inspection reads them.
+
+Also new: the conventions step. It takes the way most places follow as the standard. Over a few changed files that is no evidence: one file that breaks the convention would become the convention. So the caller passes the standards of the earlier inspection. A rule without a standard keeps its correct default or the project's own choice. A pure choice without a standard is held open, never decided from the changed files.
 
 ## 3. A fault between a changed and an unchanged file
 
@@ -78,14 +80,14 @@ The reviewer of a scoped run can open and search **every** file of the repositor
 
 ## 4. Resume
 
-The caller gives a folder for checkpoints. A finished part is stored under its key, so a resume pays only for what is left. The scope mark keeps lines of a full inspection, of another run or of changed code from being replayed. A failed part is named, and it is run again, in halves after a stop that would repeat. A question without an answer is asked once more and then named as open; it never counts as "no longer present".
+The caller gives a folder for checkpoints. Without one nothing is kept, also when the caller is itself part of a run. A finished part is stored under its key, so a resume pays only for what is left. The scope mark keeps lines of a full inspection, of another run or of changed code from being replayed. A failed part is named, and it is run again, in halves after a stop that would repeat. A question without an answer is asked once more and then named as open; it never counts as "no longer present".
 
 ## 5. Which files are read
 
 `reinspection/changed.rs` takes the two commits of each repository from the record of the earlier inspection (`reinspection/earlier.rs`, #416) and compares them through the existing diff map (#427) and the file walk of a full inspection. No model is called and nothing is written.
 
 - **Reasons:** changed, new, renamed from another path, changed in whitespace only and, only after the fixes, holds an original critical or high problem. The purpose is an input. Those problems come from the frozen rows of the delivered package (`reinspection/delivered.rs`, #417). A monthly inspection doesn't accept earlier problems at all.
-- **Listed and not read:** removed files, and changed files the inspection never reads (generated, binary, too large, excluded), each with the reason Coverage uses.
+- **Listed and not read:** removed files, and changed files the inspection never reads (generated, binary, too large, excluded), each with the reason Coverage uses. A file the walk leaves out without a reason (a lockfile, a link, a name that isn't text) reads "An inspection does not read this file." Only a file that the commit doesn't hold is said to be missing.
 - **Size (#450):** files and counted lines by reason beside the whole repository. Above 60 percent of the lines a full inspection is recommended.
 - **Changed in mode only:** a file whose content is the same isn't read.
 - **Rewritten history:** a commit that is gone is refused with the sentence "Rescan changes" uses. A repository without changes reads "no changes. Not read." The choice is made once and saved by the caller, so a resume reads the same files.
@@ -95,3 +97,10 @@ The caller gives a folder for checkpoints. A finished part is stored under its k
 ## 6. Estimate
 
 A pure function plans the parts of the chosen files with the same planner and prices them with the same rates, with the full inspection's estimate beside it. Reading for context isn't in the rates, which were fitted on full inspections. Questions have no rate yet: a call with up to ten of them is priced like a part that holds the files they are about.
+
+## 7. The independent review of 2026-12
+
+The review is in `docs/reviews/inspect-changed-code.md` on its own branch. Point 4 of its must-fix list and all of "Later" are done here, with a test for each change of behavior. Points 1 to 3 and the `FreezeError` sentences are in the record of the earlier inspection and belong to `claude/inspection-after-fixes`. Two points were done differently than proposed:
+
+- **"The file is not there."** The review proposed to look in the folder. A file whose name isn't text can't be found there by the name the comparison gives, so the code asks the commit's own list of files. The sentence for a missing file now reads "The commit does not hold this file.", which also holds for a file that is in the folder and was never committed.
+- **"No longer present" with the old code unchanged.** The mark doesn't depend on what the reviewer quotes. It is set whenever the old code still stands at its place, also when the answer quotes code elsewhere.

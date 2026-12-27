@@ -154,6 +154,79 @@ async fn an_answer_that_does_not_rest_on_the_code_settles_nothing() {
     );
 }
 
+/// Every file of the project has the same five lines, so a quote from any of them is right.
+#[tokio::test]
+async fn the_quoted_code_and_the_old_place_both_have_to_be_opened() {
+    const OTHER: &str = "src/part1/f11.rs";
+    let project = Project::of_forty();
+    let elsewhere = |answer: &str| json!({"n": 1, "answer": answer, "path": OTHER, "line": 3, "code": LINE_3, "why": "It is read there."});
+    let why = |reviewer: Reviewer| async {
+        let one = vec![question("p-1", FILE, 3)];
+        let result = ask(&project, one).run(&Arc::new(reviewer)).await.unwrap();
+        match answered(&result)[0] {
+            Answered::CannotTell { why } => why.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+
+    // The place of the problem was opened, the file of the quote was not.
+    let quote = elsewhere("still_present");
+    let not_opened = why(Reviewer {
+        answers_again: vec![quote.clone()],
+        ..answering(vec![quote])
+    });
+    assert_eq!(
+        not_opened.await,
+        "The reviewer did not open the code it quoted."
+    );
+
+    // The file of the quote was opened, the place of the problem was not.
+    let quote = elsewhere("no_longer_present");
+    let not_looked = why(Reviewer {
+        skips: vec![FILE.to_string()],
+        opens: vec![OTHER.to_string()],
+        answers_again: vec![quote.clone()],
+        ..answering(vec![quote])
+    });
+    assert_eq!(
+        not_looked.await,
+        "The reviewer did not open the place of the problem."
+    );
+}
+
+#[tokio::test]
+async fn no_longer_present_is_marked_when_the_old_code_still_stands_there() {
+    let project = Project::of_forty();
+    let mut replaced = question("p-2", FILE, 3);
+    replaced.code = "fn item_3() { run_unchecked(3); }".to_string();
+    let gone = |n| says(n, "no_longer_present", 3, LINE_3);
+    let reviewer = Arc::new(answering(vec![gone(1), gone(2)]));
+    let ask = ask(&project, vec![question("p-1", FILE, 3), replaced]);
+    let result = ask.run(&reviewer).await.unwrap();
+    let marked: Vec<bool> = answered(&result)
+        .into_iter()
+        .map(|a| match a {
+            Answered::NoLongerPresent {
+                old_code_unchanged, ..
+            } => *old_code_unchanged,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(marked, [true, false]);
+}
+
+#[tokio::test]
+async fn a_file_opened_for_a_question_is_named() {
+    let project = Project::of_forty();
+    let reviewer = Arc::new(Reviewer {
+        opens: vec!["src/part3/f33.rs".to_string()],
+        ..answering(vec![says(1, "still_present", 3, LINE_3)])
+    });
+    let one = vec![question("p-1", FILE, 3)];
+    let result = ask(&project, one).run(&reviewer).await.unwrap();
+    assert_eq!(result.context_read, [FILE, "src/part3/f33.rs"]);
+}
+
 #[tokio::test]
 async fn a_question_about_a_file_that_is_gone_is_not_asked() {
     let project = Project::of_forty();

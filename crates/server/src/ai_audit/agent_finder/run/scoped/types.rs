@@ -63,7 +63,7 @@ pub struct Caller {
 pub struct Rules<'a> {
     pub rules: &'a [AuditRule],
     pub corpus: &'a camerata_rules::RuleSet,
-    /// The library and its version, for the record and so that a run never resumes on another.
+    /// The library and its version, for the record. A resume compares the rules' own texts too.
     pub library: String,
     /// The project's option of each rule with options: upper-cased rule id to option id.
     pub chosen_options: HashMap<String, String>,
@@ -111,7 +111,8 @@ pub struct ScopedRequest<'a> {
     pub meter: &'a Arc<UsageMeter>,
     /// Where the rooms go and the key, when the caller's future does not carry them already.
     pub setup: Option<FinderSetup>,
-    /// The folder finished parts are kept in. `None` keeps none, so nothing can be resumed.
+    /// The folder finished parts are kept in. `None` keeps none, also inside another run, so
+    /// nothing can be resumed.
     pub checkpoints: Option<PathBuf>,
     pub caller: Caller,
 }
@@ -191,6 +192,8 @@ pub struct PartRecord {
     pub key: String,
     /// The files it owed. Empty for a conversation that owes none.
     pub files: Vec<String>,
+    /// Every file of the repository the reviewer opened in it, whole or in part, by path.
+    pub opened: Vec<String>,
     /// Whether it was paid for by an earlier attempt.
     pub resumed: bool,
     pub finished: bool,
@@ -214,6 +217,10 @@ pub enum Answered {
         line: usize,
         code: String,
         why: String,
+        /// Whether the code that was quoted when the problem was found is still at its place. The
+        /// fix can be elsewhere, for example in a caller, so the answer can be right. A person
+        /// looks at it before anyone calls the problem fixed.
+        old_code_unchanged: bool,
     },
     /// The code does not settle it, or what the reviewer quoted is not in the code.
     CannotTell { why: String },
@@ -252,7 +259,8 @@ pub struct ScopedResult {
     pub set_apart: SetApart,
     /// One entry for each chosen file.
     pub files: Vec<FileRead>,
-    /// Files that were not chosen and that the reviewer opened. Reading them covers nothing.
+    /// Files that were not chosen and that the reviewer opened, in any conversation of the run.
+    /// Reading them covers nothing.
     pub context_read: Vec<String>,
     /// One entry for each question, in their order. An answer never makes a row.
     pub answers: Vec<Answer>,
@@ -291,6 +299,7 @@ impl ScopedResult {
     }
 
     /// Whether every chosen file was read whole, every question was answered and no part failed.
+    /// An answer with [`Answered::NoLongerPresent`]'s mark still counts as one.
     pub fn is_complete(&self) -> bool {
         self.failed.iter().all(|f| f.scope_note)
             && self.files.iter().all(|f| f.read.is_whole())

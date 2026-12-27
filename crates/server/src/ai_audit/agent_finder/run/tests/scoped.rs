@@ -69,6 +69,12 @@ pub(super) struct Reviewer {
     pub opens: Vec<String>,
     /// Files it never opens by itself.
     pub skips: Vec<String>,
+    /// Files of which it reads only the first two lines.
+    pub partly: Vec<String>,
+    /// A rule it never answers.
+    pub silent_on: Option<String>,
+    /// Files the call between the parts opens.
+    pub joints_open: Vec<String>,
     /// How the part that owes the file ends.
     pub stops: Option<(String, AgentStop)>,
     /// How a turn after the first ends.
@@ -126,10 +132,10 @@ impl Reviewer {
             )];
             ScriptedAgent::new(steps).with_stop(stop).with_again(again)
         } else if !room.extra_files().is_empty() {
-            ScriptedAgent::new(vec![
-                out("problems-1.json", &json!([])),
-                out("leads-answers.json", &json!([])),
-            ])
+            let mut steps: Vec<ScriptStep> = self.joints_open.iter().map(whole).collect();
+            steps.push(out("problems-1.json", &json!([])));
+            steps.push(out("leads-answers.json", &json!([])));
+            ScriptedAgent::new(steps)
         } else {
             self.part(room, &texts, &whole)
         };
@@ -144,7 +150,13 @@ impl Reviewer {
     ) -> ScriptedAgent {
         let owed = room.piece_files();
         let read: Vec<&String> = owed.iter().filter(|p| !self.skips.contains(p)).collect();
-        let mut steps: Vec<ScriptStep> = read.iter().map(|p| whole(p)).collect();
+        let mut steps: Vec<ScriptStep> = read
+            .iter()
+            .map(|p| match self.partly.contains(p) {
+                true => read_all(p, 2),
+                false => whole(p),
+            })
+            .collect();
         steps.extend(self.opens.iter().map(whole));
         let mine = self.problems.iter().filter(|(p, _)| owed.contains(p));
         let problems: Vec<Value> = (1u32..)
@@ -167,6 +179,8 @@ impl Reviewer {
             .collect();
         let mut answers = vec![answer_clean("ARCH-ONE-1", at, 1), second];
         answers.extend(self.also.iter().cloned());
+        let silent = |a: &Value| self.silent_on.as_deref() == a["rule"].as_str();
+        answers.retain(|a| !silent(a));
         steps.extend(full_script(&[], problems, cited, answers));
         let notes: Vec<Value> = self
             .notes
@@ -238,6 +252,8 @@ pub(super) struct Ask {
     pub questions: Vec<Question>,
     pub rules: Vec<AuditRule>,
     pub corpus: camerata_rules::RuleSet,
+    pub library: String,
+    pub chosen_options: HashMap<String, String>,
     pub standards: std::collections::BTreeMap<String, String>,
     pub controls: RunControls,
     pub checkpoints: Option<PathBuf>,
@@ -265,6 +281,8 @@ impl Ask {
             questions: Vec::new(),
             rules: rules(),
             corpus: corpus(),
+            library: "made-up library 1".to_string(),
+            chosen_options: HashMap::new(),
             standards: Default::default(),
             controls: RunControls {
                 finder: super::super::super::FinderChoice::Agent,
@@ -307,8 +325,8 @@ impl Ask {
             rules: Rules {
                 rules: &self.rules,
                 corpus: &self.corpus,
-                library: "made-up library 1".to_string(),
-                chosen_options: HashMap::new(),
+                library: self.library.clone(),
+                chosen_options: self.chosen_options.clone(),
                 standards: self.standards.clone(),
             },
             questions: &self.questions,
@@ -388,6 +406,20 @@ async fn a_file_opened_for_context_is_named_and_covers_nothing() {
 }
 
 #[tokio::test]
+async fn a_file_opened_between_the_parts_is_named_too() {
+    let project = Project::of_forty();
+    let mut ask = Ask::over(&project, &FOUR);
+    ask.controls.finder_force_pieces = Some(2);
+    let reviewer = Arc::new(Reviewer {
+        joints_open: vec!["src/part2/f27.rs".to_string(), FOUR[0].to_string()],
+        ..Reviewer::default()
+    });
+    let result = ask.run(&reviewer).await.unwrap();
+    assert_eq!(result.context_read, ["src/part2/f27.rs"]);
+    assert!(result.is_complete(), "{:?}", result.failed);
+}
+
+#[tokio::test]
 async fn a_problem_in_a_file_nobody_chose_is_set_apart_and_no_row() {
     let project = Project::of_forty();
     let reviewer = Arc::new(Reviewer {
@@ -438,6 +470,61 @@ async fn a_file_the_reviewer_skips_is_sent_to_it_or_reported_as_not_read() {
 }
 
 #[tokio::test]
+async fn a_file_read_in_part_names_its_lines_and_is_not_whole() {
+    let project = Project::of_forty();
+    let reviewer = Arc::new(Reviewer {
+        partly: vec![FOUR[3].to_string()],
+        again: Some(AgentStop::TurnLimit("60 turns".to_string())),
+        ..Reviewer::default()
+    });
+    let result = Ask::over(&project, &FOUR).run(&reviewer).await.unwrap();
+    assert_eq!(result.files[3].read, Read::InPart(vec![(1, 2)]));
+    let not_read: Vec<_> = result.not_read().map(|f| f.path.as_str()).collect();
+    assert_eq!(not_read, [FOUR[3]]);
+    assert!(!result.is_complete());
+    // Also when nothing else says so.
+    let only_the_file = ScopedResult {
+        failed: Vec::new(),
+        ..result
+    };
+    assert!(!only_the_file.is_complete());
+}
+
+#[tokio::test]
+async fn a_rule_nobody_answers_leaves_the_run_incomplete_although_every_file_was_read() {
+    let project = Project::of_forty();
+    let reviewer = Arc::new(Reviewer {
+        silent_on: Some("SEC-TWO-1".to_string()),
+        ..Reviewer::default()
+    });
+    let result = Ask::over(&project, &FOUR).run(&reviewer).await.unwrap();
+    assert!(result.files.iter().all(|f| f.read == Read::InFull));
+    let open: Vec<_> = result
+        .parts
+        .iter()
+        .flat_map(|p| &p.rules)
+        .filter(|r| r.outcome == RuleOutcome::Open)
+        .map(|r| r.rule_id.as_str())
+        .collect();
+    assert_eq!(open, ["SEC-TWO-1"]);
+    assert!(!result.rules_left_open.is_empty());
+    assert!(!result.is_complete());
+}
+
+/// The comparison of the app with its server has no step here that would read the lists.
+#[tokio::test]
+async fn the_lists_of_a_full_inspection_are_not_asked_for() {
+    let project = Project::of_forty();
+    let mut ask = Ask::over(&project, &FOUR);
+    let without = Arc::new(Reviewer::default());
+    ask.run(&without).await.unwrap();
+    ask.controls.compare_app_and_server = true;
+    let with = Arc::new(Reviewer::default());
+    ask.run(&with).await.unwrap();
+    assert_eq!(with.calls()[0].brief, without.calls()[0].brief);
+}
+
+#[tokio::test]
 async fn a_chosen_file_that_cannot_be_read_is_named_and_leaves_the_run_incomplete() {
     let project = Project::of_forty();
     let root = project.dir.path();
@@ -468,7 +555,7 @@ async fn a_chosen_file_that_cannot_be_read_is_named_and_leaves_the_run_incomplet
         .collect();
     assert!(why.iter().all(|w| !w.is_empty()), "{why:?}");
     assert_eq!(why[2], crate::onboard::count::NOT_OWN_CODE);
-    assert_eq!(why[3], "The file is not there.");
+    assert_eq!(why[3], "The commit does not hold this file.");
     assert!(!result.is_complete());
 }
 
@@ -561,6 +648,12 @@ async fn nothing_is_run_when_the_request_cannot_be_met() {
         spent.run(&reviewer).await.unwrap_err(),
         Refused::LimitReached
     );
+
+    let mut no_price = ask();
+    no_price.controls.max_cost_usd = Some(1.0);
+    no_price.controls.finder_model = Some("a-model-without-a-price".to_string());
+    let why = no_price.run(&reviewer).await.unwrap_err();
+    assert!(matches!(why, Refused::LimitNotEnforceable(_)), "{why}");
 
     let mut other = ask();
     other.commit = CommitId::new(&"a".repeat(40)).unwrap();

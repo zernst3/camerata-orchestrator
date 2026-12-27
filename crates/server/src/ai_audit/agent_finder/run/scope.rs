@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::brief_text;
 use super::super::reply::Lead;
 use super::super::room::Serves;
-use super::super::Piece;
+use super::super::{AgentRun, Piece, ToolEvent};
 use super::joints::JointsReport;
-use super::piece::{PieceReport, Shared};
+use super::piece::{PieceReport, Shared, StoredPiece};
 use super::scoped::{PartRecord, RuleOutcome, RuleRecord};
 use super::{line_usage, FinderExtras};
 use crate::ai_audit::agent_finder::checklist::Effective;
@@ -169,6 +169,23 @@ pub(super) fn given_standards(scope: Option<&Scope>) -> Option<&BTreeMap<String,
         .map(|s| &s.standards)
 }
 
+/// Every file of the repository the reviewer opened in one conversation, by path.
+pub(super) fn opened_in(runs: &[AgentRun]) -> Vec<String> {
+    let opened = runs.iter().flat_map(|run| &run.trace).filter_map(|event| {
+        let ToolEvent::Read {
+            path,
+            lines_returned: 1..,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        let path = path.trim_start_matches("./");
+        (!path.starts_with("_camerata/")).then(|| path.to_string())
+    });
+    opened.collect::<BTreeSet<_>>().into_iter().collect()
+}
+
 /// Keep what the joints call used.
 pub(super) fn record_joints(
     extras: &mut FinderExtras,
@@ -180,6 +197,7 @@ pub(super) fn record_joints(
         extras.parts.push(PartRecord {
             key: key.to_string(),
             files: Vec::new(),
+            opened: opened_in(&report.runs),
             resumed: report.replayed,
             finished: report.failures.is_empty(),
             usage: report.usage.clone(),
@@ -201,6 +219,9 @@ pub(super) fn part_records(
     let cut = cut.iter().map(|line| PartRecord {
         key: line.key.clone(),
         files: Vec::new(),
+        opened: serde_json::from_str::<StoredPiece>(&line.text)
+            .map(|stored| opened_in(&stored.runs))
+            .unwrap_or_default(),
         resumed: true,
         finished: false,
         usage: vec![line_usage(line)],
@@ -213,6 +234,7 @@ pub(super) fn part_records(
             files: covered
                 .map(|c| c.files.keys().cloned().collect())
                 .unwrap_or_default(),
+            opened: opened_in(&r.runs),
             resumed: r.replayed,
             finished: r.failures.is_empty(),
             usage: r.usage.clone(),
