@@ -16,7 +16,7 @@ const TO: &str = "2222222222222222222222222222222222222222";
 
 /// The kept rows of an inspection with one problem, whose title is `title` for the client.
 fn kept(title: &str) -> (InspectionEntry, DeliveredRows, PackageRecord) {
-    let mut row = finding(REPO, "ACME-AUTH-1", "src/a.ts", 10, "high");
+    let mut row = finding(REPO, "ACME-AUTH-1", "src/a.ts", 10, "medium");
     row.detail = format!("{title}{}It is not checked.", crate::ai_audit::HEADLINE_SEP);
     row.captures
         .insert(REVIEWER_HEADLINE_CAPTURE.to_string(), title.to_string());
