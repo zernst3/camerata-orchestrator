@@ -1589,7 +1589,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 if ok {
                                     commit_dialog.set(None);
                                     // The draft holds the adoption too, or completing onboarding
-                                    // would take the rule for one nobody ticked.
+                                    // would take the rule for one nobody ticked. The table is
+                                    // drawn anew for it: a tick of this moment is kept first.
+                                    ticks_on_screen.keep();
                                     adopt_on_screen(
                                         &mut repo_selection.write(),
                                         &mut chosen.write(),
