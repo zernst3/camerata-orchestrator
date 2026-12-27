@@ -155,7 +155,7 @@ async fn a_rule_every_piece_found_not_applicable_is_recorded_so_and_a_clean_one_
 }
 
 #[tokio::test]
-async fn output_that_cannot_be_used_gets_one_repair_turn_then_the_piece_fails() {
+async fn output_unusable_in_both_attempts_gets_one_repair_turn_each_then_the_piece_fails() {
     let mut script = good_script(vec![], vec![]);
     script[2] = ScriptStep::Write {
         path: "_camerata/out/problems-1.json".to_string(),
@@ -164,7 +164,7 @@ async fn output_that_cannot_be_used_gets_one_repair_turn_then_the_piece_fails() 
     let agent = ScriptedAgent::new(script); // the repair turn writes nothing
     let (_, _, _, failed, _, _) = run(&agent).await;
     let sent = agent.messages();
-    assert_eq!(sent.len(), 1, "exactly one repair turn: {sent:?}");
+    assert_eq!(sent.len(), 2, "one repair turn an attempt: {sent:?}");
     assert!(sent[0].contains("problems-1.json"), "{}", sent[0]);
     assert!(
         failed.iter().any(|f| f.reason.contains("problems-1.json")),
@@ -333,16 +333,22 @@ async fn a_later_version_of_a_problem_at_the_same_place_is_a_correction_and_wins
 
 /// An intended change (round 2, defect 2): a problem number reused at a different place used to
 /// erase the earlier problem silently; now the later file is unusable, like a number used twice
-/// across files, so the agent is asked to write it again and, if it does not, the part fails.
+/// across files, so the agent is asked to write it again and, if it does not in two attempts, the part fails.
 #[tokio::test]
 async fn a_problem_number_reused_at_a_different_place_is_a_repair_turn_then_a_failed_part() {
-    let agent = ScriptedAgent::new(one_problem_script()).with_follow_up(
+    let again = || {
         vec![out(
             "problems-1.json",
             &json!([problem(1, "src/a.rs", 4, "low", "fn item_4() { run(4); }")]),
-        )],
-        AgentStop::Finished,
-    );
+        )]
+    };
+    // The same in both attempts: the step that uses the number again, then a repair turn that
+    // writes nothing.
+    let agent = ScriptedAgent::new(one_problem_script())
+        .with_follow_up(again(), AgentStop::Finished)
+        .with_follow_up(vec![], AgentStop::Finished)
+        .with_follow_up(again(), AgentStop::Finished)
+        .with_follow_up(vec![], AgentStop::Finished);
     let (rows, _, _, failed, _, _) = run(&agent).await;
     assert_ne!(rows.len(), 1, "never one row for two places: {rows:?}");
     assert!(
@@ -362,13 +368,17 @@ async fn a_problem_number_reused_at_a_different_place_is_a_repair_turn_then_a_fa
 }
 
 #[tokio::test]
-async fn a_stray_problems_file_that_is_not_a_problems_list_is_repaired_then_a_failed_part() {
+async fn a_stray_problems_file_that_is_not_a_problems_list_in_both_attempts_is_a_failed_part() {
     for name in ["problems_2.json", "problems-2a.json", "problems.json"] {
         let mut script = good_script(vec![], vec![]);
         script.push(out(name, &json!({"note": "nothing here"})));
         let agent = ScriptedAgent::new(script);
         let (_, _, _, failed, _, _) = run(&agent).await;
-        assert_eq!(agent.messages().len(), 1, "{name}: one repair turn");
+        assert_eq!(
+            agent.messages().len(),
+            2,
+            "{name}: one repair turn an attempt"
+        );
         assert!(
             agent.messages()[0].contains(name),
             "{name}: {:?}",
