@@ -10481,7 +10481,7 @@ checks the rules it named, priced full at `RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL`
 Both are raised by `RULE_FIT_SECOND_CALL_SHARE` (5 in 100) for the second calls about items a reply
 left open: about 2 in 100 inspections were seen to need one, rounded up because two different
 answers and a rule that was not listed are asked again too. The third call for a single id is within
-that share: 4 of 359 rule tests would have needed one. The duplicate check is priced by what 21
+that share: 4 of 359 tests of single rules would have needed one. The duplicate check is priced by what 21
 recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
 tokens. The ceiling beside the estimate uses the highest figures of any of these runs
 (`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
