@@ -98,6 +98,24 @@ fn a_page_wait_that_never_comes_true_panics_with_its_message_after_its_deadline(
     stack.wait_for_within("the review shell", "T.count('.review-shell') === 1", limit);
 }
 
+/// A page that stops answering fails the test that asked it, and says what it was asked. The call
+/// itself has no end: Chrome serves the whole run.
+#[test]
+fn a_question_the_page_never_answers_fails_in_place_of_waiting_for_ever() {
+    let stack = Stack::open(Seed::Base);
+    let never = "new Promise(() => {})";
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        stack.js_within(never, Duration::from_millis(1500));
+    }))
+    .expect_err("there is no answer");
+    let text = said(panic);
+    assert!(text.contains("the page never answered"), "{text}");
+    assert!(text.contains("Chrome itself: Ok(())"), "{text}");
+    assert!(text.contains(never), "{text}");
+    // The next question has its answer.
+    assert!(stack.js_bool("T.count('.review-shell') === 1"));
+}
+
 #[test]
 fn a_toast_the_page_showed_is_found_after_it_has_gone() {
     let stack = Stack::open(Seed::Base);

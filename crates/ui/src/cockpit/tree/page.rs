@@ -119,8 +119,12 @@ pub(super) fn use_escalation(
 }
 
 /// Sends the two scroll offsets of the table (its own box's and the page's) whenever they rest,
-/// for as long as the table is on the page. The first line it gets back is where to scroll to: the
-/// rows are drawn after the table mounts, so it tries until the box is long enough and stays so.
+/// for as long as the table is on the page. It starts by scrolling to `__FROM__`: the rows are drawn
+/// after the table mounts, so it tries until the box is long enough and stays so.
+///
+/// The place is in the script and is not sent to it. `dioxus.recv()` of the liveview build looks for
+/// its message once, 50 ms after it is asked, and never stops looking: one that is later than that
+/// freezes the page for good.
 const SCROLL_JS: &str = r#"
 const REGION = '__REGION__';
 const inner = () => {
@@ -132,7 +136,7 @@ const inner = () => {
   }
   return null;
 };
-const [top, page] = await dioxus.recv();
+const [top, page] = __FROM__;
 // The page can be a moment behind the app that asks: the table's box is waited for.
 for (let i = 0; i < 100 && !document.getElementById(REGION); i += 1) await new Promise(r => setTimeout(r, 50));
 const outer = () => {
@@ -183,10 +187,10 @@ pub(super) fn use_kept_scroll(mut scroll: Signal<(f64, f64)>, drawn: Memo<bool>)
         }
         let from = *scroll.peek();
         spawn(async move {
-            let mut eval = dioxus::document::eval(&SCROLL_JS.replace("__REGION__", TREE_REGION_ID));
-            if eval.send([from.0, from.1]).is_err() {
-                return;
-            }
+            let script = SCROLL_JS
+                .replace("__REGION__", TREE_REGION_ID)
+                .replace("__FROM__", &format!("[{}, {}]", from.0, from.1));
+            let mut eval = dioxus::document::eval(&script);
             while let Ok(at) = eval.recv::<(f64, f64)>().await {
                 scroll.set(at);
             }

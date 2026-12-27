@@ -70,6 +70,11 @@ fn workspace_root() -> PathBuf {
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long Chrome may leave one evaluation without an answer. A page that is busy answers in
+/// seconds; one that is gone never does, and its call would wait for as long as Chrome serves the
+/// run ([`SharedChrome::start`]).
+const ANSWER_LIMIT: Duration = Duration::from_secs(120);
+
 /// How often a wait looks at its condition.
 const POLL: Duration = Duration::from_millis(40);
 
@@ -2472,9 +2477,25 @@ impl Stack {
     }
 
     pub fn js(&self, expr: &str) -> Value {
-        let obj = self
-            .tab
-            .evaluate(expr, true)
+        self.js_within(expr, ANSWER_LIMIT)
+    }
+
+    /// [`Self::js`], failing when the page has not answered within `limit`.
+    pub fn js_within(&self, expr: &str, limit: Duration) -> Value {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let (tab, asked) = (self.tab.clone(), expr.to_string());
+        std::thread::spawn(move || {
+            let _ = answer.send(tab.evaluate(&asked, true));
+        });
+        let obj = answered
+            .recv_timeout(limit)
+            .unwrap_or_else(|_| {
+                let chrome = self._context.chrome.alive();
+                panic!(
+                    "the page never answered within {}s (Chrome itself: {chrome:?}):\n{expr}",
+                    limit.as_secs()
+                )
+            })
             .unwrap_or_else(|e| panic!("JS failed: {e}\n{expr}"));
         obj.value.unwrap_or(Value::Null)
     }
