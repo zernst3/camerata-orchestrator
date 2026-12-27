@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use super::evidence::{
-    CheckedBy, DirectAnswer, Evidence, FileRead, FinalFile, RecordedFix, RulesUsed, Verdict,
+    CheckedBy, DirectAnswer, Evidence, FileRead, FinalFile, RecordedFix, ReportDigest, RulesUsed,
+    Verdict,
 };
 use super::statuses::{verify, ProblemStatus, Verification};
 use crate::fix_record_agreement::RecordClaim;
@@ -18,6 +19,7 @@ use crate::reinspection::earlier::{
 };
 
 pub(crate) const REPO: &str = "acme/shop";
+pub(crate) const OTHER: &str = "acme/api";
 pub(crate) const FROM: &str = "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a";
 pub(crate) const TO: &str = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
 pub(crate) const RULES: &str = "sha256:0c0c0c0c0c0c0c0c";
@@ -33,6 +35,8 @@ pub(crate) struct Case {
     kept: Vec<(String, String, Vec<Hunk>)>,
     removed: Vec<String>,
     added: Vec<String>,
+    /// The added files of [`OTHER`], when the inspection has a second repository.
+    added_elsewhere: Vec<String>,
     pub evidence: Evidence,
 }
 
@@ -62,7 +66,9 @@ impl Case {
             kept: Vec::new(),
             removed: Vec::new(),
             added: Vec::new(),
+            added_elsewhere: Vec::new(),
             evidence: Evidence {
+                report: ReportDigest("sha256:of the final report".to_string()),
                 inspected_at: "2026-12-20T09:00:00Z".to_string(),
                 files: Vec::new(),
                 found: Vec::new(),
@@ -129,6 +135,28 @@ impl Case {
         self
     }
 
+    /// A file whose text was not handed in.
+    pub(crate) fn file_without_text(mut self, path: &str, read: FileRead) -> Self {
+        self = self.file(path, read, "");
+        self.evidence.files.last_mut().expect("the file").text = None;
+        self
+    }
+
+    /// A new file in a second repository of the inspection, read in full.
+    pub(crate) fn file_elsewhere(mut self, path: &str, text: &str) -> Self {
+        if self.added_elsewhere.is_empty() {
+            self.original.repos.push(CommitPair {
+                repo: OTHER.to_string(),
+                from: commit(FROM),
+                to: commit(TO),
+            });
+        }
+        self.added_elsewhere.push(path.to_string());
+        self = self.file(path, FileRead::InFull, text);
+        self.evidence.files.last_mut().expect("the file").repo = OTHER.to_string();
+        self
+    }
+
     /// The later inspection reported this.
     pub(crate) fn found(mut self, row: DeliveredRow) -> Self {
         self.evidence.found.push(row);
@@ -173,7 +201,11 @@ impl Case {
     }
 
     pub(crate) fn verify(&self) -> Verification {
-        let maps = BTreeMap::from([(REPO.to_string(), self.map())]);
+        let mut maps = BTreeMap::from([(REPO.to_string(), self.map())]);
+        if !self.added_elsewhere.is_empty() {
+            let other = DiffMap::for_tests(&[], &[], &self.added_elsewhere);
+            maps.insert(OTHER.to_string(), other);
+        }
         verify(&self.original, &self.delivered, &maps, &self.evidence).expect("verified")
     }
 

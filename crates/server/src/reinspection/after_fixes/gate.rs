@@ -175,7 +175,7 @@ pub fn check_page(reviewed: &Reviewed, delivered: &DeliveredRows, page: &Page) -
         );
     }
     let says_no_new = page.claim.iter().any(|s| s.contains(super::claim::NO_NEW));
-    if says_no_new && (facts.changed_not_read > 0 || facts.new.major() > 0) {
+    if says_no_new && !facts.no_new_major() {
         refuse(
             Check::ChangedCode,
             "The page says that the changed code shows no new problems, and the inspection does \
@@ -183,16 +183,15 @@ pub fn check_page(reviewed: &Reviewed, delivered: &DeliveredRows, page: &Page) -
                 .to_string(),
         );
     }
-    let says_other_rules = page
+    let says_same_rules = page
         .checked
         .iter()
-        .any(|s| s.contains("not the one of the original inspection"));
-    if facts.same_rules == says_other_rules {
+        .any(|s| s.contains("the same as in the original inspection"));
+    if facts.same_rules != says_same_rules {
         refuse(
             Check::Rules,
-            "The rule library differs from the original inspection's, and the page does not say \
-             so."
-            .to_string(),
+            "What the page says about the rules of the original inspection is not what was used."
+                .to_string(),
         );
     }
     out.extend(wording(&page_text(page), page));

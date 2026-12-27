@@ -17,7 +17,7 @@ pub const NO_NEW: &str = "the changed code shows no new ones";
 
 /// What may stand nowhere on the pages, in lower case. Each is searched inside words too, so
 /// "secure" also refuses "insecure" and "secured".
-pub const BANNED: [&str; 13] = [
+pub const BANNED: [&str; 14] = [
     "no critical problem",
     "no high problem",
     "no serious problem",
@@ -26,11 +26,12 @@ pub const BANNED: [&str; 13] = [
     "secure",
     "certif",
     "guarantee",
-    "compliant",
+    "complian",
     "passed",
     "safe",
     "signed",
     "signature",
+    "vulnerabilit",
 ];
 
 /// The banned phrases in `text`, whatever its case and line breaks.
@@ -120,6 +121,11 @@ fn counted(facts: &Facts, original: usize, at: &str) -> Vec<String> {
     out
 }
 
+/// `1 rule`, `2 rules`.
+fn rules(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "rule" } else { "rules" })
+}
+
 /// The second half, when the ruled one can't be said.
 fn new_ones(facts: &Facts) -> Vec<String> {
     let mut out = Vec::new();
@@ -147,12 +153,35 @@ fn new_ones(facts: &Facts) -> Vec<String> {
             }
         ));
     }
-    if !facts.same_rules {
+    if facts.rules_not_completed > 0 {
+        out.push(format!(
+            "{} could not be completed, so this report does not say whether the changed code has \
+             new problems of {}.",
+            rules(facts.rules_not_completed),
+            if facts.rules_not_completed == 1 {
+                "that rule"
+            } else {
+                "those rules"
+            }
+        ));
+    }
+    if !facts.same_rules && facts.rules_changed == 0 {
         out.push(
             "This inspection did not use the rules of the original inspection, so its result for \
              the changed code is not about the same rules."
                 .to_string(),
         );
+    } else if !facts.same_rules {
+        out.push(format!(
+            "{} of the original inspection {} not used as before, so the result for the changed \
+             code is not about the same rules.",
+            rules(facts.rules_changed),
+            if facts.rules_changed == 1 {
+                "was"
+            } else {
+                "were"
+            }
+        ));
     }
     if out.is_empty() {
         // Everything new was read and nothing critical or high reported, but not every original

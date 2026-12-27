@@ -74,6 +74,23 @@ async fn the_switch_decides_whether_rows_are_kept_and_changes_no_file_of_the_pac
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
+async fn an_internal_export_keeps_no_rows() {
+    if typst_missing("an_internal_export_keeps_no_rows") {
+        return;
+    }
+    let fx = fixture(&live_rules().await, |_| {}).await;
+    fx.state
+        .projects
+        .set_client_engagement(&fx.project_id, false, false)
+        .expect("an internal project");
+    exported(&fx).await;
+    let entry = fx.state.inspections.latest(&fx.project_id).expect("entry");
+    assert!(entry.package.is_some(), "the export itself is on record");
+    assert!(entry.delivered.is_empty(), "no client holds it");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
 async fn the_export_of_a_linked_inspection_names_the_delivered_one() {
     if typst_missing("the_export_of_a_linked_inspection_names_the_delivered_one") {
         return;

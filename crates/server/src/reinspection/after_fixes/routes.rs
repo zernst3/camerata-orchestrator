@@ -42,7 +42,8 @@ fn not_found() -> Response {
 }
 
 /// What the owner reads: the reviewed statuses, the counts and the claim they allow today.
-fn answer(kept: &AfterFixes) -> Response {
+/// `outdated`: they were found from another report than the inspection has now.
+fn answer(kept: &AfterFixes, outdated: bool) -> Response {
     let reviewed = kept.reviewed();
     let facts = super::facts::Facts::of(&reviewed);
     let waiting: Vec<&RowId> = reviewed
@@ -52,12 +53,14 @@ fn answer(kept: &AfterFixes) -> Response {
         .collect();
     Json(serde_json::json!({
         "ok": true,
+        "outdated": outdated,
         "problems": reviewed.problems,
         "new_problems": reviewed.new_problems(),
         "changed": kept.verification.changed,
         "waiting": waiting,
         "claim": super::claim::claim(&facts, &super::page::commit_name(&reviewed)),
         "facts": facts,
+        "not_completed": kept.verification.not_completed,
         "events": kept.events,
     }))
     .into_response()
@@ -69,7 +72,7 @@ pub(crate) async fn read(
     Path((project, inspection)): Path<(String, String)>,
 ) -> Response {
     match kept(&state, &project, &inspection) {
-        Some((kept, _)) => answer(&kept),
+        Some(found) => answer(&found.review, found.outdated),
         None => not_found(),
     }
 }
@@ -91,8 +94,9 @@ pub(crate) async fn review(
         .inspections
         .review_after_fixes(&project, &inspection, event)
     {
-        Ok(kept) => answer(&kept),
+        Ok(kept) => answer(&kept, false),
         Err(ReviewError::NoSuchReview) => not_found(),
+        Err(why @ ReviewError::Outdated) => refused(StatusCode::CONFLICT, &why.to_string()),
         Err(why @ ReviewError::Refused(_)) => {
             refused(StatusCode::UNPROCESSABLE_ENTITY, &why.to_string())
         }
@@ -107,10 +111,13 @@ pub(crate) async fn report(
     State(state): State<AppState>,
     Path((project, inspection)): Path<(String, String)>,
 ) -> Response {
-    let Some((kept, delivered)) = kept(&state, &project, &inspection) else {
+    let Some(found) = kept(&state, &project, &inspection) else {
         return not_found();
     };
-    let Some(delivered) = delivered else {
+    if found.outdated {
+        return refused(StatusCode::CONFLICT, &ReviewError::Outdated.to_string());
+    }
+    let Some(delivered) = found.delivered else {
         return refused(
             StatusCode::UNPROCESSABLE_ENTITY,
             &crate::reinspection::earlier::LinkRefusal::NothingDelivered.to_string(),
@@ -127,7 +134,7 @@ pub(crate) async fn report(
         prepared_by: options.prepared_by,
     };
     match release(
-        &kept.reviewed(),
+        &found.review.reviewed(),
         &delivered,
         &names,
         chrono::Utc::now(),
@@ -162,22 +169,30 @@ pub(crate) async fn report(
     }
 }
 
-/// The review of one inspection, and the rows its original package was delivered with.
-fn kept(
-    state: &AppState,
-    project: &str,
-    inspection: &str,
-) -> Option<(AfterFixes, Option<DeliveredRows>)> {
+/// What the routes read of one inspection.
+struct Kept {
+    review: AfterFixes,
+    /// The inspection has another report than the one the statuses were found from.
+    outdated: bool,
+    /// The rows its original package was delivered with.
+    delivered: Option<DeliveredRows>,
+}
+
+fn kept(state: &AppState, project: &str, inspection: &str) -> Option<Kept> {
     state.inspections.read(project, |entries| {
         let entry = entries.iter().find(|e| e.id == inspection)?;
-        let kept = entry.after_fixes.clone()?;
-        let original = &kept.verification.original;
+        let review = entry.after_fixes.clone()?;
+        let original = &review.verification.original;
         let delivered = entries
             .iter()
             .find(|e| e.id == original.inspection.0)
             .and_then(|e| e.delivered.iter().find(|d| d.package == original.package))
             .cloned();
-        Some((kept, delivered))
+        Some(Kept {
+            outdated: review.is_outdated(&entry.report),
+            review,
+            delivered,
+        })
     })
 }
 

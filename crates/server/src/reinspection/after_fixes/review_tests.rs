@@ -130,6 +130,46 @@ fn a_confirmation_ends_when_the_status_or_its_evidence_changes() {
 }
 
 #[test]
+fn a_confirmation_ends_when_only_its_evidence_changes() {
+    let mut review = Review::of(&case());
+    review.confirm("p1").expect("confirmed");
+    // The direct check ran again. It quotes other code, and p1 is still fixed.
+    let mut other = case();
+    other.evidence.answers[0].quote = "db.query(".to_string();
+    review.verification = other.verify();
+    assert_eq!(review.problem("p1").status, FixStatus::Fixed);
+    assert_eq!(review.waiting(), ["p1", "p2"]);
+}
+
+#[test]
+fn a_correction_the_evidence_no_longer_carries_ends() {
+    let contradicted = || case().found(row("n1", Severity::Critical, RULE, ("src/a.ts", 11), "y"));
+    let mut review = Review::of(&contradicted());
+    review.correct("p1", FixStatus::Fixed).expect("settled");
+    assert_eq!(review.problem("p1").status, FixStatus::Fixed);
+    // Found again, and this time nobody read the file in full.
+    let mut other = contradicted();
+    other.evidence.files[0].read = FileRead::InPart;
+    review.verification = other.verify();
+    assert_eq!(review.problem("p1").status, FixStatus::NotConfirmed);
+    assert!(!review.problem("p1").corrected);
+}
+
+#[test]
+fn a_problem_found_in_its_old_file_did_not_move() {
+    let mut review = Review::of(&case());
+    let refused = review.correct("p3", FixStatus::Moved);
+    assert_eq!(refused, Err(ReviewRefusal::NotMoved));
+    // Nothing was found for p1, so the owner may know better.
+    review.correct("p1", FixStatus::Moved).expect("moved");
+    // A later look finds it where it was: the old correction no longer holds.
+    let mut other = case().found(row("n1", Severity::High, RULE, ("src/a.ts", 10), "y"));
+    other.evidence.answers.clear();
+    review.verification = other.verify();
+    assert_eq!(review.problem("p1").status, FixStatus::StillOpen);
+}
+
+#[test]
 fn a_confirmation_of_what_is_no_longer_shown_is_refused() {
     let mut review = Review::of(&case());
     let old = review.problem("p1").mark;

@@ -158,7 +158,8 @@ fn same_code(a: &DeliveredPlace, b: &DeliveredPlace) -> bool {
     key.chars().count() >= SHORTEST_CODE && key == code_key(&b.code)
 }
 
-fn same_rule(wanted: &Wanted, new: &Reported) -> bool {
+/// Whether both name a rule they share.
+pub(super) fn same_rule(wanted: &Wanted, new: &Reported) -> bool {
     fn rules<'r>(row: &'r DeliveredRow, place: &'r DeliveredPlace) -> BTreeSet<&'r str> {
         row.also_rules
             .iter()

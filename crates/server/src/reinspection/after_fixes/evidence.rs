@@ -7,9 +7,12 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::fix_record_agreement::{FixRecord, RecordClaim, RecordError};
 use crate::fix_verification_start::HandOver;
+use crate::onboard::ScanReport;
 use crate::reinspection::delivered::{DeliveredRow, RowId};
 use crate::reinspection::earlier::{CommitId, EarlierInspection};
 
@@ -23,7 +26,8 @@ pub enum FileRead {
     InPart,
     NotRead,
     /// Not source code (an image, a lock file). No rule reads it, so it takes nothing away from
-    /// what the report says about the changed code.
+    /// what the report says about the changed code. The dependency check does read a lock file:
+    /// there an answer by [`CheckedBy::SameCheckAgain`] counts.
     NotCode,
 }
 
@@ -110,8 +114,8 @@ pub fn recorded_fixes(hand_over: &HandOver) -> Result<Vec<RecordedFix>, RecordEr
 pub struct RulesUsed {
     /// The digest of the rules it ran with.
     pub digest: String,
-    /// The original rules that it did not have or had with another text. `None`: nobody compared
-    /// them, so every rule counts as changed when the digest differs.
+    /// The original rules that it did not have, had switched off or had with another text. `None`:
+    /// nobody compared them, so every rule counts as changed when the digest differs.
     pub changed: Option<Vec<String>>,
 }
 
@@ -125,17 +129,67 @@ impl RulesUsed {
     /// Whether `rule` was checked as the original inspection checked it.
     #[must_use]
     pub fn has_unchanged(&self, rule: &str, original: &EarlierInspection) -> bool {
-        self.same_as(original)
-            || self
-                .changed
-                .as_ref()
-                .is_some_and(|changed| !changed.iter().any(|c| c == rule))
+        // The digest covers the whole library, not which of its rules ran. So a rule named here
+        // counts, whatever the digest says.
+        match &self.changed {
+            Some(changed) => !changed.iter().any(|c| c == rule),
+            None => self.same_as(original),
+        }
+    }
+}
+
+/// Which report the statuses were found from, as a hash of its content. An import of a rechecked
+/// run puts another report under the same inspection, and the statuses say nothing about that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ReportDigest(pub String);
+
+impl ReportDigest {
+    #[must_use]
+    pub fn of(report: &ScanReport) -> Self {
+        let mut json = serde_json::to_value(report).unwrap_or_default();
+        // Written by the check of a saved inspection when it is opened. It changes no row.
+        if let Some(ledger) = json.get_mut("ledger").and_then(Value::as_object_mut) {
+            ledger.remove("key_values");
+        }
+        let mut hash = Sha256::new();
+        hash_sorted(&json, &mut hash);
+        Self(format!("sha256:{:x}", hash.finalize()))
+    }
+}
+
+/// Feed `value` to `hash` with the keys of every object in order: a report holds maps whose order
+/// differs from one load to the next.
+fn hash_sorted(value: &Value, hash: &mut Sha256) {
+    match value {
+        Value::Object(map) => {
+            let sorted: BTreeMap<&String, &Value> = map.iter().collect();
+            hash.update(b"{");
+            for (key, value) in sorted {
+                hash.update(Value::from(key.as_str()).to_string());
+                hash.update(b":");
+                hash_sorted(value, hash);
+                hash.update(b",");
+            }
+            hash.update(b"}");
+        }
+        Value::Array(items) => {
+            hash.update(b"[");
+            for item in items {
+                hash_sorted(item, hash);
+                hash.update(b",");
+            }
+            hash.update(b"]");
+        }
+        _ => hash.update(value.to_string()),
     }
 }
 
 /// Everything the later inspection saw. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Evidence {
+    /// The report all of this was read from.
+    pub report: ReportDigest,
     /// When it finished (RFC 3339, UTC).
     pub inspected_at: String,
     pub files: Vec<FinalFile>,

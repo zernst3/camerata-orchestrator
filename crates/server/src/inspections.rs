@@ -659,11 +659,17 @@ impl InspectionStore {
         use crate::reinspection::after_fixes::{review, ReviewError};
         let mut guard = self.lock();
         let list = guard.get_mut(project_id).ok_or(ReviewError::NoSuchReview)?;
-        let kept = list
+        let entry = list
             .iter_mut()
             .find(|e| e.id == entry_id)
-            .and_then(|e| e.after_fixes.as_mut())
             .ok_or(ReviewError::NoSuchReview)?;
+        let kept = entry
+            .after_fixes
+            .as_mut()
+            .ok_or(ReviewError::NoSuchReview)?;
+        if kept.is_outdated(&entry.report) {
+            return Err(ReviewError::Outdated);
+        }
         review::check(&kept.verification, &kept.events, &event).map_err(ReviewError::Refused)?;
         kept.events.push(event);
         let after = kept.clone();

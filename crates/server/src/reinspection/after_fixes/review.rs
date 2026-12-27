@@ -4,9 +4,10 @@
 //! ever added, each with who and when. A confirmation names the exact status and evidence it was
 //! given for ([`StatusMark`]), so it stops counting when either changes.
 //!
-//! A correction may always make a status worse. It may only say Fixed where the evidence the
-//! ruling asks for is there ([`PlaceStatus::supports_fixed`]): the owner settles a contradiction,
-//! and never fills a gap in the evidence.
+//! A correction may always make a status worse, except that a problem found in its old file is not
+//! Moved. It may only say Fixed where the evidence the ruling asks for is there
+//! ([`PlaceStatus::supports_fixed`]): the owner settles a contradiction, and never fills a gap in
+//! the evidence.
 //!
 //! [`PlaceStatus::supports_fixed`]: super::statuses::PlaceStatus::supports_fixed
 
@@ -62,6 +63,8 @@ pub enum ReviewRefusal {
     Disagrees,
     #[error("It cannot be called fixed: {0}")]
     NotProven(String),
+    #[error("It was found in the file it was in before, so it did not move.")]
+    NotMoved,
     #[error("It already has this status.")]
     SameStatus,
     #[error("It is not confirmed.")]
@@ -143,8 +146,8 @@ impl Reviewed {
                         }
                         Action::Revoke => problem.confirmed = None,
                         Action::Correct { status } => {
-                            // Evidence that changed since then may no longer carry "Fixed".
-                            if *status == FixStatus::Fixed && not_proven(found).is_some() {
+                            // Evidence that changed since then may no longer carry it.
+                            if refused(found, *status).is_some() {
                                 continue;
                             }
                             problem.status = *status;
@@ -198,16 +201,29 @@ impl Reviewed {
     }
 }
 
+/// Why the evidence of `problem` does not carry a correction to `status`; `None` when it does.
+fn refused(problem: &ProblemStatus, status: FixStatus) -> Option<ReviewRefusal> {
+    match status {
+        FixStatus::Fixed => not_proven(problem).map(ReviewRefusal::NotProven),
+        // The page names where it is now, and that is not another file.
+        FixStatus::Moved => (!problem.now_at().is_empty() && !problem.only_in_other_files())
+            .then_some(ReviewRefusal::NotMoved),
+        FixStatus::StillOpen | FixStatus::Regressed | FixStatus::NotConfirmed => None,
+    }
+}
+
 /// Why `problem` can't be called fixed; `None` when the evidence carries it.
 fn not_proven(problem: &ProblemStatus) -> Option<String> {
     if problem.places.is_empty() {
         return Some("No place of it is known.".to_string());
     }
     let place = problem.places.iter().find(|p| !p.supports_fixed())?;
-    Some(match &place.outcome {
+    let why = match &place.outcome {
         super::statuses::PlaceOutcome::NotConfirmed(why) => why.sentence(),
         _ => "The problem was found at the final commit.".to_string(),
-    })
+    };
+    let other_repo = place.original.repo != problem.places[0].original.repo;
+    Some(problem.about(&place.original, &why, other_repo))
 }
 
 /// The mark of `status` with the evidence of `problem`.
@@ -255,10 +271,7 @@ pub fn check(
         Action::Revoke => Ok(()),
         Action::Correct { status } if *status == problem.status => Err(ReviewRefusal::SameStatus),
         Action::Correct { .. } if no_reason => Err(ReviewRefusal::NoReason),
-        Action::Correct {
-            status: FixStatus::Fixed,
-        } => not_proven(&problem.found).map_or(Ok(()), |why| Err(ReviewRefusal::NotProven(why))),
-        Action::Correct { .. } => Ok(()),
+        Action::Correct { status } => refused(&problem.found, *status).map_or(Ok(()), Err),
     }
 }
 

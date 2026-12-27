@@ -97,6 +97,25 @@ fn a_missing_altered_or_wrong_name_is_refused() {
     assert!(why.contains(NOT_NAMED), "{why}");
 }
 
+/// Each file is held to the name on its own, not only when another one is wrong too.
+#[test]
+fn one_file_with_another_name_is_refused_by_itself() {
+    let right = files(package(Some(named())));
+    assert!(problems(&right, Some(&named())).is_empty());
+    for (file, at) in [
+        (MANIFEST_JSON, "/inspection/earlier_inspection"),
+        (INSPECTION_JSON, "/earlier_inspection"),
+    ] {
+        let mut changed = right.clone();
+        let mut doc: Value = serde_json::from_slice(&changed[file]).expect("json");
+        doc.pointer_mut(at).expect("named")["inspection_date"] = "2026-11-03".into();
+        changed.insert(file.to_string(), doc.to_string().into_bytes());
+        let found = problems(&changed, Some(&named()));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].file, file);
+    }
+}
+
 #[test]
 fn several_repositories_are_listed_without_a_serial_comma() {
     let mut several = named();

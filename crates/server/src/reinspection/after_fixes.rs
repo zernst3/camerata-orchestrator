@@ -39,6 +39,13 @@ pub struct AfterFixes {
 }
 
 impl AfterFixes {
+    /// Whether `report` is another one than the statuses were found from. They say nothing about
+    /// it then, and neither does a confirmation of them.
+    #[must_use]
+    pub fn is_outdated(&self, report: &crate::onboard::ScanReport) -> bool {
+        self.verification.report != evidence::ReportDigest::of(report)
+    }
+
     /// The statuses with the owner's review applied.
     #[must_use]
     pub fn reviewed(&self) -> review::Reviewed {
@@ -51,6 +58,8 @@ impl AfterFixes {
 pub enum ReviewError {
     #[error("This inspection has no fixes to confirm.")]
     NoSuchReview,
+    #[error("The final inspection changed after its statuses were found. Find them again.")]
+    Outdated,
     #[error("{0}")]
     Refused(review::ReviewRefusal),
     #[error("The decision could not be saved: {0}")]

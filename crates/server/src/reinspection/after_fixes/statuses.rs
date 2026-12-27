@@ -12,15 +12,19 @@
 //! row. So a problem is only fixed when every place is.
 //!
 //! A file that was deleted can't be read. The commit itself shows that it is gone, so its fault is
-//! gone too when every changed file was read in full and none of them has the quoted code.
+//! gone too when every changed file was read in full, none of them has the quoted code and nothing
+//! new was reported there for the same rule.
 
 use serde::{Deserialize, Serialize};
 
-use super::evidence::{DirectAnswer, FileRead, RecordedFix, RulesUsed, Verdict};
+use super::evidence::{
+    repo_key, CheckedBy, DirectAnswer, FileRead, RecordedFix, ReportDigest, RulesUsed, Verdict,
+};
 use crate::fix_record_agreement::ReinspectionStatus;
 use crate::reinspection::delivered::{DeliveredDecision, RowId, Severity};
 use crate::reinspection::earlier::EarlierInspection;
 
+mod search;
 mod verify;
 
 pub use verify::{verify, VerifyRefusal};
@@ -86,7 +90,11 @@ pub enum Why {
     QuoteNotFound,
     /// The inspection reported the problem here, and the direct check says that it is gone.
     Contradicted,
-    /// The quoted code is in a changed file that nothing was reported for.
+    /// The code within reach of the place is as it was, and the direct check says that the problem
+    /// is gone. The fix can be in another place, which the owner settles.
+    CodeUnchanged,
+    /// The quoted code is in a changed file, on a line that nothing was reported for. It can be
+    /// the place's own file.
     SameCodeIn {
         path: String,
     },
@@ -94,7 +102,18 @@ pub enum Why {
     CannotTellWhichMoved,
     /// The file is gone, and not every changed file was read in full.
     FileRemovedRestNotRead,
+    /// The file is gone, and the original row quotes no code or too little to find it again.
+    FileRemovedShortCode,
+    /// The file is gone, and a changed file has a new report of the same rule.
+    FileRemovedSameRule {
+        path: String,
+    },
+    /// A changed file was handed in without its text.
+    NotSearched,
     RuleChanged {
+        rule: String,
+    },
+    RuleNotCompleted {
         rule: String,
     },
     /// The place can't be followed to the final commit.
@@ -119,6 +138,11 @@ impl Why {
                 "The inspection reported the problem here, but the direct check says it is gone."
                     .to_string()
             }
+            Self::CodeUnchanged => {
+                "The code at this place did not change, but the direct check says that the problem \
+                 is gone."
+                    .to_string()
+            }
             Self::SameCodeIn { path } => format!("The same code is in {path}."),
             Self::CannotTellWhichMoved => {
                 "The same code is in another file, but it came from more than one place."
@@ -126,6 +150,21 @@ impl Why {
             }
             Self::FileRemovedRestNotRead => {
                 "The file was removed, but not every changed file was read in full.".to_string()
+            }
+            Self::FileRemovedShortCode => {
+                "The file was removed, and the original report quotes too little code to look for \
+                 it elsewhere."
+                    .to_string()
+            }
+            Self::FileRemovedSameRule { path } => format!(
+                "The file was removed, and the inspection reported a problem of the same rule in \
+                 {path}."
+            ),
+            Self::NotSearched => {
+                "Not every changed file could be searched for this code.".to_string()
+            }
+            Self::RuleNotCompleted { rule } => {
+                format!("The rule {rule} could not be completed at the final commit.")
             }
             Self::RuleChanged { rule } => {
                 format!("The rule {rule} is not the one the original inspection used.")
@@ -144,6 +183,27 @@ pub struct At {
     pub path: String,
     /// 0 when no line is known.
     pub line: usize,
+}
+
+impl At {
+    /// `src/a.ts:10`, with the repository when a reader needs it.
+    #[must_use]
+    pub fn shown(&self, with_repo: bool) -> String {
+        let repo = if with_repo {
+            format!("{} ", self.repo)
+        } else {
+            String::new()
+        };
+        if self.line > 0 {
+            format!("{repo}{}:{}", self.path, self.line)
+        } else {
+            format!("{repo}{}", self.path)
+        }
+    }
+
+    fn same_file(&self, other: &Self) -> bool {
+        self.path == other.path && repo_key(&self.repo) == repo_key(&other.repo)
+    }
 }
 
 /// What became of one place.
@@ -177,15 +237,33 @@ pub struct PlaceStatus {
     pub reported: Vec<NewProblem>,
 }
 
+/// Whether so much was read that `answer` can carry a fix: the whole file. A check that ran again
+/// reads its own kind of file, such as a lock file, which counts as no source code.
+fn read_enough(read: Option<FileRead>, answer: Option<&DirectAnswer>) -> bool {
+    match read {
+        Some(FileRead::InFull) => true,
+        Some(FileRead::NotCode) => answer.is_some_and(|a| a.by == CheckedBy::SameCheckAgain),
+        Some(FileRead::InPart | FileRead::NotRead) | None => false,
+    }
+}
+
 impl PlaceStatus {
     /// Whether the evidence the ruling asks for is there: read in full and the direct check says
     /// that the fault is gone, or the file itself is gone. Only then may the owner call it fixed.
+    ///
+    /// For a removed file the owner may also settle what only speaks for a move: too little code
+    /// to look for, or a new report of the same rule. Every changed file was read in full then.
     #[must_use]
     pub fn supports_fixed(&self) -> bool {
         match &self.outcome {
             PlaceOutcome::Gone | PlaceOutcome::FileRemoved => true,
-            PlaceOutcome::NotConfirmed(Why::Contradicted | Why::SameCodeIn { .. }) => {
-                self.read == Some(FileRead::InFull)
+            PlaceOutcome::NotConfirmed(
+                Why::FileRemovedShortCode | Why::FileRemovedSameRule { .. },
+            ) => true,
+            PlaceOutcome::NotConfirmed(
+                Why::Contradicted | Why::CodeUnchanged | Why::SameCodeIn { .. },
+            ) => {
+                read_enough(self.read, self.answer.as_ref())
                     && self
                         .answer
                         .as_ref()
@@ -215,14 +293,44 @@ pub struct ProblemStatus {
     pub disagrees: Option<String>,
 }
 
-impl ProblemStatus {
-    /// Why it is not confirmed, by the first place that says so.
-    #[must_use]
-    pub fn why(&self) -> Option<&Why> {
-        self.places.iter().find_map(|p| match &p.outcome {
-            PlaceOutcome::NotConfirmed(why) => Some(why),
+/// Whether the fault is at one of `places` now, and each time in another file than before.
+fn only_in_other_files(places: &[PlaceStatus]) -> bool {
+    let mut open = places
+        .iter()
+        .filter_map(|p| match &p.outcome {
+            PlaceOutcome::Open { now_at } => Some((p, now_at)),
             _ => None,
         })
+        .peekable();
+    open.peek().is_some()
+        && open.all(|(p, now_at)| now_at.iter().all(|at| !at.same_file(&p.original)))
+}
+
+impl ProblemStatus {
+    /// Why it is not confirmed, by the first place that says so, and which place that is.
+    #[must_use]
+    pub fn why(&self) -> Option<(&At, &Why)> {
+        self.places.iter().find_map(|p| match &p.outcome {
+            PlaceOutcome::NotConfirmed(why) => Some((&p.original, why)),
+            _ => None,
+        })
+    }
+
+    /// `sentence` about the original place `at`, which is named when it is not the problem's
+    /// first: that is the only one a reader sees beside the headline.
+    #[must_use]
+    pub fn about(&self, at: &At, sentence: &str, with_repo: bool) -> String {
+        if self.places.first().is_some_and(|p| p.original == *at) {
+            sentence.to_string()
+        } else {
+            format!("At {}: {sentence}", at.shown(with_repo))
+        }
+    }
+
+    /// Whether the fault was found, and only in other files than before.
+    #[must_use]
+    pub fn only_in_other_files(&self) -> bool {
+        only_in_other_files(&self.places)
     }
 
     /// Where the fault is now.
@@ -272,6 +380,8 @@ pub struct ChangedFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verification {
     pub original: EarlierInspection,
+    /// The final report the statuses were found from.
+    pub report: ReportDigest,
     /// When the later inspection finished (RFC 3339, UTC).
     pub inspected_at: String,
     /// In the package's order.
@@ -279,6 +389,8 @@ pub struct Verification {
     pub new_problems: Vec<NewProblem>,
     pub changed: Vec<ChangedFile>,
     pub rules: RulesUsed,
+    /// The rules the later inspection could not complete.
+    pub not_completed: Vec<String>,
     /// Whether there is a fix record to compare with.
     pub has_fix_record: bool,
 }
@@ -286,3 +398,7 @@ pub struct Verification {
 #[cfg(test)]
 #[path = "statuses_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "looks_fixed_tests.rs"]
+mod looks_fixed_tests;

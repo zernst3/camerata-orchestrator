@@ -53,12 +53,17 @@ fn the_banned_list_is_this_one() {
             "secure",
             "certif",
             "guarantee",
-            "compliant",
+            "complian",
             "passed",
             "safe",
             "signed",
             "signature",
+            "vulnerabilit",
         ]
+    );
+    assert_eq!(
+        banned_in("GDPR compliance. No vulnerabilities."),
+        ["complian", "vulnerabilit"]
     );
     assert_eq!(
         banned_in("The code has NO\n  Critical problems"),
@@ -182,6 +187,23 @@ fn each_condition_of_the_second_half_takes_it_away() {
             "This inspection did not use the rules of the original inspection, so its result for \
              the changed code is not about the same rules.",
         ),
+        (
+            Facts {
+                same_rules: false,
+                rules_changed: 1,
+                ..all_fixed()
+            },
+            "1 rule of the original inspection was not used as before, so the result for the \
+             changed code is not about the same rules.",
+        ),
+        (
+            Facts {
+                rules_not_completed: 2,
+                ..all_fixed()
+            },
+            "2 rules could not be completed, so this report does not say whether the changed \
+             code has new problems of those rules.",
+        ),
     ] {
         assert_eq!(
             claim(&facts, AT),
@@ -239,7 +261,7 @@ fn an_original_report_with_none_or_one_reads_well() {
 #[test]
 fn no_combination_of_facts_says_too_much() {
     let mut checked = 0;
-    for bits in 0..3_usize.pow(8) {
+    for bits in 0..3_usize.pow(8) * 2 {
         let digit = |i: u32| bits / 3_usize.pow(i) % 3;
         let major = StatusCounts {
             fixed: digit(0),
@@ -262,7 +284,10 @@ fn no_combination_of_facts_says_too_much() {
             },
             changed_files: 2,
             changed_not_read: digit(6),
-            same_rules: digit(7) != 0,
+            // The last digit has three meanings: other rules, some of them, the same ones.
+            same_rules: digit(7) == 2,
+            rules_changed: usize::from(digit(7) == 1),
+            rules_not_completed: digit(8),
             ..Facts::default()
         };
         let text = say(&facts);
@@ -281,10 +306,15 @@ fn no_combination_of_facts_says_too_much() {
         );
         assert_eq!(
             text.contains(NO_NEW),
-            major.fixed > 0 && open == 0 && digit(5) == 0 && digit(6) == 0 && digit(7) != 0,
+            major.fixed > 0
+                && open == 0
+                && digit(5) == 0
+                && digit(6) == 0
+                && digit(7) == 2
+                && digit(8) == 0,
             "{text}"
         );
         checked += 1;
     }
-    assert_eq!(checked, 6561);
+    assert_eq!(checked, 13122);
 }

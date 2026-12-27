@@ -114,7 +114,12 @@ fn the_full_sentence_on_a_page_with_an_open_problem_is_refused() {
     assert_eq!(checks, [Check::Claim, Check::ChangedCode]);
     let mut part = fixed(2);
     part.evidence.files.pop();
-    let checks = tampered(&part, |p| p.claim = vec![ruled]);
+    let checks = tampered(&part, |p| p.claim = vec![ruled.clone()]);
+    assert_eq!(checks, [Check::Claim, Check::ChangedCode]);
+    // A rule that could not be completed.
+    let mut failed = row("x1", Severity::Info, "ACME-Z-1", ("", 0), "");
+    failed.kind = "not_assessed".to_string();
+    let checks = tampered(&fixed(2).found(failed), |p| p.claim = vec![ruled]);
     assert_eq!(checks, [Check::Claim, Check::ChangedCode]);
 }
 
@@ -187,6 +192,12 @@ fn another_rule_library_must_be_said_on_the_page() {
     let mut case = fixed(1);
     case.evidence.rules.digest = "sha256:feedfeedfeedfeed".to_string();
     let checks = tampered(&case, |p| {
+        p.checked[3] = "Rule library: the same as in the original inspection.".to_string();
+    });
+    assert_eq!(checks, [Check::Facts, Check::Rules]);
+    let mut off = fixed(1);
+    off.evidence.rules.changed = Some(vec!["ACME-Z-1".to_string()]);
+    let checks = tampered(&off, |p| {
         p.checked[3] = "Rule library: the same as in the original inspection.".to_string();
     });
     assert_eq!(checks, [Check::Facts, Check::Rules]);

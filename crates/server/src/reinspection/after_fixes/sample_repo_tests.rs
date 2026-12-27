@@ -107,7 +107,7 @@ async fn every_case_of_the_sample_repository_gets_its_status() {
         for (i, problem) in shop.problems.iter().enumerate() {
             let row = seen.problems.iter().find(|p| p.row.0 == format!("p{i}"));
             if problem.case == kind {
-                out.extend(row.map(|p| (p.status, p.why().cloned())));
+                out.extend(row.map(|p| (p.status, p.why().map(|(_, why)| why.clone()))));
             }
         }
         out
@@ -121,7 +121,6 @@ async fn every_case_of_the_sample_repository_gets_its_status() {
         (K::Renamed, S::Moved),
         (K::RenamedAndEdited, S::Moved),
         (K::MovedToAnotherFile, S::Moved),
-        (K::FileDeleted, S::Fixed),
         (K::RewrittenStillBad, S::StillOpen),
         (K::NoLine, S::StillOpen),
     ] {
@@ -132,6 +131,17 @@ async fn every_case_of_the_sample_repository_gets_its_status() {
             "{kind:?}: {given:?}"
         );
     }
+    // The file is gone, and a changed file has a new problem of the same rule. That can be the old
+    // one in other words, so the owner settles it.
+    assert_eq!(
+        of(K::FileDeleted),
+        [(
+            S::NotConfirmed,
+            Some(Why::FileRemovedSameRule {
+                path: "src/cart/checkout.ts".to_string()
+            })
+        )]
+    );
     // The fix is in another file. The answer could not tell, so nothing says that it is fixed.
     assert_eq!(
         of(K::FixedInAnotherFile),

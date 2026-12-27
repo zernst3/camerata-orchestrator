@@ -11,7 +11,7 @@ use super::*;
 use crate::feature_flags::Feature;
 use crate::inspections::{InspectionEntry, InspectionKind, InspectionStore};
 use crate::onboard::ScanReport;
-use crate::reinspection::after_fixes::evidence::{FileRead, Verdict};
+use crate::reinspection::after_fixes::evidence::{FileRead, ReportDigest, Verdict};
 use crate::reinspection::after_fixes::fixture::{row, Case, REPO};
 use crate::reinspection::delivered::Severity;
 
@@ -58,11 +58,20 @@ impl Fx {
             InspectionEntry::from_report(&project, report, InspectionKind::Full)
         };
         let mut first = entry("2026-11-02T10:00:00Z");
-        first.delivered = vec![case.delivered.clone()];
+        // Another package went out before it, with another row.
+        let mut older = case.delivered.clone();
+        older.package.0 = "ee".repeat(32);
+        older.rows.pop();
+        first.delivered = vec![older, case.delivered.clone()];
         let first = state.inspections.append(first).expect("saved");
         case.original.inspection.0 = first.id;
         let mut second = entry("2026-12-20T09:00:00Z");
         second.earlier = Some(case.original.clone());
+        second.report.findings = vec![crate::tests::client_package::finding(
+            REPO, "ACME-B-1", "src/b.ts", 3, "high",
+        )];
+        second.report.assign_site_keys();
+        case.evidence.report = ReportDigest::of(&second.report);
         second.after_fixes = Some(AfterFixes {
             verification: case.verify(),
             events: Vec::new(),
@@ -188,6 +197,68 @@ async fn the_report_is_refused_until_every_status_is_confirmed() {
     let (status, answer, pdf) = fx.send("POST", "/report", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(pdf.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn an_inspection_whose_report_was_replaced_needs_its_statuses_again() {
+    let fx = Fx::new();
+    assert_eq!(fx.confirm("p1").await.0, StatusCode::OK);
+    // The same report with the key values recorded when the app opened it: no row changed.
+    let entry = fx.state.inspections.get(&fx.project, &fx.inspection);
+    let entry = entry.expect("the entry");
+    let mut same = entry.report.clone();
+    same.ledger.record_key_values(Default::default());
+    let replace = |report: ScanReport| {
+        let replaced = fx.state.inspections.replace_report(&fx.inspection, report);
+        assert!(replaced.expect("saved"));
+    };
+    replace(same);
+    let (_, shown, _) = fx.send("GET", "", Value::Null).await;
+    assert_eq!(shown["outdated"], false);
+
+    let mut other = entry.report.clone();
+    other.findings.push(crate::tests::client_package::finding(
+        REPO,
+        "ACME-NEW-1",
+        "src/c.ts",
+        9,
+        "critical",
+    ));
+    replace(other);
+    let (_, shown, _) = fx.send("GET", "", Value::Null).await;
+    assert_eq!(shown["outdated"], true);
+    let (review, answer) = fx.confirm("p2").await;
+    let (report, refused, _) = fx.send("POST", "/report", Value::Null).await;
+    let says = "The final inspection changed after its statuses were found. Find them again.";
+    for (status, answer) in [(review, answer), (report, refused)] {
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(answer["message"], says);
+    }
+    // The statuses and the event that was there before are still on record.
+    let kept = fx.state.inspections.get(&fx.project, &fx.inspection);
+    let kept = kept.expect("the entry").after_fixes.expect("the review");
+    assert_eq!(kept.events.len(), 1);
+    // The digest outlives a restart: the same report reads back as the same.
+    let reopened = InspectionStore::at(fx._dir.path().to_path_buf());
+    let read = reopened.get(&fx.project, &fx.inspection).expect("it");
+    let now = fx.state.inspections.get(&fx.project, &fx.inspection);
+    assert_eq!(
+        ReportDigest::of(&read.report),
+        ReportDigest::of(&now.expect("it").report)
+    );
+}
+
+#[tokio::test]
+async fn an_event_that_could_not_be_saved_did_not_happen() {
+    let fx = Fx::new();
+    // A file where the folder was: nothing can be written there.
+    std::fs::remove_dir_all(fx._dir.path()).expect("removed");
+    std::fs::write(fx._dir.path(), b"").expect("a file");
+    let (status, answer) = fx.confirm("p1").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+    let (_, shown, _) = fx.send("GET", "", Value::Null).await;
+    assert_eq!(shown["events"], json!([]));
+    assert_eq!(shown["waiting"], json!(["p1", "p2"]));
 }
 
 #[tokio::test]

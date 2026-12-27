@@ -7,7 +7,7 @@ use super::claim::claim;
 use super::evidence::CheckedBy;
 use super::facts::{Facts, StatusCounts};
 use super::review::{Reviewed, ReviewedProblem};
-use super::statuses::{At, FixStatus, NewProblem, PlaceOutcome};
+use super::statuses::{FixStatus, NewProblem, PlaceOutcome};
 use crate::reinspection::earlier::naming::long_day;
 
 /// Critical and high problems the first two pages list. More go on the annex page.
@@ -121,19 +121,8 @@ fn status_counts(counts: &StatusCounts) -> Vec<Count> {
         .to_vec()
 }
 
-/// `src/a.ts:10`, with the repository when there is more than one.
-fn at(place: &At, several: bool) -> String {
-    let line = if place.line > 0 {
-        format!(":{}", place.line)
-    } else {
-        String::new()
-    };
-    if several {
-        format!("{} {}{line}", place.repo, place.path)
-    } else {
-        format!("{}{line}", place.path)
-    }
-}
+/// Beside a status the owner corrected.
+const SET_BY_THE_REVIEWER: &str = "Set by the reviewer after reading the code.";
 
 /// How many commits the report is about, as the claim names them.
 #[must_use]
@@ -144,13 +133,24 @@ pub fn commit_name(reviewed: &Reviewed) -> String {
     }
 }
 
-/// The sentence behind a status.
+/// The sentence behind a status. A status the owner set has always one: the evidence often has
+/// no words for it.
 fn detail(problem: &ReviewedProblem, several: bool) -> String {
+    let from_evidence = evidence_detail(problem, several);
+    let own_reason = problem.status == FixStatus::NotConfirmed || from_evidence.is_empty();
+    if problem.corrected && own_reason {
+        SET_BY_THE_REVIEWER.to_string()
+    } else {
+        from_evidence
+    }
+}
+
+fn evidence_detail(problem: &ReviewedProblem, several: bool) -> String {
     let now: Vec<String> = problem
         .found
         .now_at()
         .into_iter()
-        .map(|p| at(p, several))
+        .map(|p| p.shown(several))
         .collect();
     let now = crate::report_export::counts_prose::join_and(&now);
     match problem.status {
@@ -173,10 +173,9 @@ fn detail(problem: &ReviewedProblem, several: bool) -> String {
         FixStatus::StillOpen => format!("At {now}."),
         FixStatus::Moved => format!("Still open, now at {now}."),
         FixStatus::Regressed => format!("Fixed before, and in the code again at {now}."),
-        FixStatus::NotConfirmed => problem
-            .found
-            .why()
-            .map_or_else(String::new, super::statuses::Why::sentence),
+        FixStatus::NotConfirmed => problem.found.why().map_or_else(String::new, |(at, why)| {
+            problem.found.about(at, &why.sentence(), several)
+        }),
     }
 }
 
@@ -190,7 +189,7 @@ fn listed(problem: &ReviewedProblem, several: bool) -> ListedProblem {
             .found
             .places
             .first()
-            .map(|p| at(&p.original, several))
+            .map(|p| p.original.shown(several))
             .unwrap_or_default(),
         status: problem.status.word().to_string(),
         detail: detail(problem, several),
@@ -219,7 +218,7 @@ fn listed_new(new: &NewProblem, several: bool) -> ListedNew {
     ListedNew {
         severity: new.severity.word().to_string(),
         headline: new.headline.clone(),
-        place: at(&new.at, several),
+        place: new.at.shown(several),
         detail,
     }
 }
@@ -275,7 +274,14 @@ fn remaining(facts: &Facts) -> Vec<String> {
         ));
     }
     if out.is_empty() {
-        out.push("Every problem in the original report is fixed.".to_string());
+        out.push(
+            if facts.original.total() > 0 {
+                "Every problem in the original report is fixed."
+            } else {
+                "The original report listed no problems."
+            }
+            .to_string(),
+        );
     }
     out
 }
@@ -305,15 +311,22 @@ fn checked(reviewed: &Reviewed, facts: &Facts) -> Vec<String> {
             facts.changed_files
         ),
     ];
+    let rules = &reviewed.verification.rules;
     out.push(if facts.same_rules {
         format!(
             "Rule library: the same as in the original inspection ({}).",
-            short_digest(&reviewed.verification.rules.digest)
+            short_digest(&rules.digest)
+        )
+    } else if rules.same_as(&reviewed.verification.original) {
+        format!(
+            "Rule library: the one of the original inspection ({}), but {} not used as before.",
+            short_digest(&rules.digest),
+            count(facts.rules_changed, "rule was", "rules were")
         )
     } else {
         format!(
             "Rule library: {} (not the one of the original inspection, {}).",
-            short_digest(&reviewed.verification.rules.digest),
+            short_digest(&rules.digest),
             short_digest(
                 reviewed
                     .verification

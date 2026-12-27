@@ -196,6 +196,8 @@
     "new_major_elsewhere": 0,
     "changed_files": 8,
     "changed_not_read": 1,
-    "same_rules": true
+    "same_rules": true,
+    "rules_changed": 0,
+    "rules_not_completed": 0
   }
 }

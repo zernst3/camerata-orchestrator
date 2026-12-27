@@ -28,7 +28,7 @@ fn read() -> Case {
 
 fn why(problem: &ProblemStatus) -> Why {
     assert_eq!(problem.status, FixStatus::NotConfirmed, "{problem:?}");
-    problem.why().expect("a reason").clone()
+    problem.why().expect("a reason").1.clone()
 }
 
 fn now(problem: &ProblemStatus) -> Vec<(String, usize)> {
@@ -99,13 +99,16 @@ fn a_check_without_a_model_answers_only_for_what_such_a_check_found() {
 
 #[test]
 fn a_problem_with_several_places_is_fixed_when_every_place_is() {
-    let mut case = read().file("src/b.ts", FileRead::InFull, "clean()");
+    let mut case =
+        read()
+            .edited("src/b.ts", (4, 1, 4, 1))
+            .file("src/b.ts", FileRead::InFull, "clean(x)");
     let mut second = place(RULE, "src/b.ts", 4, "db.run(raw)");
     second.role = PlaceRole::Absorbed;
     case.delivered.rows[0].places.push(second);
     let case = case.answer("p1", 0, Verdict::NoLongerPresent, "db.query(QUERY");
     assert_eq!(why(&case.only()), Why::NotChecked);
-    let case = case.answer("p1", 1, Verdict::NoLongerPresent, "clean()");
+    let case = case.answer("p1", 1, Verdict::NoLongerPresent, "clean(x)");
     assert_eq!(case.only().status, FixStatus::Fixed);
 }
 
@@ -156,11 +159,11 @@ fn removed(read: FileRead, text: &str) -> ProblemStatus {
 
 #[test]
 fn a_removed_file_is_fixed_only_when_its_code_went_nowhere() {
-    let gone = removed(FileRead::InFull, "clean()");
+    let gone = removed(FileRead::InFull, "clean(x)");
     assert_eq!(gone.status, FixStatus::Fixed);
     assert_eq!(gone.places[0].outcome, PlaceOutcome::FileRemoved);
     assert_eq!(
-        why(&removed(FileRead::InPart, "clean()")),
+        why(&removed(FileRead::InPart, "clean(x)")),
         Why::FileRemovedRestNotRead
     );
     // Cut and pasted, and the inspection said nothing about the new place.
@@ -248,7 +251,11 @@ fn of_two_same_lines_the_one_that_is_left_stays_open() {
         .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), SQL))
         .row(row("p2", Severity::High, RULE, ("src/a.ts", 12), SQL))
         .edited("src/a.ts", (10, 1, 10, 1))
-        .file("src/a.ts", FileRead::InFull, SQL)
+        .file(
+            "src/a.ts",
+            FileRead::InFull,
+            &format!("{}{SQL}", "\n".repeat(11)),
+        )
         .answer("p1", 0, Verdict::NoLongerPresent, SQL)
         .found(row("n1", Severity::High, RULE, ("src/a.ts", 12), SQL));
     let statuses: Vec<FixStatus> = case.verify().problems.iter().map(|p| p.status).collect();
@@ -274,8 +281,8 @@ fn a_renamed_file_takes_its_problem_with_it() {
     let gone = Case::new()
         .row(row("p1", Severity::Critical, RULE, ("src/a.ts", 10), SQL))
         .renamed("src/a.ts", "src/b.ts", &[(10, 1, 10, 1)])
-        .file("src/b.ts", FileRead::InFull, "clean()")
-        .answer("p1", 0, Verdict::NoLongerPresent, "clean()");
+        .file("src/b.ts", FileRead::InFull, "clean(x)")
+        .answer("p1", 0, Verdict::NoLongerPresent, "clean(x)");
     assert_eq!(gone.only().status, FixStatus::Fixed);
 }
 
@@ -470,6 +477,10 @@ fn a_rule_that_changed_keeps_its_problem_from_being_fixed() {
     assert_eq!(why(&with(Some(vec![RULE.to_string()]))), changed);
     // Nobody compared the two libraries.
     assert_eq!(why(&with(None)), changed);
+    // Switched off this time: the library is the same, the rule did not run.
+    let mut off = read().answer("p1", 0, Verdict::NoLongerPresent, "db.query(QUERY");
+    off.evidence.rules.changed = Some(vec![RULE.to_string()]);
+    assert_eq!(why(&off.only()), changed);
     // Another rule changed, not this one.
     let other = with(Some(vec!["ACME-Z-1".to_string()]));
     assert_eq!(other.status, FixStatus::Fixed);
@@ -529,8 +540,8 @@ fn a_problem_with_no_line_is_followed_by_its_file() {
     let case = |found: Option<DeliveredRow>| {
         let mut case = Case::new()
             .row(row("p1", Severity::High, RULE, ("src/a.ts", 0), ""))
-            .file("src/a.ts", FileRead::InFull, "clean()")
-            .answer("p1", 0, Verdict::CannotTell, "clean()");
+            .file("src/a.ts", FileRead::InFull, "clean(x)")
+            .answer("p1", 0, Verdict::CannotTell, "clean(x)");
         case.evidence.found.extend(found);
         case.only()
     };

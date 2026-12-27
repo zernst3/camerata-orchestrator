@@ -168,6 +168,38 @@ fn a_later_decision_changes_nothing_and_a_second_export_adds_its_own() {
 }
 
 #[test]
+fn another_report_under_the_same_inspection_keeps_what_was_delivered_and_reviewed() {
+    use crate::reinspection::after_fixes::{fixture::Case, AfterFixes};
+    let store = InspectionStore::new();
+    let (report, decisions) = sample();
+    let mut entry = InspectionEntry::from_report("p", report.clone(), InspectionKind::Full);
+    let review = AfterFixes {
+        verification: Case::new().verify(),
+        events: Vec::new(),
+    };
+    entry.after_fixes = Some(review.clone());
+    let id = store.append(entry).expect("saved").id;
+    let (reviewed, zip) = released_zip(report.clone(), None, &decisions);
+    let record = zip.package_record();
+    let rows = freeze(&zip, &record, &reviewed).expect("frozen");
+    store.set_package("p", record).expect("saved");
+    assert!(store.keep_delivered("p", rows.clone()).expect("saved"));
+
+    let mut other = report;
+    other.message = Some("another report".to_string());
+    let same = || {
+        let entry = store.latest("p").expect("the entry");
+        assert_eq!(entry.report.message.as_deref(), Some("another report"));
+        assert_eq!(entry.delivered, [rows.clone()]);
+        assert_eq!(entry.after_fixes, Some(review.clone()));
+    };
+    assert!(store.replace_report(&id, other.clone()).expect("saved"));
+    same();
+    assert!(store.update_latest_report("p", other).expect("saved"));
+    same();
+}
+
+#[test]
 fn rows_of_a_package_the_project_does_not_have_are_not_kept() {
     let store = InspectionStore::new();
     let (report, _) = sample();

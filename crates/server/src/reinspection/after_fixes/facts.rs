@@ -108,18 +108,24 @@ pub struct Facts {
     pub changed_files: usize,
     /// Those of them that were not read in full.
     pub changed_not_read: usize,
+    /// The later inspection ran with the original library, all of its rules as they were.
     pub same_rules: bool,
+    /// How many of the original rules it did not have, had switched off or had with another text.
+    pub rules_changed: usize,
+    /// How many rules it could not complete.
+    pub rules_not_completed: usize,
 }
 
 impl Facts {
     /// Count `reviewed`.
     #[must_use]
     pub fn of(reviewed: &Reviewed) -> Self {
+        let seen = &reviewed.verification;
+        let rules_changed = seen.rules.changed.as_ref().map_or(0, Vec::len);
         let mut facts = Self {
-            same_rules: reviewed
-                .verification
-                .rules
-                .same_as(&reviewed.verification.original),
+            same_rules: rules_changed == 0 && seen.rules.same_as(&seen.original),
+            rules_changed,
+            rules_not_completed: seen.not_completed.len(),
             ..Self::default()
         };
         for problem in &reviewed.problems {
@@ -161,11 +167,15 @@ impl Facts {
     }
 
     /// Whether the report may say that the changed code shows no new critical or high problem:
-    /// every changed file was read in full, with the original rules, and none was reported. One in
-    /// a file that did not change counts too, so that the sentence never hides it.
+    /// every changed file was read in full, every rule is the original one and was completed, and
+    /// none was reported. One in a file that did not change counts too, so that the sentence never
+    /// hides it.
     #[must_use]
     pub fn no_new_major(&self) -> bool {
-        self.changed_not_read == 0 && self.same_rules && self.new.major() == 0
+        self.changed_not_read == 0
+            && self.same_rules
+            && self.rules_not_completed == 0
+            && self.new.major() == 0
     }
 }
 

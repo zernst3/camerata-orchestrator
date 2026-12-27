@@ -1,7 +1,8 @@
 use super::*;
 use crate::reinspection::after_fixes::evidence::{FileRead, RulesUsed, Verdict};
-use crate::reinspection::after_fixes::fixture::{decided, row, Case};
-use crate::reinspection::delivered::Severity;
+use crate::reinspection::after_fixes::fixture::{decided, place, row, Case};
+use crate::reinspection::after_fixes::review::{Action, ReviewEvent};
+use crate::reinspection::delivered::{RowId, Severity};
 
 const RULE: &str = "ACME-SQL-1";
 const SQL: &str = "db.query(`SELECT ${term}`)";
@@ -113,6 +114,133 @@ fn the_page_states_the_original_counts_what_remains_and_who_prepared_it() {
     );
     assert!(page.checked[3].starts_with("Rule library: the same"));
     assert_eq!(page.checked[2], "Changed files read in full: 1 of 1.");
+}
+
+/// `(place, status, detail)` of every listed problem.
+fn details(page: &Page) -> Vec<(&str, &str, &str)> {
+    page.problems
+        .iter()
+        .map(|p| (p.place.as_str(), p.status.as_str(), p.detail.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_problem_that_is_not_confirmed_says_why_and_names_the_place_it_is_about() {
+    let first = Case::new()
+        .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), SQL))
+        .edited("src/a.ts", (10, 1, 10, 1));
+    assert_eq!(
+        details(&page_of(&first)),
+        [(
+            "src/a.ts:10",
+            "Not confirmed",
+            "The file was not read at the final commit."
+        )]
+    );
+    // The first place is gone, and the second was not read.
+    let mut second = first.file("src/a.ts", FileRead::InFull, "clean(x)").answer(
+        "p1",
+        0,
+        Verdict::NoLongerPresent,
+        "clean(x)",
+    );
+    second.delivered.rows[0]
+        .places
+        .push(place(RULE, "src/b.ts", 20, "db.run(raw)"));
+    assert_eq!(
+        details(&page_of(&second)),
+        [(
+            "src/a.ts:10",
+            "Not confirmed",
+            "At src/b.ts:20: The file was not read at the final commit."
+        )]
+    );
+    // With several repositories it names the right one.
+    let several = second.file_elsewhere("src/x.ts", "clean(x)");
+    assert_eq!(
+        details(&page_of(&several))[0].2,
+        "At acme/shop src/b.ts:20: The file was not read at the final commit."
+    );
+}
+
+#[test]
+fn a_problem_whose_file_was_removed_says_so() {
+    let case = Case::new()
+        .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), SQL))
+        .removed_file("src/a.ts");
+    assert_eq!(
+        details(&page_of(&case)),
+        [("src/a.ts:10", "Fixed", "The file was removed.")]
+    );
+}
+
+#[test]
+fn a_status_the_reviewer_set_says_so() {
+    let set = |id: &str, status: FixStatus| {
+        let event = ReviewEvent {
+            row: RowId(id.to_string()),
+            action: Action::Correct { status },
+            reason: "I read the code.".to_string(),
+            by: "The owner".to_string(),
+            at: "2026-12-21T08:00:00Z".to_string(),
+        };
+        let reviewed = Reviewed::of(&mixed().verify(), &[event]);
+        let now = chrono::DateTime::UNIX_EPOCH;
+        let page = build(&reviewed, &names(), now, false, MAIN_ROWS);
+        let listed = page.problems.iter().find(|p| p.id == id).expect("listed");
+        (listed.status.clone(), listed.detail.clone())
+    };
+    let own = "Set by the reviewer after reading the code.";
+    for (status, word) in [
+        (FixStatus::NotConfirmed, "Not confirmed"),
+        (FixStatus::StillOpen, "Still open"),
+        (FixStatus::Moved, "Moved"),
+        (FixStatus::Regressed, "Returned"),
+    ] {
+        assert_eq!(set("p3", status), (word.to_string(), own.to_string()));
+    }
+    // A place that is known is more than the sentence.
+    let returned = set("p2", FixStatus::Regressed).1;
+    assert_eq!(
+        returned,
+        "Fixed before, and in the code again at src/b.ts:5."
+    );
+}
+
+#[test]
+fn a_report_with_nothing_to_fix_does_not_say_that_everything_is_fixed() {
+    assert_eq!(
+        page_of(&Case::new()).remaining,
+        ["The original report listed no problems."]
+    );
+    let fixed = Case::new()
+        .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), SQL))
+        .removed_file("src/a.ts");
+    assert_eq!(
+        page_of(&fixed).remaining,
+        ["Every problem in the original report is fixed."]
+    );
+}
+
+#[test]
+fn a_changed_file_that_is_no_code_is_not_counted() {
+    let case = mixed()
+        .added_file("logo.png")
+        .file_without_text("logo.png", FileRead::NotCode);
+    let page = page_of(&case);
+    assert_eq!(page.checked[2], "Changed files read in full: 1 of 1.");
+    assert_eq!(page.facts.changed_not_read, 0);
+}
+
+#[test]
+fn a_rule_that_did_not_run_is_named_beside_the_library() {
+    let mut case = mixed();
+    case.evidence.rules.changed = Some(vec!["ACME-Z-1".to_string()]);
+    assert_eq!(
+        page_of(&case).checked[3],
+        "Rule library: the one of the original inspection (0c0c0c0c0c0c), but 1 rule was not \
+         used as before."
+    );
 }
 
 #[test]

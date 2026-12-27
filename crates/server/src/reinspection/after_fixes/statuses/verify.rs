@@ -1,16 +1,19 @@
 //! How the statuses are found: from the frozen rows, the changes between the two commits and the
 //! evidence.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::evidence::{
     repo_key, CheckedBy, DirectAnswer, Evidence, FileRead, Files, RecordedFix, Verdict,
 };
-use super::super::matching::{code_key, is_copy, matches, Found, Reported, Target, Wanted};
+use super::super::matching::{
+    code_key, is_copy, matches, same_rule, Found, Reported, Target, Wanted,
+};
 use super::super::matching::{SHORTEST_CODE, WINDOW};
+use super::search::{ChangedTexts, LineAt};
 use super::{
-    At, ChangedFile, FixStatus, NewProblem, PlaceOutcome, PlaceStatus, ProblemStatus, Verification,
-    Why,
+    only_in_other_files, read_enough, At, ChangedFile, FixStatus, NewProblem, PlaceOutcome,
+    PlaceStatus, ProblemStatus, Verification, Why,
 };
 use crate::fix_record_agreement::{agrees, held_sentence, RecordClaim};
 use crate::reinspection::delivered::{
@@ -18,6 +21,9 @@ use crate::reinspection::delivered::{
 };
 use crate::reinspection::diff_map::DiffMap;
 use crate::reinspection::earlier::{EarlierInspection, LinkPurpose};
+
+/// The kind of a row that says that a rule could not be completed.
+const NOT_COMPLETED: &str = "not_assessed";
 
 /// Why no status can be given. [`std::fmt::Display`] is the sentence the owner reads.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -72,12 +78,15 @@ pub fn verify(
         };
         original.repos.iter().flat_map(of_repo).collect()
     };
+    let files = Files::new(&evidence.files);
     let look = Look {
         original,
         maps,
-        files: Files::new(&evidence.files),
+        texts: ChangedTexts::new(&changed, &files),
+        files,
         changed: &changed,
         evidence,
+        not_completed: rules_not_completed(&evidence.found),
     };
 
     let problems = delivered.problems();
@@ -107,9 +116,10 @@ pub fn verify(
         .collect();
     let found = matches(&wanted, &reported);
 
+    let after = After::new(&wanted, &found, &reported);
     let mut places: Vec<Vec<PlaceStatus>> = vec![Vec::new(); problems.len()];
     for ((want, found), (p, answer)) in wanted.iter().zip(&found).zip(of) {
-        places[p].push(look.place(want, found, answer, &reported));
+        places[p].push(look.place(want, found, answer, &after));
     }
     let statuses = problems
         .iter()
@@ -118,13 +128,70 @@ pub fn verify(
         .collect();
     Ok(Verification {
         original: original.clone(),
+        report: evidence.report.clone(),
         inspected_at: evidence.inspected_at.clone(),
         problems: statuses,
         new_problems: look.new_problems(&wanted, &found, &reported),
         rules: evidence.rules.clone(),
+        not_completed: look.not_completed.iter().cloned().collect(),
         has_fix_record: evidence.fixes.is_some(),
         changed,
     })
+}
+
+/// The rules the later inspection could not complete: it says so with a row for each, which is no
+/// problem itself. Nothing found by such a rule says nothing.
+fn rules_not_completed(found: &[DeliveredRow]) -> BTreeSet<String> {
+    found
+        .iter()
+        .filter(|row| row.kind == NOT_COMPLETED)
+        .filter_map(|row| row.own_place())
+        .map(|place| place.rule_id.clone())
+        .collect()
+}
+
+/// What the matching leaves for the places nothing was found for.
+struct After<'a> {
+    reported: &'a [Reported<'a>],
+    /// The reported places that no delivered place was matched to.
+    unmatched: Vec<&'a Reported<'a>>,
+    /// The lines that belong to a delivered place, by its code: where it still is unchanged and
+    /// what was matched to it. The same code there is that problem, not one that moved.
+    known: BTreeMap<String, Vec<LineAt>>,
+}
+
+impl<'a> After<'a> {
+    fn new(wanted: &[Wanted], found: &[Found], reported: &'a [Reported<'a>]) -> Self {
+        let mut taken = vec![false; reported.len()];
+        let mut known: BTreeMap<String, Vec<LineAt>> = BTreeMap::new();
+        for (want, found) in wanted.iter().zip(found) {
+            let lines = known.entry(code_key(&want.place.code)).or_default();
+            if let Target::At {
+                path,
+                line: Some(line),
+                ..
+            } = &want.target
+            {
+                lines.push((repo_key(&want.place.repo), path.clone(), *line));
+            }
+            for &r in found.here.iter().chain(&found.elsewhere) {
+                taken[r] = true;
+                let at = reported[r].place;
+                lines.push((repo_key(&at.repo), at.path.clone(), at.line));
+            }
+        }
+        let unmatched = reported
+            .iter()
+            .zip(taken)
+            .filter(|(_, taken)| !taken)
+            .map(|(new, _)| new)
+            .collect();
+        Self {
+            reported,
+            unmatched,
+            known,
+        }
+    }
 }
 
 /// The evidence, indexed.
@@ -133,7 +200,9 @@ struct Look<'a> {
     maps: BTreeMap<String, &'a DiffMap>,
     files: Files<'a>,
     changed: &'a [ChangedFile],
+    texts: ChangedTexts<'a>,
     evidence: &'a Evidence,
+    not_completed: BTreeSet<String>,
 }
 
 impl Look<'_> {
@@ -165,7 +234,9 @@ impl Look<'_> {
                 .place()
                 .and_then(|(path, _)| self.files.get(repo, path))
                 .and_then(|f| f.text.as_deref());
-            !quote.is_empty() && text.is_some_and(|text| code_key(text).contains(&quote))
+            // A bracket is in every file, so a short quote proves nothing.
+            quote.chars().count() >= SHORTEST_CODE
+                && text.is_some_and(|text| code_key(text).contains(&quote))
         };
         if !quoted {
             answer.verdict = Verdict::CannotTell;
@@ -178,11 +249,11 @@ impl Look<'_> {
         want: &Wanted,
         found: &Found,
         answer: Option<(DirectAnswer, bool)>,
-        reported: &[Reported],
+        after: &After,
     ) -> PlaceStatus {
         let repo = &want.place.repo;
         let at = |r: &usize| {
-            let place = reported[*r].place;
+            let place = after.reported[*r].place;
             At {
                 repo: place.repo.clone(),
                 path: place.path.clone(),
@@ -193,14 +264,19 @@ impl Look<'_> {
             .target
             .place()
             .map(|(path, _)| self.files.read(repo, path));
-        let bad_quote = answer.as_ref().is_some_and(|(_, bad)| *bad);
-        let answer = answer.map(|(a, _)| a);
-        let verdict = answer.as_ref().map(|a| a.verdict);
+        let seen = Seen {
+            read,
+            bad_quote: answer.as_ref().is_some_and(|(_, bad)| *bad),
+            answer: answer.map(|(a, _)| a),
+            code_unchanged: self.code_unchanged(want),
+        };
+        let verdict = seen.answer.as_ref().map(|a| a.verdict);
         let gone = verdict == Some(Verdict::NoLongerPresent);
 
         let outcome = if let Some(here) = &found.here {
             if gone {
-                PlaceOutcome::NotConfirmed(Why::Contradicted)
+                let why = self.rule_doubt(want).unwrap_or(Why::Contradicted);
+                PlaceOutcome::NotConfirmed(why)
             } else {
                 PlaceOutcome::Open {
                     now_at: vec![at(here)],
@@ -221,15 +297,12 @@ impl Look<'_> {
                 now_at: found.elsewhere.iter().map(at).collect(),
             }
         } else {
-            match self.doubt(want, found, read, verdict, bad_quote) {
+            match self.doubt(want, found, &seen, after) {
                 Some(why) => PlaceOutcome::NotConfirmed(why),
                 None if want.target == Target::FileRemoved => PlaceOutcome::FileRemoved,
                 None => PlaceOutcome::Gone,
             }
         };
-        let map = self.maps.get(&repo_key(repo));
-        let touched =
-            map.map(|m| m.place_changed(&want.place.path, want.place.line.max(1), WINDOW));
         PlaceStatus {
             row: want.row.id.clone(),
             original: At {
@@ -240,81 +313,117 @@ impl Look<'_> {
             code: want.place.code.clone(),
             outcome,
             read,
-            answer,
-            code_unchanged: matches!(touched, Some(Ok(false))),
+            answer: seen.answer,
+            code_unchanged: seen.code_unchanged,
             reported: found
                 .here
                 .iter()
                 .chain(&found.elsewhere)
                 .map(|&r| NewProblem {
                     matched: Some(want.row.severity.counted()),
-                    ..self.new_problem(&reported[r], None)
+                    ..self.new_problem(&after.reported[r], None)
                 })
                 .collect(),
         }
     }
 
+    /// Whether nothing within reach of the place changed. A place with no line stands for its
+    /// file.
+    fn code_unchanged(&self, want: &Wanted) -> bool {
+        let Some(map) = self.maps.get(&repo_key(&want.place.repo)) else {
+            return false;
+        };
+        let place = want.place;
+        if place.line > 0 {
+            return map.place_changed(&place.path, place.line, WINDOW) == Ok(false);
+        }
+        let now = want.target.place();
+        now.is_some_and(|(path, _)| !map.changed_paths().contains(path))
+    }
+
+    /// Whether the later inspection checked the place's rule as the original one did.
+    fn rule_doubt(&self, want: &Wanted) -> Option<Why> {
+        let rule = &want.place.rule_id;
+        if !self.evidence.rules.has_unchanged(rule, self.original) {
+            return Some(Why::RuleChanged { rule: rule.clone() });
+        }
+        self.not_completed
+            .contains(rule)
+            .then(|| Why::RuleNotCompleted { rule: rule.clone() })
+    }
+
     /// What keeps a place where nothing was reported from being fixed. `None`: nothing does.
-    fn doubt(
-        &self,
-        want: &Wanted,
-        found: &Found,
-        read: Option<FileRead>,
-        verdict: Option<Verdict>,
-        bad_quote: bool,
-    ) -> Option<Why> {
+    fn doubt(&self, want: &Wanted, found: &Found, seen: &Seen, after: &After) -> Option<Why> {
         if found.unclear {
             return Some(Why::CannotTellWhichMoved);
         }
         if want.target == Target::Unknown {
             return Some(Why::NotFollowed);
         }
-        let rule = &want.place.rule_id;
-        if !self.evidence.rules.has_unchanged(rule, self.original) {
-            return Some(Why::RuleChanged { rule: rule.clone() });
+        if let Some(why) = self.rule_doubt(want) {
+            return Some(why);
         }
-        if want.target == Target::FileRemoved {
-            let mut others = self.changed.iter().filter(|f| self.same_repo(f, want));
-            if others.any(|f| !matches!(f.read, FileRead::InFull | FileRead::NotCode)) {
+        let removed = want.target == Target::FileRemoved;
+        if removed {
+            let read = |f: &ChangedFile| matches!(f.read, FileRead::InFull | FileRead::NotCode);
+            if !self.changed.iter().all(read) {
                 return Some(Why::FileRemovedRestNotRead);
             }
         } else {
-            match read {
-                Some(FileRead::InFull) => {}
+            match seen.read {
+                read if read_enough(read, seen.answer.as_ref()) => {}
                 Some(FileRead::InPart) => return Some(Why::ReadInPart),
-                Some(FileRead::NotRead | FileRead::NotCode) | None => return Some(Why::NotRead),
+                _ => return Some(Why::NotRead),
             }
-            match verdict {
+            match seen.answer.as_ref().map(|a| a.verdict) {
                 Some(Verdict::NoLongerPresent) => {}
-                Some(_) if bad_quote => return Some(Why::QuoteNotFound),
+                Some(_) if seen.bad_quote => return Some(Why::QuoteNotFound),
                 Some(_) => return Some(Why::CannotTell),
                 None => return Some(Why::NotChecked),
             }
+            if seen.code_unchanged {
+                return Some(Why::CodeUnchanged);
+            }
         }
-        self.same_code_in(want).map(|path| Why::SameCodeIn { path })
+        self.moved_unreported(want, removed, after)
     }
 
-    fn same_repo(&self, file: &ChangedFile, want: &Wanted) -> bool {
-        repo_key(&file.repo) == repo_key(&want.place.repo)
-    }
-
-    /// Another changed file that has the quoted code: it may have been moved there unreported.
-    fn same_code_in(&self, want: &Wanted) -> Option<String> {
+    /// Whether the fault may be in another place of the changed code, where nothing was reported
+    /// for it. Its code is searched in every changed file of every repository, also in its own.
+    fn moved_unreported(&self, want: &Wanted, removed: bool, after: &After) -> Option<Why> {
         let code = code_key(&want.place.code);
-        if code.chars().count() < SHORTEST_CODE {
+        let long_enough = code.chars().count() >= SHORTEST_CODE;
+        if long_enough {
+            let known = after.known.get(&code).map_or(&[][..], Vec::as_slice);
+            if let Some(file) = self.texts.with_code(&code, known) {
+                return Some(Why::SameCodeIn {
+                    path: shown(&file.repo, &file.path, want),
+                });
+            }
+            if !self.texts.complete {
+                return Some(Why::NotSearched);
+            }
+        }
+        if !removed {
             return None;
         }
-        let own = want.target.place().map(|(path, _)| path);
+        // Nobody could look at the old place, so what else speaks for a move counts.
+        let same_rule = after
+            .unmatched
+            .iter()
+            .find(|new| same_rule(want, new) && self.has_changed(&new.place.repo, &new.place.path));
+        if let Some(new) = same_rule {
+            return Some(Why::FileRemovedSameRule {
+                path: shown(&new.place.repo, &new.place.path, want),
+            });
+        }
+        (!long_enough).then_some(Why::FileRemovedShortCode)
+    }
+
+    fn has_changed(&self, repo: &str, path: &str) -> bool {
         self.changed
             .iter()
-            .filter(|f| self.same_repo(f, want) && own != Some(f.path.as_str()))
-            .find(|f| {
-                self.files
-                    .get(&f.repo, &f.path)
-                    .and_then(|file| file.text.as_deref())
-                    .is_some_and(|text| code_key(text).contains(&code))
-            })
-            .map(|f| f.path.clone())
+            .any(|f| repo_key(&f.repo) == repo_key(repo) && f.path == path)
     }
 
     fn problem(
@@ -379,10 +488,7 @@ impl Look<'_> {
                 path: place.path.clone(),
                 line: place.line,
             },
-            in_changed_file: self
-                .changed
-                .iter()
-                .any(|f| repo_key(&f.repo) == repo_key(&place.repo) && f.path == place.path),
+            in_changed_file: self.has_changed(&place.repo, &place.path),
             copy_of,
             matched: None,
         }
@@ -430,6 +536,23 @@ impl Look<'_> {
     }
 }
 
+/// What was seen of one place at the final commit.
+struct Seen {
+    read: Option<FileRead>,
+    answer: Option<DirectAnswer>,
+    bad_quote: bool,
+    code_unchanged: bool,
+}
+
+/// `path` for a sentence about `want`, with its repository when that is another one.
+fn shown(repo: &str, path: &str, want: &Wanted) -> String {
+    if repo_key(repo) == repo_key(&want.place.repo) {
+        path.to_string()
+    } else {
+        format!("{repo} {path}")
+    }
+}
+
 /// The client's decision on a problem: not fixing it was agreed only when every row at the place
 /// says so.
 fn open_decision(head: &DeliveredRow, carried: &[&DeliveredRow]) -> Option<DeliveredDecision> {
@@ -447,23 +570,11 @@ fn open_decision(head: &DeliveredRow, carried: &[&DeliveredRow]) -> Option<Deliv
 
 /// The status of a problem from its places. See the module docs.
 fn of_places(places: &[PlaceStatus], was_fixed: bool) -> FixStatus {
-    let mut open = places
-        .iter()
-        .filter_map(|p| match &p.outcome {
-            PlaceOutcome::Open { now_at } => Some((p, now_at)),
-            _ => None,
-        })
-        .peekable();
-    if open.peek().is_some() {
-        if was_fixed {
-            return FixStatus::Regressed;
-        }
-        let moved = open.all(|(p, now_at)| {
-            now_at.iter().all(|at| {
-                at.path != p.original.path || repo_key(&at.repo) != repo_key(&p.original.repo)
-            })
-        });
-        return if moved {
+    let open = |p: &PlaceStatus| matches!(p.outcome, PlaceOutcome::Open { .. });
+    if places.iter().any(open) {
+        return if was_fixed {
+            FixStatus::Regressed
+        } else if only_in_other_files(places) {
             FixStatus::Moved
         } else {
             FixStatus::StillOpen
