@@ -373,7 +373,12 @@ fn subgroup_facts_with(
                     compared_with: None,
                     review_level: d.facts.review_level.clone(),
                     escalated: d.facts.escalated,
-                    decided: d.disposition_label.clone(),
+                    // Empty while nobody decided it, as on any other site.
+                    decided: if vocabulary::is_undecided(&d.disposition_label) {
+                        String::new()
+                    } else {
+                        d.disposition_label.clone()
+                    },
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     counted_rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
@@ -529,11 +534,7 @@ fn subgroup_facts_with(
                 review_level: r.facts.review_level.clone(),
                 escalated: r.facts.escalated,
                 decided: super::sheets::decision_so_far(r),
-                waiting: if r.needs_review {
-                    r.why_waiting.clone().unwrap_or_default()
-                } else {
-                    String::new()
-                },
+                waiting: r.why_waiting.clone().unwrap_or_default(),
                 rule_id: r.rule_id.clone(),
                 counted_rule_id: r.counted_rule_id().to_string(),
                 rule_title: own_name(r.counted_rule_id(), corpus).0,
@@ -802,7 +803,7 @@ fn effort_rank(effort: &str) -> u8 {
     }
 }
 
-fn level_strength(level: &str) -> u8 {
+pub(super) fn level_strength(level: &str) -> u8 {
     if level == "personally_reviewed" {
         3
     } else if level.starts_with("reviewed_as_pattern") {
@@ -1043,7 +1044,7 @@ fn fold_fix(
         .collect();
     rules.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
     let rules: Vec<FixRule> = rules.into_iter().map(|r| r.3).collect();
-    let decision = decision_of(&rules, !to_do_all.is_empty() && !is_dependency);
+    let decision = decision_of(&rules, &to_do_all);
 
     // The first member heads the Fix, so its text leads. Texts of several rules each name theirs
     // (#1772).
@@ -1155,10 +1156,10 @@ fn fold_fix(
     }
 }
 
-/// Where a Fix stands with the reviewer, from its rules' states. Empty when `decidable` is false
-/// (nothing is left to fix, or it is a dependency).
-fn decision_of(rules: &[FixRule], decidable: bool) -> String {
-    if !decidable || rules.is_empty() {
+/// Where a Fix stands with the reviewer, from its rules' states and its sites still to fix. Empty
+/// when nothing is left to fix.
+fn decision_of(rules: &[FixRule], to_do: &[SiteFact]) -> String {
+    if to_do.is_empty() || rules.is_empty() {
         return String::new();
     }
     let open = rules.iter().filter(|r| r.state == RuleState::Open).count();
@@ -1186,10 +1187,26 @@ fn decision_of(rules: &[FixRule], decidable: bool) -> String {
             None => vocabulary::MIXED_SEE_RULES.to_string(),
         }
     } else if decided.is_empty() {
-        vocabulary::OPEN.to_string()
+        // No rule is decided everywhere, but some of its places may be.
+        let said: Vec<&String> = to_do
+            .iter()
+            .map(|s| &s.decided)
+            .filter(|d| !d.is_empty())
+            .collect();
+        match said.first() {
+            None => vocabulary::NOT_INDIVIDUALLY_REVIEWED.to_string(),
+            Some(first) => {
+                let state = if said.iter().all(|d| d == first) {
+                    first.as_str()
+                } else {
+                    vocabulary::DECIDED
+                };
+                vocabulary::partly_decided(said.len(), to_do.len(), ["problem", "problems"], state)
+            }
+        }
     } else {
         let state = alike(&decided).unwrap_or_else(|| vocabulary::DECIDED.to_string());
-        vocabulary::open_with_counts(decided.len(), rules.len(), &state, open)
+        vocabulary::partly_decided(decided.len(), rules.len(), ["rule", "rules"], &state)
     };
     for r in rules
         .iter()
@@ -1457,7 +1474,7 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
                 rules.push(rule);
             }
             // The place's decision, without the fix order a row recommends (that is the Fix's):
-            // "Open", "Confirmed by the reviewer", "Needs a decision".
+            // "Confirmed by the reviewer", or that nobody decided it on its own.
             let state = r
                 .disposition_label
                 .split(" (")
@@ -1473,9 +1490,9 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
         // rule asks for is not under this heading, but where the heading may be about that rule:
         // then both stand here and each names its problem (#1772).
         let what_to_do_segments = if head.fixes_in_doubt.is_empty() {
-            crate::report_export::first_sentences_raw(head.own_fix_raw(), 2, 400)
+            crate::report_export::what_to_do_runs(head.own_fix_raw(), &head.severity, 2, 400)
         } else {
-            crate::report_export::heading_fix::short_in_doubt(&head.fixes_in_doubt)
+            crate::report_export::heading_fix::short_in_doubt(&head.fixes_in_doubt, &head.severity)
         };
         out.push(crate::report_export::EscalatedSiteJson {
             site_id: head.facts.site_id.clone(),
@@ -1589,7 +1606,8 @@ pub(crate) fn pdf_sections(
         if entry.what_to_do.is_empty() {
             let text = borrowed_fix(entry, &rows, corpus)
                 .unwrap_or_else(|| vocabulary::NO_FIX_WRITTEN.to_string());
-            entry.what_to_do_segments = crate::report_export::first_sentences_raw(&text, 2, 400);
+            entry.what_to_do_segments =
+                crate::report_export::what_to_do_runs(&text, &entry.severity, 2, 400);
             entry.what_to_do =
                 crate::report_export::fix_text::join_plain(&entry.what_to_do_segments);
         }

@@ -87,6 +87,7 @@ use crate::report_export::{
     provenance_tier_rank, resolve_citation, resolve_effort, sanitize_report_findings,
     title_for_finding, Disposition, ReportOptions, ReviewedReport,
 };
+use crate::report_export::{ToolNote, ToolNoteKind};
 
 // ── Row model (the intermediate shape shared by every findings-style sheet) ────────
 
@@ -1660,6 +1661,10 @@ pub(crate) struct CountRow {
     pub escalated: bool,
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
+    /// Nobody decided this row: the package says so in one wording.
+    pub undecided: bool,
+    /// The package calls the row unsure: it marks it `needs_review`, or lists it as waiting.
+    pub unsure: bool,
     pub rule_id: String,
     /// The library rule the row was fitted to (#696), empty for any other row: see
     /// [`Self::counted_rule_id`]. The place key keeps the row's own `rule_id`.
@@ -1707,6 +1712,8 @@ impl crate::review_tree::PlaceRow for CountRow {
 pub(crate) struct CountingView {
     pub rows: Vec<CountRow>,
     pub dependency_rows: usize,
+    /// Of those, the advisories nobody decided.
+    pub dependencies_undecided: usize,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
@@ -1792,6 +1799,8 @@ pub(crate) fn counting_view(
             tool_preview: r.provenance.starts_with("Preview:"),
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
+            undecided: !r.is_fp && vocabulary::is_undecided(&r.disposition_label),
+            unsure: r.needs_review || r.bucket == "held",
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
             place_subject: r.place_subject.clone(),
@@ -1801,6 +1810,10 @@ pub(crate) fn counting_view(
         open_beside_ruled_out: open_beside_ruled_out(reviewed),
         rows,
         dependency_rows: dep_rows.len(),
+        dependencies_undecided: dep_rows
+            .iter()
+            .filter(|d| vocabulary::is_undecided(&d.disposition_label))
+            .count(),
         fix_ids_to_do,
         fix_severities_to_do,
         fixes_accepted,
@@ -2393,6 +2406,8 @@ struct ConventionRow {
     /// workbook, so moving these rows off the findings sheet obliges this column to exist.
     headline: String,
     detail: String,
+    /// What the reviewer decided about the convention, or that nobody did.
+    decision: String,
     sites: usize,
     also_found_at: String,
     /// The same sites as `also_found_at`, one per entry, so the workbook can cap the cell and
@@ -2530,6 +2545,7 @@ fn build_convention_rows(
                 patterns_in_use,
                 headline: row.headline.clone(),
                 detail: row.detail.clone(),
+                decision: sheets::decision_cell(row),
                 sites: places_looked_at(row),
                 also_found_at: also_found_items.join("\n"),
                 also_found_items,
@@ -2980,10 +2996,16 @@ pub fn build_workbook_with_counts(
     let sorted_deps = sheets::sorted_deps(&dep_rows);
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
-    let mut tool_coverage_notes =
+    let mut tool_coverage_notes: Vec<ToolNote> =
         crate::report_export::tool_not_run::ToolLines::of(&report.failed_passes, &report.ledger)
-            .print();
-    tool_coverage_notes.extend(crate::report_export::tool_coverage_disclosures_for(
+            .print()
+            .into_iter()
+            .map(|text| ToolNote {
+                kind: ToolNoteKind::DidNotRun,
+                text,
+            })
+            .collect();
+    tool_coverage_notes.extend(crate::report_export::tool_coverage_notes_for(
         report,
         &report.ledger,
     ));
@@ -3133,6 +3155,10 @@ pub fn build_workbook_with_counts(
         opts.internal,
     ));
 
+    for table in &mut tables {
+        table.leave_out_unused();
+    }
+
     // What Start here says each sheet holds.
     let mut counts: Vec<(String, usize)> = vec![
         (v::START_HERE.to_string(), 0),
@@ -3211,6 +3237,7 @@ pub fn build_workbook_with_counts(
             advisories: scorecard::advisory_counts(&dep_rows),
             counts,
             totals: report_counts,
+            package_made_on: opts.package_made_on(),
             coverage_summary: coverage_summary_line(
                 reviewed.rule_outcomes().tally().unwrap_or_else(|| {
                     crate::report_export::rule_results::ResultTally::of(
@@ -3825,6 +3852,10 @@ mod coverage_not_read_tests;
 
 #[cfg(test)]
 mod listed_cell_tests;
+
+/// Columns without a value are left out, and the places of one review level are one number.
+#[cfg(test)]
+mod empty_columns_tests;
 
 #[cfg(test)]
 mod tests {

@@ -57,6 +57,9 @@ pub const REVIEWER_FIELDS_CAPTURE: &str = "reviewer_edited_fields";
 pub const REVIEWER_HEADLINE_CAPTURE: &str = "reviewer_headline";
 /// The reviewer's detail, when they edited it.
 pub const REVIEWER_DETAIL_CAPTURE: &str = "reviewer_detail";
+/// The reason the reviewer gave when they changed the severity, empty when they gave none. A
+/// bookkeeping key: it names no object.
+pub const REVIEWER_SEVERITY_REASON_CAPTURE: &str = "reviewer_severity_reason";
 /// The `captures` key that says who produced a row. A bookkeeping key.
 pub const PROVENANCE_CAPTURE: &str = "provenance";
 /// The [`PROVENANCE_CAPTURE`] value of a finding the reviewer added.
@@ -197,7 +200,46 @@ impl ReviewedReport {
     pub(crate) fn printed(&self) -> SealedReport {
         self.report.in_todays_words().overlaid(|r| {
             crate::client_wording::put_problem_places(r, &self.client_texts);
+            crate::client_wording::drop_engine_words(r);
         })
+    }
+
+    /// This report and `options` with the names a client knows its repositories by
+    /// ([`super::repo_names`]). `None` when every repository is on GitHub, the common case. The
+    /// decisions are filed under the keys of the rows, which keep the full name.
+    pub(crate) fn with_client_repo_names(
+        &self,
+        options: &super::ReportOptions,
+    ) -> anyhow::Result<Option<(ReviewedReport, super::ReportOptions)>> {
+        use super::repo_names::{client_repo_name, has_other_names, renamed};
+        if !has_other_names(&self.report) {
+            return Ok(None);
+        }
+        let mut report = self.report.as_scan_report().clone();
+        for f in &mut report.findings {
+            f.site_key = super::finding_key(f);
+        }
+        let named: crate::onboard::ScanReport = renamed(&report)?;
+        let report = self.report.overlaid(|r| {
+            *r = named;
+            // The ledger's count of these rows is worked out and never saved.
+            restate_not_reviewed_rows(r, &self.dispositions);
+        });
+        let options = super::ReportOptions {
+            chosen_options: options
+                .chosen_options
+                .iter()
+                .map(|(key, option)| (client_repo_name(key).to_string(), option.clone()))
+                .collect(),
+            ..options.clone()
+        };
+        let reviewed = ReviewedReport {
+            report,
+            standards: renamed(&self.standards)?,
+            rule_outcomes: std::sync::OnceLock::new(),
+            ..self.clone()
+        };
+        Ok(Some((reviewed, options)))
     }
 
     /// What the reviewer decided about texts that would sound like a certificate.
@@ -429,7 +471,9 @@ impl ReviewerDecisions for ReviewedReport {
 ///
 /// `rules` are the rules the inspection ran with, which the line needs to read an uncited
 /// AI finding or a missing fix as a hold; without them only the hold a row carries by itself is
-/// read. A report with no tree is returned as it is.
+/// read. With them every row first gets the severity its rule allows, so a row the reviewer put
+/// back, or a report saved by an older build, is marked at the severity the package will show. A
+/// report with no tree has no line to mark.
 pub fn re_mark_line(
     sealed: &SealedReport,
     settings: &camerata_api_types::project::ReviewSettings,
@@ -438,6 +482,10 @@ pub fn re_mark_line(
     sealed.overlaid(|report| {
         let code_lines = report.code_lines;
         let test_file_count = report.test_file_count;
+        let settled = crate::severity_bounds::settle::settle_rows(&mut report.findings, rules);
+        if settled && report.tree.is_some() {
+            report.attach_tree();
+        }
         let Some(tree) = report.tree.as_mut() else {
             return;
         };
@@ -494,6 +542,21 @@ pub fn apply_overlay_with_standards(
     edits: &[Edit],
     added: &[AddedFinding],
     standards: &[camerata_api_types::decisions::StandardRuling],
+) -> ReviewedReport {
+    apply_overlay_under_rules(sealed, decisions, edits, added, standards, None)
+}
+
+/// [`apply_overlay_with_standards`] with the rules the inspection ran with. What the overlay
+/// itself changes (a row split out of a ruled out one, a departure row a ruling made, a row whose
+/// rule the reviewer changed) then gets the severity its rule allows here, so the table shows what
+/// the package will show. A severity the reviewer set is never moved.
+pub fn apply_overlay_under_rules(
+    sealed: &SealedReport,
+    decisions: &[Decision],
+    edits: &[Edit],
+    added: &[AddedFinding],
+    standards: &[camerata_api_types::decisions::StandardRuling],
+    rules: Option<&camerata_rules::RuleSet>,
 ) -> ReviewedReport {
     let records: Vec<Decision> = decisions
         .iter()
@@ -566,12 +629,21 @@ pub fn apply_overlay_with_standards(
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;
         stale = outcome.stale;
+        // After the edits, so a severity the reviewer set is known as theirs.
+        let settled = crate::severity_bounds::settle::settle_rows(&mut r.findings, rules);
         let multi_repo = r.repos.len() > 1;
         merges = mark_merges(&mut r.findings, &records, multi_repo);
 
         // The tree is rebuilt only when a change could have moved a row: building it again for
         // an overlay of nothing would change a report the reviewer never touched.
-        if reinstated > 0 || added_rows > 0 || unfolded > 0 || outcome.moves_rows || ruled.changed {
+        let settled = settled && r.tree.is_some();
+        if reinstated > 0
+            || added_rows > 0
+            || unfolded > 0
+            || outcome.moves_rows
+            || ruled.changed
+            || settled
+        {
             r.attach_tree();
         }
         if !outcome.splits.is_empty() {
@@ -898,6 +970,7 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
     for f in rows.iter_mut() {
         f.captures.remove(REVIEWER_EDITED_CAPTURE);
         f.captures.remove(REVIEWER_FIELDS_CAPTURE);
+        f.captures.remove(REVIEWER_SEVERITY_REASON_CAPTURE);
     }
 
     for e in edits {
@@ -942,6 +1015,13 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
                 }
                 if matches!(field, EditField::Severity | EditField::Kind) {
                     out.moves_rows = true;
+                }
+                if field == EditField::Severity {
+                    // The later edit's reason stands, also when it is none.
+                    f.captures.insert(
+                        REVIEWER_SEVERITY_REASON_CAPTURE.to_string(),
+                        client_prose(e.reason.trim()),
+                    );
                 }
             }
         }
@@ -1171,6 +1251,26 @@ pub(crate) fn reviewer_edited_field(f: &Finding, field: EditField) -> bool {
     f.captures
         .get(REVIEWER_FIELDS_CAPTURE)
         .is_some_and(|list| list.split(',').any(|n| n == field.wire_name()))
+}
+
+/// Why the row's severity is the reviewer's, for the client: the reason of their edit, or that they
+/// changed it. `None` for a severity they did not change.
+pub(crate) fn severity_reason(f: &Finding) -> Option<String> {
+    reviewer_edited_field(f, EditField::Severity).then(|| {
+        f.captures
+            .get(REVIEWER_SEVERITY_REASON_CAPTURE)
+            .map(|reason| reason.trim())
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or(crate::xlsx_export::vocabulary::SEVERITY_CHANGED_BY_REVIEWER)
+            .to_string()
+    })
+}
+
+/// Whether the reviewer added this row themselves ([`PROVENANCE_CAPTURE`]).
+pub(crate) fn is_added_by_reviewer(f: &Finding) -> bool {
+    f.captures
+        .get(PROVENANCE_CAPTURE)
+        .is_some_and(|v| v == REVIEWER_PROVENANCE)
 }
 
 /// The reviewer's headline or detail for this row, when they edited it.

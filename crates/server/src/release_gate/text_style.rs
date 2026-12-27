@@ -1,5 +1,6 @@
 //! The gate's text-style check: no em dash, no en dash and no multiplication sign in any file a
-//! client receives ([`crate::client_text::BANNED`]).
+//! client receives ([`crate::client_text::BANNED`]), no word that means something inside Camerata
+//! only ([`crate::client_text::EngineWord`]) and no markdown in a text cell.
 //!
 //! Like the secrets check it walks every string of every member rather than a list of named
 //! fields, so a field added tomorrow is covered the day it exists: the PDF's text, every workbook
@@ -14,7 +15,7 @@ use serde_json::Value;
 use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
 use super::report::Problem;
 use super::sweeps::{Member, Sweep, Sweeps};
-use crate::client_text::{banned_name, is_banned};
+use crate::client_text::{banned_name, is_banned, EngineWord};
 
 /// The most problems one member reports per kind of character. A member with hundreds of hits
 /// reports the first few and the count, so the refusal stays readable.
@@ -27,6 +28,10 @@ enum Kind {
     Character(char),
     /// A problem in a whole file printed as a line number: `line 0`, or `path:0`.
     LineZero,
+    /// A word that means something inside Camerata only.
+    Engine(EngineWord),
+    /// Backticks around code, in a text that is printed as it is.
+    CodeMark,
 }
 
 /// One hit before it becomes a [`Problem`].
@@ -106,6 +111,27 @@ fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
             context: context_around(text, at),
         });
     }
+    for (at, word) in crate::client_text::engine_words_in(text) {
+        out.push(Hit {
+            location: placed(at),
+            kind: Kind::Engine(word),
+            context: context_around(text, at),
+        });
+    }
+}
+
+/// [`hits_in`] for a cell or a JSON string, which nothing sets: backticks around code in it are
+/// read as they are. The PDF, the README and the PDF's own data are not held to this one; there a
+/// template sets the code, or the text quotes the client's code.
+fn cell_hits(location: &str, text: &str, out: &mut Vec<Hit>) {
+    hits_in(location, text, false, out);
+    if let std::borrow::Cow::Owned(_) = crate::client_text::without_code_marks(text) {
+        out.push(Hit {
+            location: location.to_string(),
+            kind: Kind::CodeMark,
+            context: context_around(text, text.find('`').unwrap_or(0)),
+        });
+    }
 }
 
 /// The problems for one member's hits: the first [`PER_FILE_CAP`] of each kind, then one line
@@ -129,6 +155,12 @@ fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
             Kind::LineZero => "a problem in a whole file is printed as a line number; a client \
                  file says \"whole file\", never \"line 0\" or \":0\""
                 .to_string(),
+            Kind::Engine(word) => {
+                format!("a client file must not carry {}", word.problem())
+            }
+            Kind::CodeMark => "backticks around code in a text that is printed as it is; write \
+                               the code without them"
+                .to_string(),
         };
         problems.push(Problem::new(
             file,
@@ -146,6 +178,8 @@ fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
                     u32::from(c)
                 ),
                 Kind::LineZero => "places printed as line 0".to_string(),
+                Kind::Engine(word) => format!("places with {}", word.problem()),
+                Kind::CodeMark => "texts with backticks around code".to_string(),
             };
             problems.push(Problem::new(
                 file,
@@ -168,12 +202,13 @@ pub fn text_problems(file: &str, text: &str) -> Vec<Problem> {
     problems_of(file, &hits)
 }
 
-fn json_hits(path: &str, value: &Value, hits: &mut Vec<Hit>) {
+fn json_hits(path: &str, value: &Value, is_shipped: bool, hits: &mut Vec<Hit>) {
     match value {
+        Value::String(s) if is_shipped => cell_hits(path, s, hits),
         Value::String(s) => hits_in(path, s, false, hits),
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                json_hits(&format!("{path}[{i}]"), item, hits);
+                json_hits(&format!("{path}[{i}]"), item, is_shipped, hits);
             }
         }
         Value::Object(map) => {
@@ -181,7 +216,7 @@ fn json_hits(path: &str, value: &Value, hits: &mut Vec<Hit>) {
                 hits_in(&format!("{path}.{key} (key)"), key, false, hits);
                 // The client's own code is quoted as it is; nothing can legitimately change it.
                 if !is_verbatim_code(key) {
-                    json_hits(&format!("{path}.{key}"), item, hits);
+                    json_hits(&format!("{path}.{key}"), item, is_shipped, hits);
                 }
             }
         }
@@ -201,7 +236,7 @@ pub fn is_verbatim_code(name: &str) -> bool {
 /// it is also held to the rule against the engine talking to itself ([`headline_problems`]).
 pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
     let mut hits = Vec::new();
-    json_hits("$", value, &mut hits);
+    json_hits("$", value, file != super::PDF_DATA, &mut hits);
     let mut problems = problems_of(file, &hits);
     problems.extend(headline_problems(file, "$", value));
     problems
@@ -294,8 +329,8 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                 .then(|| serde_json::from_str::<Value>(cell).ok())
                 .flatten();
             match nested {
-                Some(value) => json_hits(&at, &value, &mut hits),
-                None => hits_in(&at, cell, false, &mut hits),
+                Some(value) => json_hits(&at, &value, true, &mut hits),
+                None => cell_hits(&at, cell, &mut hits),
             }
         }
     }
@@ -326,10 +361,9 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                     verbatim.insert(cell.text.clone());
                     continue;
                 }
-                hits_in(
+                cell_hits(
                     &format!("sheet {:?} cell {}", cell.sheet, cell.reference),
                     &cell.text,
-                    false,
                     &mut hits,
                 );
             }
@@ -436,8 +470,8 @@ pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
                 file,
                 "PDF text",
                 format!(
-                    "the PDF's text could not be read, so it could not be checked for dashes and \
-                     for a whole file printed as line 0 ({why})"
+                    "the PDF's text could not be read, so it could not be checked for dashes, for \
+                     a whole file printed as line 0 and for words of the engine ({why})"
                 ),
                 None,
             )]

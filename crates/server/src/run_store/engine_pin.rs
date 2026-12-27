@@ -146,11 +146,31 @@ impl ScanBuild {
         self.version == other.version && self.commit == other.commit && self.dirty == other.dirty
     }
 
+    /// The version after a name (` 0.4.0`), empty for a build that is no release: it has the
+    /// version 0.0.0, which tells a reader nothing, and the commit names the build.
+    fn version_after_a_name(&self) -> String {
+        if self.version.is_empty() || self.version == NO_RELEASE {
+            String::new()
+        } else {
+            format!(" {}", self.version)
+        }
+    }
+
+    /// The manifest's one-line name of this build: `camerata 0.4.0 (commit 1a2b...)`, with the
+    /// full commit.
+    pub fn engine_version(&self) -> String {
+        let version = self.version_after_a_name();
+        match &self.commit {
+            Some(commit) => format!("camerata{version} (commit {commit})"),
+            None => format!("camerata{version}"),
+        }
+    }
+
     /// The README's words for this build: `Camerata 0.4.0, build 1a2b3c4d5e6f`, with
     /// `(built with uncommitted changes)` after a dirty one; the version alone when no commit
     /// was recorded.
     pub fn readme_label(&self) -> String {
-        let mut out = format!("Camerata {}", self.version);
+        let mut out = format!("Camerata{}", self.version_after_a_name());
         if let Some(short) = self.short_commit() {
             out.push_str(&format!(", build {short}"));
         }
@@ -165,9 +185,9 @@ impl ScanBuild {
     pub fn pdf_sentence(&self) -> Option<String> {
         let short = self.short_commit()?;
         Some(format!(
-            "Inspected with Camerata {} (reference {short}). The full technical record is in the \
+            "Inspected with Camerata{} (reference {short}). The full technical record is in the \
              manifest file included with this report.",
-            self.version
+            self.version_after_a_name()
         ))
     }
 
@@ -185,6 +205,9 @@ impl ScanBuild {
         out
     }
 }
+
+/// The version of the crates in this repository until a release sets one.
+const NO_RELEASE: &str = "0.0.0";
 
 /// The README's note after a build with uncommitted changes.
 pub const UNCOMMITTED_NOTE: &str = "(built with uncommitted changes)";

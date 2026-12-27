@@ -1064,7 +1064,9 @@ const EXPECTED_CORPUS_TEXTS: usize = 860;
 /// 34 since the texts that sound like a certificate: `client_wording_tests.rs` holds one ("Fix
 /// problem 4 first.").
 /// 35 since the patched version of a dependency: `dep_audit/fixed_version_tests.rs` holds one.
-const EXPECTED_FIXTURE_TEXTS: usize = 35;
+/// 36 since the client wording of saved texts: one more test row carries a fix text.
+/// 37 since the package was held to the table: `tests/package_row_parity.rs` holds one.
+const EXPECTED_FIXTURE_TEXTS: usize = 37;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the
@@ -1278,4 +1280,27 @@ fn wrapped_templates_with_punctuation_go_literal() {
     .map(|raw| format!("{raw} -> {:?}", fix_text::plain(raw)))
     .collect();
     assert!(bad.is_empty(), "not literal: {bad:?}");
+}
+
+/// What to do about a critical or high problem is printed to its end, whatever its length. Any
+/// other text is cut as before.
+#[test]
+fn what_to_do_about_a_serious_problem_is_never_cut() {
+    let raw = format!(
+        "Bind the value in `db.query(sql)`.\n{} Then deploy it to every region.",
+        "Look for the same pattern in the export. ".repeat(20)
+    );
+    for severity in ["critical", "high", "High"] {
+        let said = fix_text::join_plain(&crate::report_export::what_to_do_runs(
+            &raw, severity, 1, 240,
+        ));
+        assert!(said.starts_with("Bind the value in db.query(sql). Look"));
+        assert!(said.ends_with("Then deploy it to every region."), "{said}");
+    }
+    for severity in ["medium", "low", ""] {
+        let said = fix_text::join_plain(&crate::report_export::what_to_do_runs(
+            &raw, severity, 1, 240,
+        ));
+        assert_eq!(said, "Bind the value in db.query(sql).", "{severity}");
+    }
 }

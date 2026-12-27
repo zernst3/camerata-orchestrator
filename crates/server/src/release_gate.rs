@@ -60,10 +60,11 @@ pub mod operator_paths;
 mod report;
 pub mod rule_claim;
 mod secrets;
+mod severity_as_shown;
 pub mod split_rules;
 mod sweeps;
 mod tasks_check;
-mod text_style;
+pub(crate) mod text_style;
 pub mod tool_claim;
 pub mod unsynced;
 
@@ -134,6 +135,9 @@ pub struct ProductPackage {
     /// Outside review item 2: the rows shown at critical severity, and the rows the finder was
     /// unsure of, that carry no reviewer decision in the export request, one problem each.
     pub critical_or_unsure_without_decision: Vec<Problem>,
+    /// The rows whose severity a rule's bound would still move at export, one problem each
+    /// ([`severity_as_shown`]).
+    pub severity_not_as_shown: Vec<Problem>,
     /// The folders of the operator's own machine no client file may name ([`operator_paths`]),
     /// worked out when the package was assembled: the home directory at that moment, the state,
     /// scan copy and temp folders, and each repo's clone folder.
@@ -268,6 +272,14 @@ pub async fn build_product_package_with_stem(
     // And no package that cannot be dated (#780): the inspection date is read from the report,
     // never from the clock at export time.
     require_inspection_date(report)?;
+    // A repository outside GitHub reads by its own name in every file. Changed after the checks
+    // above, which compare the report with the project by the full name.
+    let named = reviewed.with_client_repo_names(options)?;
+    let (reviewed, options) = named
+        .as_ref()
+        .map_or((reviewed, options), |(reviewed, options)| {
+            (reviewed, options)
+        });
     // The counts are worked out ONCE here and handed to the report builder by reference.
     let counts = crate::report_export::report_counts(reviewed, corpus, options);
     let report_json =
@@ -363,6 +375,11 @@ pub(crate) fn assemble_package(
     (report_json, data_json, pdf): (AuditReportJson, String, Vec<u8>),
 ) -> anyhow::Result<ProductPackage> {
     let report = reviewed.report();
+    // One moment for every file of the package: the one the cover already carries.
+    let options = &ReportOptions {
+        package_made_on: report_json.cover.package_made_on.clone(),
+        ..options.clone()
+    };
     // #488: no package that renders a framework reference the registry does not accept. The
     // rules are the inspection's own snapshot, the ones every surface below reads.
     crate::framework_refs::require_valid_mappings(corpus, crate::corpus_freshness::today_utc())?;
@@ -497,6 +514,7 @@ pub(crate) fn assemble_package(
         rule_claim_problems,
         own_fixes: fix_heading::own_fixes(report),
         critical_or_unsure_without_decision,
+        severity_not_as_shown: severity_as_shown::problems(&report.findings, corpus),
         operator_roots: operator_paths::roots(&options.operator_roots),
         accepted_texts: reviewed.client_texts().accepted(),
         internal: options.internal,
@@ -1196,6 +1214,14 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
             Vec::new()
         } else {
             package.critical_or_unsure_without_decision.clone()
+        },
+    );
+    report.record(
+        CheckId::SeverityAsShown,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            package.severity_not_as_shown.clone()
         },
     );
     report.record(

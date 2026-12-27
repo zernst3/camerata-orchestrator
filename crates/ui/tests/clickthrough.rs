@@ -187,6 +187,9 @@ mod nine_areas;
 #[path = "clickthrough/result_texts.rs"]
 mod result_texts;
 
+#[path = "clickthrough/package_same_as_table.rs"]
+mod package_same_as_table;
+
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]
 mod coverage_note_repos;

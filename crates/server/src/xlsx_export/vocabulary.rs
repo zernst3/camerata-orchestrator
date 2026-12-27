@@ -536,11 +536,26 @@ pub const H_ROWS: &str = "Rows";
 
 // Values.
 pub const YES: &str = "Yes";
-/// The decision state of a fix or a place with a rule no reviewer has ruled on.
-pub const OPEN: &str = "Open";
+/// The state of anything nobody decided: a problem, a dependency advisory or a convention. The one
+/// wording of it in every file of the package.
+pub const NOT_INDIVIDUALLY_REVIEWED: &str = "Reported by the inspection, not individually reviewed";
+/// The one sentence that explains [`NOT_INDIVIDUALLY_REVIEWED`]: in the PDF, on Start here, in the
+/// Glossary and in `json/inspection.json`.
+pub const NOT_INDIVIDUALLY_REVIEWED_MEANING: &str = "The inspection reported it, and no reviewer \
+     has confirmed it, ruled it out or decided it in any other way.";
+/// Whether a row's decision text says that nobody decided it. The counts, the workbook and the
+/// release gate's own recount all read this one text.
+pub fn is_undecided(decision: &str) -> bool {
+    decision.starts_with(NOT_INDIVIDUALLY_REVIEWED)
+}
+/// What a problem reads as when the reviewer wrote it and recorded no other decision on it.
+pub const ADDED_BY_REVIEWER: &str = "Added by the reviewer";
+/// Why the severity of a row is not the inspection's, when the reviewer changed it and gave no
+/// reason.
+pub const SEVERITY_CHANGED_BY_REVIEWER: &str = "Changed by the reviewer";
 /// The decision state of a fix whose rules were decided differently.
 pub const MIXED_SEE_RULES: &str = "Mixed, see rules";
-/// The word for a fix some of whose rules were decided differently, in an Open count.
+/// The word for a fix some of whose rules were decided differently, in [`partly_decided`].
 pub const DECIDED: &str = "decided";
 /// The label before the reason a rule waits for a reviewer, on a Fix's decision cell.
 pub const WAITING: &str = "Waiting";
@@ -604,6 +619,10 @@ pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
 pub const GAP_RULE_SCOPE: &str = "Rule checked the files in its scope";
 pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
+/// The tools ran, and the row says which places they left out.
+pub const GAP_PLACES_LEFT_OUT: &str = "Tools ran, places left out";
+/// What a check covers or could not tell, with no tool that failed.
+pub const GAP_TOOL_COVERAGE: &str = "What the tools covered";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
 pub const GAP_LEFT_TO_CI: &str = "Rule left out of this inspection";
@@ -623,7 +642,9 @@ pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
 /// The Index row with the inspection date (#780): the day the inspection started, labelled as the
 /// PDF cover labels it, never "Generated" (the workbook is written at export time).
-pub const P_GENERATED: &str = "Inspection started";
+pub const P_GENERATED: &str = "Inspected on";
+/// The Start here row with the day this package was made, at export time.
+pub const P_PACKAGE_MADE_ON: &str = "Package made on";
 /// The Start here line over the model stages, one row per stage below it (#584). The PDF's
 /// "How this was done" prints the same heading.
 pub const P_MODELS_BY_STAGE: &str = "Inspection models by stage";
@@ -679,6 +700,15 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
              its fix, whatever the budget.",
         );
     }
+    let waiting = c.waiting_for_a_decision;
+    if waiting > 0 {
+        out.push_str(&format!(
+            " {waiting} {} still {} for a reviewer's decision, listed on the {NEEDS_A_DECISION} \
+             sheet.",
+            places_word(waiting),
+            if waiting == 1 { "waits" } else { "wait" }
+        ));
+    }
     let unread = if n == 0 {
         "Those places"
     } else {
@@ -688,7 +718,39 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
         " {unread} were checked by the engine against the code where they quote a line \
          of it, so their {H_REVIEWED_IN_PERSON} cell is blank."
     ));
+    if let Some(sentence) = not_individually_reviewed_line(&c.not_individually_reviewed) {
+        out.push(' ');
+        out.push_str(&sentence);
+    }
     out
+}
+
+/// How many things of the package nobody decided, with the one sentence that says what that means.
+/// `None` when everything is decided.
+pub fn not_individually_reviewed_line(c: &crate::report_export::UndecidedCounts) -> Option<String> {
+    use crate::report_export::counts_prose::noun;
+    let parts: Vec<String> = [
+        (c.problems, "problem", "problems"),
+        (
+            c.dependencies,
+            "dependency advisory",
+            "dependency advisories",
+        ),
+        (c.conventions, "convention", "conventions"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| noun(n, one, many))
+    .collect();
+    let (last, first) = parts.split_last()?;
+    let counted = if first.is_empty() {
+        last.clone()
+    } else {
+        format!("{} and {last}", first.join(", "))
+    };
+    Some(format!(
+        "{NOT_INDIVIDUALLY_REVIEWED}: {counted}. {NOT_INDIVIDUALLY_REVIEWED_MEANING}"
+    ))
 }
 
 /// A place's position as the PDF and the sheets say it: "line 12", or "whole file" for a problem
@@ -859,6 +921,15 @@ pub fn lint_task_what_to_do(tool: &str, command: &str) -> String {
         "Apply the {tool} configuration and run its auto-fix ({command}) in the repo, then \
          review the diff and commit it. Every rule of the Fixes listed for this {TASK} is one \
          {tool} rewrites by itself."
+    )
+}
+
+/// The title of a Task whose problems have different headlines: the worst one's, and how many
+/// other problems there are.
+pub(crate) fn and_other_problems(worst: &str, others: usize) -> String {
+    format!(
+        "{worst}, and {}",
+        crate::report_export::counts_prose::noun(others, "similar problem", "similar problems")
     )
 }
 
@@ -1070,14 +1141,22 @@ pub fn rule_at_places(title: &str, places: &[String], total: usize) -> String {
     }
 }
 
-/// The decision state of a fix some of whose rules are decided: "Open, 4 of 6 rules confirmed by
-/// the reviewer, 2 open".
-pub fn open_with_counts(decided: usize, total: usize, state: &str, open: usize) -> String {
+/// The state of a fix or a place that is decided in part: "4 of 6 rules confirmed by the reviewer;
+/// the other 2: Reported by the inspection, not individually reviewed". `unit` is the word for one
+/// and for several.
+pub fn partly_decided(decided: usize, total: usize, unit: [&str; 2], state: &str) -> String {
     format!(
-        "{OPEN}, {decided} of {total} {} {}, {open} open",
-        if total == 1 { "rule" } else { "rules" },
-        state.to_lowercase_first()
+        "{decided} of {total} {} {}; the other {}: {NOT_INDIVIDUALLY_REVIEWED}",
+        unit[usize::from(total != 1)],
+        state.to_lowercase_first(),
+        total.saturating_sub(decided)
     )
+}
+
+/// How the row of a place names another problem at the same place, in the Problem and the More
+/// detail columns.
+pub fn also_here(severity: &str, headline: &str) -> String {
+    format!("Also here ({severity}): {headline}")
 }
 
 /// The names a rule group can have that say nothing about it: the "All" a group reviewer gives a
@@ -1320,9 +1399,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "How problems were grouped",
     ),
     e(
-        "Open",
-        "A fix or a place with at least one rule no reviewer has ruled on yet. The count says how many rules are decided.",
-        "The Decision so far column of Fix plan and All problems",
+        NOT_INDIVIDUALLY_REVIEWED,
+        concat!(
+            "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way. ",
+            "Where only a part of a fix or a place is decided, the cell counts both parts. How many there are is on Start here."
+        ),
+        "The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; How this was done in the report; the files for tools",
     ),
     e(
         "Mixed",
@@ -1443,23 +1525,23 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Fix order",
-        "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
+        "When to do a fix: First, Next or Later. First is every critical problem, every high problem whose effort is low or not estimated and every problem the reviewer marked as tech debt to resolve now. Next is every high problem whose effort is medium or high. Later is every medium, low or info problem and every problem the reviewer put off as tech debt. A fix with several problems has the earliest order among them. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
         "Fix plan; All problems; Needs a decision",
     )
     .key(8, "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."),
     e(
         "First",
-        "Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick.",
+        "Fix order: do this fix before the others. Every critical problem, every high problem whose effort is low or not estimated and every problem the reviewer marked as tech debt to resolve now.",
         "Fix plan; All problems",
     ),
     e(
         "Next",
-        "Fix order: do this fix after the First ones. The rest of the medium fixes.",
+        "Fix order: do this fix after the First ones. Every high problem whose effort is medium or high.",
         "Fix plan; All problems",
     ),
     e(
         "Later",
-        "Fix order: plan this fix after the Next ones. The low fixes.",
+        "Fix order: plan this fix after the Next ones. Every medium, low or info problem and every problem the reviewer put off as tech debt.",
         "Fix plan; All problems",
     ),
     e(
@@ -1496,7 +1578,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Confidence",
-        "How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision.",
+        "How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision until a reviewer decides it.",
         "All problems; Needs a decision",
     )
     .key(13, "How sure the review is that a problem is real."),
@@ -1565,7 +1647,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Review budget",
-        "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget.",
+        "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is put before the reviewer, whatever the budget. Start here says how many places still wait for a decision.",
         "Start here; the PDF's most serious problems",
     ),
     e(
@@ -1768,8 +1850,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Decision so far",
-        "What a reviewer has already decided about the problem.",
-        "All problems; Needs a decision; Dependencies",
+        "What a reviewer has already decided about the problem. One nobody decided reads Reported by the inspection, not individually reviewed.",
+        "Fix plan; All problems; Needs a decision; Your conventions; Dependencies",
     ),
     e(
         "Why it is waiting",
@@ -1783,7 +1865,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Why the severity changed",
-        "Why the severity is not the one the problem was first rated at.",
+        "Why the severity is not the one the problem was first rated at: the rule's bound that moved it, or the reason of the reviewer who changed it.",
         "All problems; Dependencies",
     ),
     e(
@@ -2308,9 +2390,10 @@ pub const CONCEPTS: &[Concept] = &[
         &["sub-group", "subgroup", "sub group"],
     ),
     k(
-        "a fix or place with a rule no reviewer has ruled on",
-        "Open",
-        &[],
+        "anything nobody decided",
+        NOT_INDIVIDUALLY_REVIEWED,
+        // "Open" was the word too, but it is also an ordinary one ("other rules stay open").
+        &["unresolved"],
     ),
     k("a fix whose rules were decided differently", "Mixed", &[]),
     k(

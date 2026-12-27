@@ -305,7 +305,10 @@ async fn e2e_deterministic_scan_to_pdf_report_pipeline() {
     assert_eq!(url_group.sites.len(), 1);
     // Every deterministic-floor finding is severity "critical" (onboard::audit::severity_for)
     // — M3: an uncalibrated critical always recommends "Do now", never "Do next".
-    assert_eq!(url_group.sites[0].disposition, "Open (recommended: First)");
+    assert_eq!(
+        url_group.sites[0].disposition,
+        "Reported by the inspection, not individually reviewed (recommended: First)"
+    );
     assert_eq!(
         url_group.citation.kind, "grounded",
         "ARCH-NO-SECRETS-IN-URL-1 is grounded in the bundled corpus: {:?}",

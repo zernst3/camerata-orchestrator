@@ -26,6 +26,7 @@ use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::release_gate::framework_claims::ClaimContext;
 use crate::report_export::overlay::{
     reviewer_edited_field, REVIEWER_DETAIL_CAPTURE, REVIEWER_HEADLINE_CAPTURE,
+    REVIEWER_SEVERITY_REASON_CAPTURE,
 };
 use crate::report_export::ReviewedReport;
 use crate::review_tree::NodeLevel;
@@ -224,6 +225,14 @@ fn each_text(report: &mut ScanReport, visit: &mut Visit<'_>) {
         for text in notes.into_iter().chain(f.calibration_rationale.as_mut()) {
             visit(Field::SeverityReason, text, &at);
         }
+        // The reviewer's own reason, which a client reads too.
+        if let Some(text) = f
+            .captures
+            .get_mut(REVIEWER_SEVERITY_REASON_CAPTURE)
+            .filter(|text| !text.is_empty())
+        {
+            visit(Field::SeverityReason, text, &at);
+        }
         // The title of a finding merged into this one: "Also flagged here as ...".
         for site in &mut f.also_locations {
             visit(Field::Headline, &mut site.headline, &at);
@@ -328,6 +337,9 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
                 }
             }
         };
+        for site in &mut f.also_locations {
+            put(&mut site.headline);
+        }
         let own = [
             EditField::Headline,
             EditField::Detail,
@@ -352,6 +364,17 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
             business.into_iter().for_each(put);
         }
     }
+}
+
+/// Every text of `report` a client's file prints, without the engine's own notes
+/// ([`crate::client_text::without_engine_words`]). Called on the copy an export reads, so an
+/// inspection saved before those notes were gone reads the same way.
+pub(crate) fn drop_engine_words(report: &mut ScanReport) {
+    each_text(report, &mut |_, text, _| {
+        if let Cow::Owned(new) = crate::client_text::without_engine_words(text) {
+            *text = new;
+        }
+    });
 }
 
 /// `src/a.ts:12`, or the path alone for a whole file.
@@ -459,3 +482,7 @@ fn at_row(f: &Finding) -> WordToChange {
 #[cfg(test)]
 #[path = "client_wording_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "client_wording_files_tests.rs"]
+mod files_tests;

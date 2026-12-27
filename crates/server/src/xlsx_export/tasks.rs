@@ -403,20 +403,66 @@ fn rule_3_same_rule(g: &FixFacts, plan: &PlanFacts) -> Option<TaskKind> {
     })
 }
 
-/// The title of a Task of one Fix: the title of that Fix's own ticket in `csv/tickets.csv`, the
-/// rule and then the cause the group reviewer gave, or the sub-group's label when it gave none
-/// (#1024). Never the label alone: a group reviewer can label a sub-group that holds every place
-/// "All", which names nothing. The Tasks sheet, the Fix plan's Task column, the PDF and
-/// `json/inspection.json` read this title; the release gate holds each of them to the ticket's
-/// (`release_gate::tasks_check`), so this and the ticket cannot part without the release being
-/// held.
+/// The title of a Task: the fault to fix, never the rule it breaks (a rule says how code should
+/// be, so as a title it reads as if that were the fault). Every surface reads this title, and the
+/// release gate holds each of them to the ticket's (`release_gate::tasks_check`).
+///
+/// - The headline of its problems when all of them share one.
+/// - Otherwise the name the group reviewer gave the one Fix, when it says what is wrong.
+/// - Otherwise the headline of the most severe problem, with the number of other problems.
+///
+/// `fallback` is the title when no problem has a headline.
+fn fault_title(fixes: &[&FixFacts], fallback: &str) -> String {
+    let mut sites: Vec<&SiteFact> = fixes.iter().flat_map(|g| &g.to_do).collect();
+    // Stable: of the problems of one severity the first of the plan leads.
+    sites.sort_by_key(|s| severity_rank(&s.severity));
+    let mut headlines: Vec<String> = Vec::new();
+    for site in sites {
+        let headline = title_of_headline(&site.headline);
+        if !headline.is_empty() && !headlines.iter().any(|h| h.eq_ignore_ascii_case(&headline)) {
+            headlines.push(headline);
+        }
+    }
+    let named = match fixes {
+        [one] if !one.label.starts_with(SAME_CAUSE) => title_of_headline(&one.label),
+        _ => String::new(),
+    };
+    match headlines.as_slice() {
+        [one] => one.clone(),
+        _ if !v::group_name_says_nothing(&named) => named,
+        [] => fallback.to_string(),
+        [worst, others @ ..] => v::and_other_problems(worst, others.len()),
+    }
+}
+
+/// How the engine starts the name of a group it made itself (`review_tree::grouping`). What
+/// follows says how the places were matched ("the same captured object"), never what is wrong.
+const SAME_CAUSE: &str = "Same cause: ";
+
+/// A headline as a title: on one line, without code marks and without its full stop.
+fn title_of_headline(headline: &str) -> String {
+    let line = headline.split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain = crate::client_text::without_code_marks(&line);
+    let plain = plain.trim();
+    match plain.strip_suffix('.') {
+        Some(cut) if !cut.ends_with('.') => cut.trim_end().to_string(),
+        _ => plain.to_string(),
+    }
+}
+
+/// The title of a Task of one Fix, which its own ticket in `csv/tickets.csv` carries too (#1024).
 pub(crate) fn one_fix_title(g: &FixFacts) -> String {
-    let tail = if g.cause.is_empty() {
+    let named = if g.cause.is_empty() {
         &g.label
     } else {
         &g.cause
     };
-    format!("{}: {tail}", g.rule_title)
+    let fallback = if v::group_name_says_nothing(named) {
+        g.rule_title.clone()
+    } else {
+        format!("{}: {named}", g.rule_title)
+    };
+    fault_title(&[g], &fallback)
 }
 
 /// The rules in the order they are tried. A Fix none of them takes is its own Task (rule 4).
@@ -458,26 +504,14 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
             }
             continue;
         }
-        let name = if g.label.is_empty() {
-            g.rule_title.clone()
-        } else {
-            g.label.clone()
-        };
         let (title, what_to_do) = match &kind {
             TaskKind::Dependencies { repo } => (
                 v::dependency_task_title(repo),
                 v::DEPENDENCY_TASK_WHAT_TO_DO.to_string(),
             ),
             // The wording of a Task of one rule is written once every Fix is gathered, below: it
-            // is never the instruction of one of its Fixes.
-            TaskKind::SameRule { .. } => (
-                if g.rule_title.is_empty() {
-                    name
-                } else {
-                    g.rule_title.clone()
-                },
-                String::new(),
-            ),
+            // is never that of one of its Fixes.
+            TaskKind::SameRule { .. } => (String::new(), String::new()),
             TaskKind::Lint { repo, tool } => (
                 v::lint_task_title(tool, repo),
                 v::lint_task_what_to_do(
@@ -517,8 +551,14 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
         let of_fixes = task.fixes.iter().flat_map(|i| &plan[*i].to_do_places);
         task.places = crate::review_tree::distinct_places(of_fixes.cloned());
         if matches!(task.kind, TaskKind::SameRule { .. }) {
-            task.what_to_do =
-                v::same_rule_task_what_to_do(&task.title, task.fixes.len(), &task.repos);
+            let fixes: Vec<&FixFacts> = task.fixes.iter().map(|i| plan[*i]).collect();
+            let rule = if fixes[0].rule_title.is_empty() {
+                &fixes[0].label
+            } else {
+                &fixes[0].rule_title
+            };
+            task.title = fault_title(&fixes, rule);
+            task.what_to_do = v::same_rule_task_what_to_do(rule, task.fixes.len(), &task.repos);
         }
     }
     out
@@ -855,11 +895,10 @@ mod tests {
         assert!(RULES[2](plan[1], &facts).is_none());
     }
 
-    /// #1024: a Task of one Fix is named as that Fix's ticket names it, the rule and then the
-    /// cause the group reviewer gave, never by the sub-group's label alone. The stand-in group
-    /// reviewer, and a live one, can label a sub-group "All", which tells a client nothing.
+    /// #1024: a Task of one Fix has the title of its ticket, never the sub-group's label "All",
+    /// which the stand-in group reviewer, and a live one, can write.
     #[test]
-    fn a_task_of_one_fix_is_titled_as_its_ticket_never_by_the_label_alone() {
+    fn a_task_of_one_fix_is_never_titled_by_an_empty_label() {
         let mut named_all = fix("zzz", "acme/api", "SYN-Z-1", "", "Medium");
         named_all.label = "All".to_string();
         named_all.cause = "one shared cause".to_string();
@@ -869,12 +908,77 @@ mod tests {
         assert!(tasks
             .iter()
             .all(|t| matches!(t.kind, TaskKind::OneFix { .. })));
+        // No row has a headline: the rule, with the cause when there is one.
         assert_eq!(tasks[0].title, "Title of SYN-Z-1: one shared cause");
-        // With no cause the ticket falls back to the label, after the rule.
-        assert_eq!(tasks[1].title, "Title of SYN-Y-1: All");
-        for task in &tasks {
-            assert_ne!(task.title, "All");
+        assert_eq!(tasks[1].title, "Title of SYN-Y-1");
+    }
+
+    /// `f` with one place for each of `headlines`, each with its severity.
+    fn with_headlines(mut f: FixFacts, headlines: &[(&str, &str)]) -> FixFacts {
+        let site = f.to_do[0].clone();
+        f.to_do = headlines
+            .iter()
+            .map(|(headline, severity)| SiteFact {
+                headline: headline.to_string(),
+                severity: severity.to_string(),
+                ..site.clone()
+            })
+            .collect();
+        f
+    }
+
+    #[test]
+    fn a_task_is_titled_by_its_fault_and_never_by_the_rule() {
+        let title = |f: FixFacts| drawn(&[f])[0].title.clone();
+        let shared = [
+            ("The `invoice` route checks no owner.", "low"),
+            ("the invoice route checks no owner", "high"),
+        ];
+        let differ = [
+            ("The export route checks no owner.", "low"),
+            ("The invoice route checks no owner.", "high"),
+            ("The refund route checks no owner.", "low"),
+        ];
+        let new = || fix("aaa", "acme/web", "SYN-A-1", "", "High");
+        // One headline for all places: that headline, though the Fix has a label.
+        let one = title(with_headlines(new(), &shared));
+        assert!(
+            one.eq_ignore_ascii_case("The invoice route checks no owner"),
+            "{one}"
+        );
+        // Different ones: the name of the Fix, when it says something.
+        assert_eq!(title(with_headlines(new(), &differ)), "Label of aaa");
+        // The engine's own names say nothing about the fault.
+        for label in [
+            "No shared cause found",
+            "All",
+            "Same cause: the same captured object",
+        ] {
+            let mut unnamed = with_headlines(new(), &differ);
+            unnamed.label = label.to_string();
+            assert_eq!(
+                title(unnamed),
+                "The invoice route checks no owner, and 2 similar problems",
+                "{label}"
+            );
         }
+    }
+
+    #[test]
+    fn a_task_of_one_rule_is_titled_by_its_faults_and_its_text_still_names_the_rule() {
+        let one = [("The invoice route checks no owner.", "low")];
+        let other = [("The refund route checks no owner.", "low")];
+        let of = |id: &str, h: &[(&str, &str)]| {
+            with_headlines(fix(id, "acme/web", "SYN-A-1", "", "Low"), h)
+        };
+        let alike = drawn(&[of("aaa", &one), of("bbb", &one)]);
+        assert_eq!(alike[0].title, "The invoice route checks no owner");
+        assert!(alike[0].what_to_do.contains("this rule: Title of SYN-A-1"));
+        let differ = drawn(&[of("aaa", &one), of("bbb", &other)]);
+        assert_eq!(
+            differ[0].title,
+            "The invoice route checks no owner, and 1 similar problem"
+        );
     }
 
     /// A row that carries the tool's own word says whether the tool offered an automatic fix,

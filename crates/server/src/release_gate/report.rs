@@ -48,6 +48,10 @@ pub enum CheckId {
     /// keeps the word it had before the highs came in. Runs over the in-memory
     /// rows, like the evidence check.
     CriticalOrUnsureWithoutDecision,
+    /// Every row ships at the severity the review table showed: no bound of its rule would still
+    /// move it at export. A row that would move is refused before the package is made, never
+    /// changed silently.
+    SeverityAsShown,
     /// Every workbook sheet's footer carries the confidentiality line, naming the client, and
     /// it is the PDF's line.
     Marking,
@@ -94,7 +98,7 @@ pub enum CheckId {
 
 impl CheckId {
     /// Every check, in run order.
-    pub const ALL: [CheckId; 23] = [
+    pub const ALL: [CheckId; 24] = [
         CheckId::Secrets,
         CheckId::DatasetSet,
         CheckId::DatasetParity,
@@ -107,6 +111,7 @@ impl CheckId {
         CheckId::SplitOutWithoutDecision,
         CheckId::EngineCheckNoWithoutCorrection,
         CheckId::CriticalOrUnsureWithoutDecision,
+        CheckId::SeverityAsShown,
         CheckId::Marking,
         CheckId::Manifest,
         CheckId::Provenance,
@@ -159,6 +164,7 @@ impl CheckId {
             CheckId::CriticalOrUnsureWithoutDecision => {
                 "reviewer decision on major and unsure findings"
             }
+            CheckId::SeverityAsShown => "severity as reviewed",
             CheckId::Marking => "confidentiality marking",
             CheckId::Manifest => "manifest",
             CheckId::Provenance => "provenance",

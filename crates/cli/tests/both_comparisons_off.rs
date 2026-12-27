@@ -72,6 +72,14 @@ fn steady(report: &mut Value) {
     let scopes = ledger["rule_scopes"].as_object_mut().unwrap();
     scopes.retain(|id, _| RULES.contains(&id.as_str()));
     ledger["group_review"]["rules_in_play"] = Value::Null;
+    // Which rules a piece answered "clean" for: every one of the library that was asked.
+    for repo in ledger["finder_coverage"].as_array_mut().unwrap() {
+        for piece in repo["pieces"].as_array_mut().unwrap() {
+            if let Some(clean) = piece["clean_rules"].as_array_mut() {
+                clean.retain(|id| of_a_comparison(id));
+            }
+        }
+    }
     // The build that ran it.
     report["provenance"]["scanned_with"] = Value::Null;
     without_times(report);

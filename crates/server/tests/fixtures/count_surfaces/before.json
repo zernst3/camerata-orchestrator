@@ -75,11 +75,19 @@
         "review": {
           "reviewed_in_person": 5,
           "review_budget": 20,
-          "every_major_and_unsure_decided": true
+          "every_major_and_unsure_decided": true,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 1,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 398,
-      "sha256": "8bd25f0c4f6a859bdd4cd048fc206d7becdc34690c707adafe10c3a3771d2d0a"
+      "entries": 402,
+      "sha256": "93a24c690dd6b801d970a99ea52bd6bada2f1a271ccea0803c8f1309640aca9c"
     },
     "inspection": {
       "counts": {
@@ -156,16 +164,24 @@
         "review": {
           "reviewed_in_person": 5,
           "review_budget": 20,
-          "every_major_and_unsure_decided": true
+          "every_major_and_unsure_decided": true,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 1,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 376,
-      "sha256": "aee242e0bbb04fd0eba094690946ad591b2302e1aa466595c7772157e49a018f"
+      "entries": 380,
+      "sha256": "379a532855eef9abe7783bfcf411ea22f254370f3e4625d74ec3ac64b7935604"
     },
     "workbook": {
       "counts": null,
       "entries": 633,
-      "sha256": "1b02d9d608d8dca7bcf8e6cb8d97e706df37d677073b885111f469a271a1691c"
+      "sha256": "6262923c2d62e2c824a6f404ddcff4b09442a17d4321a662858158df6f825349"
     }
   },
   "rehearsal_full": {
@@ -244,11 +260,19 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 200,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 82,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 1062,
-      "sha256": "7490608500a966319ff4b8141576237ae5b867cc1fe601a6e3ff62235dcb35c1"
+      "entries": 1067,
+      "sha256": "b3067369db7571eee7404675ca2a580aede5245eec977f6a0dc39d6791aedabd"
     },
     "inspection": {
       "counts": {
@@ -325,16 +349,24 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 200,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 82,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 3318,
-      "sha256": "8e5089cc989bc966c94a4e0281b266408ced81c6ac7a0abc2090f23e909fe937"
+      "entries": 3285,
+      "sha256": "7f68f9260d93a91a70c85e049191d77b1402d123c181546c173a47f259cb821c"
     },
     "workbook": {
       "counts": null,
-      "entries": 3565,
-      "sha256": "befe8322c8441fe2dc2e3b606207fb37b16e612dddfe54347bc7b5a44cf86bc3"
+      "entries": 3508,
+      "sha256": "b7d9a661538e189b4095cb8016cb2f97fcfca3a9a4e51faad931078407a6a829"
     }
   },
   "saved_older_run": {
@@ -413,11 +445,19 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 144,
-      "sha256": "143f4ec2a3f0cdb0627bae5b0ca9431208de756a11b7f57e58eaff5d2e985339"
+      "entries": 149,
+      "sha256": "256e452a5b94fbca0a54e49840e5bd318648fa71a6dfbbea924926770f30202a"
     },
     "inspection": {
       "counts": {
@@ -494,16 +534,24 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 115,
-      "sha256": "8bca1a098cd26df4957dcb31dd5b4b7948f77f5c1d5f52c48c8625a86823a2ef"
+      "entries": 120,
+      "sha256": "d6fe2e2ac16901bbf5bcf4944f8780ad32a6b22f6003593a26775b7f79c0134a"
     },
     "workbook": {
       "counts": null,
-      "entries": 124,
-      "sha256": "f269f5f41e4f9cb37aa8881a87bd96df20d481faeaefe60088d9febce001aee1"
+      "entries": 126,
+      "sha256": "05a1adb5d7a8bd9064db36f24303b1a17292383882f7547f255280cd869355f7"
     }
   },
   "saved_recorded_run": {
@@ -582,11 +630,19 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 147,
-      "sha256": "148e1e439ded9a4f454575b52496e7788b4d95bf8d39e38d9802de668f18ca62"
+      "entries": 152,
+      "sha256": "a783f395cec599e246e6494887ed64090b9e6d51a43209a103c6f0592eecf8ae"
     },
     "inspection": {
       "counts": {
@@ -663,16 +719,24 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 118,
-      "sha256": "d96efb5c7680d9ef8f4b127eca6f26d2a0eea8a28028f941633799b07d028e1c"
+      "entries": 123,
+      "sha256": "b285cb46ef6ffaffecb2d82ceb75b1bfcd995c44f6d6d91006b0717de732627d"
     },
     "workbook": {
       "counts": null,
-      "entries": 125,
-      "sha256": "7d4eb1c9bd9cbc286f96840e1d6aa2ebb2c35b5c07accedc7d858625a332573c"
+      "entries": 127,
+      "sha256": "5ed36ce3d8e7b16aad1367ce4270a7fff996b1ca09c0d9aac02d117170828250"
     }
   }
 }

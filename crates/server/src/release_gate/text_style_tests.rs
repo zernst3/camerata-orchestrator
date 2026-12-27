@@ -505,3 +505,103 @@ fn css_with_a_zero_is_not_a_whole_file_problem() {
         .collect();
     assert!(readme.is_empty(), "{readme:?}");
 }
+
+/// Each kind of word that means something inside Camerata only, as a client met it.
+const ENGINE_WORDS: [&str; 6] = [
+    "Any visitor reads the orders (problem 4).",
+    "Possible logging of a secret. [Grounded to a rule.]",
+    "Unused import (found by eslint during this inspection; not yet part of the CI pipeline).",
+    "Camerata.security.taint log secret js",
+    "Nothing was found in non_github/orders.",
+    "Built with Camerata 0.0.0.",
+];
+
+#[test]
+fn each_word_of_the_engine_planted_on_each_surface_is_refused() {
+    for word in ENGINE_WORDS {
+        for (surface, file) in [
+            (Surface::DataJson, "PDF data (data.json)"),
+            (Surface::FindingsJson, "json/inspection.json"),
+            (Surface::DatasetJson, "json/deviations.json"),
+            (Surface::DatasetCsv, "csv/conventions.csv"),
+            (Surface::XlsxSharedString, "acme-inspection-findings.xlsx"),
+            (Surface::Readme, "README.txt"),
+        ] {
+            let mut pkg = package();
+            plant_prose(&mut pkg, surface, word);
+            let failure = failure_of(pkg);
+            let problems = style_problems(&failure.report);
+            assert!(
+                problems.iter().any(|p| p.file == file),
+                "{surface:?}: {word:?} is not refused: {problems:?}"
+            );
+        }
+    }
+}
+
+/// Words about the client's own code and names of the client's own files never hold an export.
+#[test]
+fn the_clients_own_pipeline_and_file_names_are_not_words_of_the_engine() {
+    for text in [
+        "The browser tests are not yet part of the CI pipeline.",
+        "The answer stands in exams/week 2 (problem 3).md.",
+    ] {
+        for surface in [
+            Surface::DataJson,
+            Surface::FindingsJson,
+            Surface::DatasetCsv,
+            Surface::XlsxSharedString,
+            Surface::Readme,
+        ] {
+            let mut pkg = package();
+            plant_prose(&mut pkg, surface, text);
+            let report = match release(pkg) {
+                Ok(z) => z.report,
+                Err(ReleaseError::Blocked(f)) => f.report,
+                Err(other) => panic!("{other}"),
+            };
+            let problems = style_problems(&report);
+            assert!(problems.is_empty(), "{surface:?}: {text:?}: {problems:?}");
+        }
+    }
+}
+
+#[test]
+fn code_marks_are_refused_where_nothing_sets_the_code() {
+    let text = "Bind the value with `db.query(text, [name])` instead.";
+    for (surface, refused) in [
+        (Surface::DatasetJson, true),
+        (Surface::DatasetCsv, true),
+        // The template sets these as code.
+        (Surface::DataJson, false),
+    ] {
+        let mut pkg = package();
+        plant_prose(&mut pkg, surface, text);
+        let report = match release(pkg) {
+            Ok(z) => z.report,
+            Err(ReleaseError::Blocked(f)) => f.report,
+            Err(other) => panic!("{other}"),
+        };
+        let found = style_problems(&report)
+            .iter()
+            .any(|p| p.message.contains("backticks"));
+        assert_eq!(found, refused, "{surface:?}: {:?}", style_problems(&report));
+    }
+}
+
+#[test]
+fn code_marks_in_a_cell_of_the_workbook_are_refused() {
+    let mut pkg = package();
+    pkg.xlsx = rewrite_xlsx_part(&pkg.xlsx, "xl/sharedStrings.xml", |xml| {
+        assert!(xml.contains("<t>Problem</t>"), "anti-vacuity");
+        xml.replace("<t>Problem</t>", "<t>Problem in `db.query`</t>")
+    });
+    let failure = failure_of(pkg);
+    let problems = style_problems(&failure.report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.location.starts_with("sheet") && p.message.contains("backticks")),
+        "{problems:?}"
+    );
+}

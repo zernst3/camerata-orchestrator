@@ -608,9 +608,10 @@ fn a_bound_note_is_not_printed_beside_a_severity_the_reviewer_set() {
     let reviewed = apply_overlay(&sealed_with_note.seal(), &[], &[e], &[]);
     let edited = at(reviewed.report(), "src/a.rs");
     assert_eq!(edited.severity, "critical");
-    assert!(
-        crate::severity_bounds::severity_adjustment_lines(&edited, None).is_empty(),
-        "no bound note beside the reviewer's severity"
+    assert_eq!(
+        crate::severity_bounds::severity_adjustment_lines(&edited, None),
+        ["reviewed by hand"],
+        "the reviewer's reason, and no bound note beside their severity"
     );
 }
 

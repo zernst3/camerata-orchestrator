@@ -11,7 +11,11 @@
 //!   refuses an export that still carries one (`release_gate::text_style`), whatever put it
 //!   there.
 
+mod engine_words;
+
 use std::borrow::Cow;
+
+pub use engine_words::{engine_words_in, without_code_marks, without_engine_words, EngineWord};
 
 /// The characters a client file must not carry, each with the name the gate prints.
 pub const BANNED: [(char, &str); 3] = [
@@ -278,8 +282,13 @@ const BORDERLINE: &str = "Borderline:";
 /// A rule id written as a plain name for the places a rule has no title of its own:
 /// `AI-PUBLIC-STORAGE-BUCKET` reads `Public storage bucket`, `SEC-NO-RAW-SQL-1` reads
 /// `Sec no raw sql`. The `AI-` mark and a trailing version number are dropped, the words are
-/// lower case and the first is capitalised. An id with nothing left comes back as it was.
+/// lower case and the first is capitalised. An id with nothing left comes back as it was. The id
+/// of a tool's check (`camerata.security.taint-log-secret-js`) is never a name either: it reads as
+/// what the check looks for ([`engine_words::check_name`]).
 pub fn plain_rule_name(rule_id: &str) -> String {
+    if let Some(name) = engine_words::check_name(rule_id) {
+        return name;
+    }
     let mut words: Vec<&str> = rule_id.split('-').filter(|w| !w.is_empty()).collect();
     if words.first().is_some_and(|w| w.eq_ignore_ascii_case("ai")) && words.len() > 1 {
         words.remove(0);
