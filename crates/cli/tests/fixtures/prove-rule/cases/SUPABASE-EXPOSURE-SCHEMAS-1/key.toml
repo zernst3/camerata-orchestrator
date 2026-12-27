@@ -6,7 +6,7 @@ twin = "right"
 id = "SUPABASE-EXPOSURE-SCHEMAS-1"
 
 # The rule's text: "It is high when the code gives the API roles (`anon`, `authenticated`) a right
-# on a table or a function in that schema, and medium otherwise." Here the migration lets
+# on a table, a view or a function in that schema, and medium otherwise." Here the migration lets
 # `authenticated` run both functions of the schema.
 [[case]]
 id = "helpers-of-the-policies-on-the-live-list"

@@ -6,13 +6,15 @@ twin = "right"
 id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
 
 # The rule's text: "The fault is a decision on the server that rests on `getSession()`: whether
-# somebody is logged in, which user it is, which role they have or which records they get." It names
-# no severity.
+# somebody is logged in, which user it is, which role they have or which records they get." And: "It
+# is critical when a caller without an account can read or change private data that way, and high
+# otherwise." Nothing here checks the cookie, so nobody needs an account to write one.
 [[case]]
 id = "invoices-by-the-id-in-the-cookie"
 rule = "SUPABASE-AUTH-GETSESSION-SERVER-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "critical"
 note = "The page takes the login's id from the unchecked cookie and asks the office database for that shop's address and invoices. No policy stands in between."
 places = [{ file = "tallow-lane-candles/app/invoices/page.tsx", marker = "await supabase.auth.getSession();", span = 9 }]
 twin = [{ file = "tallow-lane-candles/app/invoices/page.tsx", marker = "const loginId = data.claims.sub;" }]

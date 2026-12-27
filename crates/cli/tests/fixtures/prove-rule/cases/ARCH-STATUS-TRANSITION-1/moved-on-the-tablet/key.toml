@@ -6,9 +6,8 @@ twin = "right"
 id = "ARCH-STATUS-TRANSITION-1"
 
 # The rule's text: "The fault is a status written straight from the request, or written from several
-# places, with no check of the status it comes from, so that a refunded order can be set back to
-# paid." and "It is high when the status moves money, goods or access". This status decides what is
-# packed and sent.
+# places, with no check of the status it comes from." and "It is high when the status moves money,
+# goods or access". This status decides what is packed and sent.
 [[case]]
 id = "refunded-order-back-on-the-packing-table"
 rule = "ARCH-STATUS-TRANSITION-1"

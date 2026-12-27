@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-HOT-READ-CACHE-1"
 
-# The rule's text: "It is low when a person sees their own change only after some minutes, medium
-# when an old answer stays for good, and high when a right that was taken away goes on working."
-# Nothing ever renews this entry.
+# The rule's text: "It is low when a person sees their own change only after some minutes because
+# nothing clears the entry, medium when an old answer stays for good, and high when a right that was
+# taken away goes on working." Nothing ever renews this entry.
 [[case]]
 id = "price-list-kept-for-good"
 rule = "ARCH-HOT-READ-CACHE-1"

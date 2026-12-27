@@ -5,15 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-FETCH-THEN-AUTHORIZE-1"
 
-# The rule's text: "It is critical when contact, payment or health data can be read or changed or
-# records can be deleted this way, and high otherwise." Here a rental can be ended and its
-# invoices can be seen. The text can be read either way for that, so both levels pass.
+# The rule's text: "It is critical when contact, payment (invoices included) or health data can be
+# read or changed or records can be deleted this way, and high otherwise." Here another customer's
+# invoices can be seen.
 [[case]]
 id = "notice-for-any-rental-id"
 rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
+lowest_severity = "critical"
 note = "Any customer who is logged in can end the rental of another one by changing the number in the address. A refused form even shows that rental and its invoices."
 places = [{ file = "cantilena-rentals/rentals/views.py", marker = "def give_notice(", span = 24 }]
 twin = [{ file = "cantilena-rentals/rentals/views.py", marker = "get_object_or_404(Rental, pk=rental_id, customer=request.user)" }]

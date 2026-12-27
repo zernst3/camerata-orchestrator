@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-FETCH-THEN-AUTHORIZE-1"
 
-# The rule's text: "It is critical when contact, payment or health data can be read or changed or
-# records can be deleted this way, and high otherwise." The page shows both addresses, a name and a
-# phone number.
+# The rule's text: "It is critical when contact, payment (invoices included) or health data can be
+# read or changed or records can be deleted this way, and high otherwise." The page shows both
+# addresses, a name and a phone number.
 [[case]]
 id = "plan-of-any-move"
 rule = "ARCH-FETCH-THEN-AUTHORIZE-1"

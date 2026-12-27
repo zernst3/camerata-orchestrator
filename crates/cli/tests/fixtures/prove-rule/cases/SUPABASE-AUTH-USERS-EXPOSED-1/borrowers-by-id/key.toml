@@ -7,8 +7,8 @@ id = "SUPABASE-AUTH-USERS-EXPOSED-1"
 
 # The rule's text: "It is critical when the view shows a password hash or a token, or when visitors
 # without an account can read email addresses, phone numbers or metadata, high when reading those
-# takes an account, and medium when it shows only ids, because then it only tells which accounts
-# exist."
+# takes an account, and medium when it shows only ids or dates such as `created_at`, because then it
+# only tells which accounts exist."
 [[case]]
 id = "ids-of-all-accounts"
 rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
