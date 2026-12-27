@@ -438,6 +438,12 @@ const EXPORT_WAITS: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(5)
 };
 
+/// Whether `inspection` is the project's latest. When the server does not say, it may be.
+async fn is_latest(project_id: &str, inspection: Option<&str>) -> bool {
+    let latest = super::running_export::saved_id(project_id, None).await;
+    latest.is_none() || latest.as_deref() == inspection
+}
+
 /// The export button's `data-control` mark, for a test to press it.
 pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
 
@@ -490,11 +496,14 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let check_project = project_id.clone();
     let (button_project, button_inspection) = (project_id.clone(), opened.clone());
     let gate_project = project_id.clone();
+    let folder = use_app_folder();
     let export = Callback::new(move |()| {
         let pid = project_id.clone();
         let opened = opened.clone();
         let exports = exports.clone();
         let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
+        let desks = try_consume_context::<DecisionDesks>();
+        let folder = folder.clone();
         let writes = try_consume_context::<crate::cockpit::tree::WritesOut>().unwrap_or_default();
         let pt = project_title();
         let pb = prepared_by();
@@ -504,6 +513,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
         // Not a task of the panel: one of those would end with it, and the export with the task.
         dioxus::core::spawn_forever(async move {
             // Asked now: the latest inspection may be another one than when the panel was drawn.
+            let is_opened = opened.is_some();
             let inspection = super::running_export::saved_id(&pid, opened).await;
             if let Ok(mut saved_id) = saved_id.try_write() {
                 saved_id.clone_from(&inspection);
@@ -545,8 +555,28 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             // The table sends its decisions itself, and the queue has one only after it got no
             // answer. A package made meanwhile would not hold it.
             let mut saved = writes.over(&pid, EXPORT_WAITS).await;
-            if let Some(desk) = desk.filter(|_| saved) {
-                if desk.queue.availability() == camerata_ui_core::decisions::Availability::Unknown {
+            let is_on_page = desk.is_some();
+            let mut is_read = true;
+            let to_read = match (desk, desks) {
+                _ if !saved => None,
+                (Some(desk), _) => Some((desk, Default::default())),
+                // Saved inspections. An earlier one is exported with the decisions it had when the
+                // next one replaced it, so nothing that waits now belongs in it.
+                (None, Some(desks))
+                    if !pid.is_empty()
+                        && (!is_opened || is_latest(&pid, inspection.as_deref()).await) =>
+                {
+                    let found = desks.off_screen(&folder, &pid, toasts).await;
+                    is_read = found.is_some();
+                    found
+                }
+                _ => None,
+            };
+            if let Some((desk, waiting)) = to_read {
+                if is_on_page
+                    && desk.queue.availability()
+                        == camerata_ui_core::decisions::Availability::Unknown
+                {
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Error,
@@ -557,17 +587,28 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 }
                 // A decision that was taken back while it waited may have arrived since the last
                 // read: only a read finds it, and it is taken back before the package is made.
-                desk.read(&Default::default()).await;
-                if desk.queue.availability() != camerata_ui_core::decisions::Availability::Live {
-                    let why = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
-                    export_refusal.set(Some(why.to_string()));
-                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
-                    running.set(None);
-                    return;
+                desk.read(&waiting).await;
+                is_read =
+                    desk.queue.availability() == camerata_ui_core::decisions::Availability::Live;
+                if is_read {
+                    desk.store_once().await;
+                    unsynced = match is_on_page {
+                        true => desk.queue.unsynced(&decided()),
+                        false => desk.queue.unsynced_here(),
+                    };
+                    saved = !writes.any(&pid);
                 }
-                desk.store_once().await;
-                unsynced = desk.queue.unsynced(&decided());
-                saved = !writes.any(&pid);
+                if !is_on_page {
+                    // Nobody else sees to it here that what is left is sent again.
+                    desk.store_what_waits();
+                }
+            }
+            if !is_read {
+                let why = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
+                export_refusal.set(Some(why.to_string()));
+                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                running.set(None);
+                return;
             }
             if !saved {
                 let why = camerata_ui_core::export_panel::STILL_SAVING;
