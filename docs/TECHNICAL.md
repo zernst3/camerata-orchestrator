@@ -409,7 +409,10 @@ list of what stays; what can't be shown stays. The proof has three parts:
 
 - **The text is what its own name says.** It is the whole value of a field, quoted, and it is a host name
   under `host`, `hostname`, `domain` or `server` (with anything in front, as in `authDomain`), or the name of
-  a model under `model`. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
+  a model under `model`. A host name ends in 2 or 3 letters or in a word that is known (`LONG_LAST_LABELS`,
+  with `example`). Under `host`, `hostname`, `domain` and `endpoint` it may end in any word of 2 to 24 small
+  letters (`tides.harbour.agency`). A port, a path or a user in front is more than a host name. So is a name with
+  three digits beside letters, counted over all its parts, or with more than six digits. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
   long run, or a UUID) is neither, whatever its name.
 - **Nothing is written out for any credential name on the whole line.** Its value is one of these: empty or
   `null`; a placeholder (`${API_KEY}`, `{{ token }}`, `Bearer ${token}`); a known lookup of a setting

@@ -35,11 +35,20 @@ const LINE_CAP: usize = 4096;
 /// Last words of a name whose value is a machine (`x-api-host`, `authDomain`).
 const HOST_WORDS: &[&str] = &["host", "hostname", "domain", "server"];
 
+/// Last words of a name that say by themselves that a host is what it holds. Beside them a host name may
+/// end in any word (`tides.harbour.agency`).
+const HOST_ITSELF_WORDS: &[&str] = &["host", "hostname", "domain", "endpoint"];
+
 /// More last words of a name in Terraform whose value is the host of a login service.
 const LOGIN_HOST_WORDS: &[&str] = &["issuer", "audience", "url", "uri"];
 
-/// Last labels of a host name that have more than three letters.
-const LONG_LAST_LABELS: &[&str] = &["info", "cloud", "local", "internal", "online", "tech"];
+/// Last labels of a host name that have more than three letters. No real host ends in `example`.
+const LONG_LAST_LABELS: &[&str] = &[
+    "info", "cloud", "local", "internal", "online", "tech", "example",
+];
+
+/// How many letters the last label of a host name has at most, whatever it is.
+const LAST_LABEL_CAP: usize = 24;
 
 /// Calls and tables that look a setting up by its name, up to the name, with what closes them.
 const LOOKUPS: &[(&str, &str)] = &[
@@ -428,6 +437,7 @@ fn is_what_its_name_says(name: &str, value: &str) -> bool {
         return false;
     }
     (names_a_host(name) && is_host_name(value))
+        || (is_named_host(name) && is_dotted_name(value) && !has_random_labels(value))
         || (last_words(name).last().is_some_and(|last| last == "model") && is_model_name(value))
 }
 
@@ -436,6 +446,14 @@ fn names_a_host(name: &str) -> bool {
     last_words(name)
         .last()
         .is_some_and(|last| HOST_WORDS.contains(&last.as_str()) || last.ends_with("host"))
+}
+
+/// `x-api-host`, `authDomain`, `endpoint`: the last word itself says it, and not a word that only ends
+/// like one (`ghost`).
+fn is_named_host(name: &str) -> bool {
+    last_words(name)
+        .last()
+        .is_some_and(|last| HOST_ITSELF_WORDS.contains(&last.as_str()))
 }
 
 /// The value is a host name, and every credential name in `before`, which is what stands between the
@@ -457,9 +475,19 @@ pub(crate) fn is_host_of_its_name(before: &str, value: &str) -> bool {
 
 /// Lowercase labels with dots between them, the last one as a host name ends.
 fn is_host_name(value: &str) -> bool {
+    let ends_as_one = |last: &str| matches!(last.len(), 2 | 3) || LONG_LAST_LABELS.contains(&last);
+    is_dotted_name(value)
+        && value
+            .rsplit_once('.')
+            .is_some_and(|(_, last)| ends_as_one(last))
+}
+
+/// Lowercase labels with dots between them, the last one of 2 to 24 letters: no port, no path and no
+/// user in front.
+fn is_dotted_name(value: &str) -> bool {
     value.rsplit_once('.').is_some_and(|(labels, last)| {
         last.bytes().all(|b| b.is_ascii_lowercase())
-            && (matches!(last.len(), 2 | 3) || LONG_LAST_LABELS.contains(&last))
+            && (2..=LAST_LABEL_CAP).contains(&last.len())
             && labels.split('.').all(|label| {
                 !label.is_empty()
                     && label
@@ -508,6 +536,18 @@ pub(crate) fn has_long_random_run(value: &str) -> bool {
         let digits = run.bytes().filter(u8::is_ascii_digit).count();
         run.len() >= 16 && digits >= 3 && has_digit_between_letters(run)
     })
+}
+
+/// More digits than a host has (`x7k2p9q4`, `a1b2.c3d4.e5f6`): three or more beside letters, or more
+/// than six at all, counted over the whole value. The known endings of a host speak for a name with
+/// such parts, and any other word at the end does not.
+fn has_random_labels(value: &str) -> bool {
+    let digits = |run: &str| run.bytes().filter(u8::is_ascii_digit).count();
+    let beside_letters: usize = runs(value)
+        .filter(|run| run.bytes().any(|b| b.is_ascii_alphabetic()))
+        .map(digits)
+        .sum();
+    beside_letters >= 3 || digits(value) > 6
 }
 
 fn runs(value: &str) -> impl Iterator<Item = &str> {
