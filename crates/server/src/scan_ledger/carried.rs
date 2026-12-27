@@ -53,8 +53,8 @@ impl CarriedJudgment {
                     None => "the earlier inspection".to_string(),
                 };
                 format!(
-                    "nothing was found in the files read again, and {which} did not count the \
-                     rule as clean in the others"
+                    "no problem was found, and {which} did not count the rule as clean in the \
+                     files that have not changed since"
                 )
             }
         })

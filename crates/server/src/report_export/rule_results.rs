@@ -69,6 +69,25 @@ pub(crate) struct RepoOutcome {
     pub(crate) in_part: bool,
     /// Of those: the model read the code for the rule and only its tool did not run.
     pub(crate) read_by_model: bool,
+    /// The rule was looked at in the whole repo and is neither a problem there nor clean.
+    pub(crate) harmless: bool,
+}
+
+impl RepoOutcome {
+    /// Why the rule is not counted as clean here although nothing is reported, in the words of
+    /// the package. The remark for the operator behind the reason is not part of them.
+    pub(crate) fn why_not_clean(&self) -> Option<String> {
+        let CellState::NotReviewed { reason } = &self.state else {
+            return None;
+        };
+        let why = reason.split(';').next().unwrap_or(reason).trim();
+        (self.harmless && !self.gap).then(|| {
+            format!(
+                "{}{why}",
+                crate::xlsx_export::vocabulary::NOT_COUNTED_AS_CLEAN
+            )
+        })
+    }
 }
 
 /// What came of one rule.
@@ -231,6 +250,7 @@ fn outcome_of(
                 gap,
                 in_part,
                 read_by_model: in_part && entry.is_some_and(|e| e.only_a_model_read_it()),
+                harmless: not_reviewed && judged_harmless,
             }
         })
         .collect();

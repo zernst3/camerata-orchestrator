@@ -454,6 +454,10 @@ struct CoverageRow {
     /// said of the project when it holds for only some of the services. Empty for one repo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     by_repo: Vec<CoverageRepoCell>,
+    /// With one repo and nothing to report: why the rule is not counted as clean. With several,
+    /// the repo's own line says it.
+    #[serde(skip)]
+    why_not_clean: Option<String>,
 }
 
 fn result_word<S: serde::Serializer>(
@@ -2682,7 +2686,9 @@ fn build_coverage_rows(
                 .into_iter()
                 .flat_map(|o| &o.by_repo)
                 .map(|r| {
-                    let mut result = crate::report_export::pattern_cell_label(&r.state);
+                    let mut result = r
+                        .why_not_clean()
+                        .unwrap_or_else(|| crate::report_export::pattern_cell_label(&r.state));
                     if r.gap && matches!(r.state, crate::scan_ledger::CellState::Violated { .. }) {
                         result.push_str(", not fully checked");
                     }
@@ -2692,6 +2698,9 @@ fn build_coverage_rows(
                     }
                 })
                 .collect();
+            let why_not_clean = outcome
+                .filter(|o| o.result == RuleResult::NotShownClean && report.repos.len() == 1)
+                .and_then(|o| o.by_repo.iter().find_map(|r| r.why_not_clean()));
             CoverageRow {
                 rule_id: rid.clone(),
                 title,
@@ -2720,6 +2729,7 @@ fn build_coverage_rows(
                         .map(|r| r.provenance.as_str()),
                 ),
                 by_repo,
+                why_not_clean,
             }
         })
         .collect()

@@ -89,8 +89,8 @@ fn a_rule_that_did_not_apply_is_not_clean_because_the_changed_files_are() {
     let entry = after(&not_applicable(), &ran());
     assert_eq!(
         reason(&entry),
-        "nothing was found in the files read again, and the inspection of commit 0123456 did not \
-         count the rule as clean in the others"
+        "no problem was found, and the inspection of commit 0123456 did not count the rule as \
+         clean in the files that have not changed since"
     );
     assert!(!entry.verified_clean());
     assert!(!entry.not_checked_in_full(), "every file was looked at");

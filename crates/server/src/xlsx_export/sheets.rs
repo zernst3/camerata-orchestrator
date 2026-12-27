@@ -1502,7 +1502,7 @@ fn result_without_places(result: RuleResult) -> &'static str {
     match result {
         RuleResult::Clean => "Clean",
         RuleResult::Found => "Found, see the problems",
-        RuleResult::NotShownClean => "Nothing to report, not counted as clean",
+        RuleResult::NotShownClean => v::NOTHING_TO_REPORT_NOT_CLEAN,
         RuleResult::PartlyChecked | RuleResult::NotChecked => {
             "Not fully checked, see the Not checked sheet"
         }
@@ -1561,6 +1561,13 @@ pub(super) fn rules_checked_table(
         };
         if row.not_fully_checked && (row.findings_count > 0 || could_not_finish) {
             result.push_str("\nNot fully checked, see the Not checked sheet");
+        }
+        if let Some(why) = row
+            .why_not_clean
+            .as_ref()
+            .filter(|_| row.findings_count == 0)
+        {
+            result.push_str(&format!("\n{why}"));
         }
         if !row.by_repo.is_empty() {
             let everywhere = row.by_repo.iter().all(|c| c.result == "Clean");

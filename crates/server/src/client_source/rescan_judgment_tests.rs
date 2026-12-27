@@ -22,8 +22,8 @@ use crate::test_git::{commit_all, write_file};
 use crate::tests::client_package::released_with;
 use crate::xlsx_export::vocabulary as v;
 
-const LIB: &str = "acme/lib";
-const CLEAN: &str = "ARCH-EXACT-DECIMALS-1";
+pub(super) const LIB: &str = "acme/lib";
+pub(super) const CLEAN: &str = "ARCH-EXACT-DECIMALS-1";
 const NOT_APPLICABLE: &str = "ARCH-CURSOR-PAGINATION-1";
 const NOT_A_PROBLEM: &str = "ARCH-API-VERSIONING-1";
 const PARTLY: &str = "ARCH-IDEMPOTENCY-KEYS-1";
@@ -31,12 +31,12 @@ const PARTLY: &str = "ARCH-IDEMPOTENCY-KEYS-1";
 const NO_FILES: &str = "PYTHON-TYPE-HINTS-1";
 
 /// A rule for JavaScript and TypeScript files with several accepted ways.
-const WAYS: &str = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1";
-const SPLIT: &str = "at the boundary (3 sites) / everywhere (2 sites)";
+pub(super) const WAYS: &str = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1";
+pub(super) const SPLIT: &str = "at the boundary (3 sites) / everywhere (2 sites)";
 
 /// Two repositories inspected with every rule above; `judge` puts what the review said of them on
 /// the saved inspection.
-async fn inspected(rig: &Rig, judge: impl FnOnce(&mut ScanReport)) -> ScanReport {
+pub(super) async fn inspected(rig: &Rig, judge: impl FnOnce(&mut ScanReport)) -> ScanReport {
     let lib = rig.fx.add_repo(LIB);
     write_file(&lib, "src/money.ts", "export const cents = 100;\n");
     commit_all(&lib, "typescript in the library");
@@ -61,7 +61,7 @@ async fn inspected(rig: &Rig, judge: impl FnOnce(&mut ScanReport)) -> ScanReport
     latest(rig)
 }
 
-fn latest(rig: &Rig) -> ScanReport {
+pub(super) fn latest(rig: &Rig) -> ScanReport {
     let store = &rig.fx.state.inspections;
     store.latest(&rig.fx.project_id).unwrap().report
 }
@@ -78,7 +78,7 @@ fn judged(report: &mut ScanReport) {
 }
 
 /// Change one file of the first repository and rescan.
-async fn change_and_rescan(rig: &Rig) -> ScanReport {
+pub(super) async fn change_and_rescan(rig: &Rig) -> ScanReport {
     write_file(
         &rig.fx.checkout,
         "src/changed.ts",
@@ -88,7 +88,7 @@ async fn change_and_rescan(rig: &Rig) -> ScanReport {
     rescan(rig).await
 }
 
-async fn rescan(rig: &Rig) -> ScanReport {
+pub(super) async fn rescan(rig: &Rig) -> ScanReport {
     let outcome = rescan_changes(&rig.fx.state, &rig.fx.project_id, REPO)
         .await
         .expect("the delta starts");
@@ -190,7 +190,8 @@ async fn the_judgments_of_the_unchanged_files_of_a_changed_repository_are_kept()
     let state = |rule: &str| after.ledger.cell_state(rule, REPO, true);
     let not_applicable = format!("{:?}", state(NOT_APPLICABLE));
     assert!(
-        not_applicable.contains("nothing was found in the files read again"),
+        not_applicable
+            .contains("did not count the rule as clean in the files that have not changed since"),
         "{not_applicable}"
     );
     let of = |report: &ScanReport| results(report);
@@ -285,7 +286,7 @@ async fn an_older_inspection_without_judgments_is_rescanned_and_says_so() {
 }
 
 /// Put `row` of [`WAYS`] on the saved inspection as the review writes it: a row, counted.
-fn with_way(report: &mut ScanReport, mut row: Finding) {
+pub(super) fn with_way(report: &mut ScanReport, mut row: Finding) {
     row.captures
         .insert(PRODUCED_TIER_CAPTURE.to_string(), "semantic".to_string());
     report
@@ -295,7 +296,7 @@ fn with_way(report: &mut ScanReport, mut row: Finding) {
 }
 
 /// The one row of a rule that the whole repository follows in more than one way.
-fn no_single_way() -> Finding {
+pub(super) fn no_single_way() -> Finding {
     let option = |id: &str, label: &str, sites| ObservedOptionUsage {
         option_id: id.to_string(),
         label: label.to_string(),
@@ -317,7 +318,7 @@ fn no_single_way() -> Finding {
 }
 
 /// A row that records the way the repository follows, seen in `path`.
-fn followed_way(path: &str) -> Finding {
+pub(super) fn followed_way(path: &str) -> Finding {
     Finding {
         repo: REPO.to_string(),
         path: path.to_string(),
@@ -339,7 +340,7 @@ fn followed_way(path: &str) -> Finding {
 }
 
 /// The rows of `rule` in the first repository: path and code.
-fn rows_of<'a>(report: &'a ScanReport, rule: &str) -> Vec<(&'a str, &'a str)> {
+pub(super) fn rows_of<'a>(report: &'a ScanReport, rule: &str) -> Vec<(&'a str, &'a str)> {
     let rows = report.findings.iter();
     rows.filter(|f| f.repo == REPO && f.rule_id == rule)
         .map(|f| (f.path.as_str(), f.snippet.as_str()))
@@ -347,7 +348,7 @@ fn rows_of<'a>(report: &'a ScanReport, rule: &str) -> Vec<(&'a str, &'a str)> {
 }
 
 /// The result of `rule` in the first repository.
-fn result_in_repo(report: &ScanReport, rule: &str) -> crate::scan_ledger::CellState {
+pub(super) fn result_in_repo(report: &ScanReport, rule: &str) -> crate::scan_ledger::CellState {
     let outcomes = RuleOutcomes::of(report, &HashMap::new());
     let by_repo = &outcomes.get(rule).unwrap().by_repo;
     by_repo
@@ -360,7 +361,7 @@ fn result_in_repo(report: &ScanReport, rule: &str) -> crate::scan_ledger::CellSt
 
 /// [`rescan`] in a project of today's default finder, which says of each rule whether the files
 /// read again had one for it. Its stand-in reads every file and finds nothing.
-async fn rescan_with_the_agent_finder(rig: &Rig) -> ScanReport {
+pub(super) async fn rescan_with_the_agent_finder(rig: &Rig) -> ScanReport {
     let projects = &rig.fx.state.projects;
     projects
         .update(&rig.fx.project_id, |p| {
@@ -373,12 +374,12 @@ async fn rescan_with_the_agent_finder(rig: &Rig) -> ScanReport {
     report
 }
 
-async fn package_says(report: &ScanReport, rule: &str) -> String {
+pub(super) async fn package_says(report: &ScanReport, rule: &str) -> String {
     let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     result_of(&package_results(report, &corpus), rule).to_string()
 }
 
-fn delete_and_commit(rig: &Rig, path: &str) {
+pub(super) fn delete_and_commit(rig: &Rig, path: &str) {
     std::fs::remove_file(rig.fx.checkout.join(path)).unwrap();
     commit_all(&rig.fx.checkout, "delete a file");
 }
@@ -433,7 +434,7 @@ async fn a_way_seen_in_the_changed_files_does_not_replace_the_row_of_the_whole_r
     assert!(said.contains("acme/app: No single way"), "{said}");
 }
 
-const NOT_CLEAN: &str = "Nothing to report, not counted as clean";
+pub(super) const NOT_CLEAN: &str = "Nothing to report, not counted as clean";
 
 /// The commit deletes the one file with the rule's problem: the row goes and so does its count.
 /// Every other file was looked at and had nothing.
