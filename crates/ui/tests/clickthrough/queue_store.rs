@@ -426,7 +426,6 @@ fn confirm_with_the_answer_lost(stack: &Stack) {
     stack.wait_for_store("the decision", "decisions", |held| {
         on_the_row(held).len() == 1
     });
-    stack.server_away(true);
     one_row_waits(stack);
 }
 
