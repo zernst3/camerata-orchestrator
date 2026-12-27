@@ -171,7 +171,10 @@ pub(crate) fn WordsWindow(
     on_close: Callback<()>,
 ) -> Element {
     // Take the keyboard when it opens, so Esc closes it and no key reaches the page under it.
-    use_effect(|| super::viewer::focus_element(WINDOW_ID));
+    use_effect(|| {
+        super::viewer::focus_element(WINDOW_ID);
+        super::viewer::stop_second_clicks();
+    });
     let none = waiting.is_empty();
     let all: Vec<ClientTextChoice> = waiting.iter().map(accept).collect();
     rsx! {
@@ -213,6 +216,7 @@ pub(crate) fn WordsWindow(
                     if none {
                         button {
                             class: "btn-run export-words-export",
+                            "data-one-click": "true",
                             "data-control": control::EXPORT_NOW,
                             onclick: move |_| on_export.call(()),
                             "Export now"
@@ -285,6 +289,7 @@ fn WordItem(
                 div { class: "queue-prompt-actions",
                     button {
                         class: "btn-run export-words-save",
+                        "data-one-click": "true",
                         "data-control": control::SAVE,
                         disabled: working || same,
                         onclick: move |_| {
@@ -320,6 +325,7 @@ fn WordItem(
                     }
                     button {
                         class: "btn-edit-sm export-words-accept",
+                        "data-one-click": "true",
                         "data-control": control::ACCEPT,
                         disabled: working,
                         "aria-label": "Accept {name}, {place}",

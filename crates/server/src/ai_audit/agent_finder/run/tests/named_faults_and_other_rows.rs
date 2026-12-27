@@ -35,7 +35,7 @@ fn census(services: Value, components: Value) -> Value {
 }
 
 /// Line 2 uses the way that is not the default, in a mix of both.
-fn a_mix() -> Value {
+pub(super) fn a_mix() -> Value {
     census(
         json!([place(1), place(3), place(4)]),
         json!([place(2), place(5), place(6)]),
@@ -43,7 +43,7 @@ fn a_mix() -> Value {
 }
 
 /// Line 2 uses the way that is not the default, and most places use the default.
-fn mostly_the_default() -> Value {
+pub(super) fn mostly_the_default() -> Value {
     census(
         json!([place(1), place(3), place(4), place(5), place(6)]),
         json!([place(2)]),
@@ -381,6 +381,154 @@ async fn beside_other_rows_no_problem_is_lost_or_rated_lower() {
                 }
             }
         }
+    }
+}
+
+// ── The engine's own row at the place of another problem ────────────────────────────────────
+
+const LONG_ROUTES: &str = "The routes are long";
+
+/// A fault that the rule's text names, high, from line `from` to line 6, beside a problem at line 6
+/// that is cited to the plain rule too. The rows as an inspection has them after its last merge.
+async fn beside_a_second_problem(seen: Value, from: usize, label: &str) -> Vec<Finding> {
+    let mut fault = told(1, label, "high", REPEATS);
+    fault["line"] = json!(from);
+    fault["end_line"] = json!(6);
+    let quote: Vec<String> = (from..=6)
+        .map(|n| format!("fn item_{n}() {{ run({n}); }}"))
+        .collect();
+    fault["code"] = json!(quote.join("\n"));
+    let mut second = told(2, OTHER, "medium", LONG_ROUTES);
+    second["line"] = json!(6);
+    second["code"] = json!("fn item_6() { run(6); }");
+    let corpus = corpus_of(NAMES_A_FAULT, None);
+    let rows = review(&corpus, seen, vec![fault, second], &[2], None).await;
+    let tools = crate::review_tree::ToolMap::builtin();
+    crate::review_tree::collapse_identical_in(rows, &tools, &repo_files()).rows
+}
+
+/// Both problems with their own title, rule and severity.
+fn assert_both_ship(rows: &[Finding], at: &str) {
+    for (title, rule, severity) in [(REPEATS, RULE, "high"), (LONG_ROUTES, OTHER, "medium")] {
+        let mut own = rows.iter().filter(|f| f.detail.starts_with(title));
+        let row = own
+            .next()
+            .unwrap_or_else(|| panic!("{at}: lost {title}: {rows:#?}"));
+        assert!(own.next().is_none(), "{at}: {title} twice");
+        assert_eq!((&*row.rule_id, &*row.severity), (rule, severity), "{at}");
+        assert!(!matches!(row.kind, Some(FindingKind::Deviation(_))), "{at}");
+    }
+}
+
+/// The engine's own rows about departing places: line and text.
+fn notes(rows: &[Finding]) -> Vec<(usize, &str)> {
+    rows.iter()
+        .filter(|f| crate::conventions::is_engine_departure(f))
+        .map(|f| (f.line, f.detail.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_named_fault_that_covers_a_second_problem_keeps_its_title_and_severity() {
+    let seen = census(
+        json!([place(1), place(2), place(4), place(5), place(6)]),
+        json!([place(3)]),
+    );
+    for label in [RULE, "repeated request"] {
+        for from in [5, 6] {
+            let at = format!("{label}, from line {from}");
+            let rows = beside_a_second_problem(seen.clone(), from, label).await;
+            assert_both_ship(&rows, &at);
+            // Line 6 uses the standard, so the engine has nothing to say about it.
+            let departs =
+                "This place uses \"way components\". Most of the code follows \"way services\".";
+            assert_eq!(notes(&rows), vec![(3, departs)], "{at}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_named_fault_is_never_one_row_with_the_engines_note_on_a_departing_place() {
+    let seen = census(
+        json!([place(1), place(2), place(3), place(4), place(5)]),
+        json!([place(6)]),
+    );
+    for label in [RULE, "repeated request"] {
+        for from in [5, 6] {
+            let at = format!("{label}, from line {from}");
+            let rows = beside_a_second_problem(seen.clone(), from, label).await;
+            assert_both_ship(&rows, &at);
+            let departs =
+                "This place uses \"way components\". Most of the code follows \"way services\".";
+            assert_eq!(notes(&rows), vec![(6, departs)], "{at}");
+        }
+    }
+}
+
+/// A problem that breaks the rule and stands under another one speaks against "zero violations",
+/// also when its place uses the standard and the engine writes no row of its own.
+#[tokio::test]
+async fn nobody_says_zero_violations_beside_a_problem_cited_to_the_rule() {
+    use camerata_api_types::decisions::{StandardChoice, StandardRuling};
+    // This text names no fault, so a problem with a label of its own leaves the rule.
+    let corpus = corpus_of(NAMES_NONE, None);
+    let all = census(
+        json!([place(1), place(2), place(3), place(4), place(5), place(6)]),
+        json!([]),
+    );
+    let observed = |rows: &[Finding]| {
+        rows.iter()
+            .filter(|f| matches!(f.kind, Some(FindingKind::ConventionObserved(_))))
+            .filter(|f| f.rule_id == RULE)
+            .count()
+    };
+    // Cited to both rules, to this one alone, and to the other one alone.
+    for (cited, to_other, expect) in [(true, true, 0), (true, false, 0), (false, true, 1)] {
+        let answer = if cited {
+            json!({"rule": RULE, "answer": "problems", "problems": [1], "options": all})
+        } else {
+            json!({"rule": RULE, "answer": "clean", "places": [place(1)], "options": all})
+        };
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![told(1, "long routes", "medium", LONG_ROUTES)],
+            vec![],
+            vec![
+                answer,
+                if to_other {
+                    json!({"rule": OTHER, "answer": "problems", "problems": [1]})
+                } else {
+                    answer_clean(OTHER, "src/a.rs", 1)
+                },
+            ],
+        ));
+        let rules = [
+            AuditRule::new(RULE, "Requests stand in services."),
+            AuditRule::new(OTHER, "Check the caller."),
+        ];
+        let r = run_with(&agent, &repo_files(), &rules, &corpus, &options()).await;
+        let (mut rows, mut records) = (r.0, r.5.conventions);
+        assert!(rows.iter().any(|f| f.detail.starts_with(LONG_ROUTES)));
+        assert_eq!(observed(&rows), expect, "{cited} {to_other}: {rows:#?}");
+        assert!(notes(&rows).is_empty(), "{cited} {to_other}");
+        // The same after a reviewer accepts the standard.
+        let ruling = StandardRuling {
+            id: "r1".into(),
+            repo: REPO.into(),
+            rule_id: RULE.into(),
+            choice: StandardChoice::Accept {
+                option_id: "services".into(),
+            },
+            reason: String::new(),
+            decided_by: "a reviewer".into(),
+            decided_at: "2026-01-02T03:04:05Z".into(),
+            run_id: "run-1".into(),
+            engine_version: "e1".into(),
+            revoked_at: None,
+        };
+        crate::conventions::resolve(&mut rows, &mut records, &[ruling]);
+        assert_eq!(observed(&rows), expect, "{cited} {to_other}: {rows:#?}");
+        assert!(notes(&rows).is_empty(), "{cited} {to_other}");
     }
 }
 

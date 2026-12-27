@@ -1,0 +1,495 @@
+//! What every reader asks of the code: which text a name is, also through constants and helper
+//! functions, who made a value, and every place a value goes.
+
+mod makers;
+mod names;
+mod uses;
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use super::constants::Climbed;
+use super::form::{End, Gap, OtherEnd, Road, Side};
+use super::pattern::{Pattern, Piece};
+use super::reach::Elsewhere;
+use crate::client_server::app::flow::{self, Act, Reach, Start};
+use crate::client_server::app::request::member_call;
+use crate::client_server::limits::MAX_FOLLOW;
+use crate::client_server::syntax::module::{is_function, Module};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
+use crate::client_server::text::{given, Given, ParamRef, Piece as TextPiece, Reader, Text};
+use crate::client_server::Place;
+use crate::ends_shared::{called, CallsByFunction};
+use crate::model_calls::normalize_specifier;
+
+/// Helper functions followed from a call of the library to the code that writes the name.
+const MAX_HELPERS: usize = 3;
+/// Names found for one place. Past them it counts as built at run time.
+const MAX_NAMES: usize = 200;
+/// Steps one walk may take. Past them the value counts as handed to code that isn't followed.
+const MAX_STEPS: usize = 50_000;
+/// Functions and lists followed for what is sent.
+const MAX_DEPTH: usize = 6;
+
+/// A name as the code writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Written {
+    pub(super) pattern: Pattern,
+    /// The call of a helper function that gives the name, when it is not written in place.
+    pub(super) by: Option<By>,
+    /// The texts, the keys and the expressions in the code that it was read from.
+    pub(super) from: Vec<At>,
+}
+
+/// A call of a helper function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct By {
+    pub(super) call: At,
+    /// Whether the code shows that this call, and each one on the way, runs that very helper.
+    /// `bus.on(name)` may run any method `on` when nothing shows what `bus` is.
+    pub(super) sure: bool,
+}
+
+/// The helper that gives an object and the one that gives a name in it, the name's first.
+pub(super) fn both(name: Option<By>, object: Option<By>) -> Option<By> {
+    match (name, object) {
+        (Some(name), Some(object)) => Some(By {
+            call: name.call,
+            sure: name.sure && object.sure,
+        }),
+        (name, object) => name.or(object),
+    }
+}
+
+impl Written {
+    pub(super) fn open() -> Self {
+        Written::of(Pattern::open())
+    }
+
+    /// A name that the reader knows, and that stands nowhere in the code.
+    pub(super) fn of(pattern: Pattern) -> Self {
+        Written {
+            pattern,
+            by: None,
+            from: Vec::new(),
+        }
+    }
+}
+
+/// Who made a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Maker<'s> {
+    /// A package: its name and what of it was called.
+    Package(String, Vec<&'s str>),
+    /// The code shows it, and it is no package.
+    Other,
+    /// It is imported from a file or a package of our own that this repository doesn't hold.
+    Hidden,
+    NotShown,
+}
+
+impl Maker<'_> {
+    /// Whether the code leaves open what the value is.
+    pub(super) fn is_open(&self) -> bool {
+        matches!(self, Maker::Hidden | Maker::NotShown)
+    }
+}
+
+/// One thing that is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Item {
+    /// An object, and the call of a helper function that gives it.
+    Object(At, Option<By>),
+    /// Any other expression that the code shows.
+    Code(At, Option<By>),
+    NotShown,
+}
+
+/// One use of something that has a name.
+pub(super) struct Used<'s> {
+    pub(super) path: Vec<&'s str>,
+    pub(super) act: Act,
+    pub(super) names: Vec<Written>,
+}
+
+/// One way a function is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Run {
+    Called(At),
+    /// It is an argument of this call.
+    Handed(At),
+    NotShown,
+}
+
+/// The channels a call may be on, by the place that makes them.
+#[derive(Debug, Default)]
+pub(super) struct Channels {
+    made: Vec<(At, Vec<Written>)>,
+}
+
+impl Channels {
+    pub(super) fn add(&mut self, made: At, names: &[Written]) {
+        self.made.push((made, names.to_vec()));
+    }
+
+    /// The channels of something at `call` that the call `by` gives. When several are handed to
+    /// one function or class, only its callers know which message goes on which, so it is open.
+    pub(super) fn of(&self, code: &Code<'_, '_>, call: At, by: Option<By>) -> Vec<Pattern> {
+        let all = self.made.iter();
+        let mut found: Vec<Vec<Pattern>> = all
+            .map(|(made, names)| code.paired(*made, names, call, by))
+            .collect();
+        found.sort();
+        found.dedup();
+        match found.pop() {
+            Some(only) if found.is_empty() => only,
+            _ => vec![Pattern::open()],
+        }
+    }
+}
+
+/// The calls of a function, and whether those are all.
+struct Callers {
+    calls: Vec<By>,
+    complete: bool,
+}
+
+/// A `package.json`.
+#[derive(Debug)]
+pub(super) struct Package {
+    /// The folder it stands in, with a `/` at the end, or nothing.
+    pub(super) folder: String,
+    pub(super) content: serde_json::Value,
+}
+
+impl Package {
+    fn version_of(&self, package: &str) -> Option<&str> {
+        let kinds = ["dependencies", "devDependencies", "peerDependencies"];
+        let mut all = kinds.iter().filter_map(|kind| self.content.get(kind));
+        all.find_map(|of| of.get(package)?.as_str())
+    }
+}
+
+/// One repository.
+pub(super) struct Code<'p, 's> {
+    pub(super) program: &'p Program<'s>,
+    pub(super) repo: &'p str,
+    /// The names of the packages that the inspected repositories make themselves.
+    own: &'p HashSet<String>,
+    pub(super) elsewhere: Elsewhere<'s>,
+    callers: RefCell<HashMap<At, Rc<Callers>>>,
+    calls_of: CallsByFunction,
+    /// The texts, keys and expressions that an end or a channel was read from.
+    read: RefCell<HashSet<At>>,
+    pub(super) only_logged: Climbed,
+    pub(super) in_types: Climbed,
+    packages: &'p [Package],
+}
+
+impl<'p, 's> Code<'p, 's> {
+    pub(super) fn new(
+        program: &'p Program<'s>,
+        repo: &'p str,
+        own: &'p HashSet<String>,
+        elsewhere: Elsewhere<'s>,
+        packages: &'p [Package],
+    ) -> Self {
+        Code {
+            program,
+            repo,
+            own,
+            elsewhere,
+            callers: RefCell::default(),
+            calls_of: CallsByFunction::default(),
+            read: RefCell::default(),
+            only_logged: Climbed::default(),
+            in_types: Climbed::default(),
+            packages,
+        }
+    }
+
+    // ── places ───────────────────────────────────────────────────────────────
+
+    /// The lines of a call, from the method on: `.on(...)` of a long chain stands on its own
+    /// line.
+    pub(super) fn place(&self, at: At) -> Place {
+        let mut place = Place::of(self.program, at);
+        let method = called(self.program, at)
+            .and_then(|c| self.program.module(c.file)?.tree.child(c.node, "property"));
+        if let (Some(method), Some(module)) = (method, self.program.module(at.file)) {
+            place.line = module.tree.line(method);
+        }
+        place
+    }
+
+    pub(super) fn end(
+        &self,
+        side: Side,
+        road: Road,
+        channel: &Pattern,
+        name: &Written,
+        at: At,
+    ) -> End {
+        self.mark_read(std::slice::from_ref(name));
+        End {
+            side,
+            road,
+            channel: channel.clone(),
+            name: name.pattern.clone(),
+            other_end: OtherEnd::InTheCode,
+            handler: None,
+            proven: name.by.is_none_or(|by| by.sure),
+            not_shown: None,
+            repo: self.repo.to_string(),
+            place: self.place(name.by.map_or(at, |by| by.call)),
+        }
+    }
+
+    /// These names were read as those of an end or of its channel.
+    pub(super) fn mark_read(&self, names: &[Written]) {
+        let places = names.iter().flat_map(|name| &name.from);
+        self.read.borrow_mut().extend(places);
+    }
+
+    /// Everything in here was read, and is known to send and receive nothing.
+    pub(super) fn mark_all_read(&self, at: At) {
+        if let Some(module) = self.program.module(at.file) {
+            let all = module.tree.subtree(at.node);
+            let all = all.map(|node| At {
+                file: at.file,
+                node,
+            });
+            self.read.borrow_mut().extend(all);
+        }
+    }
+
+    pub(super) fn read_texts(&self) -> Vec<At> {
+        let read = self.read.borrow();
+        let is_text = |at: &&At| matches!(self.program.kind(**at), "string" | "template_string");
+        read.iter().filter(is_text).copied().collect()
+    }
+
+    pub(super) fn is_read_as_an_end(&self, at: At) -> bool {
+        self.read.borrow().contains(&at)
+    }
+
+    /// The first number of the version of a package that the nearest `package.json` asks for.
+    pub(super) fn version(&self, file: FileId, package: &str) -> Option<u32> {
+        let path = self.program.path(file);
+        let above = self.packages.iter().filter(|p| path.starts_with(&p.folder));
+        let mut above: Vec<&Package> = above.collect();
+        above.sort_by_key(|p| std::cmp::Reverse(p.folder.len()));
+        let wanted = above.into_iter().find_map(|p| p.version_of(package))?;
+        let number = wanted.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let end = number.find(|c: char| !c.is_ascii_digit());
+        number[..end.unwrap_or(number.len())].parse().ok()
+    }
+
+    /// Something that may hold any name of the road.
+    pub(super) fn gap(&self, side: Option<Side>, road: Road, at: At, why: &str) -> Gap {
+        Gap {
+            repo: self.repo.to_string(),
+            place: self.place(at),
+            why: why.to_string(),
+            side,
+            road: Some(road.name),
+            channel: Pattern::any(),
+            name: Pattern::any(),
+            is_channel_in_text: false,
+        }
+    }
+
+    /// Whether code that isn't read names a value.
+    pub(super) fn is_named_elsewhere(&self, value: At) -> bool {
+        self.elsewhere.reaches(self.program, value).is_some()
+    }
+
+    /// What code that isn't read may do with a connection, a client or a channel it can name.
+    pub(super) fn gap_elsewhere(&self, side: Option<Side>, road: Road, value: At) -> Option<Gap> {
+        let mention = self.elsewhere.reaches(self.program, value)?;
+        let why = "code that is not read may use this connection";
+        Some(Gap {
+            repo: mention.repo,
+            place: mention.place,
+            ..self.gap(side, road, value, why)
+        })
+    }
+
+    // ── calls ────────────────────────────────────────────────────────────────
+
+    /// Every call and every `new`.
+    pub(super) fn calls(&self) -> impl Iterator<Item = At> + use<'_, 'p, 's> {
+        self.program.files().flat_map(|(file, module)| {
+            let calls = module.calls.iter();
+            calls.map(move |node| At { file, node: *node })
+        })
+    }
+
+    /// The object and the method of a call `object.method(...)`.
+    pub(super) fn method(&self, call: At) -> Option<(At, &'s str)> {
+        member_call(self.program, call)
+    }
+
+    pub(super) fn arguments(&self, call: At) -> Vec<At> {
+        let Some(module) = self.program.module(call.file) else {
+            return Vec::new();
+        };
+        let nodes = module.arguments(call.node).into_iter();
+        nodes
+            .map(|node| At {
+                file: call.file,
+                node,
+            })
+            .collect()
+    }
+
+    /// The argument at `index`, or `None` when it isn't given or a spread stands before it.
+    pub(super) fn argument(&self, call: At, index: usize) -> Option<At> {
+        let arguments = self.arguments(call);
+        let is_spread = |at: &At| self.program.kind(*at) == "spread_element";
+        let found = arguments.get(index).copied()?;
+        (!arguments[..=index].iter().any(is_spread)).then_some(found)
+    }
+
+    /// The function an expression stands for, with `x.bind(this)` read as `x`.
+    pub(super) fn function(&self, at: At) -> Option<At> {
+        let Value::Code(found) = self.program.value(at) else {
+            return None;
+        };
+        if is_function(self.program.kind(found)) {
+            return Some(found);
+        }
+        match self.method(found) {
+            Some((of, "bind")) => match self.program.value(of) {
+                Value::Code(f) if is_function(self.program.kind(f)) => Some(f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The object and the key of `object.key`.
+    pub(super) fn member(&self, at: At) -> Option<(At, &'s str)> {
+        let module = self.program.module(at.file)?;
+        let node = module.bare(at.node);
+        if !module.tree.is(node, "member_expression") {
+            return None;
+        }
+        let object = module.tree.child(node, "object")?;
+        let key = module.tree.child(node, "property")?;
+        Some((
+            At {
+                file: at.file,
+                node: object,
+            },
+            module.tree.text(key),
+        ))
+    }
+
+    /// The functions an expression may stand for, each with the call that gives it to a helper.
+    pub(super) fn functions(&self, at: At) -> Vec<(Option<By>, Option<At>)> {
+        let Value::Param(file, param) = self.program.value(at) else {
+            return vec![(None, self.function(at))];
+        };
+        let param = ParamRef::new(file, &param);
+        let callers = self.callers(param.function);
+        let mut found = Vec::new();
+        if !callers.complete {
+            found.push((None, None));
+        }
+        for by in &callers.calls {
+            let function = match given(self.program, &param, &self.arguments(by.call)) {
+                Given::Code(at) => self.function(at),
+                _ => None,
+            };
+            found.push((Some(*by), function));
+        }
+        found
+    }
+
+    /// Whether any file loads a package whose name `wanted` takes.
+    pub(super) fn uses_package(&self, wanted: impl Fn(&str) -> bool) -> bool {
+        self.program
+            .files()
+            .flat_map(|(_, module)| module.specifiers())
+            .any(|s| wanted(&normalize_specifier(s)))
+    }
+
+    /// Whether an import leads to code of our own that this repository doesn't hold.
+    pub(super) fn has_hidden_imports(&self) -> bool {
+        self.program
+            .files()
+            .flat_map(|(_, module)| module.specifiers())
+            .any(|s| self.is_hidden(s))
+    }
+
+    /// A package of another inspected repository, a file that is missing (generated, or not
+    /// given), or a short name for a folder that no setting explains.
+    fn is_hidden(&self, package: &str) -> bool {
+        const SHORT: &[&str] = &[".", "/", "~", "#", "$", "@/"];
+        let is_own = |own: &String| {
+            let rest = package.strip_prefix(own.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        SHORT.iter().any(|start| package.starts_with(start)) || self.own.iter().any(is_own)
+    }
+
+    /// Where a message goes: the function, wherever it is written.
+    pub(super) fn handler(&self, at: At) -> Option<String> {
+        let function = self.function(at)?;
+        let module = self.program.module(function.file)?;
+        let (start, _) = module.tree.span(function.node);
+        Some(format!("{}:{start}", self.program.path(function.file)))
+    }
+
+    /// The package a call calls, and what of it. A name that no file declares is of no package.
+    pub(super) fn called_from(&self, call: At) -> Option<(String, Vec<&'s str>)> {
+        let module = self.program.module(call.file)?;
+        let node = called_node(module, call.node)?;
+        match self.program.value(At {
+            file: call.file,
+            node,
+        }) {
+            Value::Outside(outside) => Some((normalize_specifier(outside.specifier), outside.path)),
+            Value::Global(path) => Some((String::new(), path)),
+            _ => None,
+        }
+    }
+}
+
+/// Walks follow maps, whose order differs from run to run.
+fn in_order(uses: &mut Vec<(Vec<&str>, Act)>) {
+    uses.sort_by_key(|(path, act)| {
+        let at = match act {
+            Act::Called(at) | Act::Leaves(Some(at)) | Act::Written(Some(at)) => Some(*at),
+            Act::Replaced(at) => Some(*at),
+            Act::Leaves(None) | Act::Written(None) | Act::Copied => None,
+        };
+        (at, path.clone())
+    });
+    uses.dedup();
+}
+
+/// A caller of the helper that `inner` calls in turn.
+fn through(caller: By, inner: Option<By>) -> By {
+    By {
+        call: caller.call,
+        sure: caller.sure && inner.is_none_or(|by| by.sure),
+    }
+}
+
+/// What a call calls, or the class of a `new`.
+fn called_node(module: &Module<'_>, call: NodeId) -> Option<NodeId> {
+    let tree = &module.tree;
+    tree.child(call, "function")
+        .or_else(|| tree.child(call, "constructor"))
+}
+
+fn shown(text: &Text<'_>) -> Pattern {
+    Pattern::new(text.iter().map(|piece| match piece {
+        TextPiece::Text(text) => Piece::Text(text.clone()),
+        _ => Piece::Open,
+    }))
+}

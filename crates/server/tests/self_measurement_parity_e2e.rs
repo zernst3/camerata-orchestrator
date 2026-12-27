@@ -488,6 +488,9 @@ async fn req_i1_pdf_xlsx_and_findings_json_describe_the_same_row_set() {
         "every exported row must carry a headline for this check to be meaningful"
     );
     for h in &headlines {
+        // The builder's rows still mark code with backticks; the package's assembly takes them out
+        // of the data files, as the workbook does from its cells.
+        let h = &h.replace('`', "");
         assert!(
             strings.iter().any(|s| s == h),
             "the workbook does not contain the row headline {h:?} that json/inspection.json reports \

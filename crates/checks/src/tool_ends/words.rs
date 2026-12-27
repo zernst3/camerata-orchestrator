@@ -1,0 +1,243 @@
+//! The words each library uses for a tool call, in one table. A reader asks here and knows no
+//! library itself, so another one is an entry more.
+//!
+//! Read on 2026-12-24 in the packages: `openai` 7.82.1 and 3.76.1, `@anthropic-ai/sdk` 1.25.0 and
+//! `anthropic` 2.25.0. Which of Anthropic's own tools run in the app:
+//! <https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference>.
+
+/// How one library gives a tool call to the code.
+pub(super) struct Library {
+    /// The `type` of an item that is a tool call.
+    types: &'static [&'static str],
+    /// The `type` of the item that answers one.
+    answers: &'static [&'static str],
+    /// The key of a list of tool calls.
+    list: Option<&'static str>,
+    /// The key of the part that holds the name and the arguments.
+    inner: Option<&'static str>,
+    /// The arguments as an object.
+    object: &'static [&'static str],
+    /// The arguments as the text the model wrote.
+    text: &'static [&'static str],
+    /// The types of a tool call.
+    classes: &'static [&'static str],
+}
+
+const LIBRARIES: &[Library] = &[
+    // OpenAI, chat completions.
+    Library {
+        types: &[],
+        answers: &[],
+        list: Some("tool_calls"),
+        inner: Some("function"),
+        object: &["parsed_arguments"],
+        text: &["arguments"],
+        classes: &[
+            "ChatCompletionMessageToolCall",
+            "ChatCompletionMessageFunctionToolCall",
+            "ChatCompletionMessageToolCallUnion",
+            "ParsedFunctionToolCall",
+        ],
+    },
+    // OpenAI, responses.
+    Library {
+        types: &["function_call", "custom_tool_call"],
+        answers: &["function_call_output", "custom_tool_call_output"],
+        list: None,
+        inner: None,
+        object: &["parsed_arguments"],
+        text: &["arguments"],
+        classes: &[
+            "ResponseFunctionToolCall",
+            "ParsedResponseFunctionToolCall",
+            "ResponseCustomToolCall",
+        ],
+    },
+    // Anthropic.
+    Library {
+        types: &["tool_use"],
+        answers: &["tool_result"],
+        list: None,
+        inner: None,
+        object: &["input"],
+        text: &[],
+        classes: &["ToolUseBlock", "BetaToolUseBlock", "ToolUseBlockParam"],
+    },
+];
+
+/// A part of a tool call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    Name,
+    /// The part that holds the name and the arguments.
+    Inner,
+    /// The arguments as an object.
+    Object,
+    /// The arguments as text.
+    Text,
+}
+
+/// The part of a tool call that stands under `key`.
+pub(super) fn part(key: &str) -> Option<Part> {
+    let any = |is: &dyn Fn(&Library) -> bool| LIBRARIES.iter().any(is);
+    if key == "name" {
+        Some(Part::Name)
+    } else if any(&|l| l.inner == Some(key)) {
+        Some(Part::Inner)
+    } else if any(&|l| l.object.contains(&key)) {
+        Some(Part::Object)
+    } else if any(&|l| l.text.contains(&key)) {
+        Some(Part::Text)
+    } else {
+        None
+    }
+}
+
+/// Whether the `type` of an item says that it is a tool call.
+pub(super) fn is_call_type(word: &str) -> bool {
+    LIBRARIES.iter().any(|l| l.types.contains(&word))
+}
+
+/// Whether the `type` of an item says that it answers a tool call.
+pub(super) fn is_answer_type(word: &str) -> bool {
+    LIBRARIES.iter().any(|l| l.answers.contains(&word))
+}
+
+/// Whether tool calls stand under `key`.
+pub(super) fn is_list(key: &str) -> bool {
+    LIBRARIES.iter().any(|l| l.list == Some(key))
+}
+
+/// Whether a type or a class of this name is a tool call.
+pub(super) fn is_call_class(name: &str) -> bool {
+    LIBRARIES.iter().any(|l| l.classes.contains(&name))
+}
+
+/// Whether code may handle tool calls: it has a word of one of the libraries.
+pub(super) fn may_handle_calls(source: &str) -> bool {
+    LIBRARIES.iter().any(|l| {
+        let words = l.types.iter().chain(&l.list).chain(l.classes);
+        words.into_iter().any(|word| source.contains(word))
+    })
+}
+
+/// Who runs a tool whose name and fields the provider sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OfProvider {
+    /// The provider runs it.
+    There,
+    /// Code of the app does.
+    Here,
+    /// A type this table does not know.
+    NotKnown,
+}
+
+/// Anthropic's own tools have a type with a date: `bash_20250124`. `None` for any other type.
+pub(super) fn of_provider(kind: &str) -> Option<OfProvider> {
+    let (name, date) = kind.rsplit_once('_')?;
+    if date.len() != 8 || !date.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(match name {
+        "web_search"
+        | "web_fetch"
+        | "code_execution"
+        | "advisor"
+        | "tool_search_tool_regex"
+        | "tool_search_tool_bm25" => OfProvider::There,
+        "bash" | "text_editor" | "computer" | "memory" | "wait" => OfProvider::Here,
+        _ => OfProvider::NotKnown,
+    })
+}
+
+/// Packages that describe or run tools in a way no reader takes. One that is not listed is named
+/// once a call gives it `tools`.
+const NOT_READ: &[&str] = &[
+    "ai",
+    "@ai-sdk",
+    "@langchain",
+    "langchain",
+    "langchain_core",
+    "langchain_community",
+    "langgraph",
+    "@modelcontextprotocol",
+    "mcp",
+    "fastmcp",
+    "@google/genai",
+    "@google/generative-ai",
+    "google.genai",
+    "google.generativeai",
+    "@aws-sdk/client-bedrock-runtime",
+    "@openai/agents",
+    "agents",
+    "pydantic_ai",
+    "llama_index",
+    "llamaindex",
+    "crewai",
+    "@mastra",
+];
+
+/// The package behind the module `path`, when its tools are not read: `@langchain/core` for
+/// `@langchain/core/tools`, `google.genai` for `google.genai.types`.
+pub(super) fn not_read(path: &str) -> Option<&str> {
+    let ends = |rest: &str| rest.is_empty() || rest.starts_with(['/', '.']);
+    let known = NOT_READ
+        .iter()
+        .find(|known| path.strip_prefix(*known).is_some_and(ends))?;
+    Some(package(path, known.len()))
+}
+
+/// The name of a package in the path of one of its modules. The first `from` bytes are part of it.
+pub(super) fn package(path: &str, from: usize) -> &str {
+    let is_scope = path.starts_with('@') && !path[..from].contains('/');
+    let mut ends = path.match_indices(['/', '.']).map(|(at, _)| at);
+    let end = if is_scope {
+        ends.nth(1)
+    } else {
+        ends.find(|at| *at >= from)
+    };
+    &path[..end.unwrap_or(path.len())]
+}
+
+/// Whether a package is one of the SDKs that are read, by the path of a module.
+pub(super) fn is_sdk(path: &str) -> bool {
+    matches!(
+        package(path, 0),
+        "openai" | "anthropic" | "@anthropic-ai/sdk"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_is_named_without_its_modules() {
+        for (path, name) in [
+            ("ai", Some("ai")),
+            ("ai/react", Some("ai")),
+            ("airtable", None),
+            ("@langchain/core/tools", Some("@langchain/core")),
+            ("langchain_core.tools", Some("langchain_core")),
+            ("google.genai.types", Some("google.genai")),
+            ("google.cloud", None),
+            ("mcp.server.lowlevel", Some("mcp")),
+        ] {
+            assert_eq!(not_read(path), name, "{path}");
+        }
+        assert!(
+            is_sdk("openai/helpers/zod")
+                && is_sdk("@anthropic-ai/sdk")
+                && !is_sdk("@openai/agents")
+        );
+    }
+
+    #[test]
+    fn a_tool_of_the_provider_runs_there_or_here() {
+        assert_eq!(of_provider("bash_20250124"), Some(OfProvider::Here));
+        assert_eq!(of_provider("web_search_20260209"), Some(OfProvider::There));
+        assert_eq!(of_provider("paint_20270101"), Some(OfProvider::NotKnown));
+        assert_eq!(of_provider("function"), None);
+        assert_eq!(of_provider("a_b"), None);
+    }
+}

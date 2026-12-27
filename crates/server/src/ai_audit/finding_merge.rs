@@ -597,13 +597,47 @@ pub(crate) fn told_alike(a: &Finding, b: &Finding) -> bool {
 
 /// Whether the finder itself wrote `a` and `b` as two problems: each has its own number and its own
 /// title. Then the line, the rule and the quote they share make them no repeat of one another, and
-/// one row in place of both would lose what the other says. The same title is the same problem.
+/// one row in place of both would lose what the other says. The same title is the same problem,
+/// also with another full stop or other quote marks.
+///
+/// The engine's own row about a place that departs is no repeat of a fault that the rule's text
+/// names either: it says which way the place uses, and as a deviation it would cap the fault.
 pub(crate) fn are_two_problems(a: &Finding, b: &Finding) -> bool {
+    if is_note_beside_a_named_fault(a, b) || is_note_beside_a_named_fault(b, a) {
+        return true;
+    }
     use super::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
     let of = |f: &Finding, key: &str| f.captures.get(key).cloned();
     let number = |f: &Finding| Some((of(f, FINDER_PIECE_CAPTURE), of(f, FINDER_PROBLEM_CAPTURE)?));
-    let title = |f: &Finding| finding_headline(f).trim().to_lowercase();
+    let title = |f: &Finding| title_words(&finding_headline(f));
     matches!((number(a), number(b)), (Some(a), Some(b)) if a != b) && title(a) != title(b)
+}
+
+/// Whether `note` is the engine's own departure row and `fault` a fault that the text of its rule
+/// names.
+fn is_note_beside_a_named_fault(note: &Finding, fault: &Finding) -> bool {
+    crate::conventions::is_engine_departure(note)
+        && crate::conventions::is_named_fault_of(fault, &note.rule_id)
+}
+
+/// The words of a title in lower case, without quote marks, the punctuation around a word and dashes
+/// between words. Signs that are code stay, so `role != admin` is not `role == admin`.
+fn title_words(title: &str) -> Vec<String> {
+    let is_quote = |c: char| {
+        "'\"`\u{b4}\u{2018}\u{2019}\u{201a}\u{201c}\u{201d}\u{201e}\u{ab}\u{bb}".contains(c)
+    };
+    let is_dash = |word: &str| matches!(word, "-" | "\u{2013}" | "\u{2014}");
+    title
+        .to_lowercase()
+        .replace(is_quote, "")
+        .split_whitespace()
+        .map(|word| {
+            word.trim_start_matches(['(', '[', '{'])
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', '\u{2026}', ')', ']', '}'])
+        })
+        .filter(|word| !word.is_empty() && !is_dash(word))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Minimum snippet length for a finding to be considered co-located with others. Below this a
@@ -900,6 +934,10 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // it inside `audit_repo`, before the cross-family merge; the same sentence on two findings
     // says the same bound applied, not that they are about the same object.
     crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE,
+    // When a saved row's severity was raised on loading it.
+    crate::severity_bounds::settle::RAISED_ON_LOAD_CAPTURE,
+    // Why the reviewer changed a severity.
+    crate::report_export::overlay::REVIEWER_SEVERITY_REASON_CAPTURE,
     // Why a severity is held for a decision (operator only), and the marker that a source nobody
     // doubted was folded into a row. Bookkeeping on the row, not objects it names.
     crate::follow_reviewers::SEVERITY_HOLD_DETAIL_CAPTURE,

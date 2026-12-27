@@ -28,7 +28,8 @@
 //! A row held for review is never collapsed into an asserted one and an informational row is
 //! never collapsed into a defect ([`crate::ai_audit::kinds_merge_compatible`]); two secrets are
 //! one only when they are the same credential; and two problems that the finder wrote under two
-//! titles stay two rows ([`crate::ai_audit::are_two_problems`]).
+//! titles stay two rows, and so do the engine's own row about a departing place and a fault that the
+//! rule's text names ([`crate::ai_audit::are_two_problems`]).
 
 use std::collections::HashMap;
 
@@ -42,7 +43,7 @@ use crate::ai_audit::{
     same_credential, same_snippet, severity_rank, shared_captured_object, told_alike, told_line,
     Origin, MIN_MERGE_SNIPPET, OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
-use crate::conventions::{is_finder_row, row_range};
+use crate::conventions::{is_engine_departure, is_finder_row, row_range};
 use crate::onboard::evidence_check::{
     is_marked_model_written, EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
@@ -348,10 +349,10 @@ fn collapse(
     // Which rules of a group each component holds, kept at its root.
     let mut held: Vec<u8> = findings.iter().map(group_bit).collect();
     let mut alone: Vec<bool> = vec![true; n];
-    // The problems of the finder in each component, kept at its root. Two of them never become one
-    // row, also not through a third row at the place.
+    // The problems of the finder and the engine's departure rows in each component, kept at its root.
+    // Two that say different things never become one row, also not through a third row at the place.
     let mut problems: Vec<Vec<usize>> = (findings.iter().enumerate())
-        .map(|(i, f)| Vec::from_iter(is_finder_row(f).then_some(i)))
+        .map(|(i, f)| Vec::from_iter((is_finder_row(f) || is_engine_departure(f)).then_some(i)))
         .collect();
     let two_rows = |p: usize, q: usize| are_two_problems(&findings[p], &findings[q]);
     for members in buckets.values_mut() {

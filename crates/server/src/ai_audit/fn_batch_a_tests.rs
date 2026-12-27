@@ -1230,7 +1230,7 @@ fn an_em_dash_in_a_model_headline_never_reaches_the_flagged_here_note() {
 
 /// The four captures that are bookkeeping about a row. Written out as text here so a key dropped
 /// from the one shared list fails this test instead of passing it.
-const BOOKKEEPING_KEY_NAMES: [&str; 53] = [
+const BOOKKEEPING_KEY_NAMES: [&str; 55] = [
     "fix-written-for",
     // What an advisory says of the patched version of its own package.
     "osv_affected_versions",
@@ -1293,6 +1293,8 @@ const BOOKKEEPING_KEY_NAMES: [&str; 53] = [
     "undoubted_source_folded",
     // The convention model's departure rows (design 2026-11-20, section 4).
     "convention-place",
+    "severity_raised_when_loaded",
+    "reviewer_severity_reason",
 ];
 
 /// A value that would read as identity if it were counted: three or more characters, and shaped

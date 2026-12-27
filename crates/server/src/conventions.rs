@@ -642,7 +642,10 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
                 *finder_by_option.entry(o.clone()).or_default() += 1;
             }
         }
-        if !same_rule(&row.rule_id, &c.rule_id) {
+        // The agent listed the place under the standard, so it is no other way of doing it. What the
+        // row reports stands in the row itself, under the rule it is keyed to.
+        let uses_the_standard = option.as_deref() == Some(standard.option_id.as_str());
+        if !same_rule(&row.rule_id, &c.rule_id) && !uses_the_standard {
             let f = departure_row_at_finder(c, row, option.as_deref(), &standard_label);
             out.push((
                 option.clone().unwrap_or_default(),
@@ -836,7 +839,17 @@ pub fn effective_ruling<'a>(
         .find(|r| r.is_active() && r.repo == repo && same_rule(&r.rule_id, rule_id))
 }
 
-/// The rulings of one inspection: a ruling never applies to another.
+/// Every ruling of one inspection, the withdrawn ones too: what the overlay needs to know when a
+/// row became what it is ([`crate::report_export::apply_overlay_under_rules`]).
+pub fn rulings_ever_for_run(rulings: &[StandardRuling], run_id: &str) -> Vec<StandardRuling> {
+    rulings
+        .iter()
+        .filter(|r| r.run_id == run_id)
+        .cloned()
+        .collect()
+}
+
+/// The live rulings of one inspection: a ruling never applies to another.
 pub fn rulings_for_run(rulings: &[StandardRuling], run_id: &str) -> Vec<StandardRuling> {
     rulings
         .iter()
@@ -981,12 +994,13 @@ fn has_departing_unchecked_place(c: &RuleConvention) -> bool {
     })
 }
 
-/// Whether a finder row keyed to the rule departs from the rule's current standard.
-fn has_departing_finder_row(c: &RuleConvention, rows: &[Finding]) -> bool {
+/// Whether a finder row cited to the rule breaks its current standard. It counts under whichever rule
+/// it is keyed to: beside it nobody may say that the code follows the standard without a violation.
+pub(crate) fn has_departing_finder_row(c: &RuleConvention, rows: &[Finding]) -> bool {
     rows.iter().any(|r| {
         is_finder_row(r)
             && r.repo == c.repo
-            && same_rule(&r.rule_id, &c.rule_id)
+            && cites_rule(r, &c.rule_id)
             && row_status(c, &c.standard, r) == PlaceStatus::Departs
     })
 }

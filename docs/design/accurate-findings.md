@@ -73,7 +73,8 @@ Decisions:
   there than here.
 - **Two problems on one line are two rows** when the finder wrote them as two, with a number and a title
   each. This also covers rules with one accepted way, where the merge used to drop the second text. Two
-  problems with the same title stay one row. *Accepted:* when the pass over the joints tells a problem of
+  problems with the same title stay one row, also when a full stop, a quote mark, a blank or a capital
+  differs. Signs of the code count: `role == admin` is not `role != admin`. *Accepted:* when the pass over the joints tells a problem of
   a part again under another title, both are shown. That is better than a lost text.
 - **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
   takes only findings whose name the finder made up. A finding that stands under a library rule is not
@@ -84,6 +85,13 @@ Decisions:
   their place in the estimate, and what a resume reads back.
 - **For whoever joins `claude/next-rules-engine`:** a rule that is a note only must not keep findings
   through `mark_named_faults`.
+
+- **The engine's note never swallows a named fault.** The program writes a low row of its own where a
+  problem of another rule departs from this one. A named fault that covered that line was joined to it
+  and shipped at medium, without its title. The two now stay two rows, on one line as well.
+- **No note at a place that uses the standard.** It said "This place uses A. Most of the code follows
+  A." The problem itself stays, under the rule it stands under. The note did one more thing: beside it
+  the report didn't claim that nobody breaks the rule. That claim is now held back by the problem itself.
 
 ## 3. A shortened quote is evidence when its parts are there
 
@@ -133,12 +141,14 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 
 | Point | Tests |
 |---|---|
+| The engine's note and a named fault stay two rows | `named_faults_and_other_rows.rs`, `onboard.rs` |
 | Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |
 | A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
 | A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |
 | A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
 | A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs` |
 | The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
+| A named fault reads the same in the table, the counts and the client package | `crates/server/tests/package_named_fault_e2e.rs` |
 
 ## Open after the review
 
@@ -150,6 +160,11 @@ An independent review went over the three fixes. What it found is fixed above. T
   `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match, and "it is low" also
   matches in "it is lower". A field that says which fault a rule reports would settle all three. It needs
   a change of the rule files.
+- **A style that the finder rates as serious.** When the finder calls a plain difference in style high or
+  critical and forgets `only_another_way`, 11 rules of the library ship it that way, where it used to
+  stop at medium. `ARCH-API-VERSIONING-1`, `ARCH-CURSOR-PAGINATION-1`, `ARCH-UTC-TIMESTAMPS-1` and
+  `ARCH-WORKFLOW-ONE-PATH-1` are among them. This is the safe side: a fault that is rated too low counts
+  as missed. The field in the rule would settle it too.
 - **Decisions on old rows.** A fault that keeps its rule now had an `AI-` name in an older inspection. A
   decision that a person made on the old row does not carry over to the new one.
 - **Short parts in Chinese and Japanese.** Each part of a shortened quote needs 12 characters with 8

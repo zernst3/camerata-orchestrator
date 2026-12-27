@@ -36,6 +36,11 @@
 // rule in the crate's own source (#281).
 #![forbid(unsafe_code)]
 
+// The unit tests share the made-up project of the integration tests, which names this crate as any
+// other crate does.
+#[cfg(test)]
+extern crate self as camerata_server;
+
 mod accept_options;
 pub mod add_by_url;
 pub mod ai_audit;
@@ -132,6 +137,7 @@ pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
+pub mod more_ends;
 mod native_units;
 pub mod network_wait;
 pub mod notify;
@@ -1179,6 +1185,15 @@ impl AppState {
         let mut report = report;
         report.refresh_patterns_across_services();
         report.assign_site_keys();
+        // The store settles the rules' severities on what it saves; this copy answers the same
+        // reads, so it holds the same ones.
+        if let Some(saved) = self
+            .inspections
+            .latest(&project_id)
+            .filter(|e| e.report.run_id == report.run_id)
+        {
+            crate::severity_bounds::settle::copy_settled(&mut report, &saved.report);
+        }
         let mut guard = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
         guard.insert(project_id, report.clone());
         drop(guard); // release per-project lock before acquiring recent_scan lock
@@ -3472,6 +3487,10 @@ pub(crate) async fn start_audit_job(
                         {
                             store.add_note(&notice);
                         }
+                        // And the other comparisons of two ends (#1808).
+                        if let Some(notice) = store.hold_more_ends(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
@@ -3585,6 +3604,11 @@ pub(crate) async fn start_audit_job(
                     project_id: project_id.clone(),
                     pin: engine_pin,
                     rules: corpus.as_ref(),
+                })
+                .and_then(|store| {
+                    store
+                        .start_more_ends(run_controls.more_ends)
+                        .map(|()| store)
                 }) {
                     Ok(store) => {
                         if let Some(p) = &prior {
@@ -3975,6 +3999,12 @@ pub(crate) async fn start_audit_job(
             }
             // The same for the app and its database.
             for line in crate::app_database::note_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
+            // And for the other comparisons of two ends (#1808), which only the operator sees.
+            for line in review_controls.operator_lines.take() {
                 if let Some(store) = &run_store {
                     store.add_note(&line);
                 }
@@ -4668,7 +4698,7 @@ async fn export_audit_report(
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
     // the PDF exactly as it refuses the zip. Only the PDF is returned.
-    let gated = match gated_release(&reviewed, &rules, &req.options).await {
+    let gated = match Box::pin(gated_release(&reviewed, &rules, &req.options)).await {
         Ok(gated) => gated,
         Err(response) => return response,
     };
@@ -5106,12 +5136,13 @@ fn reviewed_before_recheck(
     // inspection too.
     let texts = state.edits.client_texts(project_id);
     let decisions = crate::client_wording::with_client_reasons(decisions, &texts);
-    let reviewed = crate::report_export::apply_overlay_with_standards(
+    let reviewed = crate::report_export::apply_overlay_under_rules(
         sealed,
         &decisions,
         &edits,
         &added,
-        &crate::conventions::rulings_for_run(&state.decisions.standards(project_id), &run_id),
+        &crate::conventions::rulings_ever_for_run(&state.decisions.standards(project_id), &run_id),
+        rules.as_ref(),
     )
     .with_engine_check(
         state
@@ -5164,8 +5195,7 @@ pub fn report_filename_stem_for(
     let repo_slug = report
         .repos
         .first()
-        .cloned()
-        .unwrap_or_else(|| "repo".to_string())
+        .map_or("repo", |r| report_export::repo_names::client_repo_name(r))
         .replace('/', "-");
     let short_sha = report
         .provenance
@@ -5196,11 +5226,16 @@ fn slugify_for_filename(text: &str) -> String {
 }
 
 /// The owner every `owner/repo` in `repos` shares, slugified, when there is one.
+/// A local folder has no owner, whatever Camerata files it under.
 fn shared_owner_slug(repos: &[String]) -> Option<String> {
-    let mut owners = repos.iter().filter_map(|r| r.split('/').next());
-    let first = owners.next()?;
+    let mut owners = repos.iter().map(|r| {
+        report_export::repo_names::client_repo_name(r)
+            .split_once('/')
+            .map(|(owner, _)| owner)
+    });
+    let first = owners.next()??;
     owners
-        .all(|o| o == first)
+        .all(|o| o == Some(first))
         .then(|| slugify_for_filename(first))
         .filter(|s| !s.is_empty())
 }
@@ -5309,7 +5344,7 @@ async fn export_product(
             Ok(reviewed) => reviewed,
             Err(response) => return response,
         };
-    let released = match gated_release(&reviewed, &rules, &req.options).await {
+    let released = match Box::pin(gated_release(&reviewed, &rules, &req.options)).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
     };
@@ -5818,13 +5853,15 @@ pub struct ManifestProvenance {
 pub struct ManifestVersion {
     /// 1 for the report an inspection sealed; 2 and on for a recheck of the complete run.
     pub number: u32,
-    /// The date this version was sealed.
+    /// The date the inspection (or the recheck) finished and this version's findings were sealed.
     pub dated: String,
     /// When the inspection ran.
     pub inspection_date: String,
+    /// When the package was made: the day of the export, with that day's decisions.
+    pub package_made_on: String,
 }
 
-/// The README's report version line (#646, #720): `Report version: N, dated <date>`, and on an
+/// The README's report version line (#646, #720): `Report version: N, inspection finished <date>`, and on an
 /// internal package of a new version `, replacing the version sealed <seal>`. The release gate
 /// renders the same line from the manifest to compare.
 pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str>) -> String {
@@ -5832,7 +5869,7 @@ pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str
         .map(|seal| format!(", replacing the version sealed {seal}"))
         .unwrap_or_default();
     format!(
-        "Report version: {}, dated {}{replacing}\n",
+        "Report version: {}, inspection finished {}{replacing}\n",
         version.number, version.dated
     )
 }
@@ -5869,6 +5906,7 @@ impl ManifestProvenance {
                 number: cover.report_version,
                 dated: cover.version_dated.clone(),
                 inspection_date: cover.generated_at.clone(),
+                package_made_on: cover.package_made_on.clone(),
             },
             scanned_with: cover.scanned_with.clone(),
             ..Self::default()
@@ -5891,10 +5929,7 @@ impl ManifestProvenance {
     /// caller, so it cannot drift from the binary that built the package. A build outside a git
     /// checkout records no commit, and the version then names the package version alone.
     pub fn engine_version(&self) -> String {
-        match ENGINE_COMMIT {
-            Some(commit) => format!("camerata {} (commit {commit})", env!("CARGO_PKG_VERSION")),
-            None => format!("camerata {}", env!("CARGO_PKG_VERSION")),
-        }
+        self.package_built_with().engine_version()
     }
 
     /// The `manifest.json` `inspection` block. An absent optional value is an explicit JSON
@@ -5949,6 +5984,7 @@ impl ManifestProvenance {
         inspection["report_version"] = serde_json::json!(self.version.number);
         inspection["report_version_dated"] = serde_json::json!(self.version.dated);
         inspection["inspection_date"] = serde_json::json!(self.version.inspection_date);
+        inspection["package_made_on"] = serde_json::json!(self.version.package_made_on);
         // Present only on an internal package of a new report version (#646).
         if let Some(seal) = &self.replaces_report_seal {
             inspection["replaces_report_seal"] = serde_json::json!(seal);
@@ -5978,7 +6014,7 @@ impl ManifestProvenance {
             out.push_str(&format!("Prepared for: {client}\n"));
         }
         out.push_str(&format!(
-            "Repos inspected: {}\nInspection started: {}\n",
+            "Repos inspected: {}\nInspected on: {}\n",
             names.join(", "),
             self.generated_at
         ));
@@ -5998,8 +6034,8 @@ impl ManifestProvenance {
             self.replaces_report_seal.as_deref(),
         ));
         out.push_str(&format!(
-            "Inspection date: {}\n",
-            self.version.inspection_date
+            "Inspection date: {}\nPackage made on: {}\n",
+            self.version.inspection_date, self.version.package_made_on
         ));
         if let Some(corpus) = &self.corpus_version {
             out.push_str(&format!("Corpus version: {corpus}\n"));
