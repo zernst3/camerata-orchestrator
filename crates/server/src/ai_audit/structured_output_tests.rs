@@ -95,7 +95,7 @@ impl LlmPort for Recorder {
             match stage_of(&req) {
                 "detail" => r#"{"details":[]}"#,
                 "fix" => r#"{"fixes":[]}"#,
-                "calibration" => r#"{"verdicts":[]}"#,
+                "calibration" => r#"{"real":"yes"}"#,
                 "alternatives" => r#"{"recommendations":[]}"#,
                 _ => r#"{"findings":[],"proposed_rules":[],"needs_files":[]}"#,
             }

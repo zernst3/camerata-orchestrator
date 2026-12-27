@@ -16,6 +16,8 @@ use crate::llm::{LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::ScanReport;
 use crate::review_tree::{NodeLevel, OutlierBy, RankSettings, ReviewTree, TreeNode};
 
+mod in_part;
+
 const SQL: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 const SECRETS: &str = "SEC-NO-HARDCODED-SECRETS-1";
 const LAYERING: &str = "ARCH-STRICT-LAYERING-1";
@@ -1675,7 +1677,7 @@ async fn an_extra_field_in_the_reply_is_refused_and_asked_again_once() {
 }
 
 #[tokio::test]
-async fn a_reason_outside_the_closed_lists_is_refused_and_a_second_refusal_is_a_failed_part() {
+async fn a_reason_outside_the_closed_lists_is_refused_and_a_third_refusal_is_a_failed_part() {
     let mut report = report_of(&[(SQL, 3), (SECRETS, 3)]);
     let llm = Reviewer::new(|call| {
         if call.node_id.contains("SQL") {
@@ -1698,8 +1700,8 @@ async fn a_reason_outside_the_closed_lists_is_refused_and_a_second_refusal_is_a_
             .iter()
             .filter(|c| c.node_id.contains("SQL"))
             .count(),
-        2,
-        "one ask and one retry"
+        3,
+        "one ask, one retry and one last try"
     );
     let failed: Vec<&crate::ai_audit::FailedPass> = report
         .failed_passes

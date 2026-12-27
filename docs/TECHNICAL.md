@@ -9180,7 +9180,7 @@ security reason" instead of claiming their reason at a severity they do not have
 Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`), as a Message Batch on a batch
 run on the API backend and in real time otherwise (see "Run mode" above). In real time:
 adaptive concurrency (8 requests in flight on the API backend, 2 on the CLI backend), a pause on a 429
-or an overloaded answer, one re-ask of a reply that was turned down. A rule node over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its rule group
+or an overloaded answer, two more tries for a reply that was turned down (see "Failure and resume"). A rule node over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its rule group
 hints, plus one short rule-level summary call. Every request passes `ensure_request_fits`: a chunk
 that is too big is split further, and one that cannot be made to fit is a failed part, never sent.
 It runs on the final row set (the preview, dependency and evidence gate rows included) on a meter
@@ -9223,6 +9223,21 @@ reason outside the closed lists, a `field` that is neither `severity` nor `real`
 that field's values, a value of the wrong kind.
 
 ### Failure and resume
+
+A reply that is turned down is asked for again, at most twice, so one malformed reply about a few sites
+does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems::last_try` in the runner):
+
+1. The retry repeats the request, names what was wrong and shows the form, word for word as the system
+   prompt states it. From this reply on, what can be read counts (`Stage2Reply::parse_in_part`): a rule
+   group or an outlier that cannot be read is left out, the sites no other rule group names keep the
+   placement the grouping gave them, and an operator note in the ledger names the rule, what was left out
+   and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
+   down, because dropping it would take a site the architect must look at out of the queue unseen.
+2. The last try is the first request again with the form at its end and no word of the refused replies. A
+   reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
+
+Stage 1 asks once more for a verdict it could not read, with the reason and the form (before, only a reply
+that was cut off was asked for again, and one malformed reply made the run incomplete).
 
 A group reviewer part that fails (its failed parts join the report's) makes the run incomplete. A
 resume keeps the model the run started on and replays every stored reply. The plan's `GroupReview`

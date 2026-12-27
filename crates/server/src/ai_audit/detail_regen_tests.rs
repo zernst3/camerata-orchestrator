@@ -242,7 +242,8 @@ impl LlmPort for RoleLlm {
                     body
                 }
             },
-            Role::Calibrate | Role::Other => "{}".to_string(),
+            Role::Calibrate => r#"{"real":"yes"}"#.to_string(),
+            Role::Other => "{}".to_string(),
         };
         Ok(stub_response(text))
     }
