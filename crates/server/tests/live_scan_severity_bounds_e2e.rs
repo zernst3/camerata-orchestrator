@@ -399,6 +399,53 @@ async fn live_and_export_severities_agree_for_every_bounded_rule() {
     assert!(compared > 0);
 }
 
+/// The rules whose text says that a fault is high or critical, with that severity (owner decision
+/// of 2026-12-26). A departure from each stopped at the `medium` default.
+const RATED_BY_THEIR_TEXT: [(&str, &str); 10] = [
+    ("ARCH-DESTRUCTIVE-MIGRATION-1", "high"),
+    ("ARCH-FILTER-IN-DATABASE-1", "high"),
+    ("ARCH-WEBHOOK-EVENT-DEDUP-1", "high"),
+    ("ARCH-WORKFLOW-ONE-PATH-1", "high"),
+    ("CICD-PRIVILEGED-DEPLOY-GATE-1", "high"),
+    ("JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1", "high"),
+    ("JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1", "critical"),
+    ("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1", "critical"),
+    ("PYTHON-FASTAPI-AUTH-DEPENDENCY-1", "critical"),
+    ("PYTHON-NO-BARE-EXCEPT-1", "high"),
+];
+
+/// A departure rated as its rule's text says keeps that rating live, in the workbook, CSV and JSON
+/// and in the PDF. One rated above the text's highest severity still stops there.
+#[tokio::test]
+async fn a_departure_keeps_the_rating_that_its_rules_text_gives() {
+    let Some(corpus) = real_corpus().await else {
+        return;
+    };
+    let mut lost = Vec::new();
+    for (rule, text) in RATED_BY_THEIR_TEXT {
+        let row = located(rule, text, deviation());
+        let live = bounded(&row, &corpus);
+        for (surface, severity) in [
+            ("live", live.severity.clone()),
+            ("workbook", exported_xlsx_severity(&live, &corpus)),
+            ("PDF", exported_pdf_severities(&live, &corpus).join(" and ")),
+        ] {
+            if severity != text {
+                lost.push(format!(
+                    "{rule}: {surface} says {severity}, the text says {text}"
+                ));
+            }
+        }
+        let above = bounded(&located(rule, "critical", deviation()), &corpus).severity;
+        if above != text {
+            lost.push(format!(
+                "{rule}: critical ends at {above}, the text says {text}"
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
 /// An UNLOCATED finding: no path and line 0, the C4-R1 shape. `kind: None` is a legacy/kindless
 /// row, which the floor and the deviation ceiling decline but C4-R1 does not.
 fn unlocated(rule_id: &str, severity: &str, kind: Option<FindingKind>) -> Finding {

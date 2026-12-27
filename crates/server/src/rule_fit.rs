@@ -18,7 +18,10 @@
 //!    that function for the exact rule.
 //! 2. The rule fit judge ([`judge`]): for each invented id still undecided, a model is shown the
 //!    id, a few of its findings and a short list of library rules ([`shortlist`]) and says which
-//!    one fits, or none.
+//!    one fits, or none. The list holds titles and short summaries, so a rule named here is a
+//!    proposal only: the judge then reads that rule's full text beside every finding of the id
+//!    and their code, and the id is filed under the rule only when the text covers them. Not
+//!    covered, named as correct by the text or not certain, it keeps its own name (a no fit).
 //!
 //! Every decision is recorded on the run, one for each invented id ([`RuleFitBlock`], on the scan
 //! ledger): a fit, no fit, or not judged. A later recheck reads them and asks nothing for an id
@@ -30,7 +33,9 @@
 //! A fit is two captures on the row ([`RULE_FIT_CAPTURE`], [`RULE_FIT_REASON_CAPTURE`]). The
 //! review tree reads them: the row's rule node and rule family are the library rule's
 //! ([`crate::review_tree::place_row`], [`crate::review_tree::family_of`]), and a Fix lists the
-//! library rule for it. The row's own `rule_id` is never changed, so its site key and every
+//! library rule for it. The library rule's severity limits hold for the row from then on
+//! ([`finish`] applies them, and the row says why its severity changed). No row is dropped, and a
+//! row that is not fitted is not touched. The row's own `rule_id` is never changed, so its site key and every
 //! decision made on it are as they were, and the invented id stays on the row as the audit
 //! trail. The run's rule snapshot and rule digest are not touched.
 //!
@@ -60,6 +65,8 @@
 //! attempts.
 
 pub mod judge;
+pub(crate) mod reply;
+mod rounds;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -149,6 +156,11 @@ pub struct RuleFitDecision {
     /// The library rule, for a fit; empty otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rule_id: String,
+    /// The library rule the judge named for an id left not judged, whose full text was not
+    /// checked yet; empty otherwise. A later run goes on with the check and does not pay for the
+    /// proposal again.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proposed: String,
     /// One sentence: the engine's match, the judge's reason, or why nothing was decided.
     pub reason: String,
     pub by: FitBy,
@@ -335,6 +347,42 @@ pub struct InventedId {
     pub left_rules: BTreeSet<String>,
     /// Up to three of its rows, in (repo, path, line) order: `(repo, path, headline, detail)`.
     pub samples: Vec<(String, String, String, String)>,
+    /// Every one of its rows (or places), in the same order, for the check against a rule's text.
+    pub places: Vec<Place>,
+}
+
+/// One finding of an invented id, as the check of a proposed rule reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Place {
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+    pub headline: String,
+    pub detail: String,
+    /// The code the finding quotes; empty for a merged place that kept none.
+    pub code: String,
+}
+
+impl Place {
+    fn of(f: &Finding) -> Self {
+        Self {
+            repo: f.repo.clone(),
+            path: f.path.clone(),
+            line: f.line,
+            headline: crate::ai_audit::finding_headline(f),
+            detail: f.detail.clone(),
+            code: f.snippet.clone(),
+        }
+    }
+
+    fn sample(&self) -> (String, String, String, String) {
+        (
+            self.repo.clone(),
+            self.path.clone(),
+            self.headline.clone(),
+            self.detail.clone(),
+        )
+    }
 }
 
 /// How many rows of an id the judge is shown.
@@ -388,13 +436,14 @@ pub fn invented_ids(findings: &[Finding]) -> Vec<InventedId> {
             rows: places.len(),
             repos: places
                 .iter()
-                .map(|p| p.0.clone())
+                .map(|p| p.repo.clone())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
             categories,
             left_rules: BTreeSet::new(),
-            samples: places.into_iter().take(SAMPLE_ROWS).collect(),
+            samples: places.iter().take(SAMPLE_ROWS).map(Place::sample).collect(),
+            places,
         }
     });
     let mut out: Vec<InventedId> = by_id
@@ -433,15 +482,9 @@ pub fn invented_ids(findings: &[Finding]) -> Vec<InventedId> {
                 samples: rows
                     .iter()
                     .take(SAMPLE_ROWS)
-                    .map(|f| {
-                        (
-                            f.repo.clone(),
-                            f.path.clone(),
-                            crate::ai_audit::finding_headline(f),
-                            f.detail.clone(),
-                        )
-                    })
+                    .map(|f| Place::of(f).sample())
                     .collect(),
+                places: rows.iter().map(|f| Place::of(f)).collect(),
             }
         })
         .collect();
@@ -450,47 +493,41 @@ pub fn invented_ids(findings: &[Finding]) -> Vec<InventedId> {
     out
 }
 
-/// The places merged into `carriers` under `id`, as the judge is shown a row: `(repo, path,
-/// headline, detail)`, in (repo, path, line) order. An absorbed site gives its own place, headline
-/// and code; a collapsed source or a demoted match is at its carrier's place, described by it.
-fn absorbed_places(id: &str, carriers: &[&Finding]) -> Vec<(String, String, String, String)> {
-    let mut places: Vec<(String, String, usize, String, String)> = Vec::new();
+/// The places merged into `carriers` under `id`, in (repo, path, line) order. An absorbed site gives
+/// its own place, headline and code (the code is also its text: it has no other); a collapsed
+/// source or a demoted match is at its carrier's place, described by it.
+fn absorbed_places(id: &str, carriers: &[&Finding]) -> Vec<Place> {
+    let mut places: Vec<Place> = Vec::new();
     for f in carriers {
-        let headline = crate::ai_audit::finding_headline(f);
+        let own = Place::of(f);
         for l in f.also_locations.iter().filter(|l| l.rule_id == id) {
-            let repo = if l.repo.is_empty() { &f.repo } else { &l.repo };
-            let own = if l.headline.is_empty() {
-                headline.clone()
-            } else {
-                l.headline.clone()
-            };
-            places.push((repo.clone(), l.path.clone(), l.line, own, l.snippet.clone()));
+            places.push(Place {
+                repo: if l.repo.is_empty() { &f.repo } else { &l.repo }.clone(),
+                path: l.path.clone(),
+                line: l.line,
+                headline: if l.headline.is_empty() {
+                    own.headline.clone()
+                } else {
+                    l.headline.clone()
+                },
+                detail: l.snippet.clone(),
+                code: l.snippet.clone(),
+            });
         }
         for b in f.flagged_by.iter().filter(|b| b.rule_id == id) {
-            places.push((
-                f.repo.clone(),
-                b.path.clone(),
-                b.line,
-                headline.clone(),
-                f.detail.clone(),
-            ));
+            places.push(Place {
+                path: b.path.clone(),
+                line: b.line,
+                ..own.clone()
+            });
         }
         if f.also_matches.iter().any(|m| m == id) {
-            places.push((
-                f.repo.clone(),
-                f.path.clone(),
-                f.line,
-                headline.clone(),
-                f.detail.clone(),
-            ));
+            places.push(own);
         }
     }
-    places.sort_by(|a, b| (&a.0, &a.1, a.2).cmp(&(&b.0, &b.1, b.2)));
-    places.dedup_by(|a, b| (&a.0, &a.1, a.2) == (&b.0, &b.1, b.2));
+    places.sort_by(|a, b| (&a.repo, &a.path, a.line).cmp(&(&b.repo, &b.path, b.line)));
+    places.dedup_by(|a, b| (&a.repo, &a.path, a.line) == (&b.repo, &b.path, b.line));
     places
-        .into_iter()
-        .map(|(repo, path, _, headline, detail)| (repo, path, headline, detail))
-        .collect()
 }
 
 /// Whether `rule`'s category agrees with the rows of `id`: true when either side has none.
@@ -646,8 +683,75 @@ pub fn shortlist<'a>(id: &InventedId, corpus: &'a RuleSet) -> Vec<&'a camerata_r
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeItem {
     pub id: InventedId,
-    /// `(rule id, title, summary)` of each shortlisted rule.
-    pub rules: Vec<(String, String, String)>,
+    /// The shortlisted rules.
+    pub rules: Vec<ListedRule>,
+    /// The rule an earlier run's judge named for the id and did not check, when it is still on
+    /// the list.
+    pub proposed: Option<String>,
+}
+
+/// A library rule on an id's short list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListedRule {
+    pub id: String,
+    pub title: String,
+    /// What the judge reads when it picks from the list.
+    pub summary: String,
+    /// The rule's whole text ([`full_text`]), read when the rule is checked.
+    pub text: String,
+    /// The numbers (from 1) of the id's findings that lie in a part of the code the finder
+    /// reviewed with this rule and answered clean for it.
+    pub answered_clean: Vec<usize>,
+}
+
+impl ListedRule {
+    fn of(
+        rule: &camerata_rules::Rule,
+        id: &InventedId,
+        selected: &[SelectedRule],
+        ledger: Option<&crate::scan_ledger::ScanLedger>,
+    ) -> Self {
+        Self {
+            id: rule.id_str().to_string(),
+            title: rule.title.clone(),
+            summary: crate::choice_rules::Choice::of(rule)
+                .map_or_else(|| rule.summary.clone(), |c| c.short_text(&rule.summary)),
+            text: full_text(rule, &id.repos, selected),
+            answered_clean: id
+                .places
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    ledger.is_some_and(|l| l.finder_answered_clean(&p.repo, &p.path, rule.id_str()))
+                })
+                .map(|(i, _)| i + 1)
+                .collect(),
+        }
+    }
+}
+
+/// `rule`'s whole text as a model reads it: the directive the inspection used in one of `repos`,
+/// else the library's own, every way of a choice rule, and when the rule applies.
+fn full_text(rule: &camerata_rules::Rule, repos: &[String], selected: &[SelectedRule]) -> String {
+    let directive = selected
+        .iter()
+        .find(|s| {
+            s.id.eq_ignore_ascii_case(rule.id_str())
+                && !s.directive.trim().is_empty()
+                && repos.iter().any(|repo| s.applies_to(repo))
+        })
+        .map(|s| s.directive.as_str())
+        .or_else(|| rule.resolved_option(None).map(|o| o.directive.as_str()))
+        .unwrap_or_default();
+    let directive = crate::choice_rules::text_for_model(Some(rule), directive);
+    [
+        directive.trim(),
+        rule.qualifies().unwrap_or_default().trim(),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 /// Step 1. For every invented id of `findings` with no settled decision in `block`: record the
@@ -674,6 +778,7 @@ pub fn settle_by_engine(
                 invented_id: id.id.clone(),
                 outcome: FitOutcome::Fit,
                 rule_id,
+                proposed: String::new(),
                 reason,
                 by: FitBy::Engine,
                 model: String::new(),
@@ -681,19 +786,16 @@ pub fn settle_by_engine(
             });
             continue;
         }
-        let rules: Vec<(String, String, String)> = shortlist(&id, corpus)
+        let rules: Vec<ListedRule> = shortlist(&id, corpus)
             .into_iter()
-            .map(|r| {
-                let summary = crate::choice_rules::Choice::of(r)
-                    .map_or_else(|| r.summary.clone(), |c| c.short_text(&r.summary));
-                (r.id_str().to_string(), r.title.clone(), summary)
-            })
+            .map(|r| ListedRule::of(r, &id, selected, checked))
             .collect();
         if rules.is_empty() {
             block.set(RuleFitDecision {
                 invented_id: id.id.clone(),
                 outcome: FitOutcome::NoFit,
                 rule_id: String::new(),
+                proposed: String::new(),
                 reason: "no library rule it may be fitted to shares a word with this id or its \
                          findings"
                     .to_string(),
@@ -703,7 +805,16 @@ pub fn settle_by_engine(
             });
             continue;
         }
-        for_judge.push(JudgeItem { id, rules });
+        let proposed = block
+            .of(&id.id)
+            .map(|d| d.proposed.as_str())
+            .filter(|p| rules.iter().any(|r| r.id == *p))
+            .map(str::to_string);
+        for_judge.push(JudgeItem {
+            id,
+            rules,
+            proposed,
+        });
     }
     for_judge
 }
@@ -723,6 +834,7 @@ pub(crate) fn not_judged(invented_id: &str, why: &str) -> RuleFitDecision {
         invented_id: invented_id.to_string(),
         outcome: FitOutcome::NotJudged,
         rule_id: String::new(),
+        proposed: String::new(),
         reason: why.to_string(),
         by: FitBy::Model,
         model: String::new(),
@@ -779,19 +891,37 @@ pub fn fit_without_judge(
     if items.is_empty() && corpus.is_some() {
         report.failed_passes.retain(|f| !judge::is_failed_pass(f));
     }
-    finish(report, block);
+    finish(report, block, corpus);
     items
 }
 
-/// Store `block` on the ledger, write its fits on the rows and, when a row moved, rebuild the
-/// review tree so the row sits under its library rule.
-pub(crate) fn finish(report: &mut crate::onboard::ScanReport, block: RuleFitBlock) {
+/// Store `block` on the ledger, write its fits on the rows, hold each fitted row to its library
+/// rule's severity limits and, when a row moved, rebuild the review tree so the row sits under
+/// its library rule.
+///
+/// The limits ran before, when the row still had its made-up name and so no rule. They run again
+/// here because this is where the ids are final, and only on the fitted rows: no other row has a
+/// new rule. The row keeps a sentence saying why its severity changed. Every caller (the app's
+/// job, the command line's inspection, a rule's proof and a recheck) goes through here, so none
+/// can leave them out. Without `corpus` there is no limit to apply.
+pub(crate) fn finish(
+    report: &mut crate::onboard::ScanReport,
+    block: RuleFitBlock,
+    corpus: Option<&RuleSet>,
+) {
     let before: Vec<Option<String>> = report
         .findings
         .iter()
         .map(|f| fitted_rule(f).map(str::to_string))
         .collect();
     apply(&mut report.findings, &block);
+    if corpus.is_some() {
+        for f in report.findings.iter_mut() {
+            if fitted_rule(f).is_some() {
+                crate::severity_bounds::apply_scan_severity_bounds(std::slice::from_mut(f), corpus);
+            }
+        }
+    }
     let moved = report
         .findings
         .iter()
@@ -1040,6 +1170,7 @@ pub(crate) fn judge_every_id_no_fit(report: &mut crate::onboard::ScanReport) {
                 invented_id: id.to_string(),
                 outcome: FitOutcome::NoFit,
                 rule_id: String::new(),
+                proposed: String::new(),
                 reason: "no listed rule fits (test fixture)".to_string(),
                 by: FitBy::Engine,
                 model: String::new(),
@@ -1050,7 +1181,8 @@ pub(crate) fn judge_every_id_no_fit(report: &mut crate::onboard::ScanReport) {
     report.ledger.record_rule_fit(block);
 }
 
-/// How many judge calls `ids` invented ids take: one for every [`judge::IDS_PER_CALL`].
+/// How many judge calls proposing rules for `ids` invented ids takes: one for every
+/// [`judge::IDS_PER_CALL`]. Checking the rules it names takes at most as many again.
 pub fn expected_calls(ids: usize) -> usize {
     ids.div_ceil(judge::IDS_PER_CALL)
 }
@@ -1220,5 +1352,9 @@ pub fn candidates_of_saved_run(run_id: &str) -> Result<RuleCandidateList, String
     Ok(RuleCandidateList::of(&report))
 }
 
+#[cfg(test)]
+mod full_text_tests;
+#[cfg(test)]
+mod item_by_item_tests;
 #[cfg(test)]
 mod tests;

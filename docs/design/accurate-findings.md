@@ -52,6 +52,13 @@ Decisions:
   describes a choice was on the finder's list. It is never thrown out there, because no rule can show
   that the way is accepted.
 - **A rule for which the project chose a way** and rules of other kinds behave as before.
+- **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
+  takes only findings whose name the finder made up. A finding that stands under a library rule is not
+  in it, whoever put it there. It never was: a cited finding that lost its rule went to rule fit under
+  its made-up name, and the rule it had left was not offered. *Open for the owner:* whether kept faults,
+  or all findings cited to a library rule, should go through the check too. That is a change of rule
+  fit: a decision for each finding and no longer for each made-up name, more calls for each inspection,
+  their place in the estimate, and what a resume reads back.
 - **For whoever joins `claude/next-rules-engine`:** a rule that is a note only must not keep findings
   through `mark_named_faults`.
 
@@ -75,7 +82,7 @@ word for word, in order, in one statement, within 60 lines and close to the cite
 Both briefs of the finder say: "What only becomes a fault after a change that nobody has made is no
 problem. A fault that the code has today is one, also when it shows only under load, at a certain time
 or for certain input." The second sentence is there so that the first silences no fault that is already
-in the code. The step that fits findings to rules (`rule_fit/`) is unchanged; another session works on it.
+in the code. The step that fits findings to rules (`rule_fit/`) is not part of this work.
 
 What the finder makes of the two sentences can't be tested without a real AI call, so the tests hold two
 other things. The brief without them is the brief of before, and a weakness that shows only under load,

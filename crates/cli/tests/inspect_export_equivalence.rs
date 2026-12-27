@@ -536,6 +536,7 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
         invented_id: "AI-UNGROUNDED-DEFECT-1".to_string(),
         outcome: camerata_server::rule_fit::FitOutcome::NoFit,
         rule_id: String::new(),
+        proposed: String::new(),
         reason: "no listed rule fits (test fixture)".to_string(),
         by: camerata_server::rule_fit::FitBy::Engine,
         model: String::new(),

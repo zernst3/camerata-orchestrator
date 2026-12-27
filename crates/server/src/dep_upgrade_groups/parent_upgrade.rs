@@ -28,7 +28,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{coordinate, version_key, Action, NAMED_PACKAGES, UPGRADE_CAPTURE};
+use super::{
+    coordinate, need_of, one_version, version_key, Action, Need, NAMED_PACKAGES, UPGRADE_CAPTURE,
+};
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 
@@ -90,7 +92,7 @@ pub(crate) struct ParentUpgrade {
     pub chain: Chain,
     pub parent_versions: BTreeMap<String, Vec<String>>,
     pub package: String,
-    pub fixed: String,
+    pub need: Need,
 }
 
 impl ParentUpgrade {
@@ -101,11 +103,7 @@ impl ParentUpgrade {
         if f.rule_id != DEP_AUDIT_RULE_ID {
             return None;
         }
-        let fixed = f
-            .captures
-            .get("osv_fixed_version")
-            .map(|v| v.trim())
-            .filter(|v| !v.is_empty())?;
+        let need = need_of(f)?;
         let Action::Via(parents, _) = Action::decode(f.captures.get(UPGRADE_CAPTURE)?)? else {
             return None;
         };
@@ -128,7 +126,7 @@ impl ParentUpgrade {
             chain,
             parent_versions,
             package,
-            fixed: fixed.to_string(),
+            need,
         })
     }
 }
@@ -211,7 +209,7 @@ struct Gathered {
     named: Vec<String>,
     /// Each named parent's versions in the lockfile.
     versions: BTreeMap<String, Vec<String>>,
-    /// The highest minimum fixed version of each transitive package, by package name.
+    /// The one version that fixes every advisory of each transitive package, by package name.
     needs: BTreeMap<String, String>,
 }
 
@@ -314,13 +312,17 @@ fn gathered(ups: &[&ParentUpgrade]) -> Option<Gathered> {
         vs.sort_by_key(|v| version_key(v));
         versions.insert(parent.clone(), vs);
     }
-    let mut needs: BTreeMap<String, String> = BTreeMap::new();
+    let mut by_package: BTreeMap<String, Vec<&Need>> = BTreeMap::new();
     for u in ups {
-        let entry = needs.entry(u.package.clone()).or_default();
-        if entry.is_empty() || version_key(&u.fixed) > version_key(entry) {
-            *entry = u.fixed.clone();
-        }
+        by_package
+            .entry(u.package.clone())
+            .or_default()
+            .push(&u.need);
     }
+    let needs: BTreeMap<String, String> = by_package
+        .into_iter()
+        .filter_map(|(package, needs)| Some((package, one_version(needs)?)))
+        .collect();
     Some(Gathered {
         parents,
         chain,

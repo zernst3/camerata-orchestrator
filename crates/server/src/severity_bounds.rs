@@ -45,8 +45,10 @@ impl BoundedFinding for Finding {
         &self.severity
     }
 
+    /// The rule whose limits hold for the row: the library rule its made-up name was fitted to
+    /// ([`crate::rule_fit`]), else its own.
     fn rule_id(&self) -> &str {
-        &self.rule_id
+        crate::rule_fit::grouping_rule_id(self)
     }
 
     fn bound_kind(&self) -> BoundKind {
@@ -179,7 +181,7 @@ pub(crate) fn severity_adjustment_lines(
     let mut notes = recorded_adjustments(f);
     let (_, now) = camerata_rules::severity_bounds::bounded_severity_explained(
         f,
-        corpus_rule_for(&f.rule_id, corpus),
+        corpus_rule_for(crate::rule_fit::grouping_rule_id(f), corpus),
     );
     let returned = notes
         .iter()
@@ -230,7 +232,10 @@ pub(crate) fn bounded_severity(f: &Finding, corpus: Option<&camerata_rules::Rule
     ) {
         return crate::report_export::normalize_severity(&f.severity);
     }
-    camerata_rules::severity_bounds::bounded_severity(f, corpus_rule_for(&f.rule_id, corpus))
+    camerata_rules::severity_bounds::bounded_severity(
+        f,
+        corpus_rule_for(crate::rule_fit::grouping_rule_id(f), corpus),
+    )
 }
 
 /// Apply every severity bound to every finding, in place

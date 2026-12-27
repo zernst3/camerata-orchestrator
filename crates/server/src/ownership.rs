@@ -19,7 +19,8 @@
 //!   `PlatformManaged`.
 //! - `osv_fixed_version` — set by `dep_audit::parse_osv_json` when OSV reports a patched version.
 //!   Presence ⇒ the dependency CVE is fixable by upgrade (`ClientOwned`); absence ⇒
-//!   `ExternalDependency` (no patch yet).
+//!   `ExternalDependency` (no patch yet), unless `osv_fixed_unknown` says the version could not be
+//!   told ([`crate::dep_audit::fixed_version`]).
 
 use std::collections::BTreeMap;
 
@@ -40,9 +41,12 @@ pub fn ownership_of(rule_id: &str, captures: &BTreeMap<String, String>) -> Owner
     // A known-vulnerable dependency: fixable (ClientOwned) IFF a patched version exists — an
     // upgrade is the fix; otherwise it is not-yet-fixable and outside the client's control.
     if rule_id == DEP_AUDIT_RULE_ID {
-        return match captures.get("osv_fixed_version") {
-            Some(v) if !v.trim().is_empty() => Ownership::ClientOwned,
-            _ => Ownership::ExternalDependency,
+        use crate::dep_audit::fixed_version::{stated_in, FixedVersion};
+        return match stated_in(captures) {
+            // A version that is not known is not a version that does not exist: the advisory says
+            // which one it is, and the upgrade is the client's to make.
+            FixedVersion::In(_) | FixedVersion::Unknown => Ownership::ClientOwned,
+            FixedVersion::NoneYet => Ownership::ExternalDependency,
         };
     }
     Ownership::ClientOwned

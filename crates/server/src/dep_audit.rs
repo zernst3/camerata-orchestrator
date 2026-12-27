@@ -49,14 +49,17 @@ use std::time::Duration;
 use crate::onboard::{CoverageNote, Finding};
 use crate::scan_tools::ToolProvisioningStop;
 
+pub(crate) mod fixed_version;
 mod manifests;
 mod outside_includes;
+mod versions;
 
 /// The sentence a dependency row carries when the advisory source published no usable rating
 /// (its severity is a placeholder). A dependency row with this sentence is never lowered for a
 /// development-only package: there is no real rating to lower ([`crate::dep_scope`]).
 pub(crate) const SEVERITY_UNKNOWN_NOTE: &str = ". Severity unknown, held for review: the advisory source published no usable rating, so medium is shown as a placeholder";
 
+use fixed_version::{FixedVersion, AFFECTED_CAPTURE, FIXED_UNKNOWN_CAPTURE, FIXED_VERSION_CAPTURE};
 pub(crate) use manifests::is_dependency_file;
 
 /// Whether the dependency audit opens a file of this name as a package manifest.
@@ -295,6 +298,19 @@ pub fn note_proves_clean(note: &CoverageNote) -> bool {
 
 // ─── JSON parser (pure, unit-tested) ─────────────────────────────────────────
 
+/// The CVE ids an OSV advisory is known by: its own id when it is a CVE, plus every `CVE-`
+/// alias, upper-cased, de-duplicated, in first-seen order.
+fn advisory_cve_ids(advisory_id: &str, aliases: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in std::iter::once(advisory_id).chain(aliases.iter().copied()) {
+        let id = id.trim().to_ascii_uppercase();
+        if id.starts_with("CVE-") && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
 /// Parse the JSON output of `osv-scanner --format json` into a flat list of
 /// [`Finding`]s.
 ///
@@ -309,72 +325,6 @@ pub fn note_proves_clean(note: &CoverageNote) -> bool {
 /// Malformed or empty JSON returns `Err` so the caller can emit a coverage note.
 /// Advisory objects with missing fields are skipped (not surfaced as errors) —
 /// a partial parse is better than a hard failure.
-/// The patched version to recommend for an OSV vulnerability: the SMALLEST `fixed` version
-/// across the vuln's `affected[].ranges[].events[]` (OSV schema) — the earliest release that
-/// resolves it, i.e. the "upgrade at least to" target. `None` when OSV lists no fix (the
-/// advisory has no patched version yet). Presence vs absence is what drives the ownership split
-/// (fixable `ClientOwned` vs not-yet-fixable `ExternalDependency`) in
-/// [`crate::ownership::ownership_of`].
-fn osv_fixed_version(vuln: &serde_json::Value) -> Option<String> {
-    let mut fixed: Vec<String> = Vec::new();
-    for aff in vuln
-        .get("affected")
-        .and_then(|a| a.as_array())
-        .into_iter()
-        .flatten()
-    {
-        for range in aff
-            .get("ranges")
-            .and_then(|r| r.as_array())
-            .into_iter()
-            .flatten()
-        {
-            for event in range
-                .get("events")
-                .and_then(|e| e.as_array())
-                .into_iter()
-                .flatten()
-            {
-                if let Some(v) = event.get("fixed").and_then(|f| f.as_str()) {
-                    if !v.trim().is_empty() {
-                        fixed.push(v.to_string());
-                    }
-                }
-            }
-        }
-    }
-    fixed
-        .into_iter()
-        .min_by(|a, b| semver_sort_key(a).cmp(&semver_sort_key(b)))
-}
-
-/// A coarse semver sort key: `(major, minor, patch)` from the leading numeric components, with
-/// the original string as a final tiebreak. Pre-release/build metadata is ignored for ordering.
-/// Good enough to pick the lowest fixed version; not a full semver implementation (no dep added).
-fn semver_sort_key(v: &str) -> (u64, u64, u64, String) {
-    let core = v.split(['-', '+']).next().unwrap_or(v);
-    let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
-    (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        v.to_string(),
-    )
-}
-
-/// The CVE ids an OSV advisory is known by: its own id when it is a CVE, plus every `CVE-`
-/// alias, upper-cased, de-duplicated, in first-seen order.
-fn advisory_cve_ids(advisory_id: &str, aliases: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for id in std::iter::once(advisory_id).chain(aliases.iter().copied()) {
-        let id = id.trim().to_ascii_uppercase();
-        if id.starts_with("CVE-") && !out.contains(&id) {
-            out.push(id);
-        }
-    }
-    out
-}
-
 pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Result<Vec<Finding>> {
     let v: serde_json::Value = serde_json::from_str(output)?;
     let mut out: Vec<Finding> = Vec::new();
@@ -429,6 +379,10 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                 .and_then(|p| p.get("version"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("(unknown)");
+            let ecosystem = pkg
+                .and_then(|p| p.get("ecosystem"))
+                .and_then(|e| e.as_str())
+                .unwrap_or_default();
 
             // The `groups` field (osv-scanner v1.8+) consolidates the same advisory
             // across multiple lockfile entries; `vulnerabilities` is the canonical list
@@ -475,12 +429,9 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                 // W33: the patched version, if OSV knows one. Presence drives the ownership
                 // split (fixable-by-upgrade `ClientOwned` vs not-yet-fixable `ExternalDependency`)
                 // in `ownership::ownership_of`, which reads the `osv_fixed_version` capture below.
-                let fixed_version = osv_fixed_version(vuln);
-
-                let fixed_clause = match &fixed_version {
-                    Some(v) => format!(", fixed in {v}"),
-                    None => ", no patched version available yet".to_string(),
-                };
+                let (fixed_version, affected) =
+                    fixed_version::of_advisory(vuln, pkg_name, ecosystem, pkg_version);
+                let fixed_clause = fixed_version::clause(&fixed_version);
                 let mut detail = if title.is_empty() {
                     format!("{advisory_id}{aliases_str} affects {coord}{fixed_clause}")
                 } else {
@@ -494,9 +445,16 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                 // can split fixable-by-upgrade (ClientOwned) from not-yet-fixable
                 // (ExternalDependency). A structured capture key, not prose in `detail`.
                 let mut captures = std::collections::BTreeMap::new();
-                if let Some(v) = &fixed_version {
-                    captures.insert("osv_fixed_version".to_string(), v.clone());
+                match &fixed_version {
+                    FixedVersion::In(v) => {
+                        captures.insert(FIXED_VERSION_CAPTURE.to_string(), v.clone());
+                    }
+                    FixedVersion::Unknown => {
+                        captures.insert(FIXED_UNKNOWN_CAPTURE.to_string(), "yes".to_string());
+                    }
+                    FixedVersion::NoneYet => {}
                 }
+                captures.insert(AFFECTED_CAPTURE.to_string(), affected.encode());
                 // The advisory's CVE ids (its own id when it is a CVE, plus every CVE alias), so
                 // `vuln_intel` can match a GHSA/RUSTSEC advisory against KEV and EPSS by CVE.
                 captures.insert(ADVISORY_CAPTURE.to_string(), advisory_id.clone());
@@ -547,9 +505,13 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                     // fixable (ClientOwned) dependency finding then ships an actionable fix
                     // rather than only a "you are vulnerable" statement. When no patch exists the
                     // finding is ExternalDependency and its action comes from `ownership_action`.
-                    fix_specific: fixed_version
-                        .as_ref()
-                        .map(|v| format!("Upgrade {pkg_name} to >= {v} (the patched version).")),
+                    fix_specific: match &fixed_version {
+                        FixedVersion::In(v) => Some(format!(
+                            "Upgrade {pkg_name} to >= {v} (the patched version)."
+                        )),
+                        FixedVersion::Unknown => Some(fixed_version::unknown_action(pkg_name)),
+                        FixedVersion::NoneYet => None,
+                    },
                     // Dependency findings never flow through calibration either.
                     calibration_rationale: None,
                 };

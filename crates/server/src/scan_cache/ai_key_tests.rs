@@ -213,10 +213,10 @@ fn the_finder_briefs_are_pinned_to_the_prompt_schema_version() {
     assert_eq!(
         (
             crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
-            hash(&piece_brief(true)).as_str(),
+            hash(&piece_brief(true, true)).as_str(),
             hash(JOINTS_BRIEF).as_str(),
         ),
-        (10, "f4182f2f130fd16b", "3ed18b6b3dd4a6a8"),
+        (10, "0984d720507bd890", "3ed18b6b3dd4a6a8"),
         "a brief of the agent finder changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );
 }

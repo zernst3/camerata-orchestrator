@@ -263,3 +263,42 @@ async fn the_claim_means_nothing_where_no_rule_describes_a_choice() {
         .0;
     assert!(!the_problem(&rows).unwrap().needs_review);
 }
+
+/// The check of a citation against the rule's full text ([`crate::rule_fit`]) is about names the
+/// finder made up. A finding that stands under a library rule is not in it, whether the finder
+/// filed it there or the rule's own text kept it. A problem that left the rule goes through rule
+/// fit, and the rule it left is not among those it may be filed under. If rule fit ever takes
+/// findings that stand under a library rule, a kept one belongs in it too, and this test changes.
+#[tokio::test]
+async fn a_kept_fault_is_in_the_full_text_check_no_more_than_any_cited_finding() {
+    use crate::rule_fit::{settle_by_engine, RuleFitBlock};
+    for (text, kept) in [(NAMES_A_FAULT, true), (NAMES_NONE, false)] {
+        // Both rules sound like the problem, so rule fit would offer both.
+        let mut corpus = camerata_rules::RuleSet::default();
+        let mut other = camerata_rules::bare_rule("ACME-REQUESTS-2", "universal");
+        other.title = "A repeated request".into();
+        corpus.push(other);
+        for mut rule in corpus_of(text, None).iter().cloned() {
+            if rule.id_str() == RULE {
+                rule.title = "A repeated request".into();
+            }
+            corpus.push(rule);
+        }
+        for (name, seen) in situations() {
+            let rows = review(&corpus, seen, at_line_2("medium", OWN_LABEL), true).await;
+            let row = the_problem(&rows).unwrap().clone();
+            let marked = row.captures.get(FINDER_NAMED_FAULT_CAPTURE);
+            assert_eq!(marked.map(String::as_str), kept.then_some(RULE), "{name}");
+            let mut block = RuleFitBlock::default();
+            let asked = settle_by_engine(&[row], &mut block, Some(&corpus), &[], None);
+            let ids: Vec<&str> = asked.iter().map(|item| item.id.id.as_str()).collect();
+            if kept {
+                assert!(ids.is_empty() && block.is_empty(), "{name}: {asked:?}");
+                continue;
+            }
+            assert_eq!(ids, [OWN_ID], "{name}");
+            let listed: Vec<&str> = asked[0].rules.iter().map(|r| r.id.as_str()).collect();
+            assert_eq!(listed, ["ACME-REQUESTS-2"], "{name}: not the rule it left");
+        }
+    }
+}

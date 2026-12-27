@@ -28,6 +28,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+pub mod left_out_names;
 mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
@@ -1131,7 +1132,10 @@ pub use crate::run_store::engine_pin::ScanBuild;
 /// SET of inter-related repos (e.g. a .NET API + a Python worker + a React app) as
 /// one unit: findings and the proposed ruleset aggregate across all of them, each
 /// finding tagged with its repo.
+///
+/// Reading a saved one corrects what an earlier build stored wrong: see the `Deserialize` below.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct ScanReport {
     /// The repos scanned (`owner/repo`).
     pub repos: Vec<String>,
@@ -1345,6 +1349,24 @@ pub struct ScanReport {
     /// model calls".
     #[serde(default)]
     pub ai_call_map: ai_call_map::AiCallMap,
+}
+
+impl Serialize for ScanReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // The writer `#[serde(remote = "Self")]` makes for the fields.
+        ScanReport::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ScanReport {
+    /// Every reader of a saved inspection comes through here, so the review screens, a recheck and
+    /// every export see the same corrected rows. The saved file is not written.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The reader `#[serde(remote = "Self")]` makes for the fields.
+        let mut report = ScanReport::deserialize(deserializer)?;
+        crate::dep_upgrade_groups::correct_saved_versions(&mut report);
+        Ok(report)
+    }
 }
 
 impl ScanReport {
@@ -3002,7 +3024,8 @@ pub async fn audit_repos_with_llm_controlled(
                 } else {
                     Default::default()
                 };
-                (extracted, noise_lines, ai_manifests, left_out)
+                let names = left_out_names::LeftOutNames::of(&extracted);
+                (extracted, noise_lines, ai_manifests, left_out, names)
             })
         })
         .await
@@ -3032,6 +3055,8 @@ pub async fn audit_repos_with_llm_controlled(
                     file_cap,
                     excluded_noise,
                     excluded_noise_paths: _,
+                    // Named for the finder in `names_left_out`.
+                    lockfiles: _,
                     excluded_by_agreement,
                     // The key-value check's too: Coverage lists them with the files.
                     excluded_submodules: _,
@@ -3053,6 +3078,7 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
                 left_out,
+                names_left_out,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -3476,6 +3502,19 @@ pub async fn audit_repos_with_llm_controlled(
                     walk_skipped_for_map,
                     controls.highlight_budget(),
                 ));
+                // Rules a database library brings that a project saved before does not hold (#1735).
+                if let Some(library) = corpus {
+                    let chosen = selected
+                        .iter()
+                        .filter(|r| r.repos.is_empty() || r.repos.iter().any(|x| x == spec))
+                        .map(|r| r.id.trim().to_ascii_uppercase())
+                        .collect();
+                    notes.extend(propose::newly_offered_database_rules(
+                        &repo_stack,
+                        &chosen,
+                        library,
+                    ));
+                }
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
                 // hardcoded secrets / raw-SQL concat are unsafe in any code repo. It is
@@ -4031,6 +4070,8 @@ pub async fn audit_repos_with_llm_controlled(
                         let mut finder_extras: Option<
                             crate::ai_audit::agent_finder::run::FinderExtras,
                         > = None;
+                        // On a rescan the unchanged files are not shown either.
+                        let names_left_out = names_left_out.and_unchanged(&files, &part.changed);
                         let audited = if controls.finder
                             == crate::ai_audit::agent_finder::FinderChoice::Agent
                         {
@@ -4047,6 +4088,7 @@ pub async fn audit_repos_with_llm_controlled(
                                         llm,
                                         spec,
                                         &part.changed,
+                                        &names_left_out,
                                         &audit_rules,
                                         corpus,
                                         &controls,

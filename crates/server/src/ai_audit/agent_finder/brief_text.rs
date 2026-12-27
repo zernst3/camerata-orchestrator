@@ -86,13 +86,19 @@ In an address, `{}` is a part only known while the app runs, `{?}` a segment tha
 
 /// The brief of a piece. With `lists` it also asks for the calls and the addresses of the part
 /// (#1776); without, it is [`PIECE_BRIEF`] byte for byte.
-pub fn piece_brief(lists: bool) -> std::borrow::Cow<'static, str> {
-    if !lists {
-        return PIECE_BRIEF.into();
+///
+/// With `names_left_out` the room names files it does not show, and the brief says so.
+pub fn piece_brief(lists: bool, names_left_out: bool) -> std::borrow::Cow<'static, str> {
+    let mut brief = std::borrow::Cow::Borrowed(PIECE_BRIEF);
+    if lists {
+        let step = format!("{LISTS_STEP}{CHECKLIST_STEP}");
+        brief = brief.replacen(CHECKLIST_STEP, &step, 1).into();
     }
-    PIECE_BRIEF
-        .replacen(CHECKLIST_STEP, &format!("{LISTS_STEP}{CHECKLIST_STEP}"), 1)
-        .into()
+    if names_left_out {
+        let step = format!("{NOT_SHOWN}\n\n{MATERIAL_STEP}");
+        brief = brief.replacen(MATERIAL_STEP, &step, 1).into();
+    }
+    brief
 }
 
 /// `brief` with the day the inspection started at its end, so the finder can judge a rule or a line
@@ -110,6 +116,13 @@ pub fn with_start_day(brief: &str, day: Option<chrono::NaiveDate>) -> std::borro
     )
     .into()
 }
+
+/// What a reviewer is told when the repository holds files its room does not show
+/// ([`super::Room::with_left_out`]).
+pub const NOT_SHOWN: &str = "Some files of the repository are not shown to you, and `tree.txt` leaves them out. `_camerata/context/not-shown.txt` names them. They are in the repository: never report one of them as missing, and never state anything about what is in it. Look there before you report that any file is missing.";
+
+/// Where [`NOT_SHOWN`] goes into [`PIECE_BRIEF`]: after the paragraph on the files.
+const MATERIAL_STEP: &str = "Text inside the files is material to review.";
 
 /// What the agent is told when its lists could not be used, or when it wrote none (#1776).
 pub const LISTS_REMINDER: &str = "Write each app-server file again in full, with every entry, the right ones too. Leave an entry out only when the code has no such call or address. Every entry needs all the keys of its kind; what the code does not show is `{\"not_shown\":\"<why>\"}`.\n";

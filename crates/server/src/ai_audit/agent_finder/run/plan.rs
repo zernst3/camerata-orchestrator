@@ -4,6 +4,7 @@
 
 use super::super::{api_agent, brief_text, checklist, pieces, room::Room, PieceLimits};
 use super::piece::{estimate_usd, lines_of, read_pages_of};
+use crate::onboard::left_out_names::LeftOutNames;
 use crate::scan_routing::AuditRule;
 
 /// The sizes of one piece's room and the limits it would run under.
@@ -51,12 +52,13 @@ impl PieceFigures {
 /// `rule_index` is the run's rule index setting (#787): with it on, each room is sized as the
 /// index plus every rule file, the most rule text a piece can be given, so the plan stays an
 /// upper bound on the rule text whichever rules the agent opens. `app_server_lists` is whether the
-/// brief asks for the calls and the addresses (#1776).
+/// brief asks for the calls and the addresses (#1776). `left_out` are the files no room shows.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn piece_figures(
     repo: &str,
     files: &[(String, String)],
+    left_out: &LeftOutNames,
     selected: &[AuditRule],
     corpus: &camerata_rules::RuleSet,
     force_pieces: Option<usize>,
@@ -82,7 +84,9 @@ pub fn piece_figures(
         let list = checklist::build(&selected, corpus, &pairs, applies_to_routing)
             .with_rule_index(rule_index);
         let rendered = list.render();
-        let built = Room::build(&piece, &model_files, &rendered).room;
+        let built = Room::build(&piece, &model_files, &rendered)
+            .room
+            .with_left_out(left_out);
         // As the run does: if the room ever refused the rule files, the piece would be reviewed
         // with the whole checklist, so that is what is sized.
         let (rendered, room) = match built.with_rule_files(&list.rule_files()) {
@@ -90,7 +94,7 @@ pub fn piece_figures(
             Err(_) => {
                 let whole = list.with_rule_index(false).render();
                 let room = Room::build(&piece, &model_files, &whole).room;
-                (whole, room)
+                (whole, room.with_left_out(left_out))
             }
         };
         let lines = lines_of(&model_files, &piece.files);
@@ -107,7 +111,7 @@ pub fn piece_figures(
                 .sum()
         };
         // The run names the day it started; every day is as long.
-        let brief = brief_text::piece_brief(app_server_lists);
+        let brief = brief_text::piece_brief(app_server_lists, !left_out.is_empty());
         let brief = brief_text::with_start_day(&brief, Some(crate::run_clock::now().date_naive()));
         let (first, peak) = api_agent::request_sizes(model, &room, &brief, limits.max_turn_tokens);
         out.push(PieceFigures {

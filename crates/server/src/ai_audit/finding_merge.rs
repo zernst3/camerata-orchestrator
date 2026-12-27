@@ -969,6 +969,9 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // are not thereby one cause.
     crate::rule_fit::RULE_FIT_CAPTURE,
     crate::rule_fit::RULE_FIT_REASON_CAPTURE,
+    // The versions an advisory affects, and the mark that its patched version is not known.
+    crate::dep_audit::fixed_version::AFFECTED_CAPTURE,
+    crate::dep_audit::fixed_version::FIXED_UNKNOWN_CAPTURE,
 ];
 
 /// The captures that name an object: every capture except the bookkeeping keys.
