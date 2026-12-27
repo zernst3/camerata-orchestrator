@@ -2522,8 +2522,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    failed part. On every backend, a piece whose list of problems cannot be read, not even after the
    agent was asked once to write it again, is started again the same way, and so is the look at the
    joints between the pieces. A piece gets one such second attempt altogether, so what it can cost
-   has a limit. If the second attempt cannot be read either, or may not start, the piece is a failed
-   part and the problems of the first attempt that could be read stay in the report.
+   has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
+   piece is a failed part and the problems of the first attempt that could be read stay in the report.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -2729,7 +2729,9 @@ still not usable after the last try is a failed part, with a reason that says wh
 A reply that is not in the right form is asked for again, at most twice. From the second reply on, a rule
 group or an outlier that cannot be read is left out and the rest counts; the rule then carries a flag such
 as "The group review of this rule could be read only in part: 3 places stay as they were grouped before".
-When a remark about one place was lost, the flag names that place, so you can look at it yourself.
+When remarks about single places were lost, the flag names up to five of the places and counts the
+others, so you can look at them yourself. A business or technical reason that cannot be read is left out
+in the same way, and its rule group stays.
 An escalation or a disagreement is never left out: when one cannot be read, or stands in the wrong list,
 the whole reply is refused, and after the last try the rule is a part that failed and the inspection is
 incomplete.

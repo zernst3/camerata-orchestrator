@@ -18,6 +18,8 @@ struct Attempts {
     written_before: Mutex<Vec<usize>>,
     /// Stopped by the operator while an attempt runs.
     stops: Option<Arc<RunControl>>,
+    /// The attempt, counted from 1, that cannot even start.
+    does_not_start: Option<usize>,
 }
 
 impl Attempts {
@@ -28,6 +30,7 @@ impl Attempts {
             runs: AtomicUsize::new(0),
             written_before: Mutex::default(),
             stops: None,
+            does_not_start: None,
         }
     }
 
@@ -44,7 +47,10 @@ impl PieceAgent for Attempts {
         brief: &str,
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
-        self.runs.fetch_add(1, Ordering::SeqCst);
+        let attempt = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.does_not_start == Some(attempt) {
+            anyhow::bail!("the agent could\nnot be started");
+        }
         self.written_before
             .lock()
             .unwrap()
@@ -103,18 +109,23 @@ async fn go_with(
     meter: &UsageMeter,
     options: &FinderOptions,
 ) -> FinderResult {
-    find_repo(
+    let (files, rules, corpus, controls) =
+        (repo_files(), rules(), corpus(), RunControls::default());
+    let run = find_repo(
         agent,
         REPO,
-        &repo_files(),
-        &rules(),
-        &corpus(),
-        &RunControls::default(),
+        &files,
+        &rules,
+        &corpus,
+        &controls,
         options,
         Some(meter),
-    )
-    .await
-    .expect("the finder returns a result")
+    );
+    // A second attempt that waits for the place the first one still holds waits for ever.
+    tokio::time::timeout(std::time::Duration::from_secs(60), run)
+        .await
+        .expect("the run ends")
+        .expect("the finder returns a result")
 }
 
 fn wasted(meter: &UsageMeter) -> f64 {
@@ -420,6 +431,14 @@ async fn a_part_whose_output_stays_unreadable_is_run_again_and_counts() {
             .count()
     };
     assert_eq!(says(&extras.notes), 1, "{:?}", extras.notes);
+    assert!(
+        extras
+            .notes
+            .iter()
+            .any(|n| n.contains("It had named 1 problem that could be read, which counts only if")),
+        "{:?}",
+        extras.notes
+    );
 
     let again = Attempts::new(vec![]);
     let (rows, _, _, failed, _, extras) = crate::checkpoint::with_run_checkpoints(
@@ -565,4 +584,275 @@ async fn joints_whose_output_stays_unreadable_get_a_second_attempt_too() {
         );
         assert!((wasted(&meter) - 4.0).abs() < 1e-9, "{name}");
     }
+}
+
+/// The second attempt replaces the first only as a reviewed part. One whose files can be read and
+/// that answers no rule is none, and the problem of the first attempt must not go with it.
+#[tokio::test]
+async fn a_second_attempt_that_is_no_reviewed_part_does_not_replace_the_first() {
+    let only_the_checklist = || {
+        let step = ScriptStep::Write {
+            path: "_camerata/out/checklist.json".to_string(),
+            text: "{ not json".to_string(),
+        };
+        let mut script = good_script(
+            vec![problem(1, "src/a.rs", 5, "high", "fn item_5() { run(5); }")],
+            vec![],
+        );
+        script.push(step.clone());
+        ScriptedAgent::new(script)
+            .with_usage(usage(1.0))
+            .with_follow_up(vec![step], AgentStop::Finished)
+    };
+    let answers_nothing = || {
+        ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![],
+            vec![],
+            vec![],
+        ))
+        .with_usage(usage(1.0))
+    };
+    let reads_nothing = || {
+        ScriptedAgent::new(vec![
+            out("problems-1.json", &json!([])),
+            out("checklist.json", &json!({"citations": [], "answers": []})),
+        ])
+        .with_usage(usage(1.0))
+    };
+    for (first, second) in [
+        (unreadable(5), answers_nothing()),
+        (only_the_checklist(), answers_nothing()),
+        (unreadable(5), reads_nothing()),
+    ] {
+        let agent = Attempts::new(vec![first, second, finds(2)]);
+        let (rows, _, _, failed, _, _) = go_with(&agent, &capped(50.0), &options()).await;
+        assert_eq!(agent.started(), 2);
+        assert_eq!(lines(&rows), vec![5], "{rows:?}");
+        let told: Vec<&FailedPass> = failed
+            .iter()
+            .filter(|f| {
+                f.reason
+                    .contains("from the start could not be used either: ")
+                    && f.reason.contains("no answer was given for ARCH-ONE-1")
+            })
+            .collect();
+        assert_eq!(told.len(), 1, "why is told once: {failed:?}");
+        assert!(failed.iter().all(|f| f
+            .reason
+            .contains("A second attempt from the start could not be used either")));
+    }
+}
+
+#[tokio::test]
+async fn a_second_attempt_that_cannot_start_does_not_replace_the_first() {
+    let mut agent = Attempts::new(vec![unreadable(5)]);
+    agent.does_not_start = Some(2);
+    let (rows, _, _, failed, _, _) = go_with(&agent, &capped(50.0), &options()).await;
+    assert_eq!(agent.started(), 2);
+    assert_eq!(lines(&rows), vec![5], "{rows:?}");
+    let reason = &only(&failed).reason;
+    assert!(
+        reason.contains("problems-2.json")
+            && reason.ends_with("could not be used either: the agent could not be started"),
+        "on one line: {reason}"
+    );
+}
+
+/// A file its room cannot serve is a failure of every attempt at a part, so it keeps no second
+/// attempt from counting.
+#[tokio::test]
+async fn a_file_the_room_cannot_serve_does_not_stop_the_second_attempt_from_counting() {
+    let mut files = repo_files();
+    files.push(("_camerata/notes.rs".to_string(), rust_file(2)));
+    let agent = Attempts::new(vec![unreadable(5), finds(2)]);
+    let (rows, _, _, failed, _, _) =
+        run_with(&agent, &files, &rules(), &corpus(), &options()).await;
+    assert_eq!((agent.started(), lines(&rows)), (2, vec![2]));
+    assert!(
+        only(&failed).reason.contains("could not serve"),
+        "{failed:?}"
+    );
+}
+
+fn two_parts() -> FinderOptions {
+    let mut two = options();
+    two.force_pieces = Some(2);
+    two.pieces_in_flight = 1;
+    two
+}
+
+/// A look at the joints that finds a problem at `line` of src/b.rs and writes `answers`, also when
+/// it is asked again. Its first turn costs $1.
+fn joints_with(line: usize, answers: &str) -> ScriptedAgent {
+    let code = format!("fn item_{line}() {{ run({line}); }}");
+    let answers = ScriptStep::Write {
+        path: "_camerata/out/leads-answers.json".to_string(),
+        text: answers.to_string(),
+    };
+    let found = problem(1, "src/b.rs", line, "high", &code);
+    ScriptedAgent::new(vec![
+        out("problems-1.json", &json!([found])),
+        answers.clone(),
+    ])
+    .with_usage(usage(1.0))
+    .with_follow_up(vec![answers], AgentStop::Finished)
+}
+
+fn lines_in_b(rows: &[crate::onboard::Finding]) -> Vec<usize> {
+    rows.iter()
+        .filter(|f| f.path == "src/b.rs" && f.line > 0)
+        .map(|f| f.line)
+        .collect()
+}
+
+async fn joints_after(
+    attempts: Vec<ScriptedAgent>,
+    meter: &UsageMeter,
+) -> (Attempts, FinderResult) {
+    let (a, b) = super::joints::parts(vec![], vec![]);
+    let agent = Attempts::new([vec![a, b], attempts].concat());
+    let result = go_with(&agent, meter, &two_parts()).await;
+    (agent, result)
+}
+
+/// No list of problems is no answer, whatever else the call wrote: the run is not complete, and the
+/// problem of the first attempt stays.
+#[tokio::test]
+async fn joints_without_a_list_of_problems_are_no_answer() {
+    let only_answers = ScriptedAgent::new(vec![out("leads-answers.json", &json!([]))]);
+    for silent in [ScriptedAgent::new(vec![]), only_answers] {
+        let good = || joints_with(2, "[]");
+        let attempts = vec![joints_with(2, "{ not json"), silent.clone(), good()];
+        let (agent, (rows, _, _, failed, _, _)) = joints_after(attempts, &capped(50.0)).await;
+        assert_eq!(agent.started(), 4);
+        assert_eq!(lines_in_b(&rows), vec![2], "{rows:?}");
+        let reason = &only(&failed).reason;
+        assert!(
+            reason.contains("leads-answers.json") && reason.contains("wrote no problems file"),
+            "{reason}"
+        );
+
+        // The first attempt is asked for the list once and then gets its second attempt.
+        let attempts = vec![silent.clone(), good()];
+        let (agent, (rows, _, _, failed, _, extras)) = joints_after(attempts, &capped(50.0)).await;
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!((agent.started(), lines_in_b(&rows)), (4, vec![2]));
+        let asked = silent.messages();
+        assert_eq!(asked.len(), 2, "one repair turn in each: {asked:?}");
+        assert!(
+            asked[0].contains("problems-1.json was not written"),
+            "{asked:?}"
+        );
+        assert!(
+            extras
+                .notes
+                .iter()
+                .any(|n| n.contains("wrote no problems file")),
+            "{:?}",
+            extras.notes
+        );
+    }
+}
+
+/// For a part any `problems*.json` is a list of problems; so it is for the joints.
+#[tokio::test]
+async fn a_joints_file_with_a_stray_name_that_cannot_be_read_is_no_mere_note() {
+    let with = |name: &str| {
+        let step = ScriptStep::Write {
+            path: format!("_camerata/out/{name}"),
+            text: "{ not json".to_string(),
+        };
+        ScriptedAgent::new(vec![out("problems-1.json", &json!([])), step.clone()])
+            .with_follow_up(vec![step], AgentStop::Finished)
+    };
+    for name in ["problems.json", "problems_2.json"] {
+        let (_, (_, _, _, failed, _, _)) =
+            joints_after(vec![with(name), with(name)], &capped(50.0)).await;
+        assert!(only(&failed).reason.contains(name), "{failed:?}");
+    }
+}
+
+#[tokio::test]
+async fn joints_unreadable_in_both_attempts_keep_the_problems_of_the_first() {
+    let attempts = vec![joints_with(2, "{ not json"), joints_with(3, "{ not json")];
+    let (agent, (rows, _, _, failed, _, _)) = joints_after(attempts, &capped(50.0)).await;
+    assert_eq!((agent.started(), lines_in_b(&rows)), (4, vec![2]));
+    only(&failed);
+}
+
+#[tokio::test]
+async fn joints_say_that_the_limit_allowed_no_second_attempt() {
+    let attempts = vec![joints_with(2, "{ not json"), joints_with(3, "[]")];
+    let (agent, (rows, _, _, failed, _, _)) = joints_after(attempts, &capped(0.5)).await;
+    assert_eq!((agent.started(), lines_in_b(&rows)), (3, vec![2]));
+    assert!(
+        only(&failed)
+            .reason
+            .contains("No second attempt was started: the spend limit"),
+        "{failed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_resume_says_that_the_first_look_at_the_joints_was_discarded() {
+    let state = tempfile::tempdir().unwrap();
+    let says = |notes: &[String]| {
+        notes
+            .iter()
+            .filter(|n| n.starts_with("the joints between the parts: the first attempt"))
+            .count()
+    };
+    let folder = state.path();
+    let resumed = |agent: Attempts| async move {
+        let (rows, _, _, failed, _, extras) = crate::checkpoint::with_run_checkpoints(
+            Some(folder.to_path_buf()),
+            go_with(&agent, &capped(50.0), &two_parts()),
+        )
+        .await;
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(lines_in_b(&rows), vec![3]);
+        (agent.started(), says(&extras.notes))
+    };
+    let (a, b) = super::joints::parts(vec![], vec![]);
+    let first = vec![a, b, joints_with(2, "{ not json"), joints_with(3, "[]")];
+    assert_eq!(resumed(Attempts::new(first)).await, (4, 1));
+    assert_eq!(resumed(Attempts::new(vec![])).await, (0, 1));
+
+    // A call that wrote no list was stored as complete once. It is asked again, not replayed for
+    // ever as a failed part.
+    let mut changed = 0;
+    let mut folders = vec![folder.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if !line.contains("\"joints:") {
+                    return line.to_string();
+                }
+                changed += 1;
+                line.replace("problems-1.json", "more.txt")
+            })
+            .collect();
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    }
+    assert!(changed > 0, "the call was stored");
+    assert_eq!(
+        resumed(Attempts::new(vec![joints_with(3, "[]")])).await,
+        (1, 0)
+    );
 }

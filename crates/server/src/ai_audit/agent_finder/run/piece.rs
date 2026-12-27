@@ -227,7 +227,7 @@ fn is_known_output(file: &str) -> bool {
 
 /// A file named like a problems file (a stray name too: the reader takes one that parses as a
 /// problems list, and the others are refused, so both are joined across steps the same way).
-fn is_problems_file(key: &str) -> bool {
+pub(super) fn is_problems_file(key: &str) -> bool {
     let name = key.strip_prefix(super::super::room::OUT_DIR).unwrap_or(key);
     name.starts_with("problems") && name.ends_with(".json")
 }
@@ -863,6 +863,38 @@ pub(super) fn stop_reason(stop: &AgentStop) -> String {
     }
 }
 
+/// The failure of a part with files its room could not serve. Every attempt at the part has it.
+const FILES_NOT_SERVED: &str = "files not served";
+
+/// Why a second attempt whose calls ended well does not count as a reviewed part. `None` when it
+/// does.
+pub(super) fn not_reviewed(
+    shared: &Shared<'_>,
+    index: usize,
+    piece: &Piece,
+    room: &Room,
+    not_served: &[NotServed],
+    checklist: &Checklist,
+    runs: &[AgentRun],
+) -> Option<String> {
+    let every_attempt = pass_name(shared, index, FILES_NOT_SERVED);
+    let why: Vec<String> = report_of(
+        shared,
+        index,
+        piece,
+        room,
+        not_served,
+        checklist,
+        runs.to_vec(),
+    )
+    .failures
+    .into_iter()
+    .filter(|f| f.pass != every_attempt)
+    .map(|f| f.reason)
+    .collect();
+    (!why.is_empty()).then(|| why.join("; "))
+}
+
 /// Why the output of a finished conversation cannot be used: the reason for a second attempt.
 pub(super) fn unusable_output(
     shared: &Shared<'_>,
@@ -871,9 +903,13 @@ pub(super) fn unusable_output(
     not_served: &[NotServed],
     checklist: &Checklist,
     runs: &[AgentRun],
-) -> Option<String> {
+) -> Option<super::second_attempt::Unusable> {
     let code = code_for(shared, piece);
-    interpret(room, not_served, checklist, piece, runs, code.as_ref()).unusable_reason()
+    let view = interpret(room, not_served, checklist, piece, runs, code.as_ref());
+    Some(super::second_attempt::Unusable {
+        why: view.unusable_reason()?,
+        problems: view.output.problems.len(),
+    })
 }
 
 /// Read the finished conversation into the piece's report: the findings, the checks and every
@@ -1135,7 +1171,7 @@ pub(super) fn report_of(
         let mut failure = content_failure(
             shared,
             index,
-            "files not served",
+            FILES_NOT_SERVED,
             format!(
                 "the review room could not serve {} file(s) of this part: {}",
                 unserved_files.len(),

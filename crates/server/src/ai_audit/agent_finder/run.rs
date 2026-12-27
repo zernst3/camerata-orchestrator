@@ -600,8 +600,17 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     .await;
                     let first_runs = std::mem::replace(&mut runs, second);
                     if first.may_stand {
-                        let after =
-                            second_attempt::outcome(shared, &runs, |runs| unusable(&room, runs));
+                        let after = second_attempt::outcome(shared, &runs, |runs| {
+                            piece::not_reviewed(
+                                shared,
+                                index,
+                                &piece,
+                                &room,
+                                &not_served,
+                                &list,
+                                runs,
+                            )
+                        });
                         if let Some(after) = after {
                             let first_runs = first_runs.unwrap_or_default();
                             return first_stands(&first_room, first_runs, &after);
@@ -1156,6 +1165,17 @@ pub async fn find_repo(
         let mut after: Option<After> = None;
         let unusable =
             |runs: &[AgentRun]| joints::unusable_output(&shared, &input, runs, &adopted_all);
+        // A stored call that an earlier version took as complete and that has no list of problems
+        // is asked again: replayed, it would leave every resume incomplete.
+        let stored = stored.filter(|s| {
+            let sound = unusable(&s.runs).is_none();
+            if let Some(m) = meter.filter(|_| !sound) {
+                for usage in s.runs.iter().flat_map(|r| &r.usage) {
+                    m.record_resumed(Stage::Finder, &piece::response_of(options, usage));
+                }
+            }
+            sound
+        });
         let (runs, replayed) = match stored {
             Some(s) => {
                 extras.notes.extend(s.discarded);
@@ -1214,7 +1234,9 @@ pub async fn find_repo(
                             Next::Again(first) => {
                                 let second = joints::run_joints(&shared, &input, true).await;
                                 if first.may_stand {
-                                    after = second_attempt::outcome(&shared, &second, unusable);
+                                    after = second_attempt::outcome(&shared, &second, |runs| {
+                                        unusable(runs).map(|u| u.why)
+                                    });
                                 }
                                 if after.is_none() {
                                     runs = second;

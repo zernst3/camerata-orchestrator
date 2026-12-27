@@ -12,7 +12,10 @@ use super::super::brief_text::{JOINTS_BRIEF, NOT_SHOWN};
 use super::super::reply::{self, Lead, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
-use super::piece::{merged_outputs, meter_turns, PieceReport, Shared, SECOND_ATTEMPT};
+use super::piece::{
+    is_problems_file, merged_outputs, meter_turns, PieceReport, Shared, SECOND_ATTEMPT,
+};
+use super::second_attempt::Unusable;
 use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass};
 use crate::onboard::{Finding, ProposedRule};
 use crate::stage_telemetry::Stage;
@@ -195,10 +198,13 @@ pub(super) fn unusable_output(
     input: &JointsInput,
     runs: &[AgentRun],
     adopted: &HashSet<String>,
-) -> Option<String> {
-    let failures = report_of(shared, input, runs.to_vec(), adopted).failures;
-    let why: Vec<String> = failures.into_iter().map(|f| f.reason).collect();
-    (!why.is_empty()).then(|| why.join("; "))
+) -> Option<Unusable> {
+    let report = report_of(shared, input, runs.to_vec(), adopted);
+    let why: Vec<String> = report.failures.into_iter().map(|f| f.reason).collect();
+    (!why.is_empty()).then(|| Unusable {
+        why: why.join("; "),
+        problems: report.problems.len(),
+    })
 }
 
 /// Read the joints agent's output into problems, lead outcomes and failures.
@@ -383,6 +389,15 @@ pub(super) fn report_of(
             FailureClass::Content,
         );
     }
+    // A call that wrote no list of problems is no answer, whatever else it wrote.
+    let ended_well = runs.iter().all(|r| r.stop.is_finished());
+    if ended_well && out.problems_files == 0 && known.is_empty() && answers.unusable.is_none() {
+        fail(
+            "the joints review wrote no problems file, even after one request to write one"
+                .to_string(),
+            FailureClass::Content,
+        );
+    }
     // A call that failed or wrote nothing answers no lead, and no lead is dropped.
     report.unresolved = unresolved_findings(repo, &leads, &unresolved, shared.files);
 
@@ -477,7 +492,7 @@ pub(super) async fn run_joints(
     Ok(runs)
 }
 
-/// The output files of the joints call that the reader refuses and that the call is to write.
+/// The output files the joints call is to write that are not there or that the reader refuses.
 fn known_unusable(runs: &[AgentRun], all_files: &[String]) -> Vec<reply::Unusable> {
     let (outputs, joined_files) = merged_outputs(runs);
     let out = reply::parse_outputs_joined(&outputs, all_files, &joined_files);
@@ -488,6 +503,12 @@ fn known_unusable(runs: &[AgentRun], all_files: &[String]) -> Vec<reply::Unusabl
         file: format!("{}leads-answers.json", super::super::room::OUT_DIR),
         reason,
     }));
+    if out.problems_files == 0 {
+        unusable.push(reply::Unusable {
+            file: format!("{}problems-1.json", super::super::room::OUT_DIR),
+            reason: "was not written. If you found no problem, it holds an empty list".to_string(),
+        });
+    }
     unusable
 }
 
@@ -496,7 +517,7 @@ fn is_known_file(u: &reply::Unusable) -> bool {
         .file
         .strip_prefix(super::super::room::OUT_DIR)
         .unwrap_or(&u.file);
-    name.starts_with("problems-") || name == "leads-answers.json"
+    is_problems_file(name) || name == "leads-answers.json"
 }
 
 fn repair_message(unusable: &[reply::Unusable]) -> String {

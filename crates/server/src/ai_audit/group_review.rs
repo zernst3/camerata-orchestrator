@@ -343,8 +343,12 @@ pub struct Stage2Reply {
     pub subgroups_left_out: Vec<String>,
     /// Why each outlier that could not be read was left out.
     pub outliers_left_out: Vec<String>,
-    /// The sites the items that were left out are about, where an item says it readably.
-    pub sites_left_out: BTreeSet<usize>,
+    /// The site each remark that was left out is about: `None` when the remark does not say it
+    /// readably.
+    pub sites_left_out: Vec<Option<usize>>,
+    /// Why each business or technical reason that could not be read was left out. Its sub-group
+    /// counts without it.
+    pub reasons_left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,8 +474,15 @@ fn array_of<'v>(obj: &'v Obj, key: &str) -> Result<&'v Vec<serde_json::Value>, S
         .ok_or_else(|| format!("`{key}` is not an array"))
 }
 
-/// One sub-group of a reply that holds `count` of them.
-fn read_subgroup(v: &serde_json::Value, i: usize, count: usize) -> Result<ReplySubgroup, String> {
+/// One sub-group of a reply that holds `count` of them. With `reasons_left_out` a business or
+/// technical reason that cannot be read is left out and said there; without it, and when the reason
+/// may be an escalation in the wrong place, it turns the sub-group down.
+fn read_subgroup(
+    v: &serde_json::Value,
+    i: usize,
+    count: usize,
+    mut reasons_left_out: Option<&mut Vec<String>>,
+) -> Result<ReplySubgroup, String> {
     let at = format!("subgroups[{i}]");
     let lone = count == 1;
     let o = object_with(
@@ -498,12 +509,28 @@ fn read_subgroup(v: &serde_json::Value, i: usize, count: usize) -> Result<ReplyS
             })
             .collect::<Result<Vec<usize>, String>>()?
     };
+    let (label, cause, summary) = (
+        prose_of(o, "label", &at)?,
+        prose_of(o, "cause", &at)?,
+        prose_of(o, "summary", &at)?,
+    );
+    // Read last: a sub-group that is turned down is said once.
+    let mut reason_of = |key: &str| match (
+        optional_prose_of(o, key, &at),
+        reasons_left_out.as_deref_mut(),
+    ) {
+        (Err(why), Some(left_out)) if !may_be_a_judgement(Some(&bare(key)), &o[key], &[]) => {
+            left_out.push(why);
+            Ok(String::new())
+        }
+        (read, _) => read,
+    };
     Ok(ReplySubgroup {
-        label: prose_of(o, "label", &at)?,
-        cause: prose_of(o, "cause", &at)?,
-        summary: prose_of(o, "summary", &at)?,
-        why_business: optional_prose_of(o, "why_business", &at)?,
-        why_technical: optional_prose_of(o, "why_technical", &at)?,
+        label,
+        cause,
+        summary,
+        why_business: reason_of("why_business")?,
+        why_technical: reason_of("why_technical")?,
         members,
         members_omitted,
     })
@@ -527,8 +554,8 @@ fn read_outlier(v: &serde_json::Value, i: usize) -> Result<ReplyOutlier, String>
 struct LeftOut {
     /// Why, for each item.
     why: Vec<String>,
-    /// The sites the items are about, where an item says it readably.
-    sites: BTreeSet<usize>,
+    /// The site each item is about, where the item says it readably.
+    sites: Vec<Option<usize>>,
 }
 
 /// The items of a list that can be read, and what was left out. With `in_part` false the first
@@ -540,7 +567,7 @@ fn read_items<T>(
     values: &[serde_json::Value],
     in_part: bool,
     titles: &[&str],
-    read: impl Fn(&serde_json::Value, usize) -> Result<T, String>,
+    mut read: impl FnMut(&serde_json::Value, usize) -> Result<T, String>,
 ) -> Result<(Vec<T>, LeftOut), String> {
     let (mut items, mut left_out) = (Vec::new(), LeftOut::default());
     for (i, v) in values.iter().enumerate() {
@@ -554,7 +581,7 @@ fn read_items<T>(
             }
             Err(why) if in_part => {
                 left_out.why.push(why);
-                left_out.sites.extend(site_named_by(v));
+                left_out.sites.push(site_named_by(v));
             }
             Err(why) => return Err(why),
         }
@@ -604,9 +631,11 @@ fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value, titles: &[&str
             JUDGEMENT_FIELDS.contains(&key.as_str())
                 || key.contains("escalat")
                 || key.contains("disagree")
-                || (!(v.is_string() && titles.contains(&key.as_str()))
+                || match v.as_str().filter(|_| titles.contains(&key.as_str())) {
+                    Some(text) => asks_for_a_judgement(text),
                     // The titles are fields of the item itself, not of what it holds.
-                    && may_be_a_judgement(Some(&key), v, &[]))
+                    None => may_be_a_judgement(Some(&key), v, &[]),
+                }
         }),
         serde_json::Value::Array(items) => {
             items.iter().any(|v| may_be_a_judgement(field, v, titles))
@@ -621,32 +650,107 @@ fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value, titles: &[&str
             {
                 return may_be_a_judgement(field, &v, titles);
             }
-            names_an_escalation(text, field.is_none())
+            names_an_escalation(text, field)
         }
         _ => false,
     }
 }
 
-/// Whether `text` names an escalation reason. Some of the names are ordinary words (`injection`),
-/// so in a sentence only a name written as one counts (`data_loss`), and a text that is nothing but
-/// the name counts however it is written (`Data Loss`). `whole_item` is a text that stands for an
-/// item of the list by itself: there any word counts.
-fn names_an_escalation(text: &str, whole_item: bool) -> bool {
+/// Whether `text` in `field` names an escalation reason. Some of the names are ordinary words
+/// (`injection`), so in a sentence only a name written as one counts (`data_loss`), and a text that
+/// is nothing but the name counts however it is written (`Data Loss`). In the field that holds the
+/// reason a part of the text set off by a sign is such a text too (`injection: user input reaches
+/// the query`). No field is a text that stands for an item of the list by itself: there any word
+/// counts. Paths and rule ids speak of no reason.
+fn names_an_escalation(text: &str, field: Option<&str>) -> bool {
     let all = bare(text);
+    // First, because a name can be on both lists.
     if OutlierReason::ALL.iter().any(|r| bare(r.as_str()) == all) {
         return false;
     }
     if all.contains("escalat") || all.contains("disagree") {
         return true;
     }
-    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    let one_name = text.trim().chars().all(is_name);
-    EscalationReason::ALL.iter().any(|r| {
-        let name = bare(r.as_str());
-        all == name
-            || text.split(|c| !is_name(c)).any(|word| {
-                (one_name || whole_item || word.contains('_')) && bare(word).contains(&name)
-            })
+    let holds_the_reason = matches!(field, Some("reason" | "reasons" | "type"));
+    if is_escalation_name(&all) || (holds_the_reason && a_part_is_an_escalation_name(text)) {
+        return true;
+    }
+    let one_token = text.split_whitespace().count() == 1;
+    let one_name = text.trim().chars().all(is_name_char);
+    text.split_whitespace()
+        .filter(|token| !is_rule_id(token))
+        .filter(|token| holds_the_reason || !is_path(token, one_token))
+        .flat_map(|token| token.split(|c| !is_name_char(c)))
+        .any(|word| {
+            (one_name || field.is_none() || word.contains('_')) && holds_an_escalation_name(word)
+        })
+}
+
+/// Whether a text of prose asks for a judgement in words: `escalate site 4: data_loss`. The noun is
+/// left alone, because `privilege escalation` is a kind of problem.
+fn asks_for_a_judgement(text: &str) -> bool {
+    let small = text.to_ascii_lowercase();
+    (small.contains("escalate") || small.contains("disagree"))
+        && (a_part_is_an_escalation_name(text)
+            || text
+                .split(|c| !is_name_char(c))
+                .any(|word| word.contains('_') && holds_an_escalation_name(word)))
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Whether `bare` ([`bare`]) is exactly the name of an escalation reason.
+fn is_escalation_name(bare_text: &str) -> bool {
+    EscalationReason::ALL
+        .iter()
+        .any(|r| bare(r.as_str()) == bare_text)
+}
+
+fn holds_an_escalation_name(word: &str) -> bool {
+    let word = bare(word);
+    EscalationReason::ALL
+        .iter()
+        .any(|r| word.contains(&bare(r.as_str())))
+}
+
+/// Whether one of the parts of `text` that a sign sets off is exactly an escalation name.
+fn a_part_is_an_escalation_name(text: &str) -> bool {
+    [" - ", " \u{2013} ", " \u{2014} "]
+        .iter()
+        .fold(text.to_string(), |text, dash| text.replace(dash, ";"))
+        .split([':', ';', ',', '(', ')', '/', '.', '\n'])
+        .any(|part| is_escalation_name(&bare(part)))
+}
+
+/// Whether `token` is a file path, with or without a line (`src/data_loss/job.ts:4`). A name with no
+/// folder counts only when it is the whole text (`alone`): `data_loss.rows` in a sentence is none.
+fn is_path(token: &str, alone: bool) -> bool {
+    let token = token.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    let path = token.trim_end_matches(|c: char| c.is_ascii_digit() || c == ':' || c == '-');
+    // An extension may end in a digit itself (`.mp3`), so both forms are tried.
+    [token, path].iter().any(|path| {
+        path.rsplit_once('.').is_some_and(|(before, ext)| {
+            (alone || before.contains('/'))
+                && (1..=5).contains(&ext.len())
+                && ext.starts_with(|c: char| c.is_ascii_lowercase())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+    })
+}
+
+/// Whether `token` is the id of a rule (`SEC-NO-SQL-INJECTION-1`) and not a reason with a number.
+fn is_rule_id(token: &str) -> bool {
+    let token = token.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    token.rsplit_once('-').is_some_and(|(name, number)| {
+        !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+            && name.contains('-')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')
+            && !is_escalation_name(&bare(name))
     })
 }
 
@@ -788,9 +892,10 @@ impl Stage2Reply {
 
         let sub_values = array_of(top, "subgroups")?;
         let sub_count = sub_values.len();
+        let mut reasons_left_out = Vec::new();
         let (subgroups, subgroups_left_out) =
             read_items(sub_values, in_part, &SUBGROUP_TITLES, |v, i| {
-                read_subgroup(v, i, sub_count)
+                read_subgroup(v, i, sub_count, in_part.then_some(&mut reasons_left_out))
             })?;
         if subgroups.is_empty() {
             if let Some(why) = subgroups_left_out.why.first() {
@@ -862,11 +967,14 @@ impl Stage2Reply {
             outliers,
             escalations,
             disagreements,
+            // A sub-group is about no single site, so only one that names one is told.
             sites_left_out: subgroups_left_out
                 .sites
-                .union(&outliers_left_out.sites)
-                .copied()
+                .into_iter()
+                .filter(Option::is_some)
+                .chain(outliers_left_out.sites)
                 .collect(),
+            reasons_left_out,
             subgroups_left_out: subgroups_left_out.why,
             outliers_left_out: outliers_left_out.why,
         })
@@ -1543,16 +1651,21 @@ fn severity_notches(a: &str, b: &str) -> usize {
 /// The most places a flag or a note names.
 const PLACES_NAMED: usize = 5;
 
-/// The places that what was left out of the replies is about (`src/a.rs:14, src/b.rs:3`), as far as
-/// it says so and the call was asked about them. Empty when none is known.
+/// The places that what was left out of the replies is about (`src/a.rs:14, src/b.rs:3 and 2
+/// others`), as far as it says so and the call was asked about them. Empty when none is known.
 fn places_left_out(work: &RuleWork, chunks: &[ChunkReply<'_>]) -> String {
-    let sites: BTreeSet<usize> = chunks
-        .iter()
-        .filter_map(|c| Some((c.idxs, c.reply?)))
-        .flat_map(|(idxs, reply)| reply.sites_left_out.iter().filter(|i| idxs.contains(i)))
-        .copied()
-        .collect();
-    let mut places: Vec<String> = sites
+    let (mut sites, mut others) = (BTreeSet::new(), 0);
+    for (idxs, reply) in chunks.iter().filter_map(|c| Some((c.idxs, c.reply?))) {
+        for site in &reply.sites_left_out {
+            match site.filter(|i| idxs.contains(i)) {
+                Some(i) => {
+                    sites.insert(i);
+                }
+                None => others += 1,
+            }
+        }
+    }
+    let places: Vec<String> = sites
         .iter()
         .take(PLACES_NAMED)
         .map(|&i| {
@@ -1563,10 +1676,13 @@ fn places_left_out(work: &RuleWork, chunks: &[ChunkReply<'_>]) -> String {
             }
         })
         .collect();
-    if sites.len() > PLACES_NAMED {
-        places.push(format!("{} more", sites.len() - PLACES_NAMED));
+    others += sites.len() - places.len();
+    let places = places.join(", ");
+    match (places.as_str(), others) {
+        ("", _) | (_, 0) => places,
+        (_, 1) => format!("{places} and 1 other"),
+        (_, n) => format!("{places} and {n} others"),
     }
-    places.join(", ")
 }
 
 /// The highest sub-group ordinal under `rule` in `tree`, so new sub-groups never reuse an id a
@@ -2456,7 +2572,12 @@ pub async fn review_groups(
         let left_out: Vec<&str> = chunk_replies
             .iter()
             .filter_map(|c| c.reply)
-            .flat_map(|r| r.subgroups_left_out.iter().chain(&r.outliers_left_out))
+            .flat_map(|r| {
+                r.subgroups_left_out
+                    .iter()
+                    .chain(&r.outliers_left_out)
+                    .chain(&r.reasons_left_out)
+            })
             .map(String::as_str)
             .collect();
         if !left_out.is_empty() {

@@ -9,9 +9,9 @@
 //!    attempt was discarded and why. When the second attempt brings nothing either, or may not
 //!    start, the part is a failed part.
 //! 2. The agent wrote an output file that cannot be read, and again after the one request to write
-//!    it anew. The second attempt replaces the first when its own output can be read. Else, and
-//!    when the run may not start it, the first one stands as the failed part it is: what could be
-//!    read of it is sound, so none of its findings are lost.
+//!    it anew. The second attempt replaces the first only when it ended as a reviewed part. Else,
+//!    and when the run may not start it, the first one stands as the failed part it is: what could
+//!    be read of it is sound, so none of its findings are lost.
 
 use super::super::cli_agent::OUTSIDE_ROOM_PREFIX;
 use super::super::{AgentRun, AgentStop, TurnUsage};
@@ -22,30 +22,38 @@ use crate::stage_telemetry::Stage;
 /// Why the first attempt stands after all.
 #[derive(Debug)]
 pub(super) enum After {
-    /// The second attempt brought no output that can be read either: why.
+    /// The second attempt did not end as a reviewed part either: why.
     Failed(String),
     /// The run may not start one: the cause.
     NotStarted(String),
 }
 
 impl After {
-    /// Say in each failure of the first attempt what became of the second one.
+    /// Say in each failure of the first attempt what became of the second one. Why it did not
+    /// count is told once, in the first of them.
     pub(super) fn add_to(&self, shared: &Shared<'_>, failures: &mut [FailedPass]) {
-        for failure in failures {
+        for (i, failure) in failures.iter_mut().enumerate() {
             let reason = failure.reason.trim_end_matches('.');
             failure.reason = match self {
                 After::Failed(why) => {
+                    // An error may come with line breaks.
+                    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
                     let mut record =
                         AttemptRecord::new(&shared.options.backend, &shared.options.model);
                     record.error_type = Some("second_attempt".to_string());
                     record.second_try = true;
                     record.message = camerata_llm::failure::scrub_message(
-                        why,
+                        &why,
                         camerata_llm::failure::MAX_RECORD_MESSAGE_CHARS,
                     );
                     failure.attempts.push(record);
+                    let why = if i == 0 {
+                        format!(": {why}")
+                    } else {
+                        String::new()
+                    };
                     format!(
-                        "{reason}. A second attempt from the start could not be used either: {why}"
+                        "{reason}. A second attempt from the start could not be used either{why}"
                     )
                 }
                 After::NotStarted(cause) => {
@@ -65,11 +73,12 @@ fn record_wasted(shared: &Shared<'_>, usage: &[TurnUsage]) {
 }
 
 /// Judge the second attempt after a first one that [may stand](Discarded::may_stand):
-/// `unusable` says why its output cannot be read. `None` when it replaces the first one.
+/// `not_reviewed` says why a call that ended well is no reviewed part. `None` when the second
+/// attempt replaces the first one.
 pub(super) fn outcome(
     shared: &Shared<'_>,
     second: &Result<Vec<AgentRun>, anyhow::Error>,
-    unusable: impl FnOnce(&[AgentRun]) -> Option<String>,
+    not_reviewed: impl FnOnce(&[AgentRun]) -> Option<String>,
 ) -> Option<After> {
     let runs = match second {
         Ok(runs) => runs,
@@ -82,7 +91,7 @@ pub(super) fn outcome(
     };
     let why = match runs.iter().find(|r| !r.stop.is_finished()) {
         Some(run) => super::piece::stop_reason(&run.stop),
-        None => unusable(runs)?,
+        None => not_reviewed(runs)?,
     };
     let usage: Vec<TurnUsage> = runs.iter().flat_map(|r| r.usage.iter().cloned()).collect();
     record_wasted(shared, &usage);
@@ -95,7 +104,17 @@ pub(super) struct Discarded {
     why: String,
     /// Whether what could be read of it still counts when the second attempt brings nothing.
     pub may_stand: bool,
+    /// How many problems could be read of an attempt that may stand.
+    problems: usize,
     record: AttemptRecord,
+}
+
+/// Output of a call that ended well and that cannot be read.
+#[derive(Debug)]
+pub(super) struct Unusable {
+    pub why: String,
+    /// How many problems could be read all the same.
+    pub problems: usize,
 }
 
 /// Why no second attempt was started.
@@ -120,7 +139,7 @@ pub(super) enum Next {
 }
 
 impl Discarded {
-    fn of(shared: &Shared<'_>, why: &str, may_stand: bool) -> Self {
+    fn of(shared: &Shared<'_>, why: &str, readable: Option<usize>) -> Self {
         let mut record = AttemptRecord::new(&shared.options.backend, &shared.options.model);
         record.error_type = Some("discarded".to_string());
         record.message = camerata_llm::failure::scrub_message(
@@ -129,17 +148,28 @@ impl Discarded {
         );
         Self {
             why: why.to_string(),
-            may_stand,
+            may_stand: readable.is_some(),
+            problems: readable.unwrap_or(0),
             record,
         }
     }
 
     /// The line for the run's record when the part was run again. `part` names the part.
     pub(super) fn note(&self, part: &str) -> String {
+        let had = match self.problems {
+            0 => String::new(),
+            1 => " It had named 1 problem that could be read, which counts only if the second \
+                  attempt found it too."
+                .to_string(),
+            n => format!(
+                " It had named {n} problems that could be read, which count only if the second \
+                 attempt found them too."
+            ),
+        };
         format!(
             "{part}: the first attempt at this part was discarded because {}. The part was \
              reviewed again from the start in a fresh room, and nothing of the first attempt is \
-             in the findings.",
+             in the findings.{had}",
             self.why
         )
     }
@@ -185,14 +215,14 @@ pub(super) async fn next<'a>(
     runs: &[AgentRun],
     permit: &mut Option<PassPermit<'a>>,
     projected: bool,
-    unusable: impl FnOnce(&[AgentRun]) -> Option<String>,
+    unusable: impl FnOnce(&[AgentRun]) -> Option<Unusable>,
 ) -> Next {
     let discarded = if let Some(why) = left_the_room(runs) {
-        Discarded::of(shared, why, false)
+        Discarded::of(shared, why, None)
     } else if runs.is_empty() || runs.iter().any(|r| !r.stop.is_finished()) {
         return Next::Keep;
-    } else if let Some(why) = unusable(runs) {
-        Discarded::of(shared, &why, true)
+    } else if let Some(u) = unusable(runs) {
+        Discarded::of(shared, &u.why, Some(u.problems))
     } else {
         return Next::Keep;
     };
