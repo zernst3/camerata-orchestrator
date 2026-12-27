@@ -35,7 +35,8 @@ Choices:
    counts only. A rescan keeps them, because the reviewer may have decided on them and because it
    shows more. They are not marked as departures, since there is nothing to depart from.
 3. **No "consistently" or "zero violations" beside a row of the same rule.** As in a full inspection,
-   the row about the way goes when a place shows the rule. The rows of the places name the way.
+   the row about the way goes when a place shows the rule. The rows of the places name the way. A
+   problem that stands under another rule and breaks this one counts too.
 4. **A standard that is the rule's default or the project's own choice does not depend on counts**,
    so it stays.
 5. **Counts of an older rescan are not used.** They count the changed files only
@@ -102,6 +103,9 @@ higher of the two severities and a note.
 ## Not checked, and not counted as clean
 
 - A repository without a file that can be read says "not checked" for every rule of the AI review.
+- A rule can be left open though the earlier inspection said "consistently follows", because the row
+  that showed it is gone. The reason therefore says that the earlier inspection "does not show that
+  they keep the rule", which holds in every case.
 - "Nothing to report, not counted as clean" has its reason on the line below, also with one
   repository, and an entry in the Glossary.
 
@@ -110,3 +114,19 @@ higher of the two severities and a note.
 Moving a place to a group by a name that another group of the rule prints puts it into that group
 (`report_export/overlay/splits.rs`). A name whose own group already has a live decision keeps that
 group, so no decision moves.
+
+## What stays open
+
+1. **After a rescan of a commit that only deletes files, the next rescan reads the whole repository
+   again** and does not say why. It costs a full inspection. The code is older than #1839.
+2. **A text the owner edited can become out of date.** An edited summary on the group of a "no single
+   way" stays when the way changes, because `is_decided` looks only at decisions.
+3. **The Engine finder can leave places out.** When only the changed files are split, that row is set
+   aside, and its places are named only in "1 more place follows B".
+4. **A rescan can ask for a decision that a full inspection doesn't.** It keeps "no single way" where a
+   full inspection says "mostly follows". This is the careful side.
+5. **Notes that the AI review set aside in unchanged files are not carried on.** No problem is among
+   them. "Rescan changes" says in its notes how many are missing and which inspection has them. An
+   incremental run of the command line does not say it.
+6. **Whether the agent said "only another way" is not saved with a row**, so a kept problem can be high
+   where a full inspection says medium.
