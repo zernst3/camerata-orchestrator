@@ -69,6 +69,9 @@ What changed:
 
 Writing the files is now the largest step (9 of 15 seconds), most of it the workbook.
 
+Left out on purpose: keeping the files of the first zip as they were compressed, for the second zip.
+It would save about a second and adds a second way to write a package.
+
 ## What keeps it so
 
 - `release_gate/export_speed_tests.rs` counts work and not seconds: each file is read once over both
