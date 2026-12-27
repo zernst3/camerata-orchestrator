@@ -26,8 +26,9 @@ Input: a `decision` or `decision_with_floor` rule whose text names a fault, an o
   that sentence, its title is nowhere. B is right.
 
 It happens every time: with critical and with high, with the rule's label and with a label of its own,
-with and without a way chosen by the project, and also when line 6 is the place that departs (32 of 32
-cases). With a mix that has no observed standard A stays right (32 of 32).
+with and without a way chosen by the project (16 of 16 cases). When line 6 is a place that departs it
+happens as well (16 of 16); the base said medium there too, but point 3 of the first review was meant
+to end that. With a mix that has no observed standard A stays right (32 of 32).
 
 What happens:
 
@@ -155,3 +156,16 @@ worth a test:
 | `evidence_check/gap.rs:124` | a left-out `!=` | no test |
 | `conventions.rs:597` | the count of places not listed | the number in the workbook is wrong |
 
+### The repository's own tests at 7cee07d59
+
+| what | result |
+| --- | --- |
+| unit tests of the server crate | UNITLINE |
+| unit tests of the command line crate | 561 passed |
+| integration tests of both crates, 182 programs | all pass (926 tests) |
+| `cargo fmt --check` | clean |
+
+The four that fail here also fail at the base in the same container: they need another home directory than `/root`, a
+checkout outside `/tmp`, or a process table without a second process 1. They don't come from the branch:
+`the_session_runs_in_isolation_with_the_room_as_its_folder`, two in `client_source/delete_tests.rs` and
+`the_gate_refuses_the_operators_home_directory_on_every_surface`.
