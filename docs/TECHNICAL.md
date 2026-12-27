@@ -8444,12 +8444,49 @@ from before the frame, so a change of the frame can't change them unseen.
   the estimate.
 
 `crates/cli/tests/app_database_pair.rs` plays the whole of it with stored answers on a small app with six
-faults and on its correct twin. `crates/cli/tests/both_comparisons_off.rs` holds an inspection with both
-comparisons off to a record of the code before this one.
+faults and on its correct twin. `crates/cli/tests/both_comparisons_off.rs` holds an inspection with every
+comparison off to a record of the code before this one.
 `crates/server/src/app_database/in_scan/tests.rs` holds the single steps.
 
 `crates/checks/tests/app_database_shop.rs` runs it on the proof app with the renamed column, on its
 twin, and on the twin with every used name renamed in turn.
+
+### Messages, settings, schedules, AI tools and stored data (off by default, #1808)
+
+Five more comparisons of places with two ends, each behind a switch of its own:
+
+| Switch | What it compares | Code in `crates/checks/src/` |
+|---|---|---|
+| `CAMERATA_FEATURE_COMPARE_MESSAGES` | Messages sent, with the code that receives them | `message_ends/` |
+| `CAMERATA_FEATURE_COMPARE_SETTINGS` | Settings the code reads, with the example files | `setting_ends/` |
+| `CAMERATA_FEATURE_COMPARE_SCHEDULES` | Schedules that call an address, with the routes | `schedule_ends/` |
+| `CAMERATA_FEATURE_COMPARE_AI_TOOLS` | Tools described to a model, with the code that runs them | `tool_ends/` |
+| `CAMERATA_FEATURE_COUNT_STORED_DATA` | Nothing: it counts stored data that is only written or only read | `stored_ends/` |
+
+They run on either finder and also without the AI review. They call no model and speak to the operator
+only: their lines are notes of the run and stand in the error output of the command line. They write no
+finding and change no prompt, estimate or package. Their rules are not approved yet. Decisions, trial
+numbers and what is open: `docs/design/three-comparisons.md`.
+
+* **The connection** is `crates/server/src/more_ends.rs`. `onboard.rs` calls `of_repo` for each repository
+  while it is read, and `messages` once for all of them, because a receiver may stand in another repository.
+  When one was not read, messages are not compared.
+* **What was not read.** `Repo::read` also opens the files the inspection leaves out for their size or kind,
+  on this machine only. A file of the project's exclusion list is never opened. While a
+  file is missing that may hold the other end (`ends_files.rs`), no comparison says that an end is missing.
+  It says "can't tell" and names the file. A difference between two ends that were both read stays.
+  A link that ends at a file or folder the inspection knows hides nothing. Any other link counts as not read.
+* **Time.** Each comparison gets two minutes and a thread of its own (`more_ends.rs::within`). After that its
+  line is "took too long, not compared" and the run goes on. A sign tells the comparison to stop
+  (`crates/checks/src/ends_stop.rs`): its long loops look at it, so it ends soon after, also when the run is
+  stopped. A new long loop needs such a look too.
+* **A run keeps the switches it started with** (`RunRecord::more_ends`, `MoreEnds::hold`). The record has
+  the field only when one of them is on.
+* **What they share** is in `ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` of `crates/checks/src/`.
+
+`crates/cli/tests/both_comparisons_off.rs` holds inspections with all seven switches off to two records of
+earlier code: the report and the prompts, and what the run stores with its keys and its estimate.
+`crates/cli/tests/more_comparisons.rs` shows that all five switched on change neither the report nor a prompt.
 
 ### The rule index (experimental, off by default, #787)
 
@@ -9336,16 +9373,23 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
 | Part | Where | What it does |
 |---|---|---|
 | `ViewControl` | `crates/ui/src/cockpit/one_table.rs` | One signal says which button is on. The buttons, the digits, the palette, the export panel's doors and the rule hub write it. `App` provides it. |
-| `ViewCounts::of_lists` | `inspection_views.rs` | The number on a button: the rows its list shows. The Queue's number is the table's own once it has read its rows (`queue_rows`), because a reviewer may have added some. |
+| `ViewCounts::of_lists` | `inspection_views.rs` | The number on a button: the rows its list shows. The Queue's number comes from the table (`with_table`), because the report's list leaves out the rows the engine threw out, those of them a reviewer restored and the rows a reviewer added: the rows the tree counts (`tree_rows`) while the table still reads, and its own count (`queue_rows`) after that. |
 | `KeptTable` | `one_table.rs` | The table's state (filters, open groups, ticks, cursor, prompt, undo clock, scroll), held by the page. It is dropped for another project or inspection. |
 | `ViewState` | `crates/ui-core/src/tree/views.rs` | The filters of the table: status, held, chips, severity, kind, Engine Check sample, area and search. `surface` says which button's rows the table is over; it is not a filter the reviewer set. `filters_against` names what hides a row. |
 | `facets` | `crates/ui-core/src/tree/facets.rs` | The numbers beside the filters: what a press would show with the others as they are. `index_over` takes the rows of other buttons out of the group counts. |
+| `TableTotals` | the same | What the strip and the figures line need to say the table's numbers. The server counts every row of the inspection; `of_the_table` takes off those that belong under another button. `ViewControl::totals` carries it up, and is `None` until every group's first page is in. |
+| `left_open` | `crates/ui-core/src/tree/left_open.rs` | The rows that a ruling split out of the one it ruled out (`HoldReason::SplitOutWithoutDecision`): found by comparing the rows with the last look, said in the undo dock until decided or gone. |
+| `PackageSave` | `crates/ui/src/cockpit/scan/package_place.rs` | Where a package is saved. `Platform::save_file_in` opens the dialog in a folder and answers `Held` with the place, unwritten, when the closure it is given says so; here that is a folder in one of the project's repositories (their folders come from `GET .../readiness`) or in any other git repository. A dialog that is cancelled after "Choose another folder" puts the question back. The last folder is kept in the browser of the app. |
+| `stop_second_clicks` | `crates/ui/src/cockpit/viewer/host.rs` | A button marked `data-one-click` takes the first click of a double click only: a decision puts another row's button under the pointer. |
 | `unshown` | `crates/ui-core/src/tree/unshown.rs` | The guard of a group decision: the critical, high and unsure rows it would write that are not on the table. With one, the press opens them and decides nothing. An order without groups shows no group, so there the press switches to Area first and opens it. `kept_major` names the rows **Apply to them too** would replace. |
 | `PageWrites` | `crates/ui/src/cockpit/tree/writes.rs` | Every write of the table. It runs in the root scope, so it ends whatever is on the page, and its answer goes into `KeptTable`: the Undo bar, the prompt, what is being saved. `changed()` has the table and its open groups read again, now or when the table is back. A write that got no answer ends only when the table was read again after it, or when that read has no answer within a minute. |
 | `run_to_the_end`, `LeftBehind` | the same | The same for a write whose answer belongs to a component: the side pane, a card of the Engine Check, the settings. The answer goes to the component while it is there and to a message when it is not. `run_to_the_end_of` names the project, for writes outside the review (a ruling, the rule options, adopted rules, the client name). **No write that an export reads goes through a plain `spawn`**: that ends with its component, and the export does not know of it. |
 | `WritesOut` | the same | How many of these writes are out, by project. The export (`scan/exports.rs`) waits up to five seconds for none and is refused with `STILL_SAVING` while one is: it reads what the server holds, and the decision queue has a decision only once it got no answer. |
 | `Saving` | `crates/ui-core/src/tree/after_decision.rs` | What was sent for each row and group. The same again is dropped; anything else for it is told that the first one is still being saved. |
 | `WaitingDecisions` | `crates/ui/src/review_io/waiting.rs` | Decisions on one row that the server did not answer. `HttpReviewSource` hands them to the project's `decision_queue` through `TableDesk` (`scan/decision_desk.rs`) and puts them on the rows it reads, so every way to decide a row is covered. Only the queue of the table's own project takes any (`is_of`). A waiting decision has a made-up id; once the queue has stored it, a press or an Undo on it goes to the record in force only if the queue stored that one itself (`stored_on`), else it is refused and the row is read again. One the server refuses keeps its reason (`Waits::refused`) and is sent again only when it is pressed again. |
+| `decide_now` | `crates/ui-core/src/decide_now.rs`, `crates/ui/src/cockpit/decide_guard.rs` | May what is in hand be decided now? One answer for every key and button of the table, its side pane, the Engine Check cards and the code viewer: not while an answer is being saved, not within 350 ms after the next one came up by itself, not by a key held down. What writes a decision takes the `MayDecide` that only this gives out, so a new button that forgets to ask does not compile. |
+| `TreeState::in_hand` | `crates/ui-core/src/tree/in_hand.rs` | The row or group the table marks, or nothing. The mark, the side pane, the keys, the buttons and the palette all ask it and never the cursor itself, because a filter, another order or a new read can hide what the cursor names. `follow_the_rows` hands a row that a decision took away over to the next one; `drop_undrawn` lets go after a filter; `go_to_group` is the door to a group. |
+| `table_scroll` | `crates/ui/src/cockpit/tree/table_scroll.rs` | Where the table's box is scrolled to when its rows change. chorale draws from its own `scroll_top`, which `set_rows` puts to 0 while the box on the page stays where it was: the two are set together. Other filters start at the first row, or at the marked row when it is still shown; the same filters with fewer or more rows keep the row at the top of the box; a mark that moved is brought into the box. |
 | `LoadedGroups`, `Kept` | `crates/ui-core/src/tree/loaded.rs` | The rows read so far with a stamp that changes with every write to them. The group counts and the numbers beside the filters are worked out once for a stamp and a view, not at every move of the cursor. |
 | `resume` | `crates/ui-core/src/tree/resume.rs` | What a table that mounts again keeps of the state it left. |
 
@@ -18180,11 +18224,19 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   shows, in table order, closed groups included) with the header `REVIEW_CSV_HEADER`; every cell
   goes through `rules::csv_field`, which quotes and neutralizes formula cells. `TreeHost` saves it
   through the platform as `camerata-review.csv`.
-- **Palette.** `PaletteAction::SetTableOrder` and `ExportTableCsv`, listed by
-  `palette::table_entries(order)` (the order not in use, and the export) only while the shell's
-  lane is Tree and a table is mounted. The shell hands a run line to the table through
-  `TableBridge` (its `order` is `None` while no table is mounted). The Queue's palette never lists
-  them.
+- **Palette.** The mounted table puts a `TableLink` in `TableBridge` (`None` while it is not on the
+  page): what its lines depend on (`palette::TableContext`), its cursor, whether a prompt or a form
+  is open, whether the viewer or the stack covers it, and `run`. The shell builds the list from
+  `palette::table_row_entries` (each line is the `TreeCommand` that `tree_command` gives for its key
+  at that place, so a line and a key cannot drift apart), `page_entries`, `table_entries(order)` and
+  `strip_entries`. `TreeHost` has one `run_command` for keys and lines. To open and to run, the
+  shell asks `palette_gate`; to run it also compares the list with a new one (`stale_note`) and,
+  for a line that `acts_on_cursor`, the cursor with the one at opening (`CURSOR_MOVED`).
+- **Rule Hub door.** `one_table::RuleHubDoor`, provided only by `ScanResults`, which draws the hub.
+  `PaneRuleId` (the head of the side pane and of an Engine Check card) is a button where the door
+  is there and plain text elsewhere (an earlier inspection, the gallery). A rule with nothing
+  recorded in that repository closes the request and says so in a toast. The keyboard goes back to
+  the table when the hub closes.
 - **Side pane.** `SiteDetailView` takes `under_snippet`; the Tree lane puts
   `table_extras::SiteExtras` there: the cited standard from `ReviewLink::standards` (rule id to the
   chosen option's directive, else the rule title, built where the Queue builds it) and the code

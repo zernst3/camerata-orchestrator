@@ -769,8 +769,8 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     const range = document.createRange();
     range.selectNodeContents(el);
-    // "Possible duplicate" and "Possible false positive" are read whole, between their words.
-    const question = el.matches('.mark-dup, .mark-fp');
+    // The two questions, an outlier's reason and a new row's day are read whole, between their words.
+    const question = el.matches('.mark-dup, .mark-fp, .mark-outlier, .mark-new');
     if (new Set([...range.getClientRects()].map(l => Math.round(l.top))).size > (question ? 3 : 1)) bad.push(what + ' "' + el.textContent.trim() + '" takes too many lines');
     if (question && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) bad.push(what + ' "' + el.textContent.trim() + '" is cut');
     if (r.right > room(el, td) + 0.5) bad.push(what + ' "' + el.textContent.trim() + '" runs over its cell');
@@ -1017,20 +1017,25 @@ fn open_the_tree_table() -> Stack {
 }
 
 /// Every badge of the table with the longest text it can have, as JSON of what is wrong: one that
-/// is more than one line high (three, one for each word, for the two questions in a column with the room for a word), reaches over its cell, or is cut without "\u{2026}". Each text is put
-/// into the first row for one script call and taken out again.
+/// is more than one line high, reaches over its cell, or is cut without "\u{2026}". A badge of a few
+/// fixed words (the two questions, an outlier's reason, a new row's day) may take three lines, one
+/// for each word, in a column with the room for a word, and is then whole. Each text is put into
+/// the first row for one script call and taken out again.
 fn badge_problems_js() -> String {
     r#"(() => {
   const bad = [];
   const row = document.querySelector('.review-table tbody tr.site-row');
   const long = 'carried by camerata.security.taint-log-secret-js at a-file-with-a-long-name.controller.ts:1341';
-  const marks = ['esc', 'cand', 'over', 'outlier', 'new', 'stale', 'moved', 'held', 'edited', 'also', 'carried'];
+  const marks = ['esc', 'cand', 'over', 'stale', 'moved', 'held', 'edited', 'also', 'carried'];
   const cases = [
     ...marks.map(m => ['.col-markers', '<span class="mark-cell"><span class="mark-' + m + '">' + long + '</span><span class="mark-fold">+3</span></span>', '.mark-' + m]),
     ['.col-kind', '<span class="kind-chip kind-informational">Convention observed</span>', '.kind-chip'],
     ['.col-sev', '<span class="tree-badge tree-badge-yellow">Medium</span>', '.tree-badge'],
     ['.col-markers', '<span class="mark-cell"><span class="mark-dup">possible duplicate</span></span>', '.mark-dup'],
     ['.col-markers', '<span class="mark-cell"><span class="mark-fp">possible false positive</span></span>', '.mark-fp'],
+    ...['unverified name', 'wording flag', 'severity raise held', 'different construct', 'precondition added', 'contradiction', 'could be intentional']
+      .map(t => ['.col-markers', '<span class="mark-cell"><span class="mark-outlier">' + t + '</span></span>', '.mark-outlier']),
+    ['.col-markers', '<span class="mark-cell"><span class="mark-new">\u25cf new since 11-05</span></span>', '.mark-new'],
   ];
   for (const [column, html, badge] of cases) {
     const cell = row.querySelector(column);
@@ -1042,12 +1047,15 @@ fn badge_problems_js() -> String {
     const cs = getComputedStyle(el), b = el.getBoundingClientRect(), c = td.getBoundingClientRect();
     const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
     const extra = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + parseFloat(cs[k]), 0);
-    // The two questions wrap between their words where the column has the room for a word.
-    const question = el.matches('.mark-dup, .mark-fp') && cell.clientWidth >= 74;
+    // A badge of a few fixed words wraps between them where the column has the room for a word, and
+    // is then read whole.
+    const few = el.matches('.mark-dup, .mark-fp, .mark-outlier, .mark-new');
+    const question = few && cell.clientWidth >= 74;
     if (b.height > line * (question ? 3 : 1) + extra + 2) bad.push(badge + ' is ' + Math.round(b.height) + 'px high');
     if (b.left < c.left - 0.5 || b.right > c.right + 0.5) bad.push(badge + ' reaches over its cell');
     if (el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') bad.push(badge + ' is cut without an ellipsis');
-    if (badge.startsWith('.mark-') && !el.matches('.mark-dup, .mark-fp') && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
+    if (question && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) bad.push(badge + ' "' + el.textContent + '" is cut');
+    if (badge.startsWith('.mark-') && !few && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
     cell.replaceChildren(...own);
   }
   return JSON.stringify(bad);
@@ -1080,6 +1088,18 @@ fn a_badge_is_one_line_inside_its_cell_at_the_narrowest_column() {
             "{label} at {now}px"
         );
     }
+}
+
+/// The words of the row over the table are one size.
+#[test]
+fn the_toolbars_words_are_one_size() {
+    let stack = open_the_tree_table();
+    stack.wait_for(
+        "one size over the table",
+        "JSON.stringify([...new Set([...document.querySelectorAll('.review-toolbar :is(\
+         .review-order, .review-shown, .review-unread, .review-tab, .review-chip, .review-area)')]\
+         .map(e => getComputedStyle(e).fontSize))]) === '[\"12px\"]'",
+    );
 }
 
 #[test]

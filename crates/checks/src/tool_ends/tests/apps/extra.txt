@@ -1,0 +1,202 @@
+=== BAD X1 js file by name
+--- src/tools/disk.js
+export async function run({ path }) {
+  return stat(path);
+}
+--- src/tools/restart.js
+export async function restart({ service }) {
+  return exec(service);
+}
+--- src/a.js
+import OpenAI from "openai";
+const openai = new OpenAI();
+const tools = [
+  { type: "function", function: { name: "disk", description: "d", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
+  { type: "function", function: { name: "restart", description: "d", parameters: { type: "object", properties: { service: { type: "string" } }, required: ["service"] } } },
+];
+export async function a(messages) {
+  const { choices } = await openai.chat.completions.create({ model: "x", messages, tools });
+  for (const call of choices[0].message.tool_calls ?? []) {
+    const mod = await import(`./tools/${call.function.name}.js`);
+    messages.push({ role: "tool", tool_call_id: call.id, content: await mod.run(JSON.parse(call.function.arguments)) });
+  }
+}
+=== GOOD X2 js file by name
+--- src/tools/disk.js
+export async function run({ path }) {
+  return stat(path);
+}
+--- src/tools/restart.js
+export async function run({ service }) {
+  return exec(service);
+}
+--- src/a.js
+import OpenAI from "openai";
+const openai = new OpenAI();
+const tools = [
+  { type: "function", function: { name: "disk", description: "d", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
+  { type: "function", function: { name: "restart", description: "d", parameters: { type: "object", properties: { service: { type: "string" } }, required: ["service"] } } },
+];
+export async function a(messages) {
+  const { choices } = await openai.chat.completions.create({ model: "x", messages, tools });
+  for (const call of choices[0].message.tool_calls ?? []) {
+    const mod = await import(`./tools/${call.function.name}.js`);
+    messages.push({ role: "tool", tool_call_id: call.id, content: await mod.run(JSON.parse(call.function.arguments)) });
+  }
+}
+=== GOOD Y1 hard: keys are turned into camel case, one handler takes one key in each form
+--- lib/keys.js
+const _ = require("lodash");
+exports.camelKeys = (input) => _.mapKeys(input, (value, key) => _.camelCase(key));
+--- lib/claims.js
+const { insurer } = require("./insurer");
+module.exports = {
+  open_claim: async ({ policyNumber, damageText }) => insurer.open(policyNumber, damageText.slice(0, 500)),
+  claim_state: async ({ claimNumber }) => insurer.state(claimNumber),
+};
+--- lib/insurer.js
+const base = process.env.INSURER_URL;
+exports.insurer = {
+  open: async (policy, text) => (await fetch(`${base}/claims`, { method: "POST", body: JSON.stringify({ policy, text }) })).json(),
+  state: async (claim) => (await fetch(`${base}/claims/${claim}`)).json(),
+};
+--- lib/assistant.js
+const OpenAI = require("openai");
+const claims = require("./claims");
+const { camelKeys } = require("./keys");
+
+const openai = new OpenAI();
+const tools = [
+  {
+    type: "function",
+    function: {
+      name: "open_claim",
+      description: "Open a claim",
+      parameters: { type: "object", properties: { policy_number: { type: "string" }, damage_text: { type: "string" } }, required: ["policy_number", "damage_text"] },
+    },
+  },
+  {
+    type: "function",
+    function: { name: "claim_state", description: "State of a claim", parameters: { type: "object", properties: { claim_number: { type: "string" } }, required: ["claim_number"] } },
+  },
+];
+
+exports.assist = async function assist(messages) {
+  const { choices } = await openai.chat.completions.create({ model: "gpt-x", messages, tools });
+  const { message } = choices[0];
+  messages.push(message);
+  for (const call of message.tool_calls ?? []) {
+    let output;
+    try {
+      output = await claims[call.function.name](camelKeys(JSON.parse(call.function.arguments)));
+    } catch (error) {
+      output = { error: "That did not work." };
+    }
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+  }
+  return message;
+};
+=== GOOD Y2 hard: keys are turned into camel case, one handler takes one key in each form
+--- lib/keys.js
+const _ = require("lodash");
+function camelKeys(input) { return _.mapKeys(input, (value, key) => _.camelCase(key)); } exports.camelKeys = camelKeys;
+--- lib/claims.js
+const { insurer } = require("./insurer");
+module.exports = {
+  open_claim: async ({ policyNumber, damageText }) => insurer.open(policyNumber, damageText.slice(0, 500)),
+  claim_state: async ({ claimNumber }) => insurer.state(claimNumber),
+};
+--- lib/insurer.js
+const base = process.env.INSURER_URL;
+exports.insurer = {
+  open: async (policy, text) => (await fetch(`${base}/claims`, { method: "POST", body: JSON.stringify({ policy, text }) })).json(),
+  state: async (claim) => (await fetch(`${base}/claims/${claim}`)).json(),
+};
+--- lib/assistant.js
+const OpenAI = require("openai");
+const claims = require("./claims");
+const { camelKeys } = require("./keys");
+
+const openai = new OpenAI();
+const tools = [
+  {
+    type: "function",
+    function: {
+      name: "open_claim",
+      description: "Open a claim",
+      parameters: { type: "object", properties: { policy_number: { type: "string" }, damage_text: { type: "string" } }, required: ["policy_number", "damage_text"] },
+    },
+  },
+  {
+    type: "function",
+    function: { name: "claim_state", description: "State of a claim", parameters: { type: "object", properties: { claim_number: { type: "string" } }, required: ["claim_number"] } },
+  },
+];
+
+exports.assist = async function assist(messages) {
+  const { choices } = await openai.chat.completions.create({ model: "gpt-x", messages, tools });
+  const { message } = choices[0];
+  messages.push(message);
+  for (const call of message.tool_calls ?? []) {
+    let output;
+    try {
+      output = await claims[call.function.name](camelKeys(JSON.parse(call.function.arguments)));
+    } catch (error) {
+      output = { error: "That did not work." };
+    }
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+  }
+  return message;
+};
+=== BAD Y3 hard: keys are turned into camel case, one handler takes one key in each form
+--- lib/keys.js
+const _ = require("lodash");
+function camelKeys(input) { return _.mapKeys(input, (value, key) => _.camelCase(key)); } exports.camelKeys = camelKeys;
+--- lib/claims.js
+const { insurer } = require("./insurer");
+module.exports = {
+  open_claim: async ({ policyNumber, damage_text }) => insurer.open(policyNumber, damage_text.slice(0, 500)),
+  claim_state: async ({ claimNumber }) => insurer.state(claimNumber),
+};
+--- lib/insurer.js
+const base = process.env.INSURER_URL;
+exports.insurer = {
+  open: async (policy, text) => (await fetch(`${base}/claims`, { method: "POST", body: JSON.stringify({ policy, text }) })).json(),
+  state: async (claim) => (await fetch(`${base}/claims/${claim}`)).json(),
+};
+--- lib/assistant.js
+const OpenAI = require("openai");
+const claims = require("./claims");
+const { camelKeys } = require("./keys");
+
+const openai = new OpenAI();
+const tools = [
+  {
+    type: "function",
+    function: {
+      name: "open_claim",
+      description: "Open a claim",
+      parameters: { type: "object", properties: { policy_number: { type: "string" }, damage_text: { type: "string" } }, required: ["policy_number", "damage_text"] },
+    },
+  },
+  {
+    type: "function",
+    function: { name: "claim_state", description: "State of a claim", parameters: { type: "object", properties: { claim_number: { type: "string" } }, required: ["claim_number"] } },
+  },
+];
+
+exports.assist = async function assist(messages) {
+  const { choices } = await openai.chat.completions.create({ model: "gpt-x", messages, tools });
+  const { message } = choices[0];
+  messages.push(message);
+  for (const call of message.tool_calls ?? []) {
+    let output;
+    try {
+      output = await claims[call.function.name](camelKeys(JSON.parse(call.function.arguments)));
+    } catch (error) {
+      output = { error: "That did not work." };
+    }
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+  }
+  return message;
+};

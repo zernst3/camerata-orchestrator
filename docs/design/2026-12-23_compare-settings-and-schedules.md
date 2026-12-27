@@ -1,0 +1,150 @@
+# Settings and schedules are compared with the code (#1808)
+
+Slices 1 and 2 are written and connected behind two switches that are off (`three-comparisons.md`). Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
+
+## 0. What the reviews changed (2026-12-24)
+
+Where this section and a later one differ, this one counts.
+
+**Settings.** Hosts, build tools and start scripts set settings outside the files, so "nothing sets it" is never a fault, and the row for missing lines is gone. The one difference is **another name for the same setting**: the example of the package names `REDIS_URI`, no file we read uses that name, and the code reads `REDIS_URL`. An installed package may read the first by itself (`MLFLOW_TRACKING_URI`), so **every difference waits for a person**, and its sentence says so.
+
+| The files show | Result |
+|---|---|
+| Another spelling: other order, `URL` and `URI`, a slip in a longer word | Difference, held for a person |
+| The same, but the code or another file may set the right name, or a part that isn't read may use or set any | Can't tell |
+| A word more or less, a plural, a word cut short: `MAIL_KEY` and `MAIL_API_KEY`, `SMTP_PASS` and `SMTP_PASSWORD` | Difference, held for a person, when it is the only possible pair; otherwise can't tell |
+| A compose file, `fly.toml` or a `Dockerfile` gives the app of the package a value | Set, when every program that is built from the folder gets it; otherwise can't tell. `A: ${A}` hands on what somebody else sets, and another folder may hold another program: both stay can't tell |
+| Every place that reads it has another value or only switches something: `?? "x"`, `.default("x")`, `X ? a : b` | Not needed. `?? ""`, `?? fail()` and `!X` don't count |
+| A tool sets it by itself: `NODE_ENV`, `CI`, `VERCEL_URL`, `import.meta.env.MODE` | Set, but only where the files show that this tool runs this code; otherwise can't tell. One short list for each tool, with its source (`tools.rs`) |
+| An example names a setting that no file we read uses | Can't tell, listed: `next start` reads `PORT` by itself |
+| Nothing sets a name the code reads, and the package has an example, a compose or a deploy file | Can't tell |
+| The same without such a file | No statement, only a count |
+| Only an example of another package names it | Can't tell, and the sentence says that |
+
+- Code that sets a setting is in the form: `process.env.A = ...`, `Object.assign(process.env, ...)`, `Deno.env.set`, `define`, and `env` for a program that Node.js starts or in the settings of Next.js and pm2. Where the code shows no name, it may set any. Any other object called `env` sets nothing.
+- Other languages also write a name in small letters: `redis_uri` and `redis.uri` read `REDIS_URI`.
+- Beside the names that a tool sets, there is no list of special names, and no *app* or *script*. A setting is needed as soon as one place uses it as it is. An example counts only for its own package. A name that is commented out there is named there.
+- Forms without a reader are named as not read: NestJS, SvelteKit `$env`, `c.env` of Hono, Go, Python, Vue, Svelte, Astro.
+
+**Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule agrees when its route is there, and a note beside it names that code. SvelteKit, Nuxt, Astro and the functions of Vercel are read by the places of their files (`frameworks/`). Settings that move addresses leave the whole app open for that one reason; hooks, modules and integrations, which may add addresses, only leave a missing one open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too. What stands in front counts by where its answer is imported from, not by its name. Files in `public` and the metadata files of Next.js are routes. The same address at the same time under two entries is open. Workflows and SQL that call an address by the clock are named as not read.
+
+**Which programs run the code** (`programs.rs`). A setting agrees only for the program and the host that the files show it is given to. This one list decides it, for the settings of a file and for the names of a tool:
+
+- A program of its own is each service of a compose file, each Dockerfile that no other file names, and each file of a host: `vercel.json`, `fly.toml`, `render.yaml`, Kubernetes and others. An adapter for a host in `package.json` counts too.
+- A service that starts the image another one builds runs the same code. Any other image may hold the app, unless it is a well-known finished program such as `postgres`.
+- A program belongs to the nearest package. When that only holds others together, it may run each of them.
+- A name is set when every program of the package gets it. A program whose settings are not shown gets none, so the name is in the grouped note.
+
+This costs notes in correct apps with several hosts, such as a compose file for the own computer beside Vercel without an example file. The limit of two lines for each app holds in all sets.
+
+**When a tool runs the code** (`tools.rs`). Next.js and Vite: the package uses it, and no command starts the file by itself. Vercel: `vercel.json` or its adapter stands in the package, and no other program may run it. GitHub: a workflow starts the file, directly or by a script; no other file or script names either, and no code loads the file.
+
+**When a schedule agrees less easily.**
+
+- Code in front is also `middleware.ts` or `middleware.js` at the top of any app on Vercel, and `proxy.entrypoint` of `vercel.json`. A matcher, in the file or in `proxy.matcher`, that leaves the address out takes the note away.
+- A handler of Nuxt takes every method only as a plain `defineEventHandler` that doesn't hand the request to code of the app that looks at the method, in whatever form: `event.method`, `const { method } = event`. `fallback` of SvelteKit and `ALL` of Astro are held to the same.
+- A page of SvelteKit beside a `+server` file answers only who asks for HTML. If only the page would take the method, the row waits for a person; if both would, it is a note.
+- Where the files decide, one route gets the request, whatever its method. The very address goes first. When two routes fit and one refuses the method, it is a note.
+
+**Every new way to agree has an app with a fault as its test** (`tests/last_look.rs`, `tests/final_run.rs`), because each of these mistakes had made a fault silent.
+
+**Notes.** Nothing that is only "can't tell" is a row. `notes()` of both results gives one line for each cause with its number and places (`ends_notes.rs`).
+
+## 1. One form for each
+
+A **reader** turns one kind of file into the form and says what it couldn't read. The comparison sees only the form and names no framework or host.
+
+**Settings** (`setting_ends/`)
+
+- **Read:** name, place, need (`needed`, `optional`, `not shown`), where (`app`, `script`). *Needed*: the code stops without it (`os.environ["X"]`, `!`, `throw`, a required field of a schema) or uses it as it is. *Optional*: a default, a test (`if (process.env.X)`) or a comparison, at any one place.
+- **Set:** name, place, kind (`example`, `deployment`).
+- **Not read:** place, a fixed reason, what it may hide: one name, all names read or all names set.
+
+No entry has a field for a value.
+
+**Schedules** (`schedule_ends/`)
+
+- **Call:** method, address, target (`this app` with its folder, `functions of this project`, a host, the name of a setting, not shown), place.
+- **Route:** method, address, the app's folder, place.
+- **Not read:** place, reason, what it may hide: one address, everything below it or everything.
+
+**On paper, not built first.** None of the four changes the comparison:
+
+| Reader | What it gives |
+|---|---|
+| Terraform | Each key of `environment { variables = { X = ... } }` is *set, deployment*. `merge(var.env)` is *not read* |
+| `BaseSettings` (pydantic) | Each field is *read*, in capitals, with its `env_prefix` or alias, and *needed* without a default. An unknown base class hides all names read |
+| A scheduled workflow with `curl` | Method from `-X`, the path, the target from the host or from `${{ secrets.APP_URL }}`. |
+| FastAPI | `@router.get("/x")` with the prefix of `include_router` is a *route*. A prefix that isn't shown hides everything |
+
+## 2. Can code read both sides?
+
+**Names in the code: yes.** `client_server/syntax` gives JavaScript and TypeScript as trees and follows names across files, `extract/python.rs` gives the tree of a Python file. Schemas are needed from the start: the correct twin of the proof app `acme-arch-shop` reads its names through `EnvSchema.parse(process.env)`. Not readable: `process.env[name]`, or the whole environment handed to code we can't follow.
+
+**Names in the files:** example files, TOML, JSON and Dockerfile, yes. **YAML has no parser in the workspace** (question 2). An `env_file` outside the repository is like the host's dashboard: its names are unknown, and no row claims that the live app lacks one.
+
+**Routes: `client_server/server` can be used as it is.** `server_routes` (`client_server/mod.rs:114`) is public and gives method, address, place, `basePath`, rewrites and what it couldn't read, for Next.js, Express, Fastify and Hono. What is missing goes into our folder:
+
+- **Matching** an address with a route: it exists only in `crates/server/src/app_server/fit.rs`, for saved entries. A schedule's address is plain text, so ours is short.
+- **Supabase functions:** each folder in `supabase/functions` but `_shared` is a route for every method.
+- **Rewrites, redirects and `routes` in `vercel.json`:** where one may take the address, it is not compared.
+- **Python servers:** none is read, and FastAPI isn't on the list of servers that can't be read (`client_server/server/others.rs`). Until there is a reader, a Python file that imports a web framework makes the routes not whole. The map check of #1776, for the operator only, has the same gap.
+
+## 3. Fault, correct, not compared
+
+**Settings, two faults:**
+
+- **Two names that were meant to be one.** The code needs `MAIL_API_KEY`, a file sets `MAIL_KEY`, nothing reads `MAIL_KEY`, and it is the only partner. The names may differ by one word or one letter. Medium in a deployment file, because that runs live. Low in an example file.
+- **Needed and named nowhere,** also not in the example. The live app may run well, only the next person to set it up loses time: **low, one row for the project**.
+
+| Correct and silent | Decided by |
+|---|---|
+| A default or a test in the code | Reader: *optional* |
+| `PORT`, `NODE_ENV`, `CI`, `VERCEL_URL`, `NEXT_RUNTIME`, `SUPABASE_URL` in an edge function | One table of names that platforms set, whatever host is used |
+| Read only in tests, scripts or tool settings | Tests aren't read, the others are `script` |
+| In the example and read by nobody | A library may read it. A count for the operator |
+| Missing in a deployment file | It may stand in the host's dashboard |
+| Named in a README or in a file no reader knows | A search for the word: found means silent |
+
+**Not compared:** no example file (a wrong name in a deployment file is still found); an example with fewer than half of the needed names, so nobody keeps it as a list; a list of files that was cut off, which the caller must tell us; something not read that may hide the name.
+
+**Schedules, two faults,** both at most medium, because the work silently isn't done and code can't tell how much it matters: no route has the address, or the route doesn't take the method.
+
+**Silent:** a route that no schedule calls, a sender outside the code. **Not compared:** a host or a setting as target; a part of the server above the address that isn't read; another server in the repository that can't be read; no route read at all; a `vercel.json` that belongs to no app or to several; a job scheduled twice or unscheduled anywhere (so the order of migrations doesn't matter); an address put together in SQL.
+
+**How a value could still get out,** each closed by a test with a planted marker:
+
+- The `toml` parser quotes the line in its message. Our reasons are fixed texts, never a parser's.
+- The last line of a key over several lines (`abc123==`) looks like a name. Such blocks are skipped whole.
+- An address may hold a secret (`?key=...`). Query, user part and headers are dropped, the path goes through the redactor.
+- The reviewer of the second look opens files (question 4).
+
+## 4. Slices
+
+The two switches are off by default and independent. Off is tested: no prompt text, cost, row or line. Up to slice 5 only the operator sees results and no model is called.
+
+| # | What | Planted fault | Correct twin |
+|---|---|---|---|
+| 1 | Schedules: form, `crons` of `vercel.json`, routes, comparison | A renamed route, a route with only `POST` | Same address, `basePath`, a parameter, a rewrite |
+| 2 | Settings: form, example files, JavaScript and TypeScript with schemas, comparison | `MAIL_KEY` for `MAIL_API_KEY`, a name left out | Each row of the table above |
+| 3 | `cron.schedule` with `net.http_post`, Supabase functions | A renamed function | A job unscheduled, `_shared` |
+| 4 | Python: `os.environ`, `getenv`, `BaseSettings` | As in slice 2 | Default, `env_prefix`, alias |
+| 5 | Deployment files: TOML, JSON, Dockerfile, then YAML | A wrong name in `fly.toml` | The secret is in the dashboard |
+| 6 | Second look and rows, when `Ends` is there | Stored answers | Agreeing answers give no row |
+
+**The smallest part that finds real faults is slices 1 and 2.** Schedules come first: the fault is worse and most of the reading exists. `acme-arch-shop` plants neither fault (all 9 names are in the example, all 4 schedules have a route), so it and its twin must stay silent. The planted cases are new small files. **Later:** workflows, FastAPI, Terraform, database webhooks, `${NAME}` in compose files.
+
+**To confirm before slice 1:** that the host's schedules send `GET`, and whether `basePath` belongs in the path. Its documentation can't be opened from here.
+
+## 5. Correct code that could still end as a problem
+
+1. **Something outside the repository answers the address:** a function deployed from the dashboard, another repository, a proxy. Guard: another route or function of the same target is in the code, and the row says what it can't see.
+2. **A setting that looks needed and isn't:** `new Client({ key: process.env.X })` where the library can do without. Guard: one low row and the second look.
+3. **Two settings that only look alike,** when a library reads the second itself: `DATABASE_URL` beside `DATABASE_POOL_URL`. Guard: a table of names that libraries read, only one partner, the second look.
+
+## 6. Questions
+
+1. **Which rule?** `ARCH-CONFIG-CHECKED-AT-START-1` covers neither settings fault. I recommend a small rule of its own. Schedules fit `ARCH-APP-SERVER-AGREE-1` with one more sentence, because a schedule in a settings file isn't a call "that the project's code makes". Slices 1 to 5 need no rule.
+2. **A YAML parser?** I recommend `saphyr-parser` (0.4.1, MIT or Apache-2.0), which gives places. Without one, YAML files count as not read; slices 1 to 4 don't need it.
+3. **Is a low row for missing lines worth showing to a client,** or does it stay with the operator? I would show it.
+4. **Can `Ends` mark a place as "name only"?** The question to the reviewer then gives the file, line and name, never the line's text, and doesn't ask to open the file. The reviewer reads only the code's side.

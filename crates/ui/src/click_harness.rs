@@ -35,7 +35,8 @@ pub(crate) fn pick_next(folder: &str) {
 }
 
 /// A mounted component and what it drew: its click listeners and its `data-control` and `data-test`
-/// marks, and `tab:<name>` and `chip:<name>` for its `data-tab` and `data-chip`.
+/// marks, and `tab:<name>`, `chip:<name>` and `area:<name>` for its `data-tab`, `data-chip` and
+/// `data-area`.
 pub(crate) struct Mounted {
     pub(crate) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
@@ -59,6 +60,15 @@ impl Mounted {
     fn take(&self, m: &Mutations) {
         for edit in &m.edits {
             match edit {
+                // The id of an element that has gone is given to a new one, which has neither its
+                // mark nor its listeners: a click on the old mark would press the new element.
+                Mutation::LoadTemplate { id, .. }
+                | Mutation::AssignId { id, .. }
+                | Mutation::CreatePlaceholder { id }
+                | Mutation::CreateTextNode { id, .. } => {
+                    self.marks.borrow_mut().remove(id);
+                    self.listeners.borrow_mut().retain(|(_, at)| at != id);
+                }
                 Mutation::SetAttribute {
                     name: "data-control" | "data-test",
                     value: AttributeValue::Text(text),
@@ -70,7 +80,7 @@ impl Mounted {
                 // A status and a filter can have one name: `tab:<name>` and `chip:<name>`. A
                 // group's head is `node:<token>`.
                 Mutation::SetAttribute {
-                    name: name @ ("data-chip" | "data-tab" | "data-node"),
+                    name: name @ ("data-chip" | "data-tab" | "data-area" | "data-node"),
                     value: AttributeValue::Text(text),
                     id,
                     ..
@@ -146,11 +156,20 @@ impl Mounted {
 
     /// Give `region` the focus and press `pressed` in it.
     pub(crate) fn press_key(&self, region: ElementId, pressed: Key) {
+        self.send_key(region, pressed, false);
+    }
+
+    /// The press the keyboard sends by itself while `held` is held down in `region`.
+    pub(crate) fn repeat_key(&self, region: ElementId, held: Key) {
+        self.send_key(region, held, true);
+    }
+
+    fn send_key(&self, region: ElementId, pressed: Key, repeats: bool) {
         let key = dioxus::html::SerializedKeyboardData::new(
             pressed,
             Code::Unidentified,
             dioxus::html::Location::Standard,
-            false,
+            repeats,
             Modifiers::empty(),
             false,
         );

@@ -154,6 +154,8 @@ async fn surfaces() -> (Vec<(String, String)>, Vec<Finding>) {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &StubModel,

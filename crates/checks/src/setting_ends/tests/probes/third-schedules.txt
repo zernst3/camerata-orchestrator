@@ -1,0 +1,468 @@
+Ordinary small apps for the schedules comparison, third review of issue 1808. All made up.
+
+=== GOOD F01 daily digest, Next.js app router
+--- package.json
+{"name":"digest","dependencies":{"next":"15.1.0","react":"19.0.0","resend":"^4.0.1"}}
+--- README.md
+# Digest
+
+Sends every subscriber a mail in the morning. The time stands in `vercel.json`.
+--- vercel.json
+{
+  "crons": [{ "path": "/api/cron/digest", "schedule": "0 6 * * *" }]
+}
+--- app/api/cron/digest/route.ts
+import { NextResponse } from "next/server";
+import { sendDigest } from "@/lib/digest";
+
+export const maxDuration = 60;
+
+export async function GET(request: Request) {
+  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+    return new NextResponse("Unauthorized", { status: 401 });
+  }
+  const count = await sendDigest();
+  return NextResponse.json({ count });
+}
+--- app/page.tsx
+export default function Home() { return <h1>Digest</h1>; }
+--- next.config.ts
+import type { NextConfig } from "next";
+const config: NextConfig = { reactStrictMode: true };
+export default config;
+
+=== GOOD F02 project tool with an own sign-in check in middleware
+--- package.json
+{"name":"projects","dependencies":{"next":"14.2.5","jose":"^5.6.3"}}
+--- vercel.json
+{
+  "crons": [
+    { "path": "/api/cron/reminders", "schedule": "0 8 * * 1-5" },
+    { "path": "/api/cron/clean-up", "schedule": "30 2 * * *" }
+  ]
+}
+--- middleware.ts
+import { NextResponse, type NextRequest } from "next/server";
+import { jwtVerify } from "jose";
+
+export async function middleware(request: NextRequest) {
+  const token = request.cookies.get("session")?.value;
+  try {
+    await jwtVerify(token ?? "", new TextEncoder().encode(process.env.SESSION_SECRET));
+    return NextResponse.next();
+  } catch {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+}
+
+export const config = { matcher: ["/projects/:path*", "/settings/:path*"] };
+--- app/api/cron/reminders/route.ts
+import { remind } from "../../../../lib/reminders";
+export async function GET(req: Request) {
+  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return new Response(null, { status: 401 });
+  await remind();
+  return new Response("ok");
+}
+--- app/api/cron/clean-up/route.ts
+import { cleanUp } from "../../../../lib/clean-up";
+export async function GET(req: Request) {
+  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return new Response(null, { status: 401 });
+  await cleanUp();
+  return new Response("ok");
+}
+
+=== GOOD F03 price watcher, Next.js pages router
+--- package.json
+{"name":"price-watch","dependencies":{"next":"13.5.6","react":"18.2.0","cheerio":"^1.0.0-rc.12"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/check-prices", "schedule": "0 */6 * * *" }] }
+--- pages/api/check-prices.ts
+import type { NextApiRequest, NextApiResponse } from "next";
+import { checkAll } from "../../lib/prices";
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.query.key !== process.env.CRON_KEY && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+    return res.status(401).end();
+  }
+  const changed = await checkAll();
+  res.status(200).json({ changed });
+}
+--- pages/index.tsx
+export default function Home() { return <main>Prices</main>; }
+
+=== GOOD F04 rota planner, pages router with a check of the method
+--- package.json
+{"name":"rota","dependencies":{"next":"14.1.0","react":"18.2.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/publish-rota", "schedule": "0 17 * * 5" }] }
+--- pages/api/cron/publish-rota.js
+import { publishRota } from "../../../lib/rota";
+
+export default async function handler(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).end();
+  }
+  await publishRota();
+  res.json({ ok: true });
+}
+--- pages/_app.js
+export default function App({ Component, pageProps }) { return <Component {...pageProps} />; }
+
+=== GOOD F05 weather page in SvelteKit
+--- package.json
+{"name":"weather","devDependencies":{"@sveltejs/kit":"^2.5.18","@sveltejs/adapter-vercel":"^5.4.1","svelte":"^4.2.18","vite":"^5.3.3"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/refresh", "schedule": "*/30 * * * *" }] }
+--- svelte.config.js
+import adapter from "@sveltejs/adapter-vercel";
+export default { kit: { adapter: adapter() } };
+--- src/routes/api/refresh/+server.ts
+import { json, error } from "@sveltejs/kit";
+import { env } from "$env/dynamic/private";
+import { refresh } from "$lib/server/weather";
+
+export async function GET({ request }) {
+  if (request.headers.get("authorization") !== `Bearer ${env.CRON_SECRET}`) error(401);
+  return json({ stations: await refresh() });
+}
+--- src/routes/+page.svelte
+<h1>Weather</h1>
+
+=== GOOD F06 shop with rewrites for its analytics
+--- package.json
+{"name":"shop","dependencies":{"next":"15.0.3","posthog-js":"^1.180.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/jobs/sync-stock", "schedule": "*/15 * * * *" }] }
+--- next.config.mjs
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  images: { remotePatterns: [{ protocol: "https", hostname: "images.example.com" }] },
+  async rewrites() {
+    return [
+      { source: "/ingest/static/:path*", destination: "https://eu-assets.i.posthog.com/static/:path*" },
+      { source: "/ingest/:path*", destination: "https://eu.i.posthog.com/:path*" },
+    ];
+  },
+  async redirects() {
+    return [{ source: "/products", destination: "/shop", permanent: true }];
+  },
+};
+export default nextConfig;
+--- src/app/api/jobs/sync-stock/route.ts
+import { syncStock } from "@/server/stock";
+export const dynamic = "force-dynamic";
+export async function GET() {
+  const changed = await syncStock();
+  return Response.json({ changed });
+}
+--- src/app/shop/page.tsx
+export default function Shop() { return <main>Shop</main>; }
+
+=== GOOD F07 feed mirror with plain Vercel functions
+--- package.json
+{"name":"feed-mirror","type":"module","dependencies":{"@vercel/node":"^3.2.0","@vercel/blob":"^0.23.4","fast-xml-parser":"^4.4.0"}}
+--- vercel.json
+{
+  "functions": { "api/**/*.ts": { "maxDuration": 30 } },
+  "crons": [{ "path": "/api/mirror", "schedule": "5 * * * *" }]
+}
+--- api/mirror.ts
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { put } from "@vercel/blob";
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const feed = await fetch("https://news.example.com/feed.xml").then((r) => r.text());
+  await put("feed.xml", feed, { access: "public" });
+  res.status(200).send("done");
+}
+--- index.html
+<!doctype html><title>Feed mirror</title>
+
+=== GOOD F08 two apps in one repository
+--- package.json
+{"name":"acme","private":true,"workspaces":["apps/*","packages/*"],"devDependencies":{"turbo":"^2.0.6"}}
+--- turbo.json
+{"tasks":{"build":{"dependsOn":["^build"],"env":["DATABASE_URL"]}}}
+--- apps/web/package.json
+{"name":"web","dependencies":{"next":"15.1.0","@acme/db":"workspace:*"}}
+--- apps/web/vercel.json
+{ "crons": [{ "path": "/api/cron/expire-trials", "schedule": "0 1 * * *" }] }
+--- apps/web/app/api/cron/expire-trials/route.ts
+import { expireTrials } from "@acme/db";
+export async function GET() {
+  await expireTrials();
+  return Response.json({ ok: true });
+}
+--- apps/docs/package.json
+{"name":"docs","dependencies":{"next":"15.1.0"}}
+--- apps/docs/app/page.tsx
+export default function Docs() { return <h1>Docs</h1>; }
+--- packages/db/package.json
+{"name":"@acme/db","main":"src/index.ts"}
+--- packages/db/src/index.ts
+export async function expireTrials() {}
+
+=== GOOD F09 club site in Nuxt
+--- package.json
+{"name":"club","dependencies":{"nuxt":"^3.12.3"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/birthdays", "schedule": "0 7 * * *" }] }
+--- nuxt.config.ts
+export default defineNuxtConfig({ modules: ["@nuxtjs/tailwindcss"], devtools: { enabled: true } });
+--- server/api/birthdays.get.ts
+export default defineEventHandler(async (event) => {
+  if (getHeader(event, "authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+    throw createError({ statusCode: 401 });
+  }
+  return { sent: await sendBirthdayMails() };
+});
+--- pages/index.vue
+<template><h1>Club</h1></template>
+
+=== GOOD F10 menu site in Astro
+--- package.json
+{"name":"menu","dependencies":{"astro":"^4.11.5","@astrojs/vercel":"^7.7.2"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/refresh-menu", "schedule": "0 5 * * *" }] }
+--- astro.config.mjs
+import { defineConfig } from "astro/config";
+import vercel from "@astrojs/vercel/serverless";
+export default defineConfig({ output: "server", adapter: vercel() });
+--- src/pages/api/refresh-menu.ts
+import type { APIRoute } from "astro";
+import { loadMenu } from "../../lib/menu";
+export const GET: APIRoute = async () => {
+  await loadMenu();
+  return new Response("ok");
+};
+--- src/pages/index.astro
+<h1>Menu</h1>
+
+=== GOOD F11 time tracking with Clerk
+--- package.json
+{"name":"time-tracking","dependencies":{"next":"15.1.0","@clerk/nextjs":"^6.9.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/weekly-summary", "schedule": "0 7 * * 1" }] }
+--- middleware.ts
+import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+
+const isPublic = createRouteMatcher(["/", "/sign-in(.*)", "/sign-up(.*)", "/api/cron(.*)"]);
+
+export default clerkMiddleware(async (auth, request) => {
+  if (!isPublic(request)) await auth.protect();
+});
+
+export const config = {
+  matcher: [
+    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    "/(api|trpc)(.*)",
+  ],
+};
+--- app/api/cron/weekly-summary/route.ts
+import { sendSummaries } from "@/lib/summaries";
+export async function GET(request: Request) {
+  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return new Response("no", { status: 401 });
+  await sendSummaries();
+  return Response.json({ ok: true });
+}
+
+=== GOOD F12 surveys: Express on Vercel
+--- package.json
+{"name":"surveys","dependencies":{"express":"^4.19.2","pg":"^8.12.0"}}
+--- vercel.json
+{
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "crons": [{ "path": "/jobs/close-surveys", "schedule": "0 0 * * *" }]
+}
+--- api/index.js
+const express = require("express");
+const { closeSurveys } = require("../lib/surveys");
+
+const app = express();
+app.use(express.json());
+
+app.get("/surveys/:id", async (req, res) => res.json({ id: req.params.id }));
+app.get("/jobs/close-surveys", async (req, res) => {
+  await closeSurveys();
+  res.json({ ok: true });
+});
+
+module.exports = app;
+
+=== GOOD F13 recipe box with the Supabase session middleware
+--- package.json
+{"name":"recipes","dependencies":{"next":"15.1.0","@supabase/ssr":"^0.5.2","@supabase/supabase-js":"^2.47.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/recipe-of-the-day", "schedule": "0 4 * * *" }] }
+--- middleware.ts
+import { type NextRequest } from "next/server";
+import { updateSession } from "@/utils/supabase/middleware";
+
+export async function middleware(request: NextRequest) {
+  return await updateSession(request);
+}
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+};
+--- utils/supabase/middleware.ts
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+
+export async function updateSession(request: NextRequest) {
+  let response = NextResponse.next({ request });
+  const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    cookies: {
+      getAll: () => request.cookies.getAll(),
+      setAll: (all) => all.forEach(({ name, value, options }) => response.cookies.set(name, value, options)),
+    },
+  });
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user && request.nextUrl.pathname.startsWith("/my")) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+  return response;
+}
+--- app/api/cron/recipe-of-the-day/route.ts
+import { pick } from "@/lib/recipes";
+export async function GET() {
+  return Response.json(await pick());
+}
+
+=== GOOD F14 room booking with Auth.js and its usual matcher
+--- package.json
+{"name":"rooms","dependencies":{"next":"15.1.0","next-auth":"5.0.0-beta.25"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/release-rooms", "schedule": "*/10 * * * *" }] }
+--- middleware.ts
+export { auth as middleware } from "@/auth";
+export const config = { matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"] };
+--- auth.ts
+import NextAuth from "next-auth";
+import GitHub from "next-auth/providers/github";
+export const { auth, handlers, signIn, signOut } = NextAuth({ providers: [GitHub] });
+--- app/api/auth/[...nextauth]/route.ts
+import { handlers } from "@/auth";
+export const { GET, POST } = handlers;
+--- app/api/cron/release-rooms/route.ts
+import { releaseRooms } from "@/lib/rooms";
+export async function GET() {
+  await releaseRooms();
+  return new Response(null, { status: 204 });
+}
+
+=== GOOD F15 link checker with Hono in the app router
+--- package.json
+{"name":"link-checker","dependencies":{"next":"15.1.0","hono":"^4.6.14"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/check", "schedule": "0 3 * * *" }] }
+--- app/api/[[...route]]/route.ts
+import { Hono } from "hono";
+import { handle } from "hono/vercel";
+import { checkLinks } from "@/lib/links";
+
+const app = new Hono().basePath("/api");
+app.get("/links", (c) => c.json([]));
+app.get("/check", async (c) => c.json(await checkLinks()));
+
+export const GET = handle(app);
+export const POST = handle(app);
+
+=== GOOD F16 clinic site in two languages with next-intl
+--- package.json
+{"name":"clinic","dependencies":{"next":"15.1.0","next-intl":"^3.26.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/slots", "schedule": "0 5 * * *" }] }
+--- middleware.ts
+import createMiddleware from "next-intl/middleware";
+import { routing } from "./i18n/routing";
+export default createMiddleware(routing);
+export const config = { matcher: ["/((?!api|_next|_vercel|.*\\..*).*)"] };
+--- i18n/routing.ts
+import { defineRouting } from "next-intl/routing";
+export const routing = defineRouting({ locales: ["en", "de"], defaultLocale: "en" });
+--- app/api/cron/slots/route.ts
+import { openSlots } from "@/lib/slots";
+export async function GET() { return Response.json(await openSlots()); }
+--- app/[locale]/page.tsx
+export default function Home() { return <h1>Clinic</h1>; }
+
+=== BAD F17 the route moved and the schedule did not
+--- package.json
+{"name":"reports","dependencies":{"next":"15.1.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/send-reports", "schedule": "0 6 * * 1" }] }
+--- app/api/cron/send-reports/route.ts
+import { sendReports } from "@/lib/reports";
+export async function GET() { await sendReports(); return Response.json({ ok: true }); }
+--- app/page.tsx
+export default function Home() { return <h1>Reports</h1>; }
+
+=== BAD F18 the route takes POST only
+--- package.json
+{"name":"library","dependencies":{"next":"14.2.5"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/overdue", "schedule": "0 9 * * *" }] }
+--- src/app/api/cron/overdue/route.ts
+import { NextResponse } from "next/server";
+import { mailOverdue } from "@/lib/loans";
+export async function POST() {
+  await mailOverdue();
+  return NextResponse.json({ ok: true });
+}
+
+=== BAD F19 the pages route answers 405 to everything but POST
+--- package.json
+{"name":"stock","dependencies":{"next":"13.5.6","react":"18.2.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/reorder", "schedule": "0 5 * * *" }] }
+--- pages/api/reorder.ts
+import type { NextApiRequest, NextApiResponse } from "next";
+import { reorder } from "../../lib/stock";
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  await reorder();
+  res.json({ ok: true });
+}
+
+=== BAD F20 a typing mistake in the path, with Clerk in front
+--- package.json
+{"name":"crew","dependencies":{"next":"15.1.0","@clerk/nextjs":"^6.9.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/shift-remider", "schedule": "0 18 * * *" }] }
+--- middleware.ts
+import { clerkMiddleware } from "@clerk/nextjs/server";
+export default clerkMiddleware();
+export const config = {
+  matcher: ["/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)", "/(api|trpc)(.*)"],
+};
+--- app/api/cron/shift-reminder/route.ts
+import { remind } from "@/lib/shifts";
+export async function GET() { await remind(); return new Response("ok"); }
+
+=== BAD F21 SvelteKit: the endpoint was deleted
+--- package.json
+{"name":"tides","devDependencies":{"@sveltejs/kit":"^2.5.18","@sveltejs/adapter-vercel":"^5.4.1"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/tides", "schedule": "0 0 * * *" }, { "path": "/api/moon", "schedule": "0 0 * * *" }] }
+--- src/routes/api/tides/+server.ts
+import { json } from "@sveltejs/kit";
+import { load } from "$lib/server/tides";
+export async function GET() { return json(await load()); }
+--- src/routes/+page.svelte
+<h1>Tides</h1>
+
+=== BAD F22 the site wants a slash at the end
+--- package.json
+{"name":"museum","dependencies":{"next":"15.1.0"}}
+--- vercel.json
+{ "crons": [{ "path": "/api/cron/opening-hours", "schedule": "0 4 * * *" }] }
+--- next.config.js
+module.exports = { trailingSlash: true };
+--- app/api/cron/opening-hours/route.ts
+import { load } from "@/lib/hours";
+export async function GET() { return Response.json(await load()); }

@@ -169,6 +169,7 @@ fn an_unreadable_test_clock_refuses_the_run_before_anything_is_saved() {
 fn a_saved_run_stamps_its_start_on_the_report() {
     let mut report = resumed_scan_report();
     let record = RunRecord {
+        more_ends: Default::default(),
         inspection_started_at: Some(STARTED.to_string()),
         ..record_template()
     };
