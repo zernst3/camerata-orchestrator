@@ -178,8 +178,9 @@ fn is_a_row_id(text: &str, at: &Range<usize>) -> bool {
         .is_some_and(|id| id.len() > LONGEST_NUMBER)
 }
 
-/// Whether `at` lies inside quotation marks or a code span, which quote a text of the client's:
-/// `The heading "Homework (problem 3)" is shown twice`. The nearest mark before it must open and
+/// Whether `at` lies inside quotation marks, which quote a text of the client's:
+/// `The heading "Homework (problem 3)" is shown twice`. A code span does not count: a cell is
+/// printed without its backticks, so the check could not tell it from our own number. The nearest mark before it must open and
 /// the nearest one after it must close, both close by, so the space between two quotations and an
 /// inch mark are neither.
 pub(crate) fn is_quoted(text: &str, at: &Range<usize>) -> bool {
@@ -190,7 +191,8 @@ pub(crate) fn is_quoted(text: &str, at: &Range<usize>) -> bool {
         ('\u{201e}', '\u{201c}'),
         ('\u{ab}', '\u{bb}'),
         ('\'', '\''),
-        ('`', '`'),
+        // The PDF sets the straight marks as these.
+        ('\u{2018}', '\u{2019}'),
     ];
     let before: Vec<char> = text[..at.start]
         .chars()

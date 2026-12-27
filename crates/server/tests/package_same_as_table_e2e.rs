@@ -343,3 +343,48 @@ async fn a_package_names_a_clients_file_that_reads_like_a_word_of_our_own() {
         );
     }
 }
+
+/// Texts of the client's that read like a note of ours stay whole, a note of ours goes however its
+/// line wraps, and neither stops the export.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_quoted_text_of_the_clients_stays_and_our_own_notes_go_however_they_wrap() {
+    let kept = [
+        "The heading \"Homework (problem 3)\" is shown twice on the page.",
+        "The label says 'Homework (problem 3)' on every page.",
+        "The label says [Grounded to earth, see plate and nothing stops the reader here. The last \
+         sentence matters.",
+        "The build runs no tests. This check has not yet been added to the CI pipeline.",
+    ];
+    let cut = [
+        (
+            "The total (problem  4) is sent on.",
+            "The total is sent on.",
+        ),
+        (
+            "The total (problem\n4) is sent on.",
+            "The total is sent on.",
+        ),
+        (
+            "The secret is logged. [Grounded to SEC-LOGS-1. The last sentence matters.",
+            "The secret is logged. The last sentence matters.",
+        ),
+    ];
+    let texts: Vec<(&str, &str)> = kept.map(|t| (t, t)).into_iter().chain(cut).collect();
+    let path = |i: usize| format!("src/text_{i}.rs");
+    let rows = texts.iter().enumerate().map(|(i, (written, _))| {
+        let mut f = row(PLAIN_RULE, &path(i), 4, "medium");
+        f.detail = (*written).to_string();
+        f
+    });
+    let files = triaged(rows.collect()).package().await.unwrap();
+    for (i, (_, printed)) in texts.iter().enumerate() {
+        let row = json_row(&files, &path(i));
+        let said = format!(
+            "{} {}",
+            row["headline"].as_str().unwrap(),
+            row["detail"].as_str().unwrap()
+        );
+        assert!(said.contains(printed), "{printed}: {said}");
+    }
+}

@@ -4790,7 +4790,7 @@ the same two tiers:
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a
   word inside one of them is no hit and is not cut out. The same word anywhere else still is, but
-  for a problem number inside quotation marks or a code span, which quotes a text of the client's.
+  for a problem number inside quotation marks, which quotes a text of the client's.
   `client_text::engine_words` builds the patterns of the check and of the cleaner from the same
   words, with any white space between them, so the check never stops an export for something the
   cleaner takes out. A `[Grounded to` mark is ours only with a rule id after it, and one that is

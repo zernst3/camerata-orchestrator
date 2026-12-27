@@ -20,7 +20,8 @@ fn a_text_without_them_is_borrowed_unchanged() {
         // A text of the client's app, quoted, and a mark that names no rule of ours.
         "The heading \"Homework (problem 3)\" is shown twice",
         "The heading \u{201c}Homework (problem 3)\u{201d} is shown twice",
-        "The label 'It's homework (problem 3)' and the key `title (problem 3)` differ.",
+        "The label 'It's homework (problem 3)' is long.",
+        "The label \u{2018}It\u{2019}s homework (problem 3)\u{2019} is long.",
         "The label says [Grounded to earth, see plate and nothing stops the reader here. The last \
          sentence matters.",
         "The label says [Grounded to earth], and so does the plan.",
@@ -100,6 +101,7 @@ fn a_number_beside_a_quotation_is_ours() {
             "`load` (problem 3) and `save` differ.",
             "`load` and `save` differ.",
         ),
+        ("The key `title (problem 3)`.", "The key `title`."),
         (
             "Grouped with \"X (problem 0123456789abcdef)\".",
             "Grouped with \"X\".",
