@@ -1800,7 +1800,8 @@ pub(crate) fn TreeHost(
     // the row may have been marked already.
     let show_mark = use_callback(move |()| {
         state.write().looks += 1;
-        super::viewer::focus_element_in_place(TREE_REGION_ID);
+        // It can land late: a field that the reviewer types in by then keeps the keyboard.
+        super::viewer::focus_unless_typing(TREE_REGION_ID);
     });
     // The next door is a link of the table's own pane.
     let from_pane = use_hook(|| Rc::new(std::cell::Cell::new(false)));
@@ -2119,15 +2120,20 @@ pub(crate) fn TreeHost(
         TREE_REGION_ID,
     );
     // `O` on the site under the cursor; `B` on its sub-group, or on the sub-group the cursor is on.
+    // Either one is for the row in hand, and a jump that lands under it would change that row.
     let open_code = use_callback(move |()| {
+        drop_the_jump.call(());
         if let Some(row) = row_in_hand.call(()) {
             bridge.open_code.call(row);
         }
     });
-    let open_stack = use_callback(move |()| match cursor_now.peek().clone() {
-        Some(TreeRef::Site { node, key }) => bridge.open_stack.call((node, Some(key))),
-        Some(TreeRef::Node(id)) => bridge.open_stack.call((id, None)),
-        None => {}
+    let open_stack = use_callback(move |()| {
+        drop_the_jump.call(());
+        match cursor_now.peek().clone() {
+            Some(TreeRef::Site { node, key }) => bridge.open_stack.call((node, Some(key))),
+            Some(TreeRef::Node(id)) => bridge.open_stack.call((id, None)),
+            None => {}
+        }
     });
 
     // `C`, `I`, `F` or `T` on a node: read every page of the node, work out the plan, and raise
@@ -2615,6 +2621,8 @@ pub(crate) fn TreeHost(
                 | TreeCommand::Close
                 | TreeCommand::Enter
                 | TreeCommand::CollapseAll
+                | TreeCommand::EditSummary
+                | TreeCommand::Detail(_)
         ) {
             drop_the_jump.call(());
         }
@@ -3423,6 +3431,8 @@ pub(crate) fn TreeHost(
                     }
                 }
                 other => {
+                    // A form of the pane: the jump would close it with what is typed in it.
+                    drop_the_jump.call(());
                     // Reapply and Discard beside a stale line write at once.
                     if other.writes_at_once() && may_decide.call(()).is_none() {
                         return;
@@ -3433,12 +3443,14 @@ pub(crate) fn TreeHost(
                 }
             },
             on_edit_summary: move |()| {
+                drop_the_jump.call(());
                 if let Some(id) = group_in_hand.call(()) {
                     let idx = index.peek().clone();
                     open_summary(&idx, &id, prompt);
                 }
             },
             on_edit_why: move |field: camerata_api_types::edits::EditField| {
+                drop_the_jump.call(());
                 if let Some(id) = group_in_hand.call(()) {
                     let idx = index.peek().clone();
                     if let Some(view) = idx.node(&id) {

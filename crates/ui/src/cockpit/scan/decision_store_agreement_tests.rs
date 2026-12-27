@@ -1202,6 +1202,38 @@ async fn a_jump_that_would_land_late_leaves_the_row_in_hand_when_a_filter_is_pre
     assert_eq!(row_in_hand(&html), Some(FIRST), "{html}");
 }
 
+/// `key` opens something for the row in hand while the jump waits. It stays open, and the row in hand
+/// stays the one it was opened for: the next key would decide the row of the jump otherwise.
+async fn what_is_open_keeps_its_row(key: &str, open: &str) {
+    let (server, _env, mut screen) = a_jump_on_its_way().await;
+    let table = *screen.keyed_regions().first().expect("the table");
+    screen.press_key(table, Key::Character(key.to_string()));
+    let shows = |html: &str| html.contains(open);
+    screen.until("what the key opens", shows).await;
+    let html = the_row_is_read(&server, &mut screen).await;
+    assert!(shows(&html), "closed by the jump: {html}");
+    assert_eq!(row_in_hand(&html), Some(FIRST), "{html}");
+    assert_eq!(server.arrived(), 0, "nothing is decided");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_does_not_change_the_row_under_the_code() {
+    what_is_open_keeps_its_row("o", "cv-overlay").await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_does_not_change_the_row_under_the_stack() {
+    what_is_open_keeps_its_row("b", "sk-overlay").await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_does_not_close_a_form_of_the_pane() {
+    what_is_open_keeps_its_row("a", "site-detail-add-form").await;
+}
+
 /// A jump lands in the moment a key goes down that was meant for the row before it: nothing is
 /// decided, and the reviewer is told why.
 #[tokio::test(flavor = "current_thread")]
