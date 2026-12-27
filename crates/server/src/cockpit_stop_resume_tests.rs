@@ -35,12 +35,47 @@ const JOINTS_USD: f64 = 0.5;
 #[derive(Clone, Default)]
 pub(crate) struct StandIn {
     seen: Arc<Mutex<Vec<String>>>,
+    /// The ways it counts: a rule, one of its options and the text of a line that follows it.
+    ways: Vec<(&'static str, &'static str, &'static str)>,
     credit_out_for: Arc<Mutex<Option<String>>>,
 }
 
 impl StandIn {
     pub(crate) fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
+    }
+
+    /// A stand-in that also counts, for `rule`, the lines that follow each option.
+    pub(crate) fn counting(rule: &'static str, ways: &[(&'static str, &'static str)]) -> Self {
+        let ways = ways.iter().map(|(option, line)| (rule, *option, *line));
+        Self {
+            ways: ways.collect(),
+            ..Self::default()
+        }
+    }
+
+    /// The options of `rule` that lines of the room's files follow, with every such line.
+    fn options_seen(&self, room: &Room, rule: &str) -> Vec<serde_json::Value> {
+        let lines_with = |needle: &str| -> Vec<serde_json::Value> {
+            let mut places = Vec::new();
+            for (path, lines) in room.piece_line_counts() {
+                let text = room.read(&path, 1, lines).map(|r| r.text);
+                for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                    if line.contains(needle) {
+                        places.push(serde_json::json!({"path": path, "line": i + 1}));
+                    }
+                }
+            }
+            places
+        };
+        let of_the_rule = self.ways.iter().filter(|(id, _, _)| *id == rule);
+        of_the_rule
+            .map(|(_, option, needle)| (option, lines_with(needle)))
+            .filter(|(_, places)| !places.is_empty())
+            .map(|(option, places)| {
+                serde_json::json!({"id": option, "count": places.len(), "places": places})
+            })
+            .collect()
     }
 
     fn key(room: &Room) -> String {
@@ -68,7 +103,7 @@ impl StandIn {
             .collect()
     }
 
-    fn script(room: &Room) -> (Vec<ScriptStep>, f64) {
+    fn script(&self, room: &Room) -> (Vec<ScriptStep>, f64) {
         let out = |file: &str, text: String| ScriptStep::Write {
             path: format!("_camerata/out/{file}"),
             text,
@@ -99,7 +134,8 @@ impl StandIn {
             .iter()
             .map(|id| {
                 serde_json::json!({
-                    "rule": id, "answer": "clean", "places": [{"path": place, "line": 1}]
+                    "rule": id, "answer": "clean", "places": [{"path": place, "line": 1}],
+                    "options": self.options_seen(room, id),
                 })
             })
             .collect();
@@ -130,7 +166,7 @@ impl PieceAgent for StandIn {
         if self.credit_out_for.lock().unwrap().as_deref() == Some(key.as_str()) {
             anyhow::bail!("{CREDIT}");
         }
-        let (steps, cost) = Self::script(room);
+        let (steps, cost) = self.script(room);
         ScriptedAgent::new(steps)
             .with_usage(TurnUsage {
                 input_tokens: 1_000,

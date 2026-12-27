@@ -4065,14 +4065,19 @@ pub async fn audit_repos_with_llm_controlled(
                             ai_for_repo.extend(about_the_repo);
                             earlier.keep(&mut pipeline_ledger, &semantic, &ai_for_repo);
                         } else {
-                            // No file at all in the repository.
+                            // No file at all in the repository: nothing was checked, and nothing
+                            // may read as clean.
+                            notes.push(format!(
+                                "{spec}: no file could be read, so the AI review checked no rule \
+                                 there"
+                            ));
                             for (rid, _) in &semantic {
                                 pipeline_ledger.record_rule(
                                     spec,
                                     rid.clone(),
                                     crate::scan_ledger::RuleTier::Semantic,
-                                    true,
-                                    None,
+                                    false,
+                                    Some(crate::scan_ledger::NO_READABLE_FILE_REASON.to_string()),
                                     0,
                                     0,
                                 );

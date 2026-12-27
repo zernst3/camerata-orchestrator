@@ -4140,6 +4140,12 @@ pub(crate) fn is_out_of_scope_skip(reason: Option<&str>) -> bool {
             == crate::integrity_gate::SkipClass::NotApplicableToStack
 }
 
+/// Why the AI review checked no rule in a repository without a single file it could read: an empty
+/// one, or one where every file was left out. Not one of the reasons [`is_out_of_scope_skip`]
+/// knows: nobody saw what the repository holds, so the rule is "not checked" there.
+pub const NO_READABLE_FILE_REASON: &str =
+    "not checked: this repository has no file that the inspection could read";
+
 /// The start of the skip reason written when a repo's whole AI review failed. The error text
 /// follows it, and is never read for meaning.
 pub const AI_AUDIT_FAILED_MARKER: &str = "AI/semantic audit pass failed for this repo";
@@ -4691,6 +4697,7 @@ mod tests {
              and no matching files were found"
         );
         assert!(!is_out_of_scope_skip(Some(&failure)));
+        assert!(!is_out_of_scope_skip(Some(NO_READABLE_FILE_REASON)));
         let mut ledger = ScanLedger::new();
         ran(&mut ledger, "acme/one", 0);
         not_run(&mut ledger, "acme/two", &failure);
