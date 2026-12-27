@@ -110,8 +110,11 @@ fn results(report: &ScanReport) -> BTreeMap<String, RuleResult> {
         .collect()
 }
 
-/// The Result cell of each rule on the Rules checked sheet of the released package.
-fn package_results(report: &ScanReport, corpus: &camerata_rules::RuleSet) -> Vec<(String, String)> {
+/// The released package of `report`, with every row confirmed.
+pub(super) fn package_of(
+    report: &ScanReport,
+    corpus: &camerata_rules::RuleSet,
+) -> crate::tests::client_package::ClientPackage {
     // The fake model answers no writing stage and is the command line one, which a client package
     // may not have used: neither is what these tests are about.
     let mut report = report.clone();
@@ -128,7 +131,12 @@ fn package_results(report: &ScanReport, corpus: &camerata_rules::RuleSet) -> Vec
             (crate::report_export::finding_key(f), decision)
         })
         .collect();
-    let package = released_with(report, Some(corpus), &confirmed);
+    released_with(report, Some(corpus), &confirmed)
+}
+
+/// The Result cell of each rule on the Rules checked sheet of the released package.
+fn package_results(report: &ScanReport, corpus: &camerata_rules::RuleSet) -> Vec<(String, String)> {
+    let package = package_of(report, corpus);
     let rules = package.column(v::RULES_CHECKED, v::H_RULE_ID);
     let results = package.column(v::RULES_CHECKED, v::H_RESULT);
     let mut rows: Vec<_> = rules.into_iter().zip(results).collect();

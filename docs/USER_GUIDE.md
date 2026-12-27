@@ -3511,7 +3511,9 @@ machine**. Findings, the review screen and every export stay; only the code goes
   them do it one way.
   The inspection lists up to ten places of each way. When there were more, a rescan cannot tell which
   of them changed. It then says what most of the code followed "in the earlier inspection" and gives
-  no number of places. A row with older numbers names the commit they were counted at.
+  no number of places, or says it of today when the listed places alone show it.
+  The sheet "Rules checked" of the client package keeps the way chosen for each rule and the place
+  that shows it. A row with older numbers names the commit they were counted at.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or

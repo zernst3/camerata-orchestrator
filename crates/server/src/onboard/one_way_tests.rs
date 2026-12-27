@@ -699,7 +699,7 @@ fn places_that_nobody_listed_were_counted_earlier() {
     assert_eq!(
         row.detail,
         "3 more places followed \"way b\" in the earlier inspection. This rescan did not look for \
-         them. Most of the code followed \"way a\" in the earlier inspection."
+         them. Most of the code follows \"way a\"."
     );
     assert_eq!(row.snippet, rest, "a decision hangs on it");
     // A reviewer's standard and a loaded report read the record, and say the same.

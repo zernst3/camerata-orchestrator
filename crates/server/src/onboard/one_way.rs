@@ -28,10 +28,11 @@ use camerata_api_types::audit::{FindingKind, RuleConvention};
 use camerata_rules::RuleSet;
 
 use super::Finding;
-use crate::ai_audit::has_trace;
+use crate::ai_audit::{has_trace, RuleRecommendation};
 use crate::conventions;
 use crate::scan_cache::{Partition, ScanManifest};
 
+mod chosen;
 mod counts;
 mod words;
 
@@ -48,6 +49,10 @@ pub(super) struct EarlierWays {
     recorded: bool,
     /// A file changed or is gone, so a count without its places can be too high.
     files_changed: bool,
+    /// The files that are as they were.
+    unchanged: HashSet<String>,
+    /// The way chosen for each rule with options, as the earlier inspection said it.
+    chosen: Vec<RuleRecommendation>,
 }
 
 /// The rows of a repository, by where they come from.
@@ -186,6 +191,8 @@ impl EarlierWays {
             recorded: saved
                 .is_some_and(|all| all.iter().all(|c| c.places_recorded && !c.read_again_only)),
             files_changed,
+            unchanged: unchanged.iter().map(|path| path.to_string()).collect(),
+            chosen: prior.recommendations_of(repo).to_vec(),
         })
     }
 

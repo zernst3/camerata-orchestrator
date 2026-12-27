@@ -35,6 +35,7 @@ use super::git::{self, commit_exists, head_sha};
 use super::resolution::source_deleted_refusal;
 use super::status::{deleted_record, project_and_repo, resolve_dir, source_status};
 use super::{rescan_rules, Refusal};
+use crate::ai_audit::RuleRecommendation;
 use crate::inspections::InspectionEntry;
 use crate::onboard::earlier_rules::judgments_of;
 use crate::onboard::{Finding, ScanReport};
@@ -146,7 +147,7 @@ pub fn parse_porcelain_z(stdout: &[u8]) -> HashSet<String> {
 /// meaning as `ScanManifest::ai_covered`: an AI-off, blocked or AI-errored run must never be
 /// treated as "the AI looked and found nothing".
 fn ai_covered(report: &ScanReport) -> bool {
-    report.provenance.audit_model.is_some()
+    report.ai_review_ran_or_had_no_file_to_read()
         && report.ai_review_complete()
         && report.ai_blocked_reason.is_none()
         && !report.blocked
@@ -294,6 +295,19 @@ pub(super) fn earlier_conventions(repo: &str, report: &ScanReport) -> Option<Vec
         .collect();
     let recorded = records.iter().any(|c| c.places_recorded);
     recorded.then_some(records)
+}
+
+/// The way that the inspection chose for each rule with options in `repo`.
+pub(super) fn earlier_recommendations(repo: &str, report: &ScanReport) -> Vec<RuleRecommendation> {
+    let is_here = |r: &&RuleRecommendation| r.repo.is_empty() || r.repo.eq_ignore_ascii_case(repo);
+    if report.recommendations_by_repo.is_empty() {
+        // An older report keeps one for each rule.
+        let mut by_rule: Vec<_> = report.recommendations.values().filter(is_here).collect();
+        by_rule.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+        return by_rule.into_iter().cloned().collect();
+    }
+    let by_repo = report.recommendations_by_repo.iter();
+    by_repo.filter(is_here).cloned().collect()
 }
 
 /// Every path that differs between the commit `from` and the working tree at `to`: what `git
@@ -689,8 +703,14 @@ pub async fn rescan_changes_with(
             &entry.report,
         ));
         prior.files.insert(name.clone(), delta.unchanged);
+        // A file of a kind that no inspection reads, such as an image, held no place that was
+        // counted. One that is there and is not read any more, such as a file over the size limit,
+        // may have held some.
         let there: HashSet<&str> = current.iter().map(|(path, _)| path.as_str()).collect();
-        if changed.iter().any(|path| !there.contains(path.as_str())) {
+        let is_gone = |path: &String| {
+            !there.contains(path.as_str()) && crate::onboard::is_admissible_text(path)
+        };
+        if changed.iter().any(is_gone) {
             prior.files_gone.insert(name.clone());
         }
         prior
@@ -699,6 +719,9 @@ pub async fn rescan_changes_with(
         if let Some(records) = earlier_conventions(&name, &entry.report) {
             prior.conventions.insert(name.clone(), records);
         }
+        prior
+            .recommendations
+            .insert(name.clone(), earlier_recommendations(&name, &entry.report));
         prior.findings.extend(delta.carried);
         // H11: the carried findings come from this inspection, so the incremental run can say
         // which commit they were last found at. Not when the inspection ran on a dirty tree:
@@ -816,7 +839,7 @@ fn set_aside_note(
     if report.ledger.incremental().is_some() {
         return Some(format!(
             "{repo}: notes that the AI review set aside in files that did not change are not \
-             carried on. The last full inspection has them."
+             carried on. The last full inspection may have them."
         ));
     }
     let set_aside = report.discarded.iter().filter(|f| {

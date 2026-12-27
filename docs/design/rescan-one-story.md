@@ -43,15 +43,36 @@ Choices:
    (`IncrementalCarry.conventions_carried` is false). The rows are then the only source.
 6. **A count that can be too high is given as the earlier inspection's.** The record lists at most ten
    places of a way. When any file of the repository changed, was added or is gone, a place beyond
-   those ten may be among them, and nobody can tell. The rows then say "Most of the code followed A in
+   those ten may be among them, and nobody can tell. "Is gone" means a file of a kind that an
+   inspection reads: no place was counted in an image. The rows then say "Most of the code followed A in
    the earlier inspection" and "3 more places followed B in the earlier inspection. This rescan did
-   not look for them.", with no "n of m". Taking off every place that is not listed would call many
+   not look for them.", with no "n of m". When the listed places of A are two thirds of them and all
+   counted places of the other ways together, what most of the code does is known without the
+   others, so the rows say "Most of the code follows A". Taking off every place that is not listed would call many
    repositories split. The record keeps the mark (`RuleConvention.counted_earlier`), so a standard the
    reviewer sets later and a saved report that is loaded say the same. The same holds for an
    inspection that recorded no places.
 7. **What rescans of an older inspection learn stays what they know of the files they read**
    (`RuleConvention.read_again_only`), however many rescans follow.
 8. **The counts in a row about no single way stay as they are**, since a decision hangs on them.
+
+9. **A row that says a check had no file to look at is no place.** It neither departs from the way
+   nor speaks against it.
+
+### The way chosen, on the sheet "Rules checked"
+
+The sheet gives the way chosen for each rule with the place that shows it
+(`ScanReport.recommendations`). The review of the changed files says it of those files only, so a
+rescan makes it from the joined counts, with the sentence of a full inspection
+(`onboard/one_way/chosen.rs`).
+
+- The place stays while its file is as it was. Else another listed place of the way is given.
+- A way the code does not follow any more is not given, and "no single way" is.
+- What a person chose stays.
+- An inspection that recorded no places: what it said stays as "In the earlier inspection: ...",
+  without its numbers and without a place whose file changed.
+- Evidence in the files read again that the rule is not met is never replaced, because a problem is
+  made of it.
 
 What only a full inspection takes away: "no single way", "3 more places follow X" and a fixed problem
 that names no file. The user guide names all three.
@@ -109,6 +130,19 @@ higher of the two severities and a note.
 - "Nothing to report, not counted as clean" has its reason on the line below, also with one
   repository, and an entry in the Glossary.
 
+- "Checked 17 of 19 files" counts all files of the repository, since the rule was checked in the files
+  that did not change too. Of a rule that the earlier inspection did not check, only the changed files
+  are counted, and the sheet says "files changed since the earlier inspection".
+
+## A rescan that has no file to read
+
+A commit without a change, a new image or a deleted file leaves the AI review nothing to read. No
+model is asked, and the review of every file is carried on
+(`ScanReport::ai_review_ran_or_had_no_file_to_read`). The package does not say then that the AI
+review did not run, and the next rescan reads the changes alone. A run whose AI review was off,
+blocked or failed carries nothing on, so it still says so. So does a run that read one of several
+repositories in full without asking a model.
+
 ## Two groups with one name
 
 Moving a place to a group by a name that another group of the rule prints puts it into that group
@@ -117,8 +151,10 @@ group, so no decision moves.
 
 ## What stays open
 
-1. **After a rescan of a commit that only deletes files, the next rescan reads the whole repository
-   again** and does not say why. It costs a full inspection. The code is older than #1839.
+1. **Whether the agent said "only another way" is not saved with a row**, so a kept problem can be high
+   where a full inspection says medium. **This comes before the first rescan of an older inspection
+   for a client**: such an inspection cannot be told apart, and the client would read the higher
+   severity.
 2. **A text the owner edited can become out of date.** An edited summary on the group of a "no single
    way" stays when the way changes, because `is_decided` looks only at decisions.
 3. **The Engine finder can leave places out.** When only the changed files are split, that row is set
@@ -126,7 +162,6 @@ group, so no decision moves.
 4. **A rescan can ask for a decision that a full inspection doesn't.** It keeps "no single way" where a
    full inspection says "mostly follows". This is the careful side.
 5. **Notes that the AI review set aside in unchanged files are not carried on.** No problem is among
-   them. "Rescan changes" says in its notes how many are missing and which inspection has them. An
-   incremental run of the command line does not say it.
-6. **Whether the agent said "only another way" is not saved with a row**, so a kept problem can be high
-   where a full inspection says medium.
+   them. "Rescan changes" says in its notes how many are missing and which inspection has them. After
+   a second rescan it says only that the last full inspection may have them. An incremental run of the
+   command line does not say it.

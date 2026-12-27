@@ -54,6 +54,17 @@ impl StandIn {
         }
     }
 
+    /// And, for another `rule`, the lines that follow each of its options.
+    pub(crate) fn and_counting(
+        mut self,
+        rule: &'static str,
+        ways: &[(&'static str, &'static str)],
+    ) -> Self {
+        let ways = ways.iter().map(|(option, line)| (rule, *option, *line));
+        self.ways.extend(ways);
+        self
+    }
+
     /// The options of `rule` that lines of the room's files follow, with every such line.
     fn options_seen(&self, room: &Room, rule: &str) -> Vec<serde_json::Value> {
         let lines_with = |needle: &str| -> Vec<serde_json::Value> {

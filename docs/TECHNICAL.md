@@ -14210,13 +14210,24 @@ read as clean.
   rescans recorded no places, so only the files they read are counted. Every sentence about a way is
   built from the record (`conventions::way_sentence` and its neighbours) and follows both marks, also
   when a reviewer sets the standard or a saved report is loaded. `ScanManifest.files_gone` tells the
-  engine of deleted files, which the list of "Rescan changes" leaves out.
+  engine of deleted files, which the list of "Rescan changes" leaves out. A file of a kind that no
+  inspection reads, such as an image, is not one of them.
 - **Ways of a rule** (`onboard/one_way.rs`). `ScanManifest.conventions` holds the counts of the
   earlier inspection. The counts of the unchanged files and those of the files read again are added,
   and the rows about the way and its departures are made to fit the sum. The result is in
   `ScanReport.conventions`, so the next rescan and the reviewer's rulings rest on the whole
   repository. `IncrementalCarry.conventions_carried` is false on a rescan saved before this, and its
   counts are not used.
+- **The way chosen** (`onboard/one_way/chosen.rs`). `ScanManifest.recommendations` holds what the
+  earlier inspection chose for each rule. `EarlierWays::recommendations` makes it anew from the joined
+  counts, so the sheet "Rules checked" keeps the way and its evidence. Deleting a repository's source
+  removes both this and the counts from the cache.
+- **Files checked** (`earlier_rules::note_files_checked`). `ScopeCoverage` counts all files of the
+  repository for a rule that the earlier inspection checked, and the changed files alone for another
+  (`changed_files_only`).
+- **Nothing to read.** `ScanReport::ai_review_ran_or_had_no_file_to_read` is the one test for "the AI
+  review reviewed something": a model was asked, or no file changed and every file was carried on.
+  `coverage_gaps::repos_without_ai_review` and the next rescan (`rescan.rs`, `ai_covered`) use it.
 - **Severity** (`ai_audit/carried_severity.rs`). `settle_kept_rows` takes back what the wording floors,
   the wording ceilings and the bounds did to a kept row and lets today's code do it again.
 - **Problem numbers.** `scan_cache::mark_carried` puts the commit into the part name of a kept row, so

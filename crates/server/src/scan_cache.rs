@@ -26,6 +26,7 @@ use std::sync::Mutex;
 use camerata_api_types::audit::RuleConvention;
 use serde::{Deserialize, Serialize};
 
+use crate::ai_audit::RuleRecommendation;
 use crate::onboard::Finding;
 
 /// Bump if the fingerprint scheme or manifest shape changes in a way that should invalidate
@@ -206,6 +207,11 @@ pub struct ScanManifest {
     /// missing has no usable record. `serde(default)` and additive.
     #[serde(default)]
     pub conventions: BTreeMap<String, Vec<RuleConvention>>,
+    /// #1839: `repo` -> the way chosen for each rule with options, with the place that shows it.
+    /// The AI review is asked about the changed files only and says it of those. A repo that is
+    /// missing has none. `serde(default)` and additive.
+    #[serde(default)]
+    pub recommendations: BTreeMap<String, Vec<RuleRecommendation>>,
     /// The repositories a file is gone from since, where [`Self::files`] cannot tell: "Rescan
     /// changes" lists the unchanged files only.
     #[serde(skip)]
@@ -283,6 +289,13 @@ impl ScanManifest {
         let mut all = self.conventions.iter();
         all.find(|(key, _)| key.eq_ignore_ascii_case(repo))
             .map(|(_, records)| records.as_slice())
+    }
+
+    /// The way chosen for each rule in `repo` (see [`Self::recommendations`]).
+    pub(crate) fn recommendations_of(&self, repo: &str) -> &[RuleRecommendation] {
+        let mut all = self.recommendations.iter();
+        all.find(|(key, _)| key.eq_ignore_ascii_case(repo))
+            .map_or(&[], |(_, recs)| recs.as_slice())
     }
 
     /// The fingerprint recorded for a file on the last scan, if any.
@@ -488,6 +501,7 @@ pub struct ManifestBuilder {
     commits: BTreeMap<String, String>,
     judgments: BTreeMap<String, RuleJudgments>,
     conventions: BTreeMap<String, Vec<RuleConvention>>,
+    recommendations: BTreeMap<String, Vec<RuleRecommendation>>,
 }
 
 impl ManifestBuilder {
@@ -583,6 +597,15 @@ impl ManifestBuilder {
         self.conventions.insert(repo.to_string(), records);
     }
 
+    /// Record the way chosen for each rule in `repo` (see [`ScanManifest::recommendations`]).
+    /// Their text is the model's, so a credential in it is redacted before it is saved.
+    pub fn record_recommendations(&mut self, repo: &str, mut recs: Vec<RuleRecommendation>) {
+        for rec in &mut recs {
+            crate::onboard::redact::redact_recommendation(rec);
+        }
+        self.recommendations.insert(repo.to_string(), recs);
+    }
+
     /// Finalize into a persistable manifest stamped with the current schema version.
     pub fn finish(self) -> ScanManifest {
         ScanManifest {
@@ -596,6 +619,7 @@ impl ManifestBuilder {
             commits: self.commits,
             judgments: self.judgments,
             conventions: self.conventions,
+            recommendations: self.recommendations,
             files_gone: Default::default(),
         }
     }
@@ -641,6 +665,15 @@ fn repo_slice_stats(manifest: &ScanManifest, repo: &str) -> RemovedFromCache {
     if !findings.is_empty() {
         stats.had_entry = true;
         stats.bytes += serde_json::to_vec(&findings).map_or(0, |b| b.len() as u64);
+    }
+    if let Some(records) = manifest.conventions_of(repo).filter(|all| !all.is_empty()) {
+        stats.had_entry = true;
+        stats.bytes += serde_json::to_vec(records).map_or(0, |b| b.len() as u64);
+    }
+    let recs = manifest.recommendations_of(repo);
+    if !recs.is_empty() {
+        stats.had_entry = true;
+        stats.bytes += serde_json::to_vec(recs).map_or(0, |b| b.len() as u64);
     }
     stats
 }
@@ -737,6 +770,13 @@ impl ScanCacheStore {
             .retain(|k, _| !k.eq_ignore_ascii_case(repo));
         manifest
             .judgments
+            .retain(|k, _| !k.eq_ignore_ascii_case(repo));
+        // Both hold lines or places of the code.
+        manifest
+            .conventions
+            .retain(|k, _| !k.eq_ignore_ascii_case(repo));
+        manifest
+            .recommendations
             .retain(|k, _| !k.eq_ignore_ascii_case(repo));
         manifest
             .findings
@@ -1404,6 +1444,7 @@ mod tests {
             commits: Default::default(),
             judgments: Default::default(),
             conventions: Default::default(),
+            recommendations: Default::default(),
             files_gone: Default::default(),
         };
 

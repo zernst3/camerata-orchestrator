@@ -9,6 +9,7 @@ use camerata_api_types::audit::FindingKind;
 use super::{split_fired_and_not_assessed, Finding};
 use crate::scan_cache::{Partition, RuleJudgments, ScanManifest};
 use crate::scan_ledger::{RuleJudgment, RuleTier, ScanLedger};
+use crate::scan_routing::{files_for_rule, plan_routes, AuditRule, Scope};
 
 /// The earlier inspection of one repository.
 pub(super) struct EarlierRules<'a> {
@@ -205,6 +206,48 @@ impl<'a> EarlierRules<'a> {
     ) {
         for (rule, found) in fired {
             ledger.record_rule(self.repo, rule, RuleTier::Semantic, true, None, 0, found);
+        }
+    }
+}
+
+/// Record for each of `rules` whose scope held files of `repo` back how many it was checked
+/// against. `files` are all files of the repository and those read now: a rule that the earlier
+/// inspection checked was checked against the files that did not change too (#1839). Of one that it
+/// did not, only the files read now are counted, and the count says so.
+pub(super) fn note_files_checked(
+    ledger: &mut ScanLedger,
+    repo: &str,
+    rules: &[AuditRule],
+    applies_to_routing: bool,
+    (all, read): (&[(String, String)], &[(String, String)]),
+    earlier: Option<&EarlierRules>,
+) {
+    for group in &plan_routes(rules, read, applies_to_routing).groups {
+        let kind = match group.scope {
+            Scope::Language(_) => "language",
+            Scope::Declared { .. } => "declared",
+            Scope::All | Scope::AllWith(_) => continue,
+        };
+        let covered = |files| {
+            let rule = group.rules.first();
+            rule.map_or(0, |r| files_for_rule(r, applies_to_routing, files).len())
+        };
+        let (of_all, of_read) = (covered(all), covered(read));
+        for rule in &group.rules {
+            let checked_before = |earlier: &EarlierRules| {
+                let judged = earlier.prior.judgment_of(earlier.repo, &rule.id);
+                judged.is_some_and(|j| j.ran) || of_all == of_read
+            };
+            let (checked, of, changed_files_only) = match earlier {
+                Some(earlier) if !checked_before(earlier) => (of_read, read.len(), true),
+                _ => (of_all, all.len(), false),
+            };
+            // A group with no file was not run (it is recorded as not assessed). A group that saw
+            // every file counts too: the ledger sums over repos, so another repo's subset is
+            // judged against the whole.
+            if checked > 0 {
+                ledger.note_scope_subset(&rule.id, repo, checked, of, kind, changed_files_only);
+            }
         }
     }
 }

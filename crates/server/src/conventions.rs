@@ -267,6 +267,28 @@ fn when_counted(c: &RuleConvention) -> Option<&'static str> {
     })
 }
 
+/// Whether two thirds of the places follow the way `label` even when every place that was counted
+/// and is not listed does it another way: a listed place is in a file that is there as it was
+/// read. The count itself can be too high, but what most of the code does is known.
+fn most_places_are_seen_to_follow(c: &RuleConvention, label: &str) -> bool {
+    let Some(assessed) = c.assessed_places else {
+        return false;
+    };
+    let Some(way) = c.options.iter().find(|o| o.label == label) else {
+        return false;
+    };
+    let seen = way.places.iter().filter(|p| p.checked).count();
+    let of_other_ways: usize = c
+        .options
+        .iter()
+        .filter(|o| o.option_id != way.option_id)
+        .map(|o| o.count.unwrap_or(0).max(o.places.len()))
+        .sum();
+    // Places of a way that nobody named are in the total alone.
+    let others = of_other_ways.max(assessed.saturating_sub(way.count.unwrap_or(0)));
+    seen > 0 && seen * 3 >= (seen + others) * 2
+}
+
 /// [`standard_sentence`] of the way `label` as far as the counts of `c` go: a way seen in the code
 /// is said of the code that was counted, and of the time it was counted.
 pub(crate) fn way_sentence(c: &RuleConvention, label: &str) -> String {
@@ -280,7 +302,7 @@ pub(crate) fn way_sentence(c: &RuleConvention, label: &str) -> String {
         (true, "follow") => format!("{who} in the code read again"),
         (true, _) => format!("{who} read again"),
     };
-    match when_counted(c) {
+    match when_counted(c).filter(|_| !most_places_are_seen_to_follow(c, label)) {
         Some(when) => format!("{who} followed \"{label}\" {when}."),
         None => format!("{who} {follow} \"{label}\"."),
     }
@@ -833,7 +855,10 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
         let mut deviating = 0usize;
         let mut counted: Vec<usize> = Vec::new();
         for (i, row) in rows.iter().enumerate() {
-            if row.repo != c.repo || is_info_kind(row) {
+            // A row that says that a check had no file to look at is no place.
+            let no_place =
+                is_info_kind(row) || matches!(row.kind, Some(FindingKind::NotAssessed(_)));
+            if row.repo != c.repo || no_place {
                 continue;
             }
             let own = same_rule(&row.rule_id, &c.rule_id);

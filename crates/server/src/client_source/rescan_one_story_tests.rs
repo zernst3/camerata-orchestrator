@@ -16,18 +16,19 @@ use crate::scan_ledger::RuleTier;
 use crate::test_git::{commit_all, write_file};
 
 /// The two ways of [`WAYS`], and the line of a test that follows each.
-const OUTSIDE: (&str, &str) = (
+pub(super) const OUTSIDE: (&str, &str) = (
     "mocks-replace-external-boundaries-not-own-domain-logic",
     "mock(\"mailer\")",
 );
-const EVERYTHING: (&str, &str) = ("mocks-used-liberally-for-any-dependency", "mock(\"./own\")");
+pub(super) const EVERYTHING: (&str, &str) =
+    ("mocks-used-liberally-for-any-dependency", "mock(\"./own\")");
 
-fn agent() -> Arc<StandIn> {
+pub(super) fn agent() -> Arc<StandIn> {
     Arc::new(StandIn::counting(WAYS, &[OUTSIDE, EVERYTHING]))
 }
 
 /// A test file with one mock for each of `ways`.
-fn mocks(ways: &[(&str, &str)]) -> String {
+pub(super) fn mocks(ways: &[(&str, &str)]) -> String {
     let lines = ways.iter().map(|(_, line)| format!("vi.{line};\n"));
     lines.collect()
 }
@@ -62,14 +63,14 @@ fn question(path: &str) -> Finding {
 
 const PROBLEM_RULE: &str = CLEAN;
 
-async fn rescan_with(rig: &Rig, agent: Arc<StandIn>) -> ScanReport {
+pub(super) async fn rescan_with(rig: &Rig, agent: Arc<StandIn>) -> ScanReport {
     let report = with_agent_override(agent.clone(), rescan(rig)).await;
     assert_eq!(agent.seen().len(), 1, "the changed files were read");
     report
 }
 
 /// The rows about the ways: the file, and what it says.
-fn said_of_the_ways(report: &ScanReport) -> Vec<(&str, &str)> {
+pub(super) fn said_of_the_ways(report: &ScanReport) -> Vec<(&str, &str)> {
     let rows = report.findings.iter();
     rows.filter(|f| f.repo == REPO && f.rule_id == WAYS)
         .map(|f| (f.path.as_str(), f.detail.as_str()))
@@ -77,7 +78,7 @@ fn said_of_the_ways(report: &ScanReport) -> Vec<(&str, &str)> {
 }
 
 /// The project's rules are `rules` too, and the Agent finder looks for them.
-fn select_with_the_agent(rig: &Rig, rules: &[&str]) {
+pub(super) fn select_with_the_agent(rig: &Rig, rules: &[&str]) {
     let projects = &rig.fx.state.projects;
     projects
         .update(&rig.fx.project_id, |p| {
@@ -289,7 +290,7 @@ async fn a_repository_without_a_readable_file_is_not_checked() {
 }
 
 /// The notes of a rescan after one changed file.
-async fn notes_after(rig: &Rig, change: impl FnOnce(&std::path::Path)) -> Vec<String> {
+pub(super) async fn notes_after(rig: &Rig, change: impl FnOnce(&std::path::Path)) -> Vec<String> {
     change(&rig.fx.checkout);
     commit_all(&rig.fx.checkout, "one change");
     let outcome = super::rescan::rescan_changes(&rig.fx.state, &rig.fx.project_id, REPO)
@@ -494,7 +495,7 @@ async fn a_rescan_says_that_set_aside_notes_are_missing() {
     assert!(
         again.contains(
             &"acme/app: notes that the AI review set aside in files that did not change are not \
-              carried on. The last full inspection has them."
+              carried on. The last full inspection may have them."
                 .to_string()
         ),
         "{again:?}"
