@@ -201,7 +201,7 @@ fn the_session_a_saved_result_names_is_this_call_too() {
     let at = scratch(TEMP, PROJECT, inner, "notes.md");
     assert_eq!(
         parse(&[write(1, &at, Some("create"))]).outside,
-        [at.clone()]
+        std::slice::from_ref(&at)
     );
     let saved = |project: &str| {
         let path = format!(
