@@ -119,3 +119,7 @@ The review is in `docs/reviews/inspect-changed-code-2.md` on its own branch. Its
 - **A sparse checkout with a sparse index** is refused, which is right, but the reason is the raw text of the git library: "Cannot diff indices that contain sparse entries". It needs a sentence of its own.
 - **A named pipe in place of a source file** makes the choice wait forever. Which of the reads waits wasn't traced. Very unlikely, since git can't store one.
 - **The `FreezeError` sentences** are as they were. They are in the record of the earlier inspection and belong to `claude/inspection-after-fixes`.
+
+**Joined with `feat/audit-report-export`,** which now tells the reviewer the names of the files it isn't shown. One test wrote down everything a full inspection is given, stores and returns, on that branch and here: two attempts in each of 64 settings, 25,506 lines. They are the same apart from the time of day and a running number of the stand-in.
+
+**Tests:** in the server crate 10,400 unit tests pass as they are, and 31 more pass as an ordinary user without the Git settings of the container. One new test had a wrong assertion in that run; it was corrected and passes, as do the 564 tests of its area. The 15 tests that need Typst pass now that it is installed. The integration tests and binaries of the server and the whole command line crate give 996 passed and none failed, and the 4 doc tests pass. Clippy and the format check are clean. No model was called.
