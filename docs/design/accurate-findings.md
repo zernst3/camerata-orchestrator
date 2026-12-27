@@ -145,9 +145,10 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 An independent review went over the three fixes. What it found is fixed above. These points are left:
 
 - **A field in the rule in place of the list of phrases.** `names_a_fault` looks for words the library
-  uses. 60 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
-  not whether it names this one, so another problem cited to such a rule stays there as well.
-  `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match, and "it is low" also
+  uses. 56 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
+  not whether it names this one, so another problem cited to such a rule stays there as well. A rule that
+  words its fault in a new way does not match until its words are in the list, as was the case for
+  `CICD-SEMGREP-SECURITY-SCAN-1`, `UI-QUERY-LIBRARY-1` and `ARCH-API-VERSIONING-1`. And "it is low" also
   matches in "it is lower". A field that says which fault a rule reports would settle all three. It needs
   a change of the rule files.
 - **Decisions on old rows.** A fault that keeps its rule now had an `AI-` name in an older inspection. A

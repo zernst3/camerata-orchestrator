@@ -144,6 +144,11 @@ const FAULT_WORDING: &[&str] = &[
     "low-severity",
     "only a mix",
     "only a codebase that mixes",
+    // One rule each words it like this. The full stop and the verb keep "both are lower" and "as low
+    // as" out.
+    "both are low.",
+    "report a mix as low",
+    "the gap is low.",
 ];
 
 /// Whether the text of `rule`, a rule that describes a choice, names a fault beside its accepted

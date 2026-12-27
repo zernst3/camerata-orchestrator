@@ -461,6 +461,9 @@ fn a_text_that_names_a_fault_is_told_from_one_that_only_says_what_is_right() {
         "At most a remark is due where a hint plainly contradicts the\ncode.",
         "The fault is a query that is written twice. It is low.",
         "One thing is a fault in every style: a call inside a template.",
+        "Report a failed load that looks like an empty list. Both are low.",
+        "Which of these ways it takes is a choice. Report a mix as low, once for the API.",
+        "The pull requests aren't checked. The gap is low. These are correct: a nightly run.",
     ] {
         assert!(names_a_fault(&with(names)), "{names}");
     }
@@ -469,6 +472,9 @@ fn a_text_that_names_a_fault_is_told_from_one_that_only_says_what_is_right() {
         "This is a habit, and code in the other style isn't a fault.",
         "Components make their own requests. This is no fault.",
         "When the code doesn't show it, the answer is \"not determined\" and no fault is asserted.",
+        "The cost and the risk of both are lower with one request.",
+        "Keep the number of requests in a mix as low as you can.",
+        "The gap is lower than it was, and the gap is low-lying ground.",
     ] {
         assert!(!names_a_fault(&with(right)), "{right}");
     }
@@ -492,6 +498,23 @@ async fn the_library_texts_that_name_a_fault_are_recognized() {
         "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
         "PYTHON-TYPE-HINTS-1",
     ] {
+        assert!(names(id), "{id}");
+    }
+    // Each of these wordings stands in the text of one rule, and there it rates that rule's fault.
+    for (words, id) in [
+        ("both are low.", "UI-QUERY-LIBRARY-1"),
+        ("report a mix as low", "ARCH-API-VERSIONING-1"),
+        ("the gap is low.", "CICD-SEMGREP-SECURITY-SCAN-1"),
+    ] {
+        let holds = |r: &&Rule| {
+            is_choice(r)
+                && r.options.iter().any(|o| {
+                    let text: Vec<&str> = o.directive.split_whitespace().collect();
+                    text.join(" ").to_lowercase().contains(words)
+                })
+        };
+        let found: Vec<&str> = set.iter().filter(holds).map(|r| r.id_str()).collect();
+        assert_eq!(found, [id], "{words}");
         assert!(names(id), "{id}");
     }
     assert!(!names("ARCH-MONOLITH-FIRST-1"));
