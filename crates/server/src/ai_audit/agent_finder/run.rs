@@ -1714,6 +1714,10 @@ pub async fn find_repo(
         !mixes
             .iter()
             .any(|m| m.rule_id.eq_ignore_ascii_case(&f.rule_id))
+            && !extras.conventions.iter().any(|c| {
+                c.rule_id.eq_ignore_ascii_case(&f.rule_id)
+                    && crate::conventions::has_departing_finder_row(c, &verified)
+            })
     });
     let mut unsettled = crate::ai_audit::no_convention_findings(repo, &recs);
     unsettled.extend(crate::ai_audit::no_convention_findings(repo, &mixes));

@@ -8706,6 +8706,12 @@ than under this rule.
 Two problems on one line under one rule stay two rows when the finder wrote them as two, with a number and
 a title each (`are_two_problems`, section 6l).
 
+A problem that is cited to this rule and stands under another one gets a row of the engine here when its
+place departs. It gets none when the finder listed the place under the standard: that row could only say
+that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
+that such a problem was cited to (`has_departing_finder_row`). The engine's row and a named fault are
+never one row, wherever they stand, because the row is a deviation and would cap the fault at medium.
+
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
 its text on every path (the checklist, the rule index's files, the rule by rule finder, the detail
@@ -11120,7 +11126,11 @@ model at one line. Two rows collapse only when all of these hold:
    of the model only when the model named the same line for both or gave both the same title, so no
    finding is lost with its text. With the row of a check, the line the model named has to be the same
    place too. Two problems that the finder wrote under two numbers and two titles are never one row
-   (`are_two_problems`), also when a third row at the place could join each of them.
+   (`are_two_problems`), also when a third row at the place could join each of them. Titles are compared
+   without case, quote marks, repeated blanks and the punctuation around words, so one more full stop
+   makes no second problem. Neither is the engine's own row about a departing place
+   (`CONVENTION_PLACE_CAPTURE`) one with a fault that the rule's text names (`finder-named-fault`). Both
+   marks stay on the rows while other bookkeeping is held aside.
    `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the

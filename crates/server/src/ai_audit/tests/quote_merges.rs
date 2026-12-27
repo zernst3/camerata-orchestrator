@@ -266,4 +266,36 @@ fn two_problems_of_the_finder_on_one_line_stay_two_beside_any_other_row() {
     let after = merged(&again);
     assert_eq!(after.len(), 1, "{after:#?}");
     assert_eq!(after[0].severity, "critical");
+    // One problem told twice, with other signs around the words. Another word or another sign of the
+    // code is another problem.
+    let told =
+        |a: &str, b: &str| merged(&[problem("1", "medium", a), problem("2", "critical", b)]).len();
+    for (a, b) in [
+        (
+            "The \u{201c}orders\u{201d} have no owner check.",
+            "the 'orders'  have no owner check",
+        ),
+        (
+            "Anyone can read it: no login!",
+            "Anyone can read it, no login",
+        ),
+        (
+            "No owner check (orders) - all rows",
+            "No owner check orders \u{2013} all rows",
+        ),
+        ("No check in `load`", "No check in load"),
+    ] {
+        assert_eq!(told(a, b), 1, "{a} / {b}");
+    }
+    for (a, b) in [
+        (
+            "The orders have no owner check",
+            "The orders have no login check",
+        ),
+        ("Lets in role == admin", "Lets in role != admin"),
+        ("Checks isOwner", "Checks !isOwner"),
+        ("No limit for a", "No limit for a b"),
+    ] {
+        assert_eq!(told(a, b), 2, "{a} / {b}");
+    }
 }
