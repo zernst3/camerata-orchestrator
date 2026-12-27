@@ -19,13 +19,13 @@ WARNING: the package holds words that sound like a certificate. Read these place
   json/inspection.json › line 20719: er reads the value from the request and passes it on as it is. Nothing between the two
   json/inspection.json › line 20847: er reads the value from the request and passes it on as it is.", "repo": "acme/s
   json/inspection.json › line 20872: er reads the value from the request and passes it on as it is. Nothing between the two
-  json/inspection.json › line 21001: er reads the value from the request and passes it on as it is.", "repo": "acme/s
-  json/inspection.json › (the rest of the file): 111 more forms of "passes" in the same file, 116 in all
+  json/inspection.json › line 21003: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › (the rest of the file): 109 more forms of "passes" in the same file, 114 in all
 EXPORT BLOCKED by the release gate for acme-inspection (4 problems)
   [dataset parity] json/inspection.json › dataset parity
                  json/inspection.json or json/all-findings.json does not parse
   [severity and kind counts] json/inspection.json › counts
-                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30953 column 304)
+                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30825 column 20)
   [decision records behind merged rows] json/inspection.json › merge check
                  the merge check cannot read json/inspection.json (it does not parse), so it cannot confirm that every merged row has its decision. Rebuild the package
   [manifest    ] json/inspection.json › sha256
