@@ -80,6 +80,7 @@ fn problem(n: u32, path: &str) -> Problem {
         business: String::new(),
         unsure_why: String::new(),
         only_another_way: false,
+        named_by: Vec::new(),
         places: Vec::new(),
     }
 }
@@ -345,16 +346,19 @@ fn a_citation_to_a_rule_not_on_the_list_is_foreign_and_a_listed_one_is_valid() {
                 problem: 1,
                 rule: "RUST-ZED-1".into(),
                 severity: None,
+                named_fault: false,
             },
             Citation {
                 problem: 2,
                 rule: "PY-ONLY-1".into(),
                 severity: None,
+                named_fault: false,
             },
             Citation {
                 problem: 3,
                 rule: "RUST-ZED-1".into(),
                 severity: None,
+                named_fault: false,
             },
         ],
         answers: vec![
@@ -374,6 +378,7 @@ fn a_citation_to_a_rule_not_on_the_list_is_foreign_and_a_listed_one_is_valid() {
             problem: 2,
             rule: "PY-ONLY-1".into(),
             severity: None,
+            named_fault: false,
         }]
     );
     assert_eq!(
@@ -382,6 +387,7 @@ fn a_citation_to_a_rule_not_on_the_list_is_foreign_and_a_listed_one_is_valid() {
             problem: 1,
             rule: "RUST-ZED-1".into(),
             severity: None,
+            named_fault: false,
         }],
         "problem 3 does not exist"
     );

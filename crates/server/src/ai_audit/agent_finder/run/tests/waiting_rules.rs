@@ -690,6 +690,7 @@ async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
                 problem: 1,
                 rule: rule.to_string(),
                 severity: None,
+                named_fault: false,
             };
             let both = [cite(&opinion.id), cite(&other.id)];
             assert_eq!(

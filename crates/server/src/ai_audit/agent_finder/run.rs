@@ -811,6 +811,13 @@ fn rank_under(f: &Finding, rule: &str, as_deviation: bool, corpus: &camerata_rul
 ///   the rule's id as its label and stand at a place that the agent listed under no way: code that
 ///   needs one of the ways and uses none.
 ///
+/// A rule with one right way and exceptions needs more, because a problem cited to it is as a rule
+/// only a departure from that way: the agent has to say itself that the rule's text names the fault
+/// ([`Problem::named_by`]), and the text has to name one
+/// ([`crate::choice_rules::names_a_fault_beside_its_default`]). A rule that sets a ceiling for its
+/// departures itself keeps it, so nothing is marked there. A problem that is only a departure under
+/// its first rule goes to the one that names it, when it is more severe there.
+///
 /// Whether the place departs from the standard is another question and decides nothing here: a named
 /// fault at a departing place is as severe as one anywhere else. Two things come first:
 ///
@@ -840,19 +847,36 @@ fn mark_named_faults(
         }
         let label = p.label.trim().to_ascii_uppercase();
         let cited = cited_rules(f);
+        let named_beside_default = |rule: &String| {
+            p.named_by.contains(rule)
+                && corpus.get_by_id(rule).is_some_and(|r| {
+                    r.deviation_ceiling.is_none()
+                        && crate::choice_rules::names_a_fault_beside_its_default(r)
+                })
+        };
         for rule in &cited {
             let departs = departs_from(f, rule, records, open_choices);
+            let is_named_beside_default = named_beside_default(rule);
             if !departs && !leaves_rule(f, rule, records, open_choices) {
+                // Most of the code breaks the rule here, so its place departs from nothing. After a
+                // ruling for the right way it would.
+                if is_named_beside_default && record_of(rule, records).is_some() {
+                    f.captures
+                        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                }
                 break;
             }
-            let of_another_rule = label != *rule && adopted.contains(&label);
+            // The agent's own statement about this rule says more than the label.
+            let of_another_rule =
+                !is_named_beside_default && label != *rule && adopted.contains(&label);
             let is_named = corpus
                 .get_by_id(rule)
                 .is_some_and(crate::choice_rules::names_a_fault);
             let uses_no_way = label == *rule && uses_no_way(f, rule, departs, records);
             let is_wrong = record_of(rule, records)
                 .is_some_and(|c| crate::conventions::is_at_a_wrong_way(f, c));
-            let is_fault = open_choices.contains(rule) && (is_named || is_wrong || uses_no_way);
+            let is_fault = is_named_beside_default
+                || (open_choices.contains(rule) && (is_named || is_wrong || uses_no_way));
             // Where the problem goes when it leaves this rule ([`rekey_non_departing`]).
             let next = cited
                 .iter()
@@ -884,6 +908,20 @@ fn mark_named_faults(
                 }
             }
             if departs {
+                // Only a departure here, and the fault that another cited rule names.
+                let as_a_fault = |r: &String| rank_under(f, r, false, corpus);
+                let other = cited
+                    .iter()
+                    .filter(|r| *r != rule && adopted.contains(*r) && named_beside_default(r))
+                    .min_by_key(|r| as_a_fault(r))
+                    .filter(|r| as_a_fault(r) < rank_under(f, rule, true, corpus));
+                if let Some(other) = other {
+                    f.also_matches.retain(|r| r != other);
+                    f.also_matches.push(rule.clone());
+                    f.rule_id = other.clone();
+                    f.captures
+                        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), other.clone());
+                }
                 break;
             }
         }

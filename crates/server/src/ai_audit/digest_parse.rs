@@ -232,7 +232,9 @@ pub fn build_digest(files: &[(String, String)], nonce: &crate::prompt_frame::Fra
 /// 10: the agent finder is told that what only becomes a fault after a change nobody has made is
 /// no problem, on which day the inspection started, and, when files are left out of its room, where
 /// their names stand.
-pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 10;
+///
+/// 11: the agent finder says in a citation when the rule's own text names the very fault it found.
+pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 11;
 
 /// H5: the sampling temperature asked for on every pass that decides WHICH findings exist (the
 /// scan passes, batch or not, the alternatives choice, calibration and the deep security pass).

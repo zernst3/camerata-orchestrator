@@ -205,6 +205,7 @@ pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem
         business: String::new(),
         unsure_why,
         only_another_way: false,
+        named_by: Vec::new(),
         places: Vec::new(),
     }
 }

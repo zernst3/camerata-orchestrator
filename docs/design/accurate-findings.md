@@ -58,13 +58,39 @@ Decisions:
 - **`only_another_way` under a name of its own is held** like the others, when at least one rule that
   describes a choice was on the finder's list. It is never thrown out there, because no rule can show
   that the way is accepted.
-- **Rules of other kinds behave as before.**
+- **Rules of other kinds behave as before**, except those with one right way and exceptions (below).
 - **A named fault is one wherever it stands.** Whether its place departs from the standard decides
   nothing about it. Before, a problem at a departing place shipped as a deviation, at medium at most, so
   a critical fault of `ARCH-EXPAND-CONTRACT-1` was critical or medium depending on what the rest of the
   code did. This also holds where the project chose a way. The rule's own maximum stays. Such a problem is
   listed with the problems and no longer among the departures. A place that only uses another way has the
   finder's `only_another_way`, or a rule that names no fault, and stays a deviation.
+- **A rule with one right way and exceptions needs a statement of its own.** Under these rules
+  (`default_with_exceptions`, 134 of the library) a problem at a departing place counts as a departure from
+  the right way and stops at medium, also a critical fault that the rule describes. A problem cited to such
+  a rule is as a rule only such a departure, so the citation alone says nothing. The finder is now asked to
+  add `named_fault: true` to the citation when the rule's text names the very fault. Only when it did, and
+  the program finds a fault in the text of the ways that are right, the problem keeps its severity, stays
+  under the rule and is no deviation. Without one of the two everything is as before.
+  - *What still holds:* the rule's `max_severity`, a `deviation_ceiling` that the rule file sets itself,
+    and `only_another_way`. No problem ends up lower than before.
+  - *What it reaches is little.* For 83 of the 134 rules the finder records no use of the ways, because
+    another check covers them or they aren't judged by the code alone. Nothing departs there, so nothing was
+    capped before either. Of the other 51, 28 allow at most medium anyway (a low one can rise to the rule's
+    own minimum) and 5 set a ceiling of their own. The text of four of the rest names a fault in the words
+    the program knows: `ARCH-DB-CONNECTION-REUSE-1`, `ARCH-STATUS-TRANSITION-1`,
+    `SUPABASE-AUTH-EMAIL-CONFIRMATION-1` and `UI-CONSENT-GATED-1`. Two of these are security rules, which
+    were mostly free of the cap already.
+  - *Open for the owner:* 14 rules allow more than medium, but their text says "forbidden" or only describes
+    the right way, so a problem there still stops at medium: `RUST-DIOXUS-3`, `-4`, `-6`, `-8`, `-12` and
+    `-13`, `RUST-ENTITIES-1`, `-4`, `-6`, `-7` and `-10`, `RUST-TESTING-4`,
+    `RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1` and `RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1`. A sentence in
+    the rule that names the fault lifts it; the program needs no change for that.
+  - *A way marked `violates` is no named fault here.* It is the departure itself.
+  - *The pass over the joints* reads no checklist, so it cites no rule with this statement.
+  - *A report saved before* has no such statement and reads as before.
+  - Beside such a problem the report never says that nobody breaks the rule. This now also holds for the
+    rules with several accepted ways.
 - **A way that the rule calls always wrong is a fault as a whole.** A problem there is not capped at
   medium either. In doubt a rating is rather too high than too low.
 - **Another cited rule comes first.** Texts of the library say that a fault is reported by another rule
@@ -76,8 +102,9 @@ Decisions:
   problems with the same title stay one row, also when a full stop, a quote mark, a blank or a capital
   differs. Signs of the code count: `role == admin` is not `role != admin`, and a word of nothing but
   signs is read as a whole, so "Accepts '(' in the path" is not "Accepts ')' in the path". *Accepted:* a
-  title with a dash between two words and one without are two problems. *Accepted too:* when the pass over the joints tells a problem of
-  a part again under another title, both are shown. That is better than a lost text.
+  title with a dash between two words and one without are two problems. *Accepted too:* when the pass over
+  the joints tells a problem of a part again under another title, both are shown. That is better than a lost
+  text.
 - **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
   takes only findings whose name the finder made up. A finding that stands under a library rule is not
   in it, whoever put it there. It never was: a cited finding that lost its rule went to rule fit under
@@ -149,6 +176,7 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 | Point | Tests |
 |---|---|
 | The engine's note and a problem stay two rows, also after a ruling | `ai_audit/agent_finder/run/tests/problems_beside_the_engines_note.rs`, `named_faults_and_other_rows.rs`, `onboard.rs` |
+| Under a rule with one right way only a fault named by both sides keeps its severity | `ai_audit/agent_finder/run/tests/named_faults_beside_a_default.rs` |
 | A check's row outlives the engine's note | `review_tree/check_and_reviewer_tests.rs` |
 | Two titles that differ in a sign are two problems | `ai_audit/tests/quote_merges.rs` |
 | Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |

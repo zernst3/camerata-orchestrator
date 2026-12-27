@@ -8800,6 +8800,13 @@ the rule than without it is not kept there. The kept row carries `finder-named-f
 A place under a way that is always wrong counts like a named fault, because the rule calls that way a
 fault as a whole.
 
+A rule with one right way and exceptions (`default_with_exceptions`) needs more, because a problem cited to
+it is as a rule only a departure from that way. There the agent has to add `named_fault: true` to the
+citation (`Citation::named_fault`, `Problem::named_by`), and the text of a way that is right has to name a
+fault (`choice_rules::names_a_fault_beside_its_default`). A rule that sets a `deviation_ceiling` itself keeps
+it: nothing is marked there. The checklist asks for `named_fault` under every rule and says to leave it out
+for a place that is only done another way.
+
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
 ceiling. So a critical fault stays critical whatever the rest of the code does, up to the rule's own
@@ -8817,7 +8824,7 @@ a title each (`are_two_problems`, section 6l).
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
 place departs. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
-that such a problem was cited to (`has_departing_finder_row`). The engine's row and a problem
+that such a problem was cited to, nor of one that has a named fault (`has_departing_finder_row`). The engine's row and a problem
 that the finder wrote are never one row, wherever they stand (`is_the_finders_problem`): the row has the
 engine's text, a deviation's ceiling at medium, and a ruling on the standard removes it (`resolve`).
 

@@ -143,16 +143,24 @@ const FAULT_WORDING: &[&str] = &[
 /// ways, which the finder is given; a way that is always wrong is a fault as a whole and doesn't
 /// count here.
 pub fn names_a_fault(rule: &Rule) -> bool {
-    is_choice(rule)
-        && rule
-            .options
-            .iter()
-            .filter(|o| is_accepted(rule.id_str(), &o.id, o.violates))
-            .any(|o| {
-                let words: Vec<&str> = o.directive.split_whitespace().collect();
-                let text = words.join(" ").to_lowercase();
-                FAULT_WORDING.iter().any(|w| text.contains(w))
-            })
+    is_choice(rule) && text_names_a_fault(rule)
+}
+
+/// The same for a rule with one right way and exceptions: "The fault is a page that asks for every
+/// row". Its ways marked `violates` are departures from the right one and say nothing here.
+pub fn names_a_fault_beside_its_default(rule: &Rule) -> bool {
+    rule.kind() == Some(RuleKind::DefaultWithExceptions) && text_names_a_fault(rule)
+}
+
+fn text_names_a_fault(rule: &Rule) -> bool {
+    rule.options
+        .iter()
+        .filter(|o| is_accepted(rule.id_str(), &o.id, o.violates))
+        .any(|o| {
+            let words: Vec<&str> = o.directive.split_whitespace().collect();
+            let text = words.join(" ").to_lowercase();
+            FAULT_WORDING.iter().any(|w| text.contains(w))
+        })
 }
 
 /// How much of a rule's summary [`Choice::short_text`] keeps.

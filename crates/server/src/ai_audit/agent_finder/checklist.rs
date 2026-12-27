@@ -106,6 +106,9 @@ pub struct Citation {
     /// The severity the problem gets under this rule, rated after reading the rule. `None` when
     /// the agent wrote none: the problem keeps its first rating.
     pub severity: Option<String>,
+    /// The agent's own statement that the text of the rule names this very fault. False when it
+    /// said nothing.
+    pub named_fault: bool,
 }
 
 /// `checklist.json` as parsed.
@@ -456,7 +459,10 @@ macro_rules! checklist_steps {
              record the problem's number, the rule id and the problem's `severity` under \
              `citations`. When the rule says how severe such a fault is, give the problem that \
              severity, also when you rated it differently before. When the rule leaves it open, \
-             keep your own. When you waver between two levels, take the higher one. A problem that \
+             keep your own. When you waver between two levels, take the higher one. When the rule's \
+             own text names the very fault you found, add `named_fault: true` to the citation, also \
+             for a problem you add in step 3. Leave it out when all you can say is that the place is \
+             done another way than the rule's default or most of the code. A problem that \
              breaks no rule stays as it is. Never cite a rule for a place that the rule itself calls \
              correct. If you still want to report the place for a reason of your own, the problem \
              stays without a rule.\n\

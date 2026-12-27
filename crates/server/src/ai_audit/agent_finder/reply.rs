@@ -37,6 +37,10 @@ pub struct Problem {
     /// it saw no harm there (#1706). False when it said nothing: silence never throws a problem
     /// out.
     pub only_another_way: bool,
+    /// The rules (uppercase) whose own text names this fault, as the agent said when it cited the
+    /// problem to them. Not read from the problem itself: the agent writes that before it knows the
+    /// rules.
+    pub named_by: Vec<String>,
     /// The other places where the same thing is wrong (the main place is `path`/`line`).
     pub places: Vec<ProblemPlace>,
 }
@@ -283,15 +287,20 @@ pub(super) fn parse_problem(v: &serde_json::Value) -> Result<Problem, String> {
             .map(|s| s.trim().to_string())
             .unwrap_or_default(),
         // Only a plain yes counts. Anything else leaves the problem standing.
-        only_another_way: match v.get("only_another_way") {
-            Some(serde_json::Value::Bool(b)) => *b,
-            Some(serde_json::Value::String(s)) => {
-                matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "yes")
-            }
-            _ => false,
-        },
+        only_another_way: is_plain_yes(v.get("only_another_way")),
+        named_by: Vec::new(),
         places: Vec::new(),
     })
+}
+
+fn is_plain_yes(v: Option<&serde_json::Value>) -> bool {
+    match v {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => {
+            matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "yes")
+        }
+        _ => false,
+    }
 }
 
 /// The further places of a problem, read tolerantly: a missing or non-list `places` is none, and
@@ -443,6 +452,7 @@ fn parse_checklist(v: &serde_json::Value) -> Result<ChecklistFile, String> {
                 problem: u32::try_from(problem).unwrap_or(u32::MAX),
                 rule: rule.trim().to_ascii_uppercase(),
                 severity,
+                named_fault: is_plain_yes(c.get("named_fault")),
             });
         }
     }
@@ -897,6 +907,18 @@ pub fn rate_by_citation(problems: &mut [Problem], citations: &[Citation]) -> Vec
         }
     }
     changes
+}
+
+/// Note on each problem the rules whose text names its fault, as its citations say
+/// ([`Citation::named_fault`]).
+pub fn name_by_citation(problems: &mut [Problem], citations: &[Citation]) {
+    for p in problems {
+        p.named_by = citations
+            .iter()
+            .filter(|c| c.problem == p.n && c.named_fault)
+            .map(|c| c.rule.to_ascii_uppercase())
+            .collect();
+    }
 }
 
 /// Turn problems into findings. `adopted` are the checklist's rule ids (uppercase). The fix, the
