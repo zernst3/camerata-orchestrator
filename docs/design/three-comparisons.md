@@ -355,6 +355,8 @@ The times are of the whole program, with its start. The review measured 62 ms, 1
 
 **Old and new on the same input:** of 3,000 random programs for messages, 54 say something else, and all of it is "for a person to decide" with the place. 56 public packages with all five comparisons give the same text to the letter. Every result of the trial sets is the same.
 
+**What ran:** `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` on `camerata-checks`, `camerata-server` and `camerata` are clean. All tests of `camerata-checks`, `more_ends` of the server, `both_comparisons_off` and `more_comparisons` passed: 4,837. Not run: the other tests of `camerata-server` and `camerata`, and the doctests.
+
 **Still open from the third look**
 
 - "Only on some ways" is still said for a helper that always throws, `for ... else` and a `break` with a label. The helper would need the function behind a call, which the look at the ways doesn't have.
