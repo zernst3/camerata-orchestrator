@@ -797,7 +797,10 @@ pub(super) fn stop_class(stop: &AgentStop) -> FailureClass {
         AgentStop::Failed(why) if why.starts_with(super::super::api_agent::RUN_STOPPED_PREFIX) => {
             FailureClass::OutageStop
         }
-        AgentStop::Failed(why) if why.starts_with(super::super::api_agent::CONTEXT_FULL_PREFIX) => {
+        AgentStop::Failed(why)
+            if why.starts_with(super::super::api_agent::CONTEXT_FULL_PREFIX)
+                || why.starts_with(super::super::api_agent::WINDOW_FULL_PREFIX) =>
+        {
             FailureClass::Content
         }
         AgentStop::Failed(why) => crate::ai_audit::classify_pass_error(&anyhow::anyhow!("{why}")),
@@ -810,7 +813,7 @@ pub(super) fn stop_class(stop: &AgentStop) -> FailureClass {
 pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
     use super::super::api_agent::{
         CONTEXT_FULL_PREFIX, CUT_OFF_TWICE_PREFIX, PIECE_CEILING_PREFIX, REPLY_TIMEOUT_PREFIX,
-        REQUEST_TOO_LARGE_PREFIX,
+        REQUEST_TOO_LARGE_PREFIX, WINDOW_FULL_PREFIX,
     };
     match stop {
         AgentStop::TurnLimit(_) => true,
@@ -818,6 +821,7 @@ pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
         AgentStop::Failed(why) => [
             CUT_OFF_TWICE_PREFIX,
             CONTEXT_FULL_PREFIX,
+            WINDOW_FULL_PREFIX,
             REQUEST_TOO_LARGE_PREFIX,
             REPLY_TIMEOUT_PREFIX,
         ]

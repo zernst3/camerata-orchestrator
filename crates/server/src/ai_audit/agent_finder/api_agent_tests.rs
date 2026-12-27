@@ -872,6 +872,90 @@ async fn a_reply_cut_off_at_the_output_limit_is_asked_to_continue_once_then_fail
     assert_eq!(run.usage.len(), 2);
 }
 
+/// `model_context_window_exceeded`: the part fails with that reason. It used to count as reviewed
+/// to its end when the reply was text, and its tool calls ran when it had any.
+#[tokio::test]
+async fn a_reply_that_filled_the_context_window_fails_the_part_and_says_why() {
+    let write = json!({"file_path": "_camerata/out/problems-1.json", "content": "[]"});
+    for content in [
+        json!({"type": "text", "text": "the problems are"}),
+        call("w", "Write", write),
+    ] {
+        let full = reply_with(
+            vec![content],
+            "model_context_window_exceeded",
+            1_000,
+            500,
+            0,
+        );
+        let wire = ScriptedWire::new(vec![full]);
+        let run = run_ok(&agent(&wire), &room(), &limits()).await;
+        assert!(
+            matches!(&run.stop, AgentStop::Failed(why) if why.contains("context window is full")),
+            "got {:?}",
+            run.stop
+        );
+        assert_eq!(wire.calls(), 1, "asked neither again nor to go on");
+        assert!(run.outputs.is_empty(), "{:?}", run.outputs);
+        assert_eq!(run.usage.len(), 1, "the paid turn is kept");
+    }
+}
+
+/// What a damaged reply may have cost is in the piece's own sum: its entry in the usage is what the
+/// saved part and a later resume count, and the piece's ceiling holds it too.
+#[tokio::test]
+async fn a_damaged_reply_counts_in_the_piece_that_paid_for_it() {
+    let damaged = || {
+        Err(AnthropicPostError::BadReply(
+            "a tool call was never closed".into(),
+        ))
+    };
+    let meter = Arc::new(UsageMeter::default());
+    let wire = ScriptedWire::new(vec![damaged(), text_reply("done")]);
+    let run = run_ok(
+        &agent(&wire).with_meter(Arc::clone(&meter)),
+        &room(),
+        &limits(),
+    )
+    .await;
+    assert_eq!(run.stop, AgentStop::Finished);
+    let of_the_piece: f64 = run.usage.iter().filter_map(|u| u.cost_usd).sum();
+    let of_the_run = meter.snapshot().cost_usd;
+    assert!(of_the_run > 0.1, "{of_the_run}");
+    assert!(
+        (of_the_piece - of_the_run).abs() < 1e-6,
+        "the piece says {of_the_piece}, the run {of_the_run}"
+    );
+
+    // The ceiling is reached with it, so the next turn is not sent.
+    let wire = ScriptedWire::new(vec![
+        damaged(),
+        tools_reply(vec![call("a", "Glob", json!({"pattern": "*.rs"}))]),
+    ]);
+    let tight = PieceLimits {
+        ceiling_usd: of_the_run,
+        ..limits()
+    };
+    let run = run_ok(&agent(&wire), &room(), &tight).await;
+    assert!(
+        matches!(&run.stop, AgentStop::SpendLimit(why) if why.contains("after 1 turns")),
+        "got {:?}",
+        run.stop
+    );
+    // It is no turn of the model, so it takes none away.
+    let wire = ScriptedWire::new(vec![
+        damaged(),
+        tools_reply(vec![call("a", "Glob", json!({"pattern": "*.rs"}))]),
+        text_reply("done"),
+    ]);
+    let two_turns = PieceLimits {
+        max_turns: 2,
+        ..limits()
+    };
+    let run = run_ok(&agent(&wire), &room(), &two_turns).await;
+    assert_eq!(run.stop, AgentStop::Finished);
+}
+
 // ─── 5. metering ─────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -1930,7 +2014,9 @@ async fn a_provider_that_never_answers_ends_the_piece_failed_with_the_usage_kept
         "{:?}",
         run.stop
     );
-    assert_eq!(run.usage.len(), 1, "the paid turn is kept");
+    let answered = run.usage.iter().filter(|u| u.was_answered());
+    assert_eq!(answered.count(), 1, "the paid turn is kept");
+    assert_eq!(run.usage.len(), 5, "and what each lost call may have cost");
     assert_eq!(
         *wire.posts.lock().expect("lock"),
         4,
