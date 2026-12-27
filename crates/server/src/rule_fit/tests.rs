@@ -13,7 +13,7 @@ use crate::onboard::{ScanReport, SelectedRule};
 const REPO: &str = "acme/portal";
 
 /// A library of made-up rules: `(id, domain, title)`.
-fn library(rules: &[(&str, &str, &str)]) -> RuleSet {
+pub(super) fn library(rules: &[(&str, &str, &str)]) -> RuleSet {
     let mut set = RuleSet::default();
     for (id, domain, title) in rules {
         let mut rule = camerata_rules::bare_rule(id, domain);
@@ -68,7 +68,7 @@ pub(super) fn report_of(findings: Vec<Finding>) -> ScanReport {
     report
 }
 
-fn selected(ids: &[&str]) -> Vec<SelectedRule> {
+pub(super) fn selected(ids: &[&str]) -> Vec<SelectedRule> {
     ids.iter()
         .map(|id| SelectedRule {
             id: (*id).to_string(),

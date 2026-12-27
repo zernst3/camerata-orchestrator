@@ -1,0 +1,164 @@
+//! The library rules the judge is shown for a finder-named id.
+//!
+//! A rule's title says how it should be, and a finding says what is wrong, so the two often share
+//! no word: ranked by id and title alone, the right rule was left out for more than half of the
+//! faults of the library's own cases. The ranking reads the rule's whole text and the names it had
+//! before rules were merged. A word few rules use counts more than one that many use.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use camerata_rules::{Rule, RuleSet};
+
+use super::{allowed_rules, checklist_of, text_words, InventedId, SHORTLIST_SIZE};
+use crate::onboard::SelectedRule;
+
+/// Rules with a place on every list of a repository that is checked for them. A fault between two
+/// sides of an app is told in the app's own words ("reads `due_date`, the server sends `due_on`"),
+/// so no word leads to its rule.
+const ALWAYS_LISTED: &[&str] = &[crate::app_server::stage::RULE];
+
+/// How much more a word of a rule's name or title counts than one of its text.
+const NAME_WEIGHT: u64 = 2;
+
+/// The words of every library rule, read once for all ids of a run.
+pub struct RuleWords<'a> {
+    corpus: &'a RuleSet,
+    rules: BTreeMap<&'a str, Words>,
+    /// How many rules use a word.
+    used_by: BTreeMap<String, usize>,
+}
+
+struct Words {
+    name: BTreeSet<String>,
+    all: BTreeSet<String>,
+}
+
+impl Words {
+    fn of(rule: &Rule) -> Self {
+        let mut name = text_words(rule.id_str());
+        name.extend(text_words(&rule.title));
+        for (old, now) in camerata_rules::merged_ids::MERGED {
+            if now.eq_ignore_ascii_case(rule.id_str()) {
+                name.extend(text_words(old));
+            }
+        }
+        let mut all = name.clone();
+        let decision = [&rule.decision_question, &rule.decision_why];
+        let texts = decision.into_iter().flatten().chain([&rule.summary]);
+        let options = rule.options.iter();
+        for text in texts.chain(options.flat_map(|o| [&o.label, &o.directive, &o.why])) {
+            all.extend(text_words(text));
+        }
+        Self { name, all }
+    }
+}
+
+impl<'a> RuleWords<'a> {
+    pub fn of(corpus: &'a RuleSet) -> Self {
+        let rules: BTreeMap<&str, Words> =
+            corpus.iter().map(|r| (r.id_str(), Words::of(r))).collect();
+        let mut used_by: BTreeMap<String, usize> = BTreeMap::new();
+        for word in rules.values().flat_map(|w| &w.all) {
+            *used_by.entry(word.clone()).or_default() += 1;
+        }
+        Self {
+            corpus,
+            rules,
+            used_by,
+        }
+    }
+
+    /// What `word` counts, in hundredths. A whole number, so the order is the same everywhere.
+    fn weight(&self, word: &str) -> u64 {
+        let used_by = self.used_by.get(word).copied().unwrap_or(1).max(1);
+        let share = (self.rules.len() + 1) as f64 / used_by as f64;
+        (share.ln() * 100.0).round() as u64
+    }
+
+    /// How well the words of `rule` fit `words`. 0 when none is shared.
+    fn score(&self, rule: &Rule, words: &BTreeSet<String>) -> u64 {
+        let Some(own) = self.rules.get(rule.id_str()) else {
+            return 0;
+        };
+        own.all
+            .intersection(words)
+            .map(|w| {
+                let times = if own.name.contains(w) { NAME_WEIGHT } else { 1 };
+                self.weight(w).max(1) * times
+            })
+            .sum()
+    }
+
+    /// The library rules the judge is shown for `id`, at most [`SHORTLIST_SIZE`]: the allowed rules
+    /// whose words fit the id and the headlines of its sample rows best, then the rules of the rows'
+    /// own category, then by rule id. Empty when no
+    /// allowed rule shares a word and no row names one. The category only
+    /// orders the list here: it is worked out from a rule's id alone, which is too coarse to keep a
+    /// rule from a judge who reads the rule itself.
+    ///
+    /// A rule that a sample row names, and each of [`ALWAYS_LISTED`] on the checklist, takes the
+    /// place of the last one when it is not among them.
+    ///
+    /// Checklist rules are on the list too (PO ruling on #695): a finding that really belongs to a
+    /// rule the inspection reports on must not sit under a made-up name while that rule reads clean.
+    pub fn shortlist(&self, id: &InventedId, selected: &[SelectedRule]) -> Vec<&'a Rule> {
+        let mut words = text_words(&id.id);
+        for (_, _, headline, _) in &id.samples {
+            words.extend(text_words(headline));
+        }
+        let allowed = allowed_rules(id, self.corpus);
+        let mut scored: Vec<(u64, bool, &Rule)> = allowed
+            .iter()
+            .filter_map(|r| {
+                let score = self.score(r, &words);
+                let same_category = crate::ai_audit::categorize_rule_id(r.id_str())
+                    .is_some_and(|c| id.categories.contains(&c));
+                (score > 0).then_some((score, same_category, *r))
+            })
+            .collect();
+        let mut wanted = named_in(id);
+        if !scored.is_empty() {
+            let checklist = checklist_of(id, selected);
+            let always = ALWAYS_LISTED.iter().map(|rule| rule.to_string());
+            wanted.extend(always.filter(|rule| checklist.contains(rule)));
+        }
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.2.id_str().cmp(b.2.id_str()))
+        });
+        let ranked = scored.into_iter().map(|(_, _, r)| r);
+        let mut list: Vec<&Rule> = ranked.take(SHORTLIST_SIZE).collect();
+        let is_wanted = |r: &Rule| wanted.contains(&r.id_str().to_ascii_uppercase());
+        for rule in allowed.into_iter().filter(|r| is_wanted(r)) {
+            if list.iter().any(|r| r.id_str() == rule.id_str()) {
+                continue;
+            }
+            if list.len() == SHORTLIST_SIZE {
+                let Some(last) = list.iter().rposition(|r| !is_wanted(r)) else {
+                    break;
+                };
+                list.remove(last);
+            }
+            list.push(rule);
+        }
+        list
+    }
+}
+
+/// The rules the sample rows of `id` name, by the ids they go by now, upper case. The judge reads
+/// these rows, so it may answer with such a rule.
+fn named_in(id: &InventedId) -> BTreeSet<String> {
+    let texts = id
+        .samples
+        .iter()
+        .flat_map(|(_, _, headline, detail)| [headline, detail]);
+    texts
+        .flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')))
+        .filter(|word| word.contains('-'))
+        .map(|word| {
+            let word = word.trim_matches('-').to_ascii_uppercase();
+            camerata_rules::merged_ids::current_id(&word).to_string()
+        })
+        .collect()
+}
