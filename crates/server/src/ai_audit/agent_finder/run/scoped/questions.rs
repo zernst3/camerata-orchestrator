@@ -540,15 +540,16 @@ fn check(
     Ok(())
 }
 
-/// Whether the code quoted when the problem was found still stands at its place.
-fn old_code_stands(question: &Question, shared: &Shared<'_>) -> bool {
-    let file = shared.files.iter().find(|(p, _)| *p == question.path);
-    file.is_some_and(|(_, text)| {
-        // The files of the run hold no secrets, so the quote has to lose its own too.
-        let mut code = question.code.clone();
-        redact::redact_string(&mut code);
-        snippet_near_line(text, &code, question.line)
-    })
+/// Whether the code quoted when the problem was found still stands at its place. `None` when
+/// there is no quote or no such line, so that nobody can say.
+fn old_code_stands(question: &Question, shared: &Shared<'_>) -> Option<bool> {
+    let (_, text) = shared.files.iter().find(|(p, _)| *p == question.path)?;
+    let known =
+        !question.code.trim().is_empty() && (1..=text.lines().count()).contains(&question.line);
+    // The files of the run hold no secrets, so the quote has to lose its own too.
+    let mut code = question.code.clone();
+    redact::redact_string(&mut code);
+    known.then(|| snippet_near_line(text, &code, question.line))
 }
 
 /// What the answer comes to. One that does not hold settles nothing.

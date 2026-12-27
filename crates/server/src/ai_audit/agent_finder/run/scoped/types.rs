@@ -218,9 +218,10 @@ pub enum Answered {
         code: String,
         why: String,
         /// Whether the code that was quoted when the problem was found is still at its place. The
-        /// fix can be elsewhere, for example in a caller, so the answer can be right. A person
-        /// looks at it before anyone calls the problem fixed.
-        old_code_unchanged: bool,
+        /// fix can be elsewhere, for example in a caller, so the answer can be right. `None` when
+        /// it can't be known: there was no quote, or the place is not a line of the file. Unless
+        /// it is `Some(false)`, a person looks at it before anyone calls the problem fixed.
+        old_code_unchanged: Option<bool>,
     },
     /// The code does not settle it, or what the reviewer quoted is not in the code.
     CannotTell { why: String },

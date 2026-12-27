@@ -27,7 +27,7 @@ pub(super) fn code(name: &str, n: usize) -> String {
 pub(super) struct Repo {
     pub dir: tempfile::TempDir,
     name: String,
-    earlier: CommitId,
+    pub earlier: CommitId,
     excluded: RepoScope,
 }
 

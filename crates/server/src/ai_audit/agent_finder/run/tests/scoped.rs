@@ -680,6 +680,21 @@ async fn nothing_is_run_when_the_request_cannot_be_met() {
     assert!(reviewer.calls().is_empty(), "the reviewer was never asked");
 }
 
+/// Neither a run nor a question goes ahead over a folder in which a source file was replaced.
+#[tokio::test]
+async fn a_replaced_file_nobody_chose_stops_the_run() {
+    let project = Project::of_forty();
+    let replaced = "src/part2/f20.rs";
+    let at = project.dir.path().join(replaced);
+    std::fs::remove_file(&at).unwrap();
+    std::fs::create_dir(&at).unwrap();
+    let reviewer = Arc::new(Reviewer::default());
+    let why = Ask::over(&project, &FOUR).run(&reviewer).await.unwrap_err();
+    let named = vec![replaced.to_string()];
+    assert_eq!(why, Refused::Tree(TreeRefused::NotCommitted(named)));
+    assert!(reviewer.calls().is_empty());
+}
+
 #[tokio::test]
 async fn a_changed_file_no_inspection_reads_does_not_stop_the_run() {
     let project = Project::of_forty();

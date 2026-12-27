@@ -194,25 +194,64 @@ async fn the_quoted_code_and_the_old_place_both_have_to_be_opened() {
     );
 }
 
+/// Asks the questions, answers "no longer present" to each, and gives the marks.
+async fn marks(
+    project: &Project,
+    questions: Vec<Question>,
+    line: usize,
+    code: &str,
+) -> Vec<Option<bool>> {
+    let n = u32::try_from(questions.len()).unwrap();
+    let gone = (1..=n)
+        .map(|n| says(n, "no_longer_present", line, code))
+        .collect();
+    let result = ask(project, questions)
+        .run(&Arc::new(answering(gone)))
+        .await
+        .unwrap();
+    let mark = |a: &Answered| match a {
+        Answered::NoLongerPresent {
+            old_code_unchanged, ..
+        } => *old_code_unchanged,
+        other => panic!("{other:?}"),
+    };
+    answered(&result).into_iter().map(mark).collect()
+}
+
 #[tokio::test]
 async fn no_longer_present_is_marked_when_the_old_code_still_stands_there() {
-    let project = Project::of_forty();
     let mut replaced = question("p-2", FILE, 3);
     replaced.code = "fn item_3() { run_unchecked(3); }".to_string();
-    let gone = |n| says(n, "no_longer_present", 3, LINE_3);
-    let reviewer = Arc::new(answering(vec![gone(1), gone(2)]));
-    let ask = ask(&project, vec![question("p-1", FILE, 3), replaced]);
-    let result = ask.run(&reviewer).await.unwrap();
-    let marked: Vec<bool> = answered(&result)
-        .into_iter()
-        .map(|a| match a {
-            Answered::NoLongerPresent {
-                old_code_unchanged, ..
-            } => *old_code_unchanged,
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(marked, [true, false]);
+    let mut no_quote = question("p-3", FILE, 3);
+    no_quote.code = " \n".to_string();
+    let no_line = question("p-4", FILE, 0);
+    let past_the_end = question("p-5", FILE, 400);
+    let all = vec![
+        question("p-1", FILE, 3),
+        replaced,
+        no_quote,
+        no_line,
+        past_the_end,
+    ];
+    assert_eq!(
+        marks(&Project::of_forty(), all, 3, LINE_3).await,
+        [Some(true), Some(false), None, None, None],
+        "nothing is said where it can't be known"
+    );
+}
+
+/// The reviewer's files hold no secrets, and neither does a quote that is compared with them.
+#[tokio::test]
+async fn an_old_quote_with_a_secret_is_found_again() {
+    let secret = "let key = \"sk_live_4eC39HqLyjWDarjtT1zdp7dcAbCdEfGhIjKl\";";
+    let text = format!("fn one() {{}}\n{secret}\nfn three() {{}}\n");
+    let project = Project::with(&[(FILE.to_string(), text)]);
+    let mut held = question("p-1", FILE, 2);
+    held.code = secret.to_string();
+    assert_eq!(
+        marks(&project, vec![held], 1, "fn one() {}").await,
+        [Some(true)]
+    );
 }
 
 #[tokio::test]

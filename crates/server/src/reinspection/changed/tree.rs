@@ -169,3 +169,7 @@ fn compared_with_the_commit(
     }
     Ok((in_commit, paths))
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

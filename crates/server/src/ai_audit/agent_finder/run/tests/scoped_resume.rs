@@ -128,6 +128,10 @@ async fn nothing_kept_for_another_run_is_used() {
     after_fixes.caller.kind = CallerKind::AfterFixes;
     let mut other_rule = ask(&project, &dir);
     other_rule.rules[0].directive = "Keep two things in two places.".to_string();
+    // What the checklist does not print of a rule.
+    let mut other_scope = ask(&project, &dir);
+    let scope = camerata_rules::AppliesTo::new(vec!["src/**".to_string()], vec![], vec![]);
+    other_scope.rules[0].applies_to = Some(scope.unwrap());
     let mut more_files = ask(&project, &dir);
     more_files.chosen = super::scoped::chosen(&[TWO[0], TWO[1], "src/part2/f22.rs"]);
     let mut other_model = ask(&project, &dir);
@@ -152,6 +156,7 @@ async fn nothing_kept_for_another_run_is_used() {
         ("caller", december),
         ("kind of caller", after_fixes),
         ("rule", other_rule),
+        ("scope of a rule", other_scope),
         ("files", more_files),
         ("model", other_model),
         ("library", other_library),
@@ -213,4 +218,52 @@ async fn without_a_folder_nothing_is_kept_inside_another_run_either() {
     })
     .await;
     assert_eq!(std::fs::read_dir(outer.path()).unwrap().count(), 0);
+}
+
+/// Git gives the same commit other line ends in a checkout that asks for them. The reviewer read
+/// other text there, so its parts are not used.
+#[tokio::test]
+async fn the_same_commit_with_other_line_ends_is_read_again() {
+    let project = Project::of_forty();
+    let dir = tempfile::tempdir().unwrap();
+    ask(&project, &dir).run(&Arc::new(paid(1.0))).await.unwrap();
+
+    let place = tempfile::tempdir().unwrap();
+    let (from, to) = (
+        project.dir.path().to_str().unwrap(),
+        place.path().join("crlf"),
+    );
+    let to_text = to.to_str().unwrap();
+    let clone = ["clone", "-q", "-c", "core.autocrlf=true", from, to_text];
+    crate::test_git::git(place.path(), &clone);
+    let text = std::fs::read_to_string(to.join(TWO[0])).unwrap();
+    assert!(text.contains("\r\n"), "{text:?}");
+    let mut elsewhere = ask(&project, &dir);
+    elsewhere.folder = to;
+    let reviewer = Arc::new(paid(1.0));
+    elsewhere.run(&reviewer).await.unwrap();
+    assert_eq!(reviewer.owed(), TWO);
+}
+
+/// A part that stopped at its turn limit is run in halves. What it opened before stays named.
+#[tokio::test]
+async fn a_part_that_was_cut_still_names_the_files_it_opened() {
+    const CONTEXT: &str = "src/part2/f25.rs";
+    let project = Project::of_forty();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ask = ask(&project, &dir);
+    ask.controls.finder_force_pieces = None;
+    let limit = AgentStop::TurnLimit("60 turns".to_string());
+    let first = Arc::new(Reviewer {
+        opens: vec![CONTEXT.to_string()],
+        stops: Some((TWO[1].to_string(), limit)),
+        ..paid(1.0)
+    });
+    ask.run(&first).await.unwrap();
+    let whole = ask.run(&Arc::new(paid(1.0))).await.unwrap();
+    assert!(whole.is_complete(), "{:?}", whole.failed);
+    let cut: Vec<_> = whole.parts.iter().filter(|p| !p.finished).collect();
+    assert_eq!(cut.len(), 1, "{:?}", whole.parts);
+    assert_eq!(cut[0].opened, [TWO[0], CONTEXT, TWO[1]]);
+    assert_eq!(whole.context_read, [CONTEXT]);
 }
