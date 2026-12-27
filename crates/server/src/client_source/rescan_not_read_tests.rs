@@ -304,17 +304,13 @@ async fn the_way_chosen_and_the_files_checked_are_those_of_the_repository() {
     for rule in rules {
         let was = cells_of(&before, rule).await;
         assert!(!was[1].is_empty() && !was[2].is_empty(), "{was:?}");
-        let first = cells_of(&rescanned[0], rule).await;
-        assert_eq!(first[..3], was[..3], "{rule}");
-        // The new README is one file more, of a kind that the rule does not cover.
         if rule == WAYS {
             assert!(
                 was[3].contains("Checked 5 of 9 files (all files)"),
                 "{was:?}"
             );
-            let now = "Checked 5 of 10 files (all files)";
-            assert!(first[3].contains(now), "{first:?}");
         }
+        assert_eq!(cells_of(&rescanned[0], rule).await, was, "{rule}");
     }
     let gone = cells_of(&rescanned[2], WAYS).await;
     assert!(gone[2].starts_with("src/b.test.ts:"), "{gone:?}");
