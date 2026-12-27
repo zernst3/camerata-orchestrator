@@ -612,6 +612,51 @@ fn a_shortened_quote_never_joins_two_statements() {
     assert!(passed.is_empty(), "not held: {passed:#?}");
 }
 
+/// The findings before and after: every one is still there with its rule, its place and its
+/// severity. Only the correct shortened quote is no longer held.
+#[test]
+fn a_shortened_quote_loses_or_lowers_no_finding() {
+    let quotes = [
+        (
+            "await orders.destroy({ where: { id: order.id }, force: true, hooks: false });",
+            false,
+        ),
+        (
+            "await orders.destroy({ ... force: true, hooks: false });",
+            false,
+        ),
+        (
+            "await orders.destroy({ ... force: true, cascade: true });",
+            true,
+        ),
+        ("await orders.destroy({ ... });", true),
+    ];
+    for severity in ["critical", "high", "medium", "low"] {
+        let before: Vec<Finding> = (quotes.iter())
+            .map(|(quote, _)| Finding {
+                severity: severity.to_string(),
+                ..row("a.txt", 43, quote)
+            })
+            .collect();
+        let mut after = before.clone();
+        let files = [("a.txt".to_string(), at_line(40, ROUTE))];
+        verify_evidence(&mut after, &files, None);
+        let of = |rows: &[Finding]| -> Vec<(String, usize, String, String)> {
+            (rows.iter())
+                .map(|f| {
+                    let (rule, detail) = (f.rule_id.clone(), f.detail.clone());
+                    (rule, f.line, f.severity.clone(), detail)
+                })
+                .collect()
+        };
+        assert_eq!(of(&after), of(&before), "{severity}");
+        for (f, (quote, held)) in after.iter().zip(quotes) {
+            let is_held = f.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE);
+            assert_eq!(is_held, held, "{severity}, {quote}");
+        }
+    }
+}
+
 // ── Several places with the same lines ──────────────────────────────────────────────────────
 
 const GRANT: &str =
