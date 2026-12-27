@@ -160,9 +160,10 @@ worth a test:
 
 | what | result |
 | --- | --- |
-| unit tests of the server crate | UNITLINE |
+| unit tests of the server crate | 10,409 pass, 4 fail, 6 are ignored by the repository |
 | unit tests of the command line crate | 561 passed |
 | integration tests of both crates, 182 programs | all pass (926 tests) |
+| rules, secrets, api-types and ui-core (not touched) | all pass (2,644 tests) |
 | `cargo fmt --check` | clean |
 
 The four that fail here also fail at the base in the same container: they need another home directory than `/root`, a
