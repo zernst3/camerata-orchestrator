@@ -552,6 +552,118 @@ fn a_preview_row_that_quotes_code_that_is_not_there_is_still_held() {
     assert!(marked(&rows[0]));
 }
 
+// ---- the words of our own checks are no quotation ---------------------------------------------
+
+/// Two tables with no Row Level Security, named without their schema as migrations do.
+fn migration() -> Vec<(String, String)> {
+    vec![(
+        "supabase/migrations/0001_init.sql".to_string(),
+        "create table profiles (id uuid primary key, email text);\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\
+         create table invoices (id uuid primary key, owner_id uuid, total int);\n"
+            .to_string(),
+    )]
+}
+
+/// What the real check says about [`migration`].
+fn check_rows() -> Vec<Finding> {
+    let mut rows: Vec<Finding> = crate::onboard::audit_architectural(
+        "acme/api",
+        &migration(),
+        &std::collections::HashSet::from(["SUPABASE-RLS-ENABLED-1"]),
+        camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+    )
+    .into_iter()
+    .filter(|f| f.rule_id == "SUPABASE-RLS-ENABLED-1")
+    .collect();
+    rows.sort_by_key(|f| f.line);
+    rows
+}
+
+/// The check names the table with its schema, the file does not. The check read the file, so the
+/// row was held although nothing was missing.
+#[test]
+fn a_check_that_names_its_object_in_its_own_words_is_not_held() {
+    let mut rows = check_rows();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].snippet, "public.profiles");
+    let before = rows.clone();
+    let counts = verify_evidence(&mut rows, &migration(), None);
+    assert_eq!(rows, before);
+    assert_eq!((counts.exempt, counts.unverified), (2, 0));
+}
+
+/// The same when one of the two rows was folded into the other.
+#[test]
+fn a_folded_place_with_the_words_of_a_check_does_not_hold_its_row() {
+    let rows = check_rows();
+    let mut row = rows[0].clone();
+    let (path, rule) = (rows[1].path.as_str(), rows[1].rule_id.as_str());
+    let folded = |line, snippet: &str| {
+        MergedLocation::site("acme/api", path, line, rule, snippet, false)
+            .with_rating("high", "A table is open to everyone")
+    };
+    let det = DeterministicRules::of([rule]);
+    let held = |f: &Finding, det: &DeterministicRules| {
+        let mut rows = vec![f.clone()];
+        verify_evidence_with(&mut rows, &migration(), None, det);
+        marked(&rows[0])
+    };
+    row.also_locations = vec![folded(rows[1].line, &rows[1].snippet)];
+    assert!(!held(&row, &det));
+    // A tool's message in place of a quote is its finding's headline.
+    row.also_locations = vec![folded(
+        rows[1].line,
+        "A table is open to everyone who signs in",
+    )];
+    assert!(!held(&row, &det));
+    // Another table, another line, other words: held. So is a rule that no check judges.
+    for (line, snippet) in [
+        (rows[1].line, "public.payments"),
+        (rows[0].line, "public.invoices"),
+        (rows[1].line, "grant all on invoices"),
+    ] {
+        row.also_locations = vec![folded(line, snippet)];
+        assert!(held(&row, &det), "{line}: {snippet}");
+    }
+    row.also_locations = vec![folded(rows[1].line, &rows[1].snippet)];
+    assert!(held(&row, &DeterministicRules::none()));
+}
+
+/// The row about a waiver without a reason carries a fixed text.
+#[test]
+fn the_row_about_a_waiver_without_a_reason_is_not_held() {
+    let code = vec![(
+        "src/a.rs".to_string(),
+        "// camerata:allow SEC-NO-RAW-SQL-CONCAT-1\nlet a = 1;\n".to_string(),
+    )];
+    let mut rows = Vec::new();
+    crate::onboard::classify_repo_findings(&mut rows, "acme/api", &code);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].rule_id, crate::suppression::REASONLESS_RULE_ID);
+    verify_evidence(&mut rows, &code, None);
+    assert!(!marked(&rows[0]), "{:?}", rows[0].captures);
+}
+
+/// A row that says that a model wrote it is held to the file, whatever tool it names.
+#[test]
+fn a_model_row_that_looks_like_a_check_is_still_held() {
+    let mut row = check_rows().remove(0);
+    row.captures
+        .insert(MODEL_WRITTEN_CAPTURE.to_string(), "1".to_string());
+    assert_eq!(exemption(&row), None);
+    let mut rows = vec![row];
+    verify_evidence(&mut rows, &migration(), None);
+    assert!(marked(&rows[0]));
+}
+
+/// A check's row on a file that is not there is held all the same.
+#[test]
+fn the_words_of_a_check_do_not_excuse_a_missing_file() {
+    let mut rows = vec![check_rows().remove(0)];
+    verify_evidence(&mut rows, &files(), None);
+    assert!(marked(&rows[0]));
+}
+
 // ---- #546: a finding on a file the repo does not have is never passed unexamined ----
 
 fn missing(mut f: Finding) -> Finding {

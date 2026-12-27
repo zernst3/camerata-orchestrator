@@ -7027,7 +7027,11 @@ it without a reviewer decision (section 6c, check 7).
 
 Exempt kinds (`Exempt::ALL`, one list): a row with no snippet, a row that cites no line (line 0), an
 informational row (a convention, no convention or not assessed), a dependency advisory (its snippet is
-`package@version`) and an outside tool's row whose snippet is the tool's own message. The exemption is
+`package@version`) and an outside tool's row whose snippet is the tool's own message. One more case is
+found only by looking at the file: a row that one of our own checks wrote (`may_carry_check_words`), whose
+snippet stands nowhere near its line. Such a check puts the name of an object or a fixed text there when
+it has no code to quote, and it read the file itself, so nothing is missing. When its snippet is code, it is
+compared like any other quote. A row that a model wrote never gets this. The exemption is
 for the quote only: a row that cites a file that is not there is held even when exempt, and so is a
 model-written row on a file that exists but was not among the admitted files (the disk fallback is for
 deterministic rows only). A file that was not among the scanned files (over the scan's size cap, or

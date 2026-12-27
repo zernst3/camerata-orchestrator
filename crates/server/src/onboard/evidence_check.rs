@@ -166,6 +166,52 @@ pub fn exemption(f: &Finding) -> Option<Exempt> {
     None
 }
 
+/// Whether one of our own checks wrote `f`: a row of the architectural checks, whose snippet is the
+/// violation's `object`, or the row about a waiver without a reason. That snippet can be code from
+/// the file, and then it is looked for as any quote is. It can also be the check's own words: the
+/// name of the object it is about (`public.profiles` where the file says `create table profiles`) or
+/// a fixed text. The check read the file itself and gave the row its line, so nothing is missing
+/// when those words don't stand there. A row that also says a model wrote it is held to the file
+/// like any other.
+pub(crate) fn may_carry_check_words(f: &Finding) -> bool {
+    let own_check = f.preview
+        && f.preview_tool.as_deref() == Some(crate::onboard::architectural::ARCH_PREVIEW_TOOL);
+    (own_check || f.rule_id == crate::suppression::REASONLESS_RULE_ID)
+        && !f.captures.contains_key(MODEL_WRITTEN_CAPTURE)
+        && !crate::possible_false_positive::is_agent_row(f)
+}
+
+/// The same for a place that was folded into a row, which no longer says who wrote it. Asked only
+/// for a place under a rule that a check or a tool judges, and only when its snippet was not found:
+/// it is no quote when it repeats the headline of its own finding (a tool's message), or when it
+/// is the full name of an object (`public.profiles`) whose own name stands near the line.
+pub(crate) fn site_quote_is_own_words(
+    file: &IndexedFile<'_>,
+    site: &crate::onboard::MergedLocation,
+) -> bool {
+    let (snippet, headline) = (site.snippet.trim(), site.headline.trim());
+    if !headline.is_empty() && (snippet.starts_with(headline) || headline.starts_with(snippet)) {
+        return true;
+    }
+    let is_name = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    };
+    let Some((schema, object)) = snippet.split_once('.') else {
+        return false;
+    };
+    if !is_name(schema) || !is_name(object) || site.line == 0 {
+        return false;
+    }
+    let from = site.line.saturating_sub(EVIDENCE_WINDOW_LINES + 1);
+    let to = site.line + EVIDENCE_WINDOW_LINES;
+    lines_of(&file.text, &file.starts, from, to)
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .any(|word| word.eq_ignore_ascii_case(object))
+}
+
 /// Whether `f` is a row of an outside tool whose snippet is the tool's message: the scan builds a
 /// preview row's explanation from the message, then quotes the head of the same message as the
 /// snippet, so the snippet is a prefix of the detail. A snippet the tool really quoted from the
@@ -517,9 +563,10 @@ pub fn verify_evidence_with(
     let mut sources = Sources::new(files, root, det);
     let mut counts = EvidenceCheck::default();
     for f in findings.iter_mut() {
-        let row_exempt = exemption(f);
+        let kind_exempt = exemption(f);
+        let mut row_exempt = kind_exempt.is_some();
         let by_kind = matches!(
-            row_exempt,
+            kind_exempt,
             Some(Exempt::Informational | Exempt::DependencyAdvisory)
         );
         let mut failed_sites = if by_kind {
@@ -543,18 +590,15 @@ pub fn verify_evidence_with(
                 .any(|s| site_is_checkable(s, &f.repo));
         // An exempt row has no quote to look for, but a file it cites that does not exist is
         // held all the same: the exemption never lets a missing file pass unexamined.
-        let primary_why = if row_exempt.is_some() {
+        row_exempt = row_exempt || is_own_words_of_a_check(f, &mut sources);
+        let primary_why = if row_exempt {
             file_problem(&f.path, is_model_written(f, sources.det), &sources)
         } else {
             primary_unverified_reason(f, &mut sources)
         };
         // A row exempt for its own snippet (none, or no cited line) is still checked when it
         // carries absorbed sites that have snippets of their own, or cites a missing file.
-        if row_exempt.is_some()
-            && primary_why.is_none()
-            && !sites_checked
-            && failed_sites.is_empty()
-        {
+        if row_exempt && primary_why.is_none() && !sites_checked && failed_sites.is_empty() {
             counts.exempt += 1;
             continue;
         }
@@ -715,6 +759,15 @@ pub(crate) fn is_marked_model_written(f: &Finding) -> bool {
         || crate::possible_false_positive::is_agent_row(f)
 }
 
+/// Whether the snippet of `f` is the own words of the check that wrote the row
+/// ([`may_carry_check_words`]): it doesn't stand near the line that the check gave.
+fn is_own_words_of_a_check(f: &Finding, sources: &mut Sources<'_>) -> bool {
+    may_carry_check_words(f)
+        && sources
+            .file(&f.path)
+            .is_some_and(|file| !snippet_near_line_indexed(file, &f.snippet, f.line))
+}
+
 /// Why the row's own snippet is unverified, or `None` when it is near its line.
 fn primary_unverified_reason(f: &mut Finding, sources: &mut Sources<'_>) -> Option<String> {
     // The disk fallback is for deterministic rows on files the scan left out (a secrets row on a
@@ -766,6 +819,8 @@ fn verify_sites(
             continue;
         }
         counts.site_checked += 1;
+        let judged_by_a_check =
+            sources.det.contains(&site.rule_id) && !is_model_id(&site.rule_id, sources.det);
         let found = match sources.file(&site.path) {
             None => false,
             Some(file) => {
@@ -779,6 +834,7 @@ fn verify_sites(
                         site.line = place.start;
                     }
                     snippet_near_line_indexed(file, &site.snippet, site.line)
+                        || (judged_by_a_check && site_quote_is_own_words(file, site))
                 }
             }
         };
