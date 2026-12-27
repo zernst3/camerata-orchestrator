@@ -119,6 +119,14 @@ fn pdf_without_clock(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The minute a package says it was made.
+fn package_made_on(export: &Path) -> String {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&entries(export)["manifest.json"]).unwrap();
+    let made_on = manifest["inspection"]["package_made_on"].as_str();
+    made_on.expect("the manifest says when").to_string()
+}
+
 /// A fresh run, the reload of its saved report and the export rendered from it, compared with the
 /// export the run wrote: the reloaded report, sealed again as the app seals a stored report,
 /// renders every member of the export, the PDF included. The repository holds the deep Rust file
@@ -153,6 +161,9 @@ async fn reload_and_render() {
             .with_models_from(&reloaded.provenance),
     );
     options.client_name = "Example Client Ltd".to_string();
+    // The report states the minute the package was made, compressed inside the PDF. The second
+    // package is made for the minute of the first, so the two can be compared.
+    options.package_made_on = package_made_on(&export);
     let sealed = reloaded.seal();
     let dispositions = std::collections::HashMap::new();
     let package = camerata_server::release_gate::build_product_package(
