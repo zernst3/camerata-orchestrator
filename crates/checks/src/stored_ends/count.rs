@@ -1,10 +1,14 @@
 //! The loose ends and their pairs. Nothing here says that something is wrong.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::form::{Act, NotCounted, Store, StoredEnds};
 use crate::client_server::Place;
 use crate::ends_shared::spot;
+
+/// The most pairs that are listed. With many loose ends each stands beside each, and nobody reads
+/// that. The rest is counted.
+const MAX_PAIRS: usize = 1_000;
 
 /// What is missing at the other end of a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +57,11 @@ pub struct Count {
     /// Keys that the code writes and reads.
     pub both_ends: usize,
     pub loose: Vec<LooseEnd>,
-    /// Every pair, the likest first. The two stores of the browser count as one here.
+    /// The pairs, the likest first, at most a thousand. The two stores of the browser count as one
+    /// here.
     pub pairs: Vec<Pair>,
+    /// Pairs that are not in the list.
+    pub more_pairs: usize,
     pub not_counted: Vec<NotCounted>,
 }
 
@@ -84,9 +91,21 @@ pub fn count(ends: &StoredEnds) -> Count {
         };
         place.get_or_insert_with(|| one.place.clone());
     }
+    // Only a key with a gap can meet one that is written in another way.
+    let (with_gap, plain): (Vec<_>, Vec<_>) =
+        keys.iter().partition(|((_, key), _)| key.contains("{}"));
     let has = |(store, key): (Store, &str), is: &dyn Fn(&Ends) -> bool| {
-        keys.iter()
-            .any(|((s, k), ends)| *s == store && meets(k, key) && is(ends))
+        let same = known.get(&(store, key)).map(|at| &keys[*at].1);
+        let others = match key.contains("{}") {
+            true => &[&with_gap[..], &plain[..]][..],
+            false => &[&with_gap[..]][..],
+        };
+        same.is_some_and(is)
+            || others.iter().copied().flatten().any(|((s, k), ends)| {
+                #[cfg(test)]
+                crate::ends_shared::steps::add(1);
+                *s == store && meets(k, key) && is(ends)
+            })
     };
     let mut found = Count {
         keys: keys.len(),
@@ -122,27 +141,95 @@ pub fn count(ends: &StoredEnds) -> Count {
                 .extend(first.map(|(side, place)| loose(side, place)));
         }
     }
-    for other in found.loose.iter().filter(|l| l.side != Side::Written) {
-        let written: Vec<&LooseEnd> = match other.side {
-            Side::Removed => never_removed.iter().collect(),
-            _ => {
-                let written = found.loose.iter();
-                written.filter(|l| l.side == Side::Written).collect()
-            }
-        };
-        let is_cookie = |end: &LooseEnd| end.store == Store::Cookie;
-        for written in written {
-            if is_cookie(written) == is_cookie(other) {
-                found.pairs.push(Pair {
-                    alike: alike(&written.key, &other.key),
-                    written: written.clone(),
-                    other: other.clone(),
-                });
-            }
+    let written: Vec<&LooseEnd> = {
+        let loose = found.loose.iter();
+        loose.filter(|l| l.side == Side::Written).collect()
+    };
+    let never_removed: Vec<&LooseEnd> = never_removed.iter().collect();
+    let (written, never_removed) = (Written::new(&written), Written::new(&never_removed));
+    let others = found.loose.iter().filter(|l| l.side != Side::Written);
+    let others: Vec<(&LooseEnd, &Written<'_>)> = others
+        .map(|other| match other.side {
+            Side::Removed => (other, &never_removed),
+            _ => (other, &written),
+        })
+        .collect();
+    let all: usize = others
+        .iter()
+        .map(|(other, by)| by.beside(other).len())
+        .sum();
+    // The ones that look alike first, so that none of them is cut before one that does not.
+    let alike = others.iter().flat_map(|(other, by)| by.like(other));
+    let mut pairs: Vec<Pair> = alike.take(MAX_PAIRS).collect();
+    pairs.sort_by_key(|pair| pair.alike);
+    let unlike = others.iter().flat_map(|(other, by)| by.unlike(other));
+    pairs.extend(unlike.take(MAX_PAIRS - pairs.len()));
+    found.more_pairs = all - pairs.len();
+    found.pairs = pairs;
+    found
+}
+
+/// The keys that are written, for finding those that go with another.
+struct Written<'a> {
+    cookies: Vec<&'a LooseEnd>,
+    in_browser: Vec<&'a LooseEnd>,
+    /// By the store being a cookie or not, and by the letters of the key alone.
+    by_letters: HashMap<(bool, String), Vec<&'a LooseEnd>>,
+}
+
+fn is_cookie(end: &LooseEnd) -> bool {
+    end.store == Store::Cookie
+}
+
+impl<'a> Written<'a> {
+    fn new(all: &[&'a LooseEnd]) -> Self {
+        let mut by_letters: HashMap<_, Vec<&LooseEnd>> = HashMap::new();
+        for end in all {
+            let key = (is_cookie(end), letters(&end.key));
+            by_letters.entry(key).or_default().push(end);
+        }
+        let (cookies, in_browser) = all.iter().copied().partition(|end| is_cookie(end));
+        Written {
+            cookies,
+            in_browser,
+            by_letters,
         }
     }
-    found.pairs.sort_by_key(|pair| pair.alike);
-    found
+
+    fn beside(&self, other: &LooseEnd) -> &[&'a LooseEnd] {
+        match is_cookie(other) {
+            true => &self.cookies,
+            false => &self.in_browser,
+        }
+    }
+
+    /// The pairs of `other` with a key that looks like it.
+    fn like<'b>(&'b self, other: &'b LooseEnd) -> impl Iterator<Item = Pair> + use<'a, 'b> {
+        let key = (is_cookie(other), letters(&other.key));
+        let found = self.by_letters.get(&key).into_iter().flatten();
+        found.map(|written| Pair::new(written, other))
+    }
+
+    /// The pairs of `other` with every other key.
+    fn unlike<'b>(&'b self, other: &'b LooseEnd) -> impl Iterator<Item = Pair> + use<'a, 'b> {
+        let own = letters(&other.key);
+        let found = self.beside(other).iter();
+        found
+            .filter(move |written| letters(&written.key) != own)
+            .map(|written| Pair::new(written, other))
+    }
+}
+
+impl Pair {
+    fn new(written: &LooseEnd, other: &LooseEnd) -> Self {
+        #[cfg(test)]
+        crate::ends_shared::steps::add(1);
+        Pair {
+            alike: alike(&written.key, &other.key),
+            written: written.clone(),
+            other: other.clone(),
+        }
+    }
 }
 
 /// Whether two keys may be the same one: equal, or one is a text that the other can become.
@@ -176,14 +263,16 @@ fn becomes(key: &str, text: &str) -> bool {
     true
 }
 
+/// A key without capitals and without the signs between its words.
+fn letters(key: &str) -> String {
+    let letters = key.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
 fn alike(one: &str, other: &str) -> Alike {
-    let bare = |key: &str| -> String {
-        let signs = key.chars().filter(|c| c.is_alphanumeric());
-        signs.flat_map(char::to_lowercase).collect()
-    };
     if one == other {
         Alike::OtherStore
-    } else if bare(one) == bare(other) {
+    } else if letters(one) == letters(other) {
         Alike::Spelling
     } else {
         Alike::No
@@ -196,8 +285,12 @@ impl Count {
         let mut lines = Vec::new();
         if self.keys > 0 {
             let keys = if self.keys == 1 { "key" } else { "keys" };
+            let more = match self.more_pairs {
+                0 => String::new(),
+                more => format!(" {more} more pairs of loose ends are not listed."),
+            };
             lines.push(format!(
-                "Stored data: {} {keys}, {} with both ends. What stands inside a value is not looked at.",
+                "Stored data: {} {keys}, {} with both ends. What stands inside a value is not looked at.{more}",
                 self.keys, self.both_ends
             ));
         }
@@ -256,6 +349,55 @@ impl Count {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn many(size: usize) -> StoredEnds {
+        let one = |act, key: String| crate::stored_ends::form::StoredUse {
+            store: Store::Local,
+            act,
+            key,
+            place: Place {
+                file: "a.ts".to_string(),
+                line: 1,
+                end_line: 1,
+            },
+        };
+        // The last one that is written is meant by the last one that is read.
+        let keys = (0..size).flat_map(|n| {
+            let name = if n + 1 == size {
+                "last_one".to_string()
+            } else {
+                format!("w{n}")
+            };
+            let read = if n + 1 == size {
+                "lastOne".to_string()
+            } else {
+                format!("r{n}")
+            };
+            [one(Act::Write, name), one(Act::Read, read)]
+        });
+        StoredEnds {
+            uses: keys.collect(),
+            ..StoredEnds::default()
+        }
+    }
+
+    #[test]
+    fn many_loose_ends_are_counted_and_not_each_paired_with_each() {
+        let found = count(&many(1_500));
+        assert_eq!((found.keys, found.loose.len()), (3_000, 3_000));
+        assert_eq!(found.pairs.len(), MAX_PAIRS);
+        assert_eq!(found.pairs.len() + found.more_pairs, 1_500 * 1_500);
+        // The likest is there, however late it comes.
+        assert_eq!(found.pairs[0].alike, Alike::Spelling);
+        assert_eq!(found.pairs[0].other.key, "lastOne");
+        assert!(found.lines()[0].ends_with("2249000 more pairs of loose ends are not listed."));
+        let few = count(&many(20));
+        assert_eq!((few.pairs.len(), few.more_pairs), (400, 0));
+        assert!(few.lines()[0].ends_with("is not looked at."));
+        crate::ends_shared::steps::at_most_evenly(1_500, |size| {
+            count(&many(size));
+        });
+    }
 
     #[test]
     fn a_key_with_a_gap_meets_what_it_can_become() {

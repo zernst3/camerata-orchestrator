@@ -6,6 +6,7 @@
 
 mod names;
 mod scopes;
+mod upward;
 mod uses;
 
 use std::cell::RefCell;
@@ -208,13 +209,14 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
 impl<'t> File<'t> {
     fn new(path: &'t str, source: &'t str, tree: &'t Tree) -> Self {
         let nodes = descendants(tree.root_node());
+        let scopes = Scopes::of(&nodes, source);
         let mut names: HashMap<&'t str, Vec<Node<'t>>> = HashMap::new();
         let mut stars = Vec::new();
         for node in &nodes {
             match node.kind() {
                 "identifier" => names.entry(text(*node, source)).or_default().push(*node),
                 "wildcard_import" => {
-                    let from = node.parent();
+                    let from = scopes.upward.up(*node);
                     let module = from.and_then(|from| from.child_by_field_name("module_name"));
                     stars.push(module.map_or("", |m| text(m, source)).to_string());
                 }
@@ -225,7 +227,7 @@ impl<'t> File<'t> {
             path,
             source,
             names,
-            scopes: Scopes::of(&nodes, source),
+            scopes,
             stars,
             nodes,
         }
@@ -233,6 +235,15 @@ impl<'t> File<'t> {
 
     fn text(&self, node: Node<'_>) -> &'t str {
         text(node, self.source)
+    }
+
+    fn up(&self, node: Node<'t>) -> Option<Node<'t>> {
+        self.scopes.upward.up(node)
+    }
+
+    /// The innermost node around `node`, or itself, that has one of these kinds.
+    fn above(&self, node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
+        self.scopes.upward.above(node, kinds)
     }
 
     fn is_broken(&self) -> bool {
@@ -294,18 +305,6 @@ fn made_by(class: &str) -> Option<Part> {
         name if name.ends_with("Manager") => Some(Part::Server),
         _ => None,
     }
-}
-
-/// The innermost node around `node`, or itself, that has one of these kinds.
-fn above<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
-    let mut at = Some(node);
-    while let Some(node) = at {
-        if kinds.contains(&node.kind()) {
-            return Some(node);
-        }
-        at = node.parent();
-    }
-    None
 }
 
 /// The arguments by place, and those with a name.
@@ -407,8 +406,9 @@ impl<'t> Walk<'t> {
         }
         self.importers = importers;
         self.has_namespaces = self.files.iter().any(|file| {
-            let is_named = |node: &Node<'_>| {
-                let up = node.parent().filter(|up| up.kind() == "keyword_argument");
+            let is_named = |node: &Node<'t>| {
+                let up = file.up(*node);
+                let up = up.filter(|up| up.kind() == "keyword_argument");
                 up.is_some_and(|up| up.child_by_field_name("name") == Some(*node))
             };
             let given = file.names.get("namespace");

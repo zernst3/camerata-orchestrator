@@ -229,6 +229,67 @@ fn what_is_not_read_hides_the_other_end() {
     );
 }
 
+/// One topic for each record: the fixed part of its name says whether another text may send on it.
+#[test]
+fn a_sender_that_is_not_read_hides_a_channel_for_each_record() {
+    let listener = |channel: &str| {
+        format!("import {{ supabase }} from \"../lib/supabase\";\nexport const listen = (id, reload) =>\n  supabase.channel(`{channel}`).on(\"broadcast\", {{ event: \"INSERT\" }}, reload).subscribe();\n")
+    };
+    // Another message has both its ends in the code.
+    let kitchen = screen("kitchen", "meal_ready");
+    let with = |extra: &[(&str, &str)]| {
+        let base = [
+            CLIENT,
+            ("app/ready.ts", SENDER),
+            ("app/Kitchen.tsx", &kitchen[..]),
+        ];
+        repo(&[&base, extra].concat())
+    };
+    let sql = |topic: &str| {
+        format!("create function tell() returns trigger as $$\nbegin\n  perform realtime.broadcast_changes({topic}, tg_op, tg_op, tg_table_name, tg_table_schema, new, old);\n  return new;\nend $$ language plpgsql;\n")
+    };
+    let python = |topic: &str| {
+        format!("import httpx\ndef tell(id, kind):\n    body = {{\"messages\": [{{\"topic\": {topic}, \"event\": kind, \"payload\": {{}}}}]}}\n    httpx.post(URL, json=body)\n")
+    };
+    for (channel, path, text) in [
+        (
+            "topic:${id}",
+            "supabase/migrations/1.sql",
+            sql("'topic:' || new.id"),
+        ),
+        (
+            "room${id}",
+            "supabase/migrations/1.sql",
+            sql("'room' || new.id"),
+        ),
+        (
+            "${id}:orders",
+            "supabase/migrations/1.sql",
+            sql("new.id || ':orders'"),
+        ),
+        ("topic:${id}", "tell.py", python("f\"topic:{id}\"")),
+        ("topic:${id}", "tell.py", python("\"topic:\" + id")),
+    ] {
+        let app = listener(channel);
+        with(&[("app/list.ts", &app), (path, &text)])
+            .is_not_compared("app/list.ts:3 Receives", &format!("{path}:3"));
+    }
+    // Another channel hides nothing.
+    for (channel, path, text) in [
+        (
+            "topic:${id}",
+            "supabase/migrations/1.sql",
+            sql("'orders:' || new.id"),
+        ),
+        ("room${id}", "supabase/migrations/1.sql", sql("'rooms'")),
+        ("topic:${id}", "tell.py", python("\"subtopic:\" + id")),
+    ] {
+        let app = listener(channel);
+        let seen = with(&[("app/list.ts", &app), (path, &text)]);
+        assert_eq!(seen.differences().len(), 1, "{text}");
+    }
+}
+
 #[test]
 fn names_that_are_built_at_run_time_are_not_compared() {
     let listener = screen("kitchen", "meal_ready");

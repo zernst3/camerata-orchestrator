@@ -2,6 +2,7 @@
 //! and handed to another package there. The text itself stands only once, so each such use counts
 //! as if the text stood in its place.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::code::Code;
@@ -24,8 +25,13 @@ pub(super) enum By {
     Unread(usize, usize),
 }
 
+/// What was found for the places of an expression, so that a long one is climbed only once.
+pub(super) type Climbed = RefCell<HashMap<At, bool>>;
+
 struct Walk<'c, 'p, 's> {
     code: &'c Code<'p, 's>,
+    /// Whether the name of an end was read from the expression that a place stands in.
+    parts_of_ends: Climbed,
     /// The names that stand for a text or for something that holds texts.
     names: HashMap<At, Vec<(FileId, Scoped<'s>)>>,
     /// Where code that isn't read uses a name, by the key that follows.
@@ -51,6 +57,7 @@ pub(super) fn uses(code: &Code<'_, '_>) -> Vec<Used> {
     }
     let mut walk = Walk {
         code,
+        parts_of_ends: Climbed::default(),
         names,
         elsewhere: HashMap::new(),
         open: Vec::new(),
@@ -67,6 +74,11 @@ pub(super) fn uses(code: &Code<'_, '_>) -> Vec<Used> {
 }
 
 impl<'s> Walk<'_, '_, 's> {
+    fn is_part_of_an_end(&self, at: At) -> bool {
+        let code = self.code;
+        code.up_to_its_call(at, &self.parts_of_ends, |at| code.is_read_as_an_end(at))
+    }
+
     fn hold(&mut self, holder: At, keys: Vec<&'s str>, text: At) {
         if self.seen.insert((holder, (keys.clone(), text))) {
             self.open.push((holder, (keys, text)));
@@ -148,7 +160,7 @@ impl<'s> Walk<'_, '_, 's> {
             "import_specifier" | "import_clause" | "namespace_import" | "type_query"
         ) || tree.child(up, "name") == Some(place.node)
             || self.code.is_in_type(place);
-        if !is_no_use && !self.code.is_part_of_an_end(place) && !self.code.is_only_logged(place) {
+        if !is_no_use && !self.is_part_of_an_end(place) && !self.code.is_only_logged(place) {
             self.goes_into(place, keys, text, true);
         }
     }
@@ -269,17 +281,12 @@ impl<'s> Walk<'_, '_, 's> {
 }
 
 impl Code<'_, '_> {
-    /// Whether the name of an end was read from the expression that a place stands in.
-    fn is_part_of_an_end(&self, at: At) -> bool {
-        self.up_to_its_call(at, |at| self.is_read_as_an_end(at))
-    }
-
     /// `console.log(EVENTS.paid)` sends nothing.
     pub(super) fn is_only_logged(&self, at: At) -> bool {
         let Some(module) = self.program.module(at.file) else {
             return false;
         };
-        self.up_to_its_call(at, |at| {
+        self.up_to_its_call(at, &self.only_logged, |at| {
             let up = module.tree.parent(at.node);
             let call = At {
                 node: module.tree.parent(up),
@@ -293,31 +300,46 @@ impl Code<'_, '_> {
     }
 
     fn is_in_type(&self, at: At) -> bool {
-        self.up_to_its_call(at, |at| {
+        self.up_to_its_call(at, &self.in_types, |at| {
             matches!(self.program.kind(at), "type_query" | "type_annotation")
         })
     }
 
     /// Whether `is` holds for the place or for an expression around it, up to the argument it is
     /// part of.
-    pub(super) fn up_to_its_call(&self, mut at: At, is: impl Fn(At) -> bool) -> bool {
+    pub(super) fn up_to_its_call(
+        &self,
+        mut at: At,
+        known: &Climbed,
+        is: impl Fn(At) -> bool,
+    ) -> bool {
         let Some(tree) = self.program.module(at.file).map(|m| &m.tree) else {
             return false;
         };
-        loop {
-            let up = tree.parent(at.node);
-            if is(at) {
-                return true;
+        let mut climbed = Vec::new();
+        let found = loop {
+            if let Some(known) = known.borrow().get(&at) {
+                break *known;
             }
+            climbed.push(at);
+            if is(at) {
+                break true;
+            }
+            let up = tree.parent(at.node);
             let kind = tree.kind(up);
             if up == at.node
                 || kind == "arguments"
                 || kind.ends_with("statement")
                 || is_function(kind)
             {
-                return false;
+                break false;
             }
             at.node = up;
-        }
+        };
+        // What holds around a place holds for it as well.
+        known
+            .borrow_mut()
+            .extend(climbed.into_iter().map(|at| (at, found)));
+        found
     }
 }

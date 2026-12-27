@@ -10,6 +10,7 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Value};
 use crate::message_ends::branches::LOGS;
 use crate::message_ends::code::Code;
+use crate::message_ends::constants::Climbed;
 
 /// What a statement of SQL begins with.
 const SQL: &[&str] = &[
@@ -119,11 +120,11 @@ pub(super) fn logs(code: &Code<'_, '_>) -> HashSet<At> {
 
 /// Whether a text is the label of a log (`createLogger("mail")`, `pino({ name: "mail" })`) or a
 /// line in it.
-pub(super) fn is_log(code: &Code<'_, '_>, logs: &HashSet<At>, at: At) -> bool {
+pub(super) fn is_log(code: &Code<'_, '_>, logs: &HashSet<At>, known: &Climbed, at: At) -> bool {
     if logs.is_empty() {
         return false;
     }
-    code.up_to_its_call(at, |at| {
+    code.up_to_its_call(at, known, |at| {
         let Some(call) = code.handed_to(at) else {
             return false;
         };

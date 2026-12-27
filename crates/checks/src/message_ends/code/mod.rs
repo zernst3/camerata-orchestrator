@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::constants::Climbed;
 use super::form::{End, Gap, OtherEnd, Road, Side};
 use super::pattern::{Pattern, Piece};
 use super::reach::Elsewhere;
@@ -182,6 +183,8 @@ pub(super) struct Code<'p, 's> {
     calls_of: CallsByFunction,
     /// The texts, keys and expressions that an end or a channel was read from.
     read: RefCell<HashSet<At>>,
+    pub(super) only_logged: Climbed,
+    pub(super) in_types: Climbed,
     packages: &'p [Package],
 }
 
@@ -201,6 +204,8 @@ impl<'p, 's> Code<'p, 's> {
             callers: RefCell::default(),
             calls_of: CallsByFunction::default(),
             read: RefCell::default(),
+            only_logged: Climbed::default(),
+            in_types: Climbed::default(),
             packages,
         }
     }

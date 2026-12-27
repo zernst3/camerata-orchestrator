@@ -4,15 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use super::above;
+use super::upward::{Upward, COMPREHENSIONS};
 use crate::extract::ecma_walk::{named_children, text};
-
-const COMPREHENSIONS: &[&str] = &[
-    "list_comprehension",
-    "set_comprehension",
-    "dictionary_comprehension",
-    "generator_expression",
-];
 
 /// A part of a file with names of its own by its first byte, or the whole file.
 pub(super) type Scope = Option<usize>;
@@ -32,6 +25,7 @@ pub(super) type Import<'t> = (String, Option<&'t str>);
 
 #[derive(Default)]
 pub(super) struct Scopes<'t> {
+    pub(super) upward: Upward<'t>,
     given: HashMap<(Scope, &'t str), Vec<Given<'t>>>,
     /// What a name is imported as.
     imports: HashMap<(Scope, &'t str), Import<'t>>,
@@ -44,14 +38,19 @@ pub(super) struct Scopes<'t> {
 
 impl<'t> Scopes<'t> {
     pub(super) fn of(nodes: &[Node<'t>], source: &'t str) -> Self {
-        let mut found = Scopes::default();
+        let mut found = Scopes {
+            upward: nodes
+                .first()
+                .map_or_else(Upward::default, |root| Upward::of(*root)),
+            ..Scopes::default()
+        };
         for node in nodes {
             let known = match node.kind() {
                 "global_statement" => &mut found.globals,
                 "nonlocal_statement" => &mut found.outer,
                 _ => continue,
             };
-            if let Some(around) = around(*node) {
+            if let Some(around) = found.upward.scope(*node) {
                 let names = named_children(*node).into_iter();
                 known.extend(names.map(|name| (around.start_byte(), text(name, source))));
             }
@@ -81,7 +80,8 @@ impl<'t> Scopes<'t> {
             "function_definition" | "class_definition" => {
                 names.extend(field("name"));
                 let is_class = node.kind() == "class_definition";
-                if let (true, None, Some(name)) = (is_class, around(node), field("name")) {
+                if let (true, None, Some(name)) = (is_class, self.upward.scope(node), field("name"))
+                {
                     let name = text(name, source);
                     self.classes.insert(name, node.start_byte());
                 }
@@ -90,7 +90,7 @@ impl<'t> Scopes<'t> {
             "lambda" => self.take_parameters(node, source),
             "for_in_clause" => {
                 // The names of a comprehension are its own.
-                let scope = node.parent().map(|up| up.start_byte());
+                let scope = self.upward.up(node).map(|up| up.start_byte());
                 for name in field("left").into_iter().flat_map(targets) {
                     self.add(scope, text(name, source), Given::Other);
                 }
@@ -103,8 +103,12 @@ impl<'t> Scopes<'t> {
                     "import_from_statement",
                     "decorator",
                 ];
-                let is_of_case = above(node, &kinds).is_some_and(|up| up.kind() == kinds[0]);
-                let is_class = node.parent().is_some_and(|up| up.kind() == "class_pattern");
+                let is_of_case = self
+                    .upward
+                    .above(node, &kinds)
+                    .is_some_and(|up| up.kind() == kinds[0]);
+                let up = self.upward.up(node);
+                let is_class = up.is_some_and(|up| up.kind() == "class_pattern");
                 if let ([name], true, false) =
                     (named_children(node).as_slice(), is_of_case, is_class)
                 {
@@ -171,7 +175,7 @@ impl<'t> Scopes<'t> {
 
     /// The scope that a statement gives a name in.
     fn home(&self, node: Node<'t>, name: &str) -> Scope {
-        let mut at = around(node);
+        let mut at = self.upward.scope(node);
         while let Some(scope) = at {
             let start = scope.start_byte();
             if self.globals.contains(&(start, name)) {
@@ -180,14 +184,14 @@ impl<'t> Scopes<'t> {
             if !COMPREHENSIONS.contains(&scope.kind()) && !self.outer.contains(&(start, name)) {
                 return Some(start);
             }
-            at = around(scope);
+            at = self.upward.scope(scope);
         }
         None
     }
 
     /// The scope whose name an identifier is: a function, a class, or the file.
     pub(super) fn around(&self, node: Node<'t>, name: &str) -> Option<Node<'t>> {
-        let mut at = around(node);
+        let mut at = self.upward.scope(node);
         let mut is_first = true;
         while let Some(scope) = at {
             let start = scope.start_byte();
@@ -201,7 +205,7 @@ impl<'t> Scopes<'t> {
                 return Some(scope);
             }
             is_first = false;
-            at = around(scope);
+            at = self.upward.scope(scope);
         }
         None
     }
@@ -214,6 +218,10 @@ impl<'t> Scopes<'t> {
         first: &str,
         whole: &'t str,
     ) -> Option<(&Import<'t>, bool)> {
+        // What a call gives is no name, and its text may be long.
+        if node.kind() != "identifier" {
+            return None;
+        }
         let scope = self.around(node, first).map(|scope| scope.start_byte());
         let own = self.imports.get(&(scope, whole)).map(|of| (of, true));
         own.or_else(|| Some((self.imports.get(&(None, whole))?, false)))
@@ -253,25 +261,6 @@ impl<'t> Scopes<'t> {
             _ => None,
         }
     }
-}
-
-/// The innermost part around a node that has names of its own. What stands in the head of a
-/// function or a class, like a default, belongs to the part around that.
-fn around(node: Node<'_>) -> Option<Node<'_>> {
-    let mut inner = node;
-    while let Some(up) = inner.parent() {
-        let is_it = match up.kind() {
-            "function_definition" | "class_definition" | "lambda" => {
-                up.child_by_field_name("body") == Some(inner)
-            }
-            kind => COMPREHENSIONS.contains(&kind),
-        };
-        if is_it {
-            return Some(up);
-        }
-        inner = up;
-    }
-    None
 }
 
 /// The names that a target or a parameter gives a value: `a, (b, *c)`, `a: str = "x"`.

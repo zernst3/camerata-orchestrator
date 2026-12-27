@@ -276,7 +276,19 @@ fn the_left_out_files_are_read_or_named() {
         ("blob.bin", "a\0b"),
         ("logo.png", "png"),
     ]);
-    std::os::unix::fs::symlink("a.ts", dir.path().join("src/link.ts")).unwrap();
+    let outside = folder(&[("b.ts", "export const b = 1;\n")]);
+    for (target, link) in [
+        // To a file, to a folder and to one that is named itself: nothing is hidden there.
+        ("a.ts", "src/link.ts"),
+        ("src", "lib"),
+        ("agreed.ts", "src/also_agreed.ts"),
+        ("nothing.ts", "src/dangling.ts"),
+        ("../blob.bin", "src/blob"),
+        (outside.path().join("b.ts").to_str().unwrap(), "src/out.ts"),
+        ("../..", "src/above.ts"),
+    ] {
+        std::os::unix::fs::symlink(target, dir.path().join(link)).unwrap();
+    }
     let mut found = read_local_repo_files(dir.path(), &Default::default()).unwrap();
     // As the walk leaves a file of the project's exclusion list.
     found.files.retain(|(path, _)| path != "src/agreed.ts");
@@ -294,10 +306,48 @@ fn the_left_out_files_are_read_or_named() {
     assert_eq!(
         missing,
         [
+            ("src/above.ts", "links are not followed"),
             ("src/agreed.ts", "excluded by agreement"),
-            ("src/link.ts", "links are not followed"),
+            ("src/dangling.ts", "links are not followed"),
+            ("src/out.ts", "links are not followed"),
         ]
     );
+}
+
+/// A link to a file of the repository, and a file without code that is no text, hide no fault.
+#[tokio::test]
+async fn a_link_inside_the_repository_and_an_example_of_settings_hide_nothing() {
+    let dir = folder(SHOP);
+    let on = MoreEnds {
+        messages: true,
+        schedules: true,
+        ai_tools: true,
+        stored_data: true,
+        ..MoreEnds::default()
+    };
+    let (_, before) = inspected(on, &[("acme/shop", dir.path())]).await;
+    assert!(before.iter().any(|l| l.contains("`send-reciept`")));
+    std::os::unix::fs::symlink("package.json", dir.path().join(".cursorrules")).unwrap();
+    std::fs::write(dir.path().join(".env.sample"), b"SHOP_NAME=Caf\xe9\n").unwrap();
+    let (_, after) = inspected(on, &[("acme/shop", dir.path())]).await;
+    assert_eq!(after, before);
+}
+
+/// The first never ends, so the clock of the machine decides nothing.
+#[tokio::test]
+async fn a_comparison_that_takes_too_long_says_so_and_holds_nothing_up() {
+    let (_open, never) = std::sync::mpsc::channel::<()>();
+    let stuck = move || {
+        let _ = never.recv();
+        Vec::new()
+    };
+    let found = within(Duration::from_millis(1), stuck).await;
+    assert_eq!(found, ["took too long, not compared."]);
+    let lines = || vec!["a line".to_string()];
+    assert_eq!(within(MAX_TIME, lines).await, ["a line"]);
+    let found = within(MAX_TIME, || panic!("a piece of {}", "client code")).await;
+    assert!(found[0].starts_with("not compared, because it failed: it crashed"));
+    assert!(!found[0].contains("client code"));
 }
 
 #[test]

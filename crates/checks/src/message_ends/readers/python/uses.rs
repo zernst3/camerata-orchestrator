@@ -54,12 +54,11 @@ impl<'t> Walk<'t> {
                 if !matches!(node.kind(), "identifier" | "attribute") {
                     continue;
                 }
-                let Some(up) = node.parent() else {
+                let Some(up) = self.files[at].up(node) else {
                     continue;
                 };
                 let is_part = up.kind() == "attribute" && node.kind() == "identifier";
-                let is_import = above(node, &["import_from_statement", "import_statement"]);
-                if is_part || is_import.is_some() {
+                if is_part || self.files[at].scopes.upward.is_in_import(node) {
                     continue;
                 }
                 let of = self.files[at].outside(node);
@@ -80,7 +79,7 @@ impl<'t> Walk<'t> {
         is_flask: bool,
         is_hidden: bool,
     ) {
-        let Some(up) = node.parent() else {
+        let Some(up) = self.files[at].up(node) else {
             return;
         };
         let is_called = up.kind() == "call" && up.child_by_field_name("function") == Some(node);
@@ -106,22 +105,24 @@ impl<'t> Walk<'t> {
             return self.goes_to(at, up, conn);
         }
         // `def register(sio: AsyncServer)`: whoever calls it, it gets a server.
-        if let Some(parameter) = above(node, &["typed_parameter", "typed_default_parameter"]) {
+        if let Some(parameter) =
+            self.files[at].above(node, &["typed_parameter", "typed_default_parameter"])
+        {
             let name = parameter.child_by_field_name("name");
             let name = name.or_else(|| named_children(parameter).first().copied());
-            let function = above(parameter, &["function_definition"]);
+            let function = self.files[at].above(parameter, &["function_definition"]);
             if let (Some(name), Some(function)) = (name, function) {
                 let name = self.files[at].text(name).to_string();
                 self.hold(conn, By::Name(at, Some(function.start_byte()), name));
             }
-        } else if above(node, &["type"]).is_none() {
+        } else if self.files[at].above(node, &["type"]).is_none() {
             self.lost(at, node, conn);
         }
     }
 
     /// Where an expression goes that stands for the server or the client.
     pub(super) fn goes_to(&mut self, at: usize, node: Node<'t>, conn: Conn) {
-        let Some(up) = node.parent() else {
+        let Some(up) = self.files[at].up(node) else {
             return;
         };
         match up.kind() {
@@ -144,7 +145,7 @@ impl<'t> Walk<'t> {
                         let key = key.map_or("", |k| self.files[at].text(k)).to_string();
                         let object = left.child_by_field_name("object");
                         let object = object.map_or("", |o| last_key(self.files[at].text(o)));
-                        let class = above(up, &["class_definition"]);
+                        let class = self.files[at].above(up, &["class_definition"]);
                         let owner = match class.filter(|_| object == "self") {
                             Some(class) => Owner::Class(at, class.start_byte()),
                             None => Owner::Named(object.to_string()),
@@ -175,10 +176,11 @@ impl<'t> Walk<'t> {
 
     /// The server is an argument.
     fn handed_to(&mut self, at: usize, node: Node<'t>, conn: Conn) {
-        let keyword = node.parent().filter(|up| up.kind() == "keyword_argument");
+        let up = self.files[at].up(node);
+        let keyword = up.filter(|up| up.kind() == "keyword_argument");
         let keyword = keyword.and_then(|k| k.child_by_field_name("name"));
         let keyword = keyword.map(|k| self.files[at].text(k));
-        let Some(call) = above(node.parent().unwrap_or(node), &["call"]) else {
+        let Some(call) = self.files[at].above(up.unwrap_or(node), &["call"]) else {
             return self.lost(at, node, conn);
         };
         let Some(function) = call.child_by_field_name("function") else {
@@ -212,8 +214,8 @@ impl<'t> Walk<'t> {
             node.child_by_field_name("name").map(|n| file.text(n)) == Some(wanted)
         };
         let is_of_file = |node: &Node<'t>| {
-            let up = node.parent();
-            above(up?, &["class_definition", "function_definition"])
+            let up = file.up(*node);
+            file.above(up?, &["class_definition", "function_definition"])
                 .is_none()
                 .then_some(())
         };
@@ -266,9 +268,10 @@ impl<'t> Walk<'t> {
         match &holder.by {
             By::Key(owner, key) => {
                 for at in 0..self.files.len() {
-                    let named = self.files[at].names.get(key.as_str()).into_iter().flatten();
+                    let file = &self.files[at];
+                    let named = file.names.get(key.as_str()).into_iter().flatten();
                     let members = named.filter_map(|name| {
-                        let up = name.parent()?;
+                        let up = file.up(*name)?;
                         (up.child_by_field_name("attribute") == Some(*name)).then_some(up)
                     });
                     let all: Vec<(Node<'t>, bool)> = members
@@ -280,7 +283,7 @@ impl<'t> Walk<'t> {
             By::Name(at, scope, name) => {
                 let file = &self.files[*at];
                 let named = file.names.get(name.as_str()).into_iter().flatten();
-                let named = named.filter(|n| is_name(**n)).map(|node| {
+                let named = named.filter(|n| file.is_name(**n)).map(|node| {
                     let around = file.scopes.around(*node, name);
                     (*node, around.map(|around| around.start_byte()))
                 });
@@ -317,7 +320,7 @@ impl<'t> Walk<'t> {
                     // `core.sio`
                     let named = self.files[from].names.get(name.as_str());
                     let members = named.into_iter().flatten().filter_map(|key| {
-                        let up = key.parent()?;
+                        let up = self.files[from].up(*key)?;
                         (up.child_by_field_name("attribute") == Some(*key)).then_some(())?;
                         let (file, of, is_sure) = self.may_be_in(from, up)?;
                         ((file, of) == (*at, name.as_str())).then_some((up, is_sure))
@@ -345,7 +348,7 @@ impl<'t> Walk<'t> {
 
     /// The namespace that `emit` of Flask-SocketIO answers in: that of the message at hand.
     fn answered_in(&mut self, at: usize, node: Node<'t>) -> Pattern {
-        let around = above(node, &["decorated_definition"]);
+        let around = self.files[at].above(node, &["decorated_definition"]);
         for decorator in around.into_iter().flat_map(named_children) {
             let call = named_children(decorator).first().copied();
             let call = call.filter(|c| decorator.kind() == "decorator" && c.kind() == "call");
@@ -369,7 +372,7 @@ impl<'t> Walk<'t> {
     fn member(&mut self, at: usize, member: Node<'t>, conn: Conn) {
         let key = member.child_by_field_name("attribute");
         let key = key.map_or("", |k| self.files[at].text(k));
-        let up = member.parent();
+        let up = self.files[at].up(member);
         let call = up.filter(|up| up.child_by_field_name("function") == Some(member));
         match (key, call) {
             ("emit" | "send" | "call", Some(call)) => self.sends(at, call, key, conn, None),
@@ -394,10 +397,11 @@ impl<'t> Walk<'t> {
             }
             // The name of the function is the name of the message.
             ("event", call) => {
-                let outer = call.unwrap_or(member).parent();
+                let file = &self.files[at];
+                let outer = file.up(call.unwrap_or(member));
                 let function = outer
                     .filter(|d| d.kind() == "decorator")
-                    .and_then(|d| d.parent()?.child_by_field_name("definition"));
+                    .and_then(|d| file.up(d)?.child_by_field_name("definition"));
                 let Some(name) = function.and_then(|f| f.child_by_field_name("name")) else {
                     return self.lost(at, member, conn);
                 };
@@ -486,9 +490,9 @@ impl<'t> Walk<'t> {
         for node in descendants(class) {
             if node.kind() == "function_definition" {
                 let name = node.child_by_field_name("name");
-                let owner = node
-                    .parent()
-                    .and_then(|up| above(up, &["class_definition", "function_definition"]));
+                let of = &self.files[file];
+                let kinds = ["class_definition", "function_definition"];
+                let owner = of.up(node).and_then(|up| of.above(up, &kinds));
                 let Some(name) = name.filter(|_| owner == Some(class)) else {
                     continue;
                 };
@@ -523,8 +527,8 @@ impl<'t> Walk<'t> {
             }
             let key = node.child_by_field_name("attribute");
             let key = key.map_or("", |k| self.files[file].text(k));
-            let call = node
-                .parent()
+            let call = self.files[file]
+                .up(node)
                 .filter(|up| up.child_by_field_name("function") == Some(node));
             match (key, call) {
                 ("emit" | "send" | "call", Some(call)) => {
@@ -543,10 +547,11 @@ fn last_key(text: &str) -> &str {
 }
 
 /// Whether an object keeps under its key what `owner` keeps there: for sure, perhaps, or not.
-fn keeps(files: &[File<'_>], at: usize, member: Node<'_>, owner: &Owner) -> Option<bool> {
+fn keeps<'t>(files: &[File<'t>], at: usize, member: Node<'t>, owner: &Owner) -> Option<bool> {
     let object = files[at].text(member.child_by_field_name("object")?);
-    let class = above(member, &["class_definition"]).filter(|_| matches!(object, "self" | "cls"));
-    let Some(class) = class else {
+    let is_own = matches!(object, "self" | "cls");
+    let class = is_own.then(|| files[at].above(member, &["class_definition"]));
+    let Some(class) = class.flatten() else {
         return Some(*owner == Owner::Named(last_key(object).to_string()));
     };
     let Owner::Class(file, start) = owner else {
@@ -571,17 +576,19 @@ fn every(name: Pattern) -> Pattern {
     }
 }
 
-/// Whether an identifier stands for a value, and is no key of something else.
-pub(super) fn is_name(node: Node<'_>) -> bool {
-    let Some(up) = node.parent().filter(|_| node.kind() == "identifier") else {
-        return false;
-    };
-    let is_field = |field: &str| up.child_by_field_name(field) == Some(node);
-    match up.kind() {
-        "attribute" => is_field("object"),
-        "keyword_argument" => is_field("value"),
-        "parameters" | "lambda_parameters" | "typed_parameter" => false,
-        "default_parameter" | "typed_default_parameter" => is_field("value"),
-        _ => above(node, &["import_from_statement", "import_statement"]).is_none(),
+impl<'t> File<'t> {
+    /// Whether an identifier stands for a value, and is no key of something else.
+    pub(super) fn is_name(&self, node: Node<'t>) -> bool {
+        let Some(up) = self.up(node).filter(|_| node.kind() == "identifier") else {
+            return false;
+        };
+        let is_field = |field: &str| up.child_by_field_name(field) == Some(node);
+        match up.kind() {
+            "attribute" => is_field("object"),
+            "keyword_argument" => is_field("value"),
+            "parameters" | "lambda_parameters" | "typed_parameter" => false,
+            "default_parameter" | "typed_default_parameter" => is_field("value"),
+            _ => !self.scopes.upward.is_in_import(node),
+        }
     }
 }

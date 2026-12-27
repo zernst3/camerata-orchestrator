@@ -12,7 +12,7 @@ mod silent;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::code::Code;
-use super::constants::{self, By};
+use super::constants::{self, By, Climbed};
 use super::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use super::pattern::{Fit, Pattern, Piece};
 use crate::client_server::syntax::module::{is_function, Module};
@@ -58,6 +58,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
     of_constants(code, repo, found);
     let logs = logs(code);
     let mut given = HashMap::new();
+    let in_logs = Climbed::default();
     for (file, module) in code.program.files() {
         let tree = &module.tree;
         let path = code.program.path(file);
@@ -79,7 +80,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
             let mut is_silent = || {
                 code.is_only_logged(at)
                     || is_a_table(code, module, at)
-                    || is_log(code, &logs, at)
+                    || is_log(code, &logs, &in_logs, at)
                     || is_given_to_a_log(code, &mut given, at)
             };
             if !code.is_read_as_an_end(at) && !is_silent() {
@@ -226,6 +227,8 @@ struct Wanted {
     text: String,
     /// `mail:` stands for every name that begins like it.
     is_start: bool,
+    /// Something is put before it at run time: `${shop}:orders`.
+    is_rest: bool,
     is_channel: bool,
     /// The words of it, without signs and capitals.
     words: Vec<String>,
@@ -300,7 +303,7 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
             .and_then(|name| plain.get(&(end.road.name, end.side.other(), name)));
         others.is_some_and(|all| all.iter().any(|c| c.fits(&end.channel) == Fit::Yes))
     };
-    let mut found: BTreeMap<(String, bool, bool), BTreeSet<Road>> = BTreeMap::new();
+    let mut found: BTreeMap<(String, bool, bool, bool), BTreeSet<Road>> = BTreeMap::new();
     for end in ends {
         if end.other_end == OtherEnd::TheLibrary || is_met(end) {
             continue;
@@ -311,26 +314,41 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
             _ => None,
         };
         if let Some((name, is_start)) = name {
-            let key = (name.clone(), is_start, false);
+            let key = (name.clone(), is_start, false, false);
             found.entry(key).or_default().insert(end.road);
         }
-        if let (true, Some(channel)) = (end.road.takes_whole_channels, end.channel.plain()) {
-            let key = (channel.to_string(), false, true);
+        // `topic:${id}` is one topic for each record. Its fixed part says which they are.
+        let pieces = end.channel.pieces();
+        let texts = pieces.iter().enumerate();
+        let mut texts = texts.filter_map(|(at, piece)| match piece {
+            Piece::Text(text) if text.contains(char::is_alphanumeric) => Some((at, text)),
+            _ => None,
+        });
+        if let (true, Some((at, channel))) = (end.road.takes_whole_channels, texts.next()) {
+            let key = (channel.clone(), at + 1 < pieces.len(), at > 0, true);
             found.entry(key).or_default().insert(end.road);
         }
     }
-    let read = |((text, is_start, is_channel), ends): ((String, bool, bool), BTreeSet<Road>)| {
+    let read = |((text, is_start, is_rest, is_channel), ends): (
+        (String, bool, bool, bool),
+        BTreeSet<Road>,
+    )| {
         let words = words_in(&text);
         let has_sign = text.contains(|c: char| !c.is_alphanumeric());
-        let pattern = Piece::Text(text.clone());
+        let before = is_rest.then_some(Piece::Any);
         let more = is_start.then_some(Piece::Any);
+        let pieces = before
+            .into_iter()
+            .chain([Piece::Text(text.clone())])
+            .chain(more);
         Wanted {
             is_distinct: has_sign || words.len() > 1,
-            pattern: Pattern::new([pattern].into_iter().chain(more)),
+            pattern: Pattern::new(pieces),
             words,
             ends: ends.into_iter().collect(),
             text,
             is_start,
+            is_rest,
             is_channel,
         }
     };
@@ -423,12 +441,17 @@ impl<'w> Search<'w> {
             return is_built;
         }
         let (before, after) = (&text[..start], &text[end..]);
+        // `rooms` is no `room${id}`.
+        let goes_on = |c: char| one.is_channel && c.is_alphabetic();
+        if one.is_start && one.text.ends_with(goes_on) && after.starts_with(goes_on) {
+            return is_built;
+        }
         let is_whole = is_end(before.chars().rev()) && (one.is_start || is_end(after.chars()));
         let is_quote = |c: Option<char>| matches!(c, Some('"' | '\'' | '`'));
         let after = after.strip_prefix('\\').unwrap_or(after);
         let is_quoted = is_quote(before.chars().next_back())
             && (one.is_start || is_quote(after.chars().next()));
-        let is_all = before.is_empty() && (one.is_start || after.is_empty());
+        let is_all = (one.is_rest || before.is_empty()) && (one.is_start || after.is_empty());
         match kind {
             Kind::Key => is_all && !one.is_channel,
             // `update` is a word of SQL. What it sends stands between quotes.

@@ -62,10 +62,18 @@ pub fn may_name_something(path: &str) -> bool {
         && !NAMES_NOTHING_BY_NAME.contains(&name)
 }
 
+/// Whether a file only gives settings a value: `.env`, `.env.example`, `.env.local`.
+pub fn is_env_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name == ".env" || name.starts_with(".env.")
+}
+
 /// Whether code of the app may stand in a file: code that sends, receives, runs or stores.
 pub fn may_hold_code(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    may_name_something(path) && !NO_CODE.iter().any(|end| lower.ends_with(end))
+    may_name_something(path)
+        && !is_env_file(path)
+        && !NO_CODE.iter().any(|end| lower.ends_with(end))
 }
 
 #[cfg(test)]
@@ -83,6 +91,10 @@ mod tests {
             ("deploy/compose.yaml", false, true),
             ("data/cities.json", false, true),
             ("db/start.sql", false, true),
+            (".env", false, true),
+            ("app/.env.example", false, true),
+            (".env.local", false, true),
+            (".environment.ts", true, true),
             ("package-lock.json", false, false),
             ("public/logo.PNG", false, false),
             ("docs/a.md", false, false),

@@ -75,6 +75,13 @@ pub(crate) mod steps {
         STEPS.with(Cell::get) - before
     }
 
+    /// Whether twice the input takes about twice the work and no more.
+    #[track_caller]
+    pub(crate) fn at_most_evenly(size: usize, run: impl Fn(usize)) {
+        let (one, two) = (of(|| run(size)), of(|| run(2 * size)));
+        assert!(two < 3 * one, "{size}: {one} steps, {}: {two}", 2 * size);
+    }
+
     /// Whether twice the input takes no more than about four times the work: the work grows with
     /// the square of the input at most. `run` gets the size.
     #[track_caller]

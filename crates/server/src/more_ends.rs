@@ -12,11 +12,12 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{may_hold_code, may_name_something};
+use camerata_checks::ends_files::{is_env_file, may_hold_code, may_name_something};
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::{message_ends, schedule_ends, setting_ends, stored_ends, tool_ends};
 use serde::{Deserialize, Serialize};
@@ -176,7 +177,7 @@ impl Repo {
             ("it is too deeply nested to read", &found.too_deep_on_disk),
             ("excluded by agreement", &found.excluded_by_agreement),
             ("its name cannot be read", &found.names_not_text),
-            ("links are not followed", &found.symlinks),
+            ("links are not followed", &links_out(root, found)),
         ];
         for (why, paths) in left_out {
             let paths = paths.iter().filter(|path| may_name_something(path));
@@ -219,6 +220,41 @@ impl Repo {
     }
 }
 
+/// The links whose target the inspection does not know. One to a file or a folder of the repository
+/// hides nothing: what stands there is read, or named itself. The target is looked up by its path
+/// and never opened.
+fn links_out(root: &Path, found: &ExtractedRepo) -> Vec<String> {
+    let Ok(top) = root.canonicalize() else {
+        return found.symlinks.clone();
+    };
+    let read = [&found.files, &found.reference_files];
+    let named = [
+        &found.skipped_oversize,
+        &found.skipped_beyond_cap,
+        &found.skipped_unreadable,
+        &found.skipped_long_line,
+        &found.skipped_too_deep,
+        &found.too_deep_on_disk,
+        &found.excluded_by_agreement,
+        &found.excluded_noise_paths,
+        &found.generated,
+        &found.not_inspected,
+        &found.unrecognized,
+    ];
+    let read = read.into_iter().flatten().map(|(path, _)| path);
+    let known: Vec<&Path> = read
+        .chain(named.into_iter().flatten())
+        .map(Path::new)
+        .collect();
+    let is_known = |link: &String| {
+        let target = root.join(link).canonicalize().ok();
+        let inside = target.as_deref().and_then(|t| t.strip_prefix(&top).ok());
+        inside.is_some_and(|target| known.iter().any(|path| path.starts_with(target)))
+    };
+    let links = found.symlinks.iter();
+    links.filter(|link| !is_known(link)).cloned().collect()
+}
+
 const NOT_TEXT: &str = "it could not be read as text";
 
 fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static str> {
@@ -258,7 +294,7 @@ pub(crate) async fn of_repo(
     ];
     for (_, name, compare) in each.into_iter().filter(|(on, _, _)| *on) {
         let (of, repo) = (spec.to_string(), repo.clone());
-        let found = tokio::task::spawn_blocking(move || {
+        let found = within(MAX_TIME, move || {
             let view = RepoView {
                 spec: &of,
                 files: &repo.files,
@@ -266,17 +302,42 @@ pub(crate) async fn of_repo(
             };
             compare(&view, &repo)
         });
-        lines.add(&format!("{name} in {spec}"), or_why(found.await));
+        lines.add(&format!("{name} in {spec}"), found.await);
     }
     on.messages.then(|| Arc::unwrap_or_clone(repo))
 }
 
-/// A comparison that fails says so and takes nothing else with it.
-fn or_why(found: Result<Vec<String>, tokio::task::JoinError>) -> Vec<String> {
-    found.unwrap_or_else(|e| {
-        let why = crate::crash_text::of_join(&e);
-        vec![format!("not compared, because it failed: {why}")]
-    })
+/// How long one comparison may take. The slowest repository seen takes a few seconds.
+const MAX_TIME: Duration = Duration::from_secs(120);
+
+/// The lines of a comparison. One that fails or takes too long says so and holds nothing else up.
+///
+/// It gets a thread of its own, because nobody can stop it from outside. One that is still at work
+/// is left alone, and unlike a task of the runtime it does not keep the program from ending.
+async fn within(
+    limit: Duration,
+    compare: impl FnOnce() -> Vec<String> + Send + 'static,
+) -> Vec<String> {
+    let (tell, found) = tokio::sync::oneshot::channel();
+    let thread = std::thread::Builder::new().name("compare two ends".to_string());
+    let started = thread.spawn(move || {
+        let compare = std::panic::AssertUnwindSafe(compare);
+        // Nobody listens any more once the time is up.
+        let _ = tell.send(std::panic::catch_unwind(compare));
+    });
+    if started.is_err() {
+        return vec!["not compared, because no thread could be started".to_string()];
+    }
+    match tokio::time::timeout(limit, found).await {
+        Ok(Ok(Ok(lines))) => lines,
+        Ok(_) => {
+            let left_out = crate::crash_text::LEFT_OUT;
+            vec![format!(
+                "not compared, because it failed: it crashed; {left_out}"
+            )]
+        }
+        Err(_) => vec!["took too long, not compared.".to_string()],
+    }
 }
 
 fn settings(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
@@ -285,7 +346,9 @@ fn settings(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
 }
 
 fn schedules(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
-    let found = schedule_ends::in_repo(view, repo.missing.is_empty(), true);
+    // A schedule and a route stand in no file of settings.
+    let all_read = repo.missing.iter().all(|(path, _)| is_env_file(path));
+    let found = schedule_ends::in_repo(view, all_read, true);
     found.map_or_else(Vec::new, |found| found.lines())
 }
 
@@ -335,7 +398,7 @@ pub(crate) async fn messages(repos: Vec<(String, Repo)>, all_read: bool, lines: 
         lines.add(of, vec![why.to_string()]);
         return;
     }
-    let found = tokio::task::spawn_blocking(move || {
+    let found = within(MAX_TIME, move || {
         let missing: Vec<Vec<(String, String)>> = repos
             .iter()
             .map(|(_, repo)| repo.missing_code().cloned().collect())
@@ -352,5 +415,5 @@ pub(crate) async fn messages(repos: Vec<(String, Repo)>, all_read: bool, lines: 
         let lists = message_ends::read(&sources);
         message_ends::compare(&lists).lines(&lists)
     });
-    lines.add(of, or_why(found.await));
+    lines.add(of, found.await);
 }

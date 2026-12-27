@@ -1,6 +1,5 @@
 //! Which text a name is in Python, also through a constant of this or another file.
 
-use super::uses::is_name;
 use super::*;
 use crate::message_ends::pattern::Piece;
 
@@ -110,7 +109,7 @@ impl<'t> Walk<'t> {
                     .all(|node| {
                         // `events.PAID` was read at its first letter.
                         let mut start = *node;
-                        while let Some(up) = start.parent().filter(|up| up.kind() == "attribute") {
+                        while let Some(up) = of.up(start).filter(|up| up.kind() == "attribute") {
                             start = up;
                         }
                         uses.contains(&(at, start.start_byte()))
@@ -127,7 +126,7 @@ impl<'t> File<'t> {
     /// Whether an identifier may be a use of the constant of its name, which stands in this file or
     /// in another one.
     fn may_be_constant(&self, node: Node<'t>, is_here: bool) -> bool {
-        let Some(up) = node.parent() else {
+        let Some(up) = self.up(node) else {
             return false;
         };
         let is_field = |field: &str| up.child_by_field_name(field) == Some(node);
@@ -135,7 +134,7 @@ impl<'t> File<'t> {
             return true;
         }
         let is_said = matches!(up.kind(), "global_statement" | "nonlocal_statement");
-        if !is_name(node) || is_said || up.kind() == "assignment" && is_field("left") {
+        if !self.is_name(node) || is_said || up.kind() == "assignment" && is_field("left") {
             return false;
         }
         let name = self.text(node);
