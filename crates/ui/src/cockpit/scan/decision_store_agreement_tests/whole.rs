@@ -433,6 +433,12 @@ async fn an_export_does_not_go_out_when_the_decisions_cannot_be_read() {
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     let mut screen = Mounted::mount_app(project);
     table_reads(&mut screen, 2, 2).await;
+    // The store was read once: before that the page says that the decisions are not loaded.
+    until_server(&mut screen, "the first read", || {
+        server.with(|held| held.store_reads) > 0
+    })
+    .await;
+    screen.pump(300).await;
     server.go_away(true);
     screen.click(EXPORT_CONTROL);
     screen.until("the reason", |html| html.contains(why)).await;

@@ -1285,9 +1285,8 @@ fn group() -> String {
     format!("sub:{RULE}/1")
 }
 
-/// Raise the prompt of **Tech debt now, all** on the group, with a reason typed.
-async fn group_prompt(screen: &mut Mounted, line: usize) {
-    use crate::cockpit::tree::{BATCH_DEBT_NOW, PROMPT_REASON};
+/// Press the head of the group of the row at `line`, once it is drawn.
+async fn press_group_head(screen: &mut Mounted, line: usize) {
     // The group is open, so its rows have been on the screen.
     open_row(screen, line).await;
     let head = format!("node:{}", camerata_ui_core::tree::dom_token(&group()));
@@ -1300,6 +1299,12 @@ async fn group_prompt(screen: &mut Mounted, line: usize) {
         })
         .await;
     screen.click(&head);
+}
+
+/// Raise the prompt of **Tech debt now, all** on the group, with a reason typed.
+async fn group_prompt(screen: &mut Mounted, line: usize) {
+    use crate::cockpit::tree::{BATCH_DEBT_NOW, PROMPT_REASON};
+    press_group_head(screen, line).await;
     screen
         .until("the group in the pane", |html| {
             html.contains(BATCH_DEBT_NOW)
@@ -1476,9 +1481,7 @@ async fn an_export_does_not_go_out_while_a_text_is_on_its_way() {
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     let mut screen = Mounted::mount_app(project);
     table_reads(&mut screen, 2, 2).await;
-    open_row(&mut screen, FIRST).await;
-    let head = format!("node:{}", camerata_ui_core::tree::dom_token(&group()));
-    screen.click(&head);
+    press_group_head(&mut screen, FIRST).await;
     screen.pump(200).await;
     for region in screen.keyed_regions() {
         screen.press_key(region, Key::Character("e".to_string()));
