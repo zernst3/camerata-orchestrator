@@ -465,3 +465,65 @@ async fn an_overwrite_confirmed_in_the_modal_lists_the_limits_it_brought_in() {
         "{messages:?}"
     );
 }
+
+/// The list was read before an inspection of the project started. The dialog over the project's draft
+/// says how it stands when the project is opened, and never what the list read, not even while the
+/// new answer is on its way.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_draft_dialog_never_shows_an_older_state() {
+    let server = stub(ResponseTemplate::new(200)).await;
+    let answers = [
+        (
+            "GET",
+            "/api/onboard/draft",
+            serde_json::json!({ "scan": {
+            "repos": ["acme/web"], "files_scanned": 1, "findings": [], "proposed_rules": [],
+            "gated": false,
+        } }),
+        ),
+        (
+            "POST",
+            "/api/projects/active",
+            serde_json::json!({ "ok": true }),
+        ),
+    ];
+    for (verb, at, body) in answers {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+    let inspections = |stands: serde_json::Value| {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({ "p-1": stands }))
+    };
+    let first = inspections(serde_json::json!({ "complete": 1 }));
+    let later = inspections(serde_json::json!({ "complete": 1, "running": 1 }));
+    let at = || Mock::given(method("GET")).and(path("/api/projects/inspections"));
+    let first = at().respond_with(first).up_to_n_times(1).with_priority(1);
+    first.mount(&server).await;
+    let later = at().respond_with(later.set_delay(Duration::from_millis(600)));
+    later.mount(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(home);
+    let mut w = Wired::default();
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+    assert!(dioxus_ssr::render(&vdom).contains("inspected"));
+    let open = w.marks.iter().rev().find(|(t, _)| t == "open-project");
+    click(&vdom, open.expect("the Open button").1);
+    let mut said = String::new();
+    for _ in 0..60 {
+        pump(&mut vdom, &mut w, 50).await;
+        let html = dioxus_ssr::render(&vdom);
+        if html.contains("Start over") {
+            assert!(html.contains("An inspection is running"), "{html}");
+            assert!(html.contains("the option you chose for a rule"), "{html}");
+            said = html;
+        }
+    }
+    assert!(!said.is_empty(), "the dialog never opened");
+}

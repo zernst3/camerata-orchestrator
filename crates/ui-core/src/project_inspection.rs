@@ -79,8 +79,9 @@ pub struct DraftDialog {
 
 /// What **Start over** throws away and what it does not touch, in the dialog.
 pub const START_OVER: &str = "Continue where you left off, or start over. Starting over removes \
-    the rules you ticked and your own rules that are not saved yet. Your saved inspections and \
-    your decisions stay.";
+    the rules you ticked, the option you chose for a rule, your own rules that are not saved yet, \
+    the time the review timer counted and the decisions that could not be saved yet. Your saved \
+    inspections and your saved decisions stay.";
 
 impl DraftDialog {
     /// The dialog for a project with these inspections (`None`: they could not be read). A running
@@ -188,8 +189,11 @@ mod tests {
     fn start_over_says_what_goes_and_what_stays() {
         for part in [
             "rules you ticked",
+            "option you chose for a rule",
             "own rules that are not saved yet",
-            "saved inspections and your decisions stay",
+            "review timer",
+            "decisions that could not be saved yet",
+            "saved inspections and your saved decisions stay",
         ] {
             assert!(START_OVER.contains(part), "{part}: {START_OVER}");
         }
