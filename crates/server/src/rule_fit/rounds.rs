@@ -150,6 +150,7 @@ impl Asker<'_> {
     /// A first call about `asked`, with its key.
     fn first(&self, asked: Asked, depth: u32, earlier: &Earlier) -> (String, Call) {
         let key = asked.key(self.model, &BTreeMap::new(), None);
+        let older = asked.older_key(self.model, &BTreeMap::new());
         let ask = earlier.times_unanswered(&key);
         let max_tokens = asked.planned_max_tokens();
         let call = Call {
@@ -163,7 +164,15 @@ impl Asker<'_> {
             paid: 0,
             depth,
         };
-        (key, call)
+        // A reply of an older build does not say which rules it was shown. A rule it chose is a
+        // rule of today's list or no answer; that none fits may be said of another list.
+        let still_says = |text: &String| {
+            let none_fits = |a: &ItemAnswer| matches!(a, ItemAnswer::Judged { rule: None, .. });
+            !call.read(text).answers.iter().any(none_fits)
+        };
+        let is_older = !earlier.stored.contains_key(&key)
+            && earlier.stored.get(&older).is_some_and(still_says);
+        (if is_older { older } else { key }, call)
     }
 
     /// The calls that follow `call` (filed under `key`) once it was answered with `read`, each
@@ -248,11 +257,13 @@ impl Asker<'_> {
         };
         // A run saved before the questions had numbers holds its second reply without one. What it
         // decided stays decided.
-        let unnumbered = asked.key(self.model, &named, None);
-        let saved_before =
-            turn == 1 && unnumbered != key && earlier.stored.contains_key(&unnumbered);
+        let older = asked.older_key(self.model, &named);
+        let saved_before = turn == 1 && older != key && earlier.stored.contains_key(&older);
         let question = question.filter(|_| !saved_before);
-        let again = asked.key(self.model, &named, question);
+        let again = match saved_before {
+            true => older,
+            false => asked.key(self.model, &named, question),
+        };
         let ask = if again == key {
             call.ask + 1
         } else {
@@ -596,7 +607,7 @@ mod tests {
         assert!(asks.request.prompt.contains("question 2"));
 
         let named = BTreeMap::from([("AI-ITEM-1".to_string(), "ACME-NOT-SHOWN-1".to_string())]);
-        let old_key = call.asked.key("m", &named, None);
+        let old_key = call.asked.older_key("m", &named);
         assert_ne!(old_key, numbered);
         let old = Earlier {
             stored: BTreeMap::from([(old_key.clone(), "its reply".to_string())]),
@@ -605,5 +616,41 @@ mod tests {
         let (found, asks) = next(&old);
         assert_eq!(found, old_key);
         assert!(!asks.request.prompt.contains("question 2"));
+    }
+
+    /// "No rule fits" is said of the rules that were shown. With another list the question is asked
+    /// again, also where an older build filed the answer without its list.
+    #[test]
+    fn an_answer_that_no_rule_fits_does_not_outlive_its_list() {
+        let nonce = FrameNonce::generate_avoiding(&[]);
+        let asker = Asker {
+            model: "m",
+            nonce: &nonce,
+            llm: &Silent,
+        };
+        let first = |items: Vec<JudgeItem>, earlier: &Earlier| {
+            asker.first(Asked::Rules(items), 0, earlier).0
+        };
+        let new = Earlier::default();
+        let key = first(asked(1), &new);
+        assert_eq!(first(asked(1), &new), key, "the same list, the same answer");
+        let mut other_list = asked(1);
+        other_list[0].rules[0].id = "ACME-NEW-RULE-1".to_string();
+        assert_ne!(first(other_list, &new), key);
+
+        let older = Asked::Rules(asked(1)).older_key("m", &BTreeMap::new());
+        let holds = |reply: String| Earlier {
+            stored: BTreeMap::from([(older.clone(), reply)]),
+            ..Earlier::default()
+        };
+        let none = r#"{"items": [{"n": 1, "rule": null, "reason": "none is about it"}]}"#;
+        assert_eq!(first(asked(1), &holds(none.to_string())), key);
+        let rule = asked(1)[0].rules[0].id.clone();
+        let one = format!(r#"{{"items": [{{"n": 1, "rule": "{rule}", "reason": "it is"}}]}}"#);
+        assert_eq!(
+            first(asked(1), &holds(one)),
+            older,
+            "that one is still good"
+        );
     }
 }

@@ -87,7 +87,7 @@ fn a_made_up_id_is_not_fitted_to_a_parked_rule() {
         row.detail = "Context ignored calls".to_string();
         let invented = crate::rule_fit::invented_ids(&[row]);
         let shown: Vec<String> = crate::rule_fit::shortlist::RuleWords::of(corpus)
-            .shortlist(&invented[0], &[])
+            .shortlist(&invented[0], &[], false)
             .iter()
             .map(|r| r.id_str().to_string())
             .collect();

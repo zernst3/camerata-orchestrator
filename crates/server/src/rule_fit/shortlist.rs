@@ -3,7 +3,9 @@
 //! A rule's title says how it should be, and a finding says what is wrong, so the two often share
 //! no word: ranked by id and title alone, the right rule was left out for more than half of the
 //! faults of the library's own cases. The ranking reads the rule's whole text and the names it had
-//! before rules were merged. A word few rules use counts more than one that many use.
+//! before rules were merged. A word few rules use counts more than one that many use. A rule with a
+//! long text shares a chance word with almost every finding, so its length counts a little against
+//! it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,9 +14,9 @@ use camerata_rules::{Rule, RuleSet};
 use super::{allowed_rules, checklist_of, text_words, InventedId, SHORTLIST_SIZE};
 use crate::onboard::SelectedRule;
 
-/// Rules with a place on every list of a repository that is checked for them. A fault between two
-/// sides of an app is told in the app's own words ("reads `due_date`, the server sends `due_on`"),
-/// so no word leads to its rule.
+/// Rules with a place of their own, after the [`SHORTLIST_SIZE`] others, on every list of a
+/// repository that is checked for them. A fault between two sides of an app is told in the app's own
+/// words ("reads `due_date`, the server sends `due_on`"), so no word leads to its rule.
 const ALWAYS_LISTED: &[&str] = &[crate::app_server::stage::RULE];
 
 /// How much more a word of a rule's name or title counts than one of its text.
@@ -75,33 +77,44 @@ impl<'a> RuleWords<'a> {
         (share.ln() * 100.0).round() as u64
     }
 
-    /// How well the words of `rule` fit `words`. 0 when none is shared.
+    /// How well the words of `rule` fit `words`, in hundredths. 0 when none is shared.
     fn score(&self, rule: &Rule, words: &BTreeSet<String>) -> u64 {
         let Some(own) = self.rules.get(rule.id_str()) else {
             return 0;
         };
-        own.all
+        let shared: u64 = own
+            .all
             .intersection(words)
             .map(|w| {
                 let times = if own.name.contains(w) { NAME_WEIGHT } else { 1 };
                 self.weight(w).max(1) * times
             })
-            .sum()
+            .sum();
+        // The eighth root, by square roots alone, which every machine rounds the same way.
+        let length = (own.all.len().max(1) as f64).sqrt().sqrt().sqrt();
+        (shared as f64 * 100.0 / length).round() as u64
     }
 
-    /// The library rules the judge is shown for `id`, at most [`SHORTLIST_SIZE`]: the allowed rules
+    /// The library rules the judge is shown for `id`, [`SHORTLIST_SIZE`] or fewer: the allowed rules
     /// whose words fit the id and the headlines of its sample rows best, then the rules of the rows'
     /// own category, then by rule id. Empty when no
     /// allowed rule shares a word and no row names one. The category only
     /// orders the list here: it is worked out from a rule's id alone, which is too coarse to keep a
     /// rule from a judge who reads the rule itself.
     ///
-    /// A rule that a sample row names, and each of [`ALWAYS_LISTED`] on the checklist, takes the
-    /// place of the last one when it is not among them.
+    /// A rule that a sample row names takes the place of the last one when it is not among them.
+    /// Each of [`ALWAYS_LISTED`] on the checklist comes after them when it is not, so it takes no
+    /// other rule's place. `nothing_to_compare` says that the inspection has no app and server
+    /// between which such a fault could be.
     ///
     /// Checklist rules are on the list too (PO ruling on #695): a finding that really belongs to a
     /// rule the inspection reports on must not sit under a made-up name while that rule reads clean.
-    pub fn shortlist(&self, id: &InventedId, selected: &[SelectedRule]) -> Vec<&'a Rule> {
+    pub fn shortlist(
+        &self,
+        id: &InventedId,
+        selected: &[SelectedRule],
+        nothing_to_compare: bool,
+    ) -> Vec<&'a Rule> {
         let mut words = text_words(&id.id);
         for (_, _, headline, _) in &id.samples {
             words.extend(text_words(headline));
@@ -116,12 +129,13 @@ impl<'a> RuleWords<'a> {
                 (score > 0).then_some((score, same_category, *r))
             })
             .collect();
-        let mut wanted = named_in(id);
-        if !scored.is_empty() {
-            let checklist = checklist_of(id, selected);
-            let always = ALWAYS_LISTED.iter().map(|rule| rule.to_string());
-            wanted.extend(always.filter(|rule| checklist.contains(rule)));
-        }
+        let wanted = named_in(id);
+        let checklist = checklist_of(id, selected);
+        let always = !scored.is_empty() && !nothing_to_compare;
+        let always = |r: &Rule| {
+            let own = r.id_str().to_ascii_uppercase();
+            always && ALWAYS_LISTED.contains(&own.as_str()) && checklist.contains(&own)
+        };
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.cmp(&a.1))
@@ -130,7 +144,7 @@ impl<'a> RuleWords<'a> {
         let ranked = scored.into_iter().map(|(_, _, r)| r);
         let mut list: Vec<&Rule> = ranked.take(SHORTLIST_SIZE).collect();
         let is_wanted = |r: &Rule| wanted.contains(&r.id_str().to_ascii_uppercase());
-        for rule in allowed.into_iter().filter(|r| is_wanted(r)) {
+        for rule in allowed.iter().copied().filter(|r| is_wanted(r)) {
             if list.iter().any(|r| r.id_str() == rule.id_str()) {
                 continue;
             }
@@ -141,6 +155,11 @@ impl<'a> RuleWords<'a> {
                 list.remove(last);
             }
             list.push(rule);
+        }
+        for rule in allowed.into_iter().filter(|r| always(r)) {
+            if !list.iter().any(|r| r.id_str() == rule.id_str()) {
+                list.push(rule);
+            }
         }
         list
     }

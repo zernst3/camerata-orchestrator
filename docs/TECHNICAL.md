@@ -8337,16 +8337,33 @@ The samples are in `crates/server/tests/fixtures/outside_services/`, one test fi
 
 A part of every inspection with the agent finder. `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false` switches
 it off. A run keeps the setting it started with (`ModelsRecord::compare_app_and_server`), and a run saved
-before the setting was recorded resumes without it. `camerata prove-rule` and `camerata repeatability` leave
+before the setting was recorded resumes without it. The saved record says "on" only when something was compared: a
+run that found nothing to compare holds `app_and_server_nothing_to_compare` instead, and its resume looks again
+(`RunStore::note_app_and_server_compared`). `camerata prove-rule` and `camerata repeatability` leave
 it out. Design:
 `docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
 what it shares with the app and its database in `crates/server/src/two_ends/`, the saved format in `crates/api-types/src/app_server.rs`.
 
 **Only where both ends are there.** Before the first repository is reviewed, `signs.rs` reads the code of
 all of them for a call of an app and for a server that answers one. Without both, no list is asked for and
-nothing is compared: the run costs and says what it does with the comparison off, but for one calm line for
-the operator. The signs are set wide, because one too many costs a list and one too few leaves an app
-uncompared. The estimates ask the same question (`Compares::for_code`).
+nothing is compared: the run costs what it does with the comparison off. The rule then never reads as clean:
+`stage::note_nothing_to_compare` notes `NOTHING_TO_COMPARE` on its ledger entries, so the report and the
+client's package say why, and nothing is held for it. The operator reads the same line.
+
+The signs say "no server" only on proof, because one too many costs a list and one too few leaves an app
+uncompared (`signs/patterns.rs` holds how servers and calls are written):
+
+* Code in a language of servers (Go, Java, Python, PHP, Ruby, Rust, C#, Scala) counts as one, whatever its
+  framework, unless `cannot_answer` shows that it is none: it holds only comments and imports, it is part of an
+  app with a screen (Android, Unity, Tauri), or it is a script, a test or a migration without a sign of a server.
+* JavaScript, TypeScript, Kotlin, Swift and Dart need a sign, because they are the languages of apps: a call of
+  a framework, a folder that a host runs as a server (`pages/api/`, `netlify/functions/`), a server package in
+  `package.json`, `serverless.yml`.
+* A file that is left out and may hold a server counts too (`not_listed::may_hold_a_server`): one that is
+  generated, too large or with too long a line is opened by code, and one that is excluded by agreement or that
+  nobody can open counts by its type. A submodule that was not fetched counts.
+
+The estimates ask the same question (`Compares::for_code`, `RepoScanFacts::left_out_may_answer`).
 
 **The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
@@ -8427,13 +8444,27 @@ list says and that code agrees, the list was wrong (`SecondLook::agree`). Everyt
 confirmed": it is kept whole in `SecondLook::not_confirmed`, with its kind, its place on the server and why
 (`review::reasons`: the reviewer can't tell, no usable answer, the call failed), and never counts among the
 calls that could not be compared. The answers are stored under `finder_app-server`, so a resume replays them,
-and a call that fails is a failed part of the run.
+and a call that fails is a failed part of the run. The key of a call that failed is kept too (`<key>#failed`). When
+the same questions fail again on a resume (a refusal, an answer of no use), no resume helps, so the call is given up
+(`Looked::GivenUp`): its differences stay "not confirmed", the rule stays open with that reason
+(`two_ends::given_up`) and no part is missing, so the export is not held. A stop at the spend limit, an
+outage, a rate limit and a refused key are never given up, because a resume finishes them. The comparison with
+the database works the same way.
+
+**A server that the lists miss.** A call to a server that no list holds (`reasons::NO_SERVER`) leaves nothing
+open only when no list has a gap and code sees no server either: the map of `client_server` holds no address and no file
+shows one. Otherwise it stays open as `NO_ADDRESS_LISTED`. A run that compared no call says so on the rule.
 
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
 code that names both places and takes no side. A name that the other side has at another level (`items` and
-`data.items`) is never called missing: `fields.rs` notes where it stands (`Difference::other_level`), and
-`rows/level.rs` says that one of the two sides has to change its level. When the name stands in several places, or the
-inside of an answer is not shown, the row says what each side has and asks for one real answer first. The fix
+`data.items`) comes with its place (`Difference::other_level`). `fields::whole_moved` says whether the
+whole answer or request moved, and only then does `rows/level.rs` say that one of the two sides has to change
+its level and name the place in the fix. That takes one place for each name, the same shift for all, and no name of the
+call at its own level on the other side. The part around the names must be a known wrapper (`data`, `result`,
+`payload`, `body`), or hold everything the other side has and at least two names, all that are asked for, and not be
+a list's name. Anything else may be another record's field (`customer.id` is not the order's `id`): the
+row says that the name is not there at that level, gives the like-named field as a hint and asks for one real answer
+first, and the fix never names that field. The fix
 of a wrong method names the one method that does the work of the call (`methods.rs`), or says that none does.
 That a server was worked out from the other calls is no part of the text: the operator has it in the saved
 comparison (`Difference::worked_out_from`). One missing address that several calls use is one problem
@@ -12080,14 +12111,17 @@ name alone: no model reads the rule's text for it, so the check of step 2 does n
 
 **Step 2, the rule fit judge** (`rule_fit::judge`, stage `rule-fit`). For each id the engine did not
 settle, a model is shown the id, its category, up to 3 of its findings (headline 200 characters,
-explanation 400) and a **shortlist** of at most 8 library rules (`shortlist.rs`: the allowed rules whose
+explanation 400) and a **shortlist** of 8 library rules or fewer (`shortlist.rs`: the allowed rules whose
 words fit the id and those headlines best, then the rules of the rows' own category; each with its id,
 title and summary. The category only orders the list: it is worked out from a rule's id alone, too coarse
 to keep a rule from a judge who reads the rule). The words are those of the rule's whole text and of the
 names it had before rules were merged: a title says how it should be, a finding says what is wrong, and
-the two often share no word. A word few rules use counts more. A rule that a sample finding names has a place
-on the list, and so has `ARCH-APP-SERVER-AGREE-1` where the inspection checks it, because such a fault is
-told in the app's own words. `crates/cli/tests/rule_fit_list.rs` measures on the made-up cases of
+the two often share no word. A word few rules use counts more, and the length of a rule's text counts a little
+against it, because a long text shares a chance word with every finding. A rule that a sample finding names has a place
+on the list. `ARCH-APP-SERVER-AGREE-1` has a ninth place where the inspection checks it, because such a fault is
+told in the app's own words; it has none in an inspection that found no app and server to compare. The rules
+listed for an id are part of the key of a stored answer (`Asked::key`), so "no rule fits" is asked again when the
+list changed. An answer an older build stored without its list still counts when it chose a rule. `crates/cli/tests/rule_fit_list.rs` measures on the made-up cases of
 `camerata prove-rule` which rules the judge is not shown for their own faults. An id whose shortlist is empty is recorded as no fit by the engine and no call
 is made for it. The judge answers, for each id, one of the listed rule ids or `null`, with one
 sentence. That answer is only a **proposal**: it was made from a title and a summary, and only a

@@ -20,10 +20,22 @@ async fn whole_library() -> RuleSet {
 }
 
 fn listed(corpus: &RuleSet, id: &str, headline: &str, selected: &[SelectedRule]) -> Vec<String> {
+    listed_in(corpus, id, headline, selected, false)
+}
+
+fn listed_in(
+    corpus: &RuleSet,
+    id: &str,
+    headline: &str,
+    selected: &[SelectedRule],
+    nothing_to_compare: bool,
+) -> Vec<String> {
     let ids = invented_ids(&[row(id, "src/orders.ts", 4, headline)]);
-    let list = RuleWords::of(corpus).shortlist(&ids[0], selected);
-    assert!(list.len() <= SHORTLIST_SIZE, "{list:?}");
-    list.iter().map(|r| r.id_str().to_string()).collect()
+    let list = RuleWords::of(corpus).shortlist(&ids[0], selected, nothing_to_compare);
+    let list: Vec<String> = list.iter().map(|r| r.id_str().to_string()).collect();
+    let others = list.iter().filter(|r| *r != RULE).count();
+    assert!(others <= SHORTLIST_SIZE && list.len() <= SHORTLIST_SIZE + 1);
+    list
 }
 
 #[tokio::test]
@@ -42,21 +54,74 @@ async fn the_app_and_server_rule_is_shown_for_a_contract_mismatch() {
     }
 }
 
-/// Told in the app's own words such a fault shares no word with the rule, so the rule has a place on
-/// the list wherever the inspection checks it.
+/// Told in the app's own words such a fault shares no word with the rule, so the rule has a place of
+/// its own on the list wherever the inspection checks it and has a server. It takes no other
+/// rule's.
 #[tokio::test]
-async fn the_app_and_server_rule_is_always_shown_where_it_is_checked() {
+async fn the_app_and_server_rule_has_a_ninth_place_where_it_is_checked() {
     let corpus = whole_library().await;
-    let ask = |rules: &[SelectedRule]| {
+    let ask = |rules: &[SelectedRule], nothing_to_compare| {
         let headline = "The invoice hook reads due_date, and due_on is what arrives";
-        listed(&corpus, "AI-WRONG-DUE-DATE", headline, rules)
+        listed_in(
+            &corpus,
+            "AI-WRONG-DUE-DATE",
+            headline,
+            rules,
+            nothing_to_compare,
+        )
     };
-    let without = ask(&[]);
+    let without = ask(&[], false);
     assert!(!without.contains(&RULE.to_string()), "{without:?}");
-    let with = ask(&selected(&[RULE]));
-    assert_eq!(with.len(), SHORTLIST_SIZE);
+    assert_eq!(without.len(), SHORTLIST_SIZE);
+    let with = ask(&selected(&[RULE]), false);
+    assert_eq!(with.len(), SHORTLIST_SIZE + 1);
     assert_eq!(with.last().map(String::as_str), Some(RULE));
-    assert_eq!(with[..SHORTLIST_SIZE - 1], without[..SHORTLIST_SIZE - 1]);
+    assert_eq!(with[..SHORTLIST_SIZE], without[..]);
+    // An inspection without an app and a server has no such fault.
+    assert_eq!(ask(&selected(&[RULE]), true), without);
+}
+
+/// The same from the ledger of the inspection, and the judge reads all nine.
+#[tokio::test]
+async fn the_ninth_rule_reaches_the_judge_unless_there_was_nothing_to_compare() {
+    use crate::scan_ledger::{RuleTier, ScanLedger};
+    let corpus = whole_library().await;
+    let rows = [row(
+        "AI-WRONG-DUE-DATE",
+        "src/orders.ts",
+        4,
+        "The invoice hook reads due_date, and due_on is what arrives",
+    )];
+    let mut ledger = ScanLedger::new();
+    ledger.record_rule(&rows[0].repo, RULE, RuleTier::Semantic, true, None, 1, 0);
+    let shown = |ledger: &ScanLedger| {
+        let mut block = super::RuleFitBlock::default();
+        let rules = selected(&[RULE]);
+        let items = super::settle_by_engine(&rows, &mut block, Some(&corpus), &rules, Some(ledger));
+        items[0]
+            .rules
+            .iter()
+            .map(|r| r.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&ledger).len(), SHORTLIST_SIZE + 1);
+    let why = crate::app_server::NOTHING_TO_COMPARE.to_string();
+    ledger.note_app_server_open(RULE, &rows[0].repo, why);
+    let without = shown(&ledger);
+    assert!(!without.contains(&RULE.to_string()), "{without:?}");
+}
+
+/// A long text shares a chance word with every finding, which is not to be about it.
+#[tokio::test]
+async fn a_rule_with_a_long_text_does_not_push_out_the_one_that_is_meant() {
+    let corpus = whole_library().await;
+    let headline = "find_singer says that it returns a Singer and returns None for an unknown \
+                    number. Its callers check for None, so nothing crashes today.";
+    let list = listed(&corpus, "AI-SINGER-HINT-THAT-HIDES-NONE", headline, &[]);
+    assert!(
+        list.contains(&"PYTHON-TYPE-HINTS-1".to_string()),
+        "{list:?}"
+    );
 }
 
 #[tokio::test]

@@ -737,6 +737,7 @@ pub fn settle_by_engine(
     };
     let mut for_judge = Vec::new();
     let mut words = None;
+    let nothing_to_compare = checked.is_some_and(crate::app_server::stage::has_nothing_to_compare);
     for id in invented_ids(findings) {
         if block.of(&id.id).is_some_and(RuleFitDecision::is_settled) {
             continue;
@@ -756,7 +757,7 @@ pub fn settle_by_engine(
         }
         let rules: Vec<ListedRule> = words
             .get_or_insert_with(|| shortlist::RuleWords::of(corpus))
-            .shortlist(&id, selected)
+            .shortlist(&id, selected, nothing_to_compare)
             .into_iter()
             .map(|r| ListedRule::of(r, &id, selected, checked))
             .collect();

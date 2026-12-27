@@ -21,7 +21,7 @@
 //! `ModelsRecord` in `server/src/run_store.rs`
 //! - compared: `audit`, `calibration`, `fix`, `backend`, `mode`, `group_review`, `finder`,
 //!   `finder_model`, `finder_rule_index`, `compare_app_and_server`,
-//!   `compare_app_and_database`
+//!   `app_and_server_nothing_to_compare`, `compare_app_and_database`
 //! - refused before when it differs (`check`): `scan_exclusions`
 //! - not compared, it says how the names are written and an empty name is unknown: `resolved`
 //!

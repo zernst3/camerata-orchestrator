@@ -17,14 +17,10 @@ use camerata_server::rule_fit::{invented_ids, shortlist::RuleWords};
 const NEVER_SHOWN: &[&str] = &[
     "ARCH-API-DTOS-1",
     "ARCH-BOUNDED-LIST-READS-1",
-    "ARCH-CURSOR-PAGINATION-1",
-    "ARCH-FETCH-THEN-AUTHORIZE-1",
     "ARCH-IAC-1",
     "ARCH-NAMING-ONE-CONCEPT-1",
     "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-    "ARCH-NO-LEAKY-ERROR-DETAILS-1",
     "ARCH-RETRY-BOUNDED-1",
-    "ARCH-SERVER-ENFORCED-RULES-1",
     "ARCH-TYPES-SAY-WHAT-1",
     "CICD-PRIVILEGED-DEPLOY-GATE-1",
     "FIREBASE-APP-CHECK-1",
@@ -34,11 +30,10 @@ const NEVER_SHOWN: &[&str] = &[
     "JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1",
     "PYTHON-FLASK-APP-FACTORY-1",
     "SQL-INVARIANTS-CONSTRAINTS-1",
-    "SUPABASE-AUTH-GETSESSION-SERVER-1",
 ];
 
 /// How many faults may miss their rule. This number may only go down.
-const MISSED_AT_MOST: usize = 36;
+const MISSED_AT_MOST: usize = 34;
 
 async fn library() -> RuleSet {
     camerata_rules::load_corpus(Path::new(camerata_rules::DEFAULT_CORPUS_PATH))
@@ -73,7 +68,7 @@ async fn the_right_rule_is_shown_for_a_fault_in_its_own_words() {
                     continue;
                 }
                 let ids = invented_ids(&[finding(&fault.id, &fault.note)]);
-                let list = words.shortlist(&ids[0], &[]);
+                let list = words.shortlist(&ids[0], &[], false);
                 let found = list.iter().any(|r| r.id_str() == fault.rule);
                 faults += 1;
                 missed += usize::from(!found);
