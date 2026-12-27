@@ -2724,7 +2724,15 @@ only for the known escalation and outlier reason names; (2) a **lone rule group*
 rule groups still need members. Already read: JSON inside a code fence or prose; when several objects
 appear the last whole one counts (a valid object followed by a malformed correction is refused, never
 read as the stale first one); an escalation with no rank keeps the engine's order. A reply that is
-still not usable after the re-ask is a failed part, with a reason that says where the JSON broke.
+still not usable after the last try is a failed part, with a reason that says where the JSON broke.
+
+A reply that is not in the right form is asked for again, at most twice. From the second reply on, a rule
+group or an outlier that cannot be read is left out and the rest counts; the rule then carries a flag such
+as "The group review of this rule could be read only in part: 3 places stay as they were grouped before".
+When a remark about one place was lost, the flag names that place, so you can look at it yourself.
+An escalation or a disagreement is never left out: when one cannot be read, or stands in the wrong list,
+the whole reply is refused, and after the last try the rule is a part that failed and the inspection is
+incomplete.
 
 ### The stage models (the settings of the table)
 

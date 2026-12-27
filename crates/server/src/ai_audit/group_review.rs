@@ -343,6 +343,8 @@ pub struct Stage2Reply {
     pub subgroups_left_out: Vec<String>,
     /// Why each outlier that could not be read was left out.
     pub outliers_left_out: Vec<String>,
+    /// The sites the items that were left out are about, where an item says it readably.
+    pub sites_left_out: BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -445,17 +447,14 @@ fn prose_of(obj: &Obj, key: &str, at: &str) -> Result<String, String> {
     })
 }
 
-/// An optional client text: missing, null, blank or not a string reads as empty, never as a
-/// failed reply.
-fn optional_prose_of(obj: &Obj, key: &str) -> String {
-    obj.get(key)
-        .and_then(serde_json::Value::as_str)
-        .map(|text| {
-            crate::report_export::client_prose(&camerata_secrets::redact_str_for_client(text))
-                .trim()
-                .to_string()
-        })
-        .unwrap_or_default()
+/// An optional client text: missing, null or blank reads as empty, never as a failed reply. A
+/// value that is no text cannot be read, like any other field: something was said and is not lost
+/// in silence.
+fn optional_prose_of(obj: &Obj, key: &str, at: &str) -> Result<String, String> {
+    match obj.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(String::new()),
+        Some(_) => prose_of(obj, key, at).map(|text| text.trim().to_string()),
+    }
 }
 
 fn index_of(obj: &Obj, key: &str, at: &str) -> Result<usize, String> {
@@ -503,8 +502,8 @@ fn read_subgroup(v: &serde_json::Value, i: usize, count: usize) -> Result<ReplyS
         label: prose_of(o, "label", &at)?,
         cause: prose_of(o, "cause", &at)?,
         summary: prose_of(o, "summary", &at)?,
-        why_business: optional_prose_of(o, "why_business"),
-        why_technical: optional_prose_of(o, "why_technical"),
+        why_business: optional_prose_of(o, "why_business", &at)?,
+        why_technical: optional_prose_of(o, "why_technical", &at)?,
         members,
         members_omitted,
     })
@@ -523,30 +522,57 @@ fn read_outlier(v: &serde_json::Value, i: usize) -> Result<ReplyOutlier, String>
     })
 }
 
-/// The items of a list that can be read, and why each of the others was left out. With
-/// `in_part` false the first item that cannot be read turns the whole reply down. So does one that
-/// may be an escalation or a disagreement in the wrong list ([`may_be_a_judgement`]): left out, it
-/// would take a site the architect must look at out of the queue unseen.
+/// What could not be read of a reply and was left out.
+#[derive(Default)]
+struct LeftOut {
+    /// Why, for each item.
+    why: Vec<String>,
+    /// The sites the items are about, where an item says it readably.
+    sites: BTreeSet<usize>,
+}
+
+/// The items of a list that can be read, and what was left out. With `in_part` false the first
+/// item that cannot be read turns the whole reply down. So does one that may be an escalation or a
+/// disagreement in the wrong list ([`may_be_a_judgement`]): left out, it would take a site the
+/// architect must look at out of the queue unseen. `titles` are the fields of prose a model may
+/// give an item of this list in place of the real ones.
 fn read_items<T>(
     values: &[serde_json::Value],
     in_part: bool,
+    titles: &[&str],
     read: impl Fn(&serde_json::Value, usize) -> Result<T, String>,
-) -> Result<(Vec<T>, Vec<String>), String> {
-    let (mut items, mut left_out) = (Vec::new(), Vec::new());
+) -> Result<(Vec<T>, LeftOut), String> {
+    let (mut items, mut left_out) = (Vec::new(), LeftOut::default());
     for (i, v) in values.iter().enumerate() {
         match read(v, i) {
             Ok(item) => items.push(item),
-            Err(why) if in_part && may_be_a_judgement(None, v) => {
+            Err(why) if in_part && may_be_a_judgement(None, v, titles) => {
                 return Err(format!(
                     "{why}, and it looks like an escalation or a disagreement, which belongs in \
                      the list of that name"
                 ))
             }
-            Err(why) if in_part => left_out.push(why),
+            Err(why) if in_part => {
+                left_out.why.push(why);
+                left_out.sites.extend(site_named_by(v));
+            }
             Err(why) => return Err(why),
         }
     }
     Ok((items, left_out))
+}
+
+/// The index an item that cannot be read is about: its `index`, as a number or as a text of one.
+fn site_named_by(v: &serde_json::Value) -> Option<usize> {
+    let index = v
+        .as_object()?
+        .iter()
+        .find(|(key, _)| bare(key) == "index")?
+        .1;
+    match index {
+        serde_json::Value::String(text) => text.trim().parse().ok(),
+        n => usize::try_from(n.as_u64()?).ok(),
+    }
 }
 
 /// The fields of a sub-group or an outlier that hold prose. Their words prove nothing.
@@ -559,6 +585,9 @@ const PROSE_FIELDS: [&str; 6] = [
     "whytechnical",
 ];
 
+/// More fields of prose a sub-group may come with in place of its own.
+const SUBGROUP_TITLES: [&str; 6] = ["title", "name", "description", "note", "fix", "impact"];
+
 /// The lists of a reply, and the fields only an escalation or a disagreement has. A severity or a
 /// verdict of its own on a site is a disagreement too.
 const JUDGEMENT_FIELDS: [&str; 8] = [
@@ -566,19 +595,22 @@ const JUDGEMENT_FIELDS: [&str; 8] = [
 ];
 
 /// Whether an item that cannot be read may hold an escalation or a disagreement: a field of
-/// theirs, whatever it holds, or an escalation reason anywhere but in the prose. Names are compared
-/// by their letters and digits alone (`Data Loss` is `data_loss`). In doubt it may: the reply is
-/// then turned down and asked for again, and nothing is lost.
-fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value) -> bool {
+/// theirs, whatever it holds, or an escalation reason ([`names_an_escalation`]) anywhere but in the
+/// prose. In doubt it may: the reply is then turned down and asked for again, and nothing is lost.
+fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value, titles: &[&str]) -> bool {
     match v {
         serde_json::Value::Object(o) => o.iter().any(|(key, v)| {
             let key = bare(key);
             JUDGEMENT_FIELDS.contains(&key.as_str())
                 || key.contains("escalat")
                 || key.contains("disagree")
-                || may_be_a_judgement(Some(&key), v)
+                || (!(v.is_string() && titles.contains(&key.as_str()))
+                    // The titles are fields of the item itself, not of what it holds.
+                    && may_be_a_judgement(Some(&key), v, &[]))
         }),
-        serde_json::Value::Array(items) => items.iter().any(|v| may_be_a_judgement(field, v)),
+        serde_json::Value::Array(items) => {
+            items.iter().any(|v| may_be_a_judgement(field, v, titles))
+        }
         serde_json::Value::String(text) => {
             if field.is_some_and(|f| PROSE_FIELDS.contains(&f)) {
                 return false;
@@ -587,19 +619,35 @@ fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value) -> bool {
             if let Ok(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) =
                 serde_json::from_str(text)
             {
-                return may_be_a_judgement(field, &v);
+                return may_be_a_judgement(field, &v, titles);
             }
-            let text = bare(text);
-            let on_the_outlier_list = OutlierReason::ALL.iter().any(|r| bare(r.as_str()) == text);
-            !on_the_outlier_list
-                && (text.contains("escalat")
-                    || text.contains("disagree")
-                    || EscalationReason::ALL
-                        .iter()
-                        .any(|r| text.contains(&bare(r.as_str()))))
+            names_an_escalation(text, field.is_none())
         }
         _ => false,
     }
+}
+
+/// Whether `text` names an escalation reason. Some of the names are ordinary words (`injection`),
+/// so in a sentence only a name written as one counts (`data_loss`), and a text that is nothing but
+/// the name counts however it is written (`Data Loss`). `whole_item` is a text that stands for an
+/// item of the list by itself: there any word counts.
+fn names_an_escalation(text: &str, whole_item: bool) -> bool {
+    let all = bare(text);
+    if OutlierReason::ALL.iter().any(|r| bare(r.as_str()) == all) {
+        return false;
+    }
+    if all.contains("escalat") || all.contains("disagree") {
+        return true;
+    }
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let one_name = text.trim().chars().all(is_name);
+    EscalationReason::ALL.iter().any(|r| {
+        let name = bare(r.as_str());
+        all == name
+            || text.split(|c| !is_name(c)).any(|word| {
+                (one_name || whole_item || word.contains('_')) && bare(word).contains(&name)
+            })
+    })
 }
 
 /// The letters and digits of `name`, in small letters.
@@ -741,14 +789,16 @@ impl Stage2Reply {
         let sub_values = array_of(top, "subgroups")?;
         let sub_count = sub_values.len();
         let (subgroups, subgroups_left_out) =
-            read_items(sub_values, in_part, |v, i| read_subgroup(v, i, sub_count))?;
+            read_items(sub_values, in_part, &SUBGROUP_TITLES, |v, i| {
+                read_subgroup(v, i, sub_count)
+            })?;
         if subgroups.is_empty() {
-            if let Some(why) = subgroups_left_out.first() {
+            if let Some(why) = subgroups_left_out.why.first() {
                 return Err(why.clone());
             }
         }
         let (outliers, outliers_left_out) =
-            read_items(array_of(top, "outliers")?, in_part, read_outlier)?;
+            read_items(array_of(top, "outliers")?, in_part, &[], read_outlier)?;
 
         let mut escalations = Vec::new();
         for (i, v) in array_of(top, "escalations")?.iter().enumerate() {
@@ -812,8 +862,13 @@ impl Stage2Reply {
             outliers,
             escalations,
             disagreements,
-            subgroups_left_out,
-            outliers_left_out,
+            sites_left_out: subgroups_left_out
+                .sites
+                .union(&outliers_left_out.sites)
+                .copied()
+                .collect(),
+            subgroups_left_out: subgroups_left_out.why,
+            outliers_left_out: outliers_left_out.why,
         })
     }
 }
@@ -1483,6 +1538,35 @@ impl StageItems for SummaryItems {
 fn severity_notches(a: &str, b: &str) -> usize {
     let (a, b) = (severity_rank(a), severity_rank(b));
     usize::from(a.abs_diff(b))
+}
+
+/// The most places a flag or a note names.
+const PLACES_NAMED: usize = 5;
+
+/// The places that what was left out of the replies is about (`src/a.rs:14, src/b.rs:3`), as far as
+/// it says so and the call was asked about them. Empty when none is known.
+fn places_left_out(work: &RuleWork, chunks: &[ChunkReply<'_>]) -> String {
+    let sites: BTreeSet<usize> = chunks
+        .iter()
+        .filter_map(|c| Some((c.idxs, c.reply?)))
+        .flat_map(|(idxs, reply)| reply.sites_left_out.iter().filter(|i| idxs.contains(i)))
+        .copied()
+        .collect();
+    let mut places: Vec<String> = sites
+        .iter()
+        .take(PLACES_NAMED)
+        .map(|&i| {
+            let m = &work.members[i];
+            match m.line {
+                0 => m.path.clone(),
+                line => format!("{}:{line}", m.path),
+            }
+        })
+        .collect();
+    if sites.len() > PLACES_NAMED {
+        places.push(format!("{} more", sites.len() - PLACES_NAMED));
+    }
+    places.join(", ")
 }
 
 /// The highest sub-group ordinal under `rule` in `tree`, so new sub-groups never reuse an id a
@@ -2381,14 +2465,22 @@ pub async fn review_groups(
                 &left_out.join("; "),
                 camerata_llm::failure::MAX_RECORD_MESSAGE_CHARS,
             );
+            let places = places_left_out(work, &chunk_replies);
             // And for the reviewer, at the rule.
             if let Some(rule) = tree.nodes.iter_mut().find(|n| n.id == work.node_id) {
-                rule.flags.push(format!("read_in_part:{}", applied.kept));
+                rule.flags.push(match places.as_str() {
+                    "" => format!("read_in_part:{}", applied.kept),
+                    _ => format!("read_in_part:{}:{places}", applied.kept),
+                });
             }
+            let about = match places.as_str() {
+                "" => String::new(),
+                _ => format!(". What was left out speaks of {places}"),
+            };
             outcome.read_in_part.push(format!(
                 "group review: the reply about the rule {} ({}) could be read only in part. What \
                  could not be read was left out ({}); {} of its {} site(s) keep the placement the \
-                 grouping gave them",
+                 grouping gave them{about}",
                 work.label,
                 work.node_id,
                 left_out,

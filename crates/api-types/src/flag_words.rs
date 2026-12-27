@@ -85,13 +85,20 @@ fn count_mismatch(rest: &str) -> String {
     }
 }
 
-/// The group review's answer about a rule was read only in part; `kept` is how many places it then
-/// says nothing usable about.
-fn read_in_part(kept: &str) -> String {
-    let what = match kept {
-        "" | "0" => "some of its remarks on single places are missing".to_string(),
-        "1" => "1 place stays as it was grouped before".to_string(),
-        n => format!("{n} places stay as they were grouped before"),
+/// The group review's answer about a rule was read only in part. `rest` is how many places it then
+/// says nothing usable about, and after a colon the places a lost remark was about.
+fn read_in_part(rest: &str) -> String {
+    let (kept, places) = split(rest);
+    let stay = match kept {
+        "" | "0" => None,
+        "1" => Some("1 place stays as it was grouped before".to_string()),
+        n => Some(format!("{n} places stay as they were grouped before")),
+    };
+    let lost = (!places.is_empty()).then(|| format!("a remark is missing about {places}"));
+    let what = match (stay, lost) {
+        (Some(stay), Some(lost)) => format!("{stay}, and {lost}"),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => "some of its remarks on single places are missing".to_string(),
     };
     format!("The group review of this rule could be read only in part: {what}")
 }
@@ -153,6 +160,16 @@ mod tests {
                 "read_in_part:1",
                 "The group review of this rule could be read only in part: 1 place stays as it was \
                  grouped before",
+            ),
+            (
+                "read_in_part:0:src/a.rs:14, src/b.rs",
+                "The group review of this rule could be read only in part: a remark is missing \
+                 about src/a.rs:14, src/b.rs",
+            ),
+            (
+                "read_in_part:3:src/a.rs:14",
+                "The group review of this rule could be read only in part: 3 places stay as they \
+                 were grouped before, and a remark is missing about src/a.rs:14",
             ),
             (
                 "read_in_part:0",

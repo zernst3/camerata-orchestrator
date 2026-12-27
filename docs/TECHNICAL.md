@@ -9222,8 +9222,8 @@ The reply tolerances (`reply_object`, `Stage2Reply::parse`):
 * A reply that leaves `rank` out of an escalation is read, not refused: the rank only orders one
   group's escalations. The tree sorts an unranked escalation after the ranked ones and keeps the
   engine's order among them, and the ledger says so.
-* `why_business` and `why_technical` are optional: missing, null, blank or not a string reads as
-  empty, never as a failed reply. A withheld why raises a reviewer flag on the node.
+* `why_business` and `why_technical` are optional: missing, null or blank reads as empty, never as a
+  failed reply. A value that is no text cannot be read, like any other field. A withheld why raises a reviewer flag on the node.
 * Every client facing text field is redacted on the way in (the release gate's own detector) and
   rewritten for the client (no em dash, en dash or multiplication sign).
 
@@ -9243,9 +9243,12 @@ does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems
    and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
    down, because dropping it would take a site the architect must look at out of the queue unseen. So
    does a rule group or an outlier that cannot be read and may be one of those in the wrong list
-   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose). The note
-   holds at most 400 characters of what could not be read, with keys blanked, and the rule's node gets
-   the flag `read_in_part:<sites kept>`, which the app and the workbook show in words.
+   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose. Some of
+   the reasons are ordinary words, such as `injection`, so in a sentence only a name written as one
+   counts: `data_loss`). The note holds at most 400 characters of what could not be read, with keys
+   blanked, and the rule's node gets the flag `read_in_part:<sites kept>[:<places>]`, which the app and
+   the workbook show in words. The places are those an item that was left out names with a readable
+   `index`, at most five.
 2. The last try is the first request again with the form at its end and no word of the refused replies. A
    reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
 
