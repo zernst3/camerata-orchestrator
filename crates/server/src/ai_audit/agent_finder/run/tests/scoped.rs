@@ -820,7 +820,10 @@ async fn every_call_is_given_the_names_of_the_files_it_is_not_shown() {
     assert!(extra >= 2 && calls.len() > extra, "{}", calls.len());
     for call in calls {
         let names = call.not_shown.expect("the names are in the room");
-        assert!(names.contains("\n  Cargo.lock\n"), "{names}");
+        assert!(
+            names.contains("Lockfiles (1):") && names.contains("  Cargo.lock"),
+            "{names}"
+        );
         assert!(
             !names.contains("yarn.lock") && !names.contains("target"),
             "{names}"
