@@ -324,7 +324,7 @@ A second review (`docs/reviews/three-comparisons-2.md` on the same branch) found
 | 3 | AI tools: "sets it only on some ways" was said where every way sets the field or leaves | The writes of a field are looked at together: `if` and `else`, `elif`, a `switch` with a default, a `match` with a last case for all, `try` with its handlers, and helpers that do the same | `tool_ends/tests/given.rs` |
 | 4 | A comparison worked on after "took too long, not compared" | See section 2, the row on two minutes | `ends_stop/tests.rs`, `more_ends/tests.rs` |
 
-**What counts for the start of a channel** (point 2). No key of a store (`redis.get`, `localStorage.setItem`), no key of a page's queries (`queryKey`), no attribute of a page's own element (`<div id=...>`), and in SQL no access rule and no plain row. A file in another language counts for Supabase only when some such file in the repository shows a sign: `broadcast`, `realtime.send`, or `topic`, `event` and `payload` together. `realtime.send`, `broadcast_changes`, the call over HTTP, a client in another language and a helper of another package hide what they hid before.
+**What counts for the start of a channel** (point 2). No key of a store (`redis.get`, `localStorage.setItem`), no key of a page's queries (`queryKey`), no attribute of a page's own element (`<div id=...>`), and in SQL no access rule and no plain row. A file in another language counts for Supabase only when some such file in the repository shows a sign: `broadcast`, `realtime.send`, or `topic`, `event` and `payload` together. `realtime.send`, `broadcast_changes`, the call over HTTP, a client in another language and, in TypeScript and JavaScript, a helper of another package hide what they hid before. Section 12 says what became of the texts that are passed over.
 
 **Old and new on the same input:**
 
@@ -333,3 +333,34 @@ A second review (`docs/reviews/three-comparisons-2.md` on the same branch) found
 | 3,000 random programs for messages (Supabase, BullMQ, Socket.IO, Python) | Only those with a text that names the queue or channel. New lines are all "for a person to decide", apart from the ones where the text can't send or receive |
 | 12,000 random programs for AI tools, half TypeScript and half Python, held against an answer worked out way by way | Untrue "only on some ways": 1,164 before and 0 now with simple branches, 855 before and 11 now with branches in branches. No true one was lost, apart from 4 with `try { write } catch {}`, which counts as done, as before |
 | 56 public packages from npm and PyPI, all five comparisons | None. All 464 lines are the same to the letter |
+
+## 12. After the third look: messages
+
+The third look (`docs/reviews/three-comparisons-3.md`) approved the branch and named two points to solve before the messages are measured on real apps. This is on a branch of its own. Everything stays off.
+
+**1. A large SQL file.** For each place with the start of a channel, the whole statement around it was read again. Now each statement is looked at once. `message_ends/tests/long.rs` compares the steps for two sizes: 3.3 and 13.3 million before, evenly now. Measured in a release build, with one `insert into notes (id, topic) values ...`:
+
+| Size | A row on each line: before | Now | All rows on one line: before | Now |
+|---|---|---|---|---|
+| 62 KB | 57 ms | 7 ms | 77 ms | 12 ms |
+| 250 KB | 829 ms | 13 ms | 1,024 ms | 83 ms |
+| 500 KB | 2,898 ms | 21 ms | 3,828 ms | 267 ms |
+| 1 MB | 12,280 ms | 36 ms | 16,368 ms | 990 ms |
+
+The times are of the whole program, with its start. The review measured 62 ms, 1.3 s, 5.5 s and 13.9 s on its machine. What is left with all rows on one line is the search for the start of the line, which is older. No file over 1 MB is read, so it ends at about a second for each file.
+
+**2. A firm "nothing sends it" where the text may send after all.** A text that was passed over still hides nothing. But the difference is now "for a person to decide", and its line ends with the place: "Its channel also stands in ...". That goes for a call of a store (`rooms.get(...).send(...)`, `subs.set(...)`), a key of a page's queries, a plain row in SQL, and a file in another language when no such file shows a sign of sending. It stays firm beside an access rule (`create policy`) and an attribute of a page's own element (`<div id=...>`, and an `id` in an HTML file): neither can send. The review's samples are in `message_ends/tests/supabase.rs`. No difference has gone silent.
+
+**3. "Only on some ways"** is no longer said for `process.exit()`, `sys.exit()` and `os._exit()`, nor for a `match` whose last case is a name (`case other:`). Only a single pattern counts: `case other, None:`, `case a, b:`, `case _, None:` and `case a,:` take only a list of that length.
+
+**Old and new on the same input:** of 3,000 random programs for messages, 54 say something else, and all of it is "for a person to decide" with the place. 56 public packages with all five comparisons give the same text to the letter. Every result of the trial sets is the same.
+
+**What ran:** `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` on `camerata-checks`, `camerata-server` and `camerata` are clean. All tests of `camerata-checks`, `more_ends` of the server, `both_comparisons_off` and `more_comparisons` passed: 4,837. Not run: the other tests of `camerata-server` and `camerata`, and the doctests.
+
+**Still open from the third look**
+
+- **When messages are measured on real apps:** count the lines that are "for a person to decide" only because of a passed-over text apart from the others. A cache key with the same start as the channel is common. If there are many, a read of a known store (`get`, `getItem`, `has`) could stay firm as long as nothing is called on its result.
+- "Only on some ways" is still said for `exit(1)`, `globalThis.process.exit(1)`, a helper that always throws, `for ... else` and a `break` with a label. The helper would need the function behind a call, which the look at the ways doesn't have.
+- Texts that still hide two different names, though they can't send: `redis.setex`, `mget`, `hgetall`, `revalidateTag`, `useSWR`, `invalidateQueries`, `key={...}` of an own element, and a key that is first put in a constant.
+- AI tools: a field is set and then the arguments are read anew (`args.t = x; args = JSON.parse(...); use(args.t)`). That stays silent.
+- AI tools: a file with 13,000 functions of one line takes 7 to 9 s, growing with the square. The limit covers it.

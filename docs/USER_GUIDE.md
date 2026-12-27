@@ -1655,6 +1655,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    start here is refused with "An inspection of this project is already running", and the screen shows that
    inspection with its **Stop inspection**. Another project can be inspected at the same time.
 
+   **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
+   take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its
+   results at the end: nothing new for 3m" in place of the warning below. After 20 minutes without
+   anything new the warning shows here as well. **■ Stop inspection** works throughout.
+
    **When an inspection makes no progress.** If the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
@@ -2548,6 +2553,11 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    **LS**, **Write** and **Edit**. Write and Edit touch only the output folder `_camerata/out/` (Edit
    changes a file the agent already wrote there, once, and only if the text it replaces occurs exactly
    once). A path that is not in the room does not exist for it. There is no shell and no network.
+   On the command line backend, a piece whose agent named a path outside its room does not count as
+   reviewed. It is started again by itself, once, in a fresh room, unless you stopped the run or the
+   spend limit is reached. Nothing of the first attempt is used, its cost counts, and the run's
+   record says that it was discarded and why. If the second attempt does the same, the piece is a
+   failed part.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -6516,6 +6526,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "No progress for 2m ...: the inspection may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop inspection**. |
+| "Semgrep is still reading large files. ..." | No progress for two minutes while Semgrep runs. It shows its results at the end. | Wait. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |

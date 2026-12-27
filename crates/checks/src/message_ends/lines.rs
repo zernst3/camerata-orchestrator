@@ -75,6 +75,9 @@ fn sentence(difference: &Difference, ends: &[End]) -> String {
     if let Some((repo, place)) = &difference.told {
         line += &format!(" A text speaks of it in {}.", in_repo(repo, place));
     }
+    if let Some((repo, place)) = &difference.beside {
+        line += &format!(" Its channel also stands in {}.", in_repo(repo, place));
+    }
     match difference.is_held() {
         true => format!("For a person to decide: {line}"),
         false => line,

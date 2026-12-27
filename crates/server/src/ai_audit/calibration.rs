@@ -266,6 +266,9 @@ impl Stage1Verdict {
     }
 }
 
+/// The form of a verdict, as the last line of the system prompt states it.
+const VERDICT_FORM: &str = r#"{"severity":"critical|high|medium|low","real":"yes|no|unclear","effort":"low|medium|high","category":"authorization|authentication|secret-exposure|injection|transport-security|rls-policy|resource-exposure|input-validation|error-handling|arch-conformance|testing-style|performance","reason":"one line"}"#;
+
 /// The system prompt for the stage 1 first reviewer. It frames the model as the first reader of
 /// each finding, never a filter: every site is kept, and the answers (`severity`, `real`,
 /// `effort`, `category`, `reason`) only tell the architect where to look. It names no model, so
@@ -964,13 +967,20 @@ impl<'a> Stage1Items<'a> {
         Ok(())
     }
 
-    /// The one retry a turned-down reply gets: the same request with twice the output cap, for a
-    /// reply that was cut off. A reply that is simply not a verdict gets none.
+    /// The one retry a turned-down reply gets: the same request with twice the output cap for a
+    /// reply that was cut off, and with the reason and the form for one that is not a verdict. One
+    /// malformed reply about one site must not leave the whole run incomplete.
     pub fn retry(&self, id: usize, reject: &ItemReject) -> Option<LlmRequest> {
+        let mut base = self.fitted_request(id).ok()?;
         if !reject.truncated {
-            return None;
+            base.prompt.push_str(&format!(
+                "\n\nYour previous reply was refused: {}. Answer again with one JSON object and \
+                 nothing else, in this form:\n{VERDICT_FORM}\n",
+                reject.reason
+            ));
+            request_budget::ensure_request_fits(&base).ok()?;
+            return Some(base);
         }
-        let base = self.fitted_request(id).ok()?;
         let raised = base
             .max_tokens
             .saturating_mul(2)

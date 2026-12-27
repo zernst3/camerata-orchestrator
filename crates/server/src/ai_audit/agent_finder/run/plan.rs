@@ -110,12 +110,10 @@ pub fn piece_figures(
                 .map(|(_, t)| t.len())
                 .sum()
         };
-        let (first, peak) = api_agent::request_sizes(
-            model,
-            &room,
-            &brief_text::piece_brief(app_server_lists, !left_out.is_empty()),
-            limits.max_turn_tokens,
-        );
+        // The run names the day it started; every day is as long.
+        let brief = brief_text::piece_brief(app_server_lists, !left_out.is_empty());
+        let brief = brief_text::with_start_day(&brief, Some(crate::run_clock::now().date_naive()));
+        let (first, peak) = api_agent::request_sizes(model, &room, &brief, limits.max_turn_tokens);
         out.push(PieceFigures {
             repo: repo.to_string(),
             unit: piece.unit.clone(),
