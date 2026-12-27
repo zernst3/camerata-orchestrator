@@ -184,4 +184,9 @@ both faults are gone: "Can't tell about 2 messages: links are not followed, in â
 
 **4. Tests**
 
-Still running at this commit: most of the server's unit tests and the two long `a_resumed_30k_site_calibration_...` tests.
+All tests of `camerata-checks`, `camerata-api-types`, `camerata-server` and `camerata` ran at the reviewed commit: unit and integration tests, with the two long `a_resumed_30k_site_calibration_...` tests and Typst 0.15.0. No failure comes from the branch.
+
+- One test did not pass here: `the_session_runs_in_isolation_with_the_room_as_its_folder` refuses a checkout under `/tmp`, where this one lies. The branch does not change it.
+- Some others failed at first and passed when repeated: those that must not run as root or need another home folder, a few without Typst or with a full disk, two that were too slow for the time limit set here, and one "Text file busy".
+- Skipped: the tests the repository marks as ignored (speed measurements and those that need real stored runs).
+- Not run: clippy and the doctests. `cargo fmt --check` is clean.
