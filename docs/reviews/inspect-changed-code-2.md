@@ -50,7 +50,7 @@ The reviewer can then open this file, and the count of files that were not chose
 
 ## Later
 
-1. **A deleted file that no inspection reads** still stops the run: a deleted `Cargo.lock` gives "The folder has changes that are not in the commit: Cargo.lock.", but an edited one doesn't. Safe, but not consistent. The rule of point 1 would settle both the same way.
+1. **A deleted file that no inspection reads** still stops the run: a deleted `Cargo.lock` gives "The folder has changes that are not in the commit: Cargo.lock.", but an edited one doesn't. Safe, but not consistent. The rule by name of point 1 could decide this too.
 2. **A sparse checkout with a sparse index** is refused with a raw library text: "Cannot diff indices that contain sparse entries". The refusal is right.
 3. **A named pipe in place of a source file** makes the choice wait forever. I didn't trace which of the reads waits. Very unlikely.
 4. **`old_code_unchanged` is `false` when it can't be known:** the quote is empty, the line is 0 or the line is past the end of the file. The field's text says that a person looks at a set mark, so an unset one reads as "it changed". `Option<bool>` or `true` would be safer.
@@ -76,7 +76,7 @@ Solved: lock files, images, source maps, object files, links in `node_modules`, 
 | Pinned brief and limits of a full inspection | Done |
 | User guide and the name of the design file | Done |
 
-I found no new fault in these changes. Points 1 to 3 above were there before, in the same function.
+I found no new fault in these changes. Points 1 and 3 above were there before. Point 2 is what the fix for must-fix 4 left open.
 
 ### 3. The switch
 
