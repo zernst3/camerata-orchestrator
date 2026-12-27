@@ -551,6 +551,7 @@ async fn a_ruling_on_a_standard_builds_the_review_again() {
         .record_standard(
             &saved.project_id,
             &PostStandardReq {
+                seen_ruling: None,
                 repo: "acme/service-01".to_string(),
                 rule_id: saved.big_rule.clone(),
                 choice: StandardChoice::LeaveToClient,
@@ -831,7 +832,18 @@ fn waiting(saved: &Saved) -> BTreeMap<String, String> {
     let latest = saved.state.inspections.latest(&saved.project_id);
     let kept = super::review(&saved.state, &saved.project_id, &latest.expect("saved").id)
         .expect("a review");
-    crate::decisions::stale::pending_stale(kept.standings())
+    let sites = kept.standings().sites.into_iter();
+    sites
+        .filter_map(|s| s.stale.map(|d| (s.key, d.decision_id)))
+        .collect()
+}
+
+/// `body` from a screen that shows no decision on the row, and `earlier` as the one that waits. Said
+/// here, so that the helper does not read it from the server: these tests count the reads.
+fn shown(mut body: Value, earlier: Option<&String>) -> Value {
+    body["seen_decision"] = json!("");
+    body["replaces"] = json!(earlier);
+    body
 }
 
 /// Confirm all posts one decision a row (#1103). None of these rows moved, so none of the posts
@@ -844,7 +856,7 @@ async fn confirm_all_never_works_the_reviewed_report_out_for_rows_that_did_not_m
     let keys = on.keys();
     for key in &keys {
         on.saved
-            .send("decisions", site(key, json!("confirmed"), ""))
+            .send("decisions", shown(site(key, json!("confirmed"), ""), None))
             .await;
     }
     assert_eq!(kept.builds() - before, 0, "{} posts", keys.len());
@@ -868,12 +880,10 @@ async fn confirm_all_on_moved_rows_works_the_reviewed_report_out_once() {
     assert_eq!(waiting.len(), 30, "one row in ten moved");
     let kept = &on.saved.state.kept_reviews;
     let before = kept.builds();
-    let (last, _) = waiting.pop_last().expect("moved rows");
+    let (last, earlier_on_last) = waiting.pop_last().expect("moved rows");
     for (key, earlier) in &waiting {
-        let done = on
-            .saved
-            .send("decisions", site(key, json!("tech_debt_later"), ""))
-            .await;
+        let req = shown(site(key, json!("tech_debt_later"), ""), Some(earlier));
+        let done = on.saved.send("decisions", req).await;
         assert_eq!(done["decision"]["replaces"], json!(earlier), "{key}");
     }
     assert!(
@@ -889,9 +899,8 @@ async fn confirm_all_on_moved_rows_works_the_reviewed_report_out_once() {
     let ruled_out = site(other, json!("false_positive"), "checked by the caller");
     on.saved.send("decisions", ruled_out).await;
     let before = kept.builds();
-    on.saved
-        .send("decisions", site(&last, json!("confirmed"), ""))
-        .await;
+    let req = shown(site(&last, json!("confirmed"), ""), Some(&earlier_on_last));
+    on.saved.send("decisions", req).await;
     assert_eq!(kept.builds() - before, 1);
 }
 

@@ -232,9 +232,11 @@ impl Saved {
         serde_json::from_str(&body).expect("JSON")
     }
 
-    /// Send `body` to `path`, which must accept it.
+    /// Send `body` to `path`, which must accept it. A decision says what an up to date screen shows.
     pub(crate) async fn send(&self, path: &str, body: serde_json::Value) -> serde_json::Value {
-        let (status, reply) = self.call("POST", path, Some(body)).await;
+        let uri = format!("/api/projects/{}/{path}", self.project_id);
+        let body = crate::decisions::tests::as_shown(&self.app, "POST", &uri, Some(body)).await;
+        let (status, reply) = self.call("POST", path, body).await;
         assert_eq!(status, StatusCode::OK, "{path}: {reply}");
         serde_json::from_str(&reply).expect("JSON")
     }

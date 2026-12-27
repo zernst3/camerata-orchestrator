@@ -3,7 +3,7 @@
 //! A moved row shows the decision of its old key as stale ([`apply_to`], D10). Three readers ask
 //! which stale decision waits on which row: the review screens (the row's `stale_decision` and the
 //! shell's counts, composed by [`crate::review_view::ReviewComposer`]), the decision standings of
-//! `GET /decisions`, and every route that writes a site decision ([`pending_stale`]: a fresh
+//! `GET /decisions`, and every route that writes a decision ([`super::Moves`]: a fresh
 //! decision names the stale one it replaces, and a request naming another is refused as
 //! `replaces_changed`). They used to build the moved links two ways: the screens from the runs
 //! of the live decisions AND the live edits, the routes from the decisions' runs alone. A run
@@ -15,7 +15,7 @@
 //! reviewed report ([`crate::kept_review::review`]), and runs [`apply_to`] over them, so
 //! what a press sends is what the route checks it against.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use camerata_api_types::review_view::MovedFromView;
 
@@ -103,16 +103,4 @@ pub(crate) fn standings_over(shown: &ReviewedReport, links: &[KeyLink]) -> Appli
         return AppliedDecisions::default();
     };
     apply_to(tree, shown.records(), links)
-}
-
-/// The stale decision waiting on each moved row, by the row's key: the id of the earlier record
-/// the screen shows beside it. Every route that writes a site decision links through it
-/// (`post_decisions` and the merge route), so none retires a stale decision silently, and a press
-/// that names what its row showed is never refused for a disagreement between two lists.
-pub(crate) fn pending_stale(standings: AppliedDecisions) -> BTreeMap<String, String> {
-    standings
-        .sites
-        .into_iter()
-        .filter_map(|s| s.stale.map(|d| (s.key, d.decision_id)))
-        .collect()
 }

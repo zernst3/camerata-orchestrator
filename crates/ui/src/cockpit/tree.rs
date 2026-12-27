@@ -218,6 +218,9 @@ pub(crate) struct KeptOffer {
     pub major: Vec<unshown::MajorRow>,
     /// The rows it would apply to, as the review timer records them once it is applied (#1544).
     pub rows: Vec<camerata_ui_core::review_timer::RowRef>,
+    /// The rows with the decision the table showed on each, which the apply names: one that was
+    /// decided elsewhere since is not written over (#1713).
+    pub seen: Vec<camerata_api_types::decisions::KeptRow>,
 }
 
 /// The two reasons the screen is not just the tree.
@@ -2375,6 +2378,7 @@ pub(crate) fn TreeHost(
                                 kept_offer.set(offer.then(|| KeptOffer {
                                     decision_id: decision_id.clone(),
                                     count: kept.len(),
+                                    seen: camerata_ui_core::tree::batch::kept_as_seen(&plan, &kept),
                                     major: camerata_ui_core::tree::batch::major_among(&plan, &kept),
                                     rows: timing::rows_of_keys(&plan, &kept),
                                 }));
@@ -2721,7 +2725,14 @@ pub(crate) fn TreeHost(
                 }
                 let unanswered = done.as_ref().is_err_and(|f| f.unanswered);
                 match done {
-                    Ok(()) => {
+                    Ok(since) => {
+                        // Rows decided again since are not undone: that is said, or the reviewer
+                        // takes them for Unresolved.
+                        if let Some(words) =
+                            camerata_api_types::decisions::decided_since_words(&since)
+                        {
+                            writes.toast(crate::toast::ToastKind::Warning, words);
+                        }
                         // Undone rows are no longer reviewed, as in the Flat view.
                         writes.untimed(&entry.all_timed_rows());
                         // Only if the dock is still this one (another decision may have replaced it).
@@ -2769,28 +2780,32 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |decision_id: String| {
-            let rows = kept_offer
+            let Some(offer) = kept_offer
                 .peek()
-                .as_ref()
+                .clone()
                 .filter(|o| o.decision_id == decision_id)
-                .map(|o| o.rows.clone())
-                .unwrap_or_default();
+            else {
+                return;
+            };
             kept_offer.set(None);
             let api = api.clone();
             let writes = page_writes.clone();
             page_writes.run(async move {
-                match api.writes.apply_to_kept(&decision_id).await {
-                    Ok(done) => {
-                        writes.timed(&rows);
-                        writes.toast(
-                            crate::toast::ToastKind::Info,
-                            applied_message(done.inherited_count),
-                        );
+                match api.writes.apply_to_kept(&decision_id, offer.seen).await {
+                    Ok(applied) => {
+                        writes.timed(&offer.rows);
+                        writes.toast(crate::toast::ToastKind::Info, applied_message(applied));
                         writes.changed();
                     }
                     Err(e) => {
                         let place = "The rows that kept their own decision";
+                        let read_again =
+                            camerata_ui_core::edits::replaces::read_again_after(&e.message)
+                                || camerata_api_types::decisions::is_members_changed(&e.message);
                         writes.failed_or_unknown(place, &e, &*api.reads).await;
+                        if read_again {
+                            writes.changed();
+                        }
                     }
                 }
             });
@@ -3097,7 +3112,7 @@ pub(crate) fn TreeHost(
                     saving.write().done(&node);
                 }
                 match done {
-                    Ok(_) => {
+                    Ok(done) => {
                         if writes.here() {
                             kept_offer.set(None);
                         }
@@ -3105,6 +3120,11 @@ pub(crate) fn TreeHost(
                             crate::toast::ToastKind::Info,
                             "The group decision is taken back. It stays in the record.",
                         );
+                        if let Some(words) =
+                            camerata_api_types::decisions::decided_since_words(&done.decided_since)
+                        {
+                            writes.toast(crate::toast::ToastKind::Warning, words);
+                        }
                         writes.changed();
                     }
                     Err(e) => {
@@ -3135,17 +3155,8 @@ pub(crate) fn TreeHost(
             }
             let api = api.clone();
             let writes = page_writes.clone();
-            let idx = index.peek().clone();
             page_writes.run(async move {
-                let store = writes.waiting.as_ref().map(|w| w.store.clone());
-                let done = page::back_to_unresolved(
-                    &*api.reads,
-                    &*api.writes,
-                    store.as_deref(),
-                    &idx,
-                    &row,
-                )
-                .await;
+                let done = page::back_to_unresolved(&*api.writes, &row).await;
                 if writes.here() {
                     saving.write().done(&row.site_key);
                 }
@@ -3193,13 +3204,12 @@ pub(crate) fn TreeHost(
             let api = api.clone();
             let writes = page_writes.clone();
             page_writes.run(async move {
-                let mut req = camerata_ui_core::tree::batch::site_decision_request(
-                    &row.site_key,
+                let req = camerata_ui_core::tree::batch::site_decision_request(
+                    &camerata_ui_core::tree::batch::seen_member(&row),
                     state_now,
                     &decision.reason,
                     &run,
                 );
-                req.seen_decision = Some(decision.id);
                 let answer = api.writes.post_decision(req).await;
                 if writes.here() {
                     saving.write().done(&row.site_key);
@@ -3660,10 +3670,11 @@ pub(crate) struct UndoFailure {
 pub(crate) async fn revoke_undo(
     writes: &dyn camerata_ui::review_io::ReviewWrites,
     entry: &camerata_ui_core::tree::batch::TreeUndo,
-) -> Result<(), UndoFailure> {
-    writes
+) -> Result<Vec<camerata_api_types::decisions::RowNow>, UndoFailure> {
+    let mut since = writes
         .revoke_decision(&entry.decision_id)
         .await
+        .map(|done| done.decided_since)
         .map_err(|e| UndoFailure {
             unanswered: e.outcome_unknown(),
             message: if e.unanswered {
@@ -3674,19 +3685,22 @@ pub(crate) async fn revoke_undo(
             left: Vec::new(),
         })?;
     for (at, id) in entry.also_revoke.iter().enumerate() {
-        if let Err(e) = writes.revoke_decision(id).await {
-            return Err(UndoFailure {
-                unanswered: e.outcome_unknown(),
-                message: format!(
-                    "The place record was undone. The ruling on {} was not: {}.",
-                    entry.also_rule,
-                    e.message.trim_end_matches('.')
-                ),
-                left: entry.also_revoke[at..].to_vec(),
-            });
+        match writes.revoke_decision(id).await {
+            Ok(done) => since.extend(done.decided_since),
+            Err(e) => {
+                return Err(UndoFailure {
+                    unanswered: e.outcome_unknown(),
+                    message: format!(
+                        "The place record was undone. The ruling on {} was not: {}.",
+                        entry.also_rule,
+                        e.message.trim_end_matches('.')
+                    ),
+                    left: entry.also_revoke[at..].to_vec(),
+                });
+            }
         }
     }
-    Ok(())
+    Ok(since)
 }
 
 /// Record the edit of a node's summary (spec U4).

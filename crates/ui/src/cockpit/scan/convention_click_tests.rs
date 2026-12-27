@@ -666,6 +666,33 @@ async fn withdraw_posts_the_revoke_of_the_live_ruling() {
     );
 }
 
+/// #1713: a new choice names the one the hub showed. When another window made another choice since,
+/// the server refuses it, and the screen says why and reads the choice in force.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_choice_made_over_one_from_another_window_is_said_and_read_again() {
+    let why = camerata_api_types::decisions::RULING_CHANGED_MESSAGE;
+    let refusal = json!({ "code": "ruling_changed", "message": why });
+    let refusal = ResponseTemplate::new(409).set_body_json(refusal);
+    let server = stub_server_answering(Some(refusal)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let seq = json!({"accept": {"option_id": "seq"}});
+    let shown = ruling_json("std-000001", "me/api", "ARCH-PAR-1", &seq);
+    let mut m = screen_with_the_hub_open_after(report_json(), vec![shown]).await;
+    let refresh = m.context::<crate::cockpit::tree::ShellRefresh>();
+    let before = m.vdom.in_runtime(|| *refresh.0.peek());
+    m.click("data-control=leave");
+    m.pump(400).await;
+    let sent = posts(&server, "/api/projects/p1/standards").await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["seen_ruling"], "std-000001");
+    let toasts = m.context::<Signal<Vec<crate::toast::Toast>>>();
+    assert!(m
+        .vdom
+        .in_runtime(|| toasts.peek().iter().any(|t| t.message == why)));
+    assert!(m.vdom.in_runtime(|| *refresh.0.peek()) > before);
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_ruling_says_why_keeps_the_hub_open_and_does_not_refresh() {

@@ -546,3 +546,39 @@ fn a_row_that_waits_no_longer_is_read_again_and_shows_nothing_the_store_does_not
     assert!(group.stale);
     assert!(st.waiting.is_empty());
 }
+
+/// #1805: a merged row names the row it went into only while the merge stands. A decision that
+/// waits over the merge does not link there.
+#[test]
+fn a_decision_that_waits_over_a_merge_does_not_point_to_its_target() {
+    let base = dataset_base();
+    let is_merged = |r: &&SiteRow| r.merged_into.is_some() && r.decision.is_some();
+    let mut row = base.rows.iter().find(is_merged).expect("one").clone();
+    let merge = row.decision.clone();
+    let into = row.merged_into.clone();
+    put_waiting(&mut row, &merge);
+    assert_eq!(row.merged_into, into, "the merge itself");
+
+    let mut confirmed = merge;
+    confirmed.as_mut().expect("it").state = DecisionState::Confirmed;
+    put_waiting(&mut row, &confirmed);
+    assert_eq!(crate::tree::decision_cell(&row).label, "Confirmed");
+    assert_eq!(crate::edits::merged_into_jump(&row), None);
+}
+
+/// A row that waits with a group's decision is not decided on the row itself, so the next group
+/// decision covers it; one that waits with its own is.
+#[test]
+fn a_row_a_group_decided_is_not_decided_alone() {
+    let (idx, st) = table(StateTab::All, ReviewOrder::default());
+    let first = &sites(&idx, &st)[0];
+    let mut row = st.site(&first.0, &first.1).expect("a row").clone();
+    row.decided_alone = false;
+    let mut waits = view_of(&saved(&row.site_key, DecisionState::Confirmed));
+    waits.inherited_from = Some("waiting:area:auth".to_string());
+    put_waiting(&mut row, &Some(waits.clone()));
+    assert!(!row.decided_alone);
+    waits.inherited_from = None;
+    put_waiting(&mut row, &Some(waits));
+    assert!(row.decided_alone);
+}
