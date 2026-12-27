@@ -605,7 +605,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     .await;
                     let first_runs = std::mem::replace(&mut runs, second);
                     if first.may_stand {
-                        let after = second_attempt::outcome(shared, &runs, |runs| {
+                        let after = second_attempt::outcome(shared, &first, &runs, |runs| {
                             piece::not_reviewed(
                                 shared,
                                 index,
@@ -1413,9 +1413,8 @@ pub async fn find_repo(
                             Next::Again(first) => {
                                 let second = joints::run_joints(&shared, &input, true).await;
                                 if first.may_stand {
-                                    after = second_attempt::outcome(&shared, &second, |runs| {
-                                        unusable(runs).map(|u| u.why)
-                                    });
+                                    after =
+                                        second_attempt::outcome(&shared, &first, &second, unusable);
                                 }
                                 if after.is_none() {
                                     runs = second;
