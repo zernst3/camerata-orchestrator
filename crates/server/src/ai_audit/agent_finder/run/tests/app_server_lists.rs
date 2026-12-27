@@ -107,7 +107,7 @@ async fn on_the_agent_is_asked_for_the_lists_and_they_come_back() {
         Default::default(),
     );
     let (lists, failed) = lists_of(&agent, &listing()).await;
-    assert_eq!(*agent.1.lock().unwrap(), [piece_brief(true)]);
+    assert_eq!(*agent.1.lock().unwrap(), [piece_brief(true, false)]);
     assert_eq!(agent.0.messages(), Vec::<String>::new(), "nothing to mend");
     assert_eq!(kinds(&lists), ["call", "route"]);
     assert_eq!((lists.gaps, lists.thrown_out, failed), (vec![], vec![], 0));

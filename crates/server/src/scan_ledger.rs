@@ -929,6 +929,13 @@ pub struct FinderPieceCoverage {
     pub agent_list_matched: Option<bool>,
     /// The files left not reviewed or read only in part, in path order.
     pub not_reviewed_files: Vec<String>,
+    /// The files the piece owes, in path order. Empty in a ledger saved before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// The rules the agent answered "clean" for this piece, after the checks. Read by rule fit
+    /// ([`ScanLedger::finder_answered_clean`]). Empty in a ledger saved before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clean_rules: Vec<String>,
 }
 
 impl FinderPieceCoverage {
@@ -2479,6 +2486,21 @@ impl ScanLedger {
     /// other finder.
     pub fn finder_coverage(&self) -> &[FinderRepoCoverage] {
         &self.finder_coverage
+    }
+
+    /// Whether the agent finder, in the piece of `repo` that holds `path`, answered that the code
+    /// follows `rule_id`. False when nothing says so (another finder, an older ledger).
+    pub fn finder_answered_clean(&self, repo: &str, path: &str, rule_id: &str) -> bool {
+        self.finder_coverage
+            .iter()
+            .filter(|r| r.repo == repo)
+            .flat_map(|r| &r.pieces)
+            .any(|p| {
+                p.files.iter().any(|f| f == path)
+                    && p.clean_rules
+                        .iter()
+                        .any(|r| r.eq_ignore_ascii_case(rule_id))
+            })
     }
 
     /// Record the agent finder's rule index figures for one repository (replacing an earlier

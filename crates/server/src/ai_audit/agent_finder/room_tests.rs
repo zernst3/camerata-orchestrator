@@ -1059,3 +1059,28 @@ fn a_checklist_over_the_line_cap_ends_with_a_notice_that_gives_the_next_offset()
         .expect("short");
     assert!(!short.text.contains("more lines"), "{}", short.text);
 }
+
+#[test]
+fn the_names_left_out_stand_beside_the_tree_only_when_there_are_some() {
+    use super::room::NOT_SHOWN_PATH;
+    use crate::onboard::left_out_names::LeftOutNames;
+    let plain = room();
+    let same = room().with_left_out(&LeftOutNames::default());
+    assert_eq!(same.file_pairs(), plain.file_pairs());
+
+    let all = [f("src/main.rs", ""), f("web/package-lock.json", "")];
+    let names = LeftOutNames::default().and_unchanged(&all, &all[..1]);
+    let named = room().with_left_out(&names);
+    let shown = named.read(NOT_SHOWN_PATH, 1, MAX_READ_LINES).unwrap().text;
+    assert!(shown.contains("web/package-lock.json"), "{shown}");
+    // The tree still lists only what the room can show, and nothing is owed or served anew.
+    let tree = |r: &Room| {
+        r.read("_camerata/context/tree.txt", 1, MAX_READ_LINES)
+            .unwrap()
+            .text
+    };
+    assert_eq!(tree(&named), tree(&plain));
+    assert_eq!(named.piece_files(), plain.piece_files());
+    assert!(named.extra_files().is_empty());
+    assert!(named.read("web/package-lock.json", 1, 10).is_err());
+}

@@ -40,7 +40,7 @@ fn fitted(mut report: ScanReport) -> ScanReport {
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
     block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     report
 }
 

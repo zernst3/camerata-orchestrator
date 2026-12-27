@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
-version = 8
+version = 9
 title = "Request values are checked before a NestJS handler uses them, and the check really runs"
 domain = "javascript:nest"
 layer = "framework"
@@ -7,6 +7,9 @@ enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
 security = true
+# The text says high when a whole body is saved with fields that the caller must not set.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 

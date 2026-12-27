@@ -1391,7 +1391,8 @@ pub async fn recheck_saved_run(
             if !left.is_empty() {
                 lines.push(format!(
                     "rule fit: {} finder-named id(s) have no decision; `--judge-rule-fits` asks \
-                     the judge about them in {} call(s)",
+                     the judge about them in {} call(s), and at most as many again to check the \
+                     rules it names",
                     left.len(),
                     crate::rule_fit::expected_calls(left.len())
                 ));

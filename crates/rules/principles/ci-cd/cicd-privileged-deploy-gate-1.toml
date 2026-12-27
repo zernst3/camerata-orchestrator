@@ -1,5 +1,5 @@
 id = "CICD-PRIVILEGED-DEPLOY-GATE-1"
-version = 10
+version = 11
 title = "Production changes only through code that is merged and has passed its checks, and a step that deletes production data waits for a person"
 domain = "ci-cd"
 layer = "universal"
@@ -10,6 +10,9 @@ kind = "decision_with_floor"
 security = true
 min_severity = "medium"
 inspectable = true
+# The text says at least high for a step that deletes production data or infrastructure.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 qualifies = "Applies to pipeline jobs that deploy to production, change the production database or change production infrastructure. A person who approves the last step and checks that decide alone are equal ways. The faults are a production job that runs for code that isn't merged, one that goes on although the checks before it failed, and one that deletes production data or infrastructure with nobody asked. Whether an environment has required reviewers, whether a branch is protected and whether checks are required are settings that the files don't show. A deploy that doesn't wait for the tests, and tests that nothing runs, are ORCH-ENV-GATED-QUALITY-1. Coverage is by review of the workflow files."
 verification = "grounded"
