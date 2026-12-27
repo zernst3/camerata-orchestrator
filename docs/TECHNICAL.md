@@ -8022,7 +8022,23 @@ never loaded. How that holds depends on the transport.
     attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts
     counts. The run's record names the discarded attempt and why, and when the second attempt fails
     as well, or is not allowed, so does the failure report. The API transport needs none of this: its
-    room answers such a path with "no such file" and the run goes on.
+    room answers such a path with "no such file" and the run goes on. On both transports a piece and
+    the joints call get the same second attempt for another reason: an output file (a problems file,
+    or the joints call's answers to the leads) that cannot be read, and again after the one repair
+    turn, or no problems file at all. The second attempt then replaces the first when it ends as a
+    reviewed part: with no failure of its own, apart from files the room cannot serve, which every
+    attempt has. It also replaces the first when more problems can be read of it, whatever it ended
+    with (a rule with no answer, its turn limit): its own failures stay, so the part is still a failed
+    piece and the run incomplete. Only an attempt that left its room never replaces the first. Else,
+    and when it cannot start or the stop or the limit does not allow it, the first attempt stays a
+    failed piece with the problems that could be read, and the failure report says what became of the
+    second one and how many problems it had named. A part gets one second attempt altogether, whichever of the two
+    reasons came first. A stored joints call with no problems file, which an earlier version took as
+    complete, is asked again on a resume.
+    Open points: the clone judge and the comparison of an app with its server have no such attempt
+    for replies that cannot be read. A batch of the judge that cannot be read, and again after its one
+    repair call, is a disclosed failure that makes the run incomplete. The questions of the comparison
+    stay open and say why.
 
 ### Secret redaction before the model sees code
 
@@ -9493,8 +9509,10 @@ The reply tolerances (`reply_object`, `Stage2Reply::parse`):
 * A reply that leaves `rank` out of an escalation is read, not refused: the rank only orders one
   group's escalations. The tree sorts an unranked escalation after the ranked ones and keeps the
   engine's order among them, and the ledger says so.
-* `why_business` and `why_technical` are optional: missing, null, blank or not a string reads as
-  empty, never as a failed reply. A withheld why raises a reviewer flag on the node.
+* `why_business` and `why_technical` are optional: missing, null or blank reads as empty, never as a
+  failed reply. A value that is no text cannot be read: the reply is asked for again, and from the
+  second reply on the rule group counts without that text, which the note and the flag of a reply read
+  in part say. A withheld why raises a reviewer flag on the node.
 * Every client facing text field is redacted on the way in (the release gate's own detector) and
   rewritten for the client (no em dash, en dash or multiplication sign).
 
@@ -9514,9 +9532,14 @@ does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems
    and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
    down, because dropping it would take a site the architect must look at out of the queue unseen. So
    does a rule group or an outlier that cannot be read and may be one of those in the wrong list
-   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose). The note
-   holds at most 400 characters of what could not be read, with keys blanked, and the rule's node gets
-   the flag `read_in_part:<sites kept>`, which the app and the workbook show in words.
+   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose. Some of
+   the reasons are ordinary words, such as `injection`, so in a sentence only a name written as one
+   counts: `data_loss`. In the field that holds the reason, a name that a sign sets off counts too:
+   `injection: user input reaches the query`. File paths and rule ids do not count. A note that says
+   `escalate` or `disagree` and names a reason does). The note holds at most 400 characters of what could not be read, with keys
+   blanked, and the rule's node gets the flag `read_in_part:<sites kept>[:<places>]`, which the app and
+   the workbook show in words. The places are those an item that was left out names with a readable
+   `index`, at most five, and `and <n> others` counts the rest, also the remarks that name no place.
 2. The last try is the first request again with the form at its end and no word of the refused replies. A
    reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
 

@@ -185,7 +185,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let mut discarded: Option<Discarded> = None;
     let mut runs = converse(&shared, &room, look, false).await;
     let first = runs.as_deref().unwrap_or_default();
-    match second_attempt::next(&shared, first, &mut permit, false).await {
+    match second_attempt::next(&shared, first, &mut permit, false, |_| None).await {
         Next::Keep => {}
         Next::Again(first) => {
             room = room.fresh();

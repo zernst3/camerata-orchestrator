@@ -268,6 +268,26 @@ async fn an_escalation_or_a_disagreement_in_the_wrong_list_is_never_left_out() {
         json!({"index": 4, "reason": "different_object", "severity": "critical", "why": "?"}),
         // Not an object at all.
         json!("4: data_loss, deletes every row"),
+        json!("4: injection, runs the text of a request"),
+        json!([4, "injection", 1]),
+        json!({"index": 4, "reason": "injection", "why": "runs the text of a request"}),
+        json!({"index": 4, "reason": "a case of data_loss", "why": "deletes every row"}),
+        // More than the bare name.
+        json!({"index": 4, "reason": "injection: user input reaches the query", "why": "?"}),
+        json!({"index": 4, "reason": "data loss: deletes every row", "why": "?"}),
+        json!({"index": 4, "reason": "Injection (SQL)", "why": "?"}),
+        json!({"index": 4, "reason": "secret exposure / injection", "why": "?"}),
+        json!({"index": 4, "reason": "unauthenticated reach - no login", "why": "?"}),
+        json!({"index": 4, "reason": "unauthenticated reach \u{2013} no login", "why": "?"}),
+        json!({"index": 4, "type": "Deletes rows. Data loss.", "why": "?"}),
+        json!({"index": 4, "reasons": ["odd", "injection; no check"], "why": "?"}),
+        json!({"index": 4, "reason": "critical-data-loss", "why": "?"}),
+        json!({"index": 4, "reason": "DATA-LOSS-1", "why": "?"}),
+        json!({"index": 4, "reason": "odd", "todo": "please escalate this", "why": "?"}),
+        json!({"index": 4, "reason": "odd", "todo": "I disagree", "why": "?"}),
+        json!({"index": 4, "reason": "injection", "rank": "1", "why": "?"}),
+        json!({"index": 4, "Reason": "Injection", "rank": null, "why": "?"}),
+        json!({"index": 4, "what": {"reason": "cross-tenant"}, "why": "?"}),
         json!("{\"index\": 4, \"reason\": \"different_object\", \"rank\": 1}"),
         json!([4, "data_loss", 1, "deletes every row"]),
     ];
@@ -282,6 +302,17 @@ async fn an_escalation_or_a_disagreement_in_the_wrong_list_is_never_left_out() {
         .collect();
     for (key, value) in [
         ("escalations", json!([inside])),
+        // The name alone, and one level deeper.
+        ("reason", json!("injection")),
+        ("reason", json!("Data Loss")),
+        ("note", json!([{"index": 4, "reason": "data_loss"}])),
+        ("description", json!({"index": 4, "reason": "data_loss"})),
+        ("extra", json!({"note": "data_loss"})),
+        ("reason", json!("injection: user input reaches the query")),
+        ("note", json!("escalate site 4: data_loss")),
+        ("fix", json!("I disagree with site 4 (injection)")),
+        ("why_business", json!({"index": 4, "reason": "data_loss"})),
+        ("rank", json!(1)),
         ("escalations", json!([])),
         ("Escalations", json!(null)),
         ("ESCALATION", json!({})),
@@ -350,11 +381,9 @@ async fn an_outlier_that_only_speaks_of_an_escalation_reason_is_left_out() {
     }
     // The reviewer reads it at the rule.
     let rule = node(&report, &rule_node(&report, SQL));
-    assert!(
-        rule.flags.contains(&"read_in_part:3".to_string()),
-        "{:?}",
-        rule.flags
-    );
+    let last = sites_of(&report, SQL)[4];
+    let flag = format!("read_in_part:3:{}:{}", last.path, last.line);
+    assert!(rule.flags.contains(&flag), "{:?}", rule.flags);
 }
 
 #[tokio::test]
@@ -369,7 +398,11 @@ async fn a_reply_that_loses_only_outliers_is_said_too() {
         "{notes:?}"
     );
     let rule = node(&report, &rule_node(&report, SQL));
-    assert!(rule.flags.contains(&"read_in_part:0".to_string()));
+    assert!(
+        rule.flags.iter().any(|f| f.starts_with("read_in_part:0:")),
+        "{:?}",
+        rule.flags
+    );
 }
 
 #[tokio::test]
@@ -397,4 +430,197 @@ async fn a_retry_that_was_cut_off_gets_no_last_try() {
         assert_eq!(llm.calls().len(), calls, "{cut_off:?}");
         assert_eq!(outcome.rules_failed, 1);
     }
+}
+
+/// `injection` is an ordinary word, and most apps have a rule about it. A rule group that only
+/// speaks of it is left out like any other that cannot be read, and the rest of the reply counts.
+#[tokio::test]
+async fn a_rule_group_that_speaks_of_injection_is_left_out_and_the_rest_counts() {
+    use serde_json::json;
+    let words = "SQL injection through string-built queries";
+    let mut replies = Vec::new();
+    for (own, other) in [
+        ("label", "title"),
+        ("label", "name"),
+        ("cause", "description"),
+        ("summary", "reason"),
+    ] {
+        let mut v = whole();
+        v["subgroups"][0].as_object_mut().unwrap().remove(own);
+        v["subgroups"][0][other] = json!(words);
+        replies.push(v);
+    }
+    for (key, value) in [
+        ("note", json!("no data loss")),
+        ("fix", json!("Stop the injection")),
+        ("impact", json!("Secret exposure")),
+        ("title", json!("Injection")),
+        ("path", json!("src/injection.ts:4")),
+        ("members", json!(["src/injection.ts:4", "src/b.ts:9"])),
+        ("path", json!("src/data_loss/job.ts")),
+        ("file", json!("sql_injection.ts:14")),
+        (
+            "files",
+            json!("src/data_loss/job.ts:3-9, src/sql_injection.ts"),
+        ),
+        ("rule", json!("SEC-NO-SQL-INJECTION-1")),
+        ("title", json!("Privilege escalation, then data_loss")),
+    ] {
+        let mut v = whole();
+        v["subgroups"][0][key] = value;
+        replies.push(v);
+    }
+    let mut v = whole();
+    v["outliers"] = json!([{"index": 1, "reason": "uses dependency injection", "why": "?"}]);
+    replies.push(v);
+    for text in replies {
+        let (report, llm, outcome) = five_sites_with(&text).await;
+        assert_eq!(llm.calls().len(), 2, "{text}");
+        assert_eq!(
+            (outcome.rules_reviewed, outcome.rules_failed),
+            (1, 0),
+            "{text}"
+        );
+        assert_eq!(notes_in_part(&report).len(), 1, "{text}");
+    }
+}
+
+/// An outlier may resemble an escalation in a spelling nobody thought of. It is left out, and the
+/// reviewer is told which place it was about.
+#[tokio::test]
+async fn what_is_left_out_names_the_place_it_was_about() {
+    use serde_json::json;
+    let mut v = whole();
+    v["outliers"] = json!([
+        {"index": 4, "reason": "auth_bypass", "why": "?"},
+        {"Index": "1", "reason": "hardcoded_secret", "why": "?"},
+        // No place of this rule, and no place at all.
+        {"index": 99, "reason": "false_alarm", "why": "?"},
+        {"index": "the last", "reason": "more_code", "why": "?"},
+    ]);
+    let (report, _, outcome) = five_sites_with(&v).await;
+    assert_eq!((outcome.rules_reviewed, outcome.rules_failed), (1, 0));
+    let places: Vec<String> = [1, 4]
+        .iter()
+        .map(|&i: &usize| {
+            let f = sites_of(&report, SQL)[i];
+            format!("{}:{}", f.path, f.line)
+        })
+        .collect();
+    let places = format!("{} and 2 others", places.join(", "));
+    let rule = node(&report, &rule_node(&report, SQL));
+    assert!(
+        rule.flags.contains(&format!("read_in_part:0:{places}")),
+        "{:?}",
+        rule.flags
+    );
+    let notes = notes_in_part(&report);
+    assert!(
+        notes[0].ends_with(&format!("What was left out speaks of {places}")),
+        "{notes:?}"
+    );
+
+    // Many are counted, not listed.
+    let mut report = report_of(&[(SQL, 9)]);
+    let llm = Reviewer::new(|c| {
+        let mut v: serde_json::Value = serde_json::from_str(&one_group(c, "S.")).unwrap();
+        v["outliers"] = c
+            .indices
+            .iter()
+            .map(|i| json!({"index": i, "reason": "odd", "why": "?"}))
+            .collect();
+        Ok(v.to_string())
+    });
+    run(&mut report, &llm).await;
+    let rule = node(&report, &rule_node(&report, SQL));
+    assert!(
+        rule.flags.iter().any(|f| f.ends_with(" and 4 others")),
+        "{:?}",
+        rule.flags
+    );
+}
+
+/// A business or technical reason that is no text was read as an empty one without a word.
+#[tokio::test]
+async fn a_why_that_is_no_text_is_a_field_that_cannot_be_read() {
+    use serde_json::json;
+    for key in ["why_business", "why_technical"] {
+        for value in [
+            json!(["No data_loss, and nothing to escalate."]),
+            json!({"text": "x"}),
+            json!(3),
+        ] {
+            let mut v = whole();
+            v["subgroups"][0][key] = value;
+            let why = Stage2Reply::parse(&v.to_string()).unwrap_err();
+            assert!(
+                why.contains(&format!("subgroups[0].{key} is not a string")),
+                "{why}"
+            );
+            // It is asked for again. Then its rule group counts without it, and that is said.
+            let (report, llm, outcome) = five_sites_with(&v).await;
+            assert_eq!(llm.calls().len(), 2);
+            assert_eq!((outcome.rules_reviewed, outcome.rules_failed), (1, 0));
+            let notes = notes_in_part(&report);
+            assert_eq!(notes.len(), 1, "{v}");
+            assert!(
+                notes[0].contains(&why) && notes[0].contains("0 of its 5 site(s)"),
+                "{notes:?}"
+            );
+            assert_eq!(sites_of(&report, SQL)[0].review.subgroup_label, "A");
+            let rule = node(&report, &rule_node(&report, SQL));
+            assert!(
+                rule.flags.contains(&"read_in_part:0".to_string()),
+                "{:?}",
+                rule.flags
+            );
+        }
+        // Also when it is the only rule group.
+        let mut v = whole();
+        v["subgroups"] = json!([{"label": "A", "cause": "c", "summary": "x", key: ["y"]}]);
+        let (report, _, outcome) = five_sites_with(&v).await;
+        assert_eq!((outcome.rules_reviewed, outcome.rules_failed), (1, 0));
+        assert!(report.incomplete_reasons().is_empty());
+        // None at all is still none.
+        for value in [json!(null), json!(""), json!("  ")] {
+            let mut v = whole();
+            v["subgroups"][0][key] = value;
+            assert!(Stage2Reply::parse(&v.to_string()).is_ok(), "{v}");
+        }
+    }
+}
+
+/// The index of a call about a part of a large rule says nothing about the other parts, and a place
+/// that is a whole file has no line.
+#[tokio::test]
+async fn only_a_place_the_call_was_asked_about_is_named_and_a_whole_file_has_no_line() {
+    use serde_json::json;
+    let flags_with = |odd: usize, line: usize| async move {
+        let mut report = report_of(&[(SQL, MAX_CHUNK_MEMBERS + 1)]);
+        for f in &mut report.findings {
+            f.line *= line;
+        }
+        report.assign_site_keys();
+        let llm = Reviewer::new(move |c| {
+            if c.summary_call {
+                return Ok(summary_reply("Whole."));
+            }
+            let mut v: serde_json::Value = serde_json::from_str(&one_group(c, "S.")).unwrap();
+            if c.indices.contains(&0) {
+                v["outliers"] = json!([{"index": odd, "reason": "odd", "why": "?"}]);
+            }
+            Ok(v.to_string())
+        });
+        run(&mut report, &llm).await;
+        let flags = node(&report, &rule_node(&report, SQL)).flags.clone();
+        flags
+            .into_iter()
+            .find(|f| f.starts_with("read_in_part"))
+            .expect("a flag")
+    };
+    assert_eq!(flags_with(MAX_CHUNK_MEMBERS, 1).await, "read_in_part:0");
+    let named = flags_with(0, 1).await;
+    let place = named.strip_prefix("read_in_part:0:").expect("a place");
+    let (path, _) = place.rsplit_once(':').expect("with its line");
+    assert_eq!(flags_with(0, 0).await, format!("read_in_part:0:{path}"));
 }

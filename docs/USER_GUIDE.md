@@ -2574,7 +2574,12 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    reviewed. It is started again by itself, once, in a fresh room, unless you stopped the run or the
    spend limit is reached. Nothing of the first attempt is used, its cost counts, and the run's
    record says that it was discarded and why. If the second attempt does the same, the piece is a
-   failed part.
+   failed part. On every backend, a piece whose list of problems cannot be read, not even after the
+   agent was asked once to write it again, is started again the same way, and so is the look at the
+   joints between the pieces. A piece gets one such second attempt altogether, so what it can cost
+   has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
+   piece is a failed part. The report then keeps the problems of the attempt that named more of them,
+   or of the first when both named as many, and says how many the other one had named.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -2775,7 +2780,17 @@ only for the known escalation and outlier reason names; (2) a **lone rule group*
 rule groups still need members. Already read: JSON inside a code fence or prose; when several objects
 appear the last whole one counts (a valid object followed by a malformed correction is refused, never
 read as the stale first one); an escalation with no rank keeps the engine's order. A reply that is
-still not usable after the re-ask is a failed part, with a reason that says where the JSON broke.
+still not usable after the last try is a failed part, with a reason that says where the JSON broke.
+
+A reply that is not in the right form is asked for again, at most twice. From the second reply on, a rule
+group or an outlier that cannot be read is left out and the rest counts; the rule then carries a flag such
+as "The group review of this rule could be read only in part: 3 places stay as they were grouped before".
+When remarks about single places were lost, the flag names up to five of the places and counts the
+others, so you can look at them yourself. A business or technical reason that cannot be read is left out
+in the same way, and its rule group stays.
+An escalation or a disagreement is never left out: when one cannot be read, or stands in the wrong list,
+the whole reply is refused, and after the last try the rule is a part that failed and the inspection is
+incomplete.
 
 ### The stage models (the settings of the table)
 
