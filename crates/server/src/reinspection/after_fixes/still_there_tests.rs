@@ -493,3 +493,106 @@ fn an_answer_that_quotes_the_old_line_with_its_secret_shows_no_fix() {
         .answer("p1", 0, Verdict::NoLongerPresent, &line);
     assert_eq!(why(&case.only()), Why::CodeUnchanged);
 }
+
+// ── The mark on an answer of the reviewer ────────────────────────────────
+
+#[test]
+fn an_answer_that_does_not_know_whether_the_old_code_stands_is_a_doubt() {
+    let marked = |mark: Option<bool>| {
+        let mut case = rewritten(SQL, &at_line(10, NEW));
+        case.evidence.answers[0].old_code_unchanged = mark;
+        case
+    };
+    assert_eq!(marked(Some(false)).only().status, FixStatus::Fixed);
+    for (mark, doubt) in [
+        (Some(true), Why::CodeUnchanged),
+        (None, Why::OldCodeNotKnown),
+    ] {
+        let case = marked(mark);
+        let problem = case.only();
+        assert_eq!(why(&problem), doubt);
+        assert!(owner_may_settle(&problem));
+        assert!(!all_major_fixed(&case));
+        // A second answer without the mark does not hide it, in either order.
+        for at in [0, 1] {
+            let mut two = marked(mark);
+            let mut other = two.evidence.answers[0].clone();
+            other.old_code_unchanged = Some(false);
+            two.evidence.answers.insert(at, other);
+            assert_eq!(why(&two.only()), doubt);
+        }
+    }
+    // A check that ran again compares no code, so it has no mark to give.
+    let mut again = marked(None);
+    again.delivered.rows[0].producer = Producer::TokenFree;
+    again.evidence.answers[0].by = CheckedBy::SameCheckAgain;
+    assert_eq!(again.only().status, FixStatus::Fixed);
+}
+
+#[test]
+fn an_answer_saved_without_the_mark_does_not_say_no() {
+    let case = rewritten(SQL, &at_line(10, NEW));
+    let mut saved = serde_json::to_value(&case.evidence.answers[0]).expect("json");
+    assert_eq!(saved["old_code_unchanged"], false);
+    let fields = saved.as_object_mut().expect("an answer");
+    fields.remove("old_code_unchanged");
+    let read: DirectAnswer = serde_json::from_value(saved).expect("it reads");
+    assert_eq!(read.old_code_unchanged, None);
+}
+
+#[test]
+fn the_reviewers_answer_is_handed_over_with_its_mark() {
+    use crate::ai_audit::agent_finder::run::scoped::Answered;
+    let mut case = rewritten(SQL, &at_line(10, NEW));
+    let row = case.delivered.rows[0].id.clone();
+    let commit = case.original.repos[0].to.clone();
+    let hand_over = |answered: &Answered| DirectAnswer::of_question(&row, 0, &commit, answered);
+    let gone = |mark: Option<bool>| Answered::NoLongerPresent {
+        path: "src/a.ts".to_string(),
+        line: 10,
+        code: NEW.to_string(),
+        why: "The value is bound.".to_string(),
+        old_code_unchanged: mark,
+    };
+    let why = || "No idea.".to_string();
+    let still = Answered::StillPresent {
+        path: "src/a.ts".to_string(),
+        line: 10,
+        code: NEW.to_string(),
+        why: why(),
+    };
+    for (answered, status, reason) in [
+        (gone(Some(false)), FixStatus::Fixed, None),
+        (
+            gone(Some(true)),
+            FixStatus::NotConfirmed,
+            Some(Why::CodeUnchanged),
+        ),
+        (
+            gone(None),
+            FixStatus::NotConfirmed,
+            Some(Why::OldCodeNotKnown),
+        ),
+        (
+            Answered::CannotTell { why: why() },
+            FixStatus::NotConfirmed,
+            Some(Why::CannotTell),
+        ),
+        (
+            Answered::Open { why: why() },
+            FixStatus::NotConfirmed,
+            Some(Why::NotChecked),
+        ),
+        (still, FixStatus::StillOpen, None),
+    ] {
+        case.evidence.answers = hand_over(&answered).into_iter().collect();
+        let problem = case.only();
+        assert_eq!(problem.status, status, "{answered:?}");
+        let reasons = all_reasons(&problem);
+        assert_eq!(
+            reasons,
+            reason.map(|why| (10, why)).into_iter().collect::<Vec<_>>(),
+            "{answered:?}"
+        );
+    }
+}

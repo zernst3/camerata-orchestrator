@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::ai_audit::agent_finder::run::scoped::Answered;
 use crate::fix_record_agreement::{FixRecord, RecordClaim, RecordError};
 use crate::fix_verification_start::HandOver;
 use crate::onboard::ScanReport;
@@ -78,6 +79,45 @@ pub struct DirectAnswer {
     pub quote: String,
     /// One sentence that says why.
     pub says: String,
+    /// Of a [`CheckedBy::Question`]: whether the code the original report quoted still stands at
+    /// its place. `None`: nobody can say. Unless it is `Some(false)`, a "no longer present" is a
+    /// doubt that the owner settles.
+    #[serde(default)]
+    pub old_code_unchanged: Option<bool>,
+}
+
+impl DirectAnswer {
+    /// What the reviewer answered about place `place` of `row` at `commit`. `None` when there is
+    /// no answer: the place was not checked then.
+    #[must_use]
+    pub fn of_question(
+        row: &RowId,
+        place: usize,
+        commit: &CommitId,
+        answered: &Answered,
+    ) -> Option<Self> {
+        let (verdict, quote, says, old_code_unchanged) = match answered {
+            Answered::StillPresent { code, why, .. } => (Verdict::StillPresent, code, why, None),
+            Answered::NoLongerPresent {
+                code,
+                why,
+                old_code_unchanged,
+                ..
+            } => (Verdict::NoLongerPresent, code, why, *old_code_unchanged),
+            Answered::CannotTell { why } => (Verdict::CannotTell, &String::new(), why, None),
+            Answered::Open { .. } => return None,
+        };
+        Some(Self {
+            row: row.clone(),
+            place,
+            commit: commit.clone(),
+            by: CheckedBy::Question,
+            verdict,
+            quote: quote.clone(),
+            says: says.clone(),
+            old_code_unchanged,
+        })
+    }
 }
 
 /// What the fix record says about one delivered row.

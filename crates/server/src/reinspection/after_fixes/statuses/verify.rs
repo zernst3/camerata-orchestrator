@@ -254,7 +254,21 @@ impl Look<'_> {
         if given.clone().any(|other| other.verdict != answer.verdict) {
             answer.verdict = Verdict::CannotTell;
         }
-        let quoted = answer.by == CheckedBy::SameCheckAgain || {
+        // Of several, the one that leaves the old code the least gone.
+        let marks = || {
+            let asked = given.clone().filter(|a| a.by == CheckedBy::Question);
+            asked.map(|a| a.old_code_unchanged)
+        };
+        if marks().any(|mark| mark.is_none()) {
+            answer.old_code_unchanged = None;
+        }
+        if marks().any(|mark| mark == Some(true)) {
+            answer.old_code_unchanged = Some(true);
+        }
+        // "Cannot tell" quotes nothing and claims nothing.
+        let needs_none =
+            answer.by == CheckedBy::SameCheckAgain || answer.verdict == Verdict::CannotTell;
+        let quoted = needs_none || {
             let quote = code_key(&answer.quote);
             let text = target
                 .place()
@@ -427,8 +441,12 @@ impl Look<'_> {
             };
             match verdict {
                 Some(Verdict::NoLongerPresent) => {
-                    if seen.code_unchanged || quotes_the_old_code(want, seen) {
+                    let mark = old_code(seen);
+                    if seen.code_unchanged || mark == Some(true) || quotes_the_old_code(want, seen)
+                    {
                         out.push(Why::CodeUnchanged);
+                    } else if mark.is_none() {
+                        out.push(Why::OldCodeNotKnown);
                     }
                 }
                 // Of a file nobody read there is no answer to speak of. That is one gap, not two.
@@ -629,6 +647,16 @@ struct Seen {
 /// Whether `code` is long enough to be found again.
 fn is_long(code: &str) -> bool {
     code_key(code).chars().count() >= SHORTEST_CODE
+}
+
+/// Whether the old code still stands at its place, as the direct check marked it. `None`: nobody
+/// can say, which is never read as "no". A check that ran again needs no mark.
+fn old_code(seen: &Seen) -> Option<bool> {
+    let answer = seen.answer.as_ref()?;
+    match answer.by {
+        CheckedBy::Question => answer.old_code_unchanged,
+        CheckedBy::SameCheckAgain => Some(false),
+    }
 }
 
 /// Whether the old line is still there, whatever changed around it, and the answer quotes no other

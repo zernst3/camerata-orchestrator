@@ -173,6 +173,7 @@ impl Case {
             verdict,
             quote: quote.to_string(),
             says: "One sentence that says why.".to_string(),
+            old_code_unchanged: Some(false),
         });
         self
     }

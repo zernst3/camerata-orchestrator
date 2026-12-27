@@ -88,6 +88,7 @@ async fn every_case_of_the_sample_repository_gets_its_status() {
             },
             quote: answer.quote.to_string(),
             says: answer.says.to_string(),
+            old_code_unchanged: Some(false),
         });
     }
 

@@ -92,10 +92,12 @@ pub enum Why {
     QuoteNotFound,
     /// The inspection reported the problem here, and the direct check says that it is gone.
     Contradicted,
-    /// The code within reach of the place is as it was, or its line is and the answer quotes
-    /// nothing else, and the direct check says that the problem is gone. The fix can be in
-    /// another place, which the owner settles.
+    /// The code at the place is as it was, and the direct check says that the problem is gone. The
+    /// fix can be in another place, which the owner settles.
     CodeUnchanged,
+    /// The direct check says that the problem is gone, and nobody can say whether the old code is
+    /// still there: the original report quotes none or names no line.
+    OldCodeNotKnown,
     /// The quoted code is in a changed file, on a line that nothing was reported for. It can be
     /// the place's own file.
     SameCodeIn {
@@ -147,6 +149,7 @@ impl Why {
         match self {
             Self::Contradicted
             | Self::CodeUnchanged
+            | Self::OldCodeNotKnown
             | Self::SameCodeIn { .. }
             | Self::OneLineIn { .. }
             | Self::SameRuleIn { .. }
@@ -188,6 +191,11 @@ impl Why {
             Self::CodeUnchanged => {
                 "The code at this place did not change, but the direct check says that the problem \
                  is gone."
+                    .to_string()
+            }
+            Self::OldCodeNotKnown => {
+                "The direct check says that the problem is gone, but the original report does not \
+                 show which code to compare."
                     .to_string()
             }
             Self::SameCodeIn { path, line } => {
