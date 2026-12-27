@@ -171,6 +171,7 @@ impl HttpReviewSource {
         let req = ApplyKeptReq {
             fix: None,
             seen: Some(seen),
+            decided_at: now(),
         };
         let path = format!("decisions/{decision_id}/apply-to-kept");
         let answer: Result<DecisionRecorded, _> = self.post_json(&path, &req).await;

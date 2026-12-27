@@ -639,7 +639,7 @@ impl DecisionQueue {
         let new = WaitingAsk::new(ask, rows);
         // One the server had refused is asked again.
         asks.retain(|w| w.refused.is_none() || w.handle() != new.handle());
-        if !asks.iter().any(|w| w.ask == new.ask) {
+        if !asks.iter().any(|w| w.handle() == new.handle()) {
             asks.push(new);
         }
         self.bridge.borrow_mut().lost_touch();

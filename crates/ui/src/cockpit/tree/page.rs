@@ -55,23 +55,17 @@ pub(super) fn use_sample(
     sample
 }
 
-/// The Engine Check filter as the toolbar draws it: its number is the rows of the sample the
-/// table is over, and the engine's own number until the rows are read.
+/// The Engine Check filter as the toolbar draws it: its number is the rows of the sample it shows
+/// under the other filters that are on, and the engine's own number until the rows are read.
 pub(super) fn engine_chip(
     page: Option<ReviewPage>,
     sample: &Sample,
     state: &TreeState,
 ) -> Option<EngineChip> {
     let drawn = (*page?.sampled.read())?;
-    let count = match sample {
-        Some(keys) => state
-            .loaded
-            .values()
-            .flat_map(|l| l.rows.iter())
-            .filter(|r| state.view.is_over(r) && keys.contains(&r.site_key))
-            .count(),
-        None => drawn,
-    };
+    let count = sample.as_ref().map_or(drawn, |keys| {
+        camerata_ui_core::tree::facets::engine_check_rows(state, keys)
+    });
     Some(EngineChip {
         on: state.view.engine_check.is_some(),
         count,

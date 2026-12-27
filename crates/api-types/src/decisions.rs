@@ -724,6 +724,10 @@ pub struct ApplyKeptReq {
     /// Required: absent is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<Vec<KeptRow>>,
+    /// When the reviewer asked for it, for a request that had to wait: a row that was raised since
+    /// was not shown that severe. Blank means now.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// A row that kept its own decision under a group decision, and which one that is.
@@ -1021,6 +1025,7 @@ mod tests {
                 key: "k1".into(),
                 decision: "dec-000001".into(),
             }]),
+            decided_at: String::new(),
         };
         assert_eq!(
             serde_json::to_value(apply).unwrap(),

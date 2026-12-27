@@ -418,7 +418,8 @@ fn a_merged_row_is_decided_again_after_an_undo() {
     stack.assert_no_model_calls();
 }
 
-/// Confirm the row with the answer lost, and keep the server away so the app cannot find out yet.
+/// Confirm the row with the answer lost. The server is away from that moment, so the app cannot find
+/// out yet: it asks again at once.
 fn confirm_with_the_answer_lost(stack: &Stack) {
     go_to_the_row(stack);
     stack.lose_answer("/decisions");

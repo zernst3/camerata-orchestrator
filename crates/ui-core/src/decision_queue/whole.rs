@@ -107,7 +107,10 @@ impl WaitingAsk {
     pub(super) fn handle(&self) -> String {
         match &self.ask {
             Ask::Decide(req) => format!("decide {} {}", req.decided_at, name_of(req)),
-            Ask::Undo { decision_id, .. } => format!("undo {decision_id}"),
+            Ask::Undo {
+                decision_id,
+                whole_row,
+            } => format!("undo {decision_id} {whole_row}"),
             Ask::Apply { decision_id, .. } => format!("apply {decision_id}"),
         }
     }

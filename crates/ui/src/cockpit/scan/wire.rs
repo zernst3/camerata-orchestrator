@@ -21,16 +21,6 @@ pub(in crate::cockpit) async fn save_text(default_name: &str, content: String) -
     }
 }
 
-/// Byte-based sibling of `save_csv` — same native-save-dialog idiom, but for raw bytes
-/// (the audit-report PDF export; `save_csv`'s `String` param can't carry PDF bytes, which
-/// aren't valid UTF-8 in general).
-pub(in crate::cockpit) async fn save_bytes(default_name: &str, content: Vec<u8>) -> bool {
-    camerata_ui::platform::current()
-        .save_file(default_name, &content)
-        .await
-        == camerata_ui::platform::SaveOutcome::Saved
-}
-
 /// Build CSV for the audit findings table.
 pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
     // Flat + lossless: one row per finding, every column. NOT grouped/merged — a machine

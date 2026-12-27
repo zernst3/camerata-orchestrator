@@ -336,6 +336,7 @@ fn an_apply_to_kept_rows_waits() {
             key: "a".into(),
             decision: own,
         }]),
+        decided_at: NOW.to_string(),
     };
     assert_eq!(queue.keep_apply(&node, &req), ["a"]);
     assert_eq!(waits(&queue, "a"), Some(Some(DecisionState::Ignored)));

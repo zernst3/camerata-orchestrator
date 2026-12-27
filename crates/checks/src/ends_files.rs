@@ -1,0 +1,110 @@
+//! Which files matter to the comparisons of two ends (#1808) when they could not be read. An end may
+//! stand in such a file, so nothing that is missing beside it is called a fault.
+
+use crate::model_calls::skipped;
+
+/// Files that only hold data, settings or text. No code that sends, runs or stores stands there.
+const NO_CODE: &[&str] = &[
+    ".json",
+    ".jsonc",
+    ".json5",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".env",
+    ".sql",
+    ".xml",
+    ".plist",
+    ".properties",
+    ".prisma",
+    ".proto",
+    ".graphql",
+    ".gql",
+    ".pem",
+    ".key",
+];
+
+/// Files that name nothing a comparison looks for: pictures, sound, fonts, archives, styles,
+/// documents and what a package manager writes.
+const NAMES_NOTHING: &[&str] = &[
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".icns", ".bmp", ".tif", ".tiff",
+    ".svg", ".psd", ".ai", ".fig", ".sketch", ".mp3", ".mp4", ".m4a", ".mov", ".webm", ".wav",
+    ".ogg", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".zip", ".gz", ".tgz", ".tar", ".7z",
+    ".jar", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".tsv", ".md",
+    ".mdx", ".rst", ".txt", ".css", ".scss", ".sass", ".less", ".styl", ".lock", ".map", ".snap",
+    ".crt", ".cer", ".der", ".p12", ".pfx", ".gitkeep", ".keep",
+];
+
+/// The same for files known by their whole name.
+const NAMES_NOTHING_BY_NAME: &[&str] = &[
+    "license",
+    "licence",
+    "copying",
+    "notice",
+    "authors",
+    "changelog",
+    "readme",
+    "codeowners",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+];
+
+/// Whether a file may name something at all: a message, a setting, an address. Test code and
+/// vendored or built code are no part of the app.
+pub fn may_name_something(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    !skipped(path)
+        && !NAMES_NOTHING.iter().any(|end| name.ends_with(end))
+        && !NAMES_NOTHING_BY_NAME.contains(&name)
+}
+
+/// Whether a file only gives settings a value: `.env`, `.env.example`, `.env.local`.
+pub fn is_env_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name == ".env" || name.starts_with(".env.")
+}
+
+/// Whether code of the app may stand in a file: code that sends, receives, runs or stores.
+pub fn may_hold_code(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    may_name_something(path)
+        && !is_env_file(path)
+        && !NO_CODE.iter().any(|end| lower.ends_with(end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_could_not_be_read_matters_when_an_end_may_stand_in_it() {
+        for (path, code, names) in [
+            ("src/jobs.ts", true, true),
+            ("worker/main.py", true, true),
+            ("Makefile", true, true),
+            ("lib/router.ex", true, true),
+            ("shared", true, true),
+            ("deploy/compose.yaml", false, true),
+            ("data/cities.json", false, true),
+            ("db/start.sql", false, true),
+            (".env", false, true),
+            ("app/.env.example", false, true),
+            (".env.local", false, true),
+            (".environment.ts", true, true),
+            ("package-lock.json", false, false),
+            ("public/logo.PNG", false, false),
+            ("docs/a.md", false, false),
+            ("LICENSE", false, false),
+            ("app/style.css", false, false),
+            ("tests/jobs.test.ts", false, false),
+            ("dist/server.js", false, false),
+        ] {
+            assert_eq!(may_hold_code(path), code, "{path}");
+            assert_eq!(may_name_something(path), names, "{path}");
+        }
+    }
+}

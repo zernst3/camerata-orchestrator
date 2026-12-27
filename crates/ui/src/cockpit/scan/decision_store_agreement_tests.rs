@@ -97,6 +97,8 @@ struct Held {
     refuses: Option<String>,
     /// The next decision was taken back by another window while it was on its way.
     taken_back_before: bool,
+    /// When the last apply to kept rows says that it was asked for.
+    apply_asked_at: Value,
     /// Every row is in the Engine Check's sample.
     sampled: bool,
     /// The edits and the Engine Check answers that are stored.
@@ -345,8 +347,12 @@ async fn answers(server: &Server) -> Result<(), StatusCode> {
 async fn apply_to_kept(
     State(server): State<Server>,
     Path((_, id)): Path<(String, String)>,
+    Json(req): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    server.with(|held| held.arrived.push(format!("apply {id}")));
+    server.with(|held| {
+        held.arrived.push(format!("apply {id}"));
+        held.apply_asked_at = req["decided_at"].clone();
+    });
     answers(&server)
         .await
         .map_err(|status| (status, Json(Value::Null)))?;

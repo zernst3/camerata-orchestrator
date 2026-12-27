@@ -18,18 +18,25 @@ use camerata_ui_core::decisions::{Availability, DraftQueue};
 use camerata_ui_core::tree::after_decision::Waits;
 
 use super::*;
+use crate::cockpit::decide_guard::use_decide_guard;
 
 /// The `data-control` mark of the button that takes back a decision the server did not take.
 pub(in crate::cockpit) const TAKE_BACK_CONTROL: &str = "decision-take-back";
 
-/// Every decision the server did not take, each with the button that takes it back.
+/// What a second press says when the next line has only just come up under the button.
+const NEXT_LINE_JUST_CAME: &str =
+    "The next message has only just come up. Read it, then press again.";
+
+/// Every decision the server did not take, each with the button that takes it back. The next line
+/// moves up when one goes, so a double press must not take that one back too.
 #[component]
 pub(super) fn NotTakenLines(
     lines: Signal<Vec<NotTaken>>,
     desk: Signal<Option<DecisionDesk>>,
 ) -> Element {
+    let guard = use_decide_guard::<Request>(NEXT_LINE_JUST_CAME);
     rsx! {
-        for NotTaken { text, request, take_back } in lines() {
+        for (at, NotTaken { text, request, take_back }) in lines().into_iter().enumerate() {
             div { class: "decisions-error", role: "alert", key: "{request:?}",
                 span { "{text} " }
                 if let Some(label) = take_back {
@@ -37,9 +44,14 @@ pub(super) fn NotTakenLines(
                         class: "btn-edit-sm",
                         "data-control": TAKE_BACK_CONTROL,
                         onclick: move |_| {
-                            if let Some(desk) = desk.peek().clone() {
-                                desk.take_back(&request);
+                            let Some(desk) = desk.peek().clone() else {
+                                return;
+                            };
+                            if guard.may_decide(Some(&request), false).is_none() {
+                                return;
                             }
+                            desk.take_back(&request);
+                            guard.came_up(lines.peek().get(at).map(|line| line.request.clone()));
                         },
                         "{label}"
                     }

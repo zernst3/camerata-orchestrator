@@ -124,6 +124,21 @@ pub struct ReportOptions {
     /// never client-supplied (`serde(skip)`); empty for a caller that knows none.
     #[serde(skip)]
     pub operator_roots: Vec<std::path::PathBuf>,
+    /// When the package was made ([`CoverJson::package_made_on`]). Empty means now; a caller sets
+    /// it to make the same package twice. Server-populated, never client-supplied.
+    #[serde(skip)]
+    pub package_made_on: String,
+}
+
+impl ReportOptions {
+    /// When the package is made: the date a caller set, else now.
+    pub(crate) fn package_made_on(&self) -> String {
+        if self.package_made_on.is_empty() {
+            version_date_now()
+        } else {
+            self.package_made_on.clone()
+        }
+    }
 }
 
 /// Env var that makes `camerata inspect` write the operator's triage log beside the export zip
@@ -278,14 +293,17 @@ pub(crate) fn strip_zero_width(s: &str) -> std::borrow::Cow<'_, str> {
 /// The reason the reviewer typed for a ruling, as a client file prints it
 /// ([`client_prose`]). The record in the store keeps what was typed.
 pub(crate) fn client_reason(wire: Option<&DispositionWire>) -> String {
-    wire.map(|d| client_prose(&d.reason)).unwrap_or_default()
+    wire.map(|d| crate::client_text::without_code_marks(&client_prose(&d.reason)).into_owned())
+        .unwrap_or_default()
 }
 
 /// Model-written (or reviewer-written) prose as a client reads it: no em dash, no en dash, no
-/// multiplication sign ([`crate::client_text::plain`]) and no "line 0" for a problem in a whole
-/// file ([`crate::client_text::whole_file_places`]).
+/// multiplication sign ([`crate::client_text::plain`]), no "line 0" for a problem in a whole
+/// file ([`crate::client_text::whole_file_places`]) and none of the engine's own notes
+/// ([`crate::client_text::without_engine_words`]).
 pub(crate) fn client_prose(text: &str) -> String {
-    crate::client_text::whole_file_places(&crate::client_text::plain(text)).into_owned()
+    let text = crate::client_text::without_engine_words(text);
+    crate::client_text::whole_file_places(&crate::client_text::plain(&text)).into_owned()
 }
 
 /// A finding's `detail` as a client reads it. The parser joins a title to its explanation with
@@ -376,8 +394,9 @@ pub(crate) fn sanitize_report_findings(report: &ScanReport) -> ScanReport {
     report
 }
 
-/// The reviewer's decision on a dependency advisory and the words for it (#1691). `None` while
-/// nobody has decided, and for one the baseline or a waiver carries, which its `status` says.
+/// The state of a dependency advisory and the words for it (#1691): the reviewer's decision, or
+/// that nobody decided it on its own. `None` for one the baseline or a waiver carries, which its
+/// `status` says.
 pub(crate) fn advisory_decision(
     f: &Finding,
     wire: Option<&DispositionWire>,
@@ -385,7 +404,7 @@ pub(crate) fn advisory_decision(
     let disposition = classify(f, wire);
     if matches!(
         disposition,
-        Disposition::Unresolved | Disposition::BaselineAccepted | Disposition::WaivedInline
+        Disposition::BaselineAccepted | Disposition::WaivedInline
     ) {
         return None;
     }
@@ -436,7 +455,10 @@ pub fn finding_key(f: &Finding) -> String {
 /// form for JSON specifically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) enum Disposition {
-    /// No triage decision yet this session (the default for an absent/unrecognized entry).
+    /// No triage decision yet this session (the default for an absent/unrecognized entry). The
+    /// files for tools say it in the words every other file uses, and for a row the reviewer edited
+    /// in the words for that ([`crate::xlsx_export::DispositionInFiles`]).
+    #[serde(rename = "Reported by the inspection, not individually reviewed")]
     Unresolved,
     /// THE AFFIRMATIVE DISPOSITION (Pass 2 step 3): the auditor read this finding, judged it
     /// REAL, and it ships in the report as a live finding.
@@ -561,7 +583,7 @@ pub(crate) fn classify(finding: &Finding, wire: Option<&DispositionWire>) -> Dis
         }
         // W28 — an UNRECOGNISED state falls back to the status, not to `Unresolved`.
         //
-        // This arm used to return `Unresolved`, which renders "Open (recommended: …)". That
+        // This arm used to return `Unresolved`, which renders "Reported by the inspection, not individually reviewed (recommended: …)". That
         // asserted a human judgment nobody made: an unrecognised state is a parse miss or a
         // producer from a different version, never a decision to leave the row open. On a
         // row whose own `status` reads `suppressed-baseline` it also made the export
@@ -669,7 +691,7 @@ pub(crate) fn row_waiting_reason(
     bucket: &str,
 ) -> Option<&'static str> {
     waiting_reason(
-        is_uncited_ai_finding(finding, corpus),
+        waits_for_a_standard(finding, disposition, corpus),
         is_action_row_missing_a_fix_with(
             finding,
             disposition,
@@ -714,7 +736,43 @@ pub(crate) fn row_disposition_label(
             bucket_title(bucket)
         );
     }
+    if disposition == Disposition::Unresolved && overlay::is_added_by_reviewer(f) {
+        return format!(
+            "{} (recommended: {})",
+            crate::xlsx_export::vocabulary::ADDED_BY_REVIEWER,
+            bucket_title(bucket)
+        );
+    }
+    if disposition == Disposition::Unresolved {
+        return undecided_label(undecided_words(f), bucket);
+    }
     disposition_label(disposition, reason, bucket, confirmed_by_client)
+}
+
+/// The words of a row nobody decided. One the reviewer edited was read by a person, so it never
+/// says that it was not reviewed; an edit is still no decision
+/// ([`crate::xlsx_export::vocabulary::is_undecided`]).
+fn undecided_words(f: &Finding) -> &'static str {
+    use crate::xlsx_export::vocabulary as v;
+    if overlay::is_reviewer_edited(f) {
+        v::EDITED_NOT_DECIDED
+    } else {
+        v::NOT_INDIVIDUALLY_REVIEWED
+    }
+}
+
+/// The label of a row nobody decided. What follows its `words` in brackets is what the engine makes
+/// of it: it waits for a decision (the row's `why_waiting` states the concrete reason right next to
+/// it), it reads as a convention, or it has a place in the fix order.
+fn undecided_label(words: &str, bucket: &str) -> String {
+    use crate::xlsx_export::vocabulary::NEEDS_A_DECISION;
+    match bucket {
+        "held" => {
+            format!("{words} ({NEEDS_A_DECISION}: a reviewer must rule on it before you act on it)")
+        }
+        "informational" => format!("{words} (Convention to consider)"),
+        _ => format!("{words} (recommended: {})", bucket_title(bucket)),
+    }
 }
 
 /// No em/en dashes (house style for this client deliverable) — see `bucket_title`.
@@ -725,23 +783,11 @@ pub(crate) fn disposition_label(
     confirmed_by_client: bool,
 ) -> String {
     match disposition {
-        // C5-4: a calibration hedge (any severity) reads as a distinct "held for review" call
-        // to action, never the low-stakes "Convention to consider" wording the `informational`
-        // appendix uses — a high/critical row the calibrator itself flagged debatable must never
-        // read like a style note. C5-7: the `held` bucket now also carries a SECOND, unrelated
-        // reason (a high/critical uncited AI-tier finding — see `is_uncited_ai_finding`), so
-        // this label is deliberately reason-agnostic rather than naming "calibration"
-        // specifically; the row's `why_waiting` states the concrete reason right next to it.
-        Disposition::Unresolved if bucket == "held" => {
-            format!(
-                "{} (a human reviewer's judgment call is needed before this can be actioned)",
-                crate::xlsx_export::vocabulary::NEEDS_A_DECISION
-            )
-        }
-        Disposition::Unresolved if bucket == "informational" => {
-            "Convention to consider (Info)".to_string()
-        }
-        Disposition::Unresolved => format!("Open (recommended: {})", bucket_title(bucket)),
+        // One state, one wording in every file: nobody decided the row on its own.
+        Disposition::Unresolved => undecided_label(
+            crate::xlsx_export::vocabulary::NOT_INDIVIDUALLY_REVIEWED,
+            bucket,
+        ),
         // The affirmative call, stated as the auditor's own and nobody else's. It names the
         // same recommended bucket an open row names — confirming establishes that the finding
         // is real, not when it gets fixed — but it says WHO decided, which is the difference
@@ -854,7 +900,7 @@ pub(crate) mod rule_results;
 
 pub use citations_fixes::*;
 pub use classification::*;
-pub use counts::{report_counts, ReportCounts, ReviewCounts};
+pub use counts::{report_counts, ReportCounts, ReviewCounts, UndecidedCounts};
 pub use json_types::*;
 pub use marking::*;
 
@@ -1007,7 +1053,7 @@ pub fn build_report_json_with_counts(
         // below, so it is computed here, ahead of that call, rather than after it as before.
         let chosen_option_for_rule =
             crate::run_options::of(&opts.chosen_options, &f.repo, &f.rule_id);
-        let gate_uncited = is_uncited_ai_finding(f, corpus);
+        let gate_uncited = waits_for_a_standard(f, *disposition, corpus);
         let gate_no_fix = is_action_row_missing_a_fix_with(
             f,
             *disposition,
@@ -1211,7 +1257,7 @@ pub fn build_report_json_with_counts(
                     crate::run_options::of(&opts.chosen_options, &f.repo, &rule_id);
                 // Bug 4 / C3-6: keep the curated-site LABEL in lockstep with the matrix cell
                 // this finding actually lands in — an informational row reads "Convention to
-                // consider", never "Open (recommended: Later)". `effective_bucket` is the SAME
+                // consider", never "Reported by the inspection, not individually reviewed (recommended: Later)". `effective_bucket` is the SAME
                 // call the matrix-building pass above makes for this finding, so the two can
                 // never compute a different answer for the same row.
                 let bucket = effective_bucket_with(
@@ -1252,7 +1298,7 @@ pub fn build_report_json_with_counts(
                 // `continue`s past such a finding (see the `by_rule`-population loop above) —
                 // mirrors the identical `gate_uncited` headline prefix the matrix-bucketing loop
                 // computes for the same row, so the wording is identical wherever the row renders.
-                let gate_uncited = is_uncited_ai_finding(f, corpus);
+                let gate_uncited = waits_for_a_standard(f, *disposition, corpus);
                 let confirmed_by_client = dispositions
                     .get(&finding_key(f))
                     .map(|d| d.confirmed_by_client)
@@ -2055,6 +2101,7 @@ pub fn build_report_json_with_counts(
             .map(replaces_cover_note),
         report_version: dates.number,
         version_dated: dates.dated,
+        package_made_on: opts.package_made_on(),
     };
 
     // ── Methodology (M4: ported from the better sample copy, no dashes per S12) ────────
@@ -2152,7 +2199,7 @@ pub fn build_report_json_with_counts(
     let escalation_cap = PDF_MAX_SERIOUS_PROBLEMS;
     let any_open_entry = escalated_items
         .iter()
-        .any(|e| e.decision.starts_with(crate::xlsx_export::vocabulary::OPEN));
+        .any(|e| crate::xlsx_export::vocabulary::is_undecided(&e.decision));
     let escalation_more_line = if escalated_items.len() > escalation_cap {
         crate::xlsx_export::vocabulary::more_in_sheet(
             escalated_items.len() - escalation_cap,
@@ -2407,6 +2454,22 @@ pub(crate) fn first_sentences_raw(
         }
     }
     cut_segments(segs, sentences, max_chars)
+}
+
+/// The "What to do" text a list of the PDF prints for a problem of `severity`, from RAW fix text.
+/// Whole for a critical or high problem, on one line: it is what the reader acts on. Shorter, by
+/// [`first_sentences_raw`], for any other.
+pub(crate) fn what_to_do_runs(
+    raw: &str,
+    severity: &str,
+    sentences: usize,
+    max_chars: usize,
+) -> Vec<fix_text::Seg> {
+    if matches!(severity.to_ascii_lowercase().as_str(), "critical" | "high") {
+        fix_text::segments(&raw.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        first_sentences_raw(raw, sentences, max_chars)
+    }
 }
 
 /// The cut of a LITERAL fix text (the ambiguity rule's one prose run), for the PDF card only: the
@@ -3033,13 +3096,14 @@ pub mod model_stages;
 pub use model_stages::{model_stages, ModelStageJson, ModelStagesJson};
 pub mod overlay;
 pub mod prose_checks;
+pub(crate) mod repo_names;
 pub mod row_facts;
 pub mod tree_view;
 pub mod unfold;
 pub use overlay::{
-    apply_overlay, apply_overlay_with_standards, edit_ids_of, is_reviewer_edited, key_for_added,
-    re_mark_line, summary_fingerprint, AppliedEdit, MergeNote, ReviewedReport, StaleEditNote,
-    SupersededNote,
+    apply_overlay, apply_overlay_under_rules, apply_overlay_with_standards, edit_ids_of,
+    is_reviewer_edited, key_for_added, re_mark_line, summary_fingerprint, AppliedEdit, MergeNote,
+    ReviewedReport, StaleEditNote, SupersededNote,
 };
 pub use row_facts::{internal_triage, site_id, InternalTriage, RowFacts, RowFactsIndex};
 
@@ -3129,6 +3193,8 @@ mod fn_batch_c_incremental_tests;
 
 #[cfg(test)]
 mod report_version_tests;
+#[cfg(test)]
+mod same_as_table_tests;
 
 #[cfg(test)]
 mod reviewed_wording_tests;

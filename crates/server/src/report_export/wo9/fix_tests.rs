@@ -262,9 +262,11 @@ fn a_decided_member_and_an_open_member_show_open_with_counts_and_keep_the_place_
     let plan = sheet(&reviewed, v::FIX_PLAN);
     assert_eq!(plan.len() - 1, 1);
     let state = &plan[1][col(&plan, v::H_DECISION_SO_FAR)];
-    assert!(state.starts_with(v::OPEN), "{state}");
+    assert!(state.contains(v::NOT_INDIVIDUALLY_REVIEWED), "{state}");
     assert!(
-        state.contains("4 of 7 rules confirmed by the reviewer, 3 open"),
+        state.contains(
+            "4 of 7 rules confirmed by the reviewer; the other 3: Reported by the inspection"
+        ),
         "{state}"
     );
     // The place stays open while any rule at it is open.
@@ -275,7 +277,10 @@ fn a_decided_member_and_an_open_member_show_open_with_counts_and_keep_the_place_
         .skip(1)
         .find(|r| r[col(&problems, v::H_LINE)] == "6")
         .unwrap();
-    assert!(line_row[decision_col].starts_with(v::OPEN), "{line_row:?}");
+    assert!(
+        line_row[decision_col].contains(v::NOT_INDIVIDUALLY_REVIEWED),
+        "{line_row:?}"
+    );
 
     // All seven decided alike: that state. Decided differently: Mixed, see rules.
     let all: Vec<camerata_api_types::decisions::Decision> = sealed

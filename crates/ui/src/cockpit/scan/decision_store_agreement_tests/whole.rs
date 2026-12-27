@@ -146,11 +146,16 @@ async fn an_apply_to_kept_rows_waits_too() {
             not_stored(html) && under(html, "tech-debt") == Some(2)
         })
         .await;
+    screen.pump(1100).await;
+    let back_at = camerata_ui::review_io::now();
     server.go_away(false);
     until_server(&mut screen, "the apply", || {
         server.holds(FIRST).0 == Some(DecisionState::TechDebtNow)
     })
     .await;
+    let asked_at = server.with(|held| held.apply_asked_at.clone());
+    let asked_at = asked_at.as_str().expect("when it was pressed");
+    assert!(!asked_at.is_empty() && *asked_at < *back_at, "{asked_at}");
     screen
         .until("nothing waits", |html| !not_stored(html))
         .await;
@@ -316,4 +321,24 @@ async fn a_decision_that_was_taken_back_on_its_way_gives_way() {
     let html = table_reads(&mut screen, 2, 2).await;
     assert!(!html.contains(TAKE_BACK_CONTROL), "{html}");
     assert_eq!(server.holds(FIRST), (None, 0));
+}
+
+/// Two lines: the second one moves up when the first is taken back. A double press takes back the
+/// first one only.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_double_press_takes_back_one_line_only() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST, SECOND]).await;
+    server.with(|held| held.refuses = Some(LOCKED.to_string()));
+    let mut screen = Mounted::mount_app(project);
+    let lines = |html: &str| html.matches(TAKE_BACK_CONTROL).count();
+    screen.until("two lines", |html| lines(html) == 2).await;
+    screen.click(TAKE_BACK_CONTROL);
+    screen.pump(1).await;
+    screen.click(TAKE_BACK_CONTROL);
+    screen.pump(100).await;
+    screen.until("one is left", |html| lines(html) == 1).await;
+    screen.pump(400).await;
+    screen.click(TAKE_BACK_CONTROL);
+    screen.until("none", |html| lines(html) == 0).await;
 }

@@ -429,6 +429,53 @@ pub fn counts_line(view: &QueueView) -> String {
     parts.join(" \u{b7} ")
 }
 
+/// The line above the one table: `29 places escalated \u{b7} 6 over budget (...) \u{b7} 66 places below
+/// the line`. It counts places, as the budget does, and the buttons count rows, so it says which.
+pub fn places_line(view: &QueueView) -> String {
+    let places = |n: usize| {
+        format!(
+            "{} {}",
+            thousands(n),
+            if n == 1 { "place" } else { "places" }
+        )
+    };
+    let mut parts = vec![format!("{} escalated", places(view.escalated.len()))];
+    let over = view.escalated.iter();
+    let over: Vec<&QueueRow> = over
+        .filter(|r| r.candidate.over_budget_reason.is_some())
+        .collect();
+    if !over.is_empty() {
+        let why = over_budget_reasons_text(&over);
+        let why = if why.is_empty() {
+            why
+        } else {
+            format!(" ({why})")
+        };
+        parts.push(format!("{} over budget{why}", thousands(over.len())));
+    }
+    parts.push(format!("{} below the line", places(view.below_total)));
+    parts.join(" \u{b7} ")
+}
+
+/// Why the buttons can say more than [`places_line`].
+pub const A_PLACE_HAS_ROWS: &str =
+    "The buttons count rows. One place can have several, one for each rule it breaks.";
+
+/// How often the reviewer needed to see what was escalated: `You ticked "Needed me" at 3 of the 28
+/// places decided so far (11%)`. "Needed me: 0 of 28 decided" read as if nothing was decided.
+pub fn needed_places_line(n: &NeededMeSummary) -> String {
+    if n.decided == 0 {
+        return "None of the escalated places is decided yet".to_string();
+    }
+    format!(
+        "You ticked \"Needed me\" at {} of the {} escalated {} decided so far ({}%)",
+        thousands(n.needed_me),
+        thousands(n.decided),
+        if n.decided == 1 { "place" } else { "places" },
+        n.percent
+    )
+}
+
 /// How many loaded rows (escalated, and the candidates below the line the server has sent) the
 /// engine flagged as possible false positives.
 pub fn possible_false_positive_count(view: &QueueView) -> usize {

@@ -46,6 +46,7 @@ fn apply_to_two(store: &Store) -> (String, ApplyKeptReq) {
     let req = ApplyKeptReq {
         fix: None,
         seen: Some(own.to_vec()),
+        decided_at: NOW.to_string(),
     };
     (node, req)
 }
@@ -138,8 +139,14 @@ fn a_refused_apply_gives_way_to_the_same_one_again() {
     assert!(said(&queue).is_empty() && held(&queue).is_empty());
     refused();
     queue.keep_apply(&node, &req);
+    // Pressed once more while it waits: it is the same one, and the first press counts.
+    let later = ApplyKeptReq {
+        decided_at: LATER.to_string(),
+        ..req.clone()
+    };
+    queue.keep_apply(&node, &later);
     rounds(&queue, &store);
-    assert_eq!(store.applied.borrow().len(), 1);
+    assert_eq!(*store.applied.borrow(), [(node.clone(), req.clone())]);
     assert!(said(&queue).is_empty() && held(&queue).is_empty());
 }
 

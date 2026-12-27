@@ -491,7 +491,13 @@ fn build(
 
     Some(KeptReview {
         inspection: inspection.to_string(),
-        reviewed: crate::edits::routes::overlay_of(state, id, inspection, &sealed),
+        reviewed: crate::edits::routes::overlay_of(
+            state,
+            id,
+            inspection,
+            &sealed,
+            corpus.as_deref(),
+        ),
         sealed,
         edits: state.edits.active(id),
         // The verdicts in force for this run: its own, and an earlier run's No that nothing here

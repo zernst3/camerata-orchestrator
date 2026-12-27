@@ -1026,7 +1026,8 @@ pub(crate) async fn apply_to_kept(
             allowed.retain(|k| own.contains(k.as_str()));
         }
     }
-    let when = now();
+    // One that waited was decided when the reviewer asked for it, not when it arrived.
+    let when = super::stamp_time(&req.decided_at, &now());
     let ctx = DecisionCtx {
         run_id: &latest.id,
         engine_version: env!("CARGO_PKG_VERSION"),

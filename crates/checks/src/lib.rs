@@ -77,6 +77,41 @@ pub mod client_server;
 /// alone, and the comparison of the two. See `docs/design/2026-12-23_compare-app-and-database.md`.
 pub mod app_database;
 
+/// Messages that are sent (queues, events, web sockets, live channels) against the code that
+/// receives them, and the other way round (#1808). Design:
+/// `docs/design/2026-12-23_compare-messages.md`.
+pub mod message_ends;
+
+/// What the comparisons of two ends (#1808) could not say, grouped by cause.
+pub mod ends_notes;
+
+/// Which files matter to the comparisons of two ends (#1808) when they could not be read.
+pub mod ends_files;
+
+/// A sign to stop for a comparison of two ends (#1808) that takes too long.
+pub mod ends_stop;
+
+/// What more than one of the comparisons of two ends (#1808) needs.
+mod ends_shared;
+
+/// The addresses that schedules call and the routes that answer them (#1808), read from the code
+/// alone, and the comparison of the two. See
+/// `docs/design/2026-12-23_compare-settings-and-schedules.md`.
+pub mod schedule_ends;
+
+/// The settings the code reads and those that the example file names (#1808), read from the code
+/// alone, and the comparison of the two. Only names, never a value. The same design.
+pub mod setting_ends;
+
+/// AI tools, both ends side by side (#1808): what a model is told about a tool, and the code that
+/// runs it. See `tool_ends/mod.rs` and
+/// `docs/design/2026-12-23_compare-ai-tools-and-stored-data.md`.
+pub mod tool_ends;
+
+/// Cookies and browser storage (#1808): which keys are written and which are read. A count only. See
+/// `stored_ends/mod.rs`.
+pub mod stored_ends;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of

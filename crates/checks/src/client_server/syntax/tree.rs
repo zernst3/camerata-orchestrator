@@ -118,6 +118,9 @@ impl<'s> Syntax<'s> {
     }
 
     fn raw(&self, id: NodeId) -> &Raw {
+        crate::ends_stop::look();
+        #[cfg(test)]
+        crate::ends_shared::steps::add(1);
         &self.nodes[id.0 as usize]
     }
 
@@ -177,6 +180,11 @@ impl<'s> Syntax<'s> {
     /// The nearest enclosing node that opens a scope; the root is its own scope.
     pub(crate) fn scope(&self, id: NodeId) -> NodeId {
         NodeId(self.raw(id).scope)
+    }
+
+    /// Whether `inner` is `outer` or stands inside it.
+    pub(crate) fn holds(&self, outer: NodeId, inner: NodeId) -> bool {
+        outer <= inner && inner.0 < self.raw(outer).after
     }
 
     /// The direct children, in order.

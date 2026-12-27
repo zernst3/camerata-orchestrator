@@ -1,5 +1,6 @@
 //! The gate's text-style check: no em dash, no en dash and no multiplication sign in any file a
-//! client receives ([`crate::client_text::BANNED`]).
+//! client receives ([`crate::client_text::BANNED`]), no word that means something inside Camerata
+//! only ([`crate::client_text::EngineWord`]) and no markdown in a text cell.
 //!
 //! Like the secrets check it walks every string of every member rather than a list of named
 //! fields, so a field added tomorrow is covered the day it exists: the PDF's text, every workbook
@@ -14,7 +15,7 @@ use serde_json::Value;
 use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
 use super::report::Problem;
 use super::sweeps::{Member, Sweep, Sweeps};
-use crate::client_text::{banned_name, is_banned};
+use crate::client_text::{banned_name, is_banned, ClientPaths, EngineWord};
 
 /// The most problems one member reports per kind of character. A member with hundreds of hits
 /// reports the first few and the count, so the refusal stays readable.
@@ -27,6 +28,10 @@ enum Kind {
     Character(char),
     /// A problem in a whole file printed as a line number: `line 0`, or `path:0`.
     LineZero,
+    /// A word that means something inside Camerata only.
+    Engine(EngineWord),
+    /// Backticks around code, in a text that is printed as it is.
+    CodeMark,
 }
 
 /// One hit before it becomes a [`Problem`].
@@ -79,7 +84,7 @@ fn line_zero_offsets(text: &str) -> Vec<usize> {
 }
 
 /// The hits of `text`, located by `location`; `with_line` adds the line number.
-fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
+fn hits_in(location: &str, text: &str, with_line: bool, names: &ClientPaths, out: &mut Vec<Hit>) {
     let placed = |at: usize| {
         let line = text[..at].matches('\n').count() + 1;
         if with_line {
@@ -106,6 +111,27 @@ fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
             context: context_around(text, at),
         });
     }
+    for (at, word) in crate::client_text::engine_words_in(text, names) {
+        out.push(Hit {
+            location: placed(at),
+            kind: Kind::Engine(word),
+            context: context_around(text, at),
+        });
+    }
+}
+
+/// [`hits_in`] for a cell or a JSON string, which nothing sets: backticks around code in it are
+/// read as they are. The PDF, the README and the PDF's own data are not held to this one; there a
+/// template sets the code, or the text quotes the client's code.
+fn cell_hits(location: &str, text: &str, names: &ClientPaths, out: &mut Vec<Hit>) {
+    hits_in(location, text, false, names, out);
+    if let std::borrow::Cow::Owned(_) = crate::client_text::without_code_marks(text) {
+        out.push(Hit {
+            location: location.to_string(),
+            kind: Kind::CodeMark,
+            context: context_around(text, text.find('`').unwrap_or(0)),
+        });
+    }
 }
 
 /// The problems for one member's hits: the first [`PER_FILE_CAP`] of each kind, then one line
@@ -129,6 +155,12 @@ fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
             Kind::LineZero => "a problem in a whole file is printed as a line number; a client \
                  file says \"whole file\", never \"line 0\" or \":0\""
                 .to_string(),
+            Kind::Engine(word) => {
+                format!("a client file must not carry {}", word.problem())
+            }
+            Kind::CodeMark => "backticks around code in a text that is printed as it is; write \
+                               the code without them"
+                .to_string(),
         };
         problems.push(Problem::new(
             file,
@@ -146,6 +178,8 @@ fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
                     u32::from(c)
                 ),
                 Kind::LineZero => "places printed as line 0".to_string(),
+                Kind::Engine(word) => format!("places with {}", word.problem()),
+                Kind::CodeMark => "texts with backticks around code".to_string(),
             };
             problems.push(Problem::new(
                 file,
@@ -162,26 +196,33 @@ fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
 }
 
 /// A plain-text member (the README, the manifest when it does not parse, any other member).
-pub fn text_problems(file: &str, text: &str) -> Vec<Problem> {
+pub fn text_problems(file: &str, text: &str, names: &ClientPaths) -> Vec<Problem> {
     let mut hits = Vec::new();
-    hits_in("", text, true, &mut hits);
+    hits_in("", text, true, names, &mut hits);
     problems_of(file, &hits)
 }
 
-fn json_hits(path: &str, value: &Value, hits: &mut Vec<Hit>) {
+fn json_hits(
+    path: &str,
+    value: &Value,
+    is_shipped: bool,
+    names: &ClientPaths,
+    hits: &mut Vec<Hit>,
+) {
     match value {
-        Value::String(s) => hits_in(path, s, false, hits),
+        Value::String(s) if is_shipped => cell_hits(path, s, names, hits),
+        Value::String(s) => hits_in(path, s, false, names, hits),
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                json_hits(&format!("{path}[{i}]"), item, hits);
+                json_hits(&format!("{path}[{i}]"), item, is_shipped, names, hits);
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
-                hits_in(&format!("{path}.{key} (key)"), key, false, hits);
+                hits_in(&format!("{path}.{key} (key)"), key, false, names, hits);
                 // The client's own code is quoted as it is; nothing can legitimately change it.
                 if !is_verbatim_code(key) {
-                    json_hits(&format!("{path}.{key}"), item, hits);
+                    json_hits(&format!("{path}.{key}"), item, is_shipped, names, hits);
                 }
             }
         }
@@ -199,9 +240,9 @@ pub fn is_verbatim_code(name: &str) -> bool {
 
 /// A parsed JSON document: every string and every key, located by JSON path. Every `headline` in
 /// it is also held to the rule against the engine talking to itself ([`headline_problems`]).
-pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
+pub fn json_problems(file: &str, value: &Value, names: &ClientPaths) -> Vec<Problem> {
     let mut hits = Vec::new();
-    json_hits("$", value, &mut hits);
+    json_hits("$", value, file != super::PDF_DATA, names, &mut hits);
     let mut problems = problems_of(file, &hits);
     problems.extend(headline_problems(file, "$", value));
     problems
@@ -255,18 +296,18 @@ pub fn headline_problems(file: &str, path: &str, value: &Value) -> Vec<Problem> 
 
 /// A JSON member's bytes. A member that does not parse is scanned as text instead, so an
 /// unparseable file is never a way around the check.
-pub fn json_bytes_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
+pub fn json_bytes_problems(file: &str, bytes: &[u8], names: &ClientPaths) -> Vec<Problem> {
     match serde_json::from_slice::<Value>(bytes) {
-        Ok(value) => json_problems(file, &value),
-        Err(_) => text_problems(file, &String::from_utf8_lossy(bytes)),
+        Ok(value) => json_problems(file, &value, names),
+        Err(_) => text_problems(file, &String::from_utf8_lossy(bytes), names),
     }
 }
 
 /// A CSV member's bytes: every header and every cell, located by row and column name.
-pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
+pub fn csv_problems(file: &str, bytes: &[u8], names: &ClientPaths) -> Vec<Problem> {
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
     let Ok(headers) = reader.headers().cloned() else {
-        return text_problems(file, &String::from_utf8_lossy(bytes));
+        return text_problems(file, &String::from_utf8_lossy(bytes), names);
     };
     let mut hits = Vec::new();
     for (c, header) in headers.iter().enumerate() {
@@ -274,12 +315,13 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
             &format!("header, column {}", c + 1),
             header,
             false,
+            names,
             &mut hits,
         );
     }
     for (i, record) in reader.records().enumerate() {
         let Ok(record) = record else {
-            return text_problems(file, &String::from_utf8_lossy(bytes));
+            return text_problems(file, &String::from_utf8_lossy(bytes), names);
         };
         for (c, cell) in record.iter().enumerate() {
             let column = headers.get(c).unwrap_or("?");
@@ -294,8 +336,8 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                 .then(|| serde_json::from_str::<Value>(cell).ok())
                 .flatten();
             match nested {
-                Some(value) => json_hits(&at, &value, &mut hits),
-                None => hits_in(&at, cell, false, &mut hits),
+                Some(value) => json_hits(&at, &value, true, names, &mut hits),
+                None => cell_hits(&at, cell, names, &mut hits),
             }
         }
     }
@@ -304,7 +346,7 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
 
 /// A workbook: every cell (located by sheet and cell reference), every shared string, every
 /// sheet name, header and footer.
-pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
+pub fn xlsx_problems(file: &str, bytes: &[u8], names: &ClientPaths) -> Vec<Problem> {
     let mut hits = Vec::new();
     let mut unreadable = Vec::new();
     let mut verbatim: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -326,10 +368,10 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                     verbatim.insert(cell.text.clone());
                     continue;
                 }
-                hits_in(
+                cell_hits(
                     &format!("sheet {:?} cell {}", cell.sheet, cell.reference),
                     &cell.text,
-                    false,
+                    names,
                     &mut hits,
                 );
             }
@@ -337,9 +379,15 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
         Err(e) => unreadable.push(e),
     }
     match xlsx_sheet_names(bytes) {
-        Ok(names) => {
-            for name in names {
-                hits_in(&format!("sheet name {name:?}"), &name, false, &mut hits);
+        Ok(sheets) => {
+            for name in sheets {
+                hits_in(
+                    &format!("sheet name {name:?}"),
+                    &name,
+                    false,
+                    names,
+                    &mut hits,
+                );
             }
         }
         Err(e) => unreadable.push(e),
@@ -352,6 +400,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                         &format!("sheet {:?} {}", hf.sheet, hf.part),
                         text,
                         false,
+                        names,
                         &mut hits,
                     );
                 }
@@ -367,7 +416,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                 continue;
             }
             let mut own = Vec::new();
-            hits_in(&format!("shared string #{i}"), text, false, &mut own);
+            hits_in(&format!("shared string #{i}"), text, false, names, &mut own);
             hits.extend(own.into_iter().filter(|h| !located.contains(&h.context)));
         }
     }
@@ -421,13 +470,13 @@ pub fn pdf_text(bytes: &[u8]) -> PdfText {
 
 /// A compiled PDF's text, located by page. A real PDF whose text cannot be read is itself a
 /// problem: the export fails closed.
-pub fn pdf_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
-    pdf_problems_of(file, &pdf_text(bytes))
+pub fn pdf_problems(file: &str, bytes: &[u8], names: &ClientPaths) -> Vec<Problem> {
+    pdf_problems_of(file, &pdf_text(bytes), names)
 }
 
 /// [`pdf_problems`] over text already read, so the archive pass reads a PDF once for every check
 /// that needs its text.
-pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
+pub fn pdf_problems_of(file: &str, read: &PdfText, names: &ClientPaths) -> Vec<Problem> {
     let pages = match read {
         PdfText::Pages(pages) => pages,
         PdfText::NotJudged => return Vec::new(),
@@ -436,8 +485,8 @@ pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
                 file,
                 "PDF text",
                 format!(
-                    "the PDF's text could not be read, so it could not be checked for dashes and \
-                     for a whole file printed as line 0 ({why})"
+                    "the PDF's text could not be read, so it could not be checked for dashes, for \
+                     a whole file printed as line 0 and for words of the engine ({why})"
                 ),
                 None,
             )]
@@ -445,25 +494,81 @@ pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
     };
     let mut hits = Vec::new();
     for (i, page) in pages.iter().enumerate() {
-        hits_in(&format!("page {}", i + 1), page, false, &mut hits);
+        hits_in(&format!("page {}", i + 1), page, false, names, &mut hits);
     }
     problems_of(file, &hits)
 }
 
-/// Every member of the archive, by kind, each read once per package ([`super::sweeps`]). `pdf_text` is the PDF's text when the caller already
-/// extracted it (the CLI's `release-gate`); otherwise `pdf_pages` holds each PDF member's text as
-/// the archive pass read it, and a member it does not hold is read here.
+/// The client's own names in a package, from its JSON documents (bytes; one that does not parse
+/// gives none): every path of a row, a place or a dependency file, and every file a coverage note
+/// names. A name that is a repository of ours outside GitHub
+/// with its owner is no path of the client's, so it excuses nothing.
+pub(super) fn client_paths(documents: &[&[u8]]) -> ClientPaths {
+    fn walk<'a>(value: &'a Value, paths: &mut Vec<&'a str>, repos: &mut Vec<&'a str>) {
+        match value {
+            Value::Object(map) => {
+                for (key, item) in map {
+                    match (key.as_str(), item) {
+                        ("path" | "file", Value::String(path)) => paths.push(path),
+                        ("repo", Value::String(repo)) => repos.push(repo),
+                        // Texts such as `src/a.ts:12`.
+                        ("client_suppression_places", Value::Array(places)) => {
+                            paths.extend(places.iter().filter_map(Value::as_str));
+                        }
+                        ("dependency_gaps", Value::Array(notes)) => paths.extend(
+                            notes
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .flat_map(crate::dep_audit::files_named_in),
+                        ),
+                        _ => walk(item, paths, repos),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, paths, repos)),
+            _ => {}
+        }
+    }
+    let documents: Vec<Value> = documents
+        .iter()
+        .filter_map(|bytes| serde_json::from_slice(bytes).ok())
+        .collect();
+    let (mut paths, mut repos) = (Vec::new(), Vec::new());
+    documents
+        .iter()
+        .for_each(|doc| walk(doc, &mut paths, &mut repos));
+    repos.sort_unstable();
+    repos.dedup();
+    let names_a_repo = |path: &str| {
+        path.strip_prefix(crate::workspace::NON_GITHUB_OWNER)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|rest| {
+                repos.iter().any(|repo| {
+                    rest.strip_prefix(repo)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                })
+            })
+    };
+    ClientPaths::of(paths.into_iter().filter(|path| !names_a_repo(path)))
+}
+
+/// Every member of the archive, by kind, each read once per package ([`super::sweeps`]).
+/// `pdf_text` is the PDF's text when the caller already extracted it (the CLI's `release-gate`);
+/// otherwise `pdf_pages` holds each PDF member's text as the archive pass read it, and a member it
+/// does not hold is read here.
 pub(super) fn archive_problems(
     members: &[Member<'_>],
     pdf_text: Option<&str>,
     pdf_pages: &BTreeMap<String, PdfText>,
+    names: &ClientPaths,
     sweeps: &Sweeps,
 ) -> Vec<Problem> {
+    let against = names.as_text();
     members
         .iter()
         .flat_map(|member| {
-            sweeps.of(Sweep::TextStyle, member, "", || {
-                member_problems(member.name, member.bytes, pdf_text, pdf_pages)
+            sweeps.of(Sweep::TextStyle, member, &against, || {
+                member_problems(member.name, member.bytes, pdf_text, pdf_pages, names)
             })
         })
         .collect()
@@ -475,25 +580,26 @@ fn member_problems(
     bytes: &[u8],
     pdf_text: Option<&str>,
     pdf_pages: &BTreeMap<String, PdfText>,
+    names: &ClientPaths,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     if name.chars().any(is_banned) {
-        problems.extend(text_problems("(archive member name)", name));
+        problems.extend(text_problems("(archive member name)", name, names));
     }
     problems.extend(if name.ends_with(".xlsx") {
-        xlsx_problems(name, bytes)
+        xlsx_problems(name, bytes, names)
     } else if name.ends_with(".json") {
-        json_bytes_problems(name, bytes)
+        json_bytes_problems(name, bytes, names)
     } else if name.ends_with(".csv") {
-        csv_problems(name, bytes)
+        csv_problems(name, bytes, names)
     } else if name.ends_with(".pdf") {
         match (pdf_text, pdf_pages.get(name)) {
-            (Some(text), _) => text_problems(name, text),
-            (None, Some(read)) => pdf_problems_of(name, read),
-            (None, None) => pdf_problems(name, bytes),
+            (Some(text), _) => text_problems(name, text, names),
+            (None, Some(read)) => pdf_problems_of(name, read, names),
+            (None, None) => pdf_problems(name, bytes, names),
         }
     } else {
-        text_problems(name, &String::from_utf8_lossy(bytes))
+        text_problems(name, &String::from_utf8_lossy(bytes), names)
     });
     problems
 }

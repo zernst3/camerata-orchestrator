@@ -516,10 +516,35 @@ fn focused_on_a_node(with_edit: bool) -> (TreeState, String) {
         .unwrap()
         .id
         .clone();
-    let mut state = TreeState::default();
-    state.focus_node(&node);
     let _ = with_edit;
-    (state, node)
+    (on_the_group(&ds.tree, &node), node)
+}
+
+/// The table with every row of the group `node` read, its parents open, and the group in hand: a
+/// group with no row on the table is not on it either.
+fn on_the_group(tree: &camerata_api_types::review_view::TreeView, node: &str) -> TreeState {
+    let ds = dataset_base();
+    let index = TreeIndex::new(tree);
+    let mut state = TreeState::default();
+    for sub in index.subgroups_under(node) {
+        let rows: Vec<_> = ds.node_rows[&sub]
+            .iter()
+            .map(|&i| std::sync::Arc::new(ds.rows[i].clone()))
+            .collect();
+        state.loaded.insert(
+            sub,
+            camerata_ui_core::tree::state::LoadedSites {
+                total: rows.len(),
+                rows,
+                first_page_in: true,
+                ..Default::default()
+            },
+        );
+    }
+    state.open.extend(index.path_to(node));
+    state.open.remove(node);
+    state.focus_node(node);
+    state
 }
 
 #[test]
@@ -615,8 +640,7 @@ fn a_thrown_out_node_takes_no_batch() {
         .unwrap()
         .id
         .clone();
-    let mut state = TreeState::default();
-    state.focus_node(&node);
+    let state = on_the_group(&ds.tree, &node);
     let html = screen(state, None, PaneFocus::Cursor);
     assert!(html.contains("disabled"), "the batch buttons are off");
     assert!(
@@ -647,8 +671,7 @@ fn a_stale_summary_edit_is_shown_beside_the_models_summary() {
         reapplied_from: None,
     });
     let id = node.id.clone();
-    let mut state = TreeState::default();
-    state.focus_node(&id);
+    let state = on_the_group(&tree, &id);
     let html = test_harness::render_props(
         ScreenHarness,
         ScreenProps {
