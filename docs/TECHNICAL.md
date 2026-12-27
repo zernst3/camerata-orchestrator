@@ -4782,14 +4782,19 @@ the same two tiers:
   row raised to critical or high after it was decided with its group is asked about again, also when
   the reviewer's own work raised it: another rule, another kind, such a change taken back, or a
   ruling on a standard made or withdrawn. `report_export::overlay::raised` works the row out as it
-  was after each of these and marks the last moment it became critical or high; a decision made
+  was after each of these and marks the last moment it became more severe and was critical or high,
+  so a step from high to critical counts too, and one that was taken back doesn't; a decision made
   since counts. A row the next inspection of the project finds more severe than the last one that
   had it is marked the same way when the inspection is added (`mark_raised_since`): decisions
   outlive an inspection. Check 24 refuses a package whose rows an export would still move.
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a
-  word inside one of them is no hit and is not cut out. The same word anywhere else still is, but
+  word inside one of them is no hit and is not cut out. Files no row is about are in
+  `json/inspection.json` too, which is where the check of a finished package reads the names: the
+  dependency files that were checked (`dependency_files_checked`), the files that were not read
+  (`coverage.skipped_files`) and the ones a dependency note names (`dep_audit::files_named_in`). A
+  name counts up to the end of a word: `non_github/a` doesn't excuse `non_github/app`. The same word anywhere else still is, but
   for a problem number inside quotation marks, which quotes a text of the client's.
   `client_text::engine_words` builds the patterns of the check and of the cleaner from the same
   words, with any white space between them, so the check never stops an export for something the
@@ -4805,7 +4810,14 @@ the same two tiers:
   while the store settles at the start is only logged, and the next start marks a later time, so a
   group decision made in between is asked for again. Two inspections an older build saved are not
   compared with each other: the comparison is made when an inspection is added or its report
-  replaced.
+  replaced. The comparison reads the severity as saved, so a row a rule edit made high and its group
+  decided after that is asked about again when the next inspection finds it high by itself; so is a
+  row that was high and decided, medium in the next inspection and high in the one after. A text
+  that names a file no row is about, or one whose only row was ruled out, can lose the number in the
+  file's name or be refused; the reviewer can edit the text. A file that could not be copied for the
+  code tools is named only in the PDF and the workbook, so a name that reads like a word of ours
+  still stops the export there. Rows moved to a group of their own read "Reviewed and edited by the
+  reviewer, no decision made", though their text was not changed.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
   (`needs_review`) has no decision, and `waiting_for_a_decision` counts the places of Needs a
