@@ -1,5 +1,5 @@
 id = "SQL-NO-DEMO-DATA-IN-MIGRATIONS-1"
-version = 1
+version = 2
 title = "Migrations bring no made-up content into the live app"
 domain = "sql"
 layer = "universal"
@@ -38,11 +38,13 @@ directive = "Migrations insert only data that the live app needs. The fault is a
 remediation = """
 At `<path>`, take the made-up content out of the live database and out of the way of the next one.
 1. Look whether the live database still holds these rows and whether real rows point at them, such as an order for a sample product. Make a backup before you change anything.
-2. Don't edit a migration that has already run, because the tools compare it with what they remember. Write a new one that deletes exactly these rows: by their ids only if the old migration wrote the ids itself, otherwise by the values it wrote, after a look at the rows in the live database. Look first for a foreign key with `on delete cascade`, because it deletes real rows too. Where a real order or message points at such a row, hide it from customers instead of deleting it.
+2. Don't edit a migration that has already run, because the tools compare it with what they remember. Write a new one that deletes exactly these rows: by their ids only if the old migration wrote the ids itself, otherwise
+by all the values it wrote together, after a look at the rows in the live database. Look first for a foreign key with `on delete cascade`, because it deletes real rows too. Where a real order or message points at such a row, hide it from customers instead of deleting it.
 3. Copy the inserts into the seed file or script of your tool, leave the old migration as it is and check that the live deployment doesn't run the seed. With Supabase, `supabase db push` runs the seed file only with `--include-seed`.
 4. Keep the rows that the app needs, such as roles or categories, in the migrations.
 5. If figures or ratings counted the made-up rows, work them out again.
-Verify: run all migrations on an empty database without the seed. The app starts and works, and its lists are empty.
+Verify: run all migrations on an empty database without the seed. The app starts and works, and none
+of the made-up rows is there.
 """
 effort = "low"
 why = "What customers see and what the figures count is real, in a new environment as well."
@@ -56,10 +58,12 @@ why = "Every database that runs the migrations gets this content, the live one t
 remediation = """
 At `<path>`, take the made-up content out of the live database and out of the way of the next one.
 1. Look whether the live database still holds these rows and whether real rows point at them, such as an order for a sample product. Make a backup before you change anything.
-2. Don't edit a migration that has already run, because the tools compare it with what they remember. Write a new one that deletes exactly these rows: by their ids only if the old migration wrote the ids itself, otherwise by the values it wrote, after a look at the rows in the live database. Look first for a foreign key with `on delete cascade`, because it deletes real rows too. Where a real order or message points at such a row, hide it from customers instead of deleting it.
+2. Don't edit a migration that has already run, because the tools compare it with what they remember. Write a new one that deletes exactly these rows: by their ids only if the old migration wrote the ids itself, otherwise
+by all the values it wrote together, after a look at the rows in the live database. Look first for a foreign key with `on delete cascade`, because it deletes real rows too. Where a real order or message points at such a row, hide it from customers instead of deleting it.
 3. Copy the inserts into the seed file or script of your tool, leave the old migration as it is and check that the live deployment doesn't run the seed. With Supabase, `supabase db push` runs the seed file only with `--include-seed`.
 4. Keep the rows that the app needs, such as roles or categories, in the migrations.
 5. If figures or ratings counted the made-up rows, work them out again.
-Verify: run all migrations on an empty database without the seed. The app starts and works, and its lists are empty.
+Verify: run all migrations on an empty database without the seed. The app starts and works, and none
+of the made-up rows is there.
 """
 effort = "low"

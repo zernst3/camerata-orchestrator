@@ -1,5 +1,5 @@
 id = "ORCH-NEW-PATH-TESTS-1"
-version = 8
+version = 9
 title = "Logic that handles money, access or stored data comes with a test that runs it"
 domain = "agentic"
 layer = "universal"
@@ -50,10 +50,11 @@ were stored with it may need a correction after a backup. A check of the coverag
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
 For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
-and with the decision you expect, unusual ones and ones that must be refused included. Send them to
-the real model with a script or a test that is off by default, with a key of its own that has a
+and with the decision you expect, unusual ones and ones that must be refused included. Put stand-ins
+in place of tools that pay, send, change or delete anything. Then send the examples to the real
+model with a script or a test that is off by default, with a key of its own that has a
 spending limit, and write down how many must be right. Run it whenever the prompt or the model
-changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
+changes. Verify by writing a wrong expected decision into one example: it fails.
 """
 why = "The author still knows what the code should do when the test is written with it. Later somebody has to find out first."
 
@@ -75,10 +76,11 @@ were stored with it may need a correction after a backup. A check of the coverag
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
 For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
-and with the decision you expect, unusual ones and ones that must be refused included. Send them to
-the real model with a script or a test that is off by default, with a key of its own that has a
+and with the decision you expect, unusual ones and ones that must be refused included. Put stand-ins
+in place of tools that pay, send, change or delete anything. Then send the examples to the real
+model with a script or a test that is off by default, with a key of its own that has a
 spending limit, and write down how many must be right. Run it whenever the prompt or the model
-changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
+changes. Verify by writing a wrong expected decision into one example: it fails.
 """
 why = "A mistake in this code passes every check, because nothing runs it before the users do. It shows as a wrong charge, a record in the wrong hands or lost data, and the next change to the same code can break it again unnoticed."
 
@@ -99,10 +101,11 @@ were stored with it may need a correction after a backup. A check of the coverag
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
 For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
-and with the decision you expect, unusual ones and ones that must be refused included. Send them to
-the real model with a script or a test that is off by default, with a key of its own that has a
+and with the decision you expect, unusual ones and ones that must be refused included. Put stand-ins
+in place of tools that pay, send, change or delete anything. Then send the examples to the real
+model with a script or a test that is off by default, with a key of its own that has a
 spending limit, and write down how many must be right. Run it whenever the prompt or the model
-changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
+changes. Verify by writing a wrong expected decision into one example: it fails.
 """
 why = "A legitimate and simple measure that keeps the number of tests from falling. One untested new branch hardly moves the percentage, so it doesn't replace a look at the important paths."
 
@@ -123,9 +126,10 @@ were stored with it may need a correction after a backup. A check of the coverag
 can follow later, first as a warning. Verify on your own machine by turning the decision around
 (such as `<` into `>`), confirming that the new test fails and undoing the change.
 For a prompt, write a few dozen examples that look like real ones, with made-up people and numbers
-and with the decision you expect, unusual ones and ones that must be refused included. Send them to
-the real model with a script or a test that is off by default, with a key of its own that has a
+and with the decision you expect, unusual ones and ones that must be refused included. Put stand-ins
+in place of tools that pay, send, change or delete anything. Then send the examples to the real
+model with a script or a test that is off by default, with a key of its own that has a
 spending limit, and write down how many must be right. Run it whenever the prompt or the model
-changes. Verify by taking out a rule of the prompt that several examples depend on: they fail.
+changes. Verify by writing a wrong expected decision into one example: it fails.
 """
 why = "A legitimate addition, because some problems appear only with real configuration and load. They are found later than by a test and take longer to trace."

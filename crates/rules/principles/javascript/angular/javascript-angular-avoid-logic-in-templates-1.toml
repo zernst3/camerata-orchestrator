@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1"
-version = 8
+version = 9
 title = "Template expressions only read values; how much logic stands in a template is a team style"
 domain = "javascript:angular"
 layer = "framework"
@@ -50,8 +50,8 @@ label = "Templates hold short expressions, and longer conditions and computation
 directive = """
 Longer conditions and computations stand in the component class as a computed signal, a property,
 a getter or a pipe and the template reads the result. This is a style. The Angular style guide
-sets no limit, so the length of an expression is no fault and at most a low note when a file
-departs from what the rest of the app does.
+sets no limit, so the length of an expression is no fault, and low only when a file departs from
+what the rest of the app does.
 One thing is a fault in every style: a template expression that sends a request or changes data
 while the page is drawn. Examples are `{{ loadUsers() }}` with a request inside, `getUser(id) |
 async` where each call builds a new HTTP observable, and a method in a binding that writes to a

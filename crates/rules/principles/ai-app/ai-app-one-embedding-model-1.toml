@@ -1,5 +1,5 @@
 id = "AI-APP-ONE-EMBEDDING-MODEL-1"
-version = 1
+version = 2
 title = "Content and questions of an AI search are turned into numbers by the same model"
 domain = "ai-app"
 layer = "universal"
@@ -44,7 +44,9 @@ At `<path>`, bring both sides of the search to one model without a gap in the se
 1. Choose the model for the content and the questions. Write its name and its number of dimensions in one place that both sides read.
 2. Find out which model made the stored rows. If code of both models has written to the index, treat all rows as unknown.
 3. If the stored rows are all from the chosen model, only change the side that embeds the question.
-4. Otherwise add a second column or index and store the name of the model with each passage. Fill it in small batches from the original texts, new content included. Count until no passage is missing. Embedding everything again costs money, so work out the amount before.
+4. Otherwise add a second column or index and store the name of the model with each passage. First
+let the code that saves, changes or deletes a passage do the same there. Then fill it in small
+batches from the original texts. Count until no passage is missing. Embedding everything again costs money, so work out the amount before.
 5. Check a search on the new column as below, then switch the app to it. Remove the old one only when the app has worked with the new one for a while.
 Verify: choose ten questions whose right passage you know. Each of them stands among the first hits. Do this again whenever the model changes.
 """
@@ -62,7 +64,9 @@ At `<path>`, bring both sides of the search to one model without a gap in the se
 1. Choose the model for the content and the questions. Write its name and its number of dimensions in one place that both sides read.
 2. Find out which model made the stored rows. If code of both models has written to the index, treat all rows as unknown.
 3. If the stored rows are all from the chosen model, only change the side that embeds the question.
-4. Otherwise add a second column or index and store the name of the model with each passage. Fill it in small batches from the original texts, new content included. Count until no passage is missing. Embedding everything again costs money, so work out the amount before.
+4. Otherwise add a second column or index and store the name of the model with each passage. First
+let the code that saves, changes or deletes a passage do the same there. Then fill it in small
+batches from the original texts. Count until no passage is missing. Embedding everything again costs money, so work out the amount before.
 5. Check a search on the new column as below, then switch the app to it. Remove the old one only when the app has worked with the new one for a while.
 Verify: choose ten questions whose right passage you know. Each of them stands among the first hits. Do this again whenever the model changes.
 """

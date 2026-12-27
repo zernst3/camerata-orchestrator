@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
-version = 10
+version = 11
 title = "Angular change detection: OnPush or Eager, with every change visible to Angular"
 domain = "javascript:angular"
 layer = "framework"
@@ -52,8 +52,8 @@ label = "Components use OnPush change detection"
 directive = """
 Components use OnPush: before Angular 22 with `changeDetection: ChangeDetectionStrategy.OnPush`,
 from Angular 22 without a line because it is the default. The strategy is a choice and an Eager
-component is no fault, at most a low note when it departs from the rest of the app for no reason
-and draws a large list.
+component is no fault. It is low when it departs from the rest of the app for no reason and draws a
+large list.
 One thing is a fault wherever OnPush is in force, and for an Eager component too when the app uses
 zoneless change detection (the default from Angular 21 unless `provideZoneChangeDetection()` is set,
 before that only by choice): the component changes a value its template shows in a way Angular
