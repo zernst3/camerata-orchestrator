@@ -301,9 +301,10 @@ fn twenty_down(stack: &Stack, what: &str) {
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
     const AT: &str = "(document.querySelector('.site-row.focused .site-loc') || { dataset: { site: '' } }).dataset.site";
     let started = Instant::now();
+    // The press on the row goes to the app first, and ten thousand rows take a moment.
+    stack.wait_for("a row to have the cursor", &format!("{AT} !== ''"));
     for _ in 0..20 {
         let at = stack.js_string(AT);
-        assert!(!at.is_empty(), "a row has the cursor");
         stack.key("ArrowDown");
         stack.wait_for(
             "the next row",
