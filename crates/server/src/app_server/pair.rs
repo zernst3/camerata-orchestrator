@@ -30,6 +30,8 @@ const STOP_FROM: usize = 4;
 /// Why a call was not compared. The words follow "not compared:".
 pub mod reasons {
     pub const NO_SERVER: &str = "no server code for this app is in the inspected code";
+    pub const NO_ADDRESS_LISTED: &str =
+        "the inspected code shows a server, and the lists hold no address of one";
     pub const ADDRESS_AT_RUN_TIME: &str = "the address is put together while the app runs";
     pub const BASE_AT_RUN_TIME: &str = "the code does not show where the address starts";
     pub const METHOD_AT_RUN_TIME: &str = "the method is chosen while the app runs";
@@ -327,6 +329,7 @@ impl Pair<'_> {
                             out.differences.push(Difference {
                                 other_spelling: lacking.other_spelling,
                                 other_level: lacking.other_level,
+                                whole_moved: lacking.whole_moved,
                                 ..self.difference(lacking.what, Some(answer), lacking.names)
                             });
                         }
@@ -489,6 +492,7 @@ impl Pair<'_> {
             names,
             other_spelling: Vec::new(),
             other_level: Vec::new(),
+            whole_moved: false,
             worked_out_from: self.worked_out_from,
         }
     }

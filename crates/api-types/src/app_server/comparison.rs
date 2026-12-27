@@ -156,6 +156,10 @@ pub struct Difference {
     /// Which of `names` the other side has at another level (`items` and `data.items`), and where.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_level: Vec<OtherLevel>,
+    /// Set when the places in `other_level` are certain to hold the values that are meant: the
+    /// whole answer or request stands at another level.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_moved: bool,
     /// Set when the code does not show which server answers and the other calls showed it: how
     /// many of them fit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -24,7 +24,8 @@ pub fn other_place(d: &Difference) -> Option<ComparedWith> {
 pub fn is_one_problem(a: &Difference, b: &Difference) -> bool {
     (a.what, &a.repo, &a.server, &a.method, &a.address, &a.names)
         == (b.what, &b.repo, &b.server, &b.method, &b.address, &b.names)
-        && (&a.compared_with, &a.other_level) == (&b.compared_with, &b.other_level)
+        && (&a.compared_with, &a.other_level, a.whole_moved)
+            == (&b.compared_with, &b.other_level, b.whole_moved)
 }
 
 /// Where a call writes names in another way than the server, and both ways.

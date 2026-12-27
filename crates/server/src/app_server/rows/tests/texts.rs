@@ -35,8 +35,15 @@ fn difference(what: What, method: &str, names: &[&str], levels: &[(&str, &[&str]
                 inside_not_shown: false,
             })
             .collect(),
+        whole_moved: false,
         worked_out_from: Some(5),
     }
+}
+
+/// The same difference where the whole answer stands at another level.
+fn moved(mut difference: Difference) -> Difference {
+    difference.whole_moved = true;
+    difference
 }
 
 /// The text of the row and its fix.
@@ -60,19 +67,19 @@ fn holds(text: &str, words: &[&str]) {
         let words = words.replace("SERVER", SERVER);
         assert!(text.contains(&words), "{words}\n{text}");
     }
-    for never in ["does not send", "worked out", "fits it", "fit it"] {
+    for never in ["worked out", "fits it", "fit it"] {
         assert!(!text.contains(never), "{never}\n{text}");
     }
 }
 
 #[test]
 fn a_name_one_level_deeper_is_said_to_stand_there() {
-    let (text, fix) = row(difference(
+    let (text, fix) = row(moved(difference(
         What::NotGiven,
         "GET",
         &["items"],
         &[("items", &["data.items"])],
-    ));
+    )));
     holds(
         &text,
         &[
@@ -91,17 +98,17 @@ fn a_name_one_level_deeper_is_said_to_stand_there() {
 
 #[test]
 fn a_request_with_a_name_one_level_deeper_names_both_ways_out() {
-    let (text, fix) = row(difference(
+    let (text, fix) = row(moved(difference(
         What::NotSent,
         "POST",
         &["boatId"],
-        &[("boatId", &["booking.boatId"])],
-    ));
+        &[("boatId", &["data.boatId"])],
+    )));
     holds(
         &text,
         &[
             "SERVER asks for `boatId`. The request holds `boatId` one level deeper, as \
-             `booking.boatId`.",
+             `data.boatId`.",
         ],
     );
     assert!(!text.contains("without `boatId`"), "{text}");
@@ -109,13 +116,13 @@ fn a_request_with_a_name_one_level_deeper_names_both_ways_out() {
         &fix,
         &[
             "sends `boatId` at the level where the server asks for it, or SERVER reads \
-            `booking.boatId`",
+            `data.boatId`",
         ],
     );
 }
 
 #[test]
-fn a_name_in_several_places_is_shown_there_and_never_called_missing() {
+fn a_name_in_several_places_is_not_there_and_the_places_are_a_hint() {
     let places: &[&str] = &["net.total", "tax.total"];
     let (text, fix) = row(difference(
         What::NotGiven,
@@ -126,18 +133,84 @@ fn a_name_in_several_places_is_shown_there_and_never_called_missing() {
     holds(
         &text,
         &[
-            "holds this name at another level: `net.total`, `tax.total`. The code does not show \
-            whether that is the value that is meant.",
+            "The app reads what the server does not send",
+            "does not hold `total` at that level. A field with this name stands at `net.total`, \
+             `tax.total`, and the code does not show whether that is the value that is meant.",
         ],
     );
-    assert!(!text.contains("does not hold"), "{text}");
     holds(
         &fix,
         &[
-            "Look at one real answer of `GET /orders`",
-            "change the level on one side",
+            "Look at one real answer of `GET /orders` first. If it holds the value that is meant, the \
+             code in `src/list.ts`, line 7, reads it there. If it does not, SERVER sends `total` \
+             where the app reads it.",
         ],
     );
+    assert!(!fix.contains("net.total"), "{fix}");
+}
+
+/// The table of the review: a fix that names the other record's field shows or saves a wrong value,
+/// and nothing fails.
+#[test]
+fn a_fix_never_names_the_field_of_another_record() {
+    for (what, reads, gives, name, elsewhere) in [
+        (
+            What::NotGiven,
+            &["id", "total"][..],
+            &["total", "customer.id", "customer.name"][..],
+            "id",
+            "customer.id",
+        ),
+        (
+            What::NotGiven,
+            &["customer.id", "customer.name"],
+            &["id", "name"],
+            "customer.name",
+            "name",
+        ),
+        (
+            What::NotGiven,
+            &["owner.name"],
+            &["name"],
+            "owner.name",
+            "name",
+        ),
+        (
+            What::NotGiven,
+            &["total"],
+            &["orders.total"],
+            "total",
+            "orders.total",
+        ),
+        (
+            What::NotSent,
+            &["id"],
+            &["customer.id"],
+            "id",
+            "customer.id",
+        ),
+    ] {
+        let found = match what {
+            What::NotSent => request(gives, reads),
+            _ => answer(reads, gives),
+        };
+        let [one] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(one.what, what);
+        let (text, fix) = row(one.clone());
+        let at_that_level = match one.names.len() {
+            1 => "at that level. A field with this name stands at",
+            _ => "at that level. Fields with these names stand at",
+        };
+        assert!(text.contains(at_that_level), "{text}");
+        assert!(text.contains(&format!("`{name}`")), "{text}");
+        assert!(text.contains(&format!("`{elsewhere}`")), "{text}");
+        assert!(!text.contains("one level"), "{text}");
+        assert!(!text.contains("do not agree where a name stands"), "{text}");
+        assert!(fix.starts_with("Look at one real "), "{fix}");
+        assert!(!fix.contains(&format!("`{elsewhere}`")), "{fix}");
+    }
 }
 
 #[test]
@@ -156,35 +229,56 @@ fn an_answer_whose_inside_is_not_shown_is_said_to_be_that() {
 
 #[test]
 fn a_name_that_is_nowhere_is_told_apart_from_one_at_another_level() {
-    let (text, fix) = row(difference(
+    let (text, fix) = row(moved(difference(
         What::NotGiven,
         "GET",
         &["items", "page"],
         &[("items", &["data.items"])],
-    ));
+    )));
     assert!(text.contains("one level deeper, as `data.items`. It does not hold `page`."));
     assert!(fix.contains("For `page`: either the server sends it"));
 }
 
 /// The two sides of one address, compared as an inspection does it.
 fn answer(app_reads: &[&str], server_gives: &[&str]) -> Vec<Difference> {
+    compared(("reads", app_reads), ("gives", server_gives))
+}
+
+fn request(app_sends: &[&str], server_needs: &[&str]) -> Vec<Difference> {
+    compared(("sends", app_sends), ("needs", server_needs))
+}
+
+fn compared(app: (&str, &[&str]), server: (&str, &[&str])) -> Vec<Difference> {
     let mut code = code("");
-    let web =
-        "import { http } from './http';\nexport const all = () => http.get('/orders').then((r) \
-               => [r.items, r.data, r.total]);\n";
-    let api =
-        "app.get('/orders', (req, res) => res.json({ data: { items: [], total: 0 }, ok: 1 }));\n";
-    more_files(&mut code, &[("src/orders.ts", web)], &[("orders.js", api)]);
+    // An entry may only hold names that stand in the code.
+    let spelled = |names: &[&str]| names.join(", ").replace('.', ": { ");
+    let web = format!(
+        "import {{ http }} from './http';\nexport const all = () => http.get('/orders', [{}]);\n",
+        spelled(app.1)
+    );
+    let api = format!(
+        "app.get('/orders', (req, res) => res.json([{}]));\n",
+        spelled(server.1)
+    );
+    more_files(
+        &mut code,
+        &[("src/orders.ts", &web)],
+        &[("orders.js", &api)],
+    );
     let lists = lists(&RepoCode::of_run(code), |web, api| {
         let mut call = web[0].clone();
         call["path"] = json!("src/orders.ts");
         call["address"] = json!("/orders");
-        call["reads"] = names(app_reads);
+        call["reads"] = names(&[]);
+        call["sends"] = names(&[]);
+        call[app.0] = names(app.1);
         web.push(call);
         let mut route = api[0].clone();
         route["path"] = json!("orders.js");
         route["address"] = json!("/orders");
-        route["gives"] = names(server_gives);
+        route["gives"] = names(&[]);
+        route["needs"] = names(&[]);
+        route[server.0] = names(server.1);
         api.push(route);
     });
     let done: Comparison = crate::app_server::pair::compare(&lists);

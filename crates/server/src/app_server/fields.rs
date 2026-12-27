@@ -32,6 +32,8 @@ pub struct Lacking {
     pub other_spelling: Vec<String>,
     /// Which of the names the other side has at another level.
     pub other_level: Vec<OtherLevel>,
+    /// Whether that is so because everything the other side has stands at another level.
+    pub whole_moved: bool,
 }
 
 pub fn compare(call: &Call, route: &Route) -> Compared {
@@ -66,25 +68,42 @@ impl Compared {
         }
         // A serializer, a setting or a helper may change how a name is written, so a name in
         // another spelling is a question of its own.
-        let (mut gone, mut spelled) = (Vec::new(), BTreeMap::new());
+        let (mut nowhere, mut spelled) = (Vec::new(), BTreeMap::new());
         let mut other_level: BTreeMap<&String, OtherLevel> = BTreeMap::new();
+        let mut one_stands_here = false;
         for name in &wanted.names {
             match lacks(name, there) {
-                Lacks::No => {}
+                Lacks::No => one_stands_here = true,
                 Lacks::Name(outer) => {
                     if let Some(other) = in_another_spelling(&outer, there) {
                         spelled.insert(outer, other);
-                    } else if let Some(found) = at_another_level(name, wanted, there) {
+                    } else if let Some(found) = at_another_level(name, there) {
                         other_level.insert(name, found);
                     } else {
-                        gone.push((outer, name));
+                        nowhere.push((outer, name));
                     }
                 }
                 Lacks::InsideNotShown => {
+                    one_stands_here = true;
                     if !self.left_out.contains(&INSIDE_NOT_SHOWN) {
                         self.left_out.push(INSIDE_NOT_SHOWN);
                     }
                 }
+            }
+        }
+        // The one name of the other side may hold everything that is wanted, unless it is known to
+        // be one of the names itself.
+        let mut gone = Vec::new();
+        for (outer, name) in nowhere {
+            match may_hold_it(name, wanted, there) {
+                Some(held)
+                    if !other_level
+                        .values()
+                        .any(|l| l.at == held.at && !l.inside_not_shown) =>
+                {
+                    other_level.insert(name, held);
+                }
+                _ => gone.push((outer, name)),
             }
         }
         // A name inside one that is named goes with it.
@@ -101,10 +120,19 @@ impl Compared {
             };
         }
         let (spelled, other_spelling): (Vec<_>, Vec<_>) = spelled.into_iter().unzip();
-        let other_level = other_level.into_values().collect();
-        for (names, other_spelling, other_level) in [
-            (names.into_iter().collect(), Vec::new(), other_level),
-            (spelled, other_spelling, Vec::new()),
+        let other_level: Vec<OtherLevel> = other_level.into_values().collect();
+        // A name that stands where it is looked for shows that nothing was moved as a whole.
+        let whole_moved = !one_stands_here
+            && spelled.is_empty()
+            && whole_moved(&names, &other_level, wanted, there);
+        for (names, other_spelling, other_level, whole_moved) in [
+            (
+                names.into_iter().collect(),
+                Vec::new(),
+                other_level,
+                whole_moved,
+            ),
+            (spelled, other_spelling, Vec::new(), false),
         ] {
             if !names.is_empty() {
                 self.lacking.push(Lacking {
@@ -112,6 +140,7 @@ impl Compared {
                     names,
                     other_spelling,
                     other_level,
+                    whole_moved,
                 });
             }
         }
@@ -141,7 +170,7 @@ fn plain(part: &str) -> String {
 
 /// Where `there` has `name` when it is not at the level that `wanted` looks at: further inside
 /// (`items` stands at `data.items`), or without its first parts (`data.items` stands at `items`).
-fn at_another_level(name: &str, wanted: &Fields, there: &Fields) -> Option<OtherLevel> {
+fn at_another_level(name: &str, there: &Fields) -> Option<OtherLevel> {
     fn parts(name: &str) -> Vec<String> {
         name.split('.').map(plain).collect()
     }
@@ -161,22 +190,78 @@ fn at_another_level(name: &str, wanted: &Fields, there: &Fields) -> Option<Other
     let at = [deeper]
         .into_iter()
         .chain(without)
-        .find(|at| !at.is_empty());
-    let found = |at, inside_not_shown| OtherLevel {
+        .find(|at| !at.is_empty())?;
+    Some(OtherLevel {
         name: name.to_string(),
         at,
-        inside_not_shown,
-    };
-    if let Some(at) = at {
-        return Some(found(at, false));
-    }
-    // The one name of the other side may hold everything that is wanted.
+        inside_not_shown: false,
+    })
+}
+
+/// The one name `there` has, when nothing shows what is inside it and `name` is nowhere else.
+fn may_hold_it(name: &str, wanted: &Fields, there: &Fields) -> Option<OtherLevel> {
     match &there.names[..] {
-        [one] if !one.contains('.') && !wanted.names.contains(one) => {
-            Some(found(vec![one.clone()], true))
-        }
+        [one] if !one.contains('.') && !wanted.names.contains(one) => Some(OtherLevel {
+            name: name.to_string(),
+            at: vec![one.clone()],
+            inside_not_shown: true,
+        }),
         _ => None,
     }
+}
+
+/// The names that programs wrap a whole answer or request in.
+const WRAPPERS: &[&str] = &["data", "result", "payload", "body"];
+
+/// Whether the names `found` elsewhere are there because the whole answer or request moved. `id` at
+/// `customer.id` is most often another record's number, so one like-named field shows nothing: the
+/// part around it has to be a known wrapper, or it has to hold everything the other side has and
+/// at least two names, and all that are `wanted` (`names` are the ones that differ).
+fn whole_moved(
+    names: &BTreeSet<String>,
+    found: &[OtherLevel],
+    wanted: &Fields,
+    there: &Fields,
+) -> bool {
+    let mut moves = found.iter().map(|one| match &one.at[..] {
+        [at] if !one.inside_not_shown => moved(&one.name, at),
+        _ => None,
+    });
+    let Some(Some((outer, deeper))) = moves.next() else {
+        return false;
+    };
+    if !moves.all(|other| other == Some((outer, deeper))) {
+        return false;
+    }
+    let inside = |name: &str| name.starts_with(&format!("{outer}."));
+    let missing = |name: &&String| !found.iter().any(|one| one.name == **name);
+    let mut missing = names.iter().filter(missing);
+    if outer
+        .split('.')
+        .all(|part| WRAPPERS.contains(&plain(part).as_str()))
+    {
+        // One of the group that is nowhere shows that the group is not simply one level higher.
+        return deeper || !missing.any(|name| inside(name));
+    }
+    // A list's name around the names (`orders.total`) makes them those of one entry.
+    deeper
+        && found.len() > 1
+        && missing.next().is_none()
+        && wanted.all
+        && !outer.ends_with(['s', 'S'])
+        && there.names.iter().all(|name| name == outer || inside(name))
+}
+
+/// The part that stands around one of the two and not around the other, and whether it stands around
+/// `at`.
+fn moved<'a>(name: &'a str, at: &'a str) -> Option<(&'a str, bool)> {
+    let parts = |n: &str| n.split('.').count();
+    let (own, there) = (parts(name), parts(at));
+    let long = if there > own { at } else { name };
+    let (end, _) = long
+        .match_indices('.')
+        .nth(own.abs_diff(there).checked_sub(1)?)?;
+    Some((&long[..end], there > own))
 }
 
 enum Lacks {
@@ -252,6 +337,74 @@ mod tests {
                 (vec!["due_date", "ship_to"], vec!["dueDate", "shipTo"]),
             ]
         );
+    }
+
+    /// Whether the names that `side` finds elsewhere are certain to be the ones that are meant.
+    fn certain(wanted: &[&str], there: &[&str]) -> bool {
+        let mut out = Compared::default();
+        let (wanted, there) = (fields(wanted, true), fields(there, true));
+        out.side(What::NotGiven, &wanted, &there, READS_NOT_SHOWN);
+        let [lacking] = &out.lacking[..] else {
+            panic!("{:?}", out.lacking);
+        };
+        assert!(!lacking.other_level.is_empty(), "{lacking:?}");
+        lacking.whole_moved
+    }
+
+    #[test]
+    fn a_like_named_field_of_another_record_is_no_certain_place() {
+        for (wanted, there) in [
+            // The customer's number is not the order's.
+            (
+                &["id", "total"][..],
+                &["total", "customer.id", "customer.name"][..],
+            ),
+            (&["customer.id", "customer.name"], &["id", "name"]),
+            (&["owner.name"], &["name"]),
+            (&["total"], &["orders.total"]),
+            (&["id"], &["customer.id"]),
+            (&["id", "total"], &["orders.id", "orders.total"]),
+            // A name that stands where it is looked for: the answer was not moved.
+            (&["data", "items"], &["data.items"]),
+            (&["ok", "items"], &["ok", "data.items"]),
+            // Something beside the part that would be the wrapper.
+            (&["id", "name"], &["customer.id", "customer.name", "total"]),
+            // One of them is nowhere.
+            (&["id", "name", "zip"], &["customer.id", "customer.name"]),
+            (&["data.items", "data.page"], &["items", "total"]),
+            (&["total"], &["net.total", "tax.total"]),
+            (&["items"], &["data"]),
+        ] {
+            assert!(!certain(wanted, there), "{wanted:?} {there:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_moved_as_a_whole_is_certain() {
+        for (wanted, there) in [
+            (&["items"][..], &["data.items", "data.total", "ok"][..]),
+            (&["items", "page"], &["data.items", "data.total"]),
+            (&["data.items"], &["items", "total"]),
+            (&["result.data.id"], &["id"]),
+            (&["id", "name"], &["payload.id", "payload.name"]),
+            (&["id", "total"], &["order.id", "order.total", "order.paid"]),
+        ] {
+            assert!(certain(wanted, there), "{wanted:?} {there:?}");
+        }
+        // The app may read more than its code shows, so nobody knows that these are all.
+        let mut out = Compared::default();
+        let some = fields(&["id", "total"], false);
+        let there = fields(&["order.id", "order.total"], true);
+        out.side(What::NotGiven, &some, &there, READS_NOT_SHOWN);
+        assert!(!out.lacking[0].whole_moved);
+    }
+
+    /// `items` is the place of one name already, so it does not hold the other.
+    #[test]
+    fn a_place_that_is_taken_is_not_listed_for_a_second_name() {
+        let (names, places) = levels(&["data.items", "data.total"], &["items"]);
+        assert_eq!(names, ["data.items", "data.total"]);
+        assert_eq!(places, ["data.items at items"]);
     }
 
     /// What `side` finds: the names, and where the other side has them.

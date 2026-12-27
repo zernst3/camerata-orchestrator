@@ -1,18 +1,15 @@
 //! The words for a name that both sides have, one of them at another level (`items` and
-//! `data.items`). They say where it stands. Only a name that is nowhere is called missing.
+//! `data.items`). They say where it stands when the whole answer or request moved. In any other case
+//! the name is not there at that level, and a like-named field elsewhere is only a hint: a fix never
+//! names it as the answer, because it may belong to another record.
 
-use camerata_api_types::app_server::{Difference, What};
+use camerata_api_types::app_server::{Difference, OtherLevel, What};
 
-/// How the other side has the names, when that is one and the same for all of them.
-#[derive(Debug, PartialEq, Eq)]
-struct Shift {
-    levels: usize,
-    deeper: bool,
-}
-
-/// Whether every name of the difference stands at another level.
+/// Whether the row is about the level alone: every name stands at another one, or may stand in the
+/// one name the other side has. A like-named field elsewhere is no such thing.
 pub fn only(d: &Difference) -> bool {
-    !d.other_level.is_empty() && gone(d).is_empty()
+    let held = d.other_level.iter().all(|l| l.inside_not_shown);
+    !d.other_level.is_empty() && gone(d).is_empty() && (d.whole_moved || held)
 }
 
 fn gone(d: &Difference) -> Vec<&String> {
@@ -21,38 +18,27 @@ fn gone(d: &Difference) -> Vec<&String> {
 }
 
 fn list<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
-    let names: Vec<String> = names.into_iter().map(|n| format!("`{n}`")).collect();
-    names.join(", ")
+    let mut listed: Vec<String> = Vec::new();
+    for name in names.into_iter().map(|n| format!("`{n}`")) {
+        if !listed.contains(&name) {
+            listed.push(name);
+        }
+    }
+    listed.join(", ")
 }
 
-/// The shift of the whole group. `None` when a name stands in several places, when the names moved in
-/// different ways or when one that is missing belongs to the same group: then nothing says that the
-/// places hold the values that are meant.
-fn shift(d: &Difference) -> Option<Shift> {
-    fn parts(name: &str) -> usize {
-        name.split('.').count()
-    }
-    let mut group: Option<(Shift, String)> = None;
-    for one in &d.other_level {
-        let [at] = &one.at[..] else {
-            return None;
-        };
-        if one.inside_not_shown {
-            return None;
-        }
-        let (own, there) = (parts(&one.name), parts(at));
-        let (levels, deeper) = (own.abs_diff(there), there > own);
-        let long = if deeper { at } else { &one.name };
-        let outer: Vec<&str> = long.split('.').take(levels).collect();
-        let this = (Shift { levels, deeper }, format!("{}.", outer.join(".")));
-        if group.as_ref().is_some_and(|known| *known != this) {
-            return None;
-        }
-        group = Some(this);
-    }
-    let (shift, outer) = group?;
-    let whole = shift.deeper || gone(d).iter().all(|name| !name.starts_with(&outer));
-    whole.then_some(shift)
+/// How far the names stand from where they are looked for: how many levels, and which way.
+fn shift(first: &OtherLevel) -> String {
+    let parts = |name: &str| name.split('.').count();
+    let (own, there) = (
+        parts(&first.name),
+        first.at.first().map_or(0, |at| parts(at)),
+    );
+    let levels = match own.abs_diff(there) {
+        1 => "one level".to_string(),
+        n => format!("{n} levels"),
+    };
+    format!("{levels} {}", if there > own { "deeper" } else { "higher" })
 }
 
 /// Where the names are that stand at another level, and which are nowhere. `None` when none does.
@@ -76,18 +62,17 @@ pub fn sentence(d: &Difference, at: &str) -> Option<String> {
             first.at.join("`, `"),
             it("stands", "stand"),
         )
-    } else if let Some(shift) = shift(d) {
-        let levels = match shift.levels {
-            1 => "one level".to_string(),
-            n => format!("{n} levels"),
-        };
-        let way = if shift.deeper { "deeper" } else { "higher" };
-        format!("{has} holds {names} {levels} {way}, as {places}.")
+    } else if d.whole_moved {
+        format!("{has} holds {names} {}, as {places}.", shift(first))
     } else {
+        // The place is a hint and no answer: `customer.id` is not the order's `id`.
         format!(
-            "{has} holds {} at another level: {places}. The code does not show whether that is the \
-             value that is meant.",
-            it("this name", "these names"),
+            "{has} does not hold {names} at that level. {} at {places}, and the code does not show \
+             whether that is the value that is meant.",
+            it(
+                "A field with this name stands",
+                "Fields with these names stand"
+            ),
         )
     };
     Some(match &gone(d)[..] {
@@ -101,8 +86,7 @@ pub fn fix(d: &Difference, at: &str, here: &str, call: &str) -> String {
     let names = list(d.other_level.iter().map(|l| &l.name));
     let places = list(d.other_level.iter().flat_map(|l| &l.at));
     let sends = d.what == What::NotSent;
-    let sure = shift(d).is_some();
-    let mut fix = match (sends, sure) {
+    let mut fix = match (sends, d.whole_moved) {
         (true, true) => format!(
             "Make the two sides agree on one level: either the call in {here}, sends {names} at the \
              level where the server asks for it, or {at} reads {places}."
@@ -112,14 +96,13 @@ pub fn fix(d: &Difference, at: &str, here: &str, call: &str) -> String {
              {at} sends {names} at the level where the app reads it."
         ),
         (true, false) => format!(
-            "Look at one real request {call} to see where the value stands. Then change the level on \
-             one side: either the call in {here}, sends {names} where the server asks for it, or \
-             {at} reads it where the app sends it."
+            "Look at one real request {call} first. If it holds the value that is meant, {at} reads it \
+             where the app sends it. If it does not, the call in {here}, sends {names} where the \
+             server asks for it."
         ),
         (false, false) => format!(
-            "Look at one real answer of {call} to see where the value stands. Then change the level \
-             on one side: either the code in {here}, reads it there, or {at} sends {names} where the \
-             app reads it."
+            "Look at one real answer of {call} first. If it holds the value that is meant, the code in \
+             {here}, reads it there. If it does not, {at} sends {names} where the app reads it."
         ),
     };
     let gone = gone(d);
