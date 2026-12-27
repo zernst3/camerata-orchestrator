@@ -140,7 +140,7 @@ fn settled(f: &Finding) -> Option<Finding> {
     let mut row = Finding {
         severity: undone.severity.clone(),
         in_test: f.in_test && !was_test_file,
-        needs_review: f.needs_review && !(was_test_file && !is_held_otherwise(f)),
+        needs_review: f.needs_review && (!was_test_file || is_held_otherwise(f)),
         calibration_rationale: f.calibration_rationale.clone().filter(|said| {
             !undone
                 .wording
