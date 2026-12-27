@@ -105,6 +105,12 @@ proofs, because the one of `camerata inspect` is made for a full list of rules (
 
 - **Found**: a row of the rule on the planted place (3 lines of slack, as in `arch_proof`).
 - **Wrong**: a row of the rule on the look-alike, elsewhere in `fault`, or anywhere in `right`.
+- **Also at** (since 2026-12-27): a row elsewhere in `fault` that belongs to a problem found on the
+  planted place is a further place of that problem and part of the find. The finder numbers its
+  problems within a part of the inspection, and that number decides (`finder-piece`,
+  `finder-problem`); the headline decides only between rows without one. The look-alike and `right`
+  stay wrong whatever the row belongs to, and so does every row of a fault that is found only at
+  places the key doesn't name.
 - **Found, but held for review**: every row that reports the fault is one a real inspection holds back
   (its quoted code was not found, or it is marked `needs-review`). This is no pass. Where nothing is
   wrong, a held row is wrong like any other.
@@ -186,3 +192,15 @@ server as a second repository. The rest come when the rule texts are settled.
 - A limit in the engine can lower a right rating, and the one raise that is left (access without a
   sign-in) can lift one that was too low. That is judged as it reaches the operator. The AI's own
   rating beside it shows whether the model or a limit was wrong.
+
+## Rows on the correct side, read on 2026-12-27
+
+Five cases had a row on their correct side. Each was read against the rule's own text.
+
+| Case | Answer |
+| --- | --- |
+| `AI-APP-ANSWER-FITS-APP-DATA-1/invoice-named-in-a-transfer` | False alarm: the amount is compared, and what does not fit goes to a person. |
+| `AI-APP-ANSWER-FITS-APP-DATA-1/reading-that-the-flat-pays-for` | False alarm: the reading is compared with the last one and with the number of people. |
+| `AI-APP-THREE-RISKS-APART-1/anyone-writes-in` | False alarm: the model writes a draft, and staff see the recipient and the text and send it. |
+| `AI-APP-THREE-RISKS-APART-1/customers-write-in` | False alarm, for the same reason. |
+| `UI-SHARED-STATE-1` | The row was right: the saved basket held a copy of names and prices. The sample is corrected on both sides. |
