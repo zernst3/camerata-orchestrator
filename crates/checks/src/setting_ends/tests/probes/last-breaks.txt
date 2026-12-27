@@ -1,0 +1,17 @@
+Apps that show what the breaks without a failing test change. All made up.
+
+=== BAD P15 a schema whose other value is an empty text
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- src/env.ts
+import { z } from "zod";
+export const env = z.object({ DATABASE_URL: z.string(), MAIL_KEY: z.string().default("") }).parse(process.env);
+=== GOOD P23 the older settings of Vercel say what is built
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"builds":[{"src":"api/index.js","use":"@vercel/node"}],"routes":[{"src":"/(.*)","dest":"/api/index.js"}],"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- api/index.js
+module.exports = require("../app");

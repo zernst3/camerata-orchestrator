@@ -117,6 +117,7 @@ mod onboard;
 /// One figure for one run on every screen, in the pre-flight, the saved offer and the CLI.
 #[cfg(test)]
 mod one_figure_tests;
+mod package_place;
 mod preflight_panel;
 mod propose;
 mod queue_reread;

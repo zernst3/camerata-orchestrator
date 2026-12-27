@@ -1007,16 +1007,23 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
     // the draft (the screen was closed while it ran, or the app restarted). Not while a run for
     // this project is in flight: the screen has cleared its review to take the new run's, and
     // the run adopts its own result when it finishes.
+    let last = state.get_last_scan(&pid);
     if !state.jobs.has_running_for_project(&pid) {
-        if let Some(report) = state.get_last_scan(&pid) {
+        if let Some(report) = &last {
             state
                 .draft
                 .adopt_audit(&pid, &report.repos, &report.provenance.finished_at, || {
-                    serde_json::to_value(&report).unwrap_or(serde_json::Value::Null)
+                    serde_json::to_value(report).unwrap_or(serde_json::Value::Null)
                 });
         }
     }
-    Json(state.draft.load(&pid)).into_response()
+    // The draft keeps the review as an older build may have saved it; its rows show the
+    // severities the saved inspection has now.
+    let mut draft = state.draft.load(&pid);
+    if let (Some(draft), Some(report)) = (draft.as_mut(), &last) {
+        crate::severity_bounds::settle::refresh_draft(draft, report);
+    }
+    Json(draft).into_response()
 }
 
 #[derive(serde::Deserialize)]

@@ -139,6 +139,8 @@ fn controls(cap: Option<f64>) -> RunControls {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     }
 }
 

@@ -418,8 +418,9 @@ pub(super) fn ProjectsHome() -> Element {
     // True when the just-opened project has an in-progress onboarding draft: show the
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
-    // With the project goes what the dialog says, read when the project was opened.
-    let mut resume_prompt = use_signal(|| Option::<(String, DraftDialog)>::None);
+    // With the project go what the dialog says and whether its inspection is complete, both read
+    // when the project was opened.
+    let mut resume_prompt = use_signal(|| Option::<(String, DraftDialog, bool)>::None);
     // Start over throws the draft away, so it asks once more: true after the first press.
     let mut start_over_armed = use_signal(|| false);
     let folder = use_app_folder();
@@ -495,7 +496,7 @@ pub(super) fn ProjectsHome() -> Element {
         }
 
         // Resume-onboarding prompt — shown when an opened project has an in-progress draft.
-        if let Some((project, dialog)) = resume_prompt() {
+        if let Some((project, dialog, finished)) = resume_prompt() {
             {
                 // A variable, not a literal, so the attribute is set at run time (tests find it).
                 let continue_mark = "continue-onboarding";
@@ -539,6 +540,7 @@ pub(super) fn ProjectsHome() -> Element {
                             onclick: move |_| {
                                 // Keep the draft; OnboardView restores it when opened.
                                 resume_prompt.set(None);
+                                *super::tree::OPEN_AT_TABLE.write() = finished;
                                 screen.set(CockpitScreen::InProject);
                             },
                             "Continue where you left off"
@@ -678,8 +680,11 @@ pub(super) fn ProjectsHome() -> Element {
                                                                     // read may be from before an inspection.
                                                                     let now = read_inspections().await.unwrap_or_default();
                                                                     start_over_armed.set(false);
-                                                                    let dialog = DraftDialog::of(now.get(&id));
-                                                                    resume_prompt.set(Some((id, dialog)));
+                                                                    let of = now.get(&id);
+                                                                    let finished = of.and_then(InspectionStand::of)
+                                                                        == Some(InspectionStand::Complete);
+                                                                    let dialog = DraftDialog::of(of);
+                                                                    resume_prompt.set(Some((id, dialog, finished)));
                                                                 }
                                                                 Ok(None) => screen.set(CockpitScreen::InProject),
                                                                 Err(message) => {

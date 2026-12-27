@@ -13,6 +13,7 @@ fn state_dir() -> (tempfile::TempDir, camerata_test_env::EnvGuard) {
 /// A saved run `id` of `project`, from `origin`, written as `status` (no process holds it).
 fn saved(id: &str, project: &str, origin: RunOrigin, status: RunStatus) -> RunRecord {
     let record = RunRecord {
+        more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: id.to_string(),
         created_at: id.to_string(),

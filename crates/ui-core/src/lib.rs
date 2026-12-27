@@ -14,6 +14,7 @@ pub mod chat_router;
 pub mod console_nav;
 pub mod convention_view;
 pub mod csv_cell;
+pub mod decide_now;
 pub mod decision_memory;
 pub mod decision_queue;
 pub mod decision_sync;

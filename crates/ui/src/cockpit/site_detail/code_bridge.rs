@@ -38,6 +38,8 @@ pub(crate) struct CodeBridge {
     pub open_code: Callback<(String, String)>,
     /// `B`: the stacked view of this sub-group, starting on the site when there is one.
     pub open_stack: Callback<(String, Option<String>)>,
+    /// Whether one of the two is up.
+    pub showing: Callback<(), bool>,
 }
 
 /// The node a key was loaded under.
@@ -76,6 +78,7 @@ pub(crate) fn use_code_bridge(
     let viewer_slot = try_use_context::<ViewerSlot>();
     let stack_slot = try_use_context::<StackSlot>();
     let toasts = try_use_context::<Signal<Vec<Toast>>>();
+    let hub_door = try_use_context::<crate::cockpit::one_table::RuleHubDoor>();
     let say = move |kind: ToastKind, message: String| {
         if let Some(toasts) = toasts {
             push_toast(toasts, kind, message);
@@ -272,11 +275,12 @@ pub(crate) fn use_code_bridge(
                 }),
                 origins: Arc::new(HashMap::new()),
                 descriptions: Arc::new(HashMap::new()),
-                on_open_hub: Callback::new(move |_| {
-                    say(
+                on_open_hub: Callback::new(move |rule| match hub_door {
+                    Some(door) => door.0.call(rule),
+                    None => say(
                         ToastKind::Info,
-                        "The Rule Hub opens from the Flat view.".to_string(),
-                    );
+                        "The Rule Hub opens on the Inspection page.".to_string(),
+                    ),
                 }),
             }));
         }
@@ -334,9 +338,12 @@ pub(crate) fn use_code_bridge(
         }));
     });
 
+    let showing = use_callback(move |()| *viewer_open.peek() || stack_open.peek().is_some());
+
     CodeBridge {
         open_code,
         open_stack,
+        showing,
     }
 }
 

@@ -149,6 +149,7 @@ fn an_unreadable_test_clock_refuses_the_run_before_anything_is_saved() {
 fn a_saved_run_stamps_its_start_on_the_report() {
     let mut report = resumed_scan_report();
     let record = RunRecord {
+        more_ends: Default::default(),
         inspection_started_at: Some(STARTED.to_string()),
         ..record_template()
     };
@@ -219,10 +220,10 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
     assert!(flat.contains("4 December 2026"), "{flat}");
     assert!(flat.contains(START_COVER), "{flat}");
     assert!(!flat.contains("5 December 2026"), "{flat}");
-    // The finish day appears only as the version's seal date (below), never as the inspection's.
+    // The finish day appears only as the day the inspection finished (below), never as the inspection's.
     assert!(
         flat.match_indices("2026-12-05")
-            .all(|(at, _)| flat[..at].ends_with("sealed ")),
+            .all(|(at, _)| flat[..at].ends_with("inspection finished ")),
         "{flat}"
     );
 
@@ -245,7 +246,7 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
             .unwrap();
         text
     };
-    assert!(shared.contains("Inspection started"), "{shared}");
+    assert!(shared.contains("Inspected on"), "{shared}");
     assert!(!shared.contains(">Generated<"), "{shared}");
 
     // The manifest: the inspection date and the generated-at it is held equal to.
@@ -260,11 +261,11 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
         "2026-12-05 00:05 UTC"
     );
     assert!(
-        flat.contains("Report version 1, sealed 2026-12-05 00:05 UTC"),
+        flat.contains("Report version 1, inspection finished 2026-12-05 00:05 UTC"),
         "{flat}"
     );
     assert!(
-        flat.contains(&format!("Inspection started {START_COVER}")),
+        flat.contains(&format!("Inspected on {START_COVER}")),
         "{flat}"
     );
 }

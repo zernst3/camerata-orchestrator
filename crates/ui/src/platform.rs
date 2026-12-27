@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -40,6 +40,27 @@ pub enum SaveOutcome {
     Failed,
 }
 
+/// What came of a save dialog that knows places to ask about first, with the place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedAt {
+    Saved(PathBuf),
+    /// Nothing was written there: `hold` of [`Platform::save_file_in`] named the place.
+    Held(PathBuf),
+    Cancelled,
+    Failed,
+}
+
+impl SavedAt {
+    fn outcome(&self) -> SaveOutcome {
+        match self {
+            SavedAt::Saved(_) => SaveOutcome::Saved,
+            // Nothing was written, and nothing is wrong.
+            SavedAt::Held(_) | SavedAt::Cancelled => SaveOutcome::Cancelled,
+            SavedAt::Failed => SaveOutcome::Failed,
+        }
+    }
+}
+
 /// The operating system, as far as the app is concerned.
 pub trait Platform: Send + Sync {
     /// A folder picker. `None` when the operator cancels.
@@ -58,7 +79,22 @@ pub trait Platform: Send + Sync {
         &'a self,
         default_name: &'a str,
         content: &'a [u8],
-    ) -> PlatformFuture<'a, SaveOutcome>;
+    ) -> PlatformFuture<'a, SaveOutcome> {
+        Box::pin(async move {
+            self.save_file_in(None, default_name, content, &|_| false)
+                .await
+                .outcome()
+        })
+    }
+    /// A save dialog that opens in `folder`. Where `hold` says yes to the chosen place nothing is
+    /// written, and the place is answered so that the app can ask first.
+    fn save_file_in<'a>(
+        &'a self,
+        folder: Option<&'a Path>,
+        default_name: &'a str,
+        content: &'a [u8],
+        hold: &'a dyn Fn(&Path) -> bool,
+    ) -> PlatformFuture<'a, SavedAt>;
     /// Put `text` on the system clipboard. `true` when something took it.
     fn copy_text<'a>(&'a self, text: &'a str) -> PlatformFuture<'a, bool>;
 }
@@ -107,23 +143,28 @@ impl Platform for DesktopPlatform {
         })
     }
 
-    fn save_file<'a>(
+    fn save_file_in<'a>(
         &'a self,
+        folder: Option<&'a Path>,
         default_name: &'a str,
         content: &'a [u8],
-    ) -> PlatformFuture<'a, SaveOutcome> {
+        hold: &'a dyn Fn(&Path) -> bool,
+    ) -> PlatformFuture<'a, SavedAt> {
         Box::pin(async move {
-            let Some(file) = rfd::AsyncFileDialog::new()
-                .set_file_name(default_name)
-                .save_file()
-                .await
-            else {
-                return SaveOutcome::Cancelled;
+            let mut dialog = rfd::AsyncFileDialog::new().set_file_name(default_name);
+            if let Some(folder) = folder {
+                dialog = dialog.set_directory(folder);
+            }
+            let Some(file) = dialog.save_file().await else {
+                return SavedAt::Cancelled;
             };
-            if file.write(content).await.is_ok() {
-                SaveOutcome::Saved
+            let path = file.path().to_path_buf();
+            if hold(&path) {
+                SavedAt::Held(path)
+            } else if file.write(content).await.is_ok() {
+                SavedAt::Saved(path)
             } else {
-                SaveOutcome::Failed
+                SavedAt::Failed
             }
         })
     }
@@ -280,10 +321,16 @@ pub enum Call {
         answer: Option<PathBuf>,
     },
     SaveFile {
+        /// The folder the dialog was opened in, when the app named one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<PathBuf>,
         default_name: String,
         bytes: usize,
         path: Option<PathBuf>,
         outcome: SaveOutcome,
+        /// The place was answered for a question, not written.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        held: bool,
     },
     CopyText {
         text: String,
@@ -372,25 +419,30 @@ impl Platform for RecordingPlatform {
         Box::pin(std::future::ready(answer))
     }
 
-    fn save_file<'a>(
+    fn save_file_in<'a>(
         &'a self,
+        folder: Option<&'a Path>,
         default_name: &'a str,
         content: &'a [u8],
-    ) -> PlatformFuture<'a, SaveOutcome> {
+        hold: &'a dyn Fn(&Path) -> bool,
+    ) -> PlatformFuture<'a, SavedAt> {
         let mut inner = self.lock();
         let path = inner.script.saves.pop_front().flatten();
-        let outcome = match &path {
-            None => SaveOutcome::Cancelled,
-            Some(p) if std::fs::write(p, content).is_ok() => SaveOutcome::Saved,
-            Some(_) => SaveOutcome::Failed,
+        let answer = match path.clone() {
+            None => SavedAt::Cancelled,
+            Some(p) if hold(&p) => SavedAt::Held(p),
+            Some(p) if std::fs::write(&p, content).is_ok() => SavedAt::Saved(p),
+            Some(_) => SavedAt::Failed,
         };
         inner.calls.push(Call::SaveFile {
+            folder: folder.map(Path::to_path_buf),
             default_name: default_name.to_string(),
             bytes: content.len(),
             path,
-            outcome,
+            outcome: answer.outcome(),
+            held: matches!(answer, SavedAt::Held(_)),
         });
-        Box::pin(std::future::ready(outcome))
+        Box::pin(std::future::ready(answer))
     }
 
     fn copy_text<'a>(&'a self, text: &'a str) -> PlatformFuture<'a, bool> {
@@ -416,6 +468,29 @@ mod tests {
             Poll::Ready(v) => v,
             Poll::Pending => panic!("the recording platform answered later than now"),
         }
+    }
+
+    /// The package of a client in the repository of the client: asked about, not written.
+    #[test]
+    fn a_place_to_ask_about_is_answered_and_nothing_is_written_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (code, ours) = (dir.path().join("code.zip"), dir.path().join("ours.zip"));
+        let platform = RecordingPlatform::new();
+        platform.script(Script {
+            saves: VecDeque::from([Some(code.clone()), Some(ours.clone()), None]),
+            ..Script::default()
+        });
+        let hold = |p: &Path| p.ends_with("code.zip");
+        let save = || ready(platform.save_file_in(Some(dir.path()), "p.zip", b"PK", &hold));
+        assert_eq!(save(), SavedAt::Held(code.clone()));
+        assert!(!code.exists());
+        assert_eq!(save(), SavedAt::Saved(ours.clone()));
+        assert_eq!(std::fs::read(&ours).unwrap(), b"PK");
+        assert_eq!(save(), SavedAt::Cancelled);
+        assert!(matches!(
+            &platform.calls()[0],
+            Call::SaveFile { folder: Some(at), held: true, .. } if at == dir.path()
+        ));
     }
 
     #[test]
