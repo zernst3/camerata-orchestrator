@@ -292,20 +292,12 @@ pub(super) fn conventions_from_answers(
         let Some(chosen) = standard_id else {
             // No convention on a decision rule: one information row, no departures. The
             // recommendation names no option (the proposal lives in the record).
-            result.recommendations.push(RuleRecommendation {
-                repo: repo.to_string(),
-                rule_id: uc.rule.clone(),
-                recommended_option_id: String::new(),
-                recommendation_reasoning: format!(
-                    "The {} places checked are split between the options, and no option holds \
-                     two thirds of them.",
-                    uc.total
-                ),
-                no_convention: true,
-                observed_options: observed,
-                assessed_sites: Some(uc.total),
-                ..RuleRecommendation::default()
-            });
+            result.recommendations.push(no_convention_for(
+                repo,
+                &uc.rule,
+                Some(uc.total),
+                observed,
+            ));
             result.records.push(record);
             continue;
         };
@@ -388,6 +380,12 @@ fn census_place(files: &HashMap<&str, Vec<&str>>, place: &Place) -> CensusPlace 
 /// The rows the records ask for beside the finder's own: a departure row for each place of an
 /// option that departs from the standard (unless a finder row covers it), and a problem needing a
 /// decision for each such place that could not be checked. `rows` are all rows so far.
+///
+/// Under a rule that describes a choice, a place that uses an accepted way gets no departure row
+/// when the standard is only the rule's default ([`only_differs_from_default`]). Its count stays in
+/// the record, so what the report says about the ways in use is still true.
+///
+/// [`only_differs_from_default`]: crate::conventions::only_differs_from_default
 pub(super) fn departure_and_held_rows(
     records: &[RuleConvention],
     rows: &[Finding],
@@ -397,13 +395,17 @@ pub(super) fn departure_and_held_rows(
     let mut held = Vec::new();
     let mut notes = Vec::new();
     for c in records {
-        departures.extend(crate::conventions::departure_rows(c, rows));
+        let rule = corpus.get_by_id(&c.rule_id);
+        let is_choice = rule.is_some_and(crate::choice_rules::is_choice);
+        departures.extend(
+            crate::conventions::departure_rows(c, rows)
+                .into_iter()
+                .filter(|f| !(is_choice && crate::conventions::only_differs_from_default(c, f))),
+        );
         if c.standard.option_id.is_none() {
             continue;
         }
-        let title = corpus
-            .get_by_id(&c.rule_id)
-            .map_or_else(|| c.rule_id.clone(), |r| r.title.clone());
+        let title = rule.map_or_else(|| c.rule_id.clone(), |r| r.title.clone());
         for (option, row) in crate::conventions::held_place_rows(c, rows, &title) {
             notes.push(format!(
                 "{}: a listed place of the option \"{option}\" ({}{}) could not be checked against the file",
@@ -415,4 +417,58 @@ pub(super) fn departure_and_held_rows(
         }
     }
     (departures, held, notes)
+}
+
+/// One recommendation "no convention" for each rule that describes a choice, that has nothing but
+/// its default for a standard and under which `rows` report nothing. The default is the standard
+/// there because no way holds two thirds of the places, and a place that uses another accepted way
+/// has no row of its own. So the report says which ways are in use and how often, and does not call
+/// the default a convention that the code follows.
+pub(super) fn mixes_of_accepted_ways(
+    records: &[RuleConvention],
+    rows: &[Finding],
+    corpus: &camerata_rules::RuleSet,
+) -> Vec<RuleRecommendation> {
+    records
+        .iter()
+        .filter(|c| {
+            c.standard.source == StandardSource::RuleDefault
+                && corpus
+                    .get_by_id(&c.rule_id)
+                    .is_some_and(crate::choice_rules::is_choice)
+                && !crate::ai_audit::routing::has_trace(rows, &c.rule_id)
+        })
+        .map(|c| {
+            let in_use = c.options.iter().filter(|o| o.count.unwrap_or(0) > 0);
+            let observed = in_use.map(|o| camerata_api_types::audit::ObservedOptionUsage {
+                option_id: o.option_id.clone(),
+                label: o.label.clone(),
+                sites: o.count,
+            });
+            no_convention_for(&c.repo, &c.rule_id, c.assessed_places, observed.collect())
+        })
+        .collect()
+}
+
+/// The recommendation of a rule whose places are split between its options. It names no option.
+fn no_convention_for(
+    repo: &str,
+    rule_id: &str,
+    places: Option<usize>,
+    observed_options: Vec<camerata_api_types::audit::ObservedOptionUsage>,
+) -> RuleRecommendation {
+    RuleRecommendation {
+        repo: repo.to_string(),
+        rule_id: rule_id.to_string(),
+        recommended_option_id: String::new(),
+        recommendation_reasoning: format!(
+            "The {} places checked are split between the options, and no option holds two thirds \
+             of them.",
+            places.unwrap_or(0)
+        ),
+        no_convention: true,
+        observed_options,
+        assessed_sites: places,
+        ..RuleRecommendation::default()
+    }
 }

@@ -2181,7 +2181,18 @@ fn standard_note(
             format!("Convention set by the reviewer: {label}. {departs}")
         }
         Some(StandardSource::RuleDefault) => {
-            format!("Convention taken from the rule's default: {label}. {departs}")
+            // A place that uses another way the rule accepts has no row of its own, so it is not
+            // among the departures: say that it is there.
+            let others = match (following, assessed) {
+                (Some(n), Some(m)) => m.saturating_sub(n + departing),
+                _ => 0,
+            };
+            let others = match others {
+                0 => String::new(),
+                1 => " 1 more place does it another way.".to_string(),
+                n => format!(" {n} more places do it another way."),
+            };
+            format!("Convention taken from the rule's default: {label}. {departs}{others}")
         }
         Some(StandardSource::EarlierChoice) => {
             format!(

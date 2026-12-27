@@ -200,6 +200,27 @@ fn the_terse_prompts_are_pinned_to_the_prompt_schema_version() {
     );
 }
 
+/// The briefs of the agent finder are its whole question beside the checklist, so they are pinned
+/// the same way: change one, bump the version, update the numbers here.
+#[test]
+fn the_finder_briefs_are_pinned_to_the_prompt_schema_version() {
+    use crate::ai_audit::agent_finder::brief_text::{piece_brief, with_start_day, JOINTS_BRIEF};
+    let day = "2026-03-04".parse().ok();
+    let hash = |brief: &str| {
+        let text = with_start_day(brief, day);
+        format!("{:016x}", crate::suppression::fnv1a(&text))
+    };
+    assert_eq!(
+        (
+            crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
+            hash(&piece_brief(true, true)).as_str(),
+            hash(JOINTS_BRIEF).as_str(),
+        ),
+        (10, "0984d720507bd890", "3ed18b6b3dd4a6a8"),
+        "a brief of the agent finder changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
+    );
+}
+
 /// Rank 7: `applies_to_routing` decides which rules are sent with which files, so findings
 /// written under one setting answered a different question than the other setting asks. Neither
 /// setting's cache answers the other, in both directions. A key stored before the field existed
