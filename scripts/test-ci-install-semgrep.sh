@@ -8,6 +8,7 @@
 #
 # Leaves nothing behind. Kept to bash 3.2 (macOS).
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${1:-$ROOT/scripts/ci-install-semgrep.sh}"
 T="$(mktemp -d)"
