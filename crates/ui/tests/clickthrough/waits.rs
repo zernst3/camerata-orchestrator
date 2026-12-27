@@ -112,8 +112,7 @@ fn a_question_the_page_never_answers_fails_in_place_of_waiting_for_ever() {
     assert!(text.contains("the page never answered"), "{text}");
     assert!(text.contains("Chrome itself: Ok(())"), "{text}");
     assert!(text.contains(never), "{text}");
-    // The next question has its answer.
-    assert!(stack.js_bool("T.count('.review-shell') === 1"));
+    stack.wait_for("the next answer", "T.count('.review-shell') === 1");
 }
 
 #[test]

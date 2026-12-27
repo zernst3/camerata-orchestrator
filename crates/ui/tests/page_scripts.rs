@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    for entry in std::fs::read_dir(dir).expect("a source folder").flatten() {
         let path = entry.path();
         if path.is_dir() {
             rust_files(&path, out);
@@ -25,10 +25,10 @@ fn no_script_waits_for_a_message_from_the_app() {
     assert!(files.len() > 100, "the sources are read: {}", files.len());
     let mut found = Vec::new();
     for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = std::fs::read_to_string(&file).expect("a source file");
         for (at, line) in text.lines().enumerate() {
             if line.contains("dioxus.recv(") && !line.trim_start().starts_with("//") {
-                let name = file.strip_prefix(&src).unwrap().display();
+                let name = file.strip_prefix(&src).expect("a file of src").display();
                 found.push(format!("{name}:{}", at + 1));
             }
         }
