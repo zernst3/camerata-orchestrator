@@ -7,11 +7,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
-use super::dicts::{bare, dict, entry, first_argument, members, outside};
+use super::dicts::{bare, dict, first_argument, members, outside};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
-use crate::client_server::syntax::At;
-use crate::extract::python_program::{Bound, PythonProgram, Star, Value};
+use crate::client_server::syntax::{At, FileId};
+use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
+use crate::tool_ends::added::{Added, By, Writes};
+use crate::tool_ends::order::{runs_always, Before, Reached};
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
@@ -33,17 +36,17 @@ pub(super) enum Role {
     /// The arguments as the text the model wrote.
     Raw,
     /// The arguments, with the keys the code has added or replaced itself.
-    Args(BTreeSet<String>),
+    Args(Added<String>),
     /// The arguments as an object of this class of the repository, with the keys the code has added
     /// before.
-    Checked(At, BTreeSet<String>),
-    /// One field of the arguments.
-    Field(String),
+    Checked(At, Added<String>),
+    /// One field of the arguments, and who gives it.
+    Field(String, By),
 }
 
 impl Role {
     fn args() -> Self {
-        Role::Args(BTreeSet::new())
+        Role::Args(Added::default())
     }
 
     /// The tool call or its arguments as a whole.
@@ -60,7 +63,16 @@ pub(super) struct Roles<'p, 's> {
     known: RefCell<HashMap<At, Option<Role>>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role>>,
+    /// Where code writes to the dict a name holds.
+    writes: Writes<Name<'s>, Write>,
     depth: Cell<usize>,
+}
+
+/// A place that sets keys in a dict.
+struct Write {
+    /// The assignment or the call.
+    node: NodeId,
+    keys: Added<String>,
 }
 
 impl<'p, 's> Roles<'p, 's> {
@@ -69,6 +81,7 @@ impl<'p, 's> Roles<'p, 's> {
             program,
             known: RefCell::default(),
             handed: RefCell::default(),
+            writes: RefCell::default(),
             depth: Cell::new(0),
         }
     }
@@ -87,6 +100,7 @@ impl<'p, 's> Roles<'p, 's> {
         if is_new {
             // What was worked out without it may be wrong now.
             self.known.borrow_mut().clear();
+            self.writes.borrow_mut().clear();
         }
         is_new
     }
@@ -104,7 +118,7 @@ impl<'p, 's> Roles<'p, 's> {
         if let (Some(rest), Some(Role::Args(mut added))) = (rest, self.spread_into(call)) {
             // They can be filled by their name as well.
             let taken = parameters.iter().filter(|p| p.star == Star::None);
-            added.extend(taken.map(|p| p.name.to_string()));
+            added.set_all(taken.map(|p| p.name.to_string()));
             roles.push((rest, Role::Args(added)));
         }
         roles
@@ -114,7 +128,7 @@ impl<'p, 's> Roles<'p, 's> {
     /// given beside them.
     pub(super) fn spread_into(&self, call: At) -> Option<Role> {
         let arguments = self.program.arguments(call);
-        let mut added = BTreeSet::new();
+        let mut added = Added::default();
         let mut is_spread = false;
         for argument in arguments.iter().filter(|a| a.star == Star::Two) {
             let at = At {
@@ -124,12 +138,12 @@ impl<'p, 's> Roles<'p, 's> {
             match self.of(at) {
                 Some(Role::Args(more)) => {
                     is_spread = true;
-                    added.extend(more);
+                    added.join(more);
                 }
-                _ => added.extend(self.keys(at)),
+                _ => added.set_all(self.keys(at)),
             }
         }
-        added.extend(arguments.iter().filter_map(|a| a.name).map(str::to_string));
+        added.set_all(arguments.iter().filter_map(|a| a.name).map(str::to_string));
         is_spread.then_some(Role::Args(added))
     }
 
@@ -146,7 +160,11 @@ impl<'p, 's> Roles<'p, 's> {
         self.known.borrow_mut().insert(at, None);
         self.depth.set(self.depth.get() + 1);
         let tree = self.program.tree(at.file);
-        let found = tree.and_then(|tree| self.look(tree, at));
+        let found = tree.and_then(|tree| {
+            let found = self.look(tree, at);
+            // `args["id"] = ..` writes it.
+            found.filter(|role| !matches!(role, Role::Field(..)) || !is_set(tree, at.node))
+        });
         self.depth.set(self.depth.get() - 1);
         self.known.borrow_mut().insert(at, found.clone());
         found
@@ -185,7 +203,7 @@ impl<'p, 's> Roles<'p, 's> {
                 let operator = tree.child(at.node, "operator")?;
                 match (tree.text(operator), self.of(child("left")?)?) {
                     ("|", Role::Args(mut added)) => {
-                        added.extend(self.keys(child("right")?));
+                        added.set_all(self.keys(child("right")?));
                         Some(Role::Args(added))
                     }
                     ("+", Role::Calls) => Some(Role::Calls),
@@ -239,7 +257,7 @@ impl<'p, 's> Roles<'p, 's> {
             Role::Args(added) => Some(added),
             _ => None,
         })?;
-        added.extend(self.keys(at));
+        added.set_all(self.keys(at));
         Some(Role::Args(added))
     }
 
@@ -304,8 +322,8 @@ impl<'p, 's> Roles<'p, 's> {
                     };
                     for more in &arguments[1..] {
                         match more.name {
-                            Some(name) => added.extend([name.to_string()]),
-                            None => added.extend(self.keys(here(more.value))),
+                            Some(name) => added.set(name.to_string(), true),
+                            None => added.set_all(self.keys(here(more.value))),
                         }
                     }
                     Some(Role::Args(added))
@@ -328,7 +346,7 @@ impl<'p, 's> Roles<'p, 's> {
                     .iter()
                     .any(|a| a.name.is_none() && a.star != Star::Two)
                 {
-                    added.insert(ANY.to_string());
+                    added.set(ANY.to_string(), true);
                 }
                 return (self.program.callee(at).is_none()).then_some(Role::Checked(class, added));
             }
@@ -341,7 +359,7 @@ impl<'p, 's> Roles<'p, 's> {
 
     fn method(&self, at: At, on: At, method: &str, first: Option<At>) -> Option<Role> {
         match method {
-            "get" | "pop" => {
+            "get" | "pop" | "setdefault" => {
                 let key = self.program.text(first?)?;
                 self.part(at, on, &key)
             }
@@ -352,7 +370,7 @@ impl<'p, 's> Roles<'p, 's> {
             "model_validate" | "model_validate_json" | "parse_obj" | "parse_raw" => {
                 let added = match self.of(first?)? {
                     Role::Args(added) => added,
-                    Role::Raw => BTreeSet::new(),
+                    Role::Raw => Added::default(),
                     _ => return None,
                 };
                 match self.program.value(on) {
@@ -435,52 +453,100 @@ impl<'p, 's> Roles<'p, 's> {
     fn name(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
         let name = self.program.name_at(at)?;
         let here = |node| At { node, ..at };
-        let mut found: Option<Role> = None;
         let bounds = self.program.bound(at.file, name);
-        for bound in bounds {
-            let role = match bound {
-                Bound::Value(node) => self.of(here(*node)),
-                Bound::Other(node) => self.target(tree, here(*node)),
-                Bound::Param { function, index } => self.param(here(*function), *index, name.1),
-                Bound::Import { .. } => match self.program.value(at) {
-                    Value::Code(value) => self.of(value),
-                    _ => None,
-                },
-                Bound::Definition(_) => None,
-            };
-            found = join(found, role);
+        let renews: Vec<NodeId> = bounds.iter().filter_map(|b| renewed_at(tree, b)).collect();
+        let reached = Reached::new(tree, at.node, name.0);
+        let when = |bound: &Bound<'s>| match renewed_at(tree, bound) {
+            Some(assignment) if bounds.len() > 1 => reached.after(assignment, &renews),
+            _ => Before::Always,
+        };
+        let role = |bound: &Bound<'s>| match bound {
+            Bound::Value(node) => self.of(here(*node)),
+            Bound::Other(node) => self.target(tree, here(*node)),
+            Bound::Param { function, index } => self.param(here(*function), *index, name.1),
+            Bound::Import { .. } => match self.program.value(at) {
+                Value::Code(value) => self.of(value),
+                _ => None,
+            },
+            Bound::Definition(_) => None,
+        };
+        // A value it gets only later says nothing, unless no other does.
+        let (later, before): (Vec<_>, Vec<_>) = bounds
+            .iter()
+            .map(|bound| (when(bound), bound))
+            .partition(|(when, _)| *when == Before::Never);
+        let given = |bounds: Vec<(Before, &Bound<'s>)>| -> Vec<(Before, Role)> {
+            let roles = bounds.into_iter();
+            roles
+                .filter_map(|(when, bound)| Some((when, role(bound)?)))
+                .collect()
+        };
+        let mut given_roles = given(before);
+        if given_roles.is_empty() {
+            given_roles = given(later);
         }
+        let first = given_roles.first().map(|(_, role)| role.clone())?;
         // `result = args["id"]` in one branch says nothing about `result` in the next.
-        if matches!(found, Some(Role::Field(_))) && bounds.len() > 1 {
+        if matches!(first, Role::Field(..)) && bounds.len() > 1 {
             return None;
         }
-        if let Some(Role::Args(added)) = &mut found {
-            self.written(at, name, MAX_ADDING, added);
+        if !matches!(first, Role::Args(_)) {
+            return Some(first);
         }
+        // Only what stands before this place has set a key by now.
+        let values: Vec<(Before, Added<String>)> = given_roles
+            .into_iter()
+            .map(|(when, role)| match role {
+                Role::Args(added) => (when, added),
+                _ => (when, Added::default()),
+            })
+            .collect();
+        let mut added = Added::of_values(&values);
+        for write in self.writes(at.file, name).iter() {
+            added.write(reached.after(write.node, &renews), &write.keys);
+        }
+        Some(Role::Args(added))
+    }
+
+    /// Where code writes to the dict `name` holds: `args["user_id"] = ..`, `args.update(..)`, and
+    /// a call of a function that does it.
+    fn writes(&self, file: FileId, name: Name<'s>) -> Rc<Vec<Write>> {
+        if let Some(known) = self.writes.borrow().get(&(file, name)) {
+            return Rc::clone(known);
+        }
+        let found = Rc::new(self.written(file, name, MAX_ADDING));
+        let mut writes = self.writes.borrow_mut();
+        writes.insert((file, name), Rc::clone(&found));
         found
     }
 
-    /// The keys that code sets in the dict `name` holds: `args["user_id"] = ..`, `args.update(..)`,
-    /// and what a function does to it that gets it.
-    fn written(&self, at: At, name: (NodeId, &'s str), left: usize, added: &mut BTreeSet<String>) {
-        let (Some(tree), Some(left)) = (self.program.tree(at.file), left.checked_sub(1)) else {
-            return;
+    fn written(&self, file: FileId, name: Name<'s>, left: usize) -> Vec<Write> {
+        let (Some(tree), Some(left)) = (self.program.tree(file), left.checked_sub(1)) else {
+            return Vec::new();
         };
-        let here = |node| At { node, ..at };
-        for place in self.program.places(at.file, name) {
+        let here = |node| At { node, file };
+        let mut found = Vec::new();
+        for place in self.program.places(file, name) {
             let up = tree.parent(place);
             let around = tree.parent(up);
+            let mut keys = Added::default();
+            let mut node = around;
             match (tree.kind(up), tree.field(place)) {
                 ("subscript", "value")
-                    if tree.field(up) == "left" && tree.is(around, "assignment") =>
+                    if tree.field(up) == "left"
+                        && matches!(tree.kind(around), "assignment" | "augmented_assignment") =>
                 {
-                    let key = entry(self.program, here(around)).map(|(_, key, _)| key);
-                    added.insert(key.unwrap_or_else(|| ANY.to_string()));
+                    let key = tree.child(up, "subscript").map(here);
+                    let key = key.and_then(|key| self.program.text(key));
+                    // `args["count"] += 1` reads what the model gave first.
+                    let is_new = tree.is(around, "assignment");
+                    keys.set(key.unwrap_or_else(|| ANY.to_string()), is_new);
                 }
                 // `args |= {"user_id": user.id}`.
                 ("augmented_assignment", "left") => {
-                    let more = tree.child(up, "right");
-                    added.extend(more.map_or_else(BTreeSet::new, |more| self.keys(here(more))));
+                    node = up;
+                    let more = tree.child(up, "right").map(here);
+                    keys.set_all(more.map_or_else(BTreeSet::new, |more| self.keys(more)));
                 }
                 ("attribute", "object") if tree.is(around, "call") => {
                     let method = tree.child(up, "attribute").map(|m| tree.text(m));
@@ -489,13 +555,13 @@ impl<'p, 's> Roles<'p, 's> {
                         Some("setdefault") => {
                             let key = arguments.first().map(|a| here(a.value));
                             let key = key.and_then(|k| self.program.text(k));
-                            added.insert(key.unwrap_or_else(|| ANY.to_string()));
+                            keys.set(key.unwrap_or_else(|| ANY.to_string()), false);
                         }
                         Some("update") => {
                             for argument in arguments {
                                 match argument.name {
-                                    Some(name) => added.extend([name.to_string()]),
-                                    None => added.extend(self.keys(here(argument.value))),
+                                    Some(name) => keys.set(name.to_string(), true),
+                                    None => keys.set_all(self.keys(here(argument.value))),
                                 }
                             }
                         }
@@ -503,25 +569,40 @@ impl<'p, 's> Roles<'p, 's> {
                     }
                 }
                 ("argument_list" | "keyword_argument", _) => {
-                    let is_named = tree.is(up, "keyword_argument");
-                    let call = here(if is_named {
-                        tree.parent(around)
-                    } else {
-                        around
-                    });
-                    let Some(function) = self.program.callee(call) else {
-                        continue;
-                    };
-                    let parameters = self.program.parameters(function);
-                    let given = self.program.given(call, function);
-                    let index = given.iter().find(|(_, g)| g.node == place).map(|(i, _)| *i);
-                    if let Some(parameter) = index.and_then(|i| parameters.get(i)) {
-                        self.written(function, (function.node, parameter.name), left, added);
+                    if tree.is(up, "keyword_argument") {
+                        node = tree.parent(around);
                     }
+                    keys = self.set_by(here(node), place, left);
                 }
                 _ => {}
             }
+            if !keys.is_empty() {
+                found.push(Write { node, keys });
+            }
         }
+        found
+    }
+
+    /// The keys that the function which `call` runs sets in the dict it gets as `argument`.
+    fn set_by(&self, call: At, argument: NodeId, left: usize) -> Added<String> {
+        let mut keys = Added::default();
+        let Some(function) = self.program.callee(call) else {
+            return keys;
+        };
+        let parameters = self.program.parameters(function);
+        let given = self.program.given(call, function);
+        let index = given.iter().find(|(_, g)| g.node == argument);
+        let parameter = index.and_then(|(index, _)| parameters.get(*index));
+        if let (Some(parameter), Some(tree)) = (parameter, self.program.tree(function.file)) {
+            for write in self.written(function.file, (function.node, parameter.name), left) {
+                let when = match runs_always(tree, write.node, function.node) {
+                    true => Before::Always,
+                    false => Before::Maybe,
+                };
+                keys.write(when, &write.keys);
+            }
+        }
+        keys
     }
 
     /// A name that gets its value from a loop, a pattern or an unpacked list.
@@ -650,11 +731,25 @@ impl<'p, 's> Roles<'p, 's> {
     }
 }
 
+/// Whether the place gets a value and is not read.
+fn is_set(tree: &Syntax<'_>, node: NodeId) -> bool {
+    tree.field(node) == "left" && tree.is(tree.parent(node), "assignment")
+}
+
+/// Where a name gets a value once more. `None` for one it has from the start.
+fn renewed_at(tree: &Syntax<'_>, bound: &Bound<'_>) -> Option<NodeId> {
+    match bound {
+        Bound::Value(node) => Some(tree.parent(*node)),
+        Bound::Other(node) => Some(*node),
+        _ => None,
+    }
+}
+
 /// What a name is that gets both: the keys the code adds on any way count as added.
 fn join(one: Option<Role>, other: Option<Role>) -> Option<Role> {
     match (one, other) {
         (Some(Role::Args(mut all)), Some(Role::Args(more))) => {
-            all.extend(more);
+            all.join(more);
             Some(Role::Args(all))
         }
         (one, other) => one.or(other),
@@ -686,9 +781,10 @@ fn part(role: &Role, key: &str) -> Option<Role> {
             Part::Text => Role::Raw,
         }),
         (Role::Args(added), key) => {
-            (!added.contains(key) && !added.contains(ANY)).then(|| Role::Field(key.to_string()))
+            let by = added.by(key).filter(|_| !added.has(ANY))?;
+            Some(Role::Field(key.to_string(), by))
         }
-        (Role::Checked(..), key) => Some(Role::Field(key.to_string())),
+        (Role::Checked(..), key) => Some(Role::Field(key.to_string(), By::Model)),
         _ => None,
     }
 }

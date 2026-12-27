@@ -78,6 +78,11 @@ pub struct ToolList {
 pub enum Need {
     /// It checks the field, or has a value for when it is missing.
     Copes,
+    /// It only asks whether the field is larger or smaller than something, which a missing one is
+    /// not.
+    Compared,
+    /// It sets the field itself before it reads it, but only on some ways.
+    SetAtTimes,
     /// It gives the field to code that is not read, which may do without it.
     HandedOn,
     /// It uses the field as if it were there.

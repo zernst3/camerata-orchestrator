@@ -18,6 +18,7 @@
 //! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
+//! - [`needs`]: whether the code can do without a field, from what is done with the value.
 //! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
@@ -26,6 +27,7 @@ mod dispatch;
 mod flow;
 mod libraries;
 mod missing;
+mod needs;
 mod objects;
 mod parts;
 mod reads;

@@ -9,6 +9,7 @@ mod given;
 mod quiet;
 
 use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
 
 use super::dispatch::called;
 use super::flow::{is_inline, Flow};
@@ -32,7 +33,7 @@ const MAX_QUIET: usize = 3;
 pub(super) struct Use {
     pub(super) at: At,
     pub(super) reason: String,
-    pub(super) names: Names,
+    pub(super) names: Rc<Names>,
     /// The function it stands in, as [`Flow::owner`] says.
     pub(super) owner: At,
     /// Whether fields may be read or added there. Otherwise only a tool may run there.
@@ -122,7 +123,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             let what = match role {
                 Role::Calls => What::Calls,
                 Role::Name => What::Name,
-                Role::Field(_) => What::Field,
+                Role::Field(..) => What::Field,
                 _ => What::Whole,
             };
             let (reason, spares_own) = match self.fate(module, at, what, false, MAX_STEPS) {

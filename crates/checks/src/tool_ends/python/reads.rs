@@ -8,16 +8,17 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::dicts::bare;
-use super::flow::{operator, Flow};
+use super::flow::Flow;
 use super::missing::instead_of;
-use super::roles::{operands, Role, Roles, ANY};
+use super::needs::{asked_for, need, MAX_NAMES};
+use super::roles::{Role, Roles, ANY};
 use super::schema::checked_by;
 use super::uses::Use;
-use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
-use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
+use crate::extract::python_program::{Parameter, PythonProgram, Star};
+use crate::tool_ends::added::By;
 use crate::tool_ends::form::{Need, Read, Run, Unsure};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_ADDED, KEYS_READ, TOO_DEEP};
@@ -26,8 +27,6 @@ use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_ADDED, KEYS_RE
 const MAX_FUNCTIONS: usize = 4;
 /// Functions that call one another, up from the code that picks a tool.
 const MAX_CALLERS: usize = 6;
-/// Names followed back to the place a field is read.
-const MAX_NAMES: usize = 8;
 
 /// Decorators that give the function what its caller gives.
 const PLAIN_DECORATORS: &[&str] = &[
@@ -232,7 +231,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let Some(Role::Args(added)) = self.flow.roles.spread_into(call) else {
             return;
         };
-        if added.contains(ANY) {
+        if added.has(ANY) {
             self.lose(found, call, KEYS_ADDED);
             return;
         }
@@ -243,9 +242,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let is_field = parameter.star == Star::None
                 && index >= bound
                 && !given.contains(&index)
-                && !added.contains(parameter.name);
+                && added.by(parameter.name).is_some();
             if is_field {
                 let (need, place) = by_parameter(program, function, parameter);
+                let need = given_by(added.by(parameter.name), need);
                 found.read(parameter.name, need, place, is_for_it);
             }
         }
@@ -262,17 +262,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
             return;
         };
         match role {
-            Role::Field(key) => {
+            Role::Field(key, by) => {
                 if let Some(need) = need(program, self.flow.roles, at, &key, MAX_NAMES) {
-                    let mut read = Read::new(need, program.place(at));
+                    let mut read = Read::new(given_by(Some(by), need), program.place(at));
                     read.instead_of = instead_of(self.flow, at, &key);
                     found.add(&key, read, is_for_it);
                 }
             }
             Role::Checked(class, added) if found.checked.insert(class) => {
                 // A check that every tool goes through fails for this one as well.
-                let is_for_it = is_for_it || self.flow.names(at) == Names::all();
-                if added.contains(ANY) {
+                let is_for_it = is_for_it || *self.flow.names(at) == Names::all();
+                if added.has(ANY) {
                     self.lose(found, at, KEYS_ADDED);
                     return;
                 }
@@ -281,8 +281,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     return;
                 };
                 for (key, needed) in fields.needed {
-                    if !added.contains(&key) {
+                    let by = added.by(&key);
+                    if by.is_some() {
                         let need = if needed { Need::Needed } else { Need::Copes };
+                        let need = given_by(by, need);
                         found.read(&key, need, program.place(at), is_for_it);
                     }
                 }
@@ -333,6 +335,14 @@ fn is_wrapped(program: &PythonProgram<'_>, function: At) -> bool {
     })
 }
 
+/// The need of a field that the code may have set itself.
+fn given_by(by: Option<By>, need: Need) -> Need {
+    match by {
+        Some(By::Either) if need != Need::Copes => Need::SetAtTimes,
+        _ => need,
+    }
+}
+
 /// The parameters of a function that an SDK runs, as the fields it reads.
 pub(super) fn of_parameters(program: &PythonProgram<'_>, function: At, name: &str) -> Run {
     let mut reads = BTreeMap::new();
@@ -373,24 +383,6 @@ fn by_parameter(
         ..function
     };
     (need, program.place(at))
-}
-
-/// The key asked for in `"key" in args`.
-pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, tree: &Syntax<'_>, at: At) -> Option<String> {
-    if !tree.is(at.node, "comparison_operator")
-        || !matches!(operator(tree, at.node).as_str(), "in" | "not in")
-    {
-        return None;
-    }
-    let sides = operands(tree, at.node);
-    let [key, on] = sides.as_slice() else {
-        return None;
-    };
-    let here = |node| At { node, ..at };
-    let role = flow.roles.of(here(*on))?;
-    matches!(role, Role::Args(_))
-        .then(|| flow.program.text(here(*key)))
-        .flatten()
 }
 
 /// A call that gives the arguments to what tools hold under `key`: `tool["run"](block.input)`.
@@ -436,113 +428,4 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
             }
         }
     }
-}
-
-/// How much the code at `at` needs the field `key` it reads there. `None` when it writes it.
-fn need(
-    program: &PythonProgram<'_>,
-    roles: &Roles<'_, '_>,
-    at: At,
-    key: &str,
-    left: usize,
-) -> Option<Need> {
-    let tree = program.tree(at.file)?;
-    let here = |node| At { node, ..at };
-    let asked = || is_asked_for(program, at, key);
-    match tree.kind(at.node) {
-        "subscript" => {
-            let up = tree.parent(at.node);
-            if tree.field(at.node) == "left" || tree.is(up, "delete_statement") {
-                return None;
-            }
-            let on = tree.child(at.node, "value").map(here);
-            let is_field = on.is_some_and(|on| roles.of(on).is_some_and(|r| r.is_whole()));
-            if !is_field {
-                return None;
-            }
-            Some(if asked() { Need::Copes } else { Need::Needed })
-        }
-        "call" => {
-            let method = tree.child(at.node, "function")?;
-            let fails = match tree.child(method, "attribute").map(|m| tree.text(m)) {
-                Some("pop") => program.arguments(at).len() == 1,
-                Some("get") => false,
-                None if tree.text(method) == "getattr" => program.arguments(at).len() == 2,
-                // What a function gives back is read inside it.
-                _ => return None,
-            };
-            Some(if fails && !asked() {
-                Need::Needed
-            } else {
-                Need::Copes
-            })
-        }
-        "attribute" => {
-            // The fields of a checked object are those of its class.
-            let on = roles.of(here(tree.child(at.node, "object")?))?;
-            matches!(on, Role::Args(_)).then_some(Need::HandedOn)
-        }
-        // The place the value comes from says it.
-        "identifier" => {
-            let left = left.checked_sub(1)?;
-            let name = program.name_at(at)?;
-            let bound = program.bound(at.file, name).iter();
-            // `case {"order_id": order_id}` takes only a call that has it.
-            if let [Bound::Other(node)] = bound.as_slice() {
-                return (*node != at.node).then_some(Need::Needed);
-            }
-            bound
-                .filter_map(|bound| match bound {
-                    Bound::Value(node) => {
-                        let from = bare(program, here(*node));
-                        match roles.of(from) {
-                            Some(Role::Field(of)) if of == key => {
-                                need(program, roles, from, key, left)
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                })
-                .max()
-        }
-        _ => None,
-    }
-}
-
-/// Whether the function around `at` asks if the field is there: `"key" in args`, or it catches the
-/// `KeyError`.
-fn is_asked_for(program: &PythonProgram<'_>, at: At, key: &str) -> bool {
-    let Some(tree) = program.tree(at.file) else {
-        return false;
-    };
-    let mut node = at.node;
-    while node != tree.root() {
-        let up = tree.parent(node);
-        if tree.is(up, "try_statement") && tree.field(node) == "body" {
-            let catches = tree.children(up).any(|clause| {
-                tree.is(clause, "except_clause")
-                    && tree
-                        .children(clause)
-                        .filter(|n| !tree.is(*n, "block"))
-                        .any(|n| tree.text(n).contains("KeyError"))
-            });
-            if catches {
-                return true;
-            }
-        }
-        node = up;
-    }
-    let around = program.function_of(at).map_or(tree.root(), |f| f.node);
-    tree.subtree(around).any(|n| {
-        let asks = |n: NodeId| {
-            tree.children(n)
-                .any(|o| tree.field(o) == "operators" && tree.text(o).ends_with("in"))
-        };
-        tree.is(n, "comparison_operator")
-            && asks(n)
-            && operands(tree, n).first().is_some_and(|first| {
-                program.text(At { node: *first, ..at }).as_deref() == Some(key)
-            })
-    })
 }

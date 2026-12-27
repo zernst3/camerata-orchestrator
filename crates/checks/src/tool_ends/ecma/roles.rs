@@ -7,13 +7,16 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::objects::{members, object};
-use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
+use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
 use crate::ends_shared::CallsByFunction;
+use crate::tool_ends::added::{Added, By, Writes};
+use crate::tool_ends::order::{runs_always, Before, Reached};
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
@@ -33,13 +36,13 @@ pub(super) enum Role<'s> {
     /// The arguments as the text the model wrote.
     Raw,
     /// The arguments, with the keys the code has added or replaced itself.
-    Args(Vec<&'s str>),
+    Args(Added<&'s str>),
     /// What a check of the arguments gives: `safeParse(...)`, with the schema.
     Result(At),
     /// The arguments after a check by this schema.
     Checked(At),
-    /// One field of the arguments.
-    Field(&'s str),
+    /// One field of the arguments, and who gives it.
+    Field(&'s str, By),
 }
 
 impl Role<'_> {
@@ -57,8 +60,17 @@ pub(super) struct Roles<'p, 's> {
     known: RefCell<HashMap<At, Option<Role<'s>>>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
+    /// Where code writes to the object a name holds.
+    writes: Writes<Scoped<'s>, Write<'s>>,
     callers: CallsByFunction,
     depth: Cell<usize>,
+}
+
+/// A place that sets keys in an object.
+struct Write<'s> {
+    /// The assignment or the call.
+    node: NodeId,
+    keys: Added<&'s str>,
 }
 
 impl<'p, 's> Roles<'p, 's> {
@@ -67,6 +79,7 @@ impl<'p, 's> Roles<'p, 's> {
             program,
             known: RefCell::default(),
             handed: RefCell::default(),
+            writes: RefCell::default(),
             callers: CallsByFunction::default(),
             depth: Cell::new(0),
         }
@@ -99,7 +112,12 @@ impl<'p, 's> Roles<'p, 's> {
         // A value made from itself has no role by going round once more.
         self.known.borrow_mut().insert(at, None);
         self.depth.set(self.depth.get() + 1);
+        // `args.id = ...` writes it.
+        let tree = &module.tree;
+        let is_set =
+            tree.field(at.node) == "left" && tree.is(tree.parent(at.node), "assignment_expression");
         let found = self.look(module, at);
+        let found = found.filter(|role| !is_set || !matches!(role, Role::Field(..)));
         self.depth.set(self.depth.get() - 1);
         self.known.borrow_mut().insert(at, found.clone());
         found
@@ -158,13 +176,11 @@ impl<'p, 's> Roles<'p, 's> {
                         node,
                     })? {
                         Role::Args(added) => Some(added),
-                        Role::Checked(_) => Some(Vec::new()),
+                        Role::Checked(_) => Some(Added::default()),
                         _ => None,
                     }
                 })?;
-        added.extend(members(self.program, at).list.iter().map(|(key, _)| *key));
-        added.sort_unstable();
-        added.dedup();
+        added.set_all(self.keys(at));
         Some(Role::Args(added))
     }
 
@@ -178,20 +194,22 @@ impl<'p, 's> Roles<'p, 's> {
                 ..call
             }) {
                 Some(Role::Args(keys)) => added = Some(keys),
-                Some(Role::Checked(_)) => added = Some(Vec::new()),
+                Some(Role::Checked(_)) => added = Some(Added::default()),
                 _ => {}
             }
         }
         let mut added = added?;
         for node in parts {
             if let Some(object) = object(self.program, At { node, ..call }) {
-                let keys = members(self.program, object).list;
-                added.extend(keys.into_iter().map(|(key, _)| key));
+                added.set_all(self.keys(object));
             }
         }
-        added.sort_unstable();
-        added.dedup();
         Some(Role::Args(added))
+    }
+
+    fn keys(&self, object: At) -> impl Iterator<Item = &'s str> {
+        let keys = members(self.program, object).list.into_iter();
+        keys.map(|(key, _)| key)
     }
 
     fn member(&self, module: &Module<'s>, at: At, object: At, key: &'s str) -> Option<Role<'s>> {
@@ -249,7 +267,7 @@ impl<'p, 's> Roles<'p, 's> {
             let method = tree.text(tree.child(callee, "property")?);
             if method == "parse" && tree.text(on.node) == "JSON" {
                 return match self.of(first?)? {
-                    Role::Raw => Some(Role::Args(Vec::new())),
+                    Role::Raw => Some(Role::Args(Added::default())),
                     other => Some(other),
                 };
             }
@@ -348,7 +366,7 @@ impl<'p, 's> Roles<'p, 's> {
             _ => None,
         };
         // `let args; try { args = JSON.parse(...) } catch { ... }`.
-        let given: Vec<NodeId> = module
+        let given: Vec<(NodeId, NodeId)> = module
             .places_of(key)
             .iter()
             .map(|place| (*place, tree.parent(*place)))
@@ -356,79 +374,129 @@ impl<'p, 's> Roles<'p, 's> {
                 tree.is(*parent, "assignment_expression")
                     && tree.child(*parent, "left") == Some(*place)
             })
-            .filter_map(|(_, parent)| tree.child(parent, "right"))
+            .filter_map(|(_, parent)| Some((parent, tree.child(parent, "right")?)))
             .collect();
         let is_declared = declared.is_some();
-        let mut found = declared.or_else(|| given.iter().find_map(|node| self.of(here(*node))));
+        let found =
+            declared.or_else(|| given.iter().find_map(|(_, value)| self.of(here(*value))))?;
         // `result = args.id` in one branch says nothing about `result` in the next.
-        if matches!(found, Some(Role::Field(_))) && given.len() + usize::from(is_declared) > 1 {
+        if matches!(found, Role::Field(..)) && given.len() + usize::from(is_declared) > 1 {
             return None;
         }
-        if let Some(Role::Args(added)) = &mut found {
-            self.written(at.file, key, MAX_ADDING, added);
-            added.sort_unstable();
-            added.dedup();
+        let Role::Args(first) = found else {
+            return Some(found);
+        };
+        // Only what stands before this place has set a key by now.
+        let reached = Reached::new(tree, at.node, key.0);
+        let renews: Vec<NodeId> = given.iter().map(|(assignment, _)| *assignment).collect();
+        let mut values: Vec<(Before, Added<&'s str>)> = Vec::new();
+        if is_declared {
+            values.push((Before::Always, first));
         }
+        for (assignment, value) in &given {
+            let when = reached.after(*assignment, &renews);
+            if when == Before::Never {
+                continue;
+            }
+            match self.of(here(*value)) {
+                Some(Role::Args(added)) => values.push((when, added)),
+                Some(Role::Checked(_)) => values.push((when, Added::default())),
+                _ => {}
+            }
+        }
+        let mut added = Added::of_values(&values);
+        for write in self.writes(at.file, key).iter() {
+            added.write(reached.after(write.node, &renews), &write.keys);
+        }
+        Some(Role::Args(added))
+    }
+
+    /// Where code writes to the object `name` holds: `args.userId = ...`,
+    /// `Object.assign(args, { userId })`, and a call of a function that does it.
+    fn writes(&self, file: FileId, name: Scoped<'s>) -> Rc<Vec<Write<'s>>> {
+        if let Some(known) = self.writes.borrow().get(&(file, name)) {
+            return Rc::clone(known);
+        }
+        let found = Rc::new(self.written(file, name, MAX_ADDING));
+        let mut writes = self.writes.borrow_mut();
+        writes.insert((file, name), Rc::clone(&found));
         found
     }
 
-    /// The keys that code sets in the object `name` holds: `args.userId = ...`,
-    /// `Object.assign(args, { userId })`, and what a function does to it that gets it.
-    fn written(
-        &self,
-        file: FileId,
-        name: (NodeId, &'s str),
-        left: usize,
-        added: &mut Vec<&'s str>,
-    ) {
+    fn written(&self, file: FileId, name: Scoped<'s>, left: usize) -> Vec<Write<'s>> {
         let (Some(module), Some(left)) = (self.program.module(file), left.checked_sub(1)) else {
-            return;
+            return Vec::new();
         };
         let tree = &module.tree;
-        let here = |node| At { file, node };
+        let here = |node| At { node, file };
+        let mut found = Vec::new();
         for place in module.places_of(name) {
             let up = tree.parent(*place);
             let around = tree.parent(up);
+            let mut keys = Added::default();
             match tree.kind(up) {
                 "member_expression" | "subscript_expression"
-                    if tree.field(up) == "left" && tree.is(around, "assignment_expression") =>
+                    if tree.field(up) == "left"
+                        && matches!(
+                            tree.kind(around),
+                            "assignment_expression" | "augmented_assignment_expression"
+                        ) =>
                 {
                     let key = tree
                         .child(up, "property")
                         .or_else(|| tree.child(up, "index").filter(|i| tree.is(*i, "string")));
-                    added.extend(key.map(|key| plain_key(tree.text(key))));
+                    // `args.count += 1` and `args.lang ||= "en"` read what the model gave first.
+                    let is_new = tree.is(around, "assignment_expression");
+                    if let Some(key) = key {
+                        keys.set(plain_key(tree.text(key)), is_new);
+                    }
                 }
                 "arguments" => {
-                    let call = here(around);
                     let arguments = module.arguments(around);
                     let callee = tree.child(around, "function").map(|c| tree.text(c));
                     if callee == Some("Object.assign") {
                         for more in arguments.iter().skip(1) {
                             if let Some(object) = object(self.program, here(*more)) {
-                                let keys = members(self.program, object).list;
-                                added.extend(keys.into_iter().map(|(key, _)| key));
+                                keys.set_all(self.keys(object));
                             }
                         }
-                        continue;
-                    }
-                    let index = arguments.iter().position(|a| a == place);
-                    let (Some(function), Some(index)) = (self.program.callee(call), index) else {
-                        continue;
-                    };
-                    let inner = self.program.module(function.file);
-                    let list = inner.and_then(|m| m.tree.child(function.node, "parameters"));
-                    if let (Some(inner), Some(list)) = (inner, list) {
-                        let written = inner.tree.children(list).nth(index);
-                        let pattern = written.map(|w| inner.tree.child(w, "pattern").unwrap_or(w));
-                        if let Some(name) = pattern.filter(|p| inner.tree.is(*p, "identifier")) {
-                            let name = (function.node, inner.tree.text(name));
-                            self.written(function.file, name, left, added);
-                        }
+                    } else if let Some(index) = arguments.iter().position(|a| a == place) {
+                        keys = self.set_by(here(around), index, left);
                     }
                 }
                 _ => {}
             }
+            if !keys.is_empty() {
+                found.push(Write { node: around, keys });
+            }
         }
+        found
+    }
+
+    /// The keys that the function which `call` runs sets in the object it gets as argument `index`.
+    fn set_by(&self, call: At, index: usize, left: usize) -> Added<&'s str> {
+        let mut keys = Added::default();
+        let Some(function) = self.program.callee(call) else {
+            return keys;
+        };
+        let name = self.program.module(function.file).and_then(|module| {
+            let tree = &module.tree;
+            let list = tree.child(function.node, "parameters")?;
+            let written = tree.children(list).nth(index)?;
+            let pattern = tree.child(written, "pattern").unwrap_or(written);
+            tree.is(pattern, "identifier")
+                .then(|| (tree, tree.text(pattern)))
+        });
+        if let Some((tree, name)) = name {
+            for write in self.written(function.file, (function.node, name), left) {
+                let when = match runs_always(tree, write.node, function.node) {
+                    true => Before::Always,
+                    false => Before::Maybe,
+                };
+                keys.write(when, &write.keys);
+            }
+        }
+        keys
     }
 
     /// `for (const call of calls)`, also with a pattern in place of the name.
@@ -556,9 +624,7 @@ impl<'p, 's> Roles<'p, 's> {
             });
             found = match (found, role) {
                 (Some(Role::Args(mut all)), Some(Role::Args(more))) => {
-                    all.extend(more);
-                    all.sort_unstable();
-                    all.dedup();
+                    all.join(more);
                     Some(Role::Args(all))
                 }
                 (None, role) => role,
@@ -619,13 +685,13 @@ fn part<'s>(role: &Role<'s>, key: &'s str) -> Option<Role<'s>> {
     match (role, key) {
         (Role::Call, key) => match words::part(key)? {
             Part::Name => Some(Role::Name),
-            Part::Object => Some(Role::Args(Vec::new())),
+            Part::Object => Some(Role::Args(Added::default())),
             Part::Text => Some(Role::Raw),
             Part::Inner => Some(Role::Call),
         },
         (Role::Result(schema), "data") => Some(Role::Checked(*schema)),
-        (Role::Args(added), key) => (!added.contains(&key)).then_some(Role::Field(key)),
-        (Role::Checked(_), key) => Some(Role::Field(key)),
+        (Role::Args(added), key) => added.by(key).map(|by| Role::Field(key, by)),
+        (Role::Checked(_), key) => Some(Role::Field(key, By::Model)),
         _ => None,
     }
 }

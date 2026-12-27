@@ -114,14 +114,14 @@ impl Asks<'_, '_, '_, '_> {
 
     /// The field an expression is, a name that had it first included.
     fn field(&self, at: At) -> Option<String> {
-        if let Some(Role::Field(key)) = self.flow.roles.of(at) {
+        if let Some(Role::Field(key, _)) = self.flow.roles.of(at) {
             return Some(key.to_string());
         }
         let name = self.module.tree.text(at.node);
         let key = self.module.key_of(name, at.node)?;
         match self.module.binding_at(key)? {
             Binding::Value(node) => match self.flow.roles.of(At { node: *node, ..at })? {
-                Role::Field(key) => Some(key.to_string()),
+                Role::Field(key, _) => Some(key.to_string()),
                 _ => None,
             },
             _ => None,

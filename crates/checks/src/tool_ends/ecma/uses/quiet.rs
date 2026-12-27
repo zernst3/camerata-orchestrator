@@ -1,7 +1,7 @@
 //! Code that can run no tool: it only says something, or belongs to the language.
 
+use super::super::needs::is_log;
 use super::super::objects::{constant, members, object, Members};
-use super::super::reads::is_log;
 use super::{Uses, MAX_STEPS};
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;

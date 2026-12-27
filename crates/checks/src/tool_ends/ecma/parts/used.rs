@@ -4,7 +4,7 @@ use super::{
     entries, handed_to, is_collection, is_followed, is_function, key_of, members, method, object,
     At, Entry, Level, Module, Part, Parts, Value, READS_LIST, TOOLS,
 };
-use crate::tool_ends::ecma::reads::is_log;
+use crate::tool_ends::ecma::needs::is_log;
 use crate::tool_ends::parts::Opens;
 use crate::tool_ends::reasons::{description_goes_to, CHANGED, DESCRIPTION_USED};
 

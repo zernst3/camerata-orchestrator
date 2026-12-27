@@ -7,25 +7,23 @@ use std::rc::Rc;
 
 use super::flow::Flow;
 use super::missing::instead_of;
+use super::needs::need;
 use super::objects::{constant, members, object};
-use super::roles::{parameter_name, Role, Roles};
+use super::roles::{Role, Roles};
 use super::schema::zod;
-use super::types;
 use super::uses::Use;
-use crate::client_server::syntax::module::{Binding, Module};
-use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
+use crate::tool_ends::added::By;
 use crate::tool_ends::form::{Need, Read, Run, Unsure};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
 
 /// Functions followed into one another from the code that runs a tool.
-const MAX_FUNCTIONS: usize = 4;
+pub(super) const MAX_FUNCTIONS: usize = 4;
 /// Functions that call one another, up from the code that picks a tool.
 const MAX_CALLERS: usize = 6;
-/// Enclosing expressions looked at for what is done with one value.
-const MAX_UP: usize = 60;
 
 /// Where the code of one tool begins.
 pub(super) struct Start<'n> {
@@ -207,19 +205,20 @@ impl<'s> Runner<'_, '_, '_, 's> {
             return;
         };
         match role {
-            Role::Field(key) => {
+            Role::Field(key, by) => {
                 let tree = &module.tree;
                 let up = tree.parent(at.node);
                 let is_method = tree.field(at.node) == "function" && tree.is(up, "call_expression");
                 let is_asked =
                     is_method && asked_for(self.flow, module, At { node: up, ..at }).is_some();
                 if let Some(need) = need(program, at, key).filter(|_| !is_asked) {
-                    read(key, need, at);
+                    let is_open = by == By::Either && need != Need::Copes;
+                    read(key, if is_open { Need::SetAtTimes } else { need }, at);
                 }
             }
             Role::Checked(schema) | Role::Result(schema) if found.checked.insert(schema) => {
                 // A check that every tool goes through fails for this one as well.
-                let is_for_all = self.flow.names(at) == Names::all();
+                let is_for_all = *self.flow.names(at) == Names::all();
                 let schema = self.of_name(schema, found.start.name);
                 let fields = zod(program, schema).filter(|fields| fields.whole);
                 let Some(fields) = fields else {
@@ -353,282 +352,4 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
             }
         }
     }
-}
-
-/// How much the code at `at` needs the field `key` it reads there. `None` when the value only
-/// gets a name, whose uses speak for themselves, or is only written to a log.
-fn need(program: &Program<'_>, at: At, key: &str) -> Option<Need> {
-    if may_be_missing(program, at, key, MAX_FUNCTIONS) {
-        return Some(Need::Copes);
-    }
-    by_use(program, at, MAX_FUNCTIONS)
-}
-
-/// Whether a default or a type at the place the value comes in says that it may be missing.
-fn may_be_missing(program: &Program<'_>, at: At, key: &str, left: usize) -> bool {
-    let (Some(module), Some(left)) = (program.module(at.file), left.checked_sub(1)) else {
-        return false;
-    };
-    let tree = &module.tree;
-    let here = |node| At {
-        file: at.file,
-        node: module.bare(node),
-    };
-    match tree.kind(at.node) {
-        "member_expression" | "subscript_expression" => tree
-            .child(at.node, "object")
-            .is_some_and(|object| may_be_missing(program, here(object), key, left)),
-        "identifier" | "shorthand_property_identifier" => {
-            if types::may_be_missing(program, at, key) {
-                return true;
-            }
-            let name = tree.text(at.node);
-            let binding = module
-                .key_of(name, at.node)
-                .and_then(|name| module.binding_at(name));
-            match binding {
-                Some(Binding::Param(param)) => param.default.is_some(),
-                Some(Binding::Value(value)) => {
-                    matches!(
-                        tree.kind(module.bare(*value)),
-                        "member_expression" | "subscript_expression" | "identifier"
-                    ) && may_be_missing(program, here(*value), key, left)
-                }
-                Some(Binding::Taken { from, .. }) => {
-                    has_default(program, at.file, *from, name)
-                        || (tree.is(module.bare(*from), "identifier")
-                            && may_be_missing(program, here(*from), key, left))
-                }
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
-/// `const { name = 1 } = from`.
-fn has_default(program: &Program<'_>, file: FileId, from: NodeId, name: &str) -> bool {
-    let Some(tree) = program.module(file).map(|m| &m.tree) else {
-        return false;
-    };
-    let Some(pattern) = tree.child(tree.parent(from), "name") else {
-        return false;
-    };
-    tree.subtree(pattern).any(|n| {
-        matches!(
-            tree.kind(n),
-            "object_assignment_pattern" | "assignment_pattern"
-        ) && tree.child(n, "left").is_some_and(|l| tree.text(l) == name)
-    })
-}
-
-/// How much the code needs a value, from what is done with it at one place.
-fn by_use(program: &Program<'_>, at: At, left: usize) -> Option<Need> {
-    let module = program.module(at.file)?;
-    let tree = &module.tree;
-    let mut node = at.node;
-    // Whether the value itself is asked for, and whether the answer is turned round.
-    let mut is_tested = false;
-    let mut is_missing = false;
-    for _ in 0..MAX_UP {
-        let up = tree.parent(node);
-        if up == node {
-            break;
-        }
-        let field = tree.field(node);
-        match tree.kind(up) {
-            "parenthesized_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "non_null_expression"
-            | "await_expression" => {}
-            "unary_expression" => match tree.child(up, "operator").map(|o| tree.text(o)) {
-                Some("!") => {
-                    is_tested = true;
-                    is_missing = !is_missing;
-                }
-                Some("typeof") => is_tested = true,
-                _ => return Some(Need::Needed),
-            },
-            "if_statement" if field == "condition" => {
-                let throws = is_missing
-                    && tree
-                        .child(up, "consequence")
-                        .is_some_and(|then| always_throws(program, at.file, then));
-                return Some(if throws { Need::Needed } else { Need::Copes });
-            }
-            "while_statement" | "do_statement" => return Some(Need::Copes),
-            "ternary_expression" if field == "condition" => return Some(Need::Copes),
-            "ternary_expression" => {}
-            "binary_expression" => {
-                let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
-                match operator {
-                    "&&" | "||" if is_missing => {}
-                    "??" | "||" | "&&" if field == "left" => return Some(Need::Copes),
-                    "??" | "||" | "&&" => {}
-                    "===" | "==" | "!==" | "!=" => {
-                        let other = if field == "left" { "right" } else { "left" };
-                        let nothing = tree
-                            .child(up, other)
-                            .is_some_and(|o| matches!(tree.text(o), "undefined" | "null"));
-                        if nothing {
-                            is_tested = true;
-                            is_missing = operator.starts_with('=');
-                        } else if is_tested {
-                            is_missing = operator.starts_with('!');
-                        } else {
-                            return Some(Need::HandedOn);
-                        }
-                    }
-                    "in" | "instanceof" => return Some(Need::Copes),
-                    _ => return Some(Need::Needed),
-                }
-            }
-            _ if is_tested => return Some(Need::Copes),
-            "member_expression" | "subscript_expression" if field == "object" => {
-                let is_asked = tree.child(up, "optional_chain").is_some();
-                return Some(if is_asked { Need::Copes } else { Need::Needed });
-            }
-            "call_expression" | "new_expression" | "template_substitution" => {
-                return Some(Need::Needed);
-            }
-            "for_in_statement" if field == "right" => return Some(Need::Needed),
-            "variable_declarator" => {
-                let is_name = tree
-                    .child(up, "name")
-                    .is_some_and(|n| tree.is(n, "identifier"));
-                // `let id = args.id; if (!id) id = args.code`: no use says which one it is.
-                let is_set_again =
-                    is_name && field == "value" && is_set_again(module, tree.child(up, "name")?);
-                return match is_name {
-                    true => is_set_again.then_some(Need::Copes),
-                    false => Some(Need::Needed),
-                };
-            }
-            "arguments" => {
-                let index = tree.children(up).position(|a| a == node)?;
-                let call = At {
-                    file: at.file,
-                    node: tree.parent(up),
-                };
-                return as_argument(program, call, index, left);
-            }
-            _ => return Some(Need::HandedOn),
-        }
-        node = up;
-    }
-    Some(if is_tested {
-        Need::Copes
-    } else {
-        Need::HandedOn
-    })
-}
-
-/// Whether a name gets another value after its declaration.
-fn is_set_again(module: &Module<'_>, name: NodeId) -> bool {
-    let tree = &module.tree;
-    let places = module
-        .key_of(tree.text(name), name)
-        .map_or(&[][..], |key| module.places_of(key));
-    places.iter().any(|place| {
-        tree.field(*place) == "left" && tree.is(tree.parent(*place), "assignment_expression")
-    })
-}
-
-fn always_throws(program: &Program<'_>, file: FileId, then: NodeId) -> bool {
-    let Some(tree) = program.module(file).map(|m| &m.tree) else {
-        return false;
-    };
-    let last = if tree.is(then, "statement_block") {
-        tree.children(then).last()
-    } else {
-        Some(then)
-    };
-    last.is_some_and(|n| tree.is(n, "throw_statement"))
-}
-
-/// The need of a value that is argument `index` of a call.
-fn as_argument(program: &Program<'_>, call: At, index: usize, left: usize) -> Option<Need> {
-    let module = program.module(call.file)?;
-    let tree = &module.tree;
-    if let Some(function) = program.callee(call) {
-        return Some(by_parameter(program, function, index, left));
-    }
-    let callee = tree
-        .child(call.node, "function")
-        .or_else(|| tree.child(call.node, "constructor"))?;
-    let last = tree.text(callee).rsplit('.').next().unwrap_or_default();
-    if is_log(tree.text(callee)) {
-        return None;
-    }
-    if matches!(last, "Boolean" | "isArray" | "isNaN" | "isInteger") {
-        return Some(Need::Copes);
-    }
-    if index == 0 && !matches!(last, "push" | "stringify" | "unshift") {
-        return Some(Need::Needed);
-    }
-    Some(Need::HandedOn)
-}
-
-/// Whether a callee, as written, only writes something down.
-pub(super) fn is_log(callee: &str) -> bool {
-    let mut parts = callee.rsplit('.');
-    let last = parts.next().unwrap_or_default();
-    parts.next().is_some() && matches!(last, "log" | "info" | "debug" | "warn" | "error" | "trace")
-}
-
-/// How much a function of the repository needs what its parameter `index` gets.
-fn by_parameter(program: &Program<'_>, function: At, index: usize, left: usize) -> Need {
-    let (Some(module), Some(left)) = (program.module(function.file), left.checked_sub(1)) else {
-        return Need::HandedOn;
-    };
-    let tree = &module.tree;
-    let Some((written, name)) = parameter_name(module, function.node, index) else {
-        // The function takes no such argument.
-        return Need::Copes;
-    };
-    if matches!(
-        tree.kind(written),
-        "optional_parameter" | "assignment_pattern"
-    ) || tree.child(written, "value").is_some()
-    {
-        return Need::Copes;
-    }
-    if let Some(said) = tree.child(written, "type") {
-        let may_be_nothing = tree
-            .text(said)
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| matches!(word, "undefined" | "null" | "any" | "unknown"));
-        if !may_be_nothing {
-            return Need::Needed;
-        }
-    }
-    match tree.kind(name) {
-        "identifier" => {}
-        "object_pattern" | "array_pattern" => return Need::Needed,
-        _ => return Need::HandedOn,
-    }
-    let Some(key) = module.key_of(tree.text(name), name).or_else(|| {
-        // The name of a parameter stands outside the scope it opens.
-        Some((function.node, tree.text(name)))
-    }) else {
-        return Need::HandedOn;
-    };
-    let uses = module.places_of(key).iter().filter(|n| **n != name);
-    let needs: Vec<Need> = uses
-        .filter_map(|node| {
-            by_use(
-                program,
-                At {
-                    file: function.file,
-                    node: *node,
-                },
-                left,
-            )
-        })
-        .collect();
-    if needs.is_empty() || needs.contains(&Need::Copes) {
-        return Need::Copes;
-    }
-    needs.into_iter().max().unwrap_or(Need::HandedOn)
 }

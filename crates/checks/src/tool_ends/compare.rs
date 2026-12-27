@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use super::form::{Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
 use super::reasons::{
     DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE, NOTHING_SEEN,
-    TWO_DESCRIPTIONS,
+    SET_AT_TIMES, TWO_DESCRIPTIONS,
 };
 use super::services::Services;
 use crate::client_server::Place;
@@ -363,7 +363,7 @@ impl<'a> Comparison<'a> {
                     let mut described = same_name.iter();
                     described.any(|d| d.fields.needed.contains_key(key))
                 });
-                if read.need == Need::Copes || is_old {
+                if matches!(read.need, Need::Copes | Need::Compared) || is_old {
                     self.found.notes.push(NotCompared {
                         tool: tool.name.clone(),
                         place: read.place.clone(),
@@ -388,6 +388,9 @@ impl<'a> Comparison<'a> {
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
                     let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
                     Some((reason, here(HANDED_ON)))
+                } else if read.need == Need::SetAtTimes {
+                    let reason = format!("the code sets `{field}` itself only on some ways, and the description does not have it, in {place}");
+                    Some((reason, here(SET_AT_TIMES)))
                 } else {
                     None
                 };

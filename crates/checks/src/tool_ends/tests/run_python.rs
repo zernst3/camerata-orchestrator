@@ -281,7 +281,6 @@ fn a_field_the_code_adds_itself_is_not_read_from_the_model() {
         "result = load(block.input | {\"user_id\": user.id})",
         "args = dict(block.input)\n    args[\"user_id\"] = user.id\n    result = load(args)",
         "args = block.input\n    args.update(user_id=user.id)\n    result = load(args)",
-        "args = block.input\n    args.setdefault(\"user_id\", user.id)\n    result = load(args)",
         "args = block.input\n    sign(args, user)\n    result = load(args)",
         "result = spread(user_id=user.id, **block.input)",
         "args = {**block.input, \"user_id\": user.id}\n    result = spread(**args)",

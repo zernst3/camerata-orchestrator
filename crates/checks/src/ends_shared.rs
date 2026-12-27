@@ -54,6 +54,36 @@ impl CallsByFunction {
     }
 }
 
+/// Counts the work of a comparison: nodes looked at and names put together. A test on time holds
+/// the count and not the seconds, so it says the same on every machine.
+#[cfg(test)]
+pub(crate) mod steps {
+    use std::cell::Cell;
+
+    thread_local! {
+        static STEPS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn add(count: usize) {
+        STEPS.with(|steps| steps.set(steps.get() + count as u64));
+    }
+
+    /// How many steps `run` takes on this thread.
+    pub(crate) fn of<T>(run: impl FnOnce() -> T) -> u64 {
+        let before = STEPS.with(Cell::get);
+        run();
+        STEPS.with(Cell::get) - before
+    }
+
+    /// Whether twice the input takes no more than about four times the work: the work grows with
+    /// the square of the input at most. `run` gets the size.
+    #[track_caller]
+    pub(crate) fn at_most_squared(size: usize, run: impl Fn(usize)) {
+        let (one, two) = (of(|| run(size)), of(|| run(2 * size)));
+        assert!(two < 5 * one, "{size}: {one} steps, {}: {two}", 2 * size);
+    }
+}
+
 /// The made-up apps of one text: `=== TITLE` before each app, `--- path` before each of its files.
 #[cfg(test)]
 pub(crate) fn made_up_apps(text: &str) -> Vec<(&str, Vec<(&str, &str)>)> {

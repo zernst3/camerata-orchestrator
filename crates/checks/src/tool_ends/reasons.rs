@@ -58,6 +58,8 @@ pub(super) const MAY_HOLD_CODE: &str =
 pub(super) const NOTHING_SEEN: &str = "no code is seen that runs it";
 pub(super) const HANDED_ON: &str =
     "the code hands a field on that the description does not have, and may do without it";
+pub(super) const SET_AT_TIMES: &str =
+    "the code sets a field itself only on some ways, and the description does not have it";
 pub(super) const TWO_DESCRIPTIONS: &str = "two descriptions with one name have different fields";
 pub(super) const CHANGED: &str = "the description is changed after it was written";
 pub(super) const EVERY_OTHER: &str = "code runs for every name that is not asked for";

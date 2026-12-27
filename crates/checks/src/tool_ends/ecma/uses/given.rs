@@ -1,8 +1,8 @@
 //! What becomes of a tool call, its name or its arguments as the argument of a call.
 
 use super::super::dispatch::called;
+use super::super::needs::is_log;
 use super::super::objects::{members, object};
-use super::super::reads::is_log;
 use super::super::roles::parameter_name;
 use super::quiet::is_thrown;
 use super::{Fate, Uses};

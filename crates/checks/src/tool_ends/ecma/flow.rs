@@ -3,12 +3,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::objects::{constant, members, object};
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::module::{is_function, Binding, Module};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Program, Value};
+use crate::tool_ends::kept::{kept, Kept, Within};
 use crate::tool_ends::names::{Decides, Names};
 
 /// Conditions and statements put into one another.
@@ -21,10 +23,10 @@ pub(super) struct Flow<'a, 'p, 's> {
     pub(super) roles: &'a Roles<'p, 's>,
     /// The names a table runs a function for.
     tables: RefCell<HashMap<At, Names>>,
-    /// The names that get past a statement.
-    past: RefCell<HashMap<At, Names>>,
-    known: RefCell<HashMap<At, Names>>,
+    kept: Kept,
     calls: Cell<usize>,
+    /// Whether the question at hand went through more functions than are followed.
+    is_cut: Cell<bool>,
 }
 
 /// What a lookup by the name can give.
@@ -34,22 +36,15 @@ pub(super) struct Taken {
     pub(super) whole: bool,
 }
 
-/// The names of a place, and the piece of code they are the rest for.
-pub(super) struct Within {
-    pub(super) names: Names,
-    /// Where the innermost code starts and ends that runs once other names were asked for.
-    pub(super) rest: Option<(usize, usize)>,
-}
-
 impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     pub(super) fn new(program: &'a Program<'s>, roles: &'a Roles<'p, 's>) -> Self {
         Flow {
             program,
             roles,
             tables: RefCell::default(),
-            past: RefCell::default(),
-            known: RefCell::default(),
+            kept: Kept::default(),
             calls: Cell::new(0),
+            is_cut: Cell::new(false),
         }
     }
 
@@ -57,11 +52,8 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     pub(super) fn hand(&self, function: At, names: &Names) {
         let known = self.tables.borrow().get(&function).cloned();
         let all = known.as_ref().map_or(names.clone(), |k| k.or(names));
-        if known.as_ref() != Some(&all) {
-            self.tables.borrow_mut().insert(function, all);
-            self.known.borrow_mut().clear();
-        }
-        self.past.borrow_mut().clear();
+        self.tables.borrow_mut().insert(function, all);
+        self.kept.clear();
     }
 
     /// The function a place belongs to, or the root of its file.
@@ -91,19 +83,35 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     }
 
     /// The names the code at `at` can run for.
-    pub(super) fn names(&self, at: At) -> Names {
-        let within = self.within(at).names;
-        within.and(&self.of_function(self.owner(at)))
+    pub(super) fn names(&self, at: At) -> Rc<Names> {
+        if let Some(known) = self.kept.names.borrow().get(&at) {
+            return Rc::clone(known);
+        }
+        let is_cut = self.is_cut.replace(false);
+        let within = self.within(at);
+        let found = Rc::new(within.names.and(&self.of_function(self.owner(at))));
+        self.keep(&self.kept.names, at, &found);
+        self.is_cut.set(self.is_cut.get() || is_cut);
+        found
+    }
+
+    /// Keep what was found, unless the functions around went too deep to say all.
+    fn keep(&self, known: &RefCell<HashMap<At, Rc<Names>>>, at: At, found: &Rc<Names>) {
+        if !self.is_cut.get() {
+            known.borrow_mut().insert(at, Rc::clone(found));
+        }
     }
 
     /// The names a function is called for.
-    fn of_function(&self, function: At) -> Names {
-        if let Some(known) = self.known.borrow().get(&function) {
-            return known.clone();
+    fn of_function(&self, function: At) -> Rc<Names> {
+        if let Some(known) = self.kept.called.borrow().get(&function) {
+            return Rc::clone(known);
         }
         if self.calls.get() >= MAX_CALLS {
-            return Names::all();
+            self.is_cut.set(true);
+            return Rc::new(Names::all());
         }
+        let is_cut = self.is_cut.replace(false);
         self.calls.set(self.calls.get() + 1);
         let mut found = self.tables.borrow().get(&function).cloned();
         for call in self.roles.callers_of(function) {
@@ -114,93 +122,136 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             // One that calls itself brings no new name.
             if gives && self.owner(*call) != function {
                 let names = self.names(*call);
-                found = Some(found.map_or(names.clone(), |found| found.or(&names)));
+                found = Some(found.map_or_else(|| Names::clone(&names), |found| found.or(&names)));
             }
         }
         self.calls.set(self.calls.get() - 1);
-        let found = found.unwrap_or_else(Names::all);
+        let found = Rc::new(found.unwrap_or_else(Names::all));
+        // The outermost question is as good as it gets.
         if self.calls.get() == 0 {
-            self.known.borrow_mut().insert(function, found.clone());
+            self.is_cut.set(false);
+        }
+        self.keep(&self.kept.called, function, &found);
+        self.is_cut.set(self.is_cut.get() || is_cut);
+        found
+    }
+
+    /// The names that get to `at` inside its function, and what lies around that one. Every place
+    /// takes over what is known of the one around it, so each condition is read once.
+    pub(super) fn within(&self, at: At) -> Rc<Within> {
+        let Some(module) = self.program.module(at.file) else {
+            return Rc::new(Within::all());
+        };
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let mut inner = Vec::new();
+        let mut node = at.node;
+        let known = |node| self.kept.around.borrow().get(&here(node)).cloned();
+        let mut found = loop {
+            if let Some(known) = known(node) {
+                break known;
+            }
+            let up = tree.parent(node);
+            if up == node
+                || (is_function(tree.kind(node)) && !self.runs_where_it_stands(module, here(node)))
+            {
+                break kept(&self.kept.around, here(node), Within::all);
+            }
+            inner.push(node);
+            node = up;
+        };
+        while let Some(node) = inner.pop() {
+            if let Some(own) = self.narrowed(module, here(node)) {
+                found = Rc::new(own.inside(&found));
+            }
+            let mut around = self.kept.around.borrow_mut();
+            around.insert(here(node), Rc::clone(&found));
         }
         found
     }
 
-    /// The names that get to `at` inside its function, and what lies around that one.
-    pub(super) fn within(&self, at: At) -> Within {
-        let mut found = Within {
-            names: Names::all(),
-            rest: None,
-        };
-        let Some(module) = self.program.module(at.file) else {
-            return found;
-        };
+    /// What stands directly around `at` says about the names that get there.
+    fn narrowed(&self, module: &Module<'s>, at: At) -> Option<Within> {
         let tree = &module.tree;
         let here = |node| At { node, ..at };
-        let mut node = at.node;
-        loop {
-            let up = tree.parent(node);
-            if up == node {
-                return found;
-            }
-            if is_function(tree.kind(node)) && !self.runs_where_it_stands(module, here(node)) {
-                return found;
-            }
-            let field = tree.field(node);
-            let child = |field| tree.child(up, field).map(here);
-            let span = tree.span(node);
-            let mut narrow = |names: Names, span: (usize, usize)| {
-                if names.is_rest() && found.rest.is_none() {
-                    found.rest = Some(span);
-                }
-                found.names = found.names.and(&names);
-            };
-            match tree.kind(up) {
-                "if_statement" | "ternary_expression" => {
-                    let decides = child("condition").map(|c| self.decides(c));
-                    match (field, decides) {
-                        ("consequence", Some(decides)) => narrow(decides.holds, span),
-                        ("alternative", Some(decides)) => narrow(decides.fails, span),
-                        _ => {}
-                    }
-                }
-                "binary_expression" if field == "right" => {
-                    let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
-                    match (operator, child("left").map(|l| self.decides(l))) {
-                        ("&&", Some(left)) => narrow(left.holds, span),
-                        ("||", Some(left)) => narrow(left.fails, span),
-                        _ => {}
-                    }
-                }
-                "switch_case" | "switch_default" if field == "body" => {
-                    let switch = tree.parent(tree.parent(up));
-                    let cases = self.cases(module, here(switch));
-                    if let Some((_, names)) = cases.into_iter().find(|(case, _)| *case == up) {
-                        narrow(names, tree.span(up));
-                    }
-                }
-                _ => {}
-            }
-            if matches!(
-                tree.kind(up),
-                "statement_block" | "program" | "switch_case" | "switch_default"
-            ) {
-                let end = tree.span(up).1;
-                for before in tree.children(up).take_while(|n| *n != node) {
-                    if matches!(
-                        tree.kind(before),
-                        "if_statement" | "switch_statement" | "try_statement"
-                    ) {
-                        let names = self.past(module, here(before), MAX_INNER);
-                        narrow(names, (tree.span(before).1, end));
-                    }
+        let node = at.node;
+        let up = tree.parent(node);
+        let (field, span) = (tree.field(node), tree.span(node));
+        let decides = |field| {
+            let condition = tree.child(up, field).map(here);
+            condition.map(|condition| self.decides(condition))
+        };
+        let own = match tree.kind(up) {
+            "if_statement" | "ternary_expression" => match field {
+                "consequence" => decides("condition").map(|d| Within::only(d.holds, span)),
+                "alternative" => decides("condition").map(|d| Within::only(d.fails, span)),
+                _ => None,
+            },
+            "binary_expression" if field == "right" => {
+                match tree.child(up, "operator").map_or("", |o| tree.text(o)) {
+                    "&&" => decides("left").map(|d| Within::only(d.holds, span)),
+                    "||" => decides("left").map(|d| Within::only(d.fails, span)),
+                    _ => None,
                 }
             }
-            node = up;
+            "switch_case" | "switch_default" if field == "body" => {
+                let switch = tree.parent(tree.parent(up));
+                let cases = self.cases(module, here(switch));
+                let own = cases.iter().find(|(case, _)| *case == up);
+                own.map(|(_, names)| Within::only(names.clone(), tree.span(up)))
+            }
+            _ => None,
+        };
+        let is_block = matches!(
+            tree.kind(up),
+            "statement_block" | "program" | "switch_case" | "switch_default"
+        );
+        if !is_block {
+            return own;
+        }
+        let before = kept(&self.kept.before, here(up), || {
+            self.before(module, here(up))
+        });
+        match (own, before.get(&node)) {
+            (Some(own), Some(before)) => Some(own.inside(before)),
+            (own, before) => own.or_else(|| before.map(|before| Within::clone(before))),
         }
     }
 
+    /// The names that the statements of a block let through to each one after them.
+    fn before(&self, module: &Module<'s>, block: At) -> HashMap<NodeId, Rc<Within>> {
+        let tree = &module.tree;
+        let end = tree.span(block.node).1;
+        let mut found = HashMap::new();
+        let mut so_far: Option<Rc<Within>> = None;
+        for node in tree.children(block.node) {
+            if let Some(so_far) = &so_far {
+                found.insert(node, Rc::clone(so_far));
+            }
+            if !matches!(
+                tree.kind(node),
+                "if_statement" | "switch_statement" | "try_statement"
+            ) {
+                continue;
+            }
+            let names = self.past(module, At { node, ..block }, MAX_INNER);
+            if *names != Names::all() {
+                let own = Within::only((*names).clone(), (tree.span(node).1, end));
+                so_far = Some(Rc::new(match &so_far {
+                    Some(so_far) => so_far.inside(&own),
+                    None => own,
+                }));
+            }
+        }
+        found
+    }
+
     /// Each case of a `switch` on the name, with the names that get there.
-    pub(super) fn cases(&self, module: &Module<'s>, switch: At) -> Vec<(NodeId, Names)> {
+    fn cases(&self, module: &Module<'s>, switch: At) -> Rc<Vec<(NodeId, Names)>> {
+        kept(&self.kept.cases, switch, || self.read_cases(module, switch))
+    }
+
+    fn read_cases(&self, module: &Module<'s>, switch: At) -> Vec<(NodeId, Names)> {
         let tree = &module.tree;
         let here = |node| At { node, ..switch };
         let subject = tree.child(switch.node, "value").map(here);
@@ -252,17 +303,18 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     }
 
     /// The names for which the code goes on after the statement at `at`.
-    fn past(&self, module: &Module<'s>, at: At, left: usize) -> Names {
+    fn past(&self, module: &Module<'s>, at: At, left: usize) -> Rc<Names> {
         let Some(left) = left.checked_sub(1) else {
-            return Names::all();
+            return Rc::new(Names::all());
         };
-        if let Some(known) = self.past.borrow().get(&at) {
-            return known.clone();
-        }
+        kept(&self.kept.past, at, || self.read_past(module, at, left))
+    }
+
+    fn read_past(&self, module: &Module<'s>, at: At, left: usize) -> Names {
         let tree = &module.tree;
         let here = |node| At { node, ..at };
         let child = |field| tree.child(at.node, field).map(here);
-        let found = match tree.kind(at.node) {
+        match tree.kind(at.node) {
             "return_statement" | "throw_statement" | "continue_statement" | "break_statement" => {
                 Names::none()
             }
@@ -276,9 +328,10 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                 after("consequence", decides.holds).or(&after("alternative", decides.fails))
             }
             "try_statement" => {
-                let body = child("body").map_or_else(Names::all, |b| self.past(module, b, left));
+                let past = |at| (*self.past(module, at, left)).clone();
+                let body = child("body").map_or_else(Names::all, past);
                 let handler = child("handler").and_then(|h| tree.child(h.node, "body"));
-                let handler = handler.map(|h| self.past(module, here(h), left));
+                let handler = handler.map(|h| past(here(h)));
                 handler.map_or(body.clone(), |handler| body.or(&handler))
             }
             "switch_statement" => {
@@ -311,9 +364,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                 after
             }
             _ => Names::all(),
-        };
-        self.past.borrow_mut().insert(at, found.clone());
-        found
+        }
     }
 
     pub(super) fn is_name(&self, at: At) -> bool {

@@ -3,7 +3,7 @@
 
 use super::dicts::bare;
 use super::flow::{operator, Flow};
-use super::reads::asked_for;
+use super::needs::asked_for;
 use super::roles::{operands, Role};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -125,13 +125,13 @@ impl Asks<'_, '_, '_, '_> {
 
     /// The field an expression is, a name that had it first included.
     fn field(&self, at: At) -> Option<String> {
-        if let Some(Role::Field(key)) = self.flow.roles.of(at) {
+        if let Some(Role::Field(key, _)) = self.flow.roles.of(at) {
             return Some(key);
         }
         let name = self.flow.program.name_at(at)?;
         match self.flow.program.bound(at.file, name).first()? {
             Bound::Value(node) => match self.flow.roles.of(At { node: *node, ..at })? {
-                Role::Field(key) => Some(key),
+                Role::Field(key, _) => Some(key),
                 _ => None,
             },
             _ => None,

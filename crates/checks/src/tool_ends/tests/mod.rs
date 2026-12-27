@@ -9,7 +9,10 @@ mod compare_python;
 mod converted;
 mod described_ecma;
 mod described_python;
+mod given;
 mod joins;
+mod many;
+mod order;
 mod run_ecma;
 mod run_python;
 mod trial;
@@ -33,7 +36,8 @@ pub(super) fn ends(files: &[(&str, &str)]) -> ToolEnds {
     })
 }
 
-/// The fields a run reads: `id!` is needed, `id~` handed on, `id?` one it can do without.
+/// The fields a run reads: `id!` is needed, `id~` handed on, `id?` one it can do without, `id<` only
+/// compared, `id=` set by the code itself on some ways.
 fn reads(run: &Run) -> String {
     let all: Vec<String> = run
         .reads
@@ -42,6 +46,8 @@ fn reads(run: &Run) -> String {
             let mark = match read.need {
                 Need::Needed => '!',
                 Need::HandedOn => '~',
+                Need::SetAtTimes => '=',
+                Need::Compared => '<',
                 Need::Copes => '?',
             };
             format!("{name}{mark}")

@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use super::described::Own;
 use super::flow::Flow;
@@ -119,7 +120,7 @@ pub(super) fn read<'s>(
             found.push(Use {
                 at: *at,
                 reason: EVERY_OTHER.to_string(),
-                names: names.clone(),
+                names: Rc::new(names.clone()),
                 owner: flow.owner(*at),
                 hides_fields: false,
                 spares_own: false,
@@ -133,7 +134,7 @@ pub(super) fn read<'s>(
             place: Place::of(program, one.at),
             reason: one.reason.clone(),
         },
-        names: one.names.clone(),
+        names: Names::clone(&one.names),
     }));
     let runner = Runner {
         flow: &flow,

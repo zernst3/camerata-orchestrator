@@ -54,6 +54,8 @@ impl Names {
     }
 
     pub(crate) fn and(&self, other: &Names) -> Self {
+        #[cfg(test)]
+        crate::ends_shared::steps::add(self.list.len() + other.list.len());
         let (all_but, list) = match (self.all_but, other.all_but) {
             (false, false) => (
                 false,
