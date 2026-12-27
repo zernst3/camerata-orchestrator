@@ -731,6 +731,7 @@ fn mark_named_faults(
     corpus: &camerata_rules::RuleSet,
     adopted: &HashSet<String>,
 ) {
+    let note_only = &crate::note_only::ids(corpus);
     if findings.len() != problems.len() {
         return;
     }
@@ -744,7 +745,10 @@ fn mark_named_faults(
         let label = p.label.trim().to_ascii_uppercase();
         let cited = cited_rules(f);
         for (i, rule) in cited.iter().enumerate() {
-            if !leaves_rule(f, rule, records, open_choices) {
+            if crate::note_only::holds(note_only, rule) {
+                continue;
+            }
+            if !leaves_rule(f, rule, records, open_choices, note_only) {
                 break;
             }
             let of_another_rule = label != *rule && adopted.contains(&label);
@@ -757,7 +761,9 @@ fn mark_named_faults(
             }
             let otherwise = cited[i + 1..]
                 .iter()
-                .find(|r| adopted.contains(*r) && !leaves_rule(f, r, records, open_choices))
+                .find(|r| {
+                    adopted.contains(*r) && !leaves_rule(f, r, records, open_choices, note_only)
+                })
                 .cloned()
                 .unwrap_or_else(|| made_up_id(&p.label));
             let rank = |rule: &str| severity_rank(&severity_under(f, rule, corpus));
