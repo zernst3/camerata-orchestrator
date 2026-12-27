@@ -1,10 +1,11 @@
 id = "SQL-DB-NPLUSONE-1"
-version = 7
+version = 8
 title = "A list is loaded with a fixed number of queries, not with one for each item"
 domain = "sql"
 # Offered wherever ARCH-PARALLEL-INDEPENDENT-1 is (#1642): that rule leaves a loop with one query for
-# each row to this one, so no project may be asked the first and not the second.
-extra_domains = ["api-layer", "fullstack"]
+# each row to this one, so no project may be asked the first and not the second. Also for a document
+# database (#1735), where a loop with one query for each item is as slow.
+extra_domains = ["api-layer", "fullstack", "document-db"]
 layer = "universal"
 enforcement = "prose"
 kind = "defect"

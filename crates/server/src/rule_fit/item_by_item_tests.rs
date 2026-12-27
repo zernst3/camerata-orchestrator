@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::judge::{fit_invented_rules_in_scan, is_failed_pass, FitSummary};
+use super::judge::{fit_invented_rules, fit_invented_rules_in_scan, is_failed_pass, FitSummary};
 use super::tests::{report_of, row, standard_library};
 use super::*;
 use crate::ai_audit::{BatchApi, BatchSeam, FailureClass};
@@ -23,24 +23,28 @@ use crate::run_store::{finish_run, ExportRefusal, ModelsRecord, NewRun, RunOrigi
 
 /// How the judge is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Way {
+pub(super) enum Way {
     Cli,
     Api,
     Batch,
 }
 
-const WAYS: [Way; 3] = [Way::Cli, Way::Api, Way::Batch];
+pub(super) const WAYS: [Way; 3] = [Way::Cli, Way::Api, Way::Batch];
 
 /// What every call of the scripted judge costs.
-const CALL_USD: f64 = 0.25;
+pub(super) const CALL_USD: f64 = 0.25;
 
 type ReplyFn = dyn Fn(usize, &[(usize, String)]) -> String + Send + Sync;
 
-/// A scripted judge. `reply` gets how many calls came before and the numbered names of this one.
-struct Judge {
+/// A scripted judge. `reply` gets how many calls came before and the numbered names of this one;
+/// `check` the same for the calls that check a proposed rule against its text.
+pub(super) struct Judge {
     reply: Box<ReplyFn>,
+    check: Box<ReplyFn>,
     /// The names of each call it answered, in the order answered.
     asked: Mutex<Vec<Vec<String>>>,
+    /// The same for the checks, and the prompt of each.
+    checked: Mutex<Vec<(Vec<String>, String)>>,
     batches: Mutex<BTreeMap<String, Vec<BatchItem>>>,
     submits: AtomicUsize,
     /// A submitted batch never ends (the process is killed while it waits).
@@ -49,10 +53,15 @@ struct Judge {
 }
 
 impl Judge {
-    fn new(reply: impl Fn(usize, &[(usize, String)]) -> String + Send + Sync + 'static) -> Self {
+    /// Finds that every proposed rule covers its item.
+    pub(super) fn new(
+        reply: impl Fn(usize, &[(usize, String)]) -> String + Send + Sync + 'static,
+    ) -> Self {
         Self {
             reply: Box::new(reply),
+            check: Box::new(|_, items| every(items, "covered")),
             asked: Mutex::new(Vec::new()),
+            checked: Mutex::new(Vec::new()),
             batches: Mutex::new(BTreeMap::new()),
             submits: AtomicUsize::new(0),
             hang_from: None,
@@ -60,27 +69,72 @@ impl Judge {
         }
     }
 
+    /// How many batches were submitted.
+    pub(super) fn submitted(&self) -> usize {
+        self.submits.load(Ordering::SeqCst)
+    }
+
+    /// The provider still has the batches `earlier` was sent.
+    pub(super) fn takes_over(&self, earlier: &Self) {
+        *self.batches.lock().unwrap() = earlier.batches.lock().unwrap().clone();
+    }
+
     /// Answers every item "no fit".
     fn sound() -> Self {
         Self::new(|_, items| whole(items))
     }
 
-    fn asked(&self) -> Vec<Vec<String>> {
+    pub(super) fn checking(
+        mut self,
+        check: impl Fn(usize, &[(usize, String)]) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.check = Box::new(check);
+        self
+    }
+
+    pub(super) fn hanging_from(mut self, batch: usize) -> Self {
+        self.hang_from = Some(batch);
+        self
+    }
+
+    pub(super) fn asked(&self) -> Vec<Vec<String>> {
         self.asked.lock().unwrap().clone()
     }
 
+    pub(super) fn checked(&self) -> Vec<Vec<String>> {
+        let checked = self.checked.lock().unwrap();
+        checked.iter().map(|(names, _)| names.clone()).collect()
+    }
+
+    /// The prompts of the checks.
+    pub(super) fn check_prompts(&self) -> Vec<String> {
+        let checked = self.checked.lock().unwrap();
+        checked.iter().map(|(_, prompt)| prompt.clone()).collect()
+    }
+
     fn answer(&self, system: Option<&str>, prompt: &str, model: &str) -> LlmResponse {
-        assert!(
-            system.is_some_and(|s| s.starts_with(&judge::system_prompt())),
-            "only the judge is asked"
-        );
+        let system = system.expect("a system prompt");
         let items = names_in(prompt);
-        let before = {
-            let mut asked = self.asked.lock().unwrap();
-            asked.push(items.iter().map(|(_, name)| name.clone()).collect());
-            asked.len() - 1
+        let names: Vec<String> = items.iter().map(|(_, name)| name.clone()).collect();
+        let text = if system.starts_with(&judge::check_system_prompt()) {
+            let before = {
+                let mut checked = self.checked.lock().unwrap();
+                checked.push((names, prompt.to_string()));
+                checked.len() - 1
+            };
+            (self.check)(before, &items)
+        } else {
+            assert!(
+                system.starts_with(&judge::system_prompt()),
+                "only the judge is asked"
+            );
+            let before = {
+                let mut asked = self.asked.lock().unwrap();
+                asked.push(names);
+                asked.len() - 1
+            };
+            (self.reply)(before, &items)
         };
-        let text = (self.reply)(before, &items);
         LlmResponse {
             reported_model: None,
             cli_cost_usd: None,
@@ -115,16 +169,38 @@ fn names_in(prompt: &str) -> Vec<(usize, String)> {
     out
 }
 
-fn no_fit(n: usize) -> String {
+pub(super) fn no_fit(n: usize) -> String {
     format!(r#"{{"n": {n}, "rule": null, "reason": "no listed rule is about this"}}"#)
 }
 
+/// Every item of a check with one verdict.
+pub(super) fn every(items: &[(usize, String)], verdict: &str) -> String {
+    list(
+        &items
+            .iter()
+            .map(|(n, _)| verdict_of(*n, verdict, ""))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// One item of a check.
+pub(super) fn verdict_of(n: usize, verdict: &str, words: &str) -> String {
+    format!(
+        r#"{{"n": {n}, "verdict": "{verdict}", "words": "{words}", "reason": "the text says so"}}"#
+    )
+}
+
+/// An item that proposes `rule`.
+pub(super) fn names_rule(n: usize, rule: &str) -> String {
+    format!(r#"{{"n": {n}, "rule": "{rule}", "reason": "the title is about this"}}"#)
+}
+
 /// An item with a stray quote in its reason: not JSON.
-fn damaged(n: usize) -> String {
+pub(super) fn damaged(n: usize) -> String {
     format!(r#"{{"n": {n}, "rule": null, "reason": "it holds a 5" gap"}}"#)
 }
 
-fn list(items: &[String]) -> String {
+pub(super) fn list(items: &[String]) -> String {
     format!("{{\"items\": [{}]}}", items.join(", "))
 }
 
@@ -230,21 +306,24 @@ impl BatchApi for Judge {
 // ── A saved run ────────────────────────────────────────────────────────────────────────────
 
 /// A saved run whose attempts each judge the same findings afresh, as an inspection's do.
-struct Run {
+pub(super) struct Run {
     way: Way,
-    id: String,
+    pub(super) id: String,
     /// Whether the stage checkpoint is in scope. An inspection has it; a recheck has only the
     /// run's journal.
-    checkpoints: bool,
-    rerun: bool,
-    names: Vec<String>,
+    pub(super) checkpoints: bool,
+    pub(super) rerun: bool,
+    pub(super) names: Vec<String>,
+    pub(super) library: RuleSet,
+    /// What an attempt's report is given beside the rows of [`Self::names`].
+    pub(super) prepare: Box<dyn Fn(&mut ScanReport) + Send + Sync>,
     _state: tempfile::TempDir,
     _repo: tempfile::TempDir,
     _env: [camerata_test_env::EnvGuard; 2],
 }
 
 impl Run {
-    fn new(way: Way, ids: usize) -> Self {
+    pub(super) fn new(way: Way, ids: usize) -> Self {
         let state = tempfile::tempdir().unwrap();
         let repo = tempfile::tempdir().unwrap();
         let env = [
@@ -295,6 +374,8 @@ impl Run {
             names: (0..ids)
                 .map(|n| format!("AI-QUERY-SHAPE-{}", (b'A' + n as u8) as char))
                 .collect(),
+            library: standard_library(),
+            prepare: Box::new(|_| {}),
             _state: state,
             _repo: repo,
             _env: env,
@@ -302,26 +383,52 @@ impl Run {
     }
 
     /// The name of item `n` (from 1) in a call about all of them.
-    fn name(&self, n: usize) -> String {
+    pub(super) fn name(&self, n: usize) -> String {
         self.names[n - 1].clone()
     }
 
-    fn report(&self) -> ScanReport {
-        report_of(
+    pub(super) fn report(&self) -> ScanReport {
+        let mut report = report_of(
             self.names
                 .iter()
                 .map(|id| row(id, &format!("src/{id}.rs"), 1, "A query problem"))
                 .collect(),
-        )
+        );
+        (self.prepare)(&mut report);
+        report
     }
 
     /// One attempt: the run is opened, every id is judged and the run is closed.
-    async fn attempt(&self, judge: &Arc<Judge>) -> (ScanReport, FitSummary) {
+    pub(super) async fn attempt(&self, judge: &Arc<Judge>) -> (ScanReport, FitSummary) {
         self.attempt_with(judge, RunControls::default(), None).await
     }
 
-    async fn attempt_with(
+    pub(super) async fn attempt_with(
         &self,
+        judge: &Arc<Judge>,
+        controls: RunControls,
+        job: Option<(&crate::jobs::JobStore, &str)>,
+    ) -> (ScanReport, FitSummary) {
+        self.attempt_on(self.report(), judge, controls, job).await
+    }
+
+    /// One attempt that is killed while a batch of `judge` that never ends is waited for.
+    pub(super) async fn killed_in_batch(&self, judge: &Arc<Judge>) {
+        let killed = async {
+            while judge.polls_of_hung.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        tokio::select! {
+            _ = self.attempt(judge) => panic!("the batch never ends"),
+            () = killed => {}
+        }
+    }
+
+    /// One attempt over `report`, as a recheck goes on with the report a run left.
+    pub(super) async fn attempt_on(
+        &self,
+        mut report: ScanReport,
         judge: &Arc<Judge>,
         mut controls: RunControls,
         job: Option<(&crate::jobs::JobStore, &str)>,
@@ -339,26 +446,44 @@ impl Run {
             Way::Api | Way::Batch => &seam,
         };
         let journaled = crate::run_store::journal::wrap(port, store.clone());
-        let mut report = self.report();
-        let library = standard_library();
+        let (cli, batch) = (self.way == Way::Cli, self.way == Way::Batch);
+        let library = Some(&self.library);
+        let judging = async {
+            let llm = journaled.as_ref();
+            // An inspection holds the stage back while a part is missing; a recheck does not.
+            if self.checkpoints {
+                fit_invented_rules_in_scan(
+                    &mut report,
+                    llm,
+                    &controls,
+                    library,
+                    &[],
+                    cli,
+                    batch,
+                    job,
+                    None,
+                )
+                .await
+            } else {
+                fit_invented_rules(
+                    &mut report,
+                    llm,
+                    &controls,
+                    library,
+                    &[],
+                    cli,
+                    batch,
+                    job,
+                    None,
+                )
+                .await
+            }
+        };
         let summary = crate::prompt_frame::with_seed(
             Some([5u8; crate::prompt_frame::NONCE_BYTES]),
             crate::checkpoint::with_run_checkpoints(
                 self.checkpoints.then(|| store.checkpoint_dir()),
-                crate::checkpoint::with_rerun_scope(
-                    self.rerun,
-                    fit_invented_rules_in_scan(
-                        &mut report,
-                        journaled.as_ref(),
-                        &controls,
-                        Some(&library),
-                        &[],
-                        self.way == Way::Cli,
-                        self.way == Way::Batch,
-                        job,
-                        None,
-                    ),
-                ),
+                crate::checkpoint::with_rerun_scope(self.rerun, judging),
             ),
         )
         .await;
@@ -369,7 +494,7 @@ impl Run {
 }
 
 /// The names of `report` recorded not judged.
-fn not_judged_names(report: &ScanReport) -> Vec<String> {
+pub(super) fn not_judged_names(report: &ScanReport) -> Vec<String> {
     report
         .ledger
         .rule_fit()
@@ -380,11 +505,11 @@ fn not_judged_names(report: &ScanReport) -> Vec<String> {
         .collect()
 }
 
-fn failed_part(report: &ScanReport) -> Option<&crate::ai_audit::FailedPass> {
+pub(super) fn failed_part(report: &ScanReport) -> Option<&crate::ai_audit::FailedPass> {
     report.failed_passes.iter().find(|p| is_failed_pass(p))
 }
 
-fn spent(report: &ScanReport) -> f64 {
+pub(super) fn spent(report: &ScanReport) -> f64 {
     report
         .actual_usage
         .as_ref()
@@ -511,37 +636,137 @@ async fn a_reply_that_answers_nothing_is_asked_again_whole_and_once() {
     }
 }
 
-/// An answer for an item nobody asked about is ignored and noted, and two answers for one item
-/// leave it not judged; neither is asked again and neither costs the others their answer.
+/// An answer for an item nobody asked about is ignored and noted. Two equal answers for one item
+/// count as one; two different ones are asked about again at once, in the one second call that
+/// also holds the open items, and stay not judged when that call says no more.
 #[tokio::test(start_paused = true)]
 #[serial_test::serial(process_env)]
-async fn an_unasked_answer_is_noted_and_two_answers_are_none() {
+async fn an_unasked_answer_is_noted_and_two_different_answers_are_asked_again() {
     for way in WAYS {
-        let run = Run::new(way, 3);
-        let judge = Arc::new(Judge::new(|_, items| {
-            let mut all: Vec<String> = items.iter().map(|(n, _)| no_fit(*n)).collect();
-            all.push(
-                r#"{"n": 2, "rule": "ARCH-UNBOUNDED-QUERY-1", "reason": "or this"}"#.to_string(),
+        for cured in [true, false] {
+            let run = Run::new(way, 4);
+            let (twice, bad) = (run.name(2), run.name(4));
+            let judge = Arc::new(Judge::new({
+                let twice = twice.clone();
+                move |before, items| {
+                    if before > 0 && cured {
+                        return whole(items);
+                    }
+                    let mut all = Vec::new();
+                    for (n, name) in items {
+                        all.push(if *name == bad {
+                            if before == 0 {
+                                damaged(*n)
+                            } else {
+                                no_fit(*n)
+                            }
+                        } else {
+                            no_fit(*n)
+                        });
+                        if *name == twice {
+                            all.push(names_rule(*n, "ARCH-UNBOUNDED-QUERY-1"));
+                        }
+                    }
+                    if before == 0 {
+                        all.push(no_fit(1));
+                        all.push(no_fit(17));
+                    }
+                    list(&all)
+                }
+            }));
+            let (report, _) = run.attempt(&judge).await;
+            assert_eq!(
+                judge.asked(),
+                [run.names.clone(), vec![run.name(2), run.name(4)]],
+                "{way:?} {cured}"
             );
-            all.push(no_fit(17));
-            list(&all)
+            assert!(report.findings.iter().all(|f| fitted_rule(f).is_none()));
+            assert!(
+                report
+                    .ledger
+                    .runner_notes()
+                    .iter()
+                    .any(|n| n.contains("nobody asked about") && n.contains("17")),
+                "{way:?}: {:?}",
+                report.ledger.runner_notes()
+            );
+            if cured {
+                assert_eq!(report.ledger.rule_fit().tally(), (0, 4, 0), "{way:?}");
+                assert!(failed_part(&report).is_none(), "{way:?}");
+                continue;
+            }
+            assert_eq!(not_judged_names(&report), [run.name(2)], "{way:?}");
+            let decided = report.ledger.rule_fit().of(&twice).unwrap();
+            assert!(decided.reason.contains("two answers"), "{decided:?}");
+            assert!(failed_part(&report).is_some(), "{way:?}");
+        }
+    }
+}
+
+/// The same unlisted rule named in both calls means that no listed rule fits, and the run notes
+/// the id and the rule. A resume reads both replies back and asks nothing. Two different unlisted
+/// rules say nothing: that id stays not judged.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn an_unlisted_rule_named_twice_means_that_no_listed_rule_fits() {
+    for way in WAYS {
+        // Alone in its call, and beside others.
+        for ids in [1, 3] {
+            let run = Run::new(way, ids);
+            let odd = run.name(1);
+            let judge = Arc::new(Judge::new(move |_, items| {
+                list(
+                    &items
+                        .iter()
+                        .map(|(n, name)| {
+                            if *name == odd {
+                                names_rule(*n, "ACME-NOT-SHOWN-1")
+                            } else {
+                                no_fit(*n)
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }));
+            let (report, _) = run.attempt(&judge).await;
+            assert_eq!(judge.asked(), [run.names.clone(), vec![run.name(1)]]);
+            let noted = |report: &ScanReport| {
+                report.ledger.runner_notes().iter().any(|n| {
+                    n.contains(&format!("{} (named ACME-NOT-SHOWN-1)", run.name(1)))
+                        && n.contains("no listed rule fits")
+                })
+            };
+            let settled = |report: &ScanReport| {
+                assert_eq!(report.ledger.rule_fit().tally(), (0, ids, 0), "{way:?}");
+                assert!(report.incomplete_reasons().is_empty(), "{way:?}");
+                assert!(noted(report), "{:?}", report.ledger.runner_notes());
+            };
+            settled(&report);
+            let silent = Arc::new(Judge::new(|_, _| panic!("nothing is left to ask")));
+            let (report, summary) = run.attempt(&silent).await;
+            settled(&report);
+            assert_eq!(summary.calls, 0, "{way:?} {ids}");
+        }
+
+        let run = Run::new(way, 2);
+        let odd = run.name(1);
+        let judge = Arc::new(Judge::new(move |before, items| {
+            list(
+                &items
+                    .iter()
+                    .map(|(n, name)| {
+                        if *name == odd {
+                            names_rule(*n, &format!("ACME-NOT-SHOWN-{before}"))
+                        } else {
+                            no_fit(*n)
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            )
         }));
         let (report, _) = run.attempt(&judge).await;
-        assert_eq!(judge.asked().len(), 1, "{way:?}");
-        assert_eq!(not_judged_names(&report), [run.name(2)], "{way:?}");
-        assert!(report.findings.iter().all(|f| fitted_rule(f).is_none()));
-        let decided = report.ledger.rule_fit().of(&run.name(2)).unwrap();
-        assert!(decided.reason.contains("two answers"), "{decided:?}");
-        assert!(
-            report
-                .ledger
-                .runner_notes()
-                .iter()
-                .any(|n| n.contains("nobody asked about") && n.contains("17")),
-            "{way:?}: {:?}",
-            report.ledger.runner_notes()
-        );
-        assert!(failed_part(&report).is_some(), "{way:?}");
+        assert_eq!(judge.asked().len(), 2, "{way:?}");
+        assert_eq!(not_judged_names(&report), [run.name(1)], "{way:?}");
     }
 }
 
@@ -671,10 +896,12 @@ async fn a_resume_asks_again_about_an_item_with_two_answers() {
         let run = Run::new(way, 3);
         let judge = Arc::new(Judge::new(|_, items| {
             let mut all: Vec<String> = items.iter().map(|(n, _)| no_fit(*n)).collect();
-            all.push(no_fit(2));
+            // The item is number 2 of the first call and alone in the second.
+            all.push(names_rule(items.len().min(2), "ARCH-UNBOUNDED-QUERY-1"));
             list(&all)
         }));
         run.attempt(&judge).await;
+        assert_eq!(judge.asked().len(), 2, "{way:?}");
         let judge = Arc::new(Judge::sound());
         let (report, _) = run.attempt(&judge).await;
         assert_eq!(judge.asked(), [vec![run.name(2)]], "{way:?}");
@@ -689,29 +916,14 @@ async fn a_resume_asks_again_about_an_item_with_two_answers() {
 async fn a_second_call_in_flight_when_the_run_was_killed_is_read_not_sent_again() {
     let run = Run::new(Way::Batch, 4);
     let bad = run.name(2);
-    let first = Arc::new(Judge {
-        hang_from: Some(1),
-        ..Judge::new(move |_, items| all_but(items, &bad))
-    });
-    let killed = async {
-        while first.polls_of_hung.load(Ordering::SeqCst) < 3 {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-    };
-    tokio::select! {
-        _ = run.attempt(&first) => panic!("the batch never ends"),
-        () = killed => {}
-    }
-    assert_eq!(first.submits.load(Ordering::SeqCst), 2);
+    let first = Arc::new(Judge::new(move |_, items| all_but(items, &bad)).hanging_from(1));
+    run.killed_in_batch(&first).await;
+    assert_eq!(first.submitted(), 2);
 
     let second = Arc::new(Judge::sound());
-    *second.batches.lock().unwrap() = first.batches.lock().unwrap().clone();
+    second.takes_over(&first);
     let (report, _) = run.attempt(&second).await;
-    assert_eq!(
-        second.submits.load(Ordering::SeqCst),
-        0,
-        "nothing is sent again"
-    );
+    assert_eq!(second.submitted(), 0, "nothing is sent again");
     assert_eq!(second.asked(), [vec![run.name(2)]], "the batch was read");
     assert_eq!(report.ledger.rule_fit().tally(), (0, 4, 0));
 }

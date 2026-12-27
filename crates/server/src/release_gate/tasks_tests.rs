@@ -1238,12 +1238,13 @@ fn a_task_of_one_rule_holds_a_fix_whose_row_was_fitted_to_that_rule() {
         invented_id: MADE_UP.to_string(),
         outcome: FitOutcome::Fit,
         rule_id: RULE.to_string(),
+        proposed: String::new(),
         reason: "the finding is what the rule is about".to_string(),
         by: FitBy::Model,
         model: "claude-sonnet-5-5".to_string(),
         effort: "medium".to_string(),
     });
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     let (entries, released) = entries_of(package_for(report));
     let same = &tasks_by_kind(&entries)["same_rule"];
     assert_eq!(same.len(), 1, "{same:?}");

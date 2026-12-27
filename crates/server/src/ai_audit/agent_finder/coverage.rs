@@ -35,6 +35,9 @@ pub struct PieceCoverage {
     /// Whether the agent's own `unread.json` named exactly the files the trace shows were not
     /// read in full. `None` when it wrote none.
     pub claim_matched: Option<bool>,
+    /// The rules the agent answered `clean` for the piece, after the checks. Not read from the
+    /// trace: the run fills it in from the checklist answers when it hands the record on.
+    pub clean_rules: Vec<String>,
 }
 
 /// A path the way the room names it (no leading `./`).
@@ -168,5 +171,6 @@ pub fn coverage_of(
         context_read,
         not_served: owed_missing,
         claim_matched,
+        clean_rules: Vec::new(),
     }
 }
