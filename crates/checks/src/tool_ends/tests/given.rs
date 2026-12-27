@@ -250,6 +250,8 @@ fn a_field_the_code_adds_under_the_same_name_is_its_own() {
         "try { args.user = current(); } catch { args.user = guest(); }",
         "try { if (user) { args.user = user; } else { args.user = guest(); } } finally { note(); }",
         "signEither(args);",
+        "if (user) { args.user = user; } else { process.exit(1); }",
+        "if (user) { args.user = user; } else { note(); process.exit(1); }",
     ] {
         let body = format!("{body} load(args.order_id, args.user.id);");
         is_silent("a.ts", &ecma(&body), &body);
@@ -265,6 +267,8 @@ fn a_field_the_code_adds_under_the_same_name_is_its_own() {
         "match user:\n    case None:\n        args[\"user\"] = guest()\n    case _:\n        args[\"user\"] = user",
         "try:\n    args[\"user\"] = current()\nexcept KeyError:\n    args[\"user\"] = guest()",
         "sign_either(args)",
+        "if user:\n    args[\"user\"] = user\nelse:\n    sys.exit(1)",
+        "match user:\n    case None:\n        args[\"user\"] = guest()\n    case other:\n        args[\"user\"] = other",
     ] {
         let body = format!("{body}\nload(args[\"order_id\"], args[\"user\"])");
         is_silent("a.py", &python(&body), &body);
@@ -311,6 +315,11 @@ fn a_field_the_code_sets_on_some_ways_cannot_be_told() {
     for body in [
         "if is_open():\n    args[\"user\"] = user\nload(args[\"order_id\"], args[\"user\"])",
         "sign_some(args)\nload(args[\"order_id\"], args[\"user\"])",
+        // A constant, a type and a condition take only some values.
+        "match user.kind:\n    case Kind.GUEST:\n        args[\"user\"] = guest()\nload(args[\"order_id\"], args[\"user\"])",
+        "match user:\n    case True:\n        args[\"user\"] = guest()\nload(args[\"order_id\"], args[\"user\"])",
+        "match user:\n    case other if other.id:\n        args[\"user\"] = guest()\nload(args[\"order_id\"], args[\"user\"])",
+        "if user:\n    args[\"user\"] = user\nelse:\n    note.exit(1)\nload(args[\"order_id\"], args[\"user\"])",
     ] {
         let source = python(body);
         assert_eq!(run_in_python(&source), ["find(order_id!, user=)"], "{body}");

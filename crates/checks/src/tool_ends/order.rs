@@ -188,8 +188,25 @@ fn leaves(tree: &Syntax<'_>, statement: NodeId, place: Option<NodeId>) -> bool {
         "return_statement" => place.is_some(),
         "continue_statement" => from(is_loop),
         "break_statement" => from(ends_with_break),
+        "expression_statement" => tree.children(statement).any(|n| ends_the_program(tree, n)),
         _ => false,
     }
+}
+
+/// `process.exit(1)`, `sys.exit("no user")`.
+fn ends_the_program(tree: &Syntax<'_>, call: NodeId) -> bool {
+    let called = tree.child(call, "function").map(|f| tree.text(f));
+    matches!(called, Some("process.exit" | "sys.exit" | "os._exit"))
+        && matches!(tree.kind(call), "call_expression" | "call")
+}
+
+/// Whether a pattern of `match` fits everything: `_`, or a name that takes the value. A name with a
+/// dot in it is a constant.
+fn takes_all(pattern: &str) -> bool {
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    pattern.chars().all(is_name)
+        && !pattern.starts_with(|c: char| c.is_ascii_digit())
+        && !matches!(pattern, "None" | "True" | "False")
 }
 
 fn ends_with_break(kind: &str) -> bool {
@@ -268,7 +285,7 @@ impl Ways<'_, '_, '_> {
                 let takes_all = |case: NodeId| {
                     let pattern = tree.child_of_kind(case, "case_pattern");
                     tree.child(case, "guard").is_none()
-                        && pattern.is_some_and(|pattern| tree.text(pattern) == "_")
+                        && pattern.is_some_and(|pattern| takes_all(tree.text(pattern)))
                 };
                 cases.last().is_some_and(|last| takes_all(*last))
                     && cases

@@ -430,7 +430,12 @@ fn a_text_that_cannot_send_hides_no_fault_on_a_channel_for_each_record() {
             format!("NobodyReceives: {}", sent("position_changed")),
             format!("NobodySends: {received}"),
         ];
-        assert_eq!(with(&other, &[text]).differences(), expected, "{text:?}");
+        let seen = with(&other, &[text]);
+        assert_eq!(seen.differences(), expected, "{text:?}");
+        // What can't send at all leaves it firm. The others only look like it.
+        let is_firm = text.1.contains("<div") || text.1.starts_with("create policy");
+        let held = seen.found.differences.iter().filter(|d| d.is_held());
+        assert_eq!(held.count(), if is_firm { 0 } else { 2 }, "{text:?}");
         with(&room("moved", "moved"), &[text]).is_right();
     }
 }
@@ -453,4 +458,36 @@ fn what_may_send_hides_two_names_and_leaves_two_spellings_to_a_person() {
         assert_eq!(seen.differences().len(), 2, "{path}");
         assert!(seen.found.differences.iter().all(|d| d.is_held()), "{path}");
     }
+}
+
+/// The third review: texts that were passed over and send after all. Nothing says so for sure, so a
+/// person decides, with the place in front of them.
+#[test]
+fn a_text_that_was_passed_over_leaves_the_difference_to_a_person() {
+    let listens = "import { supabase } from \"../lib/supabase\";\nexport const listen = (id, show) => supabase.channel(`room:${id}`).on(\"broadcast\", { event: \"created\" }, show).subscribe();\nexport const tell = (id) => supabase.channel(`hall:${id}`).send({ type: \"broadcast\", event: \"closed\", payload: {} });\nexport const hear = (id, show) => supabase.channel(`hall:${id}`).on(\"broadcast\", { event: \"closed\" }, show).subscribe();\n";
+    for (path, text, line) in [
+        ("app/a.ts", "import { rooms } from \"some-package\";\nexport const tell = (id, event, payload) => rooms.get(`room:${id}`).send({ type: \"broadcast\", event, payload });\n", 2),
+        ("app/a.ts", "import { subs } from \"some-package\";\nsubs.set(`room:${id}`, handler);\n", 2),
+        ("supabase/migrations/1.sql", "insert into jobs (topic, ev) values ('room:1', 'x');\ncreate function run() returns void as $$\n  select realtime.send('{}'::jsonb, j.ev, j.topic, true) from jobs j;\n$$ language sql;\n", 1),
+        ("jobs/tell.py", "from some_package import publish\n\ndef tell(id, ev):\n    publish(f\"room:{id}\", ev, {})\n", 4),
+        ("jobs/tell.rb", "require \"some_package\"\nSomePackage.publish(\"room:#{id}\", ev, {})\n", 2),
+        ("config/channels.json", "{\n  \"channels\": [\"room:1\"]\n}\n", 2),
+        ("config/channels.yml", "channels:\n  - \"room:1\"\n", 2),
+    ] {
+        let seen = repo(&[CLIENT, ("app/room.ts", listens), (path, text)]);
+        assert_eq!(
+            seen.differences(),
+            ["NobodySends: app/room.ts:2 Receives room:{}#created"],
+            "{path} {text}"
+        );
+        let lines = seen.found.lines(&seen.lists);
+        let end = format!(", and nothing sends it. Its channel also stands in acme/shop {path}:{line}.");
+        assert!(
+            lines[1].starts_with("For a person to decide: ") && lines[1].ends_with(&end),
+            "{path}: {lines:?}"
+        );
+    }
+    // Without such a text it is firm.
+    let seen = repo(&[CLIENT, ("app/room.ts", listens)]);
+    assert!(!seen.found.differences[0].is_held());
 }
