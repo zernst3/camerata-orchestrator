@@ -12,11 +12,12 @@ enforcement = "structured"
 kind = "decision_with_floor"
 security = true
 inspectable = true
+# The text says critical when somebody without a login can read private data.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "critical"
 default = true
 verification = "grounded"
 qualifies = "Applies to Next.js apps with the App Router (an `app/` folder with pages). How pages are grouped is a free choice. The fault is a page that shows private data and is protected only by a check in a layout or by the name of its folder, or a Server Action or a Route Handler that only the proxy protects. One of these with no check at all and the check on the owner of a record belong to ARCH-SERVER-AUTHZ-1 and its sister rules."
-# The text names critical, so a departure from the app's usual way can be critical too.
-deviation_ceiling = "critical"
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/authentication"

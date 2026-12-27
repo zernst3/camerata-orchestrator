@@ -7,10 +7,11 @@ enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
 security = true
+# The text says high when a whole body is saved with fields that the caller must not set.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
-# The text names high, so a departure from the app's usual way can be high too.
-deviation_ceiling = "high"
 
 [[sources]]
 url = "https://docs.nestjs.com/application/validation"

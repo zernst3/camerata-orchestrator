@@ -437,8 +437,13 @@ fn the_judge_that_fits_invented_findings_is_told_that_the_rule_is_a_choice() {
     assert_eq!(items.len(), 1, "{block:?}");
     assert!(
         items[0].rules[0]
-            .2
+            .summary
             .contains("A choice: each accepted way is right"),
+        "{items:?}"
+    );
+    // The check of a proposed rule reads every way, in full.
+    assert!(
+        items[0].rules[0].text.starts_with(CHOICE_SENTENCE),
         "{items:?}"
     );
 }

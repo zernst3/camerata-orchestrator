@@ -8,14 +8,14 @@ kind = "default_with_exceptions"
 inspectable = true
 min_severity = "medium"
 max_severity = "high"
+# The text says high when data of payments, orders, users, files or messages is lost.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 applies_to = { paths = ["**/*.sql", "**/*.prisma", "**/*.ts", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py", "**/*.rb", "**/*.cs", "**/*.rs", "**/*.java", "**/*.kt", "**/*.go"] }
 qualifies = "Applies to database migrations (SQL, Supabase, Prisma, Drizzle, Knex, TypeORM, Django, Alembic, Rails, EF Core, SQLx and SeaORM): a change that throws data away without saving it first, or that fails on the rows already there. Whether a table held rows is not in the code, so the finding is worded \"If this table was already in use\". Not a problem: data copied first, filling a new column, a unique constraint on a new empty column or on an existing unique index, a table made and removed in the same release, seed and test tables, views, indexes that aren't unique, functions and down migrations. Coverage is by review of the code; there is no mechanical check."
 
-# Source note: DROP COLUMN makes the column invisible to SQL, SET NOT NULL requires that no row holds a null and a unique constraint is checked against the existing rows. Opened 2026-12-22.
-# The text names high, so a departure from the app's usual way can be high too.
-deviation_ceiling = "high"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/sql-altertable.html"

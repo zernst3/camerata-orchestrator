@@ -943,6 +943,10 @@ role.
   (3.15). The rationale: a consistency deviation's cost is forward drift, not current risk,
   so it caps at medium by default; a rule whose decision domain genuinely compounds authors
   `deviation_ceiling = "high"` as the structured escape hatch.
+- **The text decides (owner decision, 2026-12-26).** When the rule's own text calls a fault high or
+  critical, the ceiling is the highest severity that the text names, so a finding rated as the
+  text asks keeps its rating. `crates/rules/tests/severities_in_texts.rs` fails on a text that
+  names a severity its limits make unreachable, and lists the exceptions with their reasons.
 - **Interaction with `max_severity`.** `max_severity` clamps every row of the rule INCLUDING
   deviations, so a `deviation_ceiling` ranking above `max_severity` can never bind; the
   ceiling gate rejects that pair at build time (`lib.rs:2457-2465`).

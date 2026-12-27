@@ -2,7 +2,8 @@ id = "ARCH-EXACT-DECIMALS-1"
 version = 12
 title = "Money and other values that must be exact aren't calculated or stored as floating-point numbers"
 domain = "api-layer"
-extra_domains = ["sql"]
+# Also for a document database (#1735): an app that has one and no API keeps its amounts there.
+extra_domains = ["sql", "document-db"]
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"

@@ -9,15 +9,16 @@
 //! call.
 //!
 //! An unreadable version is never compared: the change is then unknown, never "within one major
-//! version". [`super::version_key`] reads an unreadable part as 0, which is fine for picking the
-//! highest version and would make an unreadable version look like a real one here.
+//! version". [`super::version_key`] reads an unreadable part as 0, which is fine for an order and
+//! would make an unreadable version look like a real one here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
 use super::parent_upgrade::all_of;
-use super::{coordinate, version_key, Chain, ParentUpgrade, NAMED_PACKAGES};
+use super::{coordinate, need_of, one_version, Chain, Need, ParentUpgrade, NAMED_PACKAGES};
+use crate::dep_audit::fixed_version::{self, FixedVersion};
 use crate::dep_audit::{ADVISORY_CAPTURE, DEP_AUDIT_RULE_ID};
 use crate::onboard::Finding;
 
@@ -73,16 +74,14 @@ pub(crate) struct UpgradeRow {
 enum Step {
     /// The row's own package moves to a fixed version: a direct dependency, a package whose tree
     /// was not read, a lockfile refresh and an override.
-    Own {
-        package: String,
-        installed: String,
-        fixed: String,
-    },
+    Own { package: String, need: Need },
     /// Each of these parents moves to a version nobody looked up, with its versions in the
     /// lockfile.
     Parents(Vec<(String, Vec<String>)>),
     /// No version fixes the package.
     NoFix { package: String, installed: String },
+    /// The version that fixes the package is not known.
+    NotStated { package: String, installed: String },
 }
 
 impl UpgradeRow {
@@ -99,12 +98,10 @@ impl UpgradeRow {
         }
         let (package, installed) = coordinate(f)?;
         let installed = installed.trim().to_string();
-        let fixed = f
-            .captures
-            .get("osv_fixed_version")
-            .map(|v| v.trim())
-            .filter(|v| !v.is_empty());
-        let step = match (fixed, ParentUpgrade::of(f)) {
+        let step = match (need_of(f), ParentUpgrade::of(f)) {
+            (None, _) if fixed_version::stated(f) == FixedVersion::Unknown => {
+                Step::NotStated { package, installed }
+            }
             (None, _) => Step::NoFix { package, installed },
             (Some(_), Some(up)) if up.chain != Chain::Refresh => {
                 let named = match &up.chain {
@@ -121,11 +118,7 @@ impl UpgradeRow {
                         .collect(),
                 )
             }
-            (Some(fixed), _) => Step::Own {
-                package,
-                installed,
-                fixed: fixed.to_string(),
-            },
+            (Some(need), _) => Step::Own { package, need },
         };
         Some(UpgradeRow {
             advisory: advisory_id(f),
@@ -141,8 +134,9 @@ pub(crate) struct Move {
     pub package: String,
     /// The lowest installed version. `None` when no row states one.
     pub from: Option<String>,
-    /// The version to reach: the highest fixed version among the package's advisories. `None`
-    /// for a parent, whose fixed release is not looked up, and for a package no release fixes.
+    /// The version to reach: the one that fixes every advisory of the package ([`one_version`]).
+    /// `None` for a parent, whose fixed release is not looked up, for a package no release fixes
+    /// and for one whose patched version is not known.
     pub to: Option<String>,
 }
 
@@ -174,6 +168,8 @@ pub(crate) struct Upgrade {
     pub closes: usize,
     /// The advisories still to fix that no upgrade closes yet, counted the same way.
     pub open: usize,
+    /// The advisories still to fix whose patched version is not known, counted the same way.
+    pub not_stated: usize,
 }
 
 impl Upgrade {
@@ -183,14 +179,10 @@ impl Upgrade {
         let mut packages: BTreeMap<&str, Versions> = BTreeMap::new();
         for row in &rows {
             match &row.step {
-                Step::Own {
-                    package,
-                    installed,
-                    fixed,
-                } => {
+                Step::Own { package, need } => {
                     let v = packages.entry(package).or_default();
-                    v.installed.insert(installed);
-                    v.fixed.insert(fixed);
+                    v.installed.insert(&need.installed);
+                    v.needs.push(need);
                 }
                 Step::Parents(parents) => {
                     for (parent, versions) in parents {
@@ -206,6 +198,11 @@ impl Upgrade {
                         .installed
                         .insert(installed);
                 }
+                Step::NotStated { package, installed } => {
+                    let v = packages.entry(package).or_default();
+                    v.installed.insert(installed);
+                    v.no_target = Some(VersionChange::Unknown);
+                }
             }
         }
         if packages.is_empty() {
@@ -216,17 +213,40 @@ impl Upgrade {
             .into_iter()
             .filter(|r| all_carried || !r.carried)
             .collect();
+        let targets: BTreeMap<&str, Option<String>> =
+            packages.iter().map(|(p, v)| (*p, v.target())).collect();
+        // An advisory the version to reach still has stays open: no one version fixes them all.
+        let closed_by_target = |package: &str, need: &Need| {
+            targets
+                .get(package)
+                .and_then(Option::as_deref)
+                .is_none_or(|v| need.is_met_by(v))
+        };
         // An advisory one row can fix is not one that stays open.
-        let fixable = counted
+        let closed: BTreeSet<&str> = counted
             .iter()
-            .filter(|r| !matches!(r.step, Step::NoFix { .. }));
-        let closes = distinct_advisories(fixable.map(|r| r.advisory.as_str()));
+            .filter(|r| match &r.step {
+                Step::Own { package, need } => closed_by_target(package, need),
+                Step::Parents(_) => true,
+                Step::NoFix { .. } | Step::NotStated { .. } => false,
+            })
+            .map(|r| r.advisory.as_str())
+            .collect();
+        let closes = closed.len();
+        let not_stated = distinct_advisories(
+            counted
+                .iter()
+                .filter(|r| matches!(r.step, Step::NotStated { .. }))
+                .map(|r| r.advisory.as_str())
+                .filter(|a| !closed.contains(a)),
+        );
         let all = distinct_advisories(counted.iter().map(|r| r.advisory.as_str()));
         let changes: Vec<VersionChange> = packages.values().filter_map(Versions::change).collect();
         Some(Upgrade {
             change: worst(&changes),
             closes,
-            open: all - closes,
+            open: all - closes - not_stated,
+            not_stated,
             moves: packages
                 .into_iter()
                 .map(|(package, v)| Move {
@@ -262,8 +282,9 @@ impl Upgrade {
         all_of(&named)
     }
 
-    /// The sentences after the group's action: how many advisories the upgrade closes, then the
-    /// major version sentence or the unknown one, when there is one to say.
+    /// The sentences after the group's action: how many advisories the upgrade closes and how many
+    /// name a patched version the inspection does not state, then the major version sentence or the
+    /// unknown one, when there is one to say.
     pub(crate) fn note(&self) -> String {
         use crate::report_export::counts_prose::noun;
         let advisories = |n: usize| noun(n, "advisory", "advisories");
@@ -275,6 +296,12 @@ impl Upgrade {
             said.push(format!(
                 "No upgrade closes its {} yet.",
                 advisories(self.open)
+            ));
+        }
+        if self.not_stated > 0 {
+            said.push(format!(
+                "Read {} for the patched version: this inspection does not state it.",
+                advisories(self.not_stated)
             ));
         }
         match self.change {
@@ -335,7 +362,8 @@ pub struct UpgradeJson {
 struct Versions<'a> {
     /// The installed versions. Empty text is a row that states none.
     installed: BTreeSet<&'a str>,
-    fixed: BTreeSet<&'a str>,
+    /// What each advisory needs.
+    needs: Vec<&'a Need>,
     /// The change of a package that is upgraded to a version nobody looked up.
     no_target: Option<VersionChange>,
 }
@@ -353,10 +381,7 @@ impl Versions<'_> {
     }
 
     fn target(&self) -> Option<String> {
-        self.fixed
-            .iter()
-            .max_by_key(|v| version_key(v))
-            .map(ToString::to_string)
+        one_version(self.needs.iter().copied())
     }
 
     /// How far the package moves. Every installed version is compared with the target, and a
@@ -366,13 +391,13 @@ impl Versions<'_> {
         let Some(target) = self.target() else {
             return self.no_target;
         };
-        let unread = |v: &&str| breaking_part(v).is_none();
+        let unread = |n: &&Need| breaking_part(&n.fixed).is_none();
         let mut changes: Vec<VersionChange> = self
             .installed
             .iter()
             .map(|from| change_between(from, &target))
             .collect();
-        if self.fixed.iter().any(unread) {
+        if self.needs.iter().any(unread) {
             changes.push(VersionChange::Unknown);
         }
         changes.extend(self.no_target);

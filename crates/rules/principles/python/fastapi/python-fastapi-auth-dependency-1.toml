@@ -8,12 +8,13 @@ kind = "decision_with_floor"
 security = true
 min_severity = "medium"
 inspectable = true
+# The text says critical when private data can be read or changed without a login.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "critical"
 default = true
 cwe = ["CWE-306"]
 verification = "grounded"
 qualifies = "Applies to FastAPI endpoints that change data or return data that isn't for everyone. The fault is an endpoint that nobody checks the caller of, or one with something that only looks like a check. Whether the check stands in a dependency, a middleware or the function itself is a free choice. A question about the loaded record, such as who owns it, belongs in the function. Coverage is by review of the code."
-# The text names critical, so a departure from the app's usual way can be critical too.
-deviation_ceiling = "critical"
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/dependencies/"

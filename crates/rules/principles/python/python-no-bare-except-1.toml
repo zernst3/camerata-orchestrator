@@ -6,11 +6,12 @@ layer = "language"
 enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
+# The text says high when a payment or an order is lost for good.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 qualifies = "Applies to `except:`, `except BaseException:` and `except Exception:`. The fault is an error that disappears or a step that counts as done although it failed. A broad handler that logs, raises or returns a failure is correct, and so is one around a call that the action doesn't need. Ruff's E722 and BLE001 find candidates. They don't know whether the caller notices the failure."
-# The text names high, so a departure from the app's usual way can be high too.
-deviation_ceiling = "high"
 
 [[sources]]
 url = "https://peps.python.org/pep-0008/#programming-recommendations"

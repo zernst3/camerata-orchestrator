@@ -6,11 +6,12 @@ layer = "universal"
 enforcement = "structured"
 kind = "decision_with_floor"
 inspectable = true
+# The text says high when the step left out is a check on money, stock or access.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 qualifies = "Applies to server code of any framework in which a workflow already has a function of its own: in a service, on a model, in a manager, a repository or a serializer. The fault is a handler, a view, a job or a task that does the same work itself and leaves out or changes a step. Where logic lives, how long handlers are and whether there is a service layer are free choices. Coverage is by review of the code; there is no mechanical check."
-# The text names high, so a departure from the app's usual way can be high too.
-deviation_ceiling = "high"
 
 [decision]
 question = "Where do the workflows of the app live, and does every way into a workflow run the same steps?"

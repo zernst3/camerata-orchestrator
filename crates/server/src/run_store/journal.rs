@@ -3,9 +3,10 @@
 //!
 //! A reply is "good" when the model finished (it was not cut off at the output limit) and the
 //! text holds a JSON object that parses. That is what every stage asks for, so a malformed or cut
-//! off reply is never stored as good and is asked again on a resume. A reply that parses but that
-//! a later step then rejects (no usable fix in it, no estimate in it) is set aside at the end of
-//! the attempt ([`quarantine_rejected`]) for the same reason.
+//! off reply is never stored as good and is asked again on a resume. (The one exception is the rule
+//! fit judge, which reads its reply item by item: one that holds a sound answer is good.) A reply
+//! that parses but that a later step then rejects (no usable fix in it, no estimate in it) is set
+//! aside at the end of the attempt ([`quarantine_rejected`]) for the same reason.
 //!
 //! A request is named by a digest of everything the model sees (model, system prompt, prompt,
 //! output limit, cache breakpoints, effort, temperature). The same request asked twice in one
@@ -261,7 +262,7 @@ impl CallOwner {
 
 /// The report-wide check a request belongs to, from its system prompt.
 fn report_check_of(req: &LlmRequest) -> Option<ReportCheck> {
-    static HEADS: OnceLock<[(ReportCheck, String); 2]> = OnceLock::new();
+    static HEADS: OnceLock<[(ReportCheck, String); 3]> = OnceLock::new();
     let system = req.system.as_deref()?;
     if system.starts_with(crate::onboard::clone_advisory::prompt::JUDGE_SYSTEM_PREFIX) {
         return Some(ReportCheck::CloneJudge);
@@ -272,6 +273,10 @@ fn report_check_of(req: &LlmRequest) -> Option<ReportCheck> {
                 (
                     ReportCheck::RuleFit,
                     head(crate::rule_fit::judge::system_prompt()),
+                ),
+                (
+                    ReportCheck::RuleFit,
+                    head(crate::rule_fit::judge::check_system_prompt()),
                 ),
                 (
                     ReportCheck::DuplicateCheck,
@@ -454,10 +459,13 @@ pub(crate) fn replays_on_resume(status: EntryStatus, kind: PartKind) -> bool {
 /// - group review: also the closed schema ([`Stage2Reply::parse`] or [`parse_rule_summary`]).
 /// - fix, detail: replayed whatever the parser says (see [`replays_on_resume`]); their own
 ///   stage reads a replayed reply entry by entry and re-asks only what it cannot read.
+/// - the rule fit judge (stored as "other"): read item by item, so a reply that holds one sound
+///   answer is usable, damaged, cut off or not ([`crate::rule_fit::reply::holds_an_answer`]).
 /// - tools, merge, export: no model call is stored under them.
 ///
 /// [`Stage2Reply::parse`]: crate::ai_audit::group_review::Stage2Reply::parse
-pub(crate) fn entry_replays(entry: &CallEntry, kind: PartKind) -> bool {
+pub(crate) fn entry_replays(file: &CallFile, entry: &CallEntry) -> bool {
+    let kind = file.kind;
     if replays_on_resume(entry.status, kind) {
         return true;
     }
@@ -473,19 +481,27 @@ pub(crate) fn entry_replays(entry: &CallEntry, kind: PartKind) -> bool {
         return false;
     };
     let reply = stored.replayed();
+    if file.check == Some(ReportCheck::RuleFit) {
+        return reply_is_good(kind, file.check, &reply);
+    }
     if kind == PartKind::Other {
         return !reply.truncated
             && crate::onboard::clone_advisory::prompt::find_verdict_object(&reply.text).is_some();
     }
-    reply_is_good(kind, &reply)
+    reply_is_good(kind, file.check, &reply)
 }
 
 /// True when a reply is one a resume may return again: finished, with a JSON object that parses.
 /// A group reviewer reply must also satisfy its closed schema ([`Stage2Reply::parse`]): the stage
 /// turns down a reply that does not, and replaying it on a resume would only be turned down again.
+/// A rule fit judge reply is good when it holds one sound answer, whatever is wrong with the rest:
+/// the judge keeps each answer on its own and asks again only for the others, in a smaller call.
 ///
 /// [`Stage2Reply::parse`]: crate::ai_audit::group_review::Stage2Reply::parse
-fn reply_is_good(kind: PartKind, resp: &LlmResponse) -> bool {
+fn reply_is_good(kind: PartKind, check: Option<ReportCheck>, resp: &LlmResponse) -> bool {
+    if check == Some(ReportCheck::RuleFit) {
+        return crate::rule_fit::reply::holds_an_answer(&resp.text);
+    }
     let parses = !resp.truncated
         && crate::ai_audit::extract_json_object(&resp.text)
             .is_some_and(|json| serde_json::from_str::<serde_json::Value>(json).is_ok());
@@ -563,11 +579,10 @@ struct FreshCall {
 /// stored but a resume would ask again (rejected, unusable) only when the request has no good one,
 /// so a bad first attempt never comes before a good later one.
 fn replayable_slots(file: &CallFile, rerun: bool) -> Vec<usize> {
-    let kind = file.kind;
     let good: Vec<usize> = file
         .entries
         .iter()
-        .filter(|(_, e)| entry_replays(e, kind) && e.response.is_some())
+        .filter(|(_, e)| entry_replays(file, e) && e.response.is_some())
         .map(|(s, _)| *s)
         .collect();
     if rerun && good.is_empty() {
@@ -867,7 +882,7 @@ fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmRes
     let entry = match result {
         Ok(resp) => CallEntry {
             attempt: 0,
-            status: if reply_is_good(call.kind, resp) {
+            status: if reply_is_good(call.kind, call.check, resp) {
                 EntryStatus::Done
             } else {
                 EntryStatus::Unusable
@@ -877,7 +892,7 @@ fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmRes
             error: None,
             class: None,
             cost_usd: resp.cost_usd.unwrap_or(0.0),
-            reason: unusable_reason(call.kind, resp),
+            reason: unusable_reason(call.kind, call.check, resp),
             output_path: call.asked_schema.then(|| {
                 if crate::llm::structured_output_used(true, &resp.backend, &resp.model) {
                     "schema"
@@ -914,8 +929,12 @@ fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmRes
 
 /// Why a reply that came back is not a good one, or `None` for a good one: cut off at the output
 /// limit (with the tokens it was billed for), or holding no JSON object that parses.
-fn unusable_reason(kind: PartKind, resp: &LlmResponse) -> Option<String> {
-    if reply_is_good(kind, resp) {
+fn unusable_reason(
+    kind: PartKind,
+    check: Option<ReportCheck>,
+    resp: &LlmResponse,
+) -> Option<String> {
+    if reply_is_good(kind, check, resp) {
         return None;
     }
     Some(if resp.truncated {
@@ -926,6 +945,8 @@ fn unusable_reason(kind: PartKind, resp: &LlmResponse) -> Option<String> {
         )
     } else if kind == PartKind::GroupReview {
         "the reply is not a group reviewer reply that fits the closed schema".to_string()
+    } else if check == Some(ReportCheck::RuleFit) {
+        "the reply held no answer that can be read".to_string()
     } else {
         "the reply held no JSON object that parses".to_string()
     })
@@ -1886,8 +1907,8 @@ fn all_call_files(store: &RunStore) -> Vec<CallFile> {
 /// pass that failed for a CONTENT reason (the reply parsed but held nothing usable) is the case:
 /// its replies are marked rejected. A scan pass names the files it did not review, so only the
 /// calls over those files are set aside; every other stage is set aside as a whole for the repo,
-/// with the failed part named as the reason. The fix and detail stages, and the clone judge, are
-/// NOT set aside here: each of their replies was marked at the point of rejection
+/// with the failed part named as the reason. The fix and detail stages, the clone judge and the
+/// rule fit judge are NOT set aside here: each of their replies was marked at the point of rejection
 /// ([`reject_reply`]), with its reason, and a reply with an accepted entry in it stays good.
 pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) {
     let rejected: Vec<&FinishFailure> = failures
@@ -1913,7 +1934,9 @@ pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) 
             // its calls are never set aside by another stage's failure. (A file written before
             // owners were recorded has none and keeps the blanket set-aside.)
             !(file.kind == PartKind::Other
-                && (f.per_reply_rejections || file.owner == Some(CallOwner::CloneJudge)))
+                && (f.per_reply_rejections
+                    || file.owner == Some(CallOwner::CloneJudge)
+                    || file.check == Some(ReportCheck::RuleFit)))
                 && PartKind::of_pass_name(&f.pass) == file.kind
                 && (f.repo.is_empty() || file.repo.is_empty() || f.repo == file.repo)
                 && (file.kind != PartKind::Scan
@@ -1962,7 +1985,7 @@ pub(crate) fn count_calls(store: &RunStore) {
                     p.kind == file.kind
                         && (p.repo == file.repo || (file.repo.is_empty() && single_repo))
                 }) {
-                    if entry_replays(entry, file.kind) {
+                    if entry_replays(file, entry) {
                         part.calls_done += 1;
                     } else {
                         part.calls_not_done += 1;

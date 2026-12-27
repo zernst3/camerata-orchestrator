@@ -8,10 +8,11 @@ kind = "decision_with_floor"
 security = true
 min_severity = "medium"
 inspectable = true
+# The text says critical when private data or an administrator's work is open without a login.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "critical"
 default = true
 verification = "grounded"
-# The text names critical, so a departure from the app's usual way can be critical too.
-deviation_ceiling = "critical"
 
 [[sources]]
 url = "https://docs.nestjs.com/guards"

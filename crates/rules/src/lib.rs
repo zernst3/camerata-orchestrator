@@ -6491,6 +6491,21 @@ mod tests {
                  of by the axis the rule actually decides"
             );
         }
+
+        // The same near-miss (where authn is declared, not fetch/authz order), so these two inherit
+        // nothing either. Their ceiling comes from their own text, which calls private data that is
+        // open without a login critical (owner decision of 2026-12-26). The spine rules' "high" here
+        // would mean that somebody took them for mirrors.
+        for id in [
+            "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
+            "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
+        ] {
+            assert_eq!(
+                ceiling(id).as_deref(),
+                Some("critical"),
+                "{id} is no mirror; its ceiling is the highest severity its own text names"
+            );
+        }
     }
 
     /// A rule that mirrors no spine rule can still name high itself: requests that share one
