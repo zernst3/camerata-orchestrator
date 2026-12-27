@@ -1,5 +1,5 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 9
+version = 10
 title = "A privileged change (a role, a permission, a balance, an action on somebody else's account) leaves a lasting record of who did it"
 domain = "sql"
 # Also for a document database (#1735): a privileged change leaves the same record there.
