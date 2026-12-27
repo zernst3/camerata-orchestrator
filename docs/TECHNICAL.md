@@ -4787,6 +4787,10 @@ the same two tiers:
   since counts. A row the next inspection of the project finds more severe than the last one that
   had it is marked the same way when the inspection is added (`mark_raised_since`): decisions
   outlive an inspection. Check 24 refuses a package whose rows an export would still move.
+  A fault that the text of a rule with several accepted ways names itself (`finder-named-fault`) is a
+  defect here too: loading, a ruling on the standard and the export give it the rule's own limits and
+  never the ceiling of a departure, so a rule's minimum raises it and leaves the departure beside it
+  alone (`crates/server/tests/package_named_fault_e2e.rs`).
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a
