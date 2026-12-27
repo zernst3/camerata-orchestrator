@@ -317,21 +317,17 @@ fn one_taken_back_while_it_is_on_its_way_is_taken_back_in_the_store_too() {
         read(&queue, &store);
         queue.keep_ask(&group(IGNORED, &[("a", ""), ("b", "")]));
         read(&queue, &store);
-        store.holding.set(!refused);
+        store.holding.set(true);
         store.refuses.set(refused.then_some("Not now."));
         let mut run = Box::pin(queue.send(&store, str::to_string));
-        if !refused {
-            assert!(step(&mut run).is_none(), "it is out");
-            assert!(queue.undo_ask(GROUP).is_some());
-            store.holding.set(false);
-        }
+        assert!(step(&mut run).is_none(), "it is out");
+        assert!(queue.undo_ask(GROUP).is_some());
+        store.holding.set(false);
         let out = step(&mut run).expect("answered");
         drop(run);
-        if refused {
-            press_take_back(&queue);
-        } else {
-            assert!(out.stored_any);
-        }
+        assert_eq!(out.stored_any, !refused);
+        assert!(said(&queue).is_empty() && out.told.is_empty());
+        assert_eq!(held(&queue).is_empty(), refused, "an export is told");
         store.refuses.set(None);
         rounds(&queue, &store);
         assert_eq!((store.holds("a").0, store.holds("b").0), (None, None));
@@ -401,15 +397,17 @@ fn a_waiting_group_decision_leaves_a_row_with_a_decision_of_its_own_alone() {
 /// one that waits on the row by then.
 #[test]
 fn a_waiting_decision_replaces_the_earlier_one_its_screen_showed() {
-    let (queue, store) = (DecisionQueue::default(), Store::default());
-    store.stale.set(Some("dec-now"));
-    read(&queue, &store);
-    let mut req = decide_on("a", DecisionState::Confirmed);
-    req.replaces = Some("dec-shown".into());
-    assert!(queue.keep(&req, true));
-    rounds(&queue, &store);
-    let posts = store.posts.borrow();
-    assert_eq!(posts[0].replaces.as_deref(), Some("dec-shown"));
+    for sent in [true, false] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        store.stale.set(Some("dec-now"));
+        read(&queue, &store);
+        let mut req = decide_on("a", DecisionState::Confirmed);
+        req.replaces = Some("dec-shown".into());
+        assert!(queue.keep(&req, sent));
+        rounds(&queue, &store);
+        let posts = store.posts.borrow();
+        assert_eq!(posts[0].replaces.as_deref(), Some("dec-shown"));
+    }
 }
 
 /// A group of 5,000 rows among 30,000 records: taking it back, and deciding a refused one again,

@@ -218,17 +218,17 @@ impl DecisionTransport for Store {
         if self.no_rows.get() {
             return Err(OpError::NoRows("no inspection yet".into()));
         }
+        poll_fn(|_| match self.holding.get() {
+            true => Poll::Pending,
+            false => Poll::Ready(()),
+        })
+        .await;
         if let Some(message) = self.refuses.get() {
             return Err(OpError::Refused {
                 status: 422,
                 message: message.into(),
             });
         }
-        poll_fn(|_| match self.holding.get() {
-            true => Poll::Pending,
-            false => Poll::Ready(()),
-        })
-        .await;
         match self.next.take() {
             Fate::Answered => self.take(req),
             Fate::AnswerLost => {
