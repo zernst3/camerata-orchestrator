@@ -33,9 +33,8 @@ fn results() -> Element {
 }
 
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+    while turns.next(vdom).await {
         let _ = vdom.render_immediate_to_vec();
     }
 }

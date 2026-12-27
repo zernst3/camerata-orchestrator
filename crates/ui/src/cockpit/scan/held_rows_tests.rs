@@ -314,9 +314,8 @@ fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
 /// Let the screen's tasks and effects run. The machine may be busy, so the time given is a floor
 /// four times over, not a tight bound.
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms * 4);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms * 4));
+    while turns.next(vdom).await {
         note_listeners(&vdom.render_immediate_to_vec());
     }
 }
@@ -1186,9 +1185,8 @@ fn note_tours(m: &dioxus::dioxus_core::Mutations, tours: &mut Vec<(String, Eleme
 }
 
 async fn pump_tours(vdom: &mut VirtualDom, ms: u64, tours: &mut Vec<(String, ElementId)>) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms * 4);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms * 4));
+    while turns.next(vdom).await {
         let m = vdom.render_immediate_to_vec();
         note_listeners(&m);
         note_tours(&m, tours);

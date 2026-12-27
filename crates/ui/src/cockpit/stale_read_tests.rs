@@ -150,9 +150,8 @@ fn note(m: &Mutations) {
 }
 
 async fn pump(vdom: &mut VirtualDom, time: Duration) {
-    let until = tokio::time::Instant::now() + time;
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(time);
+    while turns.next(vdom).await {
         note(&vdom.render_immediate_to_vec());
     }
 }

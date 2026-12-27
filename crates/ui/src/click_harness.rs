@@ -34,6 +34,35 @@ pub(crate) fn pick_next(folder: &str) {
     });
 }
 
+/// The turns a test gives a page: at least one, for the time asked, and then until the page has
+/// nothing left to do by itself. On a busy machine the time can be over before the first turn, or
+/// between a redraw and the effects that follow it; a press that was not handled yet then looks
+/// like a press that did nothing. An answer still on its way from a server is no work of the page:
+/// a test waits for what it shows.
+pub(crate) struct PageTurns {
+    until: tokio::time::Instant,
+    idle: bool,
+}
+
+impl PageTurns {
+    pub(crate) fn over(time: Duration) -> Self {
+        Self {
+            until: tokio::time::Instant::now() + time,
+            idle: false,
+        }
+    }
+
+    /// Wait for the page's next work, which the caller then draws. False when the turns are over.
+    pub(crate) async fn next(&mut self, vdom: &mut VirtualDom) -> bool {
+        if self.idle && tokio::time::Instant::now() >= self.until {
+            return false;
+        }
+        let work = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+        self.idle = work.is_err();
+        true
+    }
+}
+
 /// A mounted component and what it drew: its click listeners and its `data-control` and `data-test`
 /// marks, and `tab:<name>` and `chip:<name>` for its `data-tab` and `data-chip`.
 pub(crate) struct Mounted {
@@ -88,11 +117,10 @@ impl Mounted {
         }
     }
 
+    /// Let the page work for `ms` ([`PageTurns`]).
     pub(crate) async fn pump(&mut self, ms: u64) {
-        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-        while tokio::time::Instant::now() < until {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
+        let mut turns = PageTurns::over(Duration::from_millis(ms));
+        while turns.next(&mut self.vdom).await {
             let edits = self.vdom.render_immediate_to_vec();
             self.take(&edits);
         }
