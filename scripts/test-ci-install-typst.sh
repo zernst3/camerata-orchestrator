@@ -7,8 +7,12 @@
 #
 #   scripts/test-ci-install-typst.sh
 #
+# The tries of the download are the one thing that runs the real curl, against a server on this
+# machine that fails twice before it answers.
+#
 # Leaves nothing behind. Kept to bash 3.2 (macOS).
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 SCRIPT="${1:-$(cd "$(dirname "$0")" && pwd)/ci-install-typst.sh}"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -77,6 +81,70 @@ grep -q "$(sha_of "$T/arm.tar.xz")" "$T/out" || fail "the failure does not show 
 
 run unknown-cpu riscv64 "$T/arm.tar.xz" "x"
 [ "$status" -ne 0 ] || fail "exit 0 on a CPU with no pinned build"
+
+# A try that fails is made again, whatever the failure: a connection dropped with no answer, and a
+# connection that stands still.
+cat > "$T/server.py" <<'SERVER'
+import http.server
+import os
+import sys
+import time
+
+archive, port_file, kind = sys.argv[1:4]
+tries = 0
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        global tries
+        tries += 1
+        if tries <= 2:
+            if kind == "still":
+                time.sleep(3)
+            self.close_connection = True
+            return
+        body = open(archive, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file + ".new", "w") as f:
+    f.write(str(server.server_address[1]))
+os.rename(port_file + ".new", port_file)
+server.serve_forever()
+SERVER
+mkdir -p "$T/real-bin"
+REAL_CURL="$(command -v curl)"
+cat > "$T/real-bin/curl" <<'STUB'
+#!/usr/bin/env bash
+# The real curl with its own retry, asking the server of the test in place of github.com.
+args=()
+for a in "$@"; do args+=("${a/https:\/\/github.com/http://127.0.0.1:$STUB_PORT}"); done
+exec "$REAL_CURL" --noproxy '*' "${args[@]}"
+STUB
+chmod +x "$T/real-bin/curl"
+for kind in dropped still; do
+  scenario="tries-again-$kind"
+  rm -rf "$T/installed" "$T/port"
+  mkdir -p "$T/installed"
+  python3 "$T/server.py" "$T/x86.tar.xz" "$T/port" "$kind" &
+  server=$!
+  while [ ! -s "$T/port" ] && kill -0 "$server" 2> /dev/null; do sleep 0.1; done
+  CI_TYPST_ARCH=x86_64 CI_TYPST_SHA256="$(sha_of "$T/x86.tar.xz")" CI_TYPST_BIN_DIR="$T/installed" \
+    CI_TYPST_TRY_SECS=1 CI_TYPST_RETRY_WAIT_SECS=1 STUB_PORT="$(cat "$T/port")" \
+    REAL_CURL="$REAL_CURL" PATH="$T/real-bin:$PATH" bash "$SCRIPT" > "$T/out" 2>&1
+  status=$?
+  kill "$server" 2> /dev/null
+  wait "$server" 2> /dev/null
+  [ "$status" -eq 0 ] || fail "exit $status after two failed tries, want 0"
+  [ -x "$T/installed/typst" ] || fail "typst was not installed after two failed tries"
+done
 
 # --print-pins prints the pins for a CPU as shell assignments and downloads nothing. Other scripts
 # (the clean-container inspection) read the pins through it, so a change to how this file holds
