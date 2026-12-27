@@ -12,11 +12,13 @@
 //!    front of a word or a bracket are code (`...args`), and dots that are in the file are matched
 //!    by the first two forms. Such a quote has to stand close to the cited line.
 //!
-//! The parts of the last two forms have to belong to one statement ([`super::one_statement`]). Of
-//! several places the one nearest to the cited line wins.
+//! The parts of the last two forms have to belong to one statement ([`super::one_statement`]), and
+//! the gap between two of them may leave out nothing that turns the meaning of the second one
+//! ([`super::gap`]). Of several places the one nearest to the cited line wins.
 
 use std::ops::Range;
 
+use super::gap::{ends_in_gap, hides_a_turn};
 use super::one_statement::{is_one_statement, Line, Role};
 use super::{normalise, IndexedFile, EVIDENCE_WINDOW_LINES};
 use crate::ai_audit::MIN_CONTAINED_SNIPPET;
@@ -103,13 +105,16 @@ impl FlatText {
 
     /// Whether the parts of a quote, given by their bytes, belong to one statement.
     fn are_of_one_statement(&self, parts: &[Range<usize>]) -> bool {
-        // On one line there is no indentation to go by, only the sign that something ended.
-        let ends_on_a_line = parts.windows(2).any(|two| {
-            self.line_at(two[0].end - 1) == self.line_at(two[1].start)
-                && ends_in_gap(
-                    &self.text[two[0].clone()],
-                    &self.text[two[0].end..two[1].start],
-                )
+        // On one line there is no indentation to go by, only the signs in the gap.
+        let is_broken = parts.windows(2).any(|two| {
+            let line = self.line_at(two[1].start);
+            if self.line_at(two[0].end - 1) != line {
+                // Of a gap over several lines only what the last one begins with is read.
+                return hides_a_turn("", &self.text[self.start_of(line)..two[1].start]);
+            }
+            let part = &self.text[two[0].clone()];
+            let gap = &self.text[two[0].end..two[1].start];
+            ends_in_gap(part, gap) || hides_a_turn(part, gap)
         });
         let [first, .., last] = parts else {
             return true;
@@ -138,7 +143,7 @@ impl FlatText {
                 indent: self.indents[line - 1],
                 role: role(line),
             });
-        !ends_on_a_line && is_one_statement(lines)
+        !is_broken && is_one_statement(lines)
     }
 
     /// The bytes where `part` starts, in order, for each place of it `within` these bytes.
@@ -231,23 +236,6 @@ impl FlatText {
             on_one_line: false,
         }
     }
-}
-
-/// Whether what the quoted `part` is in ends inside the `gap` after it on the same line: at a
-/// semicolon, or at a brace that closes something the part opened, or a block after a part that
-/// left nothing open. The brace of a field inside an open call ends nothing.
-fn ends_in_gap(part: &str, gap: &str) -> bool {
-    let step = |c: char| match c {
-        '(' | '[' | '{' => 1_i32,
-        ')' | ']' | '}' => -1,
-        _ => 0,
-    };
-    let quoted = part.chars().fold(0, |open, c| (open + step(c)).max(0));
-    let mut open = quoted;
-    gap.chars().any(|c| {
-        open += step(c);
-        c == ';' || (c == '}' && (quoted == 0 || open < quoted))
-    })
 }
 
 /// Whether `text`, normalised, says enough to be looked for in a whole file.
