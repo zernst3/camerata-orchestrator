@@ -79,6 +79,11 @@ fn two_runs_with_other_settings_are_no_baseline() {
             "app and server compared (off and on)",
         ),
         (
+            "app_and_server_nothing_to_compare",
+            json!(true),
+            "app and server compared (off and nothing to compare)",
+        ),
+        (
             "compare_app_and_database",
             json!(true),
             "app and database compared (off and on)",

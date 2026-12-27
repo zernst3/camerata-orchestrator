@@ -28,11 +28,6 @@ fn sent_on(file: &str, line: usize, server: &str) -> Confirmed {
     one
 }
 
-fn worked_out(mut one: Confirmed) -> Confirmed {
-    one.difference.worked_out_from = Some(3);
-    one
-}
-
 #[test]
 fn rows_of_different_servers_are_never_merged() {
     let rows = rows_of(vec![
@@ -73,28 +68,23 @@ fn what_the_app_sends_and_what_it_reads_are_two_rows() {
 }
 
 #[test]
-fn each_call_has_its_line_and_the_doubt_about_the_server_is_said_once() {
+fn each_call_has_its_line_and_nothing_is_said_of_how_the_server_was_found() {
     let line = |n: usize| {
         format!(
-            "\n- `GET /things` in `src/a.ts`, line {n}: `due_on` and `dueOn` (`things.js`, line 1)"
+            "\n- `GET /things` in `src/a.ts`, line {n}: `due_on` and `dueOn` (`things.js`, line 1)\n"
         )
     };
-    let words = "worked out from the other calls of the app";
-    let all = [1, 2, 3].map(|n| worked_out(read_on("src/a.ts", n, API)));
+    let all = [1, 2, 3].map(|n| {
+        let mut one = read_on("src/a.ts", n, API);
+        one.difference.worked_out_from = (n != 2).then_some(3);
+        one
+    });
     let text = rows_of(all.to_vec()).remove(0).detail;
     for n in [1, 2, 3] {
-        assert!(text.contains(&format!("{}\n", line(n))), "{text}");
+        assert!(text.contains(&line(n)), "{text}");
     }
-    assert_eq!(text.matches(words).count(), 1, "{text}");
+    assert!(!text.contains("worked out"), "{text}");
     assert!(text.contains("One such line usually changes all of them"));
-    // Only one of them: its line has a mark.
-    let mut some = all.to_vec();
-    some[0].difference.worked_out_from = None;
-    some[2].difference.worked_out_from = None;
-    let text = rows_of(some).remove(0).detail;
-    assert!(text.contains(&format!("{} *\n", line(2))), "{text}");
-    assert!(text.contains(&format!("{}\n", line(3))), "{text}");
-    assert_eq!(text.matches(words).count(), 1, "{text}");
 }
 
 /// The first call decides where the row stands and nothing about which row it is.

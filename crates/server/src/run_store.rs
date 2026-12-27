@@ -326,6 +326,11 @@ pub struct ModelsRecord {
     /// [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_server`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_server: bool,
+    /// Set when that was switched on and the code showed nothing to compare: then
+    /// `compare_app_and_server` is off again, because nothing was compared, and a resume still
+    /// looks. Written only when it is so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_and_server_nothing_to_compare: bool,
     /// Whether the run compares the app with its database (#1776). Written only when it is on.
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -378,6 +383,7 @@ impl ModelsRecord {
                 == crate::ai_audit::agent_finder::FinderChoice::Agent
                 && controls.review.finder_rule_index,
             compare_app_and_server: controls.compares_app_and_server(),
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: controls.compare_app_and_database,
         }
     }
@@ -480,7 +486,7 @@ impl ModelsRecord {
         &self,
         controls: &mut crate::cost_cap::RunControls,
     ) -> Option<String> {
-        let recorded = self.compare_app_and_server;
+        let recorded = self.compare_app_and_server || self.app_and_server_nothing_to_compare;
         let differs = controls.compares_app_and_server() != recorded;
         controls.compare_app_and_server = recorded;
         differs.then(|| {
@@ -2001,6 +2007,24 @@ impl RunStore {
         controls: &mut crate::cost_cap::RunControls,
     ) -> Option<String> {
         self.record().models.hold_compare_app_and_database(controls)
+    }
+
+    /// Save whether a run that compares the app with its server had something to compare (#1776), as
+    /// its `report` says. A run with the comparison switched off keeps its record, and so does one
+    /// whose record cannot be written now.
+    pub fn note_app_and_server_compared(&self, report: &crate::onboard::ScanReport) {
+        let compared = crate::app_server::stage::had_something_to_compare(report);
+        {
+            let models = &mut self.lock_state().record.models;
+            if !(models.compare_app_and_server || models.app_and_server_nothing_to_compare) {
+                return;
+            }
+            models.compare_app_and_server = compared;
+            models.app_and_server_nothing_to_compare = !compared;
+        }
+        if let Err(e) = self.persist() {
+            tracing::warn!(error = %e, "the run's record keeps the comparison as it began");
+        }
     }
 
     /// Save which of the other comparisons of two ends a new run makes (#1808). Nothing is written

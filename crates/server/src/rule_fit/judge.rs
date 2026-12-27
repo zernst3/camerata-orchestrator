@@ -15,7 +15,8 @@
 //!
 //! 1. **Propose** ([`system_prompt`]). For each id: the id, its category, up to
 //!    [`super::SAMPLE_ROWS`] of its findings (headline and explanation, clipped) and at most
-//!    [`super::SHORTLIST_SIZE`] library rules (id, title, summary). Ten ids keep a call near eleven
+//!    [`super::SHORTLIST_SIZE`] library rules (id, title, summary), and one more in an app
+//!    that is compared with its server. Ten ids keep a call near eleven
 //!    thousand input tokens and its reply under a thousand, the size at which every numbered item
 //!    comes back answered; the duplicate check asks twenty at a time, of items a third the size.
 //! 2. **Check** ([`check_system_prompt`]). For each id with a proposed rule: every one of its
@@ -60,10 +61,7 @@
 
 use super::reply::{CORRECT, COVERED, NOT_COVERED, UNSURE};
 use super::rounds::{self, Asker};
-use super::{
-    not_judged, FitBy, FitOutcome, JudgeItem, ListedRule, RuleFitBlock, RuleFitDecision,
-    SHORTLIST_SIZE,
-};
+use super::{not_judged, FitBy, FitOutcome, JudgeItem, ListedRule, RuleFitBlock, RuleFitDecision};
 use crate::ai_audit::stage_batch::{StageCtx, StageFeedback, StageMode, StageSettings};
 use crate::ai_audit::{stage_model, UsageMeter};
 use crate::llm::{LlmPort, LlmRequest, LlmResponse};
@@ -208,7 +206,7 @@ fn item_text(n: usize, item: &JudgeItem) -> String {
         ));
     }
     out.push_str("Rules:\n");
-    for rule in item.rules.iter().take(SHORTLIST_SIZE) {
+    for rule in &item.rules {
         out.push_str(&format!(
             "  {}: {} | {}\n",
             rule.id,
@@ -367,17 +365,44 @@ impl Asked {
     /// model asks again, so a stored decision never names a model that did not give it. So is the
     /// rule a check is about, and `named`, the unlisted rules the reply before named: the answer
     /// is read beside them. `question` is the number of a question about the same items as one
-    /// before it whose reply is stored: that reply is no answer to this one.
+    /// before it whose reply is stored: that reply is no answer to this one. The rules listed for
+    /// each item are part of it too: that no rule fits is said of the rules that were shown.
     pub(super) fn key(
         &self,
         model: &str,
         named: &std::collections::BTreeMap<String, String>,
         question: Option<u32>,
     ) -> String {
+        self.key_of(model, named, question, true)
+    }
+
+    /// The key a run of an older build filed the same call under: without the listed rules, and
+    /// without the number of the question.
+    pub(super) fn older_key(
+        &self,
+        model: &str,
+        named: &std::collections::BTreeMap<String, String>,
+    ) -> String {
+        self.key_of(model, named, None, false)
+    }
+
+    fn key_of(
+        &self,
+        model: &str,
+        named: &std::collections::BTreeMap<String, String>,
+        question: Option<u32>,
+        with_lists: bool,
+    ) -> String {
         let mut parts = vec![model.to_string()];
         let round = match self {
             Self::Rules(items) => {
                 parts.extend(items.iter().map(|i| i.id.id.clone()));
+                if with_lists {
+                    parts.extend(items.iter().map(|i| {
+                        let rules: Vec<&str> = i.rules.iter().map(|r| r.id.as_str()).collect();
+                        format!("listed {}", rules.join(" "))
+                    }));
+                }
                 "rule-fit"
             }
             Self::Checks(checks) => {
