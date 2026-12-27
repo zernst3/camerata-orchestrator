@@ -4001,6 +4001,9 @@ pub async fn audit_repos_with_llm_controlled(
                     let prior_commit = effective_prior.and_then(|m| m.commits.get(spec)).cloned();
                     let mut carried = part.carried.clone();
                     crate::scan_cache::mark_carried(&mut carried, prior_commit.as_deref());
+                    // The rules that settle a severity are code, not a question to the model, so a
+                    // kept row takes what they give it today (#1839).
+                    let mut settled = crate::ai_audit::settle_kept_rows(&mut carried);
                     incremental_carry.add_repo(
                         part.changed.len(),
                         part.unchanged_count,
@@ -4016,6 +4019,14 @@ pub async fn audit_repos_with_llm_controlled(
                             .and_then(|m| m.commits.get(spec))
                             .map(String::as_str),
                     );
+                    settled += crate::ai_audit::settle_kept_rows(&mut about_the_repo);
+                    if settled > 0 {
+                        let findings = if settled == 1 { "finding" } else { "findings" };
+                        notes.push(format!(
+                            "{spec}: {settled} {findings} kept from the earlier inspection took \
+                             the severity that today's rules give"
+                        ));
+                    }
                     let earlier = earlier_rules::EarlierRules::of(effective_prior, spec, &part);
                     if let Some((jstore, jid)) = job {
                         // Carried findings are real results for this run — surface them in the
