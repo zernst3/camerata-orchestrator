@@ -22,6 +22,8 @@
 //! - two secrets off the same line are one only when both quotes show the same credential, or when
 //!   the reviewer's quote holds the check's line and no other place of the check; two quotes that
 //!   show different ones are not joined here on the same line either;
+//! - the engine's own row about a place that departs is no row of a check for a fault that the rule's
+//!   text names, and neither is a check's row that is already one with it;
 //! - rows whose detectors named different objects stay apart off the same line;
 //! - a row held for review is never joined to an asserted one
 //!   ([`crate::ai_audit::kinds_merge_compatible`]).
@@ -31,15 +33,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::collapse::UnionFind;
 use super::mapping::is_external_tool_row;
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_BUSINESS_CAPTURE, FINDER_END_LINE_CAPTURE, FINDER_START_LINE_CAPTURE,
-    FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
+    FINDER_BUSINESS_CAPTURE, FINDER_END_LINE_CAPTURE, FINDER_NAMED_FAULT_CAPTURE,
+    FINDER_START_LINE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
 };
 use crate::ai_audit::{
     credential_fingerprints, dedup_snippet_key, finding_origin, is_secret_rule,
     kind_actionability_rank, kinds_merge_compatible, normalized_capture_values, same_credential,
     shared_captured_object, title_and_explanation, told_line, Origin, HEADLINE_SEP,
 };
-use crate::conventions::row_range;
+use crate::conventions::{is_engine_departure, is_named_fault_of, row_range};
 use crate::onboard::evidence_check::{
     is_marked_model_written, quoted_lines, EVIDENCE_WINDOW_LINES,
 };
@@ -54,6 +56,9 @@ pub(crate) const REVIEWER_WORDS_CAPTURES: &[&str] = &[
     FINDER_WHY_CAPTURE,
     FINDER_BUSINESS_CAPTURE,
     FINDER_UNSURE_WHY_CAPTURE,
+    // That the rule's text names the fault. The engine's row about a departing place is told apart
+    // from such a fault, and a check's row that is one with it is no deviation either.
+    FINDER_NAMED_FAULT_CAPTURE,
 ];
 
 fn is_reviewers(f: &Finding) -> bool {
@@ -198,10 +203,15 @@ pub(super) fn join_checks_and_reviewers(
         reviewers.sort_by_key(|&i| (!on_a_line(i), findings[i].line, i));
         let mut with_check: HashSet<usize> = checks.iter().map(|&i| uf.find(i)).collect();
         let mut with_reviewer: HashSet<usize> = reviewers.iter().map(|&i| uf.find(i)).collect();
+        let mut with_note: HashSet<usize> = (checks.iter())
+            .filter(|&&i| is_engine_departure(&findings[i]))
+            .map(|&i| uf.find(i))
+            .collect();
         for r in reviewers {
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::CollapseFollower);
             let root = uf.find(r);
+            let is_named = is_named_fault_of(&findings[r], &findings[r].rule_id);
             if with_check.contains(&root) {
                 continue;
             }
@@ -224,12 +234,18 @@ pub(super) fn join_checks_and_reviewers(
             let about = candidates.iter().copied().find(|&i| {
                 let (check, reviewers) = (&findings[i], &findings[r]);
                 let shown_alone = quoted_checks == 1 && quote.shows(check, reviewers);
-                !with_reviewer.contains(&uf.find(i))
+                let root = uf.find(i);
+                !with_reviewer.contains(&root)
+                    && !(is_named && with_note.contains(&root))
                     && quote.allows(check, reviewers, from)
                     && is_one_problem(check, reviewers, shown_alone)
             });
             if let Some(check) = about {
+                let has_note = with_note.contains(&uf.find(check));
                 uf.union(check, r);
+                if has_note {
+                    with_note.insert(uf.find(check));
+                }
                 with_check.insert(uf.find(check));
                 with_reviewer.insert(uf.find(check));
             }
