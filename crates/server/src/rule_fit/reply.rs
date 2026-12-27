@@ -6,7 +6,8 @@
 //! that names a rule it was not shown costs that item alone, never its neighbours. Nothing is
 //! guessed: an item with no usable answer is [`ItemAnswer::Open`], one that names a rule it was
 //! not shown is [`ItemAnswer::Unlisted`] and one with two answers that do not agree is
-//! [`ItemAnswer::Twice`]. The caller asks about all three once more.
+//! [`ItemAnswer::Twice`]. The caller asks about all three once more, and about the last two a third
+//! time, alone.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -72,14 +73,14 @@ pub(crate) struct ReadReply {
 }
 
 impl ReadReply {
-    /// Why the reply is of no use at all: every item is open or has two answers that do not agree.
-    /// `None` when it settles an item, and when it names a rule that was not listed: that says
-    /// something, and the next reply is read beside it.
+    /// Why the reply is of no use at all: every item is open. `None` when it settles an item, and
+    /// when it names a rule that was not listed or gives two answers that do not agree: that says
+    /// something, and which question follows depends on it, so a resume has to find it.
     pub(crate) fn settles_nothing(&self) -> Option<String> {
         if self
             .answers
             .iter()
-            .any(|a| !matches!(a, ItemAnswer::Open(_) | ItemAnswer::Twice))
+            .any(|a| !matches!(a, ItemAnswer::Open(_)))
         {
             return None;
         }

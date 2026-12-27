@@ -5,8 +5,11 @@
 //!
 //! * The items it gave no usable answer for (damaged, left out, a rule that was not listed, two
 //!   answers that do not agree) are asked about once more, in a call of their own that holds only
-//!   them. What that second call leaves open too stays not judged. The one exception is an item
-//!   that names the same unlisted rule both times: it has said that none of the listed ones fits.
+//!   them. An item that names the same unlisted rule both times has said that none of the listed
+//!   ones fits. One that the second reply answered, but not usably (another unlisted rule, or two
+//!   answers that do not agree), is asked about a third and last time, alone in its call: one name
+//!   without a decision leaves the whole run incomplete. What is open after that stays not judged,
+//!   and so does an item the second reply damaged or left out.
 //! * The rules it proposed are checked against their full text, in one call about them all. An id
 //!   is filed under a rule only by such a check. A check is read and asked again like any call.
 //!
@@ -73,8 +76,15 @@ struct Call {
     /// asking again is a request of its own: a batch of an unchanged request is answered from the
     /// run's store with the reply that was no use.
     ask: u32,
-    /// Whether what the reply leaves open may be asked about once more.
-    may_ask_again: bool,
+    /// How many kept replies about these items this one follows, those of an earlier attempt
+    /// included. A reply of no use at all is not kept, so it doesn't count: a resume, which knows
+    /// only the kept ones, puts the same questions together.
+    turn: u32,
+    /// The number of this question ([`Asked::key`]), where the items alone don't tell it from the
+    /// one before.
+    question: Option<u32>,
+    /// How many replies in a row before this one this attempt paid for.
+    paid: u32,
     /// How many calls this one follows from. An answer is read after the one it follows.
     depth: u32,
 }
@@ -129,16 +139,18 @@ impl Asker<'_> {
         depth: u32,
         asked_before: &BTreeMap<String, u32>,
     ) -> (String, Call) {
-        let key = asked.key(self.model, &BTreeMap::new());
+        let key = asked.key(self.model, &BTreeMap::new(), None);
         let ask = asked_before.get(&key).copied().unwrap_or(0);
         let max_tokens = asked.planned_max_tokens();
         let call = Call {
-            request: asked.request(self.model, self.nonce, max_tokens, ask),
+            request: asked.request(self.model, self.nonce, max_tokens, ask, None),
             asked,
             named: BTreeMap::new(),
             max_tokens,
             ask,
-            may_ask_again: true,
+            turn: 0,
+            question: None,
+            paid: 0,
             depth,
         };
         (key, call)
@@ -171,41 +183,82 @@ impl Asker<'_> {
                 out.push(self.first(Asked::Checks(proposals), call.depth + 1, asked_before));
             }
         }
-        let asked = call.asked.keep(|i| read.answers[i].left().is_some());
-        if asked.ids().is_empty() || !(free || call.may_ask_again) {
-            return out;
+        // The replies in a row that this attempt paid for, this one included.
+        let paid = if free { 0 } else { call.paid + 1 };
+        // Told that nothing in the reply before was usable, the judge still named an unlisted rule
+        // or gave two answers. That is an answer, so one more question can settle it.
+        let answered =
+            |i: usize| matches!(read.answers[i], ItemAnswer::Unlisted(_) | ItemAnswer::Twice);
+        let alone = |i: usize| (call.turn > 0 || paid == 2) && answered(i);
+        if paid <= 1 {
+            let open = |i: usize| read.answers[i].left().is_some() && !alone(i);
+            out.extend(self.again(key, call, read, call.asked.keep(open), paid, asked_before));
         }
-        let named: BTreeMap<String, String> = call
-            .asked
-            .ids()
-            .into_iter()
-            .zip(&read.answers)
-            .filter_map(|(id, answer)| match answer {
-                ItemAnswer::Unlisted(rule) => Some((id.to_string(), rule.clone())),
-                _ => None,
-            })
-            .collect();
-        let again = asked.key(self.model, &named);
+        if paid <= 2 {
+            for item in (0..read.answers.len()).filter(|i| alone(*i)) {
+                let asked = call.asked.keep(|i| i == item);
+                out.extend(self.again(key, call, read, asked, paid, asked_before));
+            }
+        }
+        out
+    }
+
+    /// The call that asks once more about `asked`, items of `call` that `read` left open.
+    fn again(
+        &self,
+        key: &str,
+        call: &Call,
+        read: &ReadReply,
+        asked: Asked,
+        paid: u32,
+        asked_before: &BTreeMap<String, u32>,
+    ) -> Option<(String, Call)> {
+        let ids = asked.ids();
+        if ids.is_empty() {
+            return None;
+        }
+        // After a reply of no use at all the same question is asked again.
+        let kept = read.settles_nothing().is_none();
+        let (turn, question, named) = if kept {
+            let turn = call.turn + 1;
+            let same_items = ids == call.asked.ids();
+            let named = call.asked.ids().into_iter().zip(&read.answers);
+            let named = named.filter(|(id, _)| ids.contains(id));
+            (
+                turn,
+                (turn > 1 || same_items).then_some(turn + 1),
+                named
+                    .filter_map(|(id, answer)| match answer {
+                        ItemAnswer::Unlisted(rule) => Some((id.to_string(), rule.clone())),
+                        _ => None,
+                    })
+                    .collect(),
+            )
+        } else {
+            (call.turn, call.question, call.named.clone())
+        };
+        let again = asked.key(self.model, &named, question);
         let ask = if again == key {
             call.ask + 1
         } else {
             1 + asked_before.get(&again).copied().unwrap_or(0)
         };
-        out.push((
+        Some((
             again,
             Call {
                 // The room for the reply stays the first call's: a reply cut off at the output
                 // limit is not asked again under a tighter one.
-                request: asked.request(self.model, self.nonce, call.max_tokens, ask),
+                request: asked.request(self.model, self.nonce, call.max_tokens, ask, question),
                 asked,
                 named,
                 max_tokens: call.max_tokens,
                 ask,
-                may_ask_again: free,
+                turn,
+                question,
+                paid,
                 depth: call.depth + 1,
             },
-        ));
-        out
+        ))
     }
 }
 

@@ -6019,8 +6019,11 @@ headroom, for example the estimate of one more side.
 
 **Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
 the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
-in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
-nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
+in `fault`, or anywhere in `right`. A row elsewhere in `fault` that belongs to a problem found on the
+planted place is not wrong but a further place of that problem: it is listed as "also at"
+(`Judgement::also_at`). The finder's own number of the problem and the part it counts in decide
+(`Problem::is`), and the headline only between rows of which one has no number. Rows under other
+rules or under none are listed and decide nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
 found, `needs-review`) is no pass: the result is `found_but_held`, "found, but held for review" with
 the reason, exit 1. A held row where nothing is wrong stays wrong. A fault that was found, with
 nothing wrong beside it, and is rated below the lowest accepted severity is `rated_too_low` ("found,
@@ -10439,7 +10442,8 @@ checks the rules it named, priced full at `RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL`
 `RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL` (1,400), an upper bound read off the prompt's own limits.
 Both are raised by `RULE_FIT_SECOND_CALL_SHARE` (5 in 100) for the second calls about items a reply
 left open: about 2 in 100 inspections were seen to need one, rounded up because two different
-answers and a rule that was not listed are asked again too. The duplicate check is priced by what 21
+answers and a rule that was not listed are asked again too. The third call for a single id is within
+that share: 4 of 359 rule tests would have needed one. The duplicate check is priced by what 21
 recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
 tokens. The ceiling beside the estimate uses the highest figures of any of these runs
 (`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
@@ -11851,13 +11855,22 @@ a bad list is not a fit, and that `null` is always safe.
   text, which may quote audited code that looks like an answer. An item with no `rule` key is
   damaged, not "no fit". A number nobody asked about is ignored and put in a run note. A check is
   read the same way.
-* **Only what has no answer is asked again, once** (`rule_fit::rounds`). The second call is an
+* **Only what has no answer is asked again** (`rule_fit::rounds`). The second call is an
   ordinary call of the stage that holds only those items, on the CLI, the API and in a batch alike:
   metered, held by the spend limit, a cost checkpoint, an outage and Stop. A rule the
   second call names is checked like any other, and a check's open items are asked again the same way.
+* **A third and last time, alone.** An item the second reply answered, but not usably (another unlisted
+  rule, or two answers that do not agree), is asked about once more in a call that holds only this
+  item, because one name without a decision leaves the whole run not complete. The third call is held
+  by the same limits, counted in the cost and kept for a resume. A question about the
+  same items as the one before has a number in its checkpoint key and its prompt ("question 3"), so no
+  reply stored for an earlier question answers it. A reply that holds only double answers is kept too:
+  a resume needs it to find the third. An item the second reply
+  damaged or left out gets no third call.
 * **An unlisted rule named twice is "no listed rule fits".** An item that names the same rule it was
   not shown in both calls has said that none of the listed ones fits: it is recorded as no fit, and a
-  run note names the id and the rule. Two different ones say nothing, and the id stays not judged.
+  run note names the id and the rule. Different ones say nothing, and after the third call the id
+  stays not judged.
 * **It never guesses.** An id that still has no answer, or whose call was stopped by
   the spend limit, a cost checkpoint, an outage or a cancel is **not judged**: it stays as found, is
   listed as a rule candidate marked not judged, and is named in the failed part and a run note (the
