@@ -8375,12 +8375,49 @@ from before the frame, so a change of the frame can't change them unseen.
   the estimate.
 
 `crates/cli/tests/app_database_pair.rs` plays the whole of it with stored answers on a small app with six
-faults and on its correct twin. `crates/cli/tests/both_comparisons_off.rs` holds an inspection with both
-comparisons off to a record of the code before this one.
+faults and on its correct twin. `crates/cli/tests/both_comparisons_off.rs` holds an inspection with every
+comparison off to a record of the code before this one.
 `crates/server/src/app_database/in_scan/tests.rs` holds the single steps.
 
 `crates/checks/tests/app_database_shop.rs` runs it on the proof app with the renamed column, on its
 twin, and on the twin with every used name renamed in turn.
+
+### Messages, settings, schedules, AI tools and stored data (off by default, #1808)
+
+Five more comparisons of places with two ends, each behind a switch of its own:
+
+| Switch | What it compares | Code in `crates/checks/src/` |
+|---|---|---|
+| `CAMERATA_FEATURE_COMPARE_MESSAGES` | Messages sent, with the code that receives them | `message_ends/` |
+| `CAMERATA_FEATURE_COMPARE_SETTINGS` | Settings the code reads, with the example files | `setting_ends/` |
+| `CAMERATA_FEATURE_COMPARE_SCHEDULES` | Schedules that call an address, with the routes | `schedule_ends/` |
+| `CAMERATA_FEATURE_COMPARE_AI_TOOLS` | Tools described to a model, with the code that runs them | `tool_ends/` |
+| `CAMERATA_FEATURE_COUNT_STORED_DATA` | Nothing: it counts stored data that is only written or only read | `stored_ends/` |
+
+They run on either finder and also without the AI review. They call no model and speak to the operator
+only: their lines are notes of the run and stand in the error output of the command line. They write no
+finding and change no prompt, estimate or package. Their rules are not approved yet. Decisions, trial
+numbers and what is open: `docs/design/three-comparisons.md`.
+
+* **The connection** is `crates/server/src/more_ends.rs`. `onboard.rs` calls `of_repo` for each repository
+  while it is read, and `messages` once for all of them, because a receiver may stand in another repository.
+  When one was not read, messages are not compared.
+* **What was not read.** `Repo::read` also opens the files the inspection leaves out for their size or kind,
+  on this machine only. A file of the project's exclusion list is never opened. While a
+  file is missing that may hold the other end (`ends_files.rs`), no comparison says that an end is missing.
+  It says "can't tell" and names the file. A difference between two ends that were both read stays.
+  A link that ends at a file or folder the inspection knows hides nothing. Any other link counts as not read.
+* **Time.** Each comparison gets two minutes and a thread of its own (`more_ends.rs::within`). After that its
+  line is "took too long, not compared" and the run goes on. A sign tells the comparison to stop
+  (`crates/checks/src/ends_stop.rs`): its long loops look at it, so it ends soon after, also when the run is
+  stopped. A new long loop needs such a look too.
+* **A run keeps the switches it started with** (`RunRecord::more_ends`, `MoreEnds::hold`). The record has
+  the field only when one of them is on.
+* **What they share** is in `ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` of `crates/checks/src/`.
+
+`crates/cli/tests/both_comparisons_off.rs` holds inspections with all seven switches off to two records of
+earlier code: the report and the prompts, and what the run stores with its keys and its estimate.
+`crates/cli/tests/more_comparisons.rs` shows that all five switched on change neither the report nor a prompt.
 
 ### The rule index (experimental, off by default, #787)
 

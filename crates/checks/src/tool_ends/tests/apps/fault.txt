@@ -1,0 +1,481 @@
+=== BAD 01 a tool described and not run (TS switch)
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "refund_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    switch (block.name) { case "get_order": return load(block.input.id); case "refundOrder": return refund(block.input.id); }
+  }
+}
+=== BAD 02 orderId described, id read (JS table)
+--- agent.js
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [{ type: "function", function: { name: "get_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } }];
+const handlers = { get_order: ({ id }) => load(id) };
+export async function answer(messages) {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) await handlers[call.function.name](JSON.parse(call.function.arguments));
+}
+=== BAD 03 Python args["id"] for order_id
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = [{"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}]
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use" and block.name == "get_order":
+            load(block.input["id"])
+=== BAD 04 Python tool missing from the table
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "get_order", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}},
+    {"type": "function", "function": {"name": "cancel_order", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}},
+]
+def get_order(order_id): return load(order_id)
+HANDLERS = {"get_order": get_order}
+def answer(messages):
+    res = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in res.choices[0].message.tool_calls or []:
+        HANDLERS[call.function.name](**json.loads(call.function.arguments))
+=== BAD 05 the code checks the wrong field and gives an error back
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } }];
+async function run(name, args) {
+  if (name === "get_order") {
+    if (!args.id) return { error: "id is required" };
+    return load(args.id);
+  }
+}
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) if (block.type === "tool_use") await run(block.name, block.input);
+}
+=== BAD 06 the same in Python with get
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = [{"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}]
+def run(name, args):
+    if name == "get_order":
+        order_id = args.get("id")
+        if not order_id:
+            return "Error: id is required"
+        return load(order_id)
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            run(block.name, block.input)
+=== BAD 07 keys go through a package, the read one was never described
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { camelizeKeys } from "humps";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const args = camelizeKeys(block.input);
+    if (block.name === "get_order") await load(args.customerId.trim());
+  }
+}
+=== BAD 08 tools put in the list one by one
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = []
+TOOLS.append({"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}})
+TOOLS.append({"name": "cancel_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}})
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            if block.name == "get_order":
+                load(block.input["order_id"])
+            elif block.name == "delete_order":
+                delete(block.input["order_id"])
+=== BAD 09 tools kept in an object, Object.values
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const TOOLS = {
+  order: { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  cancel: { name: "cancel_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+};
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: Object.values(TOOLS) });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    if (block.name === "get_order") await load(block.input.id);
+    else if (block.name === "delete_order") await cancel(block.input.id);
+  }
+}
+=== BAD 10 LangChain JS: schema orderId, code reads id
+--- agent.ts
+import { tool } from "@langchain/core/tools";
+import { createAgent } from "langchain";
+import { z } from "zod";
+const getOrder = tool(async (input) => load(input.id), { name: "get_order", description: "x", schema: z.object({ orderId: z.string() }) });
+export const agent = createAgent({ model: "m", tools: [getOrder] });
+=== BAD 11 LangChain Python: args_schema and function differ
+--- agent.py
+from langchain_core.tools import StructuredTool
+from langchain.agents import create_agent
+from pydantic import BaseModel
+class GetOrderInput(BaseModel):
+    order_id: str
+def get_order(id: str) -> str:
+    return load(id)
+tool = StructuredTool.from_function(func=get_order, name="get_order", args_schema=GetOrderInput)
+agent = create_agent("m", tools=[tool])
+=== BAD 12 Vercel: a tool without execute, the browser has another name
+--- api/chat.ts
+import { streamText, tool } from "ai";
+import { z } from "zod";
+export const POST = async (req) => streamText({ model, messages: await req.json(), tools: {
+  askLocation: tool({ description: "x", inputSchema: z.object({}) }),
+  confirmOrder: tool({ description: "x", inputSchema: z.object({ text: z.string() }) }),
+} }).toUIMessageStreamResponse();
+--- app/chat.tsx
+import { useChat } from "@ai-sdk/react";
+export function Chat() {
+  const { addToolOutput } = useChat({ onToolCall({ toolCall }) {
+    if (toolCall.toolName === "confirmOrder") addToolOutput({ tool: "confirmOrder", toolCallId: toolCall.toolCallId, output: confirm(toolCall.input.text) });
+    if (toolCall.toolName === "getLocation") addToolOutput({ tool: "getLocation", toolCallId: toolCall.toolCallId, output: here() });
+  } });
+}
+=== BAD 13 MCP low level: a branch is missing
+--- server.py
+from mcp.server.lowlevel import Server
+import mcp.types as types
+server = Server("shop")
+@server.list_tools()
+async def list_tools():
+    return [
+        types.Tool(name="get_order", inputSchema={"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}),
+        types.Tool(name="cancel_order", inputSchema={"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}),
+    ]
+@server.call_tool()
+async def call_tool(name, arguments):
+    if name == "get_order":
+        return load(arguments["order_id"])
+    raise ValueError(name)
+=== BAD 14 Google Gen AI: the name differs
+--- agent.ts
+import { GoogleGenAI, Type } from "@google/genai";
+const ai = new GoogleGenAI({});
+const declarations = [
+  { name: "get_order", description: "x", parameters: { type: Type.OBJECT, properties: { id: { type: Type.STRING } }, required: ["id"] } },
+  { name: "cancel_order", description: "x", parameters: { type: Type.OBJECT, properties: { id: { type: Type.STRING } }, required: ["id"] } },
+];
+export async function answer(contents) {
+  const res = await ai.models.generateContent({ model: "m", contents, config: { tools: [{ functionDeclarations: declarations }] } });
+  for (const call of res.functionCalls ?? []) {
+    if (call.name === "get_order") await load(call.args.id);
+    if (call.name === "delete_order") await cancel(call.args.id);
+  }
+}
+=== BAD 15 Bedrock Converse: the field differs
+--- agent.py
+import boto3
+client = boto3.client("bedrock-runtime")
+TOOLS = {"tools": [{"toolSpec": {"name": "get_order", "inputSchema": {"json": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}}}]}
+def answer(messages):
+    res = client.converse(modelId="m", messages=messages, toolConfig=TOOLS)
+    for block in res["output"]["message"]["content"]:
+        if "toolUse" in block and block["toolUse"]["name"] == "get_order":
+            load(block["toolUse"]["input"]["id"])
+=== BAD 16 two services: one lost its branch, the other has a tool of the same name
+--- shop/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "search", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "search") await find(b.input.query.trim());
+}
+--- help/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "search", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "open_page", input_schema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+];
+export async function help(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "open_page") await open(b.input.url.trim());
+}
+=== BAD 17 two services: the second reads the wrong field
+--- shop/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "search", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "search") await find(b.input.query.trim());
+}
+--- help/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "search", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }];
+export async function help(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "search") await find(b.input.text.trim());
+}
+=== BAD 18 three tools, one run, two forgotten
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+const tools = [{ name: "get_order", input_schema: schema }, { name: "cancel_order", input_schema: schema }, { name: "print_label", input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await load(b.input.id);
+}
+=== BAD 19 a handler beside its description gets two parameters, reads the wrong field
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const registry = new Map();
+function define(tool) { registry.set(tool.name, tool); return tool; }
+export const getOrder = define({
+  name: "get_order",
+  input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
+  handler: async (args, ctx) => ctx.db.find(args.id),
+});
+export async function answer(messages, ctx) {
+  const tools = [...registry.values()].map(({ handler, ...t }) => t);
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use") await registry.get(b.name).handler(b.input, ctx);
+}
+=== BAD 20 tools registered in a loop, one without code
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+def get_order(order_id): return load(order_id)
+SPECS = [("get_order", get_order, {"order_id": {"type": "string"}}), ("cancel_order", None, {"order_id": {"type": "string"}})]
+TOOLS, CODE = [], {}
+for name, fn, fields in SPECS:
+    TOOLS.append({"name": name, "input_schema": {"type": "object", "properties": fields}})
+    CODE[name] = fn
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            CODE[block.name](**block.input)
+=== BAD 21 only spelling: order_id described, orderId read
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await load(b.input.orderId);
+}
+=== BAD 22 the wrong field goes on inside an object
+--- agent.js
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [{ type: "function", function: { name: "make_order", parameters: { type: "object", properties: { item: { type: "string" }, amount: { type: "number" } }, required: ["item", "amount"] } } }];
+export async function answer(messages) {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "make_order") await db.orders.insert({ item: args.item, count: args.quantity });
+  }
+}
+=== BAD 23 two wrong fields in one tool
+--- agent.js
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [{ type: "function", function: { name: "make_order", parameters: { type: "object", properties: { item: { type: "string" }, amount: { type: "number" }, town: { type: "string" } }, required: ["item", "amount", "town"] } } }];
+export async function answer(messages) {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "make_order") await db.orders.insert({ item: args.item, count: args.quantity, city: args.city });
+  }
+}
+=== BAD 24 the default hides a wrong field
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "search_orders", input_schema: { type: "object", properties: { status: { type: "string" }, max_results: { type: "number" } }, required: ["status", "max_results"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "search_orders") await find(b.input.status, b.input.limit ?? 10);
+}
+=== BAD 25 pydantic model of the code needs another field than the description
+--- agent.py
+import json
+from openai import OpenAI
+from pydantic import BaseModel
+client = OpenAI()
+TOOLS = [{"type": "function", "name": "get_order", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}]
+class GetOrder(BaseModel):
+    id: str
+def answer(messages):
+    res = client.responses.create(model="m", input=messages, tools=TOOLS)
+    for item in res.output:
+        if item.type == "function_call" and item.name == "get_order":
+            order = GetOrder.model_validate_json(item.arguments)
+            load(order.id)
+=== BAD 26 a tool runs through a wrapper, the code reads the wrong field
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { withRetry } from "./retry";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } }];
+const handlers = { get_order: withRetry(async (args) => load(args.id)) };
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use") await handlers[b.name](b.input);
+}
+--- retry.ts
+export const withRetry = (fn) => async (...all) => { try { return await fn(...all); } catch { return fn(...all); } };
+=== BAD 27 a decorated Python function takes another name
+--- agent.py
+import anthropic
+from audit import audited
+client = anthropic.Anthropic()
+TOOLS = [{"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}]
+@audited
+def get_order(id): return load(id)
+HANDLERS = {"get_order": get_order}
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            HANDLERS[block.name](**block.input)
+--- audit.py
+def audited(fn):
+    def run(**args):
+        log(fn.__name__, args)
+        return fn(**args)
+    return run
+=== BAD 28 the model of the tool has omit, the code reads the omitted field
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+const client = new Anthropic();
+const Order = z.object({ id: z.string(), shop: z.string() });
+const tools = [{ name: "get_order", input_schema: z.toJSONSchema(Order.omit({ shop: true })) }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await load(b.input.id.trim(), b.input.shop.trim());
+}
+=== BAD 29 the name appears as a label on a page, nothing runs it
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+const tools = [{ name: "get_order", input_schema: schema }, { name: "cancel_order", input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await load(b.input.id);
+}
+--- labels.ts
+export const labels = { get_order: "Looking up the order", cancel_order: "Cancelling" };
+=== BAD 30 OpenAI custom tool: described under one name, run under another
+--- agent.py
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [{"type": "custom", "name": "run_sql", "description": "Runs a query"}]
+def answer(messages):
+    res = client.responses.create(model="m", input=messages, tools=TOOLS)
+    for item in res.output:
+        if item.type == "custom_tool_call" and item.name == "execute_sql":
+            query(item.input)
+=== BAD 31 a wrong field in a handler with a custom two part registry
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{
+  name: "get_order",
+  input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
+  handler: async (ctx, input) => ctx.db.find(input.id),
+}];
+const run = (tool, ctx, input) => tool.handler(ctx, input);
+export async function answer(messages, ctx) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: tools.map(({ handler, ...t }) => t) });
+  for (const b of res.content) if (b.type === "tool_use") await run(tools.find((t) => t.name === b.name), ctx, b.input);
+}
+=== BAD 32 a required field that nobody reads, another one is asked for with a message to the model
+--- agent.js
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [{ type: "function", function: { name: "send_mail", parameters: { type: "object", properties: { recipient: { type: "string" }, text: { type: "string" } }, required: ["recipient", "text"] } } }];
+export async function answer(messages) {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "send_mail") {
+      if (!args.to) return "Tell me who gets the mail";
+      await mail(args.to, args.text);
+    }
+  }
+}
+=== BAD 33 a file that can't be parsed holds the wrong field
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { getOrder } from "./orders";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await getOrder(b.input);
+}
+--- orders.ts
+export function getOrder(args) { return load(args.id;;; }} ((
+=== BAD 34 the code that runs the tool is a package of the same company
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { getOrder } from "@acme/orders";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } }];
+const handlers = { get_order: getOrder };
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use") await handlers[b.name](b.input);
+}
+=== BAD 35 the shell tool of Anthropic runs in the app, and no code runs it
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ type: "bash_20250124", name: "bash" }, { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await load(b.input.id);
+}
+=== BAD 36 standardFunction of the OpenAI SDK, the tool runs under another name
+--- agent.ts
+import OpenAI from "openai";
+import { standardFunction } from "openai/helpers/standard-schema";
+import { z } from "zod";
+const client = new OpenAI();
+const tools = [
+  standardFunction({ name: "get_order", parameters: z.object({ id: z.string() }) }),
+  standardFunction({ name: "cancel_order", parameters: z.object({ id: z.string() }) }),
+];
+export async function answer(messages) {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await load(args.id);
+    if (call.function.name === "delete_order") await cancel(args.id);
+  }
+}

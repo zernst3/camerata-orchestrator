@@ -132,6 +132,7 @@ pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
+pub mod more_ends;
 mod native_units;
 pub mod network_wait;
 pub mod notify;
@@ -3472,6 +3473,10 @@ pub(crate) async fn start_audit_job(
                         {
                             store.add_note(&notice);
                         }
+                        // And the other comparisons of two ends (#1808).
+                        if let Some(notice) = store.hold_more_ends(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
@@ -3585,6 +3590,11 @@ pub(crate) async fn start_audit_job(
                     project_id: project_id.clone(),
                     pin: engine_pin,
                     rules: corpus.as_ref(),
+                })
+                .and_then(|store| {
+                    store
+                        .start_more_ends(run_controls.more_ends)
+                        .map(|()| store)
                 }) {
                     Ok(store) => {
                         if let Some(p) = &prior {
@@ -3975,6 +3985,12 @@ pub(crate) async fn start_audit_job(
             }
             // The same for the app and its database.
             for line in crate::app_database::note_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
+            // And for the other comparisons of two ends (#1808), which only the operator sees.
+            for line in review_controls.operator_lines.take() {
                 if let Some(store) = &run_store {
                     store.add_note(&line);
                 }

@@ -1,0 +1,561 @@
+Ordinary small apps for the settings comparison, third review of issue 1808. All made up.
+
+=== GOOD E01 course shop in Next.js with an example file
+--- package.json
+{"name":"courses","dependencies":{"next":"15.1.0","stripe":"^17.4.0","@supabase/supabase-js":"^2.47.0","resend":"^4.0.1"}}
+--- README.md
+# Courses
+
+Copy `.env.example` to `.env.local` and fill it in.
+--- .env.example
+# Supabase
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Stripe
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+
+# Mail
+RESEND_API_KEY=
+
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const browser = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+export const admin = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+--- lib/stripe.ts
+import Stripe from "stripe";
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+--- lib/mail.ts
+import { Resend } from "resend";
+export const resend = new Resend(process.env.RESEND_API_KEY);
+--- app/api/stripe/route.ts
+import { stripe } from "@/lib/stripe";
+export async function POST(req: Request) {
+  const event = stripe.webhooks.constructEvent(await req.text(), req.headers.get("stripe-signature")!, process.env.STRIPE_WEBHOOK_SECRET!);
+  return Response.json({ received: event.id });
+}
+--- app/sitemap.ts
+const url = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+export default function sitemap() { return [{ url }]; }
+--- app/layout.tsx
+import Script from "next/script";
+export default function Layout({ children }: { children: React.ReactNode }) {
+  return <html><body>{children}{process.env.NODE_ENV === "production" && <Script src="/stats.js" />}</body></html>;
+}
+
+=== GOOD E02 ticket API in Express that checks its settings with zod
+--- package.json
+{"name":"tickets-api","dependencies":{"express":"^4.19.2","zod":"^3.23.8","dotenv":"^16.4.5","pg":"^8.12.0"}}
+--- .env.example
+PORT=4000
+DATABASE_URL=postgres://localhost/tickets
+JWT_SECRET=change-me
+LOG_LEVEL=info
+--- src/env.ts
+import "dotenv/config";
+import { z } from "zod";
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().default(4000),
+  DATABASE_URL: z.string().url(),
+  JWT_SECRET: z.string().min(8),
+  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+});
+
+export const env = schema.parse(process.env);
+--- src/index.ts
+import express from "express";
+import { env } from "./env";
+import { pool } from "./db";
+const app = express();
+app.get("/health", async (_req, res) => { await pool.query("select 1"); res.send("ok"); });
+app.listen(env.PORT, () => console.log(`listening on ${env.PORT}`));
+--- src/db.ts
+import { Pool } from "pg";
+import { env } from "./env";
+export const pool = new Pool({ connectionString: env.DATABASE_URL });
+
+=== GOOD E03 admin page in Vite
+--- package.json
+{"name":"admin","dependencies":{"react":"^18.3.1","@sentry/react":"^8.18.0"},"devDependencies":{"vite":"^5.3.3"}}
+--- .env.example
+VITE_API_URL=http://localhost:4000
+VITE_SENTRY_DSN=
+--- src/api.ts
+const base = import.meta.env.VITE_API_URL;
+export const get = (path: string) => fetch(`${base}${path}`).then((r) => r.json());
+--- src/main.tsx
+import * as Sentry from "@sentry/react";
+import { createRoot } from "react-dom/client";
+import { App } from "./App";
+if (import.meta.env.PROD) Sentry.init({ dsn: import.meta.env.VITE_SENTRY_DSN, environment: import.meta.env.MODE });
+createRoot(document.getElementById("root")!).render(<App />);
+--- src/vite-env.d.ts
+/// <reference types="vite/client" />
+interface ImportMetaEnv { readonly VITE_API_URL: string; readonly VITE_SENTRY_DSN: string }
+
+=== GOOD E04 recipe search in FastAPI with pydantic settings
+--- requirements.txt
+fastapi==0.111.0
+pydantic-settings==2.3.4
+openai==1.35.10
+--- .env.example
+DATABASE_URL=sqlite:///recipes.db
+OPENAI_API_KEY=
+ALLOWED_ORIGINS=http://localhost:5173
+--- app/config.py
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env")
+
+    database_url: str = "sqlite:///recipes.db"
+    openai_api_key: str
+    allowed_origins: str = "*"
+
+
+settings = Settings()
+--- app/main.py
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from openai import OpenAI
+
+from app.config import settings
+
+app = FastAPI()
+app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins.split(","))
+client = OpenAI(api_key=settings.openai_api_key)
+
+=== GOOD E05 association website in Django
+--- requirements.txt
+Django==5.0.6
+psycopg==3.2.1
+python-dotenv==1.0.1
+--- .env.example
+DJANGO_SECRET_KEY=change-me
+DJANGO_DEBUG=1
+DJANGO_ALLOWED_HOSTS=localhost
+POSTGRES_DB=club
+POSTGRES_USER=club
+POSTGRES_PASSWORD=club
+POSTGRES_HOST=localhost
+EMAIL_HOST_PASSWORD=
+--- manage.py
+import os
+import sys
+
+if __name__ == "__main__":
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "club.settings")
+    from django.core.management import execute_from_command_line
+    execute_from_command_line(sys.argv)
+--- club/settings.py
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+DEBUG = os.environ.get("DJANGO_DEBUG") == "1"
+ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ.get("POSTGRES_DB", "club"),
+        "USER": os.environ.get("POSTGRES_USER", "club"),
+        "PASSWORD": os.environ.get("POSTGRES_PASSWORD"),
+        "HOST": os.environ.get("POSTGRES_HOST", "localhost"),
+    }
+}
+
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
+--- club/wsgi.py
+import os
+from django.core.wsgi import get_wsgi_application
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "club.settings")
+application = get_wsgi_application()
+
+=== GOOD E06 web and API in one repository, each with its own example
+--- package.json
+{"name":"gym","private":true,"workspaces":["apps/*"]}
+--- apps/web/package.json
+{"name":"web","dependencies":{"next":"15.1.0"}}
+--- apps/web/.env.example
+NEXT_PUBLIC_API_URL=http://localhost:4000
+NEXTAUTH_SECRET=
+NEXTAUTH_URL=http://localhost:3000
+--- apps/web/lib/api.ts
+export const api = (path: string) => fetch(process.env.NEXT_PUBLIC_API_URL + path);
+--- apps/web/auth.ts
+import NextAuth from "next-auth";
+export default NextAuth({ providers: [], secret: process.env.NEXTAUTH_SECRET });
+--- apps/api/package.json
+{"name":"api","dependencies":{"fastify":"^4.28.0","@prisma/client":"^5.17.0"}}
+--- apps/api/.env.example
+DATABASE_URL=
+PORT=4000
+WEB_URL=http://localhost:3000
+--- apps/api/prisma/schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+generator client { provider = "prisma-client-js" }
+--- apps/api/src/index.ts
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+const app = Fastify();
+app.register(cors, { origin: process.env.WEB_URL });
+app.listen({ port: Number(process.env.PORT ?? 4000) });
+
+=== GOOD E07 link shortener that is described by its compose file
+--- package.json
+{"name":"links","dependencies":{"hono":"^4.5.0","postgres":"^3.4.4"}}
+--- docker-compose.yml
+services:
+  app:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: postgres://links:links@db/links
+      BASE_URL: http://localhost:3000
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: links
+      POSTGRES_PASSWORD: links
+--- src/index.ts
+import { Hono } from "hono";
+import postgres from "postgres";
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono();
+app.post("/", async (c) => {
+  const [row] = await sql`insert into links ${sql(await c.req.json())} returning id`;
+  return c.json({ url: `${process.env.BASE_URL}/${row.id}` });
+});
+export default app;
+
+=== GOOD E08 portfolio without any example file
+--- package.json
+{"name":"portfolio","dependencies":{"next":"14.2.5","nodemailer":"^6.9.14"}}
+--- README.md
+# Portfolio
+
+Set `SMTP_URL` and `CONTACT_EMAIL` in Vercel.
+--- app/contact/actions.ts
+"use server";
+import nodemailer from "nodemailer";
+const mail = nodemailer.createTransport(process.env.SMTP_URL);
+export async function contact(form: FormData) {
+  await mail.sendMail({ to: process.env.CONTACT_EMAIL, text: String(form.get("text")) });
+}
+
+=== GOOD E09 job board with t3 env
+--- package.json
+{"name":"jobs","dependencies":{"next":"14.2.5","@t3-oss/env-nextjs":"^0.10.1","zod":"^3.23.8","@auth/core":"^0.34.0"}}
+--- .env.example
+# When adding additional environment variables, the schema in "/src/env.js" should be updated accordingly.
+DATABASE_URL="file:./db.sqlite"
+NEXTAUTH_SECRET=""
+NEXTAUTH_URL="http://localhost:3000"
+DISCORD_CLIENT_ID=""
+DISCORD_CLIENT_SECRET=""
+--- src/env.js
+import { createEnv } from "@t3-oss/env-nextjs";
+import { z } from "zod";
+
+export const env = createEnv({
+  server: {
+    DATABASE_URL: z.string().url(),
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    NEXTAUTH_SECRET: process.env.NODE_ENV === "production" ? z.string() : z.string().optional(),
+    NEXTAUTH_URL: z.preprocess((str) => process.env.VERCEL_URL ?? str, process.env.VERCEL ? z.string() : z.string().url()),
+    DISCORD_CLIENT_ID: z.string(),
+    DISCORD_CLIENT_SECRET: z.string(),
+  },
+  client: {},
+  runtimeEnv: {
+    DATABASE_URL: process.env.DATABASE_URL,
+    NODE_ENV: process.env.NODE_ENV,
+    NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET,
+    NEXTAUTH_URL: process.env.NEXTAUTH_URL,
+    DISCORD_CLIENT_ID: process.env.DISCORD_CLIENT_ID,
+    DISCORD_CLIENT_SECRET: process.env.DISCORD_CLIENT_SECRET,
+  },
+  skipValidation: !!process.env.SKIP_ENV_VALIDATION,
+  emptyStringAsUndefined: true,
+});
+--- src/server/auth.ts
+import Discord from "next-auth/providers/discord";
+import { env } from "../env";
+export const providers = [Discord({ clientId: env.DISCORD_CLIENT_ID, clientSecret: env.DISCORD_CLIENT_SECRET })];
+
+=== GOOD E10 lab diary in Flask
+--- requirements.txt
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+python-dotenv==1.0.1
+--- .env.example
+SECRET_KEY=dev
+DATABASE_URL=sqlite:///diary.db
+UPLOAD_FOLDER=uploads
+FLASK_APP=diary
+--- config.py
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+class Config:
+    SECRET_KEY = os.getenv("SECRET_KEY", "dev")
+    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL", "sqlite:///diary.db")
+    UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER", "uploads")
+    MAX_CONTENT_LENGTH = int(os.getenv("MAX_UPLOAD_MB", "16")) * 1024 * 1024
+--- diary/__init__.py
+from flask import Flask
+from config import Config
+
+def create_app():
+    app = Flask(__name__)
+    app.config.from_object(Config)
+    return app
+
+=== GOOD E11 video archive whose AWS keys the SDK reads itself
+--- package.json
+{"name":"archive","dependencies":{"@aws-sdk/client-s3":"^3.614.0","express":"^4.19.2","@sentry/node":"^8.18.0"}}
+--- .env.example
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+AWS_REGION=eu-central-1
+S3_BUCKET=
+SENTRY_DSN=
+PORT=3000
+--- src/storage.js
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+const s3 = new S3Client({});
+export const save = (Key, Body) => s3.send(new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key, Body }));
+--- src/index.js
+import "./instrument.js";
+import express from "express";
+import { save } from "./storage.js";
+const app = express();
+app.put("/videos/:id", express.raw({ limit: "1gb" }), async (req, res) => { await save(req.params.id, req.body); res.sendStatus(201); });
+app.listen(process.env.PORT || 3000);
+--- src/instrument.js
+import * as Sentry from "@sentry/node";
+Sentry.init({ tracesSampleRate: 0.1 });
+
+=== GOOD E12 chat bot with optional settings that the example leaves out
+--- package.json
+{"name":"bot","dependencies":{"@slack/bolt":"^3.19.0","openai":"^4.52.7"}}
+--- .env.example
+SLACK_BOT_TOKEN=
+SLACK_SIGNING_SECRET=
+OPENAI_API_KEY=
+--- src/app.ts
+import { App, LogLevel } from "@slack/bolt";
+import OpenAI from "openai";
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const app = new App({
+  token: process.env.SLACK_BOT_TOKEN,
+  signingSecret: process.env.SLACK_SIGNING_SECRET,
+  logLevel: process.env.DEBUG ? LogLevel.DEBUG : LogLevel.INFO,
+});
+app.message(async ({ message, say }) => {
+  const answer = await openai.chat.completions.create({
+    model: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
+    messages: [{ role: "user", content: (message as any).text }],
+  });
+  await say(answer.choices[0].message.content ?? "");
+});
+app.start(process.env.PORT ?? 3000);
+
+=== GOOD E13 image service on Fly
+--- package.json
+{"name":"images","dependencies":{"sharp":"^0.33.4","hono":"^4.5.0"}}
+--- fly.toml
+app = "images"
+primary_region = "fra"
+
+[env]
+  CACHE_DIR = "/data/cache"
+  MAX_WIDTH = "2400"
+
+[http_service]
+  internal_port = 8080
+--- Dockerfile
+FROM node:20-slim
+WORKDIR /app
+COPY . .
+RUN npm ci
+ENV PORT=8080
+CMD ["node", "src/index.js"]
+--- src/index.js
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { resize } from "./resize.js";
+const app = new Hono();
+app.get("/:key", (c) => resize(c.req.param("key"), Math.min(Number(c.req.query("w")), Number(process.env.MAX_WIDTH)), process.env.CACHE_DIR));
+app.use(async (c, next) => c.req.header("x-api-key") === process.env.API_KEY ? next() : c.text("no", 401));
+serve({ fetch: app.fetch, port: Number(process.env.PORT) });
+
+=== GOOD E14 newsletter in SvelteKit
+--- package.json
+{"name":"letters","devDependencies":{"@sveltejs/kit":"^2.5.18"},"dependencies":{"postmark":"^4.0.4"}}
+--- .env.example
+POSTMARK_TOKEN=
+MAIL_FROM=letters@example.com
+PUBLIC_SITE_NAME=Letters
+--- src/lib/server/mail.ts
+import { ServerClient } from "postmark";
+import { MAIL_FROM, POSTMARK_TOKEN } from "$env/static/private";
+const client = new ServerClient(POSTMARK_TOKEN);
+export const send = (To: string, HtmlBody: string) => client.sendEmail({ From: MAIL_FROM, To, Subject: "News", HtmlBody });
+--- src/routes/+layout.svelte
+<script>
+  import { PUBLIC_SITE_NAME } from "$env/static/public";
+</script>
+<h1>{PUBLIC_SITE_NAME}</h1>
+<slot />
+
+=== GOOD E15 shop with a workflow that runs the browser tests
+--- package.json
+{"name":"flowers","dependencies":{"next":"15.1.0","stripe":"^17.4.0"},"devDependencies":{"@playwright/test":"^1.45.1"}}
+--- .env.example
+DATABASE_URL=
+STRIPE_SECRET_KEY=
+NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
+--- .github/workflows/test.yml
+name: test
+on: push
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://postgres@localhost/test
+      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npx playwright test
+--- playwright.config.ts
+import { defineConfig } from "@playwright/test";
+export default defineConfig({
+  retries: process.env.CI ? 2 : 0,
+  use: { baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000" },
+});
+--- lib/stripe.ts
+import Stripe from "stripe";
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY as string, { apiVersion: "2024-11-20.acacia" });
+--- lib/db.ts
+import { neon } from "@neondatabase/serverless";
+export const sql = neon(process.env.DATABASE_URL as string);
+--- components/Pay.tsx
+"use client";
+import { loadStripe } from "@stripe/stripe-js";
+const stripe = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!);
+export function Pay() { return <button onClick={async () => (await stripe)?.redirectToCheckout({ sessionId: "x" })}>Pay</button>; }
+
+=== BAD E16 the example says STRIPE_SECRET, the code reads STRIPE_SECRET_KEY
+--- package.json
+{"name":"tickets","dependencies":{"next":"15.1.0","stripe":"^17.4.0"}}
+--- .env.example
+DATABASE_URL=
+STRIPE_SECRET=
+STRIPE_WEBHOOK_SECRET=
+--- lib/stripe.ts
+import Stripe from "stripe";
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+export const hook = process.env.STRIPE_WEBHOOK_SECRET!;
+--- lib/db.ts
+import postgres from "postgres";
+export const sql = postgres(process.env.DATABASE_URL!);
+
+=== BAD E17 Python: the example says DB_URL, the code reads DATABASE_URL
+--- requirements.txt
+SQLAlchemy==2.0.31
+python-dotenv==1.0.1
+--- .env.example
+DB_URL=postgresql://localhost/plants
+PLANT_API_TOKEN=
+--- plants/db.py
+import os
+from dotenv import load_dotenv
+from sqlalchemy import create_engine
+load_dotenv()
+engine = create_engine(os.environ["DATABASE_URL"])
+--- plants/api.py
+import os
+import requests
+def lookup(name):
+    return requests.get("https://plants.example.com", params={"q": name}, headers={"x-token": os.environ["PLANT_API_TOKEN"]}).json()
+
+=== BAD E18 Vite: the example says VITE_API_BASE_URL, the code reads VITE_API_URL
+--- package.json
+{"name":"crm-web","dependencies":{"react":"^18.3.1"},"devDependencies":{"vite":"^5.3.3"}}
+--- .env.example
+VITE_API_BASE_URL=http://localhost:8000
+VITE_MAPS_KEY=
+--- src/api.ts
+export const api = (path: string) => fetch(import.meta.env.VITE_API_URL + path).then((r) => r.json());
+--- src/Map.tsx
+export const Map = () => <iframe src={`https://maps.example.com/?key=${import.meta.env.VITE_MAPS_KEY}`} />;
+
+=== BAD E19 the example says SMTP_PASS, the code reads SMTP_PASSWORD
+--- package.json
+{"name":"helpdesk","dependencies":{"express":"^4.19.2","nodemailer":"^6.9.14","dotenv":"^16.4.5"}}
+--- .env.example
+SMTP_HOST=
+SMTP_USER=
+SMTP_PASS=
+--- src/mail.js
+require("dotenv").config();
+const nodemailer = require("nodemailer");
+module.exports = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+});
+
+=== BAD E20 one of two apps: the example says RESEND_KEY, the code reads RESEND_API_KEY
+--- package.json
+{"name":"events","private":true,"workspaces":["apps/*"]}
+--- apps/web/package.json
+{"name":"web","dependencies":{"next":"15.1.0"}}
+--- apps/web/.env.example
+NEXT_PUBLIC_API_URL=
+--- apps/web/lib/api.ts
+export const base = process.env.NEXT_PUBLIC_API_URL;
+--- apps/mailer/package.json
+{"name":"mailer","dependencies":{"resend":"^4.0.1"}}
+--- apps/mailer/.env.example
+RESEND_KEY=
+MAIL_FROM=
+--- apps/mailer/src/index.ts
+import { Resend } from "resend";
+const resend = new Resend(process.env.RESEND_API_KEY);
+export const send = (to: string, subject: string, html: string) => resend.emails.send({ from: process.env.MAIL_FROM!, to, subject, html });
+
+=== BAD E21 a new setting was never added to the example
+--- package.json
+{"name":"minutes","dependencies":{"next":"15.1.0","openai":"^4.52.7"}}
+--- .env.example
+DATABASE_URL=
+AUTH_SECRET=
+--- lib/db.ts
+import postgres from "postgres";
+export const sql = postgres(process.env.DATABASE_URL!);
+--- lib/summary.ts
+import OpenAI from "openai";
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+export const summary = (text: string) => openai.responses.create({ model: "gpt-4o-mini", input: text });
+--- auth.ts
+export const secret = process.env.AUTH_SECRET;

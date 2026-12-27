@@ -1,0 +1,68 @@
+//! The reader for Python: the OpenAI and Anthropic SDKs, and code that writes their tools by hand.
+//!
+//! The forms were read on 2026-12-24 in the packages the publishers ship: `openai` 3.76.1
+//! (`types/shared_params/function_definition.py`, `types/responses/function_tool_param.py`,
+//! `types/chat/chat_completion_message_function_tool_call.py`,
+//! `types/responses/response_function_tool_call.py`, `lib/_tools.py` for
+//! `pydantic_function_tool`, whose name is the class's when none is given) and `anthropic` 2.25.0
+//! (`types/tool_param.py`, `types/tool_use_block.py`, `lib/tools/_beta_functions.py` for
+//! `beta_tool`, whose name is the function's when none is given and whose schema is made from
+//! its parameters).
+//!
+//! - [`described`]: the tools a list gives a model.
+//! - [`parts`]: what becomes of a description after it was written.
+//! - [`schema`]: the fields of a JSON schema or a model of pydantic.
+//! - [`roles`]: which expressions are the name and the arguments of a tool call.
+//! - [`flow`]: which names a piece of code can run for.
+//! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
+//! - [`dispatch`]: the code that picks what to run by the name.
+//! - [`reads`]: the fields the code for one tool reads.
+//! - [`needs`]: whether the code can do without a field, from how it is read.
+//! - [`missing`]: the fields that are read only where another one is missing.
+//! - [`libraries`]: which files belong together, and which tools are not read.
+
+mod described;
+mod dicts;
+mod dispatch;
+mod flow;
+mod libraries;
+mod missing;
+mod needs;
+mod parts;
+mod reads;
+mod roles;
+mod schema;
+mod uses;
+
+use std::collections::HashSet;
+
+use self::roles::Roles;
+use super::form::{NotRead, ToolEnds};
+use crate::client_server::Place;
+use crate::extract::python_program::PythonProgram;
+use crate::model_calls::skipped;
+
+/// Whether this reader takes the file at `path`.
+pub(super) fn reads(path: &str) -> bool {
+    path.ends_with(".py")
+}
+
+pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
+    let (program, unread) = PythonProgram::read(files, |path| !skipped(path));
+    let roles = Roles::new(&program);
+    let (mut ends, own) = described::read(&program);
+    let damaged: HashSet<_> = program
+        .files()
+        .map(|(file, _)| file)
+        .filter(|file| unread.contains_key(program.path(*file)))
+        .collect();
+    dispatch::read(&program, &roles, &own, &damaged, &mut ends);
+    libraries::read(&program, &mut ends);
+    ends.unread
+        .extend(unread.into_iter().map(|(file, reason)| NotRead {
+            place: Place::top(&file),
+            reason: reason.to_string(),
+            hides_code: true,
+        }));
+    ends
+}
