@@ -38,3 +38,36 @@ Inside the first pass, in seconds: the search for secrets 10.8, words that sound
 certificate 9.6, text style 3.1, internal notes 2.9, the recounts 3.1, one row in every format 1.2,
 operator paths 1.0. The rest is mostly the same files being parsed again by the next check: each of
 some thirty checks read what it needed for itself, and a few compared every row with every other.
+
+## After
+
+The same inspection, machine and build. Three runs took 13.0 to 13.6 seconds.
+
+| Step | Seconds |
+|---|---|
+| Counts, the PDF's data and writing the files | 8.1 |
+| First zip and the gate's first pass (24 steps) | 3.2 |
+| Typst and the second zip | 1.0 |
+| Gate, second pass | 0.8 |
+| **Whole export** | **13.2** |
+
+What changed:
+
+- **One reading of each file.** Every check gets the same parsed JSON, the same CSV rows and the same
+  workbook cells (`release_gate/reading.rs`). The second pass keeps the reading of a file whose bytes
+  are the same (compared by SHA-256) and reads the changed ones, so everything that ships is still
+  read after its last change.
+- **A text that stands in many files is searched once.** Only a text in which a search found nothing is
+  remembered. Anything else goes through the check as before, so a refusal keeps its words.
+- **Checks side by side** (`release_gate/side_by_side.rs`), with their findings in the old order. The
+  workbook, the findings and the tables are also written side by side.
+- **No row against every other row.** Fixes, merged rows and rulings are looked up in an index.
+
+Writing the files is now the largest step (8 of 13 seconds), most of it the workbook.
+
+## What keeps it so
+
+- `release_gate/export_speed_tests.rs` counts work and not seconds: each file is read once over both
+  passes, and twice the findings are at most about twice the work.
+- `release_gate/export_faults_tests.rs` plants a fault for each check in a large package and compares
+  every refusal with the text recorded before the change.

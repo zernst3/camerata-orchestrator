@@ -1824,6 +1824,11 @@ does not send that one again by itself: decide the row again to send it again. W
 refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
 export.
 
+**An export says how far it is.** While it runs, the panel says under the button what it is doing,
+for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
+asked where to save the package when it is ready. If it is refused, a message says so and the reasons
+stand under the export button when you come back.
+
 **An export waits for your decisions.** If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
 five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
