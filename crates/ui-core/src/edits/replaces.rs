@@ -17,8 +17,8 @@ use crate::tree::{decision_label, short_date, thousands};
 /// decision is in force by now (another tab or person decided or discarded it). The lane then reads its rows again, so the next press sends
 /// what the row is now instead of being refused the same way.
 pub fn read_again_after(refusal: &str) -> bool {
-    use camerata_api_types::decisions::{DECISION_CHANGED_MESSAGE, REPLACES_CHANGED_MESSAGE};
-    [REPLACES_CHANGED_MESSAGE, DECISION_CHANGED_MESSAGE].contains(&refusal)
+    use camerata_api_types::decisions::{is_decision_changed, REPLACES_CHANGED_MESSAGE};
+    refusal == REPLACES_CHANGED_MESSAGE || is_decision_changed(refusal)
 }
 
 /// The stale decision waiting on `row`, by id: the one a decision made on it now replaces. A row

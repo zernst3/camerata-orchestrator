@@ -189,11 +189,11 @@ pub struct Waits {
     pub refused: HashMap<String, String>,
 }
 
-/// Put the waiting decision `d` on `row`. The reviewer decided it on the row itself, and a group
+/// Put the waiting decision `d` on `row`. When the reviewer decided it on the row itself, a group
 /// decision must know that also while the server does not.
 pub fn put_waiting(row: &mut SiteRow, d: &Option<DecisionView>) {
     row.decision.clone_from(d);
-    row.decided_alone |= d.is_some();
+    row.decided_alone |= d.as_ref().is_some_and(|d| d.inherited_from.is_none());
 }
 
 /// What was sent for a group.

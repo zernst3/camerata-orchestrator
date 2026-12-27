@@ -154,6 +154,23 @@ pub fn kept_own_to_offer(
     decision.kept_own.clone()
 }
 
+/// The rows of `offered` with the decision the plan's screen showed on each: what the reviewer
+/// saw when the action was offered to them. A row that was decided elsewhere while the group
+/// decision was made shows here as it was, so the apply over it is refused until the screen has
+/// shown it (#1713).
+pub fn kept_as_seen(
+    plan: &BatchPlan,
+    offered: &[String],
+) -> Vec<camerata_api_types::decisions::KeptRow> {
+    offered
+        .iter()
+        .map(|key| camerata_api_types::decisions::KeptRow {
+            key: key.clone(),
+            decision: seen_in_plan(plan, key).decision,
+        })
+        .collect()
+}
+
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
 /// unsure rows the reviewer is shown and a decision covers (#611). The server applies the same
 /// rule (the server's `release_gate::holds::kept_out_for_node`).
@@ -233,6 +250,30 @@ pub fn major_among(plan: &BatchPlan, kept: &[String]) -> Vec<super::unshown::Maj
         .collect()
 }
 
+/// What the screen showed on `row`, for a decision made there: the server refuses it when the row
+/// has another decision by now (#1713).
+pub fn seen_member(row: &SiteRow) -> SeenMember {
+    SeenMember {
+        key: row.site_key.clone(),
+        held: row.held.is_some(),
+        decision: row
+            .decision
+            .as_ref()
+            .map(|d| d.id.clone())
+            .unwrap_or_default(),
+        stale: crate::edits::replaces::pending_stale_id(row).unwrap_or_default(),
+    }
+}
+
+/// What the plan's screen showed on one of its rows, for a decision made on that row by name.
+fn seen_in_plan(plan: &BatchPlan, key: &str) -> SeenMember {
+    plan.seen
+        .iter()
+        .find(|m| m.key == key)
+        .cloned()
+        .unwrap_or_else(|| SeenMember::undecided(key, false))
+}
+
 /// The plan for deciding `state` at `node` over `rows` (every site of the node, not only the
 /// ones on screen), with the outliers the reviewer ticked.
 pub fn batch_plan(
@@ -264,13 +305,7 @@ pub fn batch_plan(
         major: Vec::new(),
         major_kept: Vec::new(),
         on_another_list: Vec::new(),
-        seen: rows
-            .iter()
-            .map(|r| SeenMember {
-                key: r.site_key.clone(),
-                held: r.held.is_some(),
-            })
-            .collect(),
+        seen: rows.iter().map(seen_member).collect(),
         groups: rows
             .iter()
             .map(|r| {
@@ -535,7 +570,7 @@ pub fn decision_request(
     if let Some(key) = &plan.by_name {
         return Ok(NewDecisionReq {
             ruling_scope: plan.ruling_scope,
-            ..site_decision_request(key, plan.state.clone(), reason, run_id)
+            ..site_decision_request(&seen_in_plan(plan, key), plan.state.clone(), reason, run_id)
         });
     }
     Ok(NewDecisionReq {
@@ -570,7 +605,7 @@ pub fn head_by_name_request(
         return Err(BatchError::ReasonRequired);
     }
     Ok(Some(site_decision_request(
-        key,
+        &seen_in_plan(plan, key),
         plan.state.clone(),
         reason,
         run_id,
@@ -591,20 +626,21 @@ pub fn head_rule_name(plan: &BatchPlan) -> String {
         .unwrap_or_else(|| "the held row".to_string())
 }
 
-/// The request that records one site's decision from the keyboard or the pane.
+/// The request that records one site's decision from the keyboard or the pane, over what the
+/// screen showed on the site.
 pub fn site_decision_request(
-    key: &str,
+    seen: &SeenMember,
     state: DecisionState,
     reason: &str,
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
-        seen_decision: None,
+        seen_decision: Some(seen.decision.clone()),
         seen_members: None,
-        replaces: None,
+        replaces: Some(seen.stale.clone()).filter(|id| !id.is_empty()),
         ruling_scope: None,
         scope: Scope::Site,
-        key: key.to_string(),
+        key: seen.key.clone(),
         state,
         reason: reason.trim().to_string(),
         decided_by: String::new(),
@@ -1039,8 +1075,12 @@ mod tests {
         let read: Vec<SeenMember> = rows
             .iter()
             .map(|r| SeenMember {
-                key: r.site_key.clone(),
-                held: r.held.is_some(),
+                decision: r
+                    .decision
+                    .as_ref()
+                    .map(|d| d.id.clone())
+                    .unwrap_or_default(),
+                ..SeenMember::undecided(r.site_key.clone(), r.held.is_some())
             })
             .collect();
         assert_eq!(req.seen_members, Some(read));
@@ -1051,7 +1091,12 @@ mod tests {
             "the held row's flag is sent"
         );
         // A decision on one site names no list.
-        let site = site_decision_request("k", DecisionState::Confirmed, "r", "run-1");
+        let site = site_decision_request(
+            &SeenMember::undecided("k", false),
+            DecisionState::Confirmed,
+            "r",
+            "run-1",
+        );
         assert_eq!(site.seen_members, None);
     }
 

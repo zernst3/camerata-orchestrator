@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use camerata_api_types::decisions::{
     effective_by_key, live_by_key, Decision, DecisionState, DraftDisposition, MigrateDraftReq,
-    MigrationOutcome, NewDecisionReq, Scope, UnsyncedChange, UnsyncedKind,
+    MigrationOutcome, NewDecisionReq, Scope, SiteStanding, UnsyncedChange, UnsyncedKind,
 };
 
 use crate::triage::{Disposition, TechDebtBucket, TriageState};
@@ -211,6 +211,10 @@ pub struct Stamp {
     /// in a draft saved before this was kept: not checked.
     #[serde(default)]
     pub seen: Option<String>,
+    /// The stale decision the screen showed waiting on the row (#798): the new one replaces it,
+    /// and the store refuses the change when another one waits there by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 impl Stamp {
@@ -220,6 +224,7 @@ impl Stamp {
             run_id: String::new(),
             at: String::new(),
             seen: None,
+            replaces: None,
         }
     }
 }
@@ -235,11 +240,18 @@ pub struct DraftQueue {
     pub stamps: HashMap<String, Stamp>,
     /// The requests nobody knows the outcome of, by row, the one that is out included.
     pub unanswered: HashMap<String, Vec<Unanswered>>,
+    /// The requests that wait as they were sent, in their order.
+    pub asks: Vec<crate::decision_queue::WaitingAsk>,
 }
 
 /// What the reviewer reads when the server says no to an undo: unlike a decision, there is one in
-/// the store, and it counts.
+/// the store, and it counts. When the row was decided or taken back elsewhere, the server's own
+/// words say what stands on it now.
 pub fn undo_refused(why: &str) -> String {
+    use camerata_api_types::decisions::{is_already_taken_back, is_decision_changed};
+    if is_decision_changed(why) || is_already_taken_back(why) {
+        return format!("Nothing was undone. {why}");
+    }
     format!(
         "The undo was refused: {}. The earlier decision still stands, also in an export.",
         why.trim_end_matches('.')
@@ -304,6 +316,8 @@ pub struct DecisionBridge {
     /// never among them.
     own: HashMap<String, String>,
     run_id: String,
+    /// The stale decision waiting on a moved row, by the row's key, as the store was last read.
+    stale: HashMap<String, String>,
     /// The old draft's entries waiting for a migration the server cannot run yet (no scan rows).
     /// They are under untranslated keys: never planned as requests, never shown as refusals, kept
     /// in the draft verbatim until a migration succeeds.
@@ -392,6 +406,7 @@ impl DecisionBridge {
             last_known: None,
             stamps: queue.stamps.clone(),
             unanswered: HashMap::new(),
+            asks: Vec::new(),
         };
     }
 
@@ -418,6 +433,14 @@ impl DecisionBridge {
     /// The inspection the screen is showing, as the store reported it at load.
     pub fn set_run_id(&mut self, run_id: &str) {
         self.run_id = run_id.to_string();
+    }
+
+    /// The stale decisions the store reported waiting on rows of the latest inspection.
+    pub fn set_stale(&mut self, standings: &[SiteStanding]) {
+        self.stale = standings
+            .iter()
+            .filter_map(|s| Some((s.key.clone(), s.stale.as_ref()?.decision_id.clone())))
+            .collect();
     }
 
     pub fn run_id(&self) -> &str {
@@ -448,6 +471,7 @@ impl DecisionBridge {
         self.stamps.retain(|k, (d, _)| pending.get(k) == Some(d));
         for (key, d) in pending {
             let seen = self.live.is_some().then(|| self.last_live(&key));
+            let replaces = self.stale.get(&key).cloned();
             self.stamps.entry(key).or_insert_with(|| {
                 (
                     d,
@@ -455,6 +479,7 @@ impl DecisionBridge {
                         run_id: run_id.to_string(),
                         at: now.to_string(),
                         seen,
+                        replaces,
                     },
                 )
             });
@@ -518,7 +543,7 @@ impl DecisionBridge {
                 request: Box::new(NewDecisionReq {
                     seen_decision: stamp.and_then(|s| s.seen.clone()),
                     seen_members: None,
-                    replaces: None,
+                    replaces: stamp.and_then(|s| s.replaces.clone()),
                     ruling_scope: None,
                     scope: Scope::Site,
                     key: key.clone(),
@@ -633,6 +658,7 @@ impl DecisionBridge {
             run_id: req.run_id.clone(),
             at: req.decided_at.clone(),
             seen: req.seen_decision.clone().or(last_live),
+            replaces: req.replaces.clone(),
         };
         self.stamps
             .insert(req.key.clone(), (disposition.clone(), stamp));
@@ -643,11 +669,17 @@ impl DecisionBridge {
 
     /// An undo of the record `decision_id`, which another part of the screen sent, got no answer.
     /// It is in doubt, on the row it answers. `None` unless that is the only record on its row.
-    pub fn undo_unanswered(&mut self, decision_id: &str) -> Option<String> {
+    ///
+    /// With `whole_row` it took back everything on the row, so it can have earlier ones under it.
+    pub fn undo_unanswered(&mut self, decision_id: &str, whole_row: bool) -> Option<String> {
+        let all_of_it = |ids: &[String]| match whole_row {
+            true => ids.last().is_some_and(|last| last == decision_id),
+            false => ids == [decision_id],
+        };
         let (key, ids) = self
             .synced
             .iter()
-            .find(|(_, s)| s.ids == [decision_id])
+            .find(|(_, s)| all_of_it(&s.ids))
             .map(|(key, s)| (key.clone(), s.ids.clone()))?;
         self.sending(&BridgeOp::Revoke {
             key: key.clone(),
@@ -734,6 +766,7 @@ impl DecisionBridge {
         // An earlier request that arrives now is refused: it was made before this record.
         self.unanswered.remove(key);
         self.own.insert(key.to_string(), decision_id.clone());
+        self.stale.remove(key);
         self.known
             .entry(key.to_string())
             .or_default()
@@ -752,7 +785,10 @@ impl DecisionBridge {
             self.last_live(key),
         );
         match self.stamps.get_mut(key) {
-            Some((d, stamp)) if stored != Some(d) => stamp.seen = Some(seen),
+            Some((d, stamp)) if stored != Some(d) => {
+                stamp.seen = Some(seen);
+                stamp.replaces = self.stale.get(key).cloned();
+            }
             _ => {
                 self.stamps.remove(key);
             }
@@ -770,8 +806,19 @@ impl DecisionBridge {
     }
 
     /// The store that was read before cannot be reached now: what is known of it stands.
+    /// One that was never read stays unknown.
     pub fn lost_touch(&mut self) {
-        self.availability = Availability::LastKnown;
+        if self.availability != Availability::Unknown {
+            self.availability = Availability::LastKnown;
+        }
+    }
+
+    /// What the change that waits on the row says about the stale decision there: the table that
+    /// made it showed it.
+    pub(crate) fn note_replaces(&mut self, key: &str, replaces: Option<&str>) {
+        if let Some((_, stamp)) = self.stamps.get_mut(key) {
+            stamp.replaces = replaces.map(str::to_string);
+        }
     }
 
     /// Whether the decision on the row is not the one the reviewer took back: it was decided again
@@ -908,6 +955,7 @@ impl DecisionBridge {
             last_known: Some(self.snapshot()),
             stamps,
             unanswered: self.unanswered.clone(),
+            asks: Vec::new(),
         }
     }
 

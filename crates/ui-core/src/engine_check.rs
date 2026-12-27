@@ -14,7 +14,7 @@
 //! entirely, so no string here uses the word that claims it can (a source-scan test in
 //! `camerata-ui` keeps it that way).
 
-use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{DecisionState, NewDecisionReq};
 use camerata_api_types::edits::{EditField, NewEditReq};
 use camerata_api_types::review_view::{
     CategoryAllocation, CorrectionRef, EngineCheckCard, EngineCheckError, EngineCheckLane,
@@ -817,6 +817,32 @@ pub enum CorrectionRequest {
     Edit(NewEditReq),
 }
 
+/// `new` with the moment it is made, `now`; or `sent` itself when `new` is that decision once more:
+/// the server answers the record it has for one that is sent again (#1713).
+pub fn same_correction(
+    new: CorrectionRequest,
+    sent: Option<&CorrectionRequest>,
+    now: &str,
+) -> CorrectionRequest {
+    let CorrectionRequest::Decision(mut new) = new else {
+        return new;
+    };
+    let made_at = |at: &str| NewDecisionReq {
+        decided_at: at.to_string(),
+        ..new.clone()
+    };
+    if let Some(CorrectionRequest::Decision(sent)) = sent {
+        // What the card shows on the row may be this very decision by now.
+        let mut again = made_at(&sent.decided_at);
+        again.seen_decision.clone_from(&sent.seen_decision);
+        if again == *sent {
+            return CorrectionRequest::Decision(again);
+        }
+    }
+    new.decided_at = now.to_string();
+    CorrectionRequest::Decision(new)
+}
+
 /// The correction as a request, or the words for what is missing. Nothing is posted by this; it
 /// is the host that posts and then records the verdict with the correction's id.
 pub fn correction_request(
@@ -834,22 +860,12 @@ pub fn correction_request(
             Ok(())
         }
     };
+    // What the card showed on the row: another decision there by now stays (#1713).
+    let seen = crate::tree::batch::seen_member(&card.site);
     let decision = |state: DecisionState, needed_me: Option<bool>, reason: &str| {
         CorrectionRequest::Decision(NewDecisionReq {
-            seen_decision: None,
-            seen_members: None,
-            replaces: None,
-            ruling_scope: None,
-            scope: Scope::Site,
-            key: key.to_string(),
-            state,
-            reason: reason.to_string(),
-            decided_by: String::new(),
             needed_me,
-            sample_verdict: None,
-            except: Vec::new(),
-            run_id: run_id.to_string(),
-            decided_at: String::new(),
+            ..crate::tree::batch::site_decision_request(&seen, state, reason, run_id)
         })
     };
     let edit = |field: EditField, new: &str, edit_key: &str| {

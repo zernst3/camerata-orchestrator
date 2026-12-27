@@ -40,7 +40,9 @@ async fn a_committed_correction_posts_the_decision_then_the_verdict_that_names_i
     let c = card();
     let mut f = Correction::start(EngineCheckError::NotARealIssue, &c);
     f.reason = "the policy is on a view".to_string();
-    commit_correction(&writes, &f, &c, "insp-1").await.unwrap();
+    commit_correction(&writes, &f, &c, "insp-1", &Default::default())
+        .await
+        .unwrap();
     let log = writes.log.borrow();
     assert_eq!(log.len(), 2);
     let Written::Decision(d) = &log[0] else {
@@ -70,7 +72,9 @@ async fn an_edit_correction_names_the_edit_in_the_verdict() {
         .unwrap()
         .to_string();
     f.reason = "reachable without sign-in".to_string();
-    commit_correction(&writes, &f, &c, "insp-1").await.unwrap();
+    commit_correction(&writes, &f, &c, "insp-1", &Default::default())
+        .await
+        .unwrap();
     let log = writes.log.borrow();
     let Written::Edit(e) = &log[0] else {
         panic!("an edit: {:?}", log[0]);
@@ -91,7 +95,7 @@ async fn a_missing_reason_or_a_refused_correction_stores_no_verdict() {
     // Nothing is posted when the form is incomplete.
     let writes = RecordingWrites::default();
     let f = Correction::start(EngineCheckError::NotARealIssue, &c);
-    let err = commit_correction(&writes, &f, &c, "insp-1")
+    let err = commit_correction(&writes, &f, &c, "insp-1", &Default::default())
         .await
         .unwrap_err();
     assert!(err.starts_with("A reason is required"), "{err}");
@@ -101,7 +105,7 @@ async fn a_missing_reason_or_a_refused_correction_stores_no_verdict() {
     *writes.refuse.borrow_mut() = Some("The server said no.".to_string());
     let mut f = Correction::start(EngineCheckError::NotARealIssue, &c);
     f.reason = "r".to_string();
-    let err = commit_correction(&writes, &f, &c, "insp-1")
+    let err = commit_correction(&writes, &f, &c, "insp-1", &Default::default())
         .await
         .unwrap_err();
     assert_eq!(err, "The server said no.");
@@ -116,7 +120,9 @@ async fn a_thrown_out_no_puts_the_row_back_and_names_the_restore() {
     let mut f = Correction::start(EngineCheckError::ThrownOutRealProblem, &c);
     assert_eq!(f.kind, CorrectionKind::Restore);
     f.reason = "a real problem: the query is built from input".to_string();
-    commit_correction(&writes, &f, &c, "insp-1").await.unwrap();
+    commit_correction(&writes, &f, &c, "insp-1", &Default::default())
+        .await
+        .unwrap();
     let log = writes.log.borrow();
     let Written::Decision(d) = &log[0] else {
         panic!("{:?}", log[0]);
@@ -134,7 +140,9 @@ async fn confirming_a_throw_out_posts_a_false_positive_then_the_verdict_naming_i
     let mut f = Correction::confirm_throw_out(&c);
     assert_eq!(f.kind, CorrectionKind::ConfirmThrownOut);
     f.reason = "a copy of a row the report already carries".to_string();
-    commit_correction(&writes, &f, &c, "insp-1").await.unwrap();
+    commit_correction(&writes, &f, &c, "insp-1", &Default::default())
+        .await
+        .unwrap();
     let log = writes.log.borrow();
     assert_eq!(log.len(), 2);
     let Written::Decision(d) = &log[0] else {
@@ -157,7 +165,7 @@ async fn confirming_a_throw_out_without_a_reason_writes_nothing() {
     let mut c = card();
     c.stratum = SampleStratum::ThrownOut;
     let f = Correction::confirm_throw_out(&c);
-    let err = commit_correction(&writes, &f, &c, "insp-1")
+    let err = commit_correction(&writes, &f, &c, "insp-1", &Default::default())
         .await
         .unwrap_err();
     assert!(err.contains("A reason is required"), "{err}");

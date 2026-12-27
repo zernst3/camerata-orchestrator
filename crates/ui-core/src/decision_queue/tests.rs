@@ -6,6 +6,7 @@ use std::task::{Context, Poll, Waker};
 
 use camerata_api_types::decisions::{
     latest_on_row, Decision, DecisionState, DecisionsResp, MigrateDraftReq, NewDecisionReq, Scope,
+    SiteStanding, StaleDecision,
 };
 
 use super::*;
@@ -13,6 +14,7 @@ use crate::decision_sync::{OpError, Stored};
 use crate::triage::{TechDebtBucket, TriageState};
 
 mod from_the_table;
+mod whole;
 
 const NOW: &str = "2026-12-22T09:00:00Z";
 /// When Review or another window decides.
@@ -44,7 +46,31 @@ struct Store {
     refuses: Cell<Option<&'static str>>,
     /// While set, there is no inspection to decide on.
     no_rows: Cell<bool>,
+    /// While set, the server fails at every write on this row.
+    fails_at: Cell<Option<&'static str>>,
+    applied: RefCell<Vec<(String, ApplyKeptReq)>>,
+    /// The stale decision waiting on the row `a`.
+    stale: Cell<Option<&'static str>>,
 }
+
+fn stale_on_a(id: &str) -> SiteStanding {
+    SiteStanding {
+        key: "a".into(),
+        decision: None,
+        new_since_decision: None,
+        stale: Some(StaleDecision {
+            decision_id: id.into(),
+            from_key: "old a".into(),
+            state: DecisionState::Ignored,
+            reason: "accepted".into(),
+            decided_at: NOW.into(),
+            inherited_from: None,
+        }),
+    }
+}
+
+/// What the server says when it fails at a write.
+const FAILED: &str = "The decisions could not be written to disk.";
 
 impl Store {
     /// Review, or another window, decides the row.
@@ -86,6 +112,9 @@ impl Store {
     /// Record `req` as the server does: refused over another decision, and answered with the
     /// record that is there when it is `req` itself.
     fn take(&self, req: &NewDecisionReq) -> Result<Stored, OpError> {
+        if let Scope::Node(node) = &req.scope {
+            return self.take_group(node, req);
+        }
         let live = latest_on_row(&self.records.borrow(), &req.key).cloned();
         let live_id = live.as_ref().map_or("", |d| d.id.as_str());
         if req.seen_decision.as_ref().is_some_and(|s| s != live_id) {
@@ -98,10 +127,49 @@ impl Store {
                     id: d.id,
                     replaced: false,
                 })
-                .ok_or(OpError::Changed);
+                .ok_or(OpError::Changed(
+                    "Decided elsewhere after you looked: a.".into(),
+                ));
         }
         Ok(Stored {
             id: self.record_at(&req.key, req.state.clone(), &req.reason, &req.decided_at),
+            replaced: false,
+        })
+    }
+
+    /// The same for a group: refused as a whole when one row is not as its sender saw it.
+    fn take_group(&self, node: &str, req: &NewDecisionReq) -> Result<Stored, OpError> {
+        let there = self.records.borrow().iter().rev().find_map(|d| {
+            (d.is_active() && d.key == node && d.decided_at == req.decided_at).then(|| d.id.clone())
+        });
+        if let Some(id) = there {
+            return Ok(Stored {
+                id,
+                replaced: false,
+            });
+        }
+        let members: Vec<_> = req.seen_members.iter().flatten().collect();
+        let members = members.iter().filter(|m| !req.except.contains(&m.key));
+        for m in members.clone() {
+            if latest_on_row(&self.records.borrow(), &m.key).map_or("", |d| &d.id) != m.decision {
+                return Err(OpError::Changed(
+                    "This group changed since you opened it.".into(),
+                ));
+            }
+        }
+        let id = self.record_at(node, req.state.clone(), &req.reason, &req.decided_at);
+        if let Some(d) = self.records.borrow_mut().last_mut() {
+            d.scope = req.scope.clone();
+            d.applies_to = members.clone().map(|m| m.key.clone()).collect();
+        }
+        for m in members {
+            self.record_at(&m.key, req.state.clone(), &req.reason, &req.decided_at);
+            if let Some(d) = self.records.borrow_mut().last_mut() {
+                d.inherited_from = Some(id.clone());
+            }
+        }
+        Ok(Stored {
+            id,
             replaced: false,
         })
     }
@@ -130,7 +198,7 @@ impl DecisionTransport for Store {
     async fn fetch(&self) -> Option<DecisionsResp> {
         (!self.gone.get()).then(|| DecisionsResp {
             decisions: self.records.borrow().clone(),
-            standings: Vec::new(),
+            standings: self.stale.get().map(stale_on_a).into_iter().collect(),
             migrated_from_draft: true,
             latest_run_id: "insp-1".into(),
         })
@@ -143,6 +211,9 @@ impl DecisionTransport for Store {
             return Err(OpError::Unreachable("gone".into()));
         }
         self.posts.borrow_mut().push(req.clone());
+        if self.fails_at.get().is_some_and(|key| key == req.key) {
+            return Err(OpError::Failed(FAILED.into()));
+        }
         if self.no_rows.get() {
             return Err(OpError::NoRows("no inspection yet".into()));
         }
@@ -169,11 +240,32 @@ impl DecisionTransport for Store {
             }
         }
     }
-    async fn revoke(&self, id: &str) -> Result<(), OpError> {
+    async fn apply(&self, id: &str, req: &ApplyKeptReq) -> Result<(), OpError> {
         if self.gone.get() {
             return Err(OpError::Unreachable("gone".into()));
         }
-        for d in self.records.borrow_mut().iter_mut().filter(|d| d.id == id) {
+        self.applied
+            .borrow_mut()
+            .push((id.to_string(), req.clone()));
+        Ok(())
+    }
+    async fn revoke(&self, id: &str, whole_row: bool) -> Result<(), OpError> {
+        if self.gone.get() {
+            return Err(OpError::Unreachable("gone".into()));
+        }
+        let row = self.records.borrow().iter().find(|d| d.id == id).cloned();
+        if row
+            .as_ref()
+            .is_some_and(|d| self.fails_at.get() == Some(&d.key))
+        {
+            return Err(OpError::Failed(FAILED.into()));
+        }
+        let of_it = |d: &Decision| {
+            d.id == id
+                || d.inherited_from.as_deref() == Some(id)
+                || whole_row && row.as_ref().is_some_and(|r| r.key == d.key)
+        };
+        for d in self.records.borrow_mut().iter_mut().filter(|d| of_it(d)) {
             d.revoked_at = Some(NOW.into());
         }
         match self.next.take() {
@@ -326,7 +418,7 @@ fn a_waiting_undo_never_takes_back_a_newer_decision() {
     queue.want(&Shown::new(), NOW);
     send(&queue, &store);
     store.gone.set(false);
-    done(store.revoke(&old)).unwrap();
+    done(store.revoke(&old, false)).unwrap();
     store.record("a", DecisionState::FalsePositive, "called by reflection");
     read(&queue, &store);
 
@@ -801,12 +893,93 @@ fn another_windows_undo_is_not_taken_for_an_old_one_of_this_window() {
     assert!(rounds(&queue, &store).is_empty());
     assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
 
-    done(store.revoke(&confirmed)).unwrap();
+    done(store.revoke(&confirmed, false)).unwrap();
     let seen = read(&queue, &store);
     assert_eq!((seen.gave_way, seen.settled), (vec!["a".to_string()], true));
     assert!(rounds(&queue, &store).is_empty(), "said once");
     assert_eq!(store.holds("a"), (None, 1));
     agree(&queue, &store, None);
+}
+
+/// The same with an earlier decision under it (#1805): the other window took back the last one, so
+/// the earlier one is in force again. That is no work of this window, which says so and leaves it.
+#[test]
+fn another_windows_undo_down_to_an_earlier_decision_is_not_this_windows_work() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    store.record("a", DecisionState::Ignored, "accepted");
+    let confirmed = store.record("a", DecisionState::Confirmed, "");
+    read(&queue, &store);
+    store.gone.set(true);
+    decide(&queue, None, NOW);
+    assert!(send(&queue, &store).unreachable.is_some());
+    decide(&queue, Some(CONFIRMED), LATER);
+    store.gone.set(false);
+    assert!(rounds(&queue, &store).is_empty());
+
+    done(store.revoke(&confirmed, false)).unwrap();
+    let seen = read(&queue, &store);
+    assert_eq!((seen.gave_way, seen.settled), (vec!["a".to_string()], true));
+    assert_eq!(seen.shown["a"].state, TriageState::Ignored);
+    assert!(rounds(&queue, &store).is_empty(), "said once");
+    assert_eq!(store.holds("a"), (Some(DecisionState::Ignored), 2));
+}
+
+/// The server fails at one row (#1805): its words are said, the row beside it is stored, and the
+/// failed one is sent again by itself until it is stored.
+#[test]
+fn a_row_the_server_fails_at_does_not_keep_the_next_one_back() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    let old = store.record("c", DecisionState::Confirmed, "");
+    read(&queue, &store);
+    store.fails_at.set(Some("a"));
+    queue.want(
+        &screen(&[("a", CONFIRMED), ("b", CONFIRMED), ("c", CONFIRMED)]),
+        NOW,
+    );
+    let out = send(&queue, &store);
+    assert!(out.failed && out.unreachable.is_none());
+    assert_eq!(store.posted(), ["a", "b"]);
+    let said: Vec<&str> = out.refused.iter().map(|r| r.reason.as_str()).collect();
+    assert_eq!(said, [FAILED]);
+    assert!(!queue.is_empty(), "it is offered again");
+    let wanted = queue.wanted.borrow().clone();
+    assert_eq!(queue.unsynced(&wanted).len(), 1, "and holds an export");
+
+    // The same for an undo it fails at.
+    store.fails_at.set(Some("c"));
+    queue.want(&screen(&[("a", CONFIRMED), ("b", CONFIRMED)]), LATER);
+    read(&queue, &store);
+    let out = send(&queue, &store);
+    assert!(out.failed);
+    assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
+    assert_eq!(
+        store.holds("c"),
+        (Some(DecisionState::Confirmed), 1),
+        "{old}"
+    );
+
+    store.fails_at.set(None);
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("c"), (None, 1));
+    assert!(queue.refused().is_empty());
+}
+
+/// A decision made over a stale one names it, also when it is sent much later (#798, #1713).
+#[test]
+fn a_waiting_decision_says_which_stale_one_it_replaces() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    store.stale.set(Some("dec-9"));
+    read(&queue, &store);
+    store.gone.set(true);
+    decide(&queue, Some(CONFIRMED), NOW);
+    send(&queue, &store);
+    let saved = queue.draft(&queue.wanted.borrow());
+    store.gone.set(false);
+    // A newer one waits there by now: the one the screen showed is still the one that is named.
+    store.stale.set(Some("dec-10"));
+    let again = opened_again(&store, &saved);
+    send(&again, &store);
+    assert_eq!(store.posts.borrow()[0].replaces.as_deref(), Some("dec-9"));
 }
 
 /// "Tech debt, now" is changed to Confirmed and that answer is lost. The screen still has the "now"

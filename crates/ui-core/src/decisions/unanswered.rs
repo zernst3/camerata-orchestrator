@@ -86,6 +86,11 @@ pub(crate) fn settle(mut queue: DraftQueue, decisions: &[Decision]) -> Settled {
         let own_work = requests.iter().any(|r| match (&r.sent, last) {
             (Sent::Decision { .. }, Some(d)) => r.became(&key, d),
             (Sent::Decision { .. }, None) => false,
+            // An undo the store was already read for did not arrive in time either. When nothing
+            // waits on the row any more, the row is this queue's work only as long as nobody has
+            // touched it: an earlier record in force again means that another window took back the
+            // last one.
+            (Sent::Undo { over }, Some(d)) if r.looked_for && !waits => over.last() == Some(&d.id),
             (Sent::Undo { over }, Some(d)) => over.contains(&d.id),
             // An undo the store was already read for did not arrive in time. When nothing waits on
             // the row either, the reviewer has decided the same again since: another window took
@@ -93,7 +98,14 @@ pub(crate) fn settle(mut queue: DraftQueue, decisions: &[Decision]) -> Settled {
             (Sent::Undo { .. }, None) => waits || !r.looked_for,
         });
         let shown = queue.last_known.as_ref().and_then(|k| k.get(&key));
-        let emptied = last.is_none() && !waits && shown.is_some_and(|d| d.state.is_decided());
+        // Another window took back what the reviewer had left on the row: nothing is on it now, or
+        // the record under it is in force again.
+        let earlier = |r: &Unanswered| {
+            matches!((&r.sent, last), (Sent::Undo { over }, Some(d))
+                if over.contains(&d.id) && over.last() != Some(&d.id))
+        };
+        let bared = last.is_none() || requests.iter().any(earlier);
+        let emptied = bared && !waits && shown.is_some_and(|d| d.state.is_decided());
         let taken_back = |r: &Unanswered| {
             decisions
                 .iter()

@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use camerata_api_types::decisions::NewDecisionReq;
+use camerata_api_types::decisions::{ApplyKeptReq, Decision, NewDecisionReq, RevokeResp};
 use camerata_ui::review_io::WaitingDecisions;
 use camerata_ui_core::decision_queue::DecisionQueue;
 use camerata_ui_core::decision_sync::SyncOutcome;
@@ -151,7 +151,13 @@ impl DecisionDesk {
             }
             screen.waiting += 1;
         }
-        self.tell_gave_way(&read.gave_way);
+        self.tell_gave_way(&read.gave_way, true);
+        for ask in &read.asks_taken_back {
+            self.tell_over(format!(
+                "{} was stored and then taken back elsewhere. Decide again if you do not agree.",
+                ask.words(&|key: &str| self.in_words(key))
+            ));
+        }
     }
 
     /// The project the decisions and the draft belong to. Blank when none is open.
@@ -180,12 +186,18 @@ impl DecisionDesk {
         dioxus::core::spawn_forever(async move {
             let mut was_away = false;
             loop {
-                if !desk.store_once().await {
-                    was_away = true;
-                    desk.tell_unsent(true);
-                    tokio::time::sleep(DECISION_RETRY).await;
-                } else if desk.queue.is_empty() {
-                    break;
+                match desk.store_once().await {
+                    Pass::Away => {
+                        was_away = true;
+                        desk.tell_unsent(true);
+                        tokio::time::sleep(DECISION_RETRY).await;
+                    }
+                    Pass::Failed => {
+                        desk.tell_unsent(false);
+                        tokio::time::sleep(DECISION_RETRY).await;
+                    }
+                    Pass::Done if desk.queue.is_empty() => break,
+                    Pass::Done => {}
                 }
             }
             desk.tell_unsent(false);
@@ -217,15 +229,27 @@ impl DecisionDesk {
             }
             screen.waiting += 1;
         }
+        self.tell_refused();
         self.store_what_waits();
     }
 
-    /// Send what waits now. `false` when the store did not answer.
-    pub(super) async fn store_once(&self) -> bool {
+    /// The same for a whole request ([`camerata_ui_core::decision_queue::Ask`]): it is on its rows
+    /// and in the saved draft.
+    fn follow_ask(&self) {
+        if let Some(mut screen) = self.screen.get() {
+            screen.stored += 1;
+            screen.waiting += 1;
+        }
+        self.tell_refused();
+        self.store_what_waits();
+    }
+
+    /// Send what waits now.
+    pub(super) async fn store_once(&self) -> Pass {
         if self.queue.availability() != Availability::Live {
             self.read(&DraftQueue::default()).await;
             if self.queue.availability() != Availability::Live {
-                return false;
+                return Pass::Away;
             }
             // The server answers, and one decision may still fail again and again: what was
             // decided beside it must not wait for that one.
@@ -240,14 +264,21 @@ impl DecisionDesk {
             .send(&self.store(), |key| self.in_words(key))
             .await;
         self.tell(&out);
-        if !out.changed.is_empty() {
+        if !out.changed.is_empty() || out.asks_over {
             self.read(&DraftQueue::default()).await;
-            self.tell_gave_way(&out.changed);
+            self.tell_gave_way(&out.changed, false);
+        }
+        for text in &out.told {
+            self.tell_over(text.clone());
         }
         if let Some(e) = &out.unreachable {
             eprintln!("[camerata-ui] could not reach the decision store: {e}");
         }
-        out.unreachable.is_none()
+        match (&out.unreachable, out.failed) {
+            (Some(_), _) => Pass::Away,
+            (None, true) => Pass::Failed,
+            (None, false) => Pass::Done,
+        }
     }
 
     /// The row `key` names, as the reviewer reads it.
@@ -278,8 +309,20 @@ impl DecisionDesk {
             return;
         };
         screen.replaced.note(&out.posted);
-        // A refused change is shown until it is stored. Each new refusal is also toasted once.
-        let texts: Vec<String> = out.refused.iter().map(|r| r.text()).collect();
+        self.tell_refused();
+        if out.stored_any || !out.changed.is_empty() || !out.told.is_empty() {
+            screen.stored += 1;
+            screen.refresh += 1;
+        }
+    }
+
+    /// A change the server did not take is shown until it is stored or taken back. Each new one is
+    /// also toasted once.
+    fn tell_refused(&self) {
+        let Some(mut screen) = self.screen.get() else {
+            return;
+        };
+        let texts = self.queue.refusal_texts(|key| self.in_words(key));
         for text in &texts {
             if !screen.refused.peek().contains(text) {
                 crate::toast::push_toast(
@@ -293,35 +336,58 @@ impl DecisionDesk {
             screen.refused.set(texts);
             screen.waiting += 1;
         }
-        if out.stored_any || !out.changed.is_empty() {
-            screen.stored += 1;
-            screen.refresh += 1;
+    }
+
+    /// Say of each row that the reviewer's decision on it gave way. `taken_back`: it had been
+    /// stored, and another window took it back.
+    fn tell_gave_way(&self, keys: &[String], taken_back: bool) {
+        for key in keys {
+            let now = self.queue.state_on(key);
+            self.tell_over(gave_way_words(&self.in_words(key), now, taken_back));
         }
     }
 
-    fn tell_gave_way(&self, keys: &[String]) {
-        for key in keys {
-            let now = self
-                .queue
-                .shows(key)
-                .map_or(TriageState::Unresolved.label(), |d| d.state.label());
-            let text = format!(
-                "{} was decided again elsewhere and is {now} now. Your earlier decision on it \
-                 was not stored.",
-                self.in_words(key)
-            );
-            match self.screen.get() {
-                Some(mut screen) => {
-                    crate::toast::push_toast(
-                        screen.toasts,
-                        crate::toast::ToastKind::Warning,
-                        text.clone(),
-                    );
-                    screen.gave_way.write().push(text);
-                }
-                None => self.unread.borrow_mut().push(text),
+    fn tell_over(&self, text: String) {
+        match self.screen.get() {
+            Some(mut screen) => {
+                crate::toast::push_toast(
+                    screen.toasts,
+                    crate::toast::ToastKind::Warning,
+                    text.clone(),
+                );
+                screen.gave_way.write().push(text);
             }
+            None => self.unread.borrow_mut().push(text),
         }
+    }
+}
+
+/// How one round of sending ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Pass {
+    Done,
+    /// The server does not answer.
+    Away,
+    /// It answers, and failed at one of the changes: that one is sent again after a moment.
+    Failed,
+}
+
+/// What a reviewer reads about a decision of theirs that gave way on the row `site`, which is `now`
+/// (`None`: it has no decision).
+pub(super) fn gave_way_words(site: &str, now: Option<&str>, taken_back: bool) -> String {
+    match now {
+        None => format!(
+            "The decision on {site} was taken back elsewhere and it is Unresolved now. Decide it \
+             again if you do not agree."
+        ),
+        Some(state) if taken_back => format!(
+            "The decision on {site} was taken back elsewhere and it is {state} now. Decide it \
+             again if you do not agree."
+        ),
+        Some(state) => format!(
+            "{site} was decided again elsewhere and is {state} now. Your earlier decision on it was \
+             not stored."
+        ),
     }
 }
 
@@ -356,30 +422,94 @@ impl WaitingDecisions for TableDesk {
     }
 
     fn keep(&self, req: &NewDecisionReq, sent: bool) -> bool {
-        let desk = self.desk().filter(|desk| desk.queue.keep(req, sent));
-        if let Some(desk) = &desk {
-            desk.follow(&req.key);
-        }
-        desk.is_some()
-    }
-
-    fn keep_undo(&self, decision_id: &str) -> bool {
         let Some(desk) = self.desk() else {
             return false;
         };
-        let key = desk.queue.keep_undo(decision_id);
-        if let Some(key) = &key {
-            desk.follow(key);
+        if desk.queue.keep(req, sent) {
+            desk.follow(&req.key);
+        } else if sent {
+            desk.queue.keep_ask(req);
+            desk.follow_ask();
+        } else {
+            return false;
         }
-        key.is_some()
+        true
     }
 
-    fn undo(&self, key: &str) {
-        self.change(key, |queue, now| queue.undo_waiting(key, now));
+    fn keep_undo(&self, decision_id: &str, whole_row: bool) {
+        let Some(desk) = self.desk() else {
+            return;
+        };
+        match desk.queue.keep_undo(decision_id, whole_row) {
+            Some(key) => desk.follow(&key),
+            None => {
+                desk.queue.keep_undo_ask(decision_id, whole_row);
+                desk.follow_ask();
+            }
+        }
     }
 
-    fn unresolve(&self, key: &str) {
-        self.change(key, |queue, now| queue.unresolve_waiting(key, now));
+    fn keep_apply(&self, decision_id: &str, req: &ApplyKeptReq) {
+        if let Some(desk) = self.desk() {
+            desk.queue.keep_apply(decision_id, req);
+            desk.follow_ask();
+        }
+    }
+
+    fn in_the_way(&self, req: &NewDecisionReq) -> bool {
+        self.desk().is_some_and(|desk| desk.queue.in_the_way(req))
+    }
+
+    fn prepare(&self, req: &mut NewDecisionReq) {
+        if let Some(desk) = self.desk() {
+            desk.queue.prepare(req);
+        }
+    }
+
+    fn stored(&self, req: &NewDecisionReq, done: &Decision) {
+        if let Some(desk) = self.desk() {
+            desk.queue.note_stored(done);
+            desk.queue.over_with(req);
+            desk.tell_refused();
+        }
+    }
+
+    fn applied(&self, done: &Decision) {
+        if let Some(desk) = self.desk() {
+            desk.queue.note_stored(done);
+        }
+    }
+
+    fn taken_back(&self, done: &RevokeResp) {
+        if let Some(desk) = self.desk() {
+            desk.queue.note_taken_back(&done.revoked, &done.revoked_at);
+        }
+    }
+
+    fn undo(&self, name: &str, whole_row: bool) -> bool {
+        let Some(desk) = self.desk() else {
+            return false;
+        };
+        if desk.queue.undo_ask(name).is_some() {
+            // Everything under it goes too: that is on the row again once the undo is through.
+            if let Some(under) = desk.queue.record_on(name).filter(|_| whole_row) {
+                desk.queue.keep_undo_ask(&under, true);
+            }
+            desk.follow_ask();
+            return true;
+        }
+        if !desk.queue.waits_alone(name) {
+            return false;
+        }
+        self.change(name, |queue, now| match whole_row {
+            true => queue.unresolve_waiting(name, now),
+            false => queue.undo_waiting(name, now),
+        });
+        true
+    }
+
+    fn in_an_ask(&self, key: &str) -> bool {
+        self.desk().is_some_and(|desk| desk.queue.in_an_ask(key))
     }
 
     fn rows(&self) -> Waits {

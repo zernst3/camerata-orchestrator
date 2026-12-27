@@ -936,6 +936,7 @@ impl wiremock::Respond for DecisionPost {
             decided.insert(key.clone());
         }
         wiremock::ResponseTemplate::new(200).set_body_json(DecisionRecorded {
+            kept: Vec::new(),
             replaced: 0,
             decision: confirmed(&key),
             inherited_count: 0,

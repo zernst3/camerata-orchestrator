@@ -127,7 +127,7 @@ async fn a_text_and_apply_to_them_too_do_not_wait_for_ever() {
         by: String::new(),
         run_id: "insp-1".to_string(),
     };
-    let (text, applied) = tokio::join!(api.post_edit(edit), api.apply_to_kept("dec-1"));
+    let (text, applied) = tokio::join!(api.post_edit(edit), api.apply_to_kept("dec-1", Vec::new()));
     assert!(text.expect_err("no answer").outcome_unknown());
     assert!(applied.expect_err("no answer").outcome_unknown());
 }
@@ -149,7 +149,7 @@ async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
         sample_verdict: None,
         except: vec!["k1".to_string()],
         run_id: "insp-1".to_string(),
-        decided_at: String::new(),
+        decided_at: "2026-12-22T10:00:00Z".to_string(),
     };
     let writes = RecordingWrites::default();
     let recorded = writes.post_decision(req.clone()).await.unwrap();
@@ -296,6 +296,7 @@ async fn the_recording_writes_log_the_settings_writes_in_order() {
 async fn an_undo_posts_a_revoke_and_an_edit_posts_to_the_edits_route() {
     let server = MockServer::start().await;
     let revoke = RevokeResp {
+        decided_since: Vec::new(),
         revoked: vec!["dec-000007".to_string()],
         revoked_at: "2026-11-04T09:00:05Z".to_string(),
     };
@@ -371,6 +372,7 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
         ok: false,
         code: "reason_required".to_string(),
         message: "a decision on a group always needs a reason".to_string(),
+        rows: Vec::new(),
     })
     .unwrap();
     assert_eq!(
@@ -400,6 +402,7 @@ fn a_decision_refused_because_the_stale_decision_changed_says_the_shared_words()
         ok: false,
         code: REPLACES_CHANGED_CODE.to_string(),
         message: "an older server's own wording".to_string(),
+        rows: Vec::new(),
     })
     .unwrap();
     let said = refusal_message(409, &body);
@@ -414,6 +417,7 @@ fn a_decision_refused_because_its_fix_was_split_says_so_in_plain_words() {
         ok: false,
         code: "fix_was_split".to_string(),
         message: "the server's own wording".to_string(),
+        rows: Vec::new(),
     })
     .unwrap();
     assert_eq!(
@@ -1063,12 +1067,30 @@ impl WaitingDecisions for Queue {
         self.kept.set(self.kept.get() + 1);
         true
     }
-    fn keep_undo(&self, _: &str) -> bool {
+    fn keep_undo(&self, _: &str, _: bool) {
         self.kept.set(self.kept.get() + 1);
-        true
     }
-    fn undo(&self, _: &str) {}
-    fn unresolve(&self, _: &str) {}
+    fn keep_apply(&self, _: &str, _: &camerata_api_types::decisions::ApplyKeptReq) {
+        self.kept.set(self.kept.get() + 1);
+    }
+    fn in_the_way(&self, _: &NewDecisionReq) -> bool {
+        false
+    }
+    fn prepare(&self, req: &mut NewDecisionReq) {
+        let waiting = camerata_ui_core::decision_queue::waiting_id("a");
+        if let (Some(stored), true) = (&self.stored, req.seen_decision == Some(waiting)) {
+            req.seen_decision = Some(stored.clone());
+        }
+    }
+    fn stored(&self, _: &NewDecisionReq, _: &Decision) {}
+    fn applied(&self, _: &Decision) {}
+    fn taken_back(&self, _: &RevokeResp) {}
+    fn undo(&self, _: &str, _: bool) -> bool {
+        self.waits
+    }
+    fn in_an_ask(&self, _: &str) -> bool {
+        false
+    }
     fn rows(&self) -> camerata_ui_core::tree::after_decision::Waits {
         let mut waits = camerata_ui_core::tree::after_decision::Waits::default();
         if self.waits {
@@ -1093,12 +1115,48 @@ fn over(server: &MockServer, queue: Queue) -> (HttpReviewSource, Rc<Queue>) {
     (http(server).keeping(Some(queue.clone())), queue)
 }
 
+/// The row `a` as a screen shows it with no decision.
+fn on_a() -> camerata_api_types::decisions::SeenMember {
+    camerata_api_types::decisions::SeenMember::undecided("a", false)
+}
+
 /// The decision of the row `a`, pressed on a row that shows the one that waited.
 fn pressed_on_the_waiting_one() -> NewDecisionReq {
     let state = DecisionState::Confirmed;
-    let mut req = camerata_ui_core::tree::batch::site_decision_request("a", state, "", "insp-1");
+    let mut req =
+        camerata_ui_core::tree::batch::site_decision_request(&on_a(), state, "", "insp-1");
     req.seen_decision = Some(camerata_ui_core::decision_queue::waiting_id("a"));
     req
+}
+
+/// 1805: every way to decide says when it was decided, so a decision whose answer was lost is found
+/// in the store and is not sent a second time.
+#[tokio::test]
+async fn every_decision_is_sent_with_the_moment_it_was_made() {
+    let server = MockServer::start().await;
+    let state = DecisionState::Confirmed;
+    let on_a_row = camerata_ui_core::tree::batch::site_decision_request(&on_a(), state, "", "i");
+    let on_a_group = NewDecisionReq {
+        key: String::new(),
+        scope: Scope::Node("sub:X/1".to_string()),
+        ..on_a_row.clone()
+    };
+    for req in [on_a_row, on_a_group] {
+        assert_eq!(req.decided_at, "");
+        let _ = http(&server).post_decision(req).await;
+    }
+    let sent = server.received_requests().await.unwrap();
+    let sent = sent.iter().filter(|r| r.url.path().ends_with("/decisions"));
+    let moments: Vec<_> = sent
+        .map(|r| r.body_json::<serde_json::Value>().unwrap()["decided_at"].clone())
+        .collect();
+    assert_eq!(moments.len(), 2);
+    assert!(
+        moments
+            .iter()
+            .all(|at| at.as_str().is_some_and(|at| at.ends_with('Z'))),
+        "{moments:?}"
+    );
 }
 
 /// Second look at PR 1846. The waiting decision gave way to one of another window, and the row on
@@ -1162,7 +1220,7 @@ async fn a_queue_of_another_project_takes_nothing_and_shows_nothing() {
     });
     let source = nowhere.keeping(Some(queue.clone()));
     let state = DecisionState::Confirmed;
-    let req = camerata_ui_core::tree::batch::site_decision_request("a", state, "", "insp-1");
+    let req = camerata_ui_core::tree::batch::site_decision_request(&on_a(), state, "", "insp-1");
     assert!(source.post_decision(req).await.unwrap_err().unanswered);
     assert!(source.revoke_decision("dec-1").await.is_err());
     assert_eq!(queue.kept.get(), 0);
@@ -1187,7 +1245,10 @@ async fn a_failure_with_a_reason_is_not_an_unknown_outcome() {
             .respond_with(ResponseTemplate::new(503).set_body_json(&body))
             .mount(&server)
             .await;
-        let failed = http(&server).apply_to_kept("dec-1").await.unwrap_err();
+        let failed = http(&server)
+            .apply_to_kept("dec-1", Vec::new())
+            .await
+            .unwrap_err();
         assert!(
             failed.unanswered,
             "{body}: a row's decision waits all the same"

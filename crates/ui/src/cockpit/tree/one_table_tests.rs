@@ -436,8 +436,7 @@ async fn the_engine_check_filter_puts_the_cards_beside_the_one_table() {
     assert_eq!(*on_it, keys);
 }
 
-/// A row decided long ago has the way back, with no undo bar needed. The fixture answers every
-/// read with the decision it had, so the way back stops and says so: it never goes round for ever.
+/// A row decided long ago has the way back, with no undo bar needed. It is one request.
 #[tokio::test(flavor = "current_thread")]
 async fn a_decided_row_has_move_to_unresolved_and_takes_back_the_record_that_decides_it() {
     let ds = dataset_base();
@@ -454,9 +453,9 @@ async fn a_decided_row_has_move_to_unresolved_and_takes_back_the_record_that_dec
         .await;
     on.page.click(MOVE_TO_UNRESOLVED);
     on.page.pump(300).await;
-    assert_eq!(on.written(), vec![Written::Revoke(id)]);
+    assert_eq!(on.written(), vec![Written::RevokeRow(id)]);
     assert!(
-        on.toasts().contains("could not be taken back"),
+        on.toasts().contains("1 row moved to Unresolved."),
         "{}",
         on.toasts()
     );
@@ -1201,35 +1200,23 @@ async fn a_group_decision_says_how_many_rows_replace_an_earlier_decision() {
     );
 }
 
-/// The way back takes the records back one after the other. When the second is refused the reviewer
-/// is told why, and no more is sent.
+/// #1713: the way back is one request for everything on the row, so it cannot stop halfway, and a
+/// decision made elsewhere since is not taken back with the rest. A refusal says why.
 #[tokio::test(flavor = "current_thread")]
-async fn a_way_back_that_stops_halfway_says_why_and_sends_no_more() {
+async fn a_way_back_is_one_request_for_the_whole_row_and_says_why_it_was_refused() {
     let ds = dataset_base();
-    let stored = ds
-        .rows
-        .iter()
-        .find(|r| r.decision.is_some() && r.thrown_out_reason.is_none() && r.group_path.len() == 3)
-        .expect("a decided row");
-    // The row as the table read it: its decision has been replaced since.
-    let mut row = stored.clone();
-    row.decision.as_mut().expect("its decision").id = "dec-newest".to_string();
+    let decided = |r: &&SiteRow| r.decision.is_some() && r.thrown_out_reason.is_none();
+    let row = ds.rows.iter().find(decided).expect("a decided row");
+    let id = row.decision.as_ref().expect("its decision").id.clone();
     let writes = RecordingWrites::default();
-    *writes.refuse_after.borrow_mut() = Some(1);
-    *writes.refuse_after_message.borrow_mut() = Some("The project is locked.".to_string());
-    let done = super::page::back_to_unresolved(
-        &FixtureReviewSource::new(ds.clone()),
-        &writes,
-        None,
-        &camerata_ui_core::tree::state::TreeIndex::new(&ds.tree),
-        &row,
-    )
-    .await;
-    assert_eq!(done.unwrap_err().message, "The project is locked.");
-    assert_eq!(
-        *writes.log.borrow(),
-        vec![Written::Revoke("dec-newest".to_string())]
-    );
+    let done = super::page::back_to_unresolved(&writes, row).await;
+    assert!(done.is_ok());
+    assert_eq!(*writes.log.borrow(), vec![Written::RevokeRow(id)]);
+
+    *writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+    let refused = super::page::back_to_unresolved(&writes, row).await;
+    assert_eq!(refused.unwrap_err().message, "The project is locked.");
+    assert_eq!(writes.log.borrow().len(), 1);
 }
 
 /// Another inspection is opened while a search and a prompt are on: neither is about its rows.

@@ -257,15 +257,7 @@ pub fn short_date(stamp: &str) -> String {
 
 /// A decision's state in words (the Decision column).
 pub fn decision_label(state: &DecisionState) -> &'static str {
-    match state {
-        DecisionState::Confirmed => "Confirmed",
-        DecisionState::Ignored => "Ignored",
-        DecisionState::FalsePositive => "False positive",
-        DecisionState::TechDebtNow => "Tech debt, now",
-        DecisionState::TechDebtLater => "Tech debt, later",
-        DecisionState::MergedInto(_) => "Merged",
-        DecisionState::EngineRestored => "Put back",
-    }
+    state.label()
 }
 
 pub(crate) fn base_name(path: &str) -> &str {

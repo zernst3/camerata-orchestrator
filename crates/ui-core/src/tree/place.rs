@@ -164,15 +164,12 @@ pub fn place_plan(
         major_kept: Vec::new(),
         on_another_list: Vec::new(),
         seen: if carrier.place_members.is_empty() {
-            std::iter::once(SeenMember {
-                key: carrier.site_key.clone(),
-                held: carrier.held.is_some(),
-            })
-            .chain(carrier.carries.iter().map(|c| SeenMember {
-                key: c.site_key.clone(),
-                held: c.held.is_some(),
-            }))
-            .collect()
+            std::iter::once(super::batch::seen_member(carrier))
+                .chain(carrier.carries.iter().map(|c| SeenMember {
+                    decision: c.decision.as_ref().map_or(String::new(), |d| d.id.clone()),
+                    ..SeenMember::undecided(&c.site_key, c.held.is_some())
+                }))
+                .collect()
         } else {
             carrier.place_members.clone()
         },
@@ -758,10 +755,7 @@ mod tests {
     fn a_place_plan_sends_the_servers_member_list_for_the_place() {
         let mut c = carrier();
         c.carries[0].held = Some(HoldReason::EvidenceUnverified);
-        let seen = |key: &str, held: bool| SeenMember {
-            key: key.to_string(),
-            held,
-        };
+        let seen = |key: &str, held: bool| SeenMember::undecided(key, held);
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(
             plan.seen,
