@@ -22,6 +22,8 @@ use tower::ServiceExt;
 pub const REPO: &str = "acme/app";
 /// A rule whose minimum severity is high.
 pub const FLOOR_RULE: &str = "MADEUP-FLOOR-1";
+/// A rule with a minimum severity of critical.
+pub const CRITICAL_RULE: &str = "MADEUP-CRITICAL-1";
 /// A rule with no limits.
 pub const PLAIN_RULE: &str = "MADEUP-PLAIN-1";
 /// A rule with a headline and an explanation of its own for the client, which stand in for the
@@ -76,7 +78,7 @@ pub fn dependency(name: &str, version: &str, advisory: &str) -> Finding {
     }
 }
 
-/// The made-up rules: one with a minimum severity of high, one without limits, one with words of
+/// The made-up rules: one with a minimum severity of high, one of critical, one without limits, one with words of
 /// its own for the client.
 pub fn rules() -> camerata_rules::RuleSet {
     static RULES: std::sync::OnceLock<camerata_rules::RuleSet> = std::sync::OnceLock::new();
@@ -90,6 +92,12 @@ pub fn rules() -> camerata_rules::RuleSet {
                         FLOOR_RULE,
                         "Check a value before it is used",
                         "min_severity = \"high\"\n",
+                    ),
+                    (
+                        "critical.toml",
+                        CRITICAL_RULE,
+                        "Keep a secret out of the logs",
+                        "min_severity = \"critical\"\n",
                     ),
                     ("plain.toml", PLAIN_RULE, "Name what a value is for", ""),
                     (

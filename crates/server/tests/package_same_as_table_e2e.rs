@@ -6,8 +6,12 @@
 mod triaged;
 
 use camerata_api_types::review_view::AppliedBound;
+use camerata_server::onboard::{CoverageNote, ScanReport};
+use camerata_server::scan_ledger::{
+    AuditedDependencyFile, ScanInputFacts, SkipReason, SkippedFile,
+};
 use serde_json::{json, Value};
-use triaged::{json_row, row, triaged, Triaged, FLOOR_RULE, PLAIN_RULE};
+use triaged::{json_row, row, triaged, Triaged, CRITICAL_RULE, FLOOR_RULE, PLAIN_RULE};
 
 /// Make the saved rows of `paths` what an older build saved: medium, with no note of a rule limit.
 fn as_an_older_build_saved(report: &mut Value, paths: &[&str]) {
@@ -176,14 +180,14 @@ async fn edit_row(t: &Triaged, path: &str, field: &str, new: &str) -> String {
 
 /// The row at `path` is high and waits for a decision, the export says why, and a decision made
 /// now counts.
-async fn is_asked_about_again(t: &Triaged, path: &str) {
+async fn is_asked_about_again(t: &Triaged, path: &str, severity: &str) {
     let shown = t.row_at(path).await;
-    assert_eq!(shown.severity, "high");
+    assert_eq!(shown.severity, severity);
     let held: Vec<_> = t.gate().await.held.into_iter().map(|h| h.key).collect();
     assert_eq!(
         held,
         [shown.site_key.as_str()],
-        "its group did not see it high"
+        "its group did not see it {severity}"
     );
     let refused = t.package().await.unwrap_err();
     assert!(
@@ -192,10 +196,13 @@ async fn is_asked_about_again(t: &Triaged, path: &str) {
     );
     a_later_second().await;
     decide_group_of(t, path).await;
-    assert!(t.gate().await.held.is_empty(), "seen as high and decided");
+    assert!(
+        t.gate().await.held.is_empty(),
+        "seen as {severity} and decided"
+    );
     assert_eq!(
         json_row(&t.package().await.unwrap(), path)["severity"],
-        "high"
+        severity
     );
 }
 
@@ -212,7 +219,7 @@ async fn a_group_decision_does_not_cover_a_row_a_later_rule_edit_made_high() {
     assert!(t.gate().await.held.is_empty());
     a_later_second().await;
     edit_row(&t, "src/a.rs", "rule_id", FLOOR_RULE).await;
-    is_asked_about_again(&t, "src/a.rs").await;
+    is_asked_about_again(&t, "src/a.rs", "high").await;
 }
 
 /// The same for a departure the reviewer calls a defect: the ceiling of departures falls away.
@@ -239,7 +246,7 @@ async fn a_group_decision_does_not_cover_a_departure_a_later_edit_made_a_defect(
     decide_group_of(&t, "src/a.rs").await;
     a_later_second().await;
     edit_row(&t, "src/a.rs", "kind", "defect").await;
-    is_asked_about_again(&t, "src/a.rs").await;
+    is_asked_about_again(&t, "src/a.rs", "high").await;
 }
 
 /// A row its group decided as high, then lowered by the reviewer and put back: they have seen it
@@ -274,7 +281,40 @@ async fn a_rule_edit_taken_back_and_made_again_counts_from_the_last_time() {
     decide_group_of(&t, "src/a.rs").await;
     a_later_second().await;
     edit_row(&t, "src/a.rs", "rule_id", FLOOR_RULE).await;
-    is_asked_about_again(&t, "src/a.rs").await;
+    is_asked_about_again(&t, "src/a.rs", "high").await;
+}
+
+/// Two high rows decided as a group, then one of them moved to a rule with a minimum of critical:
+/// the decision was not made on a critical row.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_does_not_cover_a_high_row_a_later_rule_edit_made_critical() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "high"),
+        row(PLAIN_RULE, "src/b.rs", 5, "high"),
+    ]);
+    decide_group_of(&t, "src/a.rs").await;
+    assert!(t.gate().await.held.is_empty());
+    a_later_second().await;
+    edit_row(&t, "src/a.rs", "rule_id", CRITICAL_RULE).await;
+    is_asked_about_again(&t, "src/a.rs", "critical").await;
+}
+
+/// The same edit taken back: the row is high again, as it was when its group was decided.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_step_to_critical_taken_back_does_not_ask_about_a_row_decided_as_high() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "high"),
+        row(PLAIN_RULE, "src/b.rs", 5, "high"),
+    ]);
+    decide_group_of(&t, "src/a.rs").await;
+    a_later_second().await;
+    let edit = edit_row(&t, "src/a.rs", "rule_id", CRITICAL_RULE).await;
+    a_later_second().await;
+    t.post(&format!("/edits/{edit}/discard"), json!({})).await;
+    assert_eq!(t.row_at("src/a.rs").await.severity, "high");
+    assert!(t.gate().await.held.is_empty());
 }
 
 // ── names of the client's own files ───────────────────────────────────────────────────────
@@ -299,7 +339,7 @@ async fn a_group_decision_does_not_cover_a_row_the_next_inspection_finds_high() 
         }
     }
     store.append(next).unwrap();
-    is_asked_about_again(&t, "src/a.rs").await;
+    is_asked_about_again(&t, "src/a.rs", "high").await;
 }
 
 /// A client may call a file or a folder what our check looks for in a text. The package is made,
@@ -342,6 +382,84 @@ async fn a_package_names_a_clients_file_that_reads_like_a_word_of_our_own() {
             "{name}"
         );
     }
+}
+
+/// The files no row is about: the dependency files that were checked, the ones a note names and the
+/// files that were not read. Their names stand in the PDF and don't stop the export.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_package_lists_a_clients_file_no_row_is_about_that_reads_like_a_word_of_our_own() {
+    let squeezed = |s: &str| s.split_whitespace().collect::<String>();
+    let made = |change: fn(&mut ScanReport)| async move {
+        let mut one = row(PLAIN_RULE, "src/a.rs", 4, "medium");
+        one.detail = "The value is not checked.".to_string();
+        let t = triaged::triaged_with(vec![one], change);
+        t.package().await
+    };
+    // The dependency files that were checked, each also stated in the data for tools.
+    let files = made(|report| {
+        report.ledger.record_audited_dependency_files(
+            [
+                "non_github/package-lock.json",
+                "homework (problem 3) solution/package-lock.json",
+            ]
+            .map(|path| AuditedDependencyFile {
+                repo: triaged::REPO.to_string(),
+                path: path.to_string(),
+                vendored: false,
+            })
+            .to_vec(),
+        );
+    })
+    .await
+    .unwrap_or_else(|e| panic!("checked: {e}"));
+    let data: Value = serde_json::from_slice(&files["json/inspection.json"]).unwrap();
+    let listed = data["dependency_files_checked"].as_array().unwrap();
+    let pdf = squeezed(&triaged::pdf_text(&files));
+    assert_eq!(listed.len(), 2);
+    for file in listed {
+        assert_eq!(file["repo"], triaged::REPO);
+        assert!(pdf.contains(&squeezed(file["path"].as_str().unwrap())));
+    }
+    // The manifests no lockfile covers and the files that could not be copied.
+    for text in [
+        "Dependency manifests not audited (no lockfile): homework (problem 3) solution/package.json, \
+         non_github/package.json and 2 more. osv-scanner reads lockfiles, so the packages these \
+         declare were not checked for known vulnerabilities.",
+        "1 file(s) could not be copied into the private copy of the repository the tools run on, \
+         so those tools did not check them: homework (problem 3) solution/package-lock.json.",
+    ] {
+        let mut one = row(PLAIN_RULE, "src/a.rs", 4, "medium");
+        one.detail = "The value is not checked.".to_string();
+        let t = triaged::triaged_with(vec![one], |report| {
+            report.coverage_notes.push(CoverageNote {
+                tool: "osv-scanner".to_string(),
+                message: text.to_string(),
+                repo: Some(triaged::REPO.to_string()),
+                tool_failed: false,
+            });
+        });
+        let files = t.package().await.unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert!(squeezed(&triaged::pdf_text(&files)).contains("homework(problem3)solution/"));
+    }
+    // The files that were not read, one of them called exactly like a number of ours.
+    let files = made(|report| {
+        report.ledger.record_input(ScanInputFacts {
+            skipped_files: ["(problem 3)", "non_github/big.sql"]
+                .map(|path| SkippedFile {
+                    repo: triaged::REPO.to_string(),
+                    path: path.to_string(),
+                    reason: SkipReason::Oversize,
+                    bytes: Some(2_000_000),
+                })
+                .to_vec(),
+            ..ScanInputFacts::default()
+        });
+    })
+    .await
+    .unwrap_or_else(|e| panic!("not read: {e}"));
+    let pdf = squeezed(&triaged::pdf_text(&files));
+    assert!(pdf.contains("(problem3)(") && pdf.contains("non_github/big.sql"));
 }
 
 /// Texts of the client's that read like a note of ours stay whole, a note of ours goes however its
