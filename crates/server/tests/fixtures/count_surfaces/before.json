@@ -83,11 +83,18 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 402,
-      "sha256": "93a24c690dd6b801d970a99ea52bd6bada2f1a271ccea0803c8f1309640aca9c"
+      "entries": 405,
+      "sha256": "96b7c077af1403b368b538232e1ffed00f1457687726c4485f534a45ea76b2fc"
     },
     "inspection": {
       "counts": {
@@ -172,16 +179,23 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 380,
-      "sha256": "379a532855eef9abe7783bfcf411ea22f254370f3e4625d74ec3ac64b7935604"
+      "entries": 383,
+      "sha256": "464d63b469bdcd6aba63c4ebab66a51f0a06df14ef87bd1613ddf04bc5e86948"
     },
     "workbook": {
       "counts": null,
       "entries": 633,
-      "sha256": "6262923c2d62e2c824a6f404ddcff4b09442a17d4321a662858158df6f825349"
+      "sha256": "d4341a52a90fa37d960657444af1a4935321f5f6aa942aa84616ba23dc0257b9"
     }
   },
   "rehearsal_full": {
@@ -268,11 +282,18 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 1067,
-      "sha256": "b3067369db7571eee7404675ca2a580aede5245eec977f6a0dc39d6791aedabd"
+      "entries": 1070,
+      "sha256": "46ceb02bfdf0878e7f88c7dd71cb55f57c6006e226be79ba56bb630b6d0422bd"
     },
     "inspection": {
       "counts": {
@@ -357,16 +378,23 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 3285,
-      "sha256": "7f68f9260d93a91a70c85e049191d77b1402d123c181546c173a47f259cb821c"
+      "entries": 3288,
+      "sha256": "b4ba756d340225c23a616c894142d318fec063938793cfe196b591afa8b04cd9"
     },
     "workbook": {
       "counts": null,
       "entries": 3508,
-      "sha256": "b7d9a661538e189b4095cb8016cb2f97fcfca3a9a4e51faad931078407a6a829"
+      "sha256": "79ad40bd240977c8632949b3780e0387c6ea77025419cd25204c1e8b02260ae7"
     }
   },
   "saved_older_run": {
@@ -453,11 +481,18 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 149,
-      "sha256": "256e452a5b94fbca0a54e49840e5bd318648fa71a6dfbbea924926770f30202a"
+      "entries": 152,
+      "sha256": "7607dbc53566901165c5ffa549841b3392a9ba80314b26798220b3e05b02b8aa"
     },
     "inspection": {
       "counts": {
@@ -542,16 +577,23 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 120,
-      "sha256": "d6fe2e2ac16901bbf5bcf4944f8780ad32a6b22f6003593a26775b7f79c0134a"
+      "entries": 123,
+      "sha256": "3f10283d2ba602d86b5be3d0485f3e336e50b046d585bd04ac0cf740aebc35da"
     },
     "workbook": {
       "counts": null,
       "entries": 126,
-      "sha256": "05a1adb5d7a8bd9064db36f24303b1a17292383882f7547f255280cd869355f7"
+      "sha256": "af3b32dfbf10c564186e88e7a5a2be88aa09a32d3de641a4feb98391820d932a"
     }
   },
   "saved_recorded_run": {
@@ -638,11 +680,18 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 152,
-      "sha256": "a783f395cec599e246e6494887ed64090b9e6d51a43209a103c6f0592eecf8ae"
+      "entries": 155,
+      "sha256": "030a7c68e1e557cdee3cb49a7685cc755701adcbcfee2fa65b27b68d272fd917"
     },
     "inspection": {
       "counts": {
@@ -727,16 +776,23 @@
             "conventions": 0,
             "state": "Reported by the inspection, not individually reviewed",
             "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
           }
         }
       },
-      "entries": 123,
-      "sha256": "b285cb46ef6ffaffecb2d82ceb75b1bfcd995c44f6d6d91006b0717de732627d"
+      "entries": 126,
+      "sha256": "95d760572eac52e3290c251a3608e0312ab634cdd1a2d0ef0d96d56c130981f8"
     },
     "workbook": {
       "counts": null,
       "entries": 127,
-      "sha256": "5ed36ce3d8e7b16aad1367ce4270a7fff996b1ca09c0d9aac02d117170828250"
+      "sha256": "b71544b0d831268de0d82b4346215654854814910e29ac22726d36a6a955e4e4"
     }
   }
 }
