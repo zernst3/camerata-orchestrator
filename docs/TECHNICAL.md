@@ -7887,11 +7887,16 @@ never loaded. How that holds depends on the transport.
   * `--strict-mcp-config`, `--disable-slash-commands`, `--permission-mode dontAsk`;
   * `--tools Read,Glob,Grep,LS,Write,Edit` (a closed list) with read rules scoped to the room and a
     write rule scoped to `<room>/_camerata/out/**`, so under `dontAsk` anything else is refused;
-  * `--disallowedTools Bash,WebFetch,WebSearch,Task,Agent`;
+  * `--disallowedTools Bash,WebFetch,WebSearch,Task,Agent`, and an `Edit(...)` deny rule for
+    `claude-*/` in Claude Code's temp folder (`room_scratch_denials`). Claude Code offers every
+    session a scratch folder there and needs no rule to let the agent write to it. No documented
+    setting turns it off; a deny rule is checked first, so it closes the folder and no notes on the
+    reviewed code stay on the disk;
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
-    path outside the room fails the piece too, with one exception (below). An internal run keeps each
+    path outside the room fails the piece too, with two exceptions (below), and the piece gets one
+    second attempt (below). An internal run keeps each
     call's stream records in `finder-traces/` beside the rooms folder, outside every room.
   * the exception: Claude Code moves a tool result that is too large (a Grep over about 20 KB) to a
     file in its own state folder and tells the agent to look there. It has no documented setting that
@@ -7903,6 +7908,28 @@ never loaded. How that holds depends on the transport.
     Write or an Edit still fails the piece. Such a Read or Grep leaves no event in the trace, so it
     covers no file and supports no `clean` place: the lines came from a search, and the search
     itself is in the trace.
+  * the second exception (`own_files.rs`): a note the agent made itself in the scratch folder of its
+    own session, `<temp>/claude-<user id>/<the room's project folder>/<session>/scratchpad/<file>`.
+    A Write that went through passes when Claude Code's record says it made a new file; a Read, a
+    Grep and an Edit pass only for a file this attempt made before. The session must be the one of
+    the stream's first record, the one of a scratch folder that record names or the one a saved tool
+    result named. A Write or an Edit that was refused passes for any session below this room's own
+    project folder: it wrote and showed nothing. With the deny rule above, that is what happens to
+    an agent that follows Claude Code's advice to keep its notes there. A file that was there
+    before, another session, room or user, a symbolic link on the way, `..`, the folder itself, a
+    Glob and an LS still fail the piece. Such a call leaves no event in the trace.
+  * what the agent is told (`asked`, around every message of this transport): first of all the full
+    path of its folder and of its checklist, that one path outside the folder makes the part
+    worthless, that notes of its own go to `_camerata/out/notes.md` only and that any advice to use
+    a scratchpad directory does not hold here; the place for notes again at the end. The text holds
+    the call's own folder, so it is no part of the brief or of any key of a stored answer.
+    `reply.rs` passes over `notes.md`.
+  * the second attempt (`run/second_attempt.rs`): a piece, the joints call or a comparison whose call
+    named a path outside its room is started again once, in a fresh room, with nothing of the first
+    attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts
+    counts. The run's record names the discarded attempt and why, and when the second attempt fails
+    as well, or is not allowed, so does the failure report. The API transport needs none of this: its
+    room answers such a path with "no such file" and the run goes on.
 
 ### Secret redaction before the model sees code
 
@@ -9314,7 +9341,7 @@ security reason" instead of claiming their reason at a severity they do not have
 Through the shared stage runner (`ai_audit/stage_batch.rs` `run_stage`), as a Message Batch on a batch
 run on the API backend and in real time otherwise (see "Run mode" above). In real time:
 adaptive concurrency (8 requests in flight on the API backend, 2 on the CLI backend), a pause on a 429
-or an overloaded answer, one re-ask of a reply that was turned down. A rule node over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its rule group
+or an overloaded answer, two more tries for a reply that was turned down (see "Failure and resume"). A rule node over 150 members (`MAX_CHUNK_MEMBERS`) is read in chunks cut along its rule group
 hints, plus one short rule-level summary call. Every request passes `ensure_request_fits`: a chunk
 that is too big is split further, and one that cannot be made to fit is a failed part, never sent.
 It runs on the final row set (the preview, dependency and evidence gate rows included) on a meter
@@ -9357,6 +9384,21 @@ reason outside the closed lists, a `field` that is neither `severity` nor `real`
 that field's values, a value of the wrong kind.
 
 ### Failure and resume
+
+A reply that is turned down is asked for again, at most twice, so one malformed reply about a few sites
+does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems::last_try` in the runner):
+
+1. The retry repeats the request, names what was wrong and shows the form, word for word as the system
+   prompt states it. From this reply on, what can be read counts (`Stage2Reply::parse_in_part`): a rule
+   group or an outlier that cannot be read is left out, the sites no other rule group names keep the
+   placement the grouping gave them, and an operator note in the ledger names the rule, what was left out
+   and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
+   down, because dropping it would take a site the architect must look at out of the queue unseen.
+2. The last try is the first request again with the form at its end and no word of the refused replies. A
+   reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
+
+Stage 1 asks once more for a verdict it could not read, with the reason and the form (before, only a reply
+that was cut off was asked for again, and one malformed reply made the run incomplete).
 
 A group reviewer part that fails (its failed parts join the report's) makes the run incomplete. A
 resume keeps the model the run started on and replays every stored reply. The plan's `GroupReview`

@@ -2548,6 +2548,11 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    **LS**, **Write** and **Edit**. Write and Edit touch only the output folder `_camerata/out/` (Edit
    changes a file the agent already wrote there, once, and only if the text it replaces occurs exactly
    once). A path that is not in the room does not exist for it. There is no shell and no network.
+   On the command line backend, a piece whose agent named a path outside its room does not count as
+   reviewed. It is started again by itself, once, in a fresh room, unless you stopped the run or the
+   spend limit is reached. Nothing of the first attempt is used, its cost counts, and the run's
+   record says that it was discarded and why. If the second attempt does the same, the piece is a
+   failed part.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
