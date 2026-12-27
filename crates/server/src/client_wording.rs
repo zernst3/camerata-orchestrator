@@ -27,7 +27,7 @@ use crate::release_gate::framework_claims::ClaimContext;
 use crate::report_export::overlay::{
     reviewer_edited_field, REVIEWER_DETAIL_CAPTURE, REVIEWER_HEADLINE_CAPTURE,
 };
-use crate::report_export::ReviewedReport;
+use crate::report_export::{ReviewedReport, CARRIED_FROM_CAPTURE};
 use crate::review_tree::NodeLevel;
 
 /// What every prompt that writes text for the client says about these words.
@@ -306,21 +306,32 @@ fn with_problem_places(text: &str, place_of: impl Fn(&str) -> Option<String>) ->
 }
 
 /// Every finding's text without the numbers the AI gave its problems. A number counts within one
-/// part of the inspection, so it is looked up among the rows of the same part. Called on the copy an
-/// export reads, never on the stored run, and never on a text the reviewer wrote.
+/// part of the inspection, so it is looked up among the rows of the same part of the same
+/// repository and the same run: a part has the same name in every repository and every run, and a
+/// rescan keeps rows of an earlier one. A place that was read again since names no place: its
+/// number is gone with the row. Called on the copy an export reads, never on the stored run, and never
+/// on a text the reviewer wrote.
 pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
-    let mut places: HashMap<(String, String), String> = HashMap::new();
-    for f in &report.findings {
+    type Part = (String, String, Option<String>);
+    let part_of = |f: &Finding| -> Option<Part> {
         let of = |name| f.captures.get(name).cloned();
-        if let (Some(piece), Some(n)) = (of(FINDER_PIECE_CAPTURE), of(FINDER_PROBLEM_CAPTURE)) {
-            places.entry((piece, n)).or_insert_with(|| place_of_row(f));
+        let repo = f.repo.to_ascii_lowercase();
+        Some((repo, of(FINDER_PIECE_CAPTURE)?, of(CARRIED_FROM_CAPTURE)))
+    };
+    let mut places: HashMap<Part, HashMap<String, String>> = HashMap::new();
+    for f in &report.findings {
+        if let (Some(part), Some(n)) = (part_of(f), f.captures.get(FINDER_PROBLEM_CAPTURE)) {
+            let of_the_part = places.entry(part).or_default();
+            of_the_part
+                .entry(n.clone())
+                .or_insert_with(|| place_of_row(f));
         }
     }
     for f in &mut report.findings {
-        let Some(piece) = f.captures.get(FINDER_PIECE_CAPTURE).cloned() else {
+        let Some(part) = part_of(f) else {
             continue;
         };
-        let place_of = |n: &str| places.get(&(piece.clone(), n.to_string())).cloned();
+        let place_of = |n: &str| places.get(&part)?.get(n).cloned();
         let put = |text: &mut String| {
             if texts.written(text).next().is_none() {
                 if let Some(new) = with_problem_places(text, place_of) {

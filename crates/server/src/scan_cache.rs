@@ -364,15 +364,42 @@ pub const CARRIED_FROM_UNKNOWN: &str = "an earlier inspection";
 /// read by `report_export::carried_from`). A finding that already carries the mark was carried on
 /// from an earlier incremental run and keeps its commit: the commit where its file was last
 /// actually audited, not the commit of the run that merely passed it along.
+///
+/// The part of the inspection a row came from is marked too ([`carried_piece`]): the AI numbers
+/// its problems anew within a part, and a part has the same name in every run that reads the same
+/// files, so "problem 9" of this run would otherwise be one with "problem 9" of an earlier one.
 pub fn mark_carried(carried: &mut [Finding], prior_commit: Option<&str>) {
     let source = prior_commit
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(CARRIED_FROM_UNKNOWN);
     for f in carried {
+        let before = f
+            .captures
+            .get(crate::report_export::CARRIED_FROM_CAPTURE)
+            .cloned();
+        if let Some(piece) = f
+            .captures
+            .get_mut(crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE)
+        {
+            *piece = carried_piece(piece, before.as_deref(), source);
+        }
         f.captures
             .entry(crate::report_export::CARRIED_FROM_CAPTURE.to_string())
             .or_insert_with(|| source.to_string());
+    }
+}
+
+/// The name a part of an earlier inspection has among the rows of this one: `part^commit`, with one
+/// `^` more for every further rescan that kept the row. So the rows of one earlier part stay
+/// together, and no two parts share a name: not an earlier and a new one, and not two of different
+/// earlier runs of one commit.
+fn carried_piece(piece: &str, carried_before: Option<&str>, source: &str) -> String {
+    match carried_before {
+        None => format!("{piece}^{source}"),
+        Some(_) if piece.contains('^') => format!("{piece}^"),
+        // Kept by a rescan from before parts were marked.
+        Some(first) => format!("{piece}^{first}^"),
     }
 }
 
@@ -1469,6 +1496,86 @@ mod tests {
         let mut unknown = vec![std::mem::take(&mut fresh)];
         mark_carried(&mut unknown, None);
         assert_eq!(unknown[0].captures["carried_from"], CARRIED_FROM_UNKNOWN);
+    }
+
+    /// The AI numbers its problems anew in every run, and a part has the same name in every run: a
+    /// kept row never shares its part with a new row or with one of another earlier run.
+    #[test]
+    fn a_kept_row_never_shares_its_part_with_a_row_of_another_run() {
+        use crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE;
+        let row = || {
+            let mut f = Finding::default();
+            f.captures
+                .insert(FINDER_PIECE_CAPTURE.to_string(), "joints".to_string());
+            f
+        };
+        let piece = |f: &Finding| f.captures[FINDER_PIECE_CAPTURE].clone();
+        // Two rows of one part stay together; a fresh one of the next run is another part.
+        let mut first = vec![row(), row()];
+        mark_carried(&mut first, Some("aaa1111"));
+        assert_eq!(piece(&first[0]), piece(&first[1]));
+        assert_ne!(piece(&first[0]), piece(&row()));
+        // The next rescan of the same commit keeps both runs' rows.
+        let mut second = vec![first.remove(0), row()];
+        mark_carried(&mut second, Some("aaa1111"));
+        assert_ne!(piece(&second[0]), piece(&second[1]));
+        // A row a rescan kept before parts were marked.
+        let mut older = row();
+        older
+            .captures
+            .insert("carried_from".to_string(), "aaa1111".to_string());
+        let mut third = vec![older, row()];
+        mark_carried(&mut third, Some("aaa1111"));
+        assert_ne!(piece(&third[0]), piece(&third[1]));
+        // A row of no part gets none.
+        let mut check = vec![Finding::default()];
+        mark_carried(&mut check, Some("aaa1111"));
+        assert!(!check[0].captures.contains_key(FINDER_PIECE_CAPTURE));
+    }
+
+    /// The places of one problem share one Fix, and a decision on a Fix counts for all its places.
+    /// Problem 9 of an earlier run and problem 9 of this one are two problems.
+    #[test]
+    fn a_kept_and_a_new_problem_of_one_number_are_two_fixes() {
+        use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+        let row = |path: &str, line, snippet: &str, detail: &str| {
+            let mut f = Finding {
+                line,
+                snippet: snippet.to_string(),
+                detail: detail.to_string(),
+                severity: "medium".to_string(),
+                ..finding("me/api", path, "ARCH-LAYERS-1")
+            };
+            for (name, value) in [
+                (FINDER_PIECE_CAPTURE, "joints"),
+                (FINDER_PROBLEM_CAPTURE, "9"),
+            ] {
+                f.captures.insert(name.to_string(), value.to_string());
+            }
+            f
+        };
+        let kept = |path: &str| {
+            let detail = "Orders are read twice: The list loads every order again per page.";
+            row(path, 3, "await loadOrders(page)", detail)
+        };
+        let mut findings = vec![kept("src/orders.ts"), kept("lib/shop/list.ts")];
+        mark_carried(&mut findings, Some("aaa1111"));
+        findings.push(row(
+            "server/mail/send.ts",
+            80,
+            "smtp.connect(host)",
+            "Mail without a limit: A slow mail host blocks the request.",
+        ));
+        let (rows, groups) = crate::review_tree::group_semantic(
+            findings,
+            &[],
+            &crate::review_tree::ToolMap::builtin(),
+            &mut crate::review_tree::SubgroupAllocator::new(),
+        );
+        let group_of = |i: usize| rows[i].group_path.clone();
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(group_of(0), group_of(1), "the two kept places");
+        assert_ne!(group_of(0), group_of(2), "another problem of that number");
     }
 
     #[test]
