@@ -10,6 +10,8 @@
 //! runs only that one, #587), which then runs the real one, lets the second test kill the process
 //! during the export.
 
+mod workbook_cells;
+
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -397,6 +399,7 @@ fn comparable(path: &Path) -> BTreeMap<String, String> {
             );
         } else if name.ends_with(".xlsx") {
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            let mut parts = BTreeMap::new();
             for i in 0..archive.len() {
                 let mut file = archive.by_index(i).unwrap();
                 let inner = file.name().unwrap().to_string();
@@ -406,10 +409,13 @@ fn comparable(path: &Path) -> BTreeMap<String, String> {
                 let mut text = String::new();
                 let _ = file.read_to_string(&mut text);
                 let text = when.replace_all(&text, "<time>").into_owned();
-                out.insert(
-                    format!("{name}!{inner}"),
+                parts.insert(
+                    inner,
                     on_main.replace_all(&text, "<c> on main").into_owned(),
                 );
+            }
+            for (inner, text) in workbook_cells::with_texts_in_place(parts) {
+                out.insert(format!("{name}!{inner}"), text);
             }
         } else {
             let text = String::from_utf8_lossy(&bytes).into_owned();
