@@ -41,15 +41,19 @@ some thirty checks read what it needed for itself, and a few compared every row 
 
 ## After
 
-The same inspection, machine and build. Three runs took 13.0 to 13.6 seconds.
+The same inspection, machine and kind of build. Three runs took 16.2, 14.7 and 14.3 seconds; the
+table is the second.
 
 | Step | Seconds |
 |---|---|
-| Counts, the PDF's data and writing the files | 8.1 |
-| First zip and the gate's first pass (24 steps) | 3.2 |
-| Typst and the second zip | 1.0 |
+| Counts, the PDF's data and writing the files | 8.9 |
+| First zip and the gate's first pass (24 steps) | 3.0 |
+| Typst and the second zip | 2.0 |
 | Gate, second pass | 0.8 |
-| **Whole export** | **13.2** |
+| **Whole export** | **14.7** |
+
+The package is the same byte for byte as the one from before, apart from the commit of the build it
+names. The time of the package was held still for the comparison.
 
 What changed:
 
@@ -63,11 +67,11 @@ What changed:
   workbook, the findings and the tables are also written side by side.
 - **No row against every other row.** Fixes, merged rows and rulings are looked up in an index.
 
-Writing the files is now the largest step (8 of 13 seconds), most of it the workbook.
+Writing the files is now the largest step (9 of 15 seconds), most of it the workbook.
 
 ## What keeps it so
 
 - `release_gate/export_speed_tests.rs` counts work and not seconds: each file is read once over both
-  passes, and twice the findings are at most about twice the work.
+  passes, and twice the findings are about twice the work.
 - `release_gate/export_faults_tests.rs` plants a fault for each check in a large package and compares
   every refusal with the text recorded before the change.
