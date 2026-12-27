@@ -313,10 +313,7 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
 
     // Another place decision, with a key the server lacks in the list.
     let (state, app, pid, _entry, place) = place_project(three_rule_place());
-    seen.push(SeenMember {
-        key: "a-row-that-is-gone".to_string(),
-        held: false,
-    });
+    seen.push(SeenMember::undecided("a-row-that-is-gone", false));
     let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
@@ -1248,10 +1245,7 @@ async fn a_sealed_node_that_a_split_removed_is_refused() {
     let mut body = node_req(&sealed_sub, DecisionState::Confirmed, "the old group");
     body.seen_members = Some(
         keys.iter()
-            .map(|key| SeenMember {
-                key: key.clone(),
-                held: false,
-            })
+            .map(|key| SeenMember::undecided(key, false))
             .collect(),
     );
     let (status, value) = post_decision_raw(&app, &pid, body).await;

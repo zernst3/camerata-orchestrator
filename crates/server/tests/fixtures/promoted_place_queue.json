@@ -262,7 +262,8 @@
           "place_members": [
             {
               "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
-              "held": false
+              "held": false,
+              "decision": "dec-000001"
             },
             {
               "key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
