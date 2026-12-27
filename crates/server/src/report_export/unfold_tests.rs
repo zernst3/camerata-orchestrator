@@ -268,8 +268,8 @@ fn the_internal_note_names_the_host_and_the_client_files_do_not() {
         .get(UNFOLDED_FROM_CAPTURE)
         .expect("the note");
     assert!(
-        note.contains(&site_id(&key)),
-        "the note names the host row by its readable id: {note}"
+        note.contains(" at src/admin.ts:40 in acme/api") && !note.contains(&site_id(&key)),
+        "the note names the host row by its place, with no number of Camerata's own: {note}"
     );
     assert!(
         !note.contains('\u{0}'),

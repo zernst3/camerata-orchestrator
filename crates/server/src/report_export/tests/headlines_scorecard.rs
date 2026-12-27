@@ -89,16 +89,47 @@ fn defect_headline_does_not_truncate_at_a_vs_abbreviation() {
 }
 
 #[test]
-fn defect_headline_caps_by_length_with_an_ellipsis_when_no_real_sentence_boundary_exists() {
-    let run_on = "a".repeat(250);
-    let headline = defect_headline(&run_on, "fallback");
-    assert!(
-        headline.ends_with("..."),
-        "a boundary-less run-on must be capped with an ellipsis: {headline}"
+fn a_headline_without_a_sentence_end_is_never_cut_inside_a_sentence() {
+    let run_on = "a word ".repeat(60).trim().to_string();
+    assert!(run_on.len() > HEADLINE_LENGTH_CAP);
+    // Nothing to end at: the whole text.
+    assert_eq!(defect_headline(&run_on, "fallback"), format!("{run_on}."));
+    // A long text ends at its first paragraph, or at a period before a small letter.
+    for rest in ["\n\n", "\n  \n", "\n- ", "\n1. "] {
+        assert_eq!(
+            defect_headline(
+                &format!("Two calls share one key{rest}{run_on}"),
+                "fallback"
+            ),
+            "Two calls share one key."
+        );
+    }
+    // A sentence that only wraps goes on: without its end it would say something else.
+    let wrapped = "The route takes the name of the file from the request and passes it to the \
+                   reader\nwithout any check of the folder it is in, so a caller who writes two \
+                   points and a slash into the name of the file reads any file of the server, with \
+                   the keys in it";
+    assert!(wrapped.len() > HEADLINE_LENGTH_CAP);
+    assert_eq!(defect_headline(wrapped, "fallback"), format!("{wrapped}."));
+    // A colon before a list gets no full stop.
+    assert_eq!(
+        defect_headline(
+            &format!("The key is written into three files, which is common here:\n- {run_on}"),
+            "fallback"
+        ),
+        "The key is written into three files, which is common here:"
     );
-    assert!(
-        headline.chars().count() <= HEADLINE_LENGTH_CAP + 3,
-        "the capped headline must not exceed the length cap plus the ellipsis: {headline}"
+    assert_eq!(
+        defect_headline(
+            &format!("`a. b` is never read (e.g. x. y). eslint says {run_on}"),
+            "fallback"
+        ),
+        "`a. b` is never read (e.g. x. y)."
+    );
+    // A short one stands as it is.
+    assert_eq!(
+        defect_headline("the key is shared. eslint says so", "fallback"),
+        "the key is shared. eslint says so."
     );
 }
 
@@ -652,7 +683,7 @@ fn req_det_scan_instant_prefers_finished_then_started_then_none() {
 ///
 /// `classify` consults `finding.status` only in its `None`-wire arms. When a wire entry
 /// EXISTS but carries a state this function does not recognise, the `_` arm returns
-/// `Unresolved` — which renders as "Open (recommended: …)" — without ever looking at the
+/// `Unresolved` — which renders as "Reported by the inspection, not individually reviewed (recommended: …)" — without ever looking at the
 /// status that says the row is baseline-suppressed.
 ///
 /// An unrecognised state is not a triage decision; it is a parse miss or a producer from

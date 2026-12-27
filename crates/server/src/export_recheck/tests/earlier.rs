@@ -253,7 +253,8 @@ async fn an_earlier_inspection_is_read_without_the_latests_holds() {
     let all = two.state.inspections.list(&two.id);
     for (entry, held) in [(&all[0], true), (&all[1], false)] {
         let sealed = entry.report.clone().seal();
-        let screen = crate::edits::routes::overlay_of(&two.state, &two.id, &entry.id, &sealed);
+        let screen =
+            crate::edits::routes::overlay_of(&two.state, &two.id, &entry.id, &sealed, None);
         assert_eq!(marked(&screen), held, "the review of {}", entry.id);
         let earlier = (!held).then_some(entry.id.as_str());
         let file = crate::reviewed_for_export_of(

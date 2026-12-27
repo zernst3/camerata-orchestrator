@@ -27,7 +27,7 @@ fn add_a_finding_by_hand(project: &SeededProject) {
 }
 
 /// Open the row at `place` and wait until its pane holds `text`; the pane's whole text.
-fn pane_of(stack: &Stack, place: &str, text: &str) -> String {
+pub(super) fn pane_of(stack: &Stack, place: &str, text: &str) -> String {
     stack.click(".site-row .col-loc", place);
     let shows = |sel: &str, what: &str| format!("T.has({}, {})", js_str(sel), js_str(what));
     stack.wait_for(

@@ -36,8 +36,8 @@ use serde::Serialize;
 
 use crate::onboard::Finding;
 use crate::report_export::{
-    classify, finding_key, is_ai_tier, is_held_for_review, is_informational, is_uncited_ai_finding,
-    title_for_finding, ReviewedReport,
+    classify, finding_key, is_ai_tier, is_held_for_review, is_informational, title_for_finding,
+    waits_for_a_standard, ReviewedReport,
 };
 
 /// The sheet name the client workbook must never carry. Kept so the release gate and the tests
@@ -199,7 +199,7 @@ fn set_aside_reason(
 ) -> &'static str {
     if is_held_for_review(f, disposition) {
         "calibration flagged it as needs review"
-    } else if is_uncited_ai_finding(f, corpus) {
+    } else if waits_for_a_standard(f, disposition, corpus) {
         "no grounded citation for it"
     } else if is_informational(f, disposition, severity, corpus, test_file_count) {
         "a convention to consider, not an action item"

@@ -104,10 +104,8 @@ fn a_one_fix_task_is_titled_as_its_ticket_on_every_surface_never_all() {
     let task = one_fix_task(&entries);
     let id = task["id"].as_str().unwrap().to_string();
     let ticket = ticket_titles(&entries)[&id].clone();
-    assert!(
-        ticket.ends_with(": one shared cause"),
-        "anti-vacuity: the ticket names the Fix by its rule and cause: {ticket}"
-    );
+    // The Fix's group is named "All" and its cause is known; the ticket names the fault.
+    assert_eq!(ticket, format!("detail {ONE_FIX_RULE}"));
     // json/inspection.json
     assert_eq!(task["title"], ticket.as_str(), "{INSPECTION}");
     // The Tasks sheet and the Fix plan's Task column.
