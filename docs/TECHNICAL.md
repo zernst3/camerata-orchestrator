@@ -8846,8 +8846,9 @@ a title each (`are_two_problems`, section 6l).
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
 place departs. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
-that such a problem was cited to (`has_departing_finder_row`). The engine's row and a named fault are
-never one row, wherever they stand, because the row is a deviation and would cap the fault at medium.
+that such a problem was cited to (`has_departing_finder_row`). The engine's row and a problem
+that the finder wrote are never one row, wherever they stand (`is_the_finders_problem`): the row has the
+engine's text, a deviation's ceiling at medium, and a ruling on the standard removes it (`resolve`).
 
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
@@ -11292,9 +11293,13 @@ model at one line. Two rows collapse only when all of these hold:
    place too. Two problems that the finder wrote under two numbers and two titles are never one row
    (`are_two_problems`), also when a third row at the place could join each of them. Titles are compared
    without case, quote marks, repeated blanks and the punctuation around words, so one more full stop
-   makes no second problem. Neither is the engine's own row about a departing place
-   (`CONVENTION_PLACE_CAPTURE`) one with a fault that the rule's text names (`finder-named-fault`). Both
-   marks stay on the rows while other bookkeeping is held aside.
+   makes no second problem, a Chinese or Japanese one included. A word of nothing but signs is compared as
+   a whole: `'('` is not `')'`. Neither is the engine's own row about a departing place
+   (`CONVENTION_PLACE_CAPTURE`) one with a problem of the finder, nor with the row of a check that has
+   taken in a fault that the rule's text names (`finder-named-fault`). Only a problem under the rule that
+   speaks first for its group (`one_speaker.rs`) takes the engine's row in. When the engine's row and
+   the row of a check become one, the check's row is the one that stays. Both marks stay on the rows
+   while other bookkeeping is held aside.
    `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the

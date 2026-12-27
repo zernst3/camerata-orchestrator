@@ -74,7 +74,9 @@ Decisions:
 - **Two problems on one line are two rows** when the finder wrote them as two, with a number and a title
   each. This also covers rules with one accepted way, where the merge used to drop the second text. Two
   problems with the same title stay one row, also when a full stop, a quote mark, a blank or a capital
-  differs. Signs of the code count: `role == admin` is not `role != admin`. *Accepted:* when the pass over the joints tells a problem of
+  differs. Signs of the code count: `role == admin` is not `role != admin`, and a word of nothing but
+  signs is read as a whole, so "Accepts '(' in the path" is not "Accepts ')' in the path". *Accepted:* a
+  title with a dash between two words and one without are two problems. *Accepted too:* when the pass over the joints tells a problem of
   a part again under another title, both are shown. That is better than a lost text.
 - **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
   takes only findings whose name the finder made up. A finding that stands under a library rule is not
@@ -86,9 +88,14 @@ Decisions:
 - **For whoever joins `claude/next-rules-engine`:** a rule that is a note only must not keep findings
   through `mark_named_faults`.
 
-- **The engine's note never swallows a named fault.** The program writes a low row of its own where a
-  problem of another rule departs from this one. A named fault that covered that line was joined to it
-  and shipped at medium, without its title. The two now stay two rows, on one line as well.
+- **The engine's note never swallows a problem.** The program writes a low row of its own where a
+  problem of another rule departs from this one. A problem that covered that line was joined to it and
+  shipped at medium, without its title. A reviewer's choice of a standard then removed the note, and the
+  problem with it: a finding lost by a decision about something else. The two now stay two rows, on one
+  line as well, whether the rule's text names the fault or not. *Accepted:* a few places have a note
+  beside a problem that says the same.
+- **A check's row outlives the note.** Where the row of a check and the engine's note become one, the
+  check's row stays, whatever the two are rated, for the same reason.
 - **No note at a place that uses the standard.** It said "This place uses A. Most of the code follows
   A." The problem itself stays, under the rule it stands under. The note did one more thing: beside it
   the report didn't claim that nobody breaks the rule. That claim is now held back by the problem itself.
@@ -141,7 +148,9 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 
 | Point | Tests |
 |---|---|
-| The engine's note and a named fault stay two rows | `named_faults_and_other_rows.rs`, `onboard.rs` |
+| The engine's note and a problem stay two rows, also after a ruling | `ai_audit/agent_finder/run/tests/problems_beside_the_engines_note.rs`, `named_faults_and_other_rows.rs`, `onboard.rs` |
+| A check's row outlives the engine's note | `review_tree/check_and_reviewer_tests.rs` |
+| Two titles that differ in a sign are two problems | `ai_audit/tests/quote_merges.rs` |
 | Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |
 | A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
 | A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |

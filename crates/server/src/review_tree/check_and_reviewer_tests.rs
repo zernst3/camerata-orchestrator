@@ -4,10 +4,10 @@
 use super::collapse::{collapse_identical, collapse_identical_in, mark_located, CollapseOutcome};
 use super::mapping::ToolMap;
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_END_LINE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
+    FINDER_END_LINE_CAPTURE, FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
 };
 use crate::ai_audit::{resolve_finding_lines, told_line, HEADLINE_SEP};
-use crate::conventions::row_range;
+use crate::conventions::{is_engine_departure, row_range, CONVENTION_PLACE_CAPTURE};
 use crate::onboard::evidence_check::{
     verify_evidence, EVIDENCE_UNVERIFIED_CAPTURE, MODEL_WRITTEN_CAPTURE, QUOTE_MOVED_FROM_CAPTURE,
 };
@@ -411,5 +411,81 @@ fn two_moved_rows_that_show_two_secrets_stay_two() {
     // The step on the finished rows, where a quote with a gap counts as in the file.
     moved.iter_mut().for_each(|f| f.located = true);
     let out = collapse_identical_in(moved, &ToolMap::builtin(), &files);
+    assert_eq!(out.rows.len(), 2);
+}
+
+/// The engine's own row about a place that departs from the standard of `rule`.
+fn note(rule: &str, line: usize) -> Finding {
+    let mut f = check(rule, line);
+    f.severity = "low".to_string();
+    f.detail = "This place uses another way.".to_string();
+    f.captures
+        .insert(CONVENTION_PLACE_CAPTURE.to_string(), "other".to_string());
+    f
+}
+
+#[test]
+fn the_engines_note_is_no_check_for_a_problem_of_the_reviewer() {
+    for quote in [two_lines(14), line_text(14)] {
+        let out = collapsed(vec![note(SQL, 14)], vec![reviewer(SQL, 14, 16, &quote)]);
+        assert_eq!(out.rows.len(), 2, "{quote}");
+    }
+    // The look-alike: the row of a check at the same place.
+    let out = collapsed(
+        vec![check(SQL, 14)],
+        vec![reviewer(SQL, 14, 16, &two_lines(14))],
+    );
+    assert_eq!(out.rows.len(), 1);
+}
+
+/// A ruling on the standard removes the engine's row, so the row of a check is never the one that
+/// went into it, whatever the two are rated.
+#[test]
+fn a_check_and_the_engines_note_become_the_row_of_the_check() {
+    for (checked, noted) in [("high", "low"), ("low", "high"), ("low", "low")] {
+        for note_first in [true, false] {
+            let (mut c, mut n) = (check(SQL, 14), note(SQL, 14));
+            (c.severity, n.severity) = (checked.to_string(), noted.to_string());
+            let rows = if note_first { vec![n, c] } else { vec![c, n] };
+            for reviewers in [vec![], vec![reviewer(SQL, 14, 15, &two_lines(14))]] {
+                let with_reviewer = !reviewers.is_empty();
+                let out = collapsed(rows.clone(), reviewers);
+                assert_eq!(out.rows.len(), 1, "{checked} {noted} {note_first}");
+                assert!(!is_engine_departure(&out.rows[0]));
+                assert!(out.rows[0].detail.starts_with("The rule in one sentence."));
+                assert_eq!(out.rows[0].detail.contains(WHY), with_reviewer);
+            }
+        }
+    }
+}
+
+/// The row of a check that is one with a fault the rule's text names keeps the mark, so a later merge
+/// does not make it one with the engine's row either.
+#[test]
+fn a_check_that_is_one_with_a_named_fault_stays_beside_the_engines_note() {
+    let mut fault = reviewer(SQL, 14, 14, &line_text(14));
+    fault
+        .captures
+        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), SQL.to_string());
+    let joined = collapsed(vec![check(SQL, 14)], vec![fault]).rows;
+    assert_eq!(joined.len(), 1);
+    let mut again = joined;
+    again.push(note(SQL, 14));
+    let out = collapse_identical_in(again, &ToolMap::builtin(), &file());
+    assert_eq!(out.rows.len(), 2);
+}
+
+/// Of the rules of one group one speaks for a place. When that is the reviewer's rule its row stays,
+/// so the engine's note may go into it; when it is the note's, the reviewer's row is kept beside it.
+#[test]
+fn the_engines_note_goes_only_into_a_problem_that_speaks_for_its_rule() {
+    const FIRST: &str = "ARCH-STRICT-LAYERING-1";
+    const LATER: &str = "ARCH-SERVICE-DI-1";
+    let problem = |rule: &str| reviewer(rule, 14, 14, &line_text(14));
+    let out = collapsed(vec![note(LATER, 14)], vec![problem(FIRST)]);
+    assert_eq!(out.rows.len(), 1);
+    assert_eq!(out.rows[0].rule_id, FIRST);
+    assert!(!is_engine_departure(&out.rows[0]));
+    let out = collapsed(vec![note(FIRST, 14)], vec![problem(LATER)]);
     assert_eq!(out.rows.len(), 2);
 }
