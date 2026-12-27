@@ -670,3 +670,143 @@ fn every_list_of_the_tested_rule_names_the_rule_of_a_joined_row() {
         );
     }
 }
+
+/// `row` as a place of the finder's problem `n`, found in one part of the inspection.
+fn of_problem(row: Value, n: usize) -> Value {
+    let captures = json!({"finder-piece": "acme-parcels#1", "finder-problem": n.to_string()});
+    with(row, "captures", captures)
+}
+
+/// A line of the case that is neither on the planted fault nor on the look-alike.
+fn elsewhere() -> usize {
+    let case = case();
+    let places = case.resolved.cases.iter().flat_map(|c| &c.places);
+    places.map(|p| p.last).max().expect("a place") + 20
+}
+
+#[test]
+fn a_further_place_of_the_found_problem_is_part_of_it() {
+    let fault = vec![
+        of_problem(row(line(true)), 1),
+        of_problem(row(elsewhere()), 1),
+    ];
+    let j = proof(fault.clone(), vec![]);
+    assert_eq!(j["verdict"], "passed", "{j}");
+    assert_eq!(j["wrong"], json!([]), "{j}");
+    let at = format!("acme-parcels/parcels/main.py:{}", elsewhere());
+    assert_eq!(j["also_at"][0]["at"], at, "{j}");
+    assert_eq!(j["also_at"][0]["on"], "elsewhere", "{j}");
+    assert_eq!(j["also_at"].as_array().map(Vec::len), Some(1), "{j}");
+    // So `right` is still worth its price.
+    let j = judged(report(fault), None, false);
+    assert_eq!(j["verdict"], "not_judged", "{j}");
+    assert!(j["skipped"].is_null(), "{j}");
+
+    // One row that names a second place itself is one problem too.
+    let also = json!([{
+        "repo": "acme-parcels", "path": "parcels/main.py", "line": elsewhere(), "snippet": "x",
+    }]);
+    let j = proof(vec![with(row(line(true)), "also_locations", also)], vec![]);
+    assert_eq!(j["verdict"], "passed", "{j}");
+    assert_eq!(j["also_at"][0]["at"], at, "{j}");
+}
+
+#[test]
+fn a_row_of_another_problem_stays_wrong_also_under_the_same_headline() {
+    let titled = |l: usize| written(l, "The route waits");
+    for (first, second, verdict) in [
+        // The finder numbered two problems: the headline doesn't make them one.
+        (
+            of_problem(titled(line(true)), 1),
+            of_problem(titled(elsewhere()), 2),
+            "failed",
+        ),
+        // A number counts within its part of the inspection.
+        (
+            of_problem(titled(line(true)), 1),
+            with(
+                titled(elsewhere()),
+                "captures",
+                json!({"finder-piece": "acme-parcels#2", "finder-problem": "1"}),
+            ),
+            "failed",
+        ),
+        // Without a number the headline is all there is.
+        (titled(line(true)), titled(elsewhere()), "passed"),
+        (
+            titled(line(true)),
+            written(elsewhere(), "Another route waits"),
+            "failed",
+        ),
+    ] {
+        let j = proof(vec![first, second], vec![]);
+        assert_eq!(j["verdict"], verdict, "{j}");
+        let list = if verdict == "passed" {
+            "also_at"
+        } else {
+            "wrong"
+        };
+        assert_eq!(j[list].as_array().map(Vec::len), Some(1), "{j}");
+    }
+}
+
+#[test]
+fn the_same_problem_is_no_excuse_on_the_right_side_on_a_look_alike_or_without_a_find() {
+    let planted = || of_problem(row(line(true)), 1);
+    let further = || of_problem(row(elsewhere()), 1);
+    // On the correct side nothing may be reported, whatever its number.
+    let j = proof(vec![planted()], vec![further()]);
+    assert_eq!(j["verdict"], "failed", "{j}");
+    assert_eq!(j["wrong"][0]["side"], "right", "{j}");
+    // The key says that the look-alike is right.
+    let j = proof(vec![planted(), of_problem(row(line(false)), 1)], vec![]);
+    assert_eq!(j["verdict"], "failed", "{j}");
+    assert_eq!(j["wrong"][0]["on"], "look-alike", "{j}");
+    // Found only at places the key doesn't name.
+    let j = proof(vec![further(), further()], vec![]);
+    assert_eq!(j["verdict"], "failed", "{j}");
+    assert!(j["found_severity"].is_null(), "{j}");
+    assert_eq!(j["wrong"].as_array().map(Vec::len), Some(2), "{j}");
+    assert!(j.get("also_at").is_none(), "{j}");
+}
+
+/// A finding that names the call or the prompt around the fault, a few lines from the line itself,
+/// has found it.
+#[test]
+fn the_whole_call_around_the_fault_is_its_place() {
+    for (rule, name, file, line) in [
+        (
+            "AI-APP-NO-DANGEROUS-SETTINGS-1",
+            "asked-by-the-team",
+            "src/mender.ts",
+            110,
+        ),
+        (
+            "AI-APP-NO-DANGEROUS-SETTINGS-1",
+            "asked-by-whoever",
+            "src/mender.ts",
+            101,
+        ),
+        (
+            "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
+            "one-parameter-short",
+            "src/app/loans/reminders.page.ts",
+            65,
+        ),
+    ] {
+        let cases = load(&cases_root(), rule).expect("the cases read");
+        let case = cases.iter().find(|c| c.name == name).expect("the case");
+        let place = &case.resolved.cases[0].places[0];
+        let (repo, _) = place.file.split_once('/').expect("a repository");
+        let severity = case.accepted().lowest.expect("a severity");
+        let mut f = with(row(line), "rule_id", json!(rule));
+        f = with(f, "repo", json!(repo));
+        f = with(f, "path", json!(file));
+        f = with(f, "severity", serde_json::to_value(severity).unwrap());
+        let j = judged_as(case, report(vec![f.clone()]), Some(report(vec![])), false);
+        assert_eq!(j["verdict"], "passed", "{name}: {j}");
+        // The same line on the correct side is a false alarm.
+        let j = judged_as(case, report(vec![f.clone()]), Some(report(vec![f])), false);
+        assert_eq!(j["verdict"], "failed", "{name}: {j}");
+    }
+}

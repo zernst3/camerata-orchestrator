@@ -105,6 +105,12 @@ proofs, because the one of `camerata inspect` is made for a full list of rules (
 
 - **Found**: a row of the rule on the planted place (3 lines of slack, as in `arch_proof`).
 - **Wrong**: a row of the rule on the look-alike, elsewhere in `fault`, or anywhere in `right`.
+- **Also at** (since 2026-12-27): a row elsewhere in `fault` that belongs to a problem found on the
+  planted place is a further place of that problem and part of the find. The finder numbers its
+  problems within a part of the inspection, and that number decides (`finder-piece`,
+  `finder-problem`); the headline decides only between rows without one. The look-alike and `right`
+  stay wrong whatever the row belongs to, and so does every row of a fault that is found only at
+  places the key doesn't name.
 - **Found, but held for review**: every row that reports the fault is one a real inspection holds back
   (its quoted code was not found, or it is marked `needs-review`). This is no pass. Where nothing is
   wrong, a held row is wrong like any other.
