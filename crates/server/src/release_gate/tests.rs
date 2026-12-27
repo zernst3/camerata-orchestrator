@@ -109,6 +109,8 @@ pub(crate) fn scan_report() -> ScanReport {
 pub(crate) fn client_options() -> ReportOptions {
     ReportOptions {
         client_name: "Example Client Ltd".to_string(),
+        // Two packages of one test are made at the same time, whatever the clock says.
+        package_made_on: "2026-12-27 09:30 UTC".to_string(),
         ..ReportOptions::default()
     }
 }

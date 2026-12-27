@@ -420,7 +420,7 @@ fn parity_differences(
                         .collect(),
                 )
             };
-            let (ci, ai) = (cells(c, &cli_volatile), cells(a, &app_volatile));
+            let (ci, ai) = (cells(c, cli_volatile), cells(a, app_volatile));
             for (inner, ct) in &ci {
                 match ai.get(inner) {
                     Some(at) => text_diff(&format!("{name}/{inner}"), ct, at, &mut out),
