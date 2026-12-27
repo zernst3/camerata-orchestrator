@@ -662,7 +662,8 @@ pub(super) fn mentions_self_hedged_confirmation_only(text: &str) -> bool {
 // nothing more than a referral, so it is Medium. It becomes High exactly when the finding's own
 // text says the redirect is CHAINED to credential capture (the destination can read or
 // exfiltrate a token, cookie, or credential) — only then does the attacker walk away with
-// something usable. It is NEVER Critical from the redirect mechanism alone, chained or not —
+// something usable. It rates only a finding whose rule id is none of the library's: a rule's own text
+// rates the fault (owner's decision of December 27, 2026). It is NEVER Critical from the redirect mechanism alone, chained or not —
 // that would require the SAME finding to also describe an unauthenticated path to a privileged
 // operation, which is D5's job, not this ceiling's.
 //
@@ -725,6 +726,44 @@ pub(super) const CREDENTIAL_CAPTURE_VERBS: &[&str] = &[
     "sends",
     "transmits",
 ];
+
+/// Effects that are worse than sending a visitor on. A finding on an open redirect that names one
+/// describes more than R3 rates.
+const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
+    "cross-site scripting",
+    "cross site scripting",
+    "xss",
+    "script injection",
+    "runs script",
+    "run script",
+    "executes script",
+    "execute script",
+    "executes javascript",
+    "execute javascript",
+    "executes arbitrary",
+    "execute arbitrary",
+    "javascript:",
+    "javascript:alert",
+    "sql injection",
+    "command injection",
+    "code injection",
+    "template injection",
+    "remote code execution",
+    "server-side request forgery",
+    "server side request forgery",
+    "ssrf",
+    "path traversal",
+    "authentication bypass",
+    "bypasses authentication",
+    "bypass authentication",
+];
+
+/// Whether `text` names an effect beside an open redirect that is worse than the redirect.
+pub(super) fn mentions_worse_effect_than_a_redirect(text: &str) -> bool {
+    WORSE_THAN_A_REDIRECT_PHRASES
+        .iter()
+        .any(|p| contains_phrase_as_word(text, p))
+}
 
 pub(super) fn mentions_open_redirect(text: &str) -> bool {
     OPEN_REDIRECT_PHRASES.iter().any(|p| text.contains(p))
@@ -1067,8 +1106,22 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
         return f;
     }
 
-    if mentions_open_redirect(&text) && !floor_earned_critical {
-        if mentions_redirect_chained_to_credential_capture(&text) {
+    // R3 is for a finding with no rule of the library behind it (owner's decision of December 27,
+    // 2026): such a rule's text rates the fault itself. Where R3 holds, it takes nothing away from a
+    // finding that names a second, worse effect beside the redirect.
+    let redirect_target = if mentions_redirect_chained_to_credential_capture(&text) {
+        "high"
+    } else {
+        "medium"
+    };
+    let hides_a_worse_effect = severity_rank(&f.severity) > severity_rank(redirect_target)
+        && mentions_worse_effect_than_a_redirect(&text);
+    if mentions_open_redirect(&text)
+        && !floor_earned_critical
+        && !camerata_rules::rule_names::library().has_rule(&f.rule_id)
+        && !hides_a_worse_effect
+    {
+        if redirect_target == "high" {
             clamp_to(
                 &mut f,
                 "high",

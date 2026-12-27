@@ -9,10 +9,16 @@ use super::judge::judge;
 
 const RULE: &str = "PYTHON-NO-BLOCKING-IO-ASYNC-1";
 
+/// One real case, its key saying nothing about the severity ([`accepting`] sets one).
 fn case() -> Case {
-    let mut cases = load(&cases_root(), RULE).expect("the case reads");
-    assert_eq!(cases.len(), 1);
-    cases.remove(0)
+    let cases = load(&cases_root(), RULE).expect("the cases read");
+    let mut cases = cases.into_iter();
+    let wanted = cases.find(|c| c.name == "price-from-another-company");
+    let mut case = wanted.expect("the case");
+    for c in &mut case.key.cases {
+        c.accepted = Default::default();
+    }
+    case
 }
 
 /// The same case with its fault's accepted severities, each a word or empty.

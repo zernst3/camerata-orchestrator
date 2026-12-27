@@ -98,7 +98,7 @@
 "ARCH-REPO-PER-AGGREGATE-1" = { version = 8, hash = "sha256:ca58c0618d9b0114adcb2ef0caa9cec1c11999e166c2147634d21b0a28062ce5" }
 "ARCH-REPO-RETURNS-DOMAIN-1" = { version = 8, hash = "sha256:a019c589ff852c23f97e8d39b5646e2ef4c102d0f1ef3cbcd2fb8d1757f5d0c9" }
 "ARCH-REQUEST-DATA-ISOLATION-1" = { version = 4, hash = "sha256:bb526c41f1966855cb5e9566a8f2fea235d1151b7254556ac17c1a25495a8bb5", security = true }
-"ARCH-REQUEST-LIMITS-1" = { version = 5, hash = "sha256:dcdca153c1c2bb0e0754fde874df0d267119a4a940fc2ca0b73b6148eee72597" }
+"ARCH-REQUEST-LIMITS-1" = { version = 6, hash = "sha256:17972c179d6de5b1095fa1bf531f00a313a57b2d8709b7eaf68f5b49c972b036" }
 "ARCH-RESOURCE-LIFECYCLE-1" = { version = 11, hash = "sha256:ebd14dcba497f82e34ed8c0982fcd58b170ffab4c57c922531f0e40b4cd50860" }
 "ARCH-RESPONSE-FIELD-PROJECTION-1" = { version = 11, hash = "sha256:b4544dd1717a3992285dc5897fa0c4418317031d20d4d9bb9395068e55275195", security = true }
 "ARCH-RETRY-BOUNDED-1" = { version = 4, hash = "sha256:9dd5bef658f9f10b8c36f1a51a26b1af272ab868dd7bf626fe63ba1cbd25d913" }
@@ -329,7 +329,7 @@
 "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1" = { version = 8, hash = "sha256:dc11c6fb050db110f33e50b4001c4d732843c17b71001b48451291beccbea25d", security = true }
 "PYTHON-FLASK-ERROR-HANDLERS-1" = { version = 7, hash = "sha256:58f1cf2ef6b4af84ddb3bb7a657e4862ac31e5d5b7df68e052d65acd76e4fb4b" }
 "PYTHON-NO-BARE-EXCEPT-1" = { version = 10, hash = "sha256:2e723d91999f59c1b67db9313573237a5b1f27d8c3175c9498384204f034c36c" }
-"PYTHON-NO-BLOCKING-IO-ASYNC-1" = { version = 7, hash = "sha256:1abdd10f4d3ab203ae5c622b237fc17269f7a680dbc9a6c1438282907e3fb6f3" }
+"PYTHON-NO-BLOCKING-IO-ASYNC-1" = { version = 8, hash = "sha256:994aa5f30e809f8b549ec9683ef26bbf8b72c3a6668aa28fd11d4d7e49d412b0" }
 "PYTHON-TESTING-FILE-NAMING-1" = { version = 9, hash = "sha256:3f4e23143863ff9af597ba3c76d52d0bd037f7793d57805756088b85c840ca9f" }
 "PYTHON-TESTING-FIXTURES-CONFTEST-1" = { version = 6, hash = "sha256:8e15bb3d2f636e3c607c85254d5f7508dd63f278889278d0579a936afff98319" }
 "PYTHON-TESTING-MOCK-BOUNDARIES-1" = { version = 8, hash = "sha256:2cc26c9ce393077f4b7ae73345f4d7e71d5b2613480722071a032e52abe8e9ac" }
@@ -423,7 +423,7 @@
 "SEC-NO-END-OF-LIFE-RUNTIME-1" = { version = 6, hash = "sha256:6c28ae99dd661d5f934b3ea515202b208e3bdc9a4d3a9446f7832e2441fb5386", security = true }
 "SEC-NO-HARDCODED-SECRETS-1" = { version = 13, hash = "sha256:cb5b3c6f631aa8c9d65f1ae49bc5951bcc8823ed39969ed1dc4ceff0b21573f2", security = true }
 "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1" = { version = 7, hash = "sha256:d2d1e3379e3df8dd41eca796d675a475326b5c21f6eb7dc2d0249a972993b7f7", security = true }
-"SEC-NO-OPEN-REDIRECT-1" = { version = 6, hash = "sha256:432475fbe508254ff01dcaff2d818c87292cd0e363823f3ede0aba57b0382c20", security = true }
+"SEC-NO-OPEN-REDIRECT-1" = { version = 7, hash = "sha256:bccd7f0a9d7269b760847244efcc361e743195a9269412e95ef9e56f960d1639", security = true }
 "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1" = { version = 8, hash = "sha256:e42ab3677960bb9fd5aa7e73dbe5293063926e50e0f2c0d8b3a76be33645b634", security = true }
 "SEC-NO-PRIVATE-KEY-1" = { version = 8, hash = "sha256:4817a8a98d2f595e9e6aeb331f3a7e9905fae56f21f9db2652f10afa10d7ffc4", security = true }
 "SEC-NO-QUERY-GRAMMAR-INJECTION-1" = { version = 9, hash = "sha256:8473ec3e4c6256bed67f25db5a058243f830572e28992f2b6139026a507350d1", security = true }
@@ -481,7 +481,7 @@
 "SUPABASE-RLS-VIEW-INVOKER-1" = { version = 13, hash = "sha256:6df6527968f6b1c6dde52dd13651cb30387ecf04cc95eae759def5a89c7a567d", security = true }
 "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1" = { version = 10, hash = "sha256:d7d49543c43152689c987123892acf030e7ba1bfc698863c42e859d823139662", security = true }
 "SUPABASE-STORAGE-KEY-SANITIZATION-1" = { version = 9, hash = "sha256:9dfce157fc6477d02640ae15dcbc4debf003654fd1789d497aa264ec3597e8ae", security = true }
-"SUPABASE-STORAGE-OBJECT-POLICY-1" = { version = 10, hash = "sha256:03a0e1b66a7be71a63fe060bd1ec150d31adc2b0facac0a545f5e0f4563712f3", security = true }
+"SUPABASE-STORAGE-OBJECT-POLICY-1" = { version = 11, hash = "sha256:47ef10479dc101540b2b95d9a266505bc43134234bae2e68d70f9994bd618541", security = true }
 "SUPABASE-STORAGE-PUBLIC-BUCKET-1" = { version = 7, hash = "sha256:f32da8223cdb6234d8701bcc02de365622a106f84d4f92c7a64c80ccc216f539", security = true }
 "SUPABASE-STORAGE-SIGNED-URL-1" = { version = 9, hash = "sha256:3462110a41477958ef37c735c73bf77c05f9ada598ce98a36257c7d629499320", security = true }
 "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1" = { version = 7, hash = "sha256:a4621bc6f34ccf00212e0ed545ce9820359681a1d3b57667838e452721d3f59d", security = true }

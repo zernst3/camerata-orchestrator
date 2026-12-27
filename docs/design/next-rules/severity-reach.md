@@ -44,6 +44,10 @@
 12. A problem that was cited to several rules is filed under the one that makes it most severe, within the minimum and
     maximum of each. So a medium problem stays high under SUPABASE-AUTH-MFA-PRIVILEGED-1, whose minimum and maximum
     are both high, also when it was cited to a rule without limits.
+13. The owner's decisions 23-1 to 23-4 of December 27, 2026: ARCH-REQUEST-LIMITS-1 and PYTHON-NO-BLOCKING-IO-ASYNC-1
+    can be high, SUPABASE-STORAGE-OBJECT-POLICY-1 can be critical, and SEC-NO-OPEN-REDIRECT-1 names medium and high.
+    The fixed limit on open redirects (medium, or high with a token or a password) holds only for a finding with an id
+    the AI made up. It lowers none that names a worse effect beside the redirect, such as cross-site scripting.
 
 **Which tests are red**
 
@@ -82,7 +86,7 @@ when a listed one is gone. `UPDATE_SEVERITY_REACH=1 cargo test -p camerata-serve
 again.
 
 <!-- counts: written by the test -->
-500 rules were read. The text of 265 names a severity. For 0 of them the engine
+500 rules were read. The text of 268 names a severity. For 0 of them the engine
 holds a finding below the highest one, in the cases of the first table.
 <!-- end of counts -->
 
@@ -137,6 +141,5 @@ here was changed.
 | FIREBASE-STORAGE-RULES-OPEN-1 | It is also high when others can read private files with an account or can replace or delete files | A read of the whole bucket with an account is medium. A write to a folder with a public name with an account is medium and held. | `crates/checks/src/firebase/grant_rules.rs` | High for the read of the whole bucket. Leave the public folder as it is: Firebase shows that way in its own example. |
 | Every Firebase rule | critical, as above | When the rules file may not be the one in use, such as an example file, critical ends at high and the row is held. | `crates/checks/src/firebase/grants.rs` | Keep it: the doubt is about the file and a person looks at the row. |
 | Every rule on tests | at most high | Critical ends at high. | `crates/server/src/ai_audit/severity_rules.rs` | Keep it: no text of these rules names critical. |
-| Every rule whose finding talks of a redirect to an address from outside | its own severity | The finding ends at exactly medium, or at exactly high when the address gets a token or a password. | `crates/server/src/ai_audit/severity_rules.rs` | Apply it only to findings of the rule on open redirects. |
 | Every rule whose finding talks of a check of rights in the browser only | its own severity | Critical ends at high, unless the words name an access with no login. | `crates/server/src/ai_audit/severity_rules.rs` | Apply it only when no rule on access rights is cited. |
 | Every rule | its own severity | A finding that says of itself "may be intentional" or that only asks for a confirmation ends at low, and so does every finding in a test file. | `crates/server/src/ai_audit/severity_rules.rs` | Keep both, but hold a critical or high one for a person at its own severity. |
