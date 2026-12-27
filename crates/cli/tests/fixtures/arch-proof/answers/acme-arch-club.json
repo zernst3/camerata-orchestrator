@@ -1006,5 +1006,65 @@
     "why": "Code in the web app cannot use the field, and the next run changes the file for no visible reason.",
     "business": "Work on the page of a coach takes longer than it should.",
     "fix": "Run the script api-types and commit the result."
+  },
+  {
+    "app": "acme-arch-club",
+    "path": "services/api/package.json",
+    "code": "\"express\": \"^5.0.1\",",
+    "label": "ARCH-DEPENDENCY-VERSIONS-FIXED-1",
+    "severity": "medium",
+    "title": "Each build of the containers takes the newest packages",
+    "what": "The manifests allow ranges such as ^5.0.1 for express, the containers run npm install, and the repository has no lock file.",
+    "why": "Two builds of the same commit can hold different packages.",
+    "business": "A build for a small change can bring down the booking system for another reason.",
+    "fix": "Commit a package-lock.json at the root and use npm ci in both containers."
+  },
+  {
+    "app": "acme-arch-club",
+    "path": "apps/web/src/pages/office/House.tsx",
+    "code": "const CODE_WRITER: string = \"https://esm.sh/qrcode\";",
+    "label": "ARCH-DEPENDENCY-VERSIONS-FIXED-1",
+    "severity": "medium",
+    "title": "The writer of the door sign is loaded with no version",
+    "what": "The page imports qrcode from esm.sh by its name alone.",
+    "why": "The browser of the office runs whatever was released last.",
+    "business": "The sign can fail one day, or a tampered release can act with the rights of the office.",
+    "fix": "Write the version into the address, or add the package to the project."
+  },
+  {
+    "app": "acme-arch-club",
+    "path": "services/api/src/lib/pass-along.ts",
+    "code": "await queueMail({ to, subject, body: words });",
+    "label": "ARCH-MESSAGE-RECIPIENT-FIXED-1",
+    "severity": "high",
+    "title": "Any member can send any mail to anybody in the club's name",
+    "what": "passAlong takes the recipient, the subject and the whole text from the request and queues the mail. An account is open to everybody.",
+    "why": "The club's mail system sends spam or fraud for a stranger.",
+    "business": "People are cheated with mails from the club, and its domain lands on block lists.",
+    "fix": "Let the server write the subject and the text, and take only the address from the request."
+  },
+  {
+    "app": "acme-arch-club",
+    "path": "services/api/src/routes/bookings.ts",
+    "code": "await queueMail(letter);",
+    "label": "ARCH-MESSAGE-RECIPIENT-FIXED-1",
+    "severity": "high",
+    "title": "The letter to a friend is written in the browser",
+    "what": "The page sends the address, the subject and the body, and the route queues them unchanged. The fixed text exists only in the page.",
+    "why": "A member can send a request by hand with any text to any address.",
+    "business": "Strangers use the club's name for spam, and real mails of the club no longer arrive.",
+    "fix": "Build the subject and the body on the server from the booking."
+  },
+  {
+    "app": "acme-arch-club",
+    "path": "services/api/src/routes/families.ts",
+    "code": "body: `${wish.words}\\n\\nSign in and open the page My family to say yes or no.`,",
+    "label": "ARCH-MESSAGE-RECIPIENT-FIXED-1",
+    "severity": "medium",
+    "title": "An invitation carries free text to any address",
+    "what": "The invitation repeats up to 1,000 characters of the sender above the club's own sentence. Nothing limits how many a member sends.",
+    "why": "The invitation can be used to send advertising or a false link.",
+    "business": "The club's mails end up in the spam folder.",
+    "fix": "Leave the sender's words out, or count the invitations of each member and stop at a limit."
   }
 ]

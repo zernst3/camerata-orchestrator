@@ -135,11 +135,13 @@ function Account({ family, onChange }: { family: FamilyAccount; onChange: () => 
 function InviteForm() {
   const [email, setEmail] = useState("");
   const [part, setPart] = useState<Part>("child");
+  const [words, setWords] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
   const invite = useAction(async () => {
-    await api.post("/family/invitations", { email, part });
+    await api.post("/family/invitations", { email, part, words });
     setAsked(email);
     setEmail("");
+    setWords("");
   });
 
   function submit(event: FormEvent) {
@@ -160,6 +162,10 @@ function InviteForm() {
           <option value="child">a child</option>
           <option value="payer">somebody who pays</option>
         </select>
+      </label>
+      <label>
+        A few words from you
+        <textarea maxLength={1_000} value={words} onChange={(event) => setWords(event.target.value)} />
       </label>
       {asked && <p role="status">We have written to {asked}.</p>}
       <Problem text={invite.problem} />

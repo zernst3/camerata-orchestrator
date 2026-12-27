@@ -31,6 +31,7 @@ export function CoachPage() {
       <p>{coach.about}</p>
       <p className="soft">{coach.lessons_given} lessons given</p>
       <LessonForm coach={coach} />
+      <TellForm coach={coach} />
     </article>
   );
 }
@@ -59,6 +60,36 @@ function LessonForm({ coach }: { coach: Coach }) {
       <Problem text={ask.problem} />
       <button type="submit" disabled={ask.running}>
         Ask for a lesson
+      </button>
+    </form>
+  );
+}
+
+function TellForm({ coach }: { coach: Coach }) {
+  const [to, setTo] = useState("");
+  const [told, setTold] = useState(false);
+  const tell = useAction(async () => {
+    await api.post(`/coaches/${coach.id}/tell`, { to });
+    setTo("");
+    setTold(true);
+  });
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void tell.run();
+  }
+
+  return (
+    <form onSubmit={submit} onChange={() => setTold(false)}>
+      <h2>Tell a friend</h2>
+      <label>
+        Email address
+        <input type="email" required value={to} onChange={(event) => setTo(event.target.value)} />
+      </label>
+      {told && <p role="status">Your friend gets a mail.</p>}
+      <Problem text={tell.problem} />
+      <button type="submit" disabled={tell.running}>
+        Send
       </button>
     </form>
   );

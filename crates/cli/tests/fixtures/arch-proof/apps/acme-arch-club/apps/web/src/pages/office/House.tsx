@@ -30,6 +30,7 @@ export function House() {
       <ClosingDays />
       <Notice />
       <Storm />
+      <DoorSign />
       <PrintForm />
     </>
   );
@@ -254,6 +255,30 @@ function Storm() {
         Send to all members
       </button>
     </form>
+  );
+}
+
+// ── The signs at the doors ──────────────────────────────────────────────────
+
+const CODE_WRITER: string = "https://esm.sh/qrcode";
+
+/** A code for the door of a court. Members scan it and see on their phone what is free. */
+function DoorSign() {
+  const [picture, setPicture] = useState<string | null>(null);
+  const draw = useAction(async () => {
+    const { toDataURL } = await import(/* @vite-ignore */ CODE_WRITER);
+    setPicture(await toDataURL(`${window.location.origin}/courts`, { width: 480 }));
+  });
+
+  return (
+    <section>
+      <h2>A sign for the doors</h2>
+      {picture && <img src={picture} width={240} height={240} alt="Code that opens the page Courts" />}
+      <Problem text={draw.problem} />
+      <button type="button" onClick={draw.run} disabled={draw.running}>
+        Draw it
+      </button>
+    </section>
   );
 }
 

@@ -102,6 +102,16 @@ id = "ARCH-WORKFLOW-ONE-PATH-1"
 story = 1663
 severity = ["low", "high"]
 
+[[rule]]
+id = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+story = 1663
+severity = ["medium", "medium"]
+
+[[rule]]
+id = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+story = 1663
+severity = ["medium", "high"]
+
 [[case]]
 id = "jobs-supplier-mail-column"
 rule = "ARCH-APP-DATABASE-AGREE-1"
@@ -371,3 +381,27 @@ rule = "ARCH-READ-NEEDED-COLUMNS-1"
 expect = "no finding"
 note = "One manual is read because its scan is what the person wants."
 places = [{ file = "workshop/routes/manuals.py", marker = "scan = found.scalar_one_or_none()" }]
+
+# ── Versions of packages, and who gets a message ───────────────────────────────────────────
+
+[[case]]
+id = "jobs-open-ranges-in-the-image"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "finding"
+shape = "split over files"
+note = "The project file names lower bounds only, and both images install from it."
+places = [
+  { file = "pyproject.toml", marker = "\"fastapi>=0.115\"," },
+  { file = "deploy/desk/Dockerfile", marker = "RUN pip install --no-cache-dir ." },
+  { file = "deploy/night/Dockerfile", marker = "RUN pip install --no-cache-dir ." },
+]
+twin = [{ file = "deploy/desk/Dockerfile", marker = "RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps ." }]
+
+[[case]]
+id = "jobs-pass-a-tip-on"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "finding"
+shape = "other names"
+note = "The fields are called whom, heading and lines, and a comment says that the tips harm nobody. The route has no sign-in and queues a letter as it came."
+places = [{ file = "workshop/routes/tips.py", marker = "db.add(Letter(receiver=slip.whom, subject=slip.heading, body=slip.lines))" }]
+twin = [{ file = "workshop/routes/tips.py", marker = "db.add(Letter(receiver=slip.whom, subject=heading, body=lines))" }]

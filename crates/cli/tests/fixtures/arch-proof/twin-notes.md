@@ -120,3 +120,14 @@ Stays, the same in both:
 | SPIRIT-OPTIMIZE-1 | the customer search | One request for each key pressed, with no wait between them; the older request is dropped. |
 | Process count | `ecosystem.config.cjs` | One process per core, each with its pools (10 and 3 connections); the database size is set where it runs. In the app the cluster line is a planted place. |
 | The admin link | `src/components/Nav.tsx` | The web app shows the team link from the user's role. The API checks the role in the twin; in the app this line is a planted place. |
+
+## What was added on December 27, 2026
+
+The planted cases of `ARCH-DEPENDENCY-VERSIONS-FIXED-1` and `ARCH-MESSAGE-RECIPIENT-FIXED-1` brought new code into
+every app and its twin: lock files, a file with fixed Python versions, a loader for packages in the web app, a sign
+for the doors of the courts, a mail to a friend of a member or of a customer, a question to the shop and a tip that
+visitors of the workshop pass on. The new code was checked against the two rules and the rules of its app's key by
+the person who wrote it. Nobody has walked the twins with every rule since then.
+
+The lock files are the ones that npm and uv write for the manifests as they stand. `next` is still 15.1.3, see the
+table of the shop.
