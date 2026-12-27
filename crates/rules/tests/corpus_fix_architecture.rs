@@ -366,7 +366,7 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
                 "a repository method that opens a transaction for its own writes",
             ],
             still_a_fault: &[
-                "and so do separate commits",
+                "such as several Supabase client calls in a row or separate commits",
                 "A call on the pool or the base client while the others use the transaction runs outside it",
             ],
             gone: &["is forbidden", "is not used"],
