@@ -22,7 +22,8 @@
 //! RUN TO COMPLETION: every item ends absorbed, resumed (absorbed by an earlier process) or in
 //! [`StageOutcome::failed`] with its class and reason. Nothing is skipped silently. An item that
 //! failed in a way sending it again can fix (a transport failure, a row the batch left out) is
-//! sent once more; a reply the stage turned down is re-asked once through [`StageItems::retry`].
+//! sent once more; a reply the stage turned down is re-asked once through [`StageItems::retry`],
+//! and a last time through [`StageItems::last_try`] when the stage has one.
 //!
 //! EVERY REQUEST IS SIZE-CHECKED (design amendment A7): each item, and each retry request, passes
 //! [`super::request_budget::ensure_request_fits`] before anything is submitted or sent. One that
@@ -126,8 +127,22 @@ pub trait StageItems {
     fn absorb(&mut self, id: &Self::Id, resp: LlmResponse) -> Result<(), ItemReject>;
 
     /// A replacement request after `reject`, or `None` to give the item up as a failed part. At
-    /// most one retry per item (M4): a second rejection is final.
+    /// most one retry per item (M4): a second rejection is final, unless the stage has a
+    /// [`Self::last_try`].
     fn retry(&self, id: &Self::Id, reject: &ItemReject) -> Option<LlmRequest>;
+
+    /// The request of one last try after the retry was turned down too, for a stage where one
+    /// malformed reply would leave the whole run incomplete. The default is none.
+    fn last_try(&self, _id: &Self::Id, _reject: &ItemReject) -> Option<LlmRequest> {
+        None
+    }
+
+    /// Take a reply an earlier process already accepted for `id`. The default reads it as any
+    /// other reply; a stage that reads a second reply more leniently than a first one reads a
+    /// stored one the lenient way, so what was accepted once is not paid for again.
+    fn absorb_stored(&mut self, id: &Self::Id, resp: LlmResponse) -> Result<(), ItemReject> {
+        self.absorb(id, resp)
+    }
 
     /// True when the stage already holds `id`'s result from before a restart (it persisted its
     /// own state). On resume the runner then skips the item without handing its stored reply to
@@ -468,6 +483,8 @@ struct Book<Id> {
     done: BTreeSet<Id>,
     /// Items whose reply was turned down once already (the retry is spent).
     retried: BTreeSet<Id>,
+    /// Items whose retry was turned down too and that had their last try.
+    last_tried: BTreeSet<Id>,
     /// Items sent a second time after a failure sending can fix (the resend is spent).
     resent: BTreeSet<Id>,
     /// Attempt records gathered for an item so far.
@@ -496,6 +513,7 @@ impl<Id: Clone + Ord> Book<Id> {
             failed: BTreeMap::new(),
             done: BTreeSet::new(),
             retried: BTreeSet::new(),
+            last_tried: BTreeSet::new(),
             resent: BTreeSet::new(),
             trails: BTreeMap::new(),
             pacing: PacingReport::default(),
@@ -966,7 +984,7 @@ fn replay_checkpoint<S: StageItems>(
         if let Some(m) = ctx.meter {
             m.record_resumed(stage, &resp);
         }
-        if s.already_absorbed(id) || s.absorb(id, resp).is_ok() {
+        if s.already_absorbed(id) || s.absorb_stored(id, resp).is_ok() {
             book.done.insert(id.clone());
             book.resumed.push(id.clone());
         } else {
@@ -1023,19 +1041,15 @@ fn settle_reply<S: StageItems>(
                 m.record_wasted(stage, &wasted);
             }
             let reason = format!("the reply was turned down: {}", reject.reason);
-            if book.retried.contains(id) {
-                book.fail(
-                    id,
-                    FailureClass::Content,
-                    &format!("{reason} (and again on the retry)"),
-                    None,
-                );
-                report_progress(ctx, stage, book);
-                return Settled::Failed;
-            }
-            book.retried.insert(id.clone());
-            let Some(req) = s.retry(id, &reject) else {
-                book.fail(id, FailureClass::Content, &reason, None);
+            let (next, again) = if book.retried.insert(id.clone()) {
+                (s.retry(id, &reject), "")
+            } else if book.last_tried.insert(id.clone()) {
+                (s.last_try(id, &reject), " (and again on the retry)")
+            } else {
+                (None, " (and again on the retry and on the last try)")
+            };
+            let Some(req) = next else {
+                book.fail(id, FailureClass::Content, &format!("{reason}{again}"), None);
                 report_progress(ctx, stage, book);
                 return Settled::Failed;
             };
