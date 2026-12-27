@@ -500,7 +500,8 @@ pub fn pdf_problems_of(file: &str, read: &PdfText, names: &ClientPaths) -> Vec<P
 }
 
 /// The client's own names in a package, from its JSON documents (bytes; one that does not parse
-/// gives none): every path of a row or a place. A name that is a repository of ours outside GitHub
+/// gives none): every path of a row, a place or a dependency file, and every file a coverage note
+/// names. A name that is a repository of ours outside GitHub
 /// with its owner is no path of the client's, so it excuses nothing.
 pub(super) fn client_paths(documents: &[&[u8]]) -> ClientPaths {
     fn walk<'a>(value: &'a Value, paths: &mut Vec<&'a str>, repos: &mut Vec<&'a str>) {
@@ -514,6 +515,12 @@ pub(super) fn client_paths(documents: &[&[u8]]) -> ClientPaths {
                         ("client_suppression_places", Value::Array(places)) => {
                             paths.extend(places.iter().filter_map(Value::as_str));
                         }
+                        ("dependency_gaps", Value::Array(notes)) => paths.extend(
+                            notes
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .flat_map(crate::dep_audit::files_named_in),
+                        ),
                         _ => walk(item, paths, repos),
                     }
                 }

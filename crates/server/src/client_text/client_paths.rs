@@ -94,18 +94,47 @@ impl ClientPaths {
         let start = squeeze(&text[..at.start]).len();
         let end = squeeze(&text[..at.end]).len();
         let lies_in = |name: &String| {
-            squeezed
-                .match_indices(name.as_str())
-                .any(|(from, m)| from <= start && end <= from + m.len())
+            squeezed.match_indices(name.as_str()).any(|(from, m)| {
+                let to = from + m.len();
+                from <= start && end <= to && is_whole(text, name, to)
+            })
         };
         self.names.iter().any(lies_in)
             || (is_a_place(text, at) && self.only_the_word.iter().any(lies_in))
     }
 }
 
-/// Whether the word at `at` is all of its line but a count: `(problem 3)`, `(problem 3) (4)`. That
-/// is how a folder is printed, one on each line of a cell.
+/// Whether `name`, which ends after `to` bytes of `text` without its white space, ends there with a
+/// whole word: `non_github/a` is no part of `non_github/app`.
+fn is_whole(text: &str, name: &str, to: usize) -> bool {
+    let in_a_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut read = 0;
+    let next = text.chars().find(|c| {
+        let is_after = read >= to;
+        read += if c.is_whitespace() { 0 } else { c.len_utf8() };
+        is_after
+    });
+    !(name.ends_with(in_a_word) && next.is_some_and(in_a_word))
+}
+
+/// The list of files that were not read names the repository before the file and its size or the
+/// reason after it: `acme/app, (problem 3) (612 KB): over the limit`.
+static AFTER_A_REPO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\s/,]+/[^\s/,]+,\s*$").expect("a fixed pattern"));
+static BEFORE_A_SIZE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:\(\d[^()]*\)\s*)?:").expect("a fixed pattern"));
+
+/// Whether the word at `at` stands where a package prints a place: with a line number after it, in
+/// the list of files that were not read, or as all of its line but a count (`(problem 3)`,
+/// `(problem 3) (4)`), which is how a folder is printed, one on each line of a cell.
 fn is_a_place(text: &str, at: &Range<usize>) -> bool {
+    let (head, tail) = (&text[..at.start], &text[at.end..]);
+    let has_a_line = tail
+        .strip_prefix(':')
+        .is_some_and(|line| line.starts_with(|c: char| c.is_ascii_digit()));
+    if has_a_line || (AFTER_A_REPO.is_match(head) && BEFORE_A_SIZE.is_match(tail)) {
+        return true;
+    }
     let before = text[..at.start].rsplit('\n').next().unwrap_or_default();
     let after = text[at.end..].split('\n').next().unwrap_or_default();
     let after = after.trim();

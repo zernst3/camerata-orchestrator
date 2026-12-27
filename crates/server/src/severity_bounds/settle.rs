@@ -21,9 +21,14 @@ use std::collections::HashMap;
 /// (`release_gate::needs_decision`). Bookkeeping: no client file reads it.
 pub const RAISED_ON_LOAD_CAPTURE: &str = "severity_raised_when_loaded";
 
+/// How severe a severity is, however it is written: the lower the number, the more severe.
+pub(crate) fn rank_of(severity: &str) -> u8 {
+    severity_rank(&normalize_severity(severity))
+}
+
 /// Whether a severity is one the reviewer decides row by row.
 pub(crate) fn is_major(severity: &str) -> bool {
-    severity_rank(&normalize_severity(severity)) <= severity_rank("high")
+    rank_of(severity) <= severity_rank("high")
 }
 
 /// Apply the bounds to every row, and say whether any row changed. A severity the reviewer set
@@ -111,7 +116,7 @@ pub(crate) fn mark_raised_since<'a>(
         .filter(|(_, f)| !f.captures.contains_key(RAISED_ON_LOAD_CAPTURE))
         .map(|(at, f)| (f.site_key.clone(), at))
         .collect();
-    let rank = |f: &Finding| severity_rank(&normalize_severity(&f.severity));
+    let rank = |f: &Finding| rank_of(&f.severity);
     for before in earlier {
         if open.is_empty() {
             return;
