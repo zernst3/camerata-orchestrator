@@ -304,6 +304,22 @@ fn a_decision_over_a_merge_and_its_undo_wait_for_the_server() {
     stack.assert_no_model_calls();
 }
 
+/// What the saved draft holds of the first request that waits as it was sent.
+fn in_the_draft(stack: &Stack) -> Value {
+    let path = format!("/api/onboard/draft?project_id={}", stack.project);
+    get_json(&format!("{}{path}", stack.server))["waiting_asks"][0].clone()
+}
+
+/// Wait until the draft holds a request that waits, and answer it.
+fn wait_for_the_draft(stack: &Stack) -> Value {
+    stack.wait_on_state(
+        "the draft",
+        || in_the_draft(stack).is_object(),
+        || in_the_draft(stack).to_string(),
+    );
+    in_the_draft(stack)
+}
+
 /// A group decision the server does not take stays on its rows, through a restart of the window too.
 #[test]
 fn a_group_decision_waits_for_the_server_through_a_reload() {
@@ -315,20 +331,7 @@ fn a_group_decision_waits_for_the_server_through_a_reload() {
     confirm_the_group(&stack);
     stack.wait_for("it is said", &waits);
     stack.wait_for("on the row", "T.has('.site-row .dec-decided', 'Confirmed')");
-    let draft = format!(
-        "{}/api/onboard/draft?project_id={}",
-        stack.server, stack.project
-    );
-    let saved = || {
-        get_json(&draft)["waiting_asks"]
-            .as_array()
-            .map_or(0, Vec::len)
-    };
-    stack.wait_on_state(
-        "the draft",
-        || saved() == 1,
-        || get_json(&draft).to_string(),
-    );
+    wait_for_the_draft(&stack);
     stack.reload();
     reach(&stack);
     stack.wait_for("still said", &waits);
@@ -340,5 +343,149 @@ fn a_group_decision_waits_for_the_server_through_a_reload() {
     });
     stack.wait_for("nothing waits", &format!("!{waits}"));
     assert_eq!(on(&stack.store("decisions"), &row).len(), 1, "stored once");
+    stack.assert_no_model_calls();
+}
+
+/// The button on the line that reports a decision the server did not take.
+const TAKE_BACK: &str = ".decisions-error [data-control=\"decision-take-back\"]";
+
+/// The other window posts `body` to `path`, and the server takes it.
+fn elsewhere(stack: &Stack, path: &str, body: &Value) {
+    let (status, said) = post_json(&format!("{}/{path}", stack.api), body);
+    assert_eq!(status, 200, "{said}");
+}
+
+/// Nothing is on its way, is offered to be taken back or keeps the row from its next decision.
+fn free_for_the_next_decision(stack: &Stack, row: &Row) {
+    stack.wait_for("no line", &format!("T.count({}) === 0", js_str(TAKE_BACK)));
+    stack.wait_for(
+        "nothing waits",
+        &format!("!{}", screen_says("not stored yet")),
+    );
+    let place = js_str(&row.place);
+    stack.click(".site-row .col-loc", &row.place);
+    stack.wait_for(
+        "the row's pane",
+        &format!("T.has('.site-detail .site-detail-where', {place})"),
+    );
+    let before = on(&stack.store("decisions"), row).len();
+    let before_state = state_on(stack, row);
+    decide(stack, "Tech debt");
+    stack.wait_for_store("the next decision", "decisions", |held| {
+        on(held, row).len() == before + 1
+    });
+    assert_ne!(state_on(stack, row), before_state);
+}
+
+/// Review of 976d3c0b, must-fix 1: **Apply to them too** waits, and its group decision is taken back
+/// in another window. The apply can never be done. It is over by itself and the screen says so.
+#[test]
+fn an_apply_whose_group_decision_was_taken_back_ends_and_says_so() {
+    let stack = Stack::open_app(SAVED);
+    let row = row_in(&stack, COVERED);
+    false_positive_elsewhere(&stack, &row);
+    reach(&stack);
+    go_to_the_group(&stack);
+    confirm_the_group(&stack);
+    stack.wait_for("the offer", "T.count('.tree-kept-offer') === 1");
+    stack.cut_writes(Some("/apply-to-kept"));
+    stack.click("#tree-apply-kept", "Apply to them too");
+    let waits = screen_says(NOT_STORED);
+    let asked = format!("{waits} || T.count('#tree-apply-kept-named') === 1");
+    stack.wait_for("it waits, or asks for the names", &asked);
+    if stack.js_bool("T.count('#tree-apply-kept-named') === 1") {
+        stack.click("#tree-apply-kept-named", "Replace");
+    }
+    stack.wait_for("it waits", &waits);
+
+    let held = stack.store("decisions");
+    let group = held["decisions"].as_array().expect("decisions").iter();
+    let group = group
+        .rev()
+        .find(|d| d["scope"] != "site")
+        .expect("the group");
+    let undo = format!("decisions/{}/revoke", group["id"].as_str().expect("an id"));
+    elsewhere(&stack, &undo, &json!({}));
+    stack.cut_writes(None);
+    stack.wait_for(
+        "that it is over",
+        &screen_says("because that group decision was taken back meanwhile"),
+    );
+    assert_eq!(state_on(&stack, &row), "false_positive", "it keeps its own");
+    free_for_the_next_decision(&stack, &row);
+    stack.assert_no_model_calls();
+}
+
+/// Must-fix 2: a group decision waits, and the group is gone meanwhile. The server refuses it for
+/// good. The line says why, also after the window was opened again, and its button takes it back.
+#[test]
+fn a_decision_on_a_group_that_is_gone_is_taken_back_from_its_line() {
+    let stack = open(SAVED);
+    let row = row_in(&stack, COVERED);
+    go_to_the_group(&stack);
+    stack.cut_writes(Some("/decisions"));
+    confirm_the_group(&stack);
+    stack.wait_for("it is said", &screen_says(NOT_STORED));
+    let waits = wait_for_the_draft(&stack);
+    let covered = waits["rows"].as_object().expect("rows").len();
+    let (_, _, sub, _) = node_path_of(&stack, RULE, FILE, LINE);
+    let page = get_json(&format!("{}/review/sites?node={sub}&limit=500", stack.api));
+    let rows = page["rows"].as_array().expect("rows");
+    let keys: Vec<&Value> = rows.iter().map(|r| &r["site_key"]).collect();
+    let split = json!({ "keys": keys, "subgroup": "other cause", "reason": "another fix" });
+    elsewhere(&stack, "edits/split", &split);
+    stack.cut_writes(None);
+    let gone = screen_says("This group is not in the latest inspection.");
+    stack.wait_for("why", &gone);
+    stack.reload();
+    reach(&stack);
+    stack.wait_for("still said", &gone);
+    let label = format!("Take back Confirmed on {covered} rows");
+    stack.click(TAKE_BACK, &label);
+    stack.wait_for(
+        "what was done",
+        &screen_says("was taken back. The rows show"),
+    );
+    assert!(on(&stack.store("decisions"), &row).is_empty());
+    let (category, rule, sub, rows) = node_path_of(&stack, RULE, FILE, LINE);
+    open_subgroup(&stack, &category, &rule, &sub, rows);
+    free_for_the_next_decision(&stack, &row);
+    stack.assert_no_model_calls();
+}
+
+/// Must-fix 3: a group decision is taken back while the server is away, and then its request
+/// arrives after all. It is taken back in the store too, and once more it is not taken at all.
+#[test]
+fn a_group_decision_taken_back_while_it_waited_does_not_come_back() {
+    let stack = open(SAVED);
+    let row = row_in(&stack, COVERED);
+    let waits = screen_says(NOT_STORED);
+    go_to_the_group(&stack);
+    stack.cut_writes(Some("/decisions"));
+    confirm_the_group(&stack);
+    stack.wait_for("it is said", &waits);
+    let body = wait_for_the_draft(&stack)["ask"]["Decide"].clone();
+    assert!(body["seen_members"].is_array(), "as it was sent: {body}");
+    stack.click(LIVE_DOCK_UNDO, "Undo");
+    stack.wait_for("nothing waits", &format!("!{waits}"));
+    stack.cut_writes(None);
+    stack.wait_on_state(
+        "the draft knows it",
+        || in_the_draft(&stack)["looked_for"] == true,
+        || in_the_draft(&stack).to_string(),
+    );
+
+    elsewhere(&stack, "decisions", &body);
+    assert_eq!(state_on(&stack, &row), "confirmed", "it arrived late");
+    stack.reload();
+    reach(&stack);
+    stack.wait_for_store("it is taken back", "decisions", |held| {
+        on(held, &row).is_empty()
+    });
+    let (status, said) = post_json(&format!("{}/decisions", stack.api), &body);
+    assert_eq!(status, 409, "{said}");
+    assert!(said.contains("already_taken_back"), "{said}");
+    go_to_the_group(&stack);
+    free_for_the_next_decision(&stack, &row);
     stack.assert_no_model_calls();
 }
