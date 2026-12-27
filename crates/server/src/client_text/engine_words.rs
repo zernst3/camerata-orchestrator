@@ -60,21 +60,39 @@ fn fixed(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a fixed pattern")
 }
 
+/// A fixed pattern in which each space stands for any white space: a text wraps where it likes, and
+/// the text of a PDF breaks a sentence at the end of a line. The check and the cleaner both build
+/// their patterns with it, so what one finds the other takes out.
+fn spaced(pattern: &str) -> Regex {
+    fixed(&pattern.replace(' ', r"\s+"))
+}
+
+/// The number of a problem in brackets.
+const NUMBER_MARK: &str = r"\((?:see )?problem (?:\d+|[0-9a-f]{16})\)";
+
+/// The mark of the rule a check stands for, up to the rule's id. Without an id it is a text of the
+/// client's ("[Grounded to earth, see plate"), but where a cut at the end left the id out.
+const GROUNDED_MARK: &str = r"\[Grounded to [A-Z][A-Z0-9]*-[A-Z0-9-]*";
+const GROUNDED_CUT: &str = r"\[Grounded to(?: [A-Z][A-Z0-9]*)?\s*$";
+
+/// The remark of a tool's row on the pipeline of our own checks. "This check has not yet been added
+/// to the CI pipeline" alone may be about the client's own pipeline.
+const NOT_IN_CI: &str = r"This check has not yet been added to the CI pipeline, so it does not block builds on its own yet";
+
 static WORDS: LazyLock<[(EngineWord, Regex); 6]> = LazyLock::new(|| {
-    // White space is `\s+`: the text of a PDF breaks a sentence at the end of a line.
     [
+        (EngineWord::ProblemNumber, spaced(NUMBER_MARK)),
         (
-            EngineWord::ProblemNumber,
-            fixed(r"\((?:see\s+)?problem\s+(?:\d+|[0-9a-f]{16})\)"),
+            EngineWord::GroundedMark,
+            spaced(&format!("{GROUNDED_MARK}|{GROUNDED_CUT}")),
         ),
-        (EngineWord::GroundedMark, fixed(r"\[Grounded\s+to\b")),
         (
             EngineWord::CiNote,
             // Only in the engine's own sentences: "The tests are not yet part of the CI pipeline"
             // is a finding about the client's code.
-            fixed(
-                r"(?:during\s+this\s+(?:inspection|scan)|Preview\s+check\s+by\s+[^;]{1,200});\s+not\s+yet\s+part\s+of\s+the\s+CI\s+pipeline|This\s+check\s+has\s+not\s+yet\s+been\s+added\s+to\s+the\s+CI\s+pipeline",
-            ),
+            spaced(&format!(
+                r"(?:during this (?:inspection|scan)|Preview check by [^;]{{1,200}}); not yet part of the CI pipeline|{NOT_IN_CI}"
+            )),
         ),
         (EngineWord::CheckId, fixed(r"\bCamerata\.security\.")),
         (
@@ -105,39 +123,111 @@ pub(super) fn engine_word_ranges(
 }
 
 /// Every engine word in `text` with its byte offset, kind by kind. A word inside one of the
-/// client's own `names` is no engine word.
+/// client's own `names`, or a number in a text that is quoted, is no engine word.
 pub fn engine_words_in(text: &str, names: &ClientPaths) -> Vec<(usize, EngineWord)> {
     engine_word_ranges(text)
-        .filter(|(at, word)| *word != EngineWord::ProblemNumber || !is_in_a_file_name(text, at.end))
+        .filter(|(at, word)| *word != EngineWord::ProblemNumber || !is_the_clients(text, at))
         .filter(|(at, _)| !names.hold(text, at))
         .map(|(at, word)| (at.start, word))
         .collect()
 }
 
-/// `[Grounded to SEC-NO-RAW-SQL-CONCAT-1.]`, also when a cut left its end out.
-static GROUNDED: LazyLock<Regex> = LazyLock::new(|| fixed(r"\s*\[Grounded to\b[^\]]*(?:\]|$)"));
+/// `[Grounded to SEC-NO-RAW-SQL-CONCAT-1.]`, also when a cut left its end out. Of a mark that is
+/// never closed only the mark goes: what follows is the text.
+static GROUNDED: LazyLock<Regex> = LazyLock::new(|| {
+    spaced(&format!(
+        r"\s*(?:{GROUNDED_MARK}(?:\.{{1,3}}|\u{{2026}})?(?:[^\[\].]{{0,80}}\]|\s*$|)|{GROUNDED_CUT})"
+    ))
+});
 
 /// What a tool's row ended with: who found it, and that the check is in no pipeline yet. The
 /// Source column says who found it.
 static FOUND_BY: LazyLock<Regex> = LazyLock::new(|| {
-    fixed(
+    spaced(
         r"(?P<end>[.!?])?\s*\(found by [^();]+ during this (?:inspection|scan); not yet part of the CI pipeline\)(?P<stop>\.)?",
     )
 });
 
 /// The two sentences of a tool's row without a message of its own.
 static FOUND_BY_ALONE: LazyLock<Regex> = LazyLock::new(|| {
-    fixed(
-        r"(?P<found>Found by \S+ during this (?:inspection|scan)) \([^()\s]+\)\. This check has not yet been added to the CI pipeline, so it does not block builds on its own yet\.",
-    )
+    spaced(&format!(
+        r"(?P<found>Found by \S+ during this (?:inspection|scan)) \([^()\s]+\)\. {NOT_IN_CI}\."
+    ))
 });
 
-/// The number of a problem in brackets, with the space before it.
-static NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| fixed(r" ?\((?:see )?problem (?:\d+|[0-9a-f]{16})\)"));
+/// The second of the two where the first is gone.
+static NOT_IN_CI_ALONE: LazyLock<Regex> = LazyLock::new(|| spaced(&format!(r"\s*{NOT_IN_CI}\.?")));
+
+/// The number of a problem in brackets, with the white space before it.
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| spaced(&format!(r"\s*{NUMBER_MARK}")));
+
+/// Whether the number in brackets at `at` is not one of ours: it belongs to the name of a file, or
+/// it stands in a quoted text. The id of a row is always ours.
+fn is_the_clients(text: &str, at: &Range<usize>) -> bool {
+    is_in_a_file_name(text, at.end) || (!is_a_row_id(text, at) && is_quoted(text, at))
+}
+
+/// Whether the brackets at `at` hold the id of a row, which is longer than any number a person
+/// gives a file or a heading.
+fn is_a_row_id(text: &str, at: &Range<usize>) -> bool {
+    const LONGEST_NUMBER: usize = 6;
+    text[at.clone()]
+        .trim_end_matches(')')
+        .rsplit(char::is_whitespace)
+        .next()
+        .is_some_and(|id| id.len() > LONGEST_NUMBER)
+}
+
+/// Whether `at` lies inside quotation marks or a code span, which quote a text of the client's:
+/// `The heading "Homework (problem 3)" is shown twice`. The nearest mark before it must open and
+/// the nearest one after it must close, both close by, so the space between two quotations and an
+/// inch mark are neither.
+pub(crate) fn is_quoted(text: &str, at: &Range<usize>) -> bool {
+    const LONGEST_QUOTATION: usize = 200;
+    const PAIRS: [(char, char); 6] = [
+        ('"', '"'),
+        ('\u{201c}', '\u{201d}'),
+        ('\u{201e}', '\u{201c}'),
+        ('\u{ab}', '\u{bb}'),
+        ('\'', '\''),
+        ('`', '`'),
+    ];
+    let before: Vec<char> = text[..at.start]
+        .chars()
+        .rev()
+        .take(LONGEST_QUOTATION)
+        .collect();
+    let after: Vec<char> = text[at.end..].chars().take(LONGEST_QUOTATION).collect();
+    // The nearest mark of the pair, less an apostrophe between two letters, with the characters
+    // before and after it as they stand in `chars`.
+    let nearest = |chars: &[char], marks: [char; 2], beside: char| {
+        (0..chars.len())
+            .filter(|&i| marks.contains(&chars[i]))
+            .map(|i| {
+                let inner = i.checked_sub(1).map_or(beside, |n| chars[n]);
+                (chars[i], inner, chars.get(i + 1).copied())
+            })
+            .find(|(_, inner, outer)| {
+                !(inner.is_alphanumeric() && outer.is_some_and(char::is_alphanumeric))
+            })
+    };
+    // It belongs to the quotation when it touches the text inside and no word outside.
+    let bounds = |found: Option<(char, char, Option<char>)>, mark: char| {
+        found.is_some_and(|(is, inner, outer)| {
+            is == mark && !inner.is_whitespace() && !outer.is_some_and(char::is_alphanumeric)
+        })
+    };
+    PAIRS.iter().any(|&(open, close)| {
+        bounds(nearest(&before, [open, close], '('), open)
+            && bounds(nearest(&after, [open, close], ')'), close)
+    })
+}
 
 /// Whether the brackets that end at byte `end` belong to a name of the client's, such as
 /// `exams/week 2 (problem 3).md`: a letter, a digit, a slash or a file ending follows at once.
+///
+/// The names in [`ClientPaths`] decide; this only spares a file that a text mentions and no row is
+/// about, which would be cut in half otherwise. Our own number never has such a neighbour.
 fn is_in_a_file_name(text: &str, end: usize) -> bool {
     let goes_on = |c: char| c.is_alphanumeric() || c == '_';
     let mut next = text[end..].chars();
@@ -151,12 +241,10 @@ fn is_in_a_file_name(text: &str, end: usize) -> bool {
 
 /// Whether the brackets at `at` may belong to a name of the client's that nobody told us:
 /// `src/hw (problem 3)`, `src/hw (problem 3)-old.rs`. A path without a file ending stands before
-/// them, or they are followed by more than a space or the end of a sentence. The id of a row, which
-/// is longer than any number a person gives a file, is always ours.
+/// them, or they are followed by more than a space or the end of a sentence. The id of a row is
+/// always ours.
 fn may_be_in_a_path(text: &str, at: &Range<usize>) -> bool {
-    const LONGEST_NUMBER: usize = 6;
-    let id = text[at.clone()].trim_end_matches(')').rsplit(' ').next();
-    if id.is_some_and(|id| id.len() > LONGEST_NUMBER) {
+    if is_a_row_id(text, at) {
         return false;
     }
     let before = text[..at.start]
@@ -191,7 +279,7 @@ pub fn without_engine_words_but<'t>(text: &'t str, names: &ClientPaths) -> Cow<'
 
 /// `text` without the engine's own notes, but for a number in brackets that `is_a_name`.
 fn without(text: &str, is_a_name: impl Fn(&str, &Range<usize>) -> bool) -> Cow<'_, str> {
-    if !["(problem ", "(see problem ", "[Grounded to", "CI pipeline"]
+    if !["problem", "[Grounded", "pipeline"]
         .iter()
         .any(|mark| text.contains(mark))
     {
@@ -204,11 +292,13 @@ fn without(text: &str, is_a_name: impl Fn(&str, &Range<usize>) -> bool) -> Cow<'
             .map_or(String::new(), |m| m.as_str().to_string())
     });
     let out = FOUND_BY_ALONE.replace_all(&out, "$found.");
+    let out = NOT_IN_CI_ALONE.replace_all(&out, "");
     let out = NUMBER.replace_all(&out, |c: &regex::Captures<'_>| {
         let whole = c.get(0).expect("a match");
         // The match takes the space before the brackets.
         let from = whole.end() - whole.as_str().trim_start().len();
-        if is_in_a_file_name(&out, whole.end()) || is_a_name(&out, &(from..whole.end())) {
+        let at = from..whole.end();
+        if is_the_clients(&out, &at) || is_a_name(&out, &at) {
             whole.as_str().to_string()
         } else {
             String::new()

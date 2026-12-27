@@ -16,6 +16,14 @@ fn a_text_without_them_is_borrowed_unchanged() {
         // A finding about the client's own pipeline, and names of the client's own files.
         "The browser tests are not yet part of the CI pipeline.",
         "The type check has not yet been added to the CI pipeline.",
+        "The build runs no tests. This check has not yet been added to the CI pipeline.",
+        // A text of the client's app, quoted, and a mark that names no rule of ours.
+        "The heading \"Homework (problem 3)\" is shown twice",
+        "The heading \u{201c}Homework (problem 3)\u{201d} is shown twice",
+        "The label 'It's homework (problem 3)' and the key `title (problem 3)` differ.",
+        "The label says [Grounded to earth, see plate and nothing stops the reader here. The last \
+         sentence matters.",
+        "The label says [Grounded to earth], and so does the plan.",
         "exams/week 2 (problem 3).md",
         "The answer stands in exams/sheet (problem 12)/key.ts.",
         "camerata",
@@ -68,6 +76,88 @@ fn the_row_of_a_tool_ends_with_its_message() {
     );
 }
 
+/// A number of ours stands beside a quotation, not in it, and the id of a row is ours anywhere.
+#[test]
+fn a_number_beside_a_quotation_is_ours() {
+    for (text, cleaned) in [
+        (
+            "The label \"Homework\" (problem 3) and the label \"Exams\" differ.",
+            "The label \"Homework\" and the label \"Exams\" differ.",
+        ),
+        (
+            "\u{201c}A\u{201d} (problem 3) and \u{201c}B\u{201d} differ.",
+            "\u{201c}A\u{201d} and \u{201c}B\u{201d} differ.",
+        ),
+        (
+            "The client's total (problem 3) isn't sent on.",
+            "The client's total isn't sent on.",
+        ),
+        (
+            "A 5\" screen (problem 3) and a 7\" one",
+            "A 5\" screen and a 7\" one",
+        ),
+        (
+            "`load` (problem 3) and `save` differ.",
+            "`load` and `save` differ.",
+        ),
+        (
+            "Grouped with \"X (problem 0123456789abcdef)\".",
+            "Grouped with \"X\".",
+        ),
+    ] {
+        assert_eq!(clean(text), cleaned);
+        assert_eq!(engine_words_in(text, &ClientPaths::default()).len(), 1);
+    }
+}
+
+/// Of a mark nobody closed only the mark goes, never the sentences after it.
+#[test]
+fn an_unclosed_mark_takes_no_text_with_it() {
+    assert_eq!(
+        clean("Mask it. [Grounded to SEC-LOGS-1. The last sentence matters."),
+        "Mask it. The last sentence matters."
+    );
+    assert_eq!(
+        clean("Mask it. [Grounded to SEC-LOGS-1. See a[0]."),
+        "Mask it. See a[0]."
+    );
+    for cut in [
+        "Mask it. [Grounded to",
+        "Mask it. [Grounded to SE",
+        "Mask it. [Grounded to SEC-LO\u{2026}",
+    ] {
+        assert_eq!(clean(cut), "Mask it.");
+    }
+}
+
+/// What the check finds the cleaner has taken out, however the text wraps: two spaces or a line
+/// break never stop an export.
+#[test]
+fn the_cleaner_leaves_nothing_the_check_finds() {
+    let words = [
+        "The total (problem 4) is sent on.",
+        "The total (see problem 12) is sent on.",
+        "In acme/api (problem 0123456789abcdef) too.",
+        "Mask it. [Grounded to SEC-LOGS-1.]",
+        "Mask it. [Grounded to SEC-LOGS-1",
+        "Unused (found by eslint during this inspection; not yet part of the CI pipeline).",
+        "Found by eslint during this scan (no-undef). This check has not yet been added to the CI \
+         pipeline, so it does not block builds on its own yet.",
+        "Unused. This check has not yet been added to the CI pipeline, so it does not block builds \
+         on its own yet.",
+    ];
+    let none = ClientPaths::default();
+    for text in words {
+        for space in [" ", "  ", "\n", " \n  "] {
+            let text = text.replace(' ', space);
+            assert!(!engine_words_in(&text, &none).is_empty(), "{text:?}");
+            let left = clean(&text);
+            assert!(engine_words_in(&left, &none).is_empty(), "{left:?}");
+            assert_eq!(clean(&left), left);
+        }
+    }
+}
+
 #[test]
 fn taking_them_out_twice_changes_nothing_more() {
     let once = clean("A (problem 4) (problem 5). [Grounded to X-1.]");
@@ -91,7 +181,8 @@ fn each_word_is_found_in_a_finished_text() {
             CiNote,
         ),
         (
-            "This check has not yet been added to the CI pipeline, so",
+            "This check has not yet been added to the CI\npipeline, so it does not block builds on \
+             its own yet.",
             CiNote,
         ),
         ("Camerata.security.taint log secret js", CheckId),

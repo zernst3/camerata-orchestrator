@@ -523,7 +523,7 @@ fn css_with_a_zero_is_not_a_whole_file_problem() {
 /// Each kind of word that means something inside Camerata only, as a client met it.
 const ENGINE_WORDS: [&str; 6] = [
     "Any visitor reads the orders (problem 4).",
-    "Possible logging of a secret. [Grounded to a rule.]",
+    "Possible logging of a secret. [Grounded to SEC-X-1.]",
     "Unused import (found by eslint during this inspection; not yet part of the CI pipeline).",
     "Camerata.security.taint log secret js",
     "Nothing was found in non_github/orders.",

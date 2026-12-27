@@ -25,6 +25,7 @@ pub(super) fn take_back(after: &mut Value, was: &Value, name: &str) {
             .as_object_mut()
             .expect("the review counts");
         assert!(review.remove("waiting_for_a_decision").is_some(), "{name}");
+        assert!(review.remove("edited_not_decided").is_some(), "{name}");
         let undecided = review
             .remove("not_individually_reviewed")
             .expect("what nobody decided");

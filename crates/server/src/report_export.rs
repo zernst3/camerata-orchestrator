@@ -456,7 +456,8 @@ pub fn finding_key(f: &Finding) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) enum Disposition {
     /// No triage decision yet this session (the default for an absent/unrecognized entry). The
-    /// files for tools say it in the words every other file uses.
+    /// files for tools say it in the words every other file uses, and for a row the reviewer edited
+    /// in the words for that ([`crate::xlsx_export::DispositionInFiles`]).
     #[serde(rename = "Reported by the inspection, not individually reviewed")]
     Unresolved,
     /// THE AFFIRMATIVE DISPOSITION (Pass 2 step 3): the auditor read this finding, judged it
@@ -742,7 +743,36 @@ pub(crate) fn row_disposition_label(
             bucket_title(bucket)
         );
     }
+    if disposition == Disposition::Unresolved {
+        return undecided_label(undecided_words(f), bucket);
+    }
     disposition_label(disposition, reason, bucket, confirmed_by_client)
+}
+
+/// The words of a row nobody decided. One the reviewer edited was read by a person, so it never
+/// says that it was not reviewed; an edit is still no decision
+/// ([`crate::xlsx_export::vocabulary::is_undecided`]).
+fn undecided_words(f: &Finding) -> &'static str {
+    use crate::xlsx_export::vocabulary as v;
+    if overlay::is_reviewer_edited(f) {
+        v::EDITED_NOT_DECIDED
+    } else {
+        v::NOT_INDIVIDUALLY_REVIEWED
+    }
+}
+
+/// The label of a row nobody decided. What follows its `words` in brackets is what the engine makes
+/// of it: it waits for a decision (the row's `why_waiting` states the concrete reason right next to
+/// it), it reads as a convention, or it has a place in the fix order.
+fn undecided_label(words: &str, bucket: &str) -> String {
+    use crate::xlsx_export::vocabulary::NEEDS_A_DECISION;
+    match bucket {
+        "held" => {
+            format!("{words} ({NEEDS_A_DECISION}: a reviewer must rule on it before you act on it)")
+        }
+        "informational" => format!("{words} (Convention to consider)"),
+        _ => format!("{words} (recommended: {})", bucket_title(bucket)),
+    }
 }
 
 /// No em/en dashes (house style for this client deliverable) — see `bucket_title`.
@@ -753,26 +783,11 @@ pub(crate) fn disposition_label(
     confirmed_by_client: bool,
 ) -> String {
     match disposition {
-        // One state, one wording in every file: nobody decided the row on its own. What follows in
-        // brackets is what the engine makes of it: it waits for a decision (the row's
-        // `why_waiting` states the concrete reason right next to it), it reads as a convention, or
-        // it has a place in the fix order.
-        Disposition::Unresolved => {
-            use crate::xlsx_export::vocabulary::{NEEDS_A_DECISION, NOT_INDIVIDUALLY_REVIEWED};
-            match bucket {
-                "held" => format!(
-                    "{NOT_INDIVIDUALLY_REVIEWED} ({NEEDS_A_DECISION}: a reviewer must rule on it \
-                     before you act on it)"
-                ),
-                "informational" => {
-                    format!("{NOT_INDIVIDUALLY_REVIEWED} (Convention to consider)")
-                }
-                _ => format!(
-                    "{NOT_INDIVIDUALLY_REVIEWED} (recommended: {})",
-                    bucket_title(bucket)
-                ),
-            }
-        }
+        // One state, one wording in every file: nobody decided the row on its own.
+        Disposition::Unresolved => undecided_label(
+            crate::xlsx_export::vocabulary::NOT_INDIVIDUALLY_REVIEWED,
+            bucket,
+        ),
         // The affirmative call, stated as the auditor's own and nobody else's. It names the
         // same recommended bucket an open row names — confirming establishes that the finding
         // is real, not when it gets fixed — but it says WHO decided, which is the difference
@@ -2182,10 +2197,9 @@ pub fn build_report_json_with_counts(
         crate::review_tree::distinct_places(code_findings.iter().flat_map(|(f, ..)| f.places()))
             .len();
     let escalation_cap = PDF_MAX_SERIOUS_PROBLEMS;
-    let any_open_entry = escalated_items.iter().any(|e| {
-        e.decision
-            .starts_with(crate::xlsx_export::vocabulary::NOT_INDIVIDUALLY_REVIEWED)
-    });
+    let any_open_entry = escalated_items
+        .iter()
+        .any(|e| crate::xlsx_export::vocabulary::is_undecided(&e.decision));
     let escalation_more_line = if escalated_items.len() > escalation_cap {
         crate::xlsx_export::vocabulary::more_in_sheet(
             escalated_items.len() - escalation_cap,

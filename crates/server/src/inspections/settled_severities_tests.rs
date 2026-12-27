@@ -32,6 +32,16 @@ fn entry() -> InspectionEntry {
     InspectionEntry::from_report("p", report(), InspectionKind::Full)
 }
 
+/// The tree is the one the report's rows give: the counts and the order of the table come from it.
+fn assert_tree_fits_the_rows(store: &InspectionStore) {
+    let report = store.latest("p").unwrap().report;
+    let mut fresh = report.clone();
+    fresh.attach_tree();
+    let json = |r: &ScanReport| serde_json::to_value(&r.tree).unwrap();
+    assert!(json(&report).to_string().contains("sub:"), "a tree");
+    assert_eq!(json(&report), json(&fresh));
+}
+
 fn severity(store: &InspectionStore) -> String {
     store.latest("p").unwrap().report.findings[0]
         .severity
@@ -61,6 +71,7 @@ fn opening_the_store_settles_an_older_file_and_saves_it_once() {
     older_file(dir.path());
     let store = InspectionStore::at(dir.path().to_path_buf());
     assert_eq!(severity(&store), "high");
+    assert_tree_fits_the_rows(&store);
     let file = store.file_for("p").unwrap();
     let first = std::fs::read(&file).unwrap();
     assert!(String::from_utf8_lossy(&first).contains("severity_raised_when_loaded"));
@@ -80,6 +91,61 @@ fn rules_kept_later_and_a_replaced_report_are_settled_too() {
     assert_eq!(severity(&store), "high");
     store.update_latest_report("p", report()).unwrap();
     assert_eq!(severity(&store), "high");
+}
+
+/// The mark of the project's row, if any.
+fn mark(store: &InspectionStore) -> Option<String> {
+    let report = store.latest("p").unwrap().report;
+    report.findings[0]
+        .captures
+        .get("severity_raised_when_loaded")
+        .cloned()
+}
+
+/// The next inspection finds the row high by itself, with no rule's help: what was decided on it at
+/// medium was not decided at high. One after that does not ask again, and one that never saw it
+/// lower does not ask at all.
+#[test]
+fn a_row_a_later_inspection_finds_more_severe_is_marked() {
+    let high = || {
+        let mut entry = entry();
+        entry.report.findings[0].severity = "high".to_string();
+        entry
+    };
+    let store = InspectionStore::new();
+    store.append(high()).unwrap();
+    assert_eq!(mark(&store), None, "high from the first");
+    store.append(high()).unwrap();
+    assert_eq!(mark(&store), None, "seen as high before");
+
+    let store = InspectionStore::new();
+    store.append(entry()).unwrap();
+    // One that did not find it says nothing about it.
+    let mut without = entry();
+    without.report.findings.clear();
+    store.append(without).unwrap();
+    store.append(high()).unwrap();
+    let raised = mark(&store).expect("it was medium when it was last seen");
+    store.append(high()).unwrap();
+    assert_eq!(mark(&store), Some(raised), "the moment stays the first one");
+
+    // The same when a report takes the place of another.
+    for replace in [
+        (|store, _| store.update_latest_report("p", high_report()).unwrap())
+            as fn(&InspectionStore, &str) -> bool,
+        |store, id| store.replace_report(id, high_report()).unwrap(),
+    ] {
+        let store = InspectionStore::new();
+        let id = store.append(entry()).unwrap().id;
+        assert!(replace(&store, &id));
+        assert!(mark(&store).is_some());
+    }
+}
+
+fn high_report() -> ScanReport {
+    let mut report = report();
+    report.findings[0].severity = "high".to_string();
+    report
 }
 
 /// Rules that do not verify settle nothing: the export refuses with the reason.

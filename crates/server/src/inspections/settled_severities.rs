@@ -9,13 +9,42 @@
 use super::{InspectionEntry, InspectionStore};
 use crate::onboard::ScanReport;
 use crate::run_store::rule_snapshot;
-use crate::severity_bounds::settle::settle_saved_report;
+use crate::severity_bounds::settle::{mark_raised_since, settle_saved_report};
+
+/// This moment in whole seconds, as the decisions it is compared with are stamped.
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
 
 impl InspectionStore {
     /// Settle `entry` under the rules kept for it. `false` when nothing changed, or when its rules
     /// are not kept, do not verify or did not load in full (its export refuses then, and says why).
     /// `earlier` is the report this one replaces.
     pub(super) fn settle(&self, entry: &mut InspectionEntry, earlier: Option<&ScanReport>) -> bool {
+        self.settle_at(entry, earlier, &now())
+    }
+
+    /// Settle an entry that takes the place of, or follows, the reports in `earlier` (the newest
+    /// first), and mark the rows that were less severe there
+    /// ([`crate::severity_bounds::settle::mark_raised_since`]). That needs no rules: the new
+    /// report may have found the row more severe by itself.
+    pub(super) fn settle_after<'a>(
+        &self,
+        entry: &mut InspectionEntry,
+        earlier: impl IntoIterator<Item = &'a ScanReport>,
+    ) {
+        let now = now();
+        let mut earlier = earlier.into_iter().peekable();
+        self.settle_at(entry, earlier.peek().copied(), &now);
+        mark_raised_since(&mut entry.report, earlier, &now);
+    }
+
+    fn settle_at(
+        &self,
+        entry: &mut InspectionEntry,
+        earlier: Option<&ScanReport>,
+        now: &str,
+    ) -> bool {
         let Some(digest) = entry.rule_digest.as_deref() else {
             return false;
         };
@@ -28,9 +57,7 @@ impl InspectionStore {
         let Ok(rules) = rule_snapshot::decode_shared(&bytes, digest) else {
             return false;
         };
-        // Whole seconds, as the decisions it is compared with are stamped.
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        settle_saved_report(&mut entry.report, &rules, earlier, &now)
+        settle_saved_report(&mut entry.report, &rules, earlier, now)
     }
 
     /// Keep the rules of an entry recorded before they were kept beside it, when its run's folder

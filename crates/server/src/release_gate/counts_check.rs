@@ -90,6 +90,11 @@ fn is_undecided(row: &Value) -> bool {
     v::is_undecided(&text(row, "disposition_label"))
 }
 
+/// Whether the files say of the row that the reviewer edited it and decided nothing.
+fn is_edited(row: &Value) -> bool {
+    v::is_edited_not_decided(&text(row, "disposition_label"))
+}
+
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
     problem(
         file,
@@ -428,20 +433,32 @@ pub(super) fn recount(
                 || text(r, "bucket") == "held"
         });
     c.review.waiting_for_a_decision = c.problems.needs_decision - c.problems.beside_ruled_out;
+    let conventions = || {
+        live.iter().filter(|r| {
+            matches!(
+                text(r, "kind").as_str(),
+                "convention_observed" | "no_convention"
+            )
+        })
+    };
+    let untouched = |r: &Value| is_undecided(r) && !is_edited(r);
+    let untouched_places = at
+        .values()
+        .filter(|members| members.iter().any(|m| untouched(m)))
+        .count();
+    let undecided_places = at
+        .values()
+        .filter(|members| members.iter().any(|m| is_undecided(m)))
+        .count();
     c.review.not_individually_reviewed = crate::report_export::UndecidedCounts::of(
-        at.values()
-            .filter(|members| members.iter().any(|m| is_undecided(m)))
-            .count(),
-        deps.iter().filter(|d| is_undecided(d)).count(),
-        live.iter()
-            .filter(|r| {
-                matches!(
-                    text(r, "kind").as_str(),
-                    "convention_observed" | "no_convention"
-                )
-            })
-            .filter(|r| is_undecided(r))
-            .count(),
+        untouched_places,
+        deps.iter().filter(|d| untouched(d)).count(),
+        conventions().filter(|r| untouched(r)).count(),
+    );
+    c.review.edited_not_decided = crate::report_export::UndecidedCounts::edited(
+        undecided_places - untouched_places,
+        deps.iter().filter(|d| is_edited(d)).count(),
+        conventions().filter(|r| is_edited(r)).count(),
     );
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows

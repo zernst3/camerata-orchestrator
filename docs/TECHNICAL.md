@@ -4783,11 +4783,22 @@ the same two tiers:
   the reviewer's own work raised it: another rule, another kind, such a change taken back, or a
   ruling on a standard made or withdrawn. `report_export::overlay::raised` works the row out as it
   was after each of these and marks the last moment it became critical or high; a decision made
-  since counts. Check 24 refuses a package whose rows an export would still move.
+  since counts. A row the next inspection of the project finds more severe than the last one that
+  had it is marked the same way when the inspection is added (`mark_raised_since`): decisions
+  outlive an inspection. Check 24 refuses a package whose rows an export would still move.
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a
-  word inside one of them is no hit and is not cut out. The same word anywhere else still is.
+  word inside one of them is no hit and is not cut out. The same word anywhere else still is, but
+  for a problem number inside quotation marks or a code span, which quotes a text of the client's.
+  `client_text::engine_words` builds the patterns of the check and of the cleaner from the same
+  words, with any white space between them, so the check never stops an export for something the
+  cleaner takes out. A `[Grounded to` mark is ours only with a rule id after it, and one that is
+  never closed takes no sentence with it.
+- **An edited row nobody decided** reads "Reviewed and edited by the reviewer, no decision made"
+  (`vocabulary::EDITED_NOT_DECIDED`) in every file, and `counts.review.edited_not_decided` counts
+  these apart from `not_individually_reviewed`. An edit is no decision: `vocabulary::is_undecided`
+  is true for both, so the release gate and the claims about decided problems treat them alike.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
   (`needs_review`) has no decision, and `waiting_for_a_decision` counts the places of Needs a

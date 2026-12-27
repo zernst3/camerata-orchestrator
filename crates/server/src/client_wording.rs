@@ -292,7 +292,7 @@ fn reviewers_own(f: &Finding, field: EditField) -> bool {
 
 /// A problem the AI speaks of by its own number.
 static PROBLEM_NUMBER: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?P<open> ?\((?P<see>see )?)?\bproblem (?P<n>\d+)\b(?P<close>\))?")
+    regex::Regex::new(r"(?P<open>\s*\((?P<see>see\s+)?)?\bproblem\s+(?P<n>\d+)\b(?P<close>\))?")
         .expect("a fixed pattern")
 });
 
@@ -312,7 +312,8 @@ pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
 
 /// `text` with every problem number replaced by the place `place_of` gives for it. A number with no
 /// place goes: with its brackets, or as "another problem" in a sentence. A number inside one of the
-/// client's own `names` is part of the name.
+/// client's own `names` is part of the name, and one inside quotation marks is part of the text the
+/// row quotes.
 fn with_problem_places(
     text: &str,
     names: &ClientPaths,
@@ -321,7 +322,8 @@ fn with_problem_places(
     let new = PROBLEM_NUMBER.replace_all(text, |c: &regex::Captures<'_>| {
         let whole = c.get(0).expect("a match");
         let from = whole.end() - whole.as_str().trim_start().len();
-        if names.hold(text, &(from..whole.end())) {
+        let at = from..whole.end();
+        if names.hold(text, &at) || crate::client_text::is_quoted(text, &at) {
             return whole.as_str().to_string();
         }
         let open = c.name("open").map_or("", |m| m.as_str());

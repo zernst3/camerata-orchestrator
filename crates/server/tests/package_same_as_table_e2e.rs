@@ -279,6 +279,29 @@ async fn a_rule_edit_taken_back_and_made_again_counts_from_the_last_time() {
 
 // ── names of the client's own files ───────────────────────────────────────────────────────
 
+/// A group decided at medium, then a new inspection of the project that finds one of its rows high
+/// by itself: the decision lives on in the project, and it was not made on a high row.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_does_not_cover_a_row_the_next_inspection_finds_high() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 5, "medium"),
+    ]);
+    decide_group_of(&t, "src/a.rs").await;
+    assert!(t.package().await.is_ok(), "decided at medium");
+    a_later_second().await;
+    let store = t.state.inspections();
+    let mut next = store.latest(&t.project_id).unwrap();
+    for f in &mut next.report.findings {
+        if f.path == "src/a.rs" {
+            f.severity = "high".to_string();
+        }
+    }
+    store.append(next).unwrap();
+    is_asked_about_again(&t, "src/a.rs").await;
+}
+
 /// A client may call a file or a folder what our check looks for in a text. The package is made,
 /// every file names the place in full, and a text that quotes it keeps it.
 #[tokio::test]

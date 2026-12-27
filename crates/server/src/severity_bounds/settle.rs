@@ -14,9 +14,10 @@ use camerata_rules::severity_bounds::{normalize_severity, severity_rank};
 use std::collections::HashMap;
 
 /// The `Finding::captures` key holding when (RFC3339, UTC) a row became critical or high: because
-/// its rule's bounds were applied when the saved report was loaded, or through the reviewer's own
-/// work on it (`report_export::overlay::raised`), whichever came last. A decision made on a group before that moment was
-/// made while the row showed a lower severity, so it does not count as the row's own
+/// its rule's bounds were applied when the saved report was loaded, because a later inspection
+/// found it more severe ([`mark_raised_since`]), or through the reviewer's own work on it
+/// (`report_export::overlay::raised`), whichever came last. A decision made on a group before that
+/// moment was made while the row showed a lower severity, so it does not count as the row's own
 /// (`release_gate::needs_decision`). Bookkeeping: no client file reads it.
 pub const RAISED_ON_LOAD_CAPTURE: &str = "severity_raised_when_loaded";
 
@@ -91,6 +92,47 @@ pub(crate) fn settle_saved_report(
     changed
 }
 
+/// Mark with `now` every critical or high row of `report` that was less severe the last time an
+/// inspection of the same project had it, and carry over the mark of one that was not. `earlier`
+/// are those reports, the newest first. The decisions of a project outlive an inspection, so a
+/// decision made on a group at medium would count for the same row at high otherwise.
+///
+/// Call it once the bounds are settled. A mark the row has already stands: it is from now.
+pub(crate) fn mark_raised_since<'a>(
+    report: &mut ScanReport,
+    earlier: impl IntoIterator<Item = &'a ScanReport>,
+    now: &str,
+) {
+    let mut open: HashMap<String, usize> = report
+        .findings
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| is_major(&f.severity))
+        .filter(|(_, f)| !f.captures.contains_key(RAISED_ON_LOAD_CAPTURE))
+        .map(|(at, f)| (f.site_key.clone(), at))
+        .collect();
+    let rank = |f: &Finding| severity_rank(&normalize_severity(&f.severity));
+    for before in earlier {
+        if open.is_empty() {
+            return;
+        }
+        for old in &before.findings {
+            let Some(at) = open.remove(old.site_key.as_str()) else {
+                continue;
+            };
+            let f = &mut report.findings[at];
+            let mark = if rank(f) < rank(old) {
+                Some(now.to_string())
+            } else {
+                old.captures.get(RAISED_ON_LOAD_CAPTURE).cloned()
+            };
+            if let Some(mark) = mark {
+                f.captures.insert(RAISED_ON_LOAD_CAPTURE.to_string(), mark);
+            }
+        }
+    }
+}
+
 /// Give `report` the severities `saved` holds for the same rows, with their notes, holds and
 /// marks. For the copy of a report kept in memory beside the saved one.
 pub(crate) fn copy_settled(report: &mut ScanReport, saved: &ScanReport) {
@@ -106,6 +148,7 @@ pub(crate) fn copy_settled(report: &mut ScanReport, saved: &ScanReport) {
         };
         if normalize_severity(&s.severity) == normalize_severity(&f.severity)
             && s.needs_review == f.needs_review
+            && s.captures.get(RAISED_ON_LOAD_CAPTURE) == f.captures.get(RAISED_ON_LOAD_CAPTURE)
         {
             continue;
         }
