@@ -278,7 +278,8 @@ impl Refusal {
         format!(
             "Your decision on {} was not stored: {}. It stays in your saved review and is not \
              included in an export until it is stored.",
-            self.site, self.reason
+            self.site,
+            self.reason.trim_end_matches('.')
         )
     }
 }

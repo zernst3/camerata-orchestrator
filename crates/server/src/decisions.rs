@@ -109,6 +109,9 @@ pub enum DecisionStoreError {
     /// A stale decision waits on these rows that the sender's screen did not show.
     #[error("{REPLACES_CHANGED_MESSAGE}")]
     StaleChanged(Vec<RowNow>),
+    /// Another ruling on the standard is in force than the one the sender's screen showed.
+    #[error("{RULING_CHANGED_MESSAGE}")]
+    RulingChanged,
     /// The record was taken back before. The row is given with what stands on it now.
     #[error("this decision was already taken back")]
     AlreadyTakenBack(RowNow),
@@ -143,6 +146,7 @@ impl DecisionStoreError {
             Self::NotFound(_) => "not_found",
             Self::DecisionChanged(_) => DECISION_CHANGED_CODE,
             Self::StaleChanged(_) => REPLACES_CHANGED_CODE,
+            Self::RulingChanged => "ruling_changed",
             Self::AlreadyTakenBack(_) => "already_revoked",
             Self::AlreadyRevoked(_) => "already_revoked",
             Self::AckNeedsIgnored(_) => "ack_needs_ignored",
@@ -840,12 +844,23 @@ impl DecisionStore {
         ctx: DecisionCtx<'_>,
     ) -> Result<camerata_api_types::decisions::StandardRuling, DecisionStoreError> {
         self.mutate(project_id, |pd| {
-            for earlier in pd.standards.iter_mut().filter(|r| {
+            let on_this = |r: &camerata_api_types::decisions::StandardRuling| {
                 r.is_active()
                     && r.repo == req.repo
                     && r.rule_id.eq_ignore_ascii_case(&req.rule_id)
                     && r.run_id == ctx.run_id
-            }) {
+            };
+            let in_force = pd.standards.iter().rev().find(|r| on_this(r));
+            if in_force.map(|r| &r.id) != req.seen_ruling.as_ref().filter(|s| !s.is_empty()) {
+                return match in_force {
+                    // The same word twice, an answer that was lost for example.
+                    Some(r) if r.choice == req.choice && r.reason == req.reason.trim() => {
+                        Ok(r.clone())
+                    }
+                    _ => Err(DecisionStoreError::RulingChanged),
+                };
+            }
+            for earlier in pd.standards.iter_mut().filter(|r| on_this(r)) {
                 earlier.revoked_at = Some(ctx.now.to_string());
             }
             let ruling = camerata_api_types::decisions::StandardRuling {

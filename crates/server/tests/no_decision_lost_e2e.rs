@@ -262,6 +262,29 @@ async fn a_group_decision_never_replaces_what_another_window_decided_meanwhile()
     }
 }
 
+/// A row that waits for a ruling of its own is ruled on in the other window, so it waits no longer.
+/// The refusal names it too, and not only that something changed.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_names_the_critical_row_ruled_on_elsewhere() {
+    let mut p = Project::new();
+    let mut rows = three_rows();
+    rows[0].severity = "critical".to_string();
+    p.inspect(rows, "2026-11-03T10:00:00Z");
+    let (first, second) = (p.window().await, p.window().await);
+    assert!(!first.row("src/a.rs")["held"].is_null(), "it waits");
+    p.taken(second.decide("src/a.rs", "false_positive", "never called"))
+        .await;
+    let late = first.decide_all(&p.group, "confirmed", "all of them");
+    assert_refused(p.send(late).await, &["src/a.rs:1 is False positive now"]);
+
+    let looked = p.window().await;
+    p.taken(looked.decide_all(&p.group, "confirmed", "all of them"))
+        .await;
+    let now = ["false_positive", "confirmed", "confirmed"].map(Value::from);
+    assert_eq!(p.stands().await, now);
+}
+
 /// The other window took its decision back: the rows are not what this window saw either.
 #[tokio::test]
 #[serial_test::serial(process_env)]

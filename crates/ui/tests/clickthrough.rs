@@ -242,6 +242,11 @@ mod key_hint_height;
 #[path = "clickthrough/queue_store.rs"]
 mod queue_store;
 
+/// #1713, #1805: a decision made in another window stays and is named, and one the server does not
+/// take waits on the screen.
+#[path = "clickthrough/no_decision_lost.rs"]
+mod no_decision_lost;
+
 /// #559 with #1730: a client export is refused while a decision waits to be stored.
 #[path = "clickthrough/recheck_unsent.rs"]
 mod recheck_unsent;

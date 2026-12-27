@@ -2578,7 +2578,24 @@ async fn the_standards_routes_store_refuse_replace_and_withdraw_a_ruling() {
     let (status, first) = call(&app, "POST", &uri, Some(post("a"))).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["run_id"], run.as_str());
-    let (_, second) = call(&app, "POST", &uri, Some(post("b"))).await;
+    // A window that shows no ruling, or an older one, does not replace the one in force (#1713).
+    for seen in [serde_json::Value::Null, serde_json::json!("std-000009")] {
+        let mut unseen = post("b");
+        unseen["seen_ruling"] = seen;
+        let (status, body) = call(&app, "POST", &uri, Some(unseen)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "ruling_changed");
+        let said = body["message"].as_str().unwrap();
+        assert!(said.contains("stands and yours was not recorded"), "{said}");
+    }
+    // The same word again is the ruling that is there.
+    let (status, again) = call(&app, "POST", &uri, Some(post("a"))).await;
+    assert_eq!((status, &again["id"]), (StatusCode::OK, &first["id"]));
+    assert_eq!(state.decisions.standards(&pid).len(), 1);
+
+    let mut replacing = post("b");
+    replacing["seen_ruling"] = first["id"].clone();
+    let (_, second) = call(&app, "POST", &uri, Some(replacing)).await;
     let all = state.decisions.standards(&pid);
     assert_eq!(all.len(), 2);
     assert!(

@@ -146,6 +146,7 @@ fn store_refusal(e: &DecisionStoreError) -> Response {
         | DecisionStoreError::AlreadyRevoked(_)
         | DecisionStoreError::DecisionChanged(_)
         | DecisionStoreError::StaleChanged(_)
+        | DecisionStoreError::RulingChanged
         | DecisionStoreError::AlreadyTakenBack(_)
         | DecisionStoreError::AckNeedsIgnored(_)
         | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
@@ -535,7 +536,7 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 };
                 place.head(&closed_before) == key
             };
-            let hold_changed = members
+            let hold_changed: Vec<&String> = members
                 .iter()
                 .filter(|m| {
                     let key = m.as_str();
@@ -544,8 +545,19 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                         .expect("every member is in the seen list after the added check");
                     held != held_now.contains(key) && !(held && head_ruled_by_this_commit(key))
                 })
-                .count();
-            if hold_changed > 0 {
+                .collect();
+            if !hold_changed.is_empty() {
+                // A decision made elsewhere is what usually lets a row go. The person is told which
+                // row and what it is now, and not only that a hold changed.
+                let named = members
+                    .iter()
+                    .filter(|m| hold_changed.contains(m) || !req.except.contains(m));
+                let decided = super::seen::unseen_members(&active, named, req);
+                if !decided.is_empty() {
+                    let changed = DecisionStoreError::DecisionChanged(decided);
+                    return group_refusal(state, id, what, &changed);
+                }
+                let hold_changed = hold_changed.len();
                 return refusal(
                     StatusCode::CONFLICT,
                     "members_changed",

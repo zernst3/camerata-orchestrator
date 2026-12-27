@@ -1243,7 +1243,10 @@ async fn group_prompt(screen: &mut Mounted, line: usize) {
     let head = format!("node:{}", camerata_ui_core::tree::dom_token(&group()));
     screen
         .until("the group's head", |html| {
-            html.contains(&format!("data-control=\"{head}\""))
+            html.contains(&format!(
+                "data-node=\"{}\"",
+                head.trim_start_matches("node:")
+            ))
         })
         .await;
     screen.click(&head);
@@ -1624,12 +1627,13 @@ async fn a_decision_the_server_refuses_later_says_why_and_is_sent_when_pressed_a
         held.refuses = Some("The project is locked.".to_string());
         held.takes_no_decision = false;
     });
-    let html = screen
-        .until("the reason", |html| {
+    // The row and the pane are drawn one after the other.
+    screen
+        .until("the reason, and no promise", |html| {
             html.contains("The server refused it: The project is locked.")
+                && !html.contains("sends it again every")
         })
         .await;
-    assert!(!html.contains("sends it again every"), "{html}");
     let tries = server.arrived();
     screen.pump(500).await;
     assert_eq!(server.arrived(), tries, "not again by itself");

@@ -365,7 +365,7 @@ async fn a_window_names_the_folder_it_was_opened_on_whoever_answers_later() {
         );
     }
     let withdraw = queue_table::RulingAction::Withdraw("s1".to_string());
-    let ruled = post_ruling(&folder, "proj-1", "me/api", "R-B", &withdraw).await;
+    let ruled = post_ruling(&folder, "proj-1", "me/api", "R-B", &withdraw, None).await;
     assert!(ruled.is_err());
 
     let sent = posts(&other).await;

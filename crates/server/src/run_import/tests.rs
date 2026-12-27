@@ -1502,6 +1502,7 @@ fn a_standards_ruling_whose_option_is_gone_refuses_the_reimport() {
         .record_standard(
             &app.project_id,
             &camerata_api_types::decisions::PostStandardReq {
+                seen_ruling: None,
                 repo: REPO.to_string(),
                 rule_id: "SEC-CONV-1".to_string(),
                 choice: camerata_api_types::decisions::StandardChoice::Accept {

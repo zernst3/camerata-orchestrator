@@ -54,6 +54,29 @@ pub(super) fn unseen_on(decisions: &[Decision], key: &str, seen: &str) -> Option
     (!as_seen).then(|| row_now(decisions, key))
 }
 
+/// Those of `keys`, members of the group `req` decides, that were decided elsewhere since its
+/// screen was drawn, as they are now.
+pub(super) fn unseen_members<'a>(
+    decisions: &[Decision],
+    keys: impl Iterator<Item = &'a String>,
+    req: &NewDecisionReq,
+) -> Vec<RowNow> {
+    let seen: BTreeMap<&str, &str> = (req.seen_members.iter().flatten())
+        .map(|m| (m.key.as_str(), m.decision.trim()))
+        .collect();
+    // One pass over the records for all rows, and not one for each.
+    let live = super::latest_by_key(decisions);
+    let as_seen = |key: &str| {
+        let now = live.get(key);
+        let undecided = now.is_none_or(|d| d.state == DecisionState::EngineRestored);
+        let seen = seen.get(key).copied().unwrap_or_default();
+        now.is_some_and(|d| d.id == seen) || (undecided && seen.is_empty())
+    };
+    keys.filter(|key| !as_seen(key))
+        .map(|key| row_now(decisions, key))
+        .collect()
+}
+
 /// Refuse a group decision over rows that were decided elsewhere since its screen was drawn, or on
 /// which a stale decision waits that it did not show. `covered` are the rows it writes, `stale` what
 /// waits on them now.
@@ -63,32 +86,17 @@ pub(super) fn check_members(
     stale: &BTreeMap<String, String>,
     req: &NewDecisionReq,
 ) -> Result<(), DecisionStoreError> {
-    let seen: BTreeMap<&str, (&str, &str)> = req
-        .seen_members
-        .iter()
-        .flatten()
-        .map(|m| (m.key.as_str(), (m.decision.as_str(), m.stale.as_str())))
-        .collect();
-    let of = |key: &str| seen.get(key).copied().unwrap_or_default();
-    // One pass over the records for all rows, and not one for each.
-    let live = super::latest_by_key(decisions);
-    let as_seen = |key: &str| {
-        let now = live.get(key);
-        let undecided = now.is_none_or(|d| d.state == DecisionState::EngineRestored);
-        let seen = of(key).0.trim();
-        now.is_some_and(|d| d.id == seen) || (undecided && seen.is_empty())
-    };
-    let changed: Vec<RowNow> = covered
-        .iter()
-        .filter(|key| !as_seen(key))
-        .map(|key| row_now(decisions, key))
-        .collect();
+    let changed = unseen_members(decisions, covered.iter(), req);
     if !changed.is_empty() {
         return Err(DecisionStoreError::DecisionChanged(changed));
     }
+    let seen: BTreeMap<&str, &str> = (req.seen_members.iter().flatten())
+        .map(|m| (m.key.as_str(), m.stale.trim()))
+        .collect();
+    let shown = |key: &str| seen.get(key).copied().unwrap_or_default();
     let waits: Vec<RowNow> = covered
         .iter()
-        .filter(|key| of(key).1.trim() != stale.get(*key).map_or("", String::as_str))
+        .filter(|key| shown(key) != stale.get(*key).map_or("", String::as_str))
         .map(|key| row_now(decisions, key))
         .collect();
     match waits.is_empty() {

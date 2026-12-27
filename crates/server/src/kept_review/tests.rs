@@ -551,6 +551,7 @@ async fn a_ruling_on_a_standard_builds_the_review_again() {
         .record_standard(
             &saved.project_id,
             &PostStandardReq {
+                seen_ruling: None,
                 repo: "acme/service-01".to_string(),
                 rule_id: saved.big_rule.clone(),
                 choice: StandardChoice::LeaveToClient,

@@ -353,11 +353,11 @@ async fn a_hold_change_between_read_and_commit_is_refused() {
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
-    assert_eq!(value["code"], "members_changed", "{value}");
+    assert_eq!(value["code"], "decision_changed", "{value}");
     let message = value["message"].as_str().unwrap_or_default();
     assert!(
         message
-            .contains("This place changed since you opened it: the held state of 1 row changed."),
+            .contains("This place changed since you opened it. Decided elsewhere after you looked: src/place.rs:9 is Confirmed now. That stands"),
         "{message}"
     );
     assert!(
@@ -520,7 +520,7 @@ async fn a_head_ruling_by_name_does_not_excuse_the_head_when_the_place_record_co
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
-    assert_eq!(value["code"], "members_changed", "{value}");
+    assert_eq!(value["code"], "decision_changed", "{value}");
     assert_eq!(
         state.decisions.active(&pid).len(),
         written,
@@ -586,11 +586,11 @@ async fn another_tabs_hold_change_beside_the_commits_own_head_write_is_still_ref
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
-    assert_eq!(value["code"], "members_changed", "{value}");
+    assert_eq!(value["code"], "decision_changed", "{value}");
     let message = value["message"].as_str().unwrap_or_default();
     assert!(
         message
-            .contains("This place changed since you opened it: the held state of 1 row changed."),
+            .contains("This place changed since you opened it. Decided elsewhere after you looked: src/place.rs:9 is Confirmed now. That stands"),
         "{message}"
     );
     assert_eq!(
@@ -633,11 +633,11 @@ async fn another_tabs_same_reason_ruling_on_a_non_head_member_is_still_refused()
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
-    assert_eq!(value["code"], "members_changed", "{value}");
+    assert_eq!(value["code"], "decision_changed", "{value}");
     let message = value["message"].as_str().unwrap_or_default();
     assert!(
         message
-            .contains("This place changed since you opened it: the held state of 1 row changed."),
+            .contains("This place changed since you opened it. Decided elsewhere after you looked: src/place.rs:9 is Confirmed now. That stands"),
         "{message}"
     );
     assert_eq!(
@@ -731,7 +731,7 @@ async fn a_two_row_hold_change_is_refused_naming_both() {
     let message = value["message"].as_str().unwrap_or_default();
     assert!(
         message
-            .contains("This place changed since you opened it: the held state of 2 rows changed."),
+            .contains("This place changed since you opened it. Decided elsewhere after you looked: src/place.rs:9 is Confirmed now. That stands"),
         "{message}"
     );
     assert_eq!(
@@ -792,7 +792,7 @@ async fn a_hold_change_on_a_rule_group_names_the_group() {
     let message = value["message"].as_str().unwrap_or_default();
     assert!(
         message
-            .contains("This group changed since you opened it: the held state of 1 row changed."),
+            .contains("This group changed since you opened it. Decided elsewhere after you looked: src/a.rs:10 is Confirmed now. That stands"),
         "{message}"
     );
 }
@@ -845,7 +845,7 @@ async fn a_hold_change_on_a_fix_names_the_fix() {
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
     let message = value["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains("This Fix changed since you opened it: the held state of 1 row changed."),
+        message.contains("This Fix changed since you opened it. Decided elsewhere after you looked: src/a.rs:10 is Confirmed now. That stands"),
         "{message}"
     );
 }

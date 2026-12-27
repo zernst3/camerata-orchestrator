@@ -796,6 +796,7 @@ pub(in crate::cockpit) async fn post_ruling(
     repo: &str,
     rule_id: &str,
     action: &super::queue_table::RulingAction,
+    seen: Option<String>,
 ) -> Result<(), String> {
     use super::queue_table::RulingAction;
     use camerata_api_types::decisions::{PostStandardReq, StandardChoice};
@@ -819,6 +820,7 @@ pub(in crate::cockpit) async fn post_ruling(
                     rule_id: rule_id.to_string(),
                     choice,
                     reason: String::new(),
+                    seen_ruling: seen,
                 })
         }
     };

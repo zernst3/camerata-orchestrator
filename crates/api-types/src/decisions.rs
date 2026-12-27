@@ -161,6 +161,10 @@ pub struct PostStandardReq {
     pub choice: StandardChoice,
     #[serde(default)]
     pub reason: String,
+    /// The ruling the screen showed on this rule, by its id. Nothing says that it showed none. When
+    /// another one is in force by now, that one stands and this one is refused (#1713).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_ruling: Option<String>,
 }
 
 /// One stored decision.
@@ -515,7 +519,11 @@ const ROWS_NAMED: usize = 5;
 /// The rows and what they are now: `src/a.rs:10 is Confirmed now, src/b.rs:20 is Unresolved now
 /// and 3 more rows`. Blank for no rows.
 pub fn rows_now_words(rows: &[RowNow]) -> String {
-    let mut named: Vec<String> = rows.iter().take(ROWS_NAMED).map(RowNow::words).collect();
+    // Two rules can stand on one place, and are then one row to the reader.
+    let mut said = std::collections::HashSet::new();
+    let once = |r: &&RowNow| r.place.is_empty() || said.insert(r.words());
+    let rows: Vec<&RowNow> = rows.iter().filter(once).collect();
+    let mut named: Vec<String> = rows.iter().take(ROWS_NAMED).map(|r| r.words()).collect();
     match rows.len().saturating_sub(ROWS_NAMED) {
         0 => {}
         1 => named.push("1 more row".to_string()),
@@ -754,6 +762,11 @@ pub const DECISION_CHANGED_CODE: &str = "decision_changed";
 /// own refusals name both ([`decision_changed_words`]).
 pub const DECISION_CHANGED_MESSAGE: &str =
     "Another decision was made on this row meanwhile. It stands and this one was not recorded.";
+
+/// The refusal of a ruling on a rule's standard over one its sender's screen did not show.
+pub const RULING_CHANGED_MESSAGE: &str =
+    "Someone changed the choice for this rule elsewhere after you looked. That stands and yours \
+     was not recorded. Look again, and choose again if you do not agree.";
 
 /// How every sentence of [`decision_changed_words`] begins.
 const DECISION_CHANGED_START: &str = "Decided elsewhere after you looked: ";
@@ -1055,6 +1068,9 @@ mod tests {
             "{words}"
         );
         assert!(rows_now_words(&many[..6]).ends_with("and 1 more row"));
+        // Two rules on one place, both decided alike, are said once.
+        let twice = [many[0].clone(), many[0].clone()];
+        assert_eq!(rows_now_words(&twice), rows_now_words(&many[..1]));
     }
 
     /// The response and request bodies the routes exchange, pinned field by field. A rename here

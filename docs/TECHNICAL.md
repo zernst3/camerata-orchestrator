@@ -9183,20 +9183,19 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
   components in the table's place, one at a time. A convention that has exceptions is a row of
   Conventions and its exceptions are rows of the Queue, so the numbers of the buttons can add up to
   more than the findings.
-* **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) revokes the
-  records that decide the row one after another, because taking one back brings the one before it
-  back into force. Nothing is deleted.
+* **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) sends one
+  request that takes back everything on the row (`whole_row` in `RevokeReq`,
+  `DecisionStore::revoke_row`). It names the decision the row showed. When another one is there by
+  now, nothing is taken back and the screen says so.
 * **No answer, and a refusal.** `ReviewSourceError::unanswered` tells them apart. A failure of the
-  server that gives its reason leaves nothing unknown (`outcome_unknown`): the reason is shown. A row decision with
+  server that gives its reason leaves nothing unknown (`outcome_unknown`): the reason is shown. A decision with
   no answer waits in the queue and is sent again; the store answers the same decision sent twice
-  with the record that is there. A refusal is said and nothing is kept. A row decision names the
-  record the row showed (`seen_decision`), so the store refuses one that would replace a newer
-  decision. A group decision with no answer is not queued: its plan may be out of date by then. Its
-  prompt stays open and the table is read again when the server answers. The same goes for a text of
-  a group, and for its Undo, **Take the group decision back** and **Apply to them too**, which have
-  no prompt and say it in a message. Every write of `HttpReviewSource` gives up after `ANSWER_LIMIT`
-  (60 seconds), so a server that hangs cannot hold every export back. A refused Undo has its own
-  words (`decisions::undo_refused`): there is a decision in the store, and it counts.
+  with the record that is there. A refusal is said and nothing is kept. That goes for a row, a group, a
+  Fix, a merge, a restore, an undo and "Apply to them too" alike (see "No decision is lost").
+  A text of a group is not kept: its prompt stays open and the table is read again when the server
+  answers. Every write of `HttpReviewSource` gives up after `ANSWER_LIMIT` (60 seconds), so a server
+  that hangs cannot hold every export back. A refused Undo has its own words
+  (`decisions::undo_refused`): there is a decision in the store, and it counts.
 * **Keys after a click on a row.** chorale's element has the keyboard then and stops every key. A
   capture listener hands the page's keys to the region first (`keys::heard_keys`: the table's
   commands, and every letter and digit for the buttons, `S` and the letter after `E`).
@@ -9694,7 +9693,8 @@ on a row with a stale decision waiting:
   `decision_request` (`crates/ui-core/src/edits.rs`). It is a cross-check, not the source: the
   server records its own answer, and when the request names a stale decision that is no longer the
   one waiting on the row it refuses with 409 `replaces_changed` and records nothing (fail closed).
-  A request that names none is recorded with the server's link. The code and its words are
+  A request that names none is refused too while one waits: its screen did not show it (#1713). A
+  group names them in its `seen_members`. The code and its words are
   `REPLACES_CHANGED_CODE` and `REPLACES_CHANGED_MESSAGE` in `crates/api-types/src/decisions.rs`;
   `refusal_message` (`crates/ui/src/review_io.rs`) answers the shared words for that code.
 - On that refusal the lane reads its rows again (`read_again_after` in
@@ -9751,6 +9751,43 @@ Confirm all 3 on a rule header, two rows replace one, the undo bar says so),
 `a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
 `crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
+
+### No decision is lost (#1713, #1805)
+
+Two windows can be open on one project, and a request can arrive late or twice. The rule has two
+halves.
+
+**The server never puts a decision over one its sender has not seen.** Every request that changes
+what stands on a row says what its screen showed there, and the store compares that inside the same
+locked write (`crates/server/src/decisions/seen.rs`), so the order of two requests does not matter.
+
+| Request | What it names |
+|---|---|
+| a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none |
+| a group, a Fix, a severity batch, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
+| an undo | the ids it takes back. What was decided on their rows since stays, and the answer lists it (`decided_since`) |
+| Move to Unresolved | the decision the row showed, with `whole_row` |
+| Apply to them too | `seen`: each kept row with its decision |
+| a ruling on a rule's standard | `seen_ruling`: the id of the ruling in force, none for none |
+
+A request that does not match is refused as a whole with 409 (`decision_changed`, `replaces_changed`,
+`ruling_changed`) and writes nothing. The message names the rows and what they are now
+(`decision_changed_words` in `crates/api-types/src/decisions.rs`), the screen reads them again and
+the reviewer can decide again. A row whose hold went away because it was ruled on elsewhere is named
+in the same way. The same decision sent twice (same state, reason and `decided_at`) is answered with
+the record that is there.
+
+**A decision that cannot be saved stays.** All writes of the review go through one queue
+(`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
+`decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every
+few seconds, is kept in the draft through a restart (`waiting_asks`) and holds the export. What the
+server refuses is said with its reason, and so is one that gave way to a newer decision. An undo of
+a decision that still waits takes it out of the queue.
+
+Tests: `crates/server/tests/no_decision_lost_e2e.rs` (the routes, with a restart, a rescan and
+several requests at one moment), `crates/server/src/decisions/seen_tests.rs`,
+`crates/ui/src/cockpit/scan/decision_store_agreement_tests/whole.rs` (the mounted screen) and the
+click-throughs in `crates/ui/tests/clickthrough/no_decision_lost.rs`.
 
 ### The kept review: one build for every read (#1172)
 

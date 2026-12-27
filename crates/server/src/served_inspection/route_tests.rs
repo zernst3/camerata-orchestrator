@@ -316,6 +316,7 @@ impl Fixture {
                 note: "accepted".to_string(),
             }),
             "/api/projects/:id/standards" => json!(PostStandardReq {
+                seen_ruling: None,
                 repo: REPO.to_string(),
                 rule_id: "SEC-NO-COMMAND-INJECTION-1".to_string(),
                 choice: StandardChoice::LeaveToClient,
