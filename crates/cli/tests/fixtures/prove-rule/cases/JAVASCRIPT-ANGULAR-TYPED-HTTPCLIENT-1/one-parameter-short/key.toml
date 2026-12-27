@@ -15,8 +15,12 @@ shape = "plain"
 lowest_severity = "medium"
 highest_severity = "medium"
 note = "The page for the reminders writes out the request for the late loans that the service already has a method for, and leaves one parameter out. Readers who were given more time get a reminder."
+# The whole resource around the request, and the line where the page takes the `HttpClient`: this is
+# what lets the page write the request out instead of calling the service, and a finding about it may
+# start there.
 places = [
-    { file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "this.http.get<Loan[]>('/api/loans', {", span = 3 },
+    { file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "protected readonly overdue = rxResource({", span = 7 },
+    { file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "private readonly http = inject(HttpClient);" },
 ]
 twin = [{ file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "this.service.overdue(params)" }]
 
