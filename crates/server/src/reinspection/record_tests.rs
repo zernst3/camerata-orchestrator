@@ -14,8 +14,17 @@ const REPO: &str = "acme/web";
 const FROM: &str = "1111111111111111111111111111111111111111";
 const TO: &str = "2222222222222222222222222222222222222222";
 
-/// The kept rows of an inspection with one problem, whose title is `title` for the client.
-fn kept(title: &str) -> (InspectionEntry, DeliveredRows, PackageRecord) {
+/// An inspection with one problem, delivered to the client.
+struct Kept {
+    entry: InspectionEntry,
+    rows: DeliveredRows,
+    package: PackageRecord,
+    /// The headline of the problem as the package prints it.
+    printed: String,
+}
+
+/// The problem has the title `title`, as the reviewer wrote it.
+fn kept(title: &str) -> Kept {
     let mut row = finding(REPO, "ACME-AUTH-1", "src/a.ts", 10, "medium");
     row.detail = format!("{title}{}It is not checked.", crate::ai_audit::HEADLINE_SEP);
     row.captures
@@ -37,14 +46,28 @@ fn kept(title: &str) -> (InspectionEntry, DeliveredRows, PackageRecord) {
     let (reviewed, zip) = released_zip(report, None, &HashMap::new());
     let package = zip.package_record();
     let rows = freeze(&zip, &package, &reviewed).expect("frozen");
-    (entry, rows, package)
+    let files = crate::release_gate::read_zip_entries(&zip.bytes).expect("the zip reads");
+    let json: serde_json::Value =
+        serde_json::from_slice(&files["json/inspection.json"]).expect("json");
+    let printed = json["findings"][0]["headline"].as_str().expect("printed");
+    Kept {
+        entry,
+        rows,
+        package,
+        printed: printed.to_string(),
+    }
 }
 
 #[test]
 fn a_kept_row_has_the_reviewers_title_and_the_place_of_another_source() {
-    let (_, rows, _) = kept("The visitor is not checked");
-    let row = &rows.rows[0];
-    assert_eq!(row.headline, "The visitor is not checked");
+    let kept = kept("The visitor is not checked");
+    let row = &kept.rows.rows[0];
+    assert_eq!(row.headline, kept.printed);
+    assert!(
+        row.headline.starts_with("The visitor is not checked"),
+        "{}",
+        row.headline
+    );
     let other = row.places.iter().find(|p| p.role == PlaceRole::Collapsed);
     let other = other.expect("the place of the linter");
     assert_eq!(
@@ -55,11 +78,12 @@ fn a_kept_row_has_the_reviewers_title_and_the_place_of_another_source() {
 
 #[test]
 fn the_link_names_the_newest_of_two_packages() {
-    let (mut entry, first, _) = kept("The visitor is not checked");
-    let (_, second, newest) = kept("Anyone can open an order");
+    let old = kept("The visitor is not checked");
+    let new = kept("Anyone can open an order");
+    let (mut entry, first, second) = (old.entry, old.rows, new.rows);
     assert_ne!(first.package, second.package);
     let expected = second.package.clone();
-    entry.package = Some(newest);
+    entry.package = Some(new.package);
     entry.delivered = vec![first, second];
     let commits = [(REPO.to_string(), TO.to_string())];
     let link = link(&entry, &commits, LinkPurpose::ChangedCode).expect("linked");
