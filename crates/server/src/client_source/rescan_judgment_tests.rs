@@ -190,8 +190,9 @@ async fn the_judgments_of_the_unchanged_files_of_a_changed_repository_are_kept()
     let state = |rule: &str| after.ledger.cell_state(rule, REPO, true);
     let not_applicable = format!("{:?}", state(NOT_APPLICABLE));
     assert!(
-        not_applicable
-            .contains("did not count the rule as clean in the files that have not changed since"),
+        not_applicable.contains(
+            "says of the files that have not changed since does not show that they keep the rule"
+        ),
         "{not_applicable}"
     );
     let of = |report: &ScanReport| results(report);

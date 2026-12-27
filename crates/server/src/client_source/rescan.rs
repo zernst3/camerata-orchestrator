@@ -257,7 +257,7 @@ pub(super) fn repo_delta(
 /// What the inspection's AI review made of each rule in `repo` (#1798). Empty for an inspection
 /// that was itself made of an earlier one before the judgments came along: what it says of a rule
 /// is not known to be true of the files it did not read.
-fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
+pub(super) fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
     let ledger = &report.ledger;
     if ledger.incremental().is_some_and(|c| !c.judgments_carried) {
         return RuleJudgments::new();
@@ -281,7 +281,7 @@ fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
 /// The places the inspection counted for each way of a rule in `repo` (#1839). `None` when nobody
 /// recorded them, or when they count a part of the files only: a rescan from before the earlier
 /// counts came along.
-fn earlier_conventions(repo: &str, report: &ScanReport) -> Option<Vec<RuleConvention>> {
+pub(super) fn earlier_conventions(repo: &str, report: &ScanReport) -> Option<Vec<RuleConvention>> {
     let carried = report.ledger.incremental();
     if carried.is_some_and(|c| !c.conventions_carried) {
         return None;
@@ -576,7 +576,7 @@ pub async fn rescan_changes_with(
         ..ScanManifest::default()
     };
     let mut notes = Vec::new();
-    let mut read_again_notes = Vec::new();
+    let mut kept_files_notes = Vec::new();
     let mut changed_files = 0usize;
     let mut anything_differs = false;
     let mut requested: Option<(String, String, Option<u64>)> = None;
@@ -680,8 +680,14 @@ pub async fn rescan_changes_with(
             searches.insert(name.clone(), search);
         }
         if delta.read_again > 0 {
-            read_again_notes.push(read_again_note(&name, delta.read_again));
+            kept_files_notes.push(read_again_note(&name, delta.read_again));
         }
+        kept_files_notes.extend(set_aside_note(
+            &name,
+            inspected,
+            &delta.unchanged,
+            &entry.report,
+        ));
         prior.files.insert(name.clone(), delta.unchanged);
         let there: HashSet<&str> = current.iter().map(|(path, _)| path.as_str()).collect();
         if changed.iter().any(|path| !there.contains(path.as_str())) {
@@ -743,9 +749,10 @@ pub async fn rescan_changes_with(
             Refusal::conflict("scan_in_progress", format!("could not build the scan: {e}"))
         })?;
     let unchanged = unchanged_files(state, &project, &request, &corpus, &prior);
-    // Where every file is read again, a file read for a reason of its own is no news.
+    // Where every file is read again, a file read for a reason of its own is no news, and the notes
+    // of the AI review are made again.
     if matches!(unchanged, rescan_rules::UnchangedFiles::Kept) {
-        notes.extend(read_again_notes);
+        notes.extend(kept_files_notes);
     }
     let rules = compared(rescan_rules::Code::Changed(unchanged));
 
@@ -792,6 +799,42 @@ fn read_again_note(repo: &str, files: usize) -> String {
         "{repo}: {files} read again, because a check's finding there took in another one, which \
          may be the AI review's."
     )
+}
+
+/// Why notes that the AI review set aside are missing after the rescan: they are not carried on for
+/// the files of `repo` in `unchanged`. `report` is the inspection of commit `inspected`. When that
+/// was a rescan itself, nobody counted what it left out.
+fn set_aside_note(
+    repo: &str,
+    inspected: &str,
+    unchanged: &BTreeMap<String, String>,
+    report: &ScanReport,
+) -> Option<String> {
+    if unchanged.is_empty() {
+        return None;
+    }
+    if report.ledger.incremental().is_some() {
+        return Some(format!(
+            "{repo}: notes that the AI review set aside in files that did not change are not \
+             carried on. The last full inspection has them."
+        ));
+    }
+    let set_aside = report.discarded.iter().filter(|f| {
+        f.repo.eq_ignore_ascii_case(repo)
+            && unchanged.contains_key(&f.path)
+            && is_ai_advisory(f, report)
+    });
+    let (notes, them) = match set_aside.count() {
+        0 => return None,
+        1 => ("1 note".to_string(), "it"),
+        n => (format!("{n} notes"), "them"),
+    };
+    let commit: String = inspected.chars().take(7).collect();
+    let are = if them == "it" { "is" } else { "are" };
+    Some(format!(
+        "{repo}: {notes} that the AI review set aside in files that did not change {are} not carried \
+         on. The inspection of commit {commit} has {them}."
+    ))
 }
 
 /// What the job that `request` starts does with the files `prior` lists as unchanged: keep the

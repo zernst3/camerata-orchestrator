@@ -120,6 +120,10 @@ async fn a_commit_that_only_deletes_files_keeps_the_row_about_the_way() {
         commit_all(dir, "tests with mocks");
         select_with_the_agent(&rig, &[WAYS]);
         with_agent_override(agent(), inspect_in_full(&rig)).await;
+        // The next incremental inspection reads the counts from the saved cache.
+        let cache = rig.fx.state.scan_cache.get(&rig.fx.project_id).unwrap();
+        let saved = cache.conventions_of(REPO).expect("counts are saved");
+        assert!(saved.iter().any(|c| c.rule_id == WAYS), "{saved:?}");
         for path in &gone {
             std::fs::remove_file(dir.join(path)).unwrap();
         }
@@ -378,7 +382,121 @@ async fn a_rule_not_counted_as_clean_says_why_with_one_repository_too() {
     let said = package_says(&after, WAYS).await;
     let why =
         "Nothing to report, not counted as clean\nNot counted as clean: no problem was found, \
-               and the inspection of commit ";
+               and what the inspection of commit ";
     assert!(said.starts_with(why), "{said}");
     assert!(!said.contains("read again"), "{said}");
+}
+
+/// A row that names no file takes today's severity too, whether a file is read again or not.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_kept_row_without_a_file_has_the_severity_of_today() {
+    for is_only_deleted in [false, true] {
+        let rig = rig();
+        inspected(&rig, |report| report.findings.push(question(""))).await;
+        let after = if is_only_deleted {
+            delete_and_commit(&rig, "src/changed.ts");
+            rescan(&rig).await
+        } else {
+            change_and_rescan(&rig).await
+        };
+        let mut rows = after.findings.iter().filter(|f| f.rule_id == PROBLEM_RULE);
+        let row = rows.next().expect("the row is kept");
+        assert_eq!((row.path.as_str(), row.severity.as_str()), ("", "low"));
+        assert!(rows.next().is_none());
+    }
+}
+
+/// A check and the reviewer find the same line, so the inspection has one row. It saves which row
+/// took in which, and the next rescan does not read the file again to find out.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_that_a_check_took_in_is_saved_with_the_inspection() {
+    let rig = rig();
+    let line = "  return db.query(\"SELECT * FROM orders WHERE city = '\" + city + \"'\");";
+    let code = format!(
+        "export function ordersOf(req: Request, res: Response) {{\n  const city = req.query.city;\n\
+         {line}\n}}\n"
+    );
+    write_file(&rig.fx.checkout, "src/orders.ts", &code);
+    commit_all(&rig.fx.checkout, "a query");
+    let projects = &rig.fx.state.projects;
+    projects
+        .update(&rig.fx.project_id, |p| {
+            p.ruleset.selections.push(crate::project::RuleSelection {
+                rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+                ..Default::default()
+            });
+        })
+        .unwrap();
+    rig.answer(
+        "ordersOf",
+        &serde_json::json!({
+            "findings": [{
+                "path": "src/orders.ts",
+                "line": 3,
+                "severity": "critical",
+                "rule": "SEC-NO-RAW-SQL-CONCAT-1",
+                "title": "The city goes into the SQL text",
+                "code": line.trim(),
+                "detail": "Any caller can read every order.",
+            }],
+            "proposed_rules": [], "needs_files": []
+        }),
+    );
+    let report = inspect_in_full(&rig).await.report;
+    let of_the_file = |f: &&Finding| f.path == "src/orders.ts";
+    let rows: Vec<_> = report.findings.iter().filter(of_the_file).collect();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    let taken_in = report.ledger.joined().taken_in_by(rows[0]);
+    let taken_in = taken_in.expect("the inspection says which row it was");
+    assert_eq!(taken_in.len(), 1, "{:#?}", rows[0]);
+    let change = |dir: &std::path::Path| write_file(dir, "src/changed.ts", "export {};\n");
+    let notes = notes_after(&rig, change).await;
+    assert!(!notes.iter().any(|n| n.contains("read again")), "{notes:?}");
+}
+
+/// What the AI review set aside in a file that did not change is not carried on, and the rescan
+/// says so. After a second one nobody knows how many there were.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rescan_says_that_set_aside_notes_are_missing() {
+    let rig = rig();
+    inspected(&rig, |report| {
+        for path in ["src/stable.ts", "src/stable.ts", "src/changed.ts"] {
+            let mut f = question(path);
+            crate::engine_discard::mark(&mut f, crate::engine_discard::NO_CONVENTION);
+            report.discarded.push(f);
+        }
+    })
+    .await;
+    let entry = rig.fx.state.inspections.latest(&rig.fx.project_id).unwrap();
+    let short: String = entry.sha_for(REPO).unwrap().chars().take(7).collect();
+    let said = |notes: Vec<String>| {
+        let of_the_repo = notes.into_iter().filter(|n| n.contains("set aside"));
+        of_the_repo.collect::<Vec<_>>()
+    };
+    let change = |dir: &std::path::Path| write_file(dir, "src/changed.ts", "export {};\n");
+    assert_eq!(
+        said(notes_after(&rig, change).await),
+        [format!(
+            "acme/app: 2 notes that the AI review set aside in files that did not change are not \
+             carried on. The inspection of commit {short} has them."
+        )]
+    );
+    let shown = latest(&rig).message.unwrap_or_default();
+    assert!(
+        shown.contains("2 notes that the AI review set aside"),
+        "{shown}"
+    );
+    let change = |dir: &std::path::Path| write_file(dir, "src/changed.ts", "export const a = 1;\n");
+    let again = said(notes_after(&rig, change).await);
+    assert!(
+        again.contains(
+            &"acme/app: notes that the AI review set aside in files that did not change are not \
+              carried on. The last full inspection has them."
+                .to_string()
+        ),
+        "{again:?}"
+    );
 }

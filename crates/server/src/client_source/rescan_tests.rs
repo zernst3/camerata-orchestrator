@@ -801,6 +801,54 @@ fn a_reviewers_row_that_a_check_took_in_is_carried_or_its_file_is_read_again() {
     let again = crate::review_tree::collapse_identical_in(again, &tools, &current).rows;
     assert_eq!(again.len(), 1, "{again:#?}");
     assert_eq!(again[0].severity, "critical");
+
+    // The rule counted one problem of the reviewer's. Its saved row shows it, and what the check's
+    // row says of the rule does not hide that. Without the saved row nobody can tell.
+    const SQL: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+    let mut report = entry.report;
+    report.provenance.audited_rule_ids = vec![SQL.to_string()];
+    let semantic = crate::scan_ledger::RuleTier::Semantic;
+    report
+        .ledger
+        .record_rule(REPO, SQL, semantic, true, None, 3, 1);
+    let is_open = |report: &crate::onboard::ScanReport| {
+        let judgment = &super::rescan::earlier_judgments(REPO, report)[SQL];
+        judgment.carried.as_ref().is_some_and(|c| c.open.is_some())
+    };
+    assert!(!is_open(&report));
+    for f in &mut report.findings {
+        for by in f.flagged_by.iter_mut().filter(|by| by.tool.is_none()) {
+            by.site_key = "not saved".to_string();
+        }
+    }
+    assert!(is_open(&report));
+}
+
+/// A rescan from before the earlier counts came along counted the changed files only. Its records
+/// are not taken for the repository's.
+#[test]
+fn counts_of_a_part_of_the_files_are_not_used() {
+    use crate::scan_ledger::IncrementalCarry;
+    let mut report = super::test_support::report_at(REPO, &"a".repeat(40));
+    report
+        .conventions
+        .push(camerata_api_types::audit::RuleConvention {
+            repo: REPO.to_string(),
+            rule_id: RULE.to_string(),
+            places_recorded: true,
+            ..Default::default()
+        });
+    let counts = |report: &_| super::rescan::earlier_conventions(REPO, report).map(|all| all.len());
+    assert_eq!(counts(&report), Some(1), "a full inspection");
+    for (conventions_carried, used) in [(true, Some(1)), (false, None)] {
+        report.ledger.record_incremental(IncrementalCarry {
+            changed: 1,
+            carried_files: 1,
+            conventions_carried,
+            ..IncrementalCarry::default()
+        });
+        assert_eq!(counts(&report), used);
+    }
 }
 
 /// Item 9, round 3 ruling: the delta rescan no longer refuses a file over the limit that Excluded

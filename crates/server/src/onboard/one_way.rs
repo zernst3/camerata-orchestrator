@@ -99,6 +99,13 @@ impl Rows<'_> {
         })
     }
 
+    /// Whether a row speaks against "zero violations" of the way of `c`: also a problem that stands
+    /// under another rule and breaks this one, as in a full inspection.
+    fn speak_against(&self, c: &RuleConvention) -> bool {
+        let one = |f: &Finding| conventions::has_departing_finder_row(c, std::slice::from_ref(f));
+        self.show_a_place_of(&c.rule_id) || self.earlier().chain(self.fresh.iter()).any(one)
+    }
+
     /// Take away the row about the way of `rule` that `gone` names.
     fn drop_ways(&mut self, rule: &str, gone: impl Fn(&Finding) -> bool) {
         let stays = |f: &Finding| !(is_of(f, rule) && conventions::is_info_kind(f) && gone(f));
@@ -241,8 +248,14 @@ impl EarlierWays {
         let has_new_counts = counted.is_some();
         let now = counted.or_else(|| from_rows(rows.fresh.iter(), rule));
         if !on_record && now.is_none() {
-            if rows.show_a_place_of(rule) {
+            // Nobody recorded which way a new problem of another rule breaks, only that it was cited
+            // to this one.
+            let cited =
+                |f: &Finding| conventions::is_finder_row(f) && conventions::cites_rule(f, rule);
+            if rows.speak_against(&earlier) || rows.fresh.iter().any(cited) {
                 rows.drop_ways(rule, |f| !is_no_single_way(f));
+            }
+            if rows.show_a_place_of(rule) {
                 rows.list_the_places_of(rule);
             }
             self.say_when_it_was_counted(rule, rows);
@@ -306,7 +319,7 @@ impl EarlierWays {
         } else if splits {
             rows.drop_ways(rule, |_| true);
             rows.fresh.push(words::no_single_way_row(&earlier, &all));
-        } else if shows_a_place {
+        } else if rows.speak_against(&all) {
             // As a full inspection: the rows of the places say which way the code follows.
             rows.drop_ways(rule, |_| true);
         } else {
@@ -373,7 +386,8 @@ impl EarlierWays {
         counted: Option<RuleConvention>,
         rows: &mut Rows<'_>,
     ) -> Option<RuleConvention> {
-        if rows.show_a_place_of(rule) {
+        let speaks = |c: &RuleConvention| rows.speak_against(c);
+        if rows.show_a_place_of(rule) || counted.as_ref().is_some_and(speaks) {
             rows.drop_ways(rule, |f| !is_no_single_way(f));
         }
         if self.recorded {

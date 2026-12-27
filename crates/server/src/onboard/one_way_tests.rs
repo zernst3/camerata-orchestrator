@@ -797,3 +797,208 @@ fn no_single_way_that_stays_names_its_inspection() {
     let again = next(&first, Some(&now), &unchanged, &["3"]);
     assert_eq!(again.way().unwrap().detail.matches("Counted in").count(), 1);
 }
+
+/// A problem that stands under another rule and was cited to this one too. Its place uses the way of
+/// the code, so it has no row of its own under this rule, and still it speaks against "zero
+/// violations", in a file read again and in one that was not.
+#[test]
+fn zero_violations_is_not_said_beside_a_problem_that_stands_under_another_rule() {
+    use crate::ai_audit::agent_finder::reply::{FINDER_PROBLEM_CAPTURE, FINDER_RULES_CAPTURE};
+    let mut elsewhere = a_problem("changed");
+    elsewhere.rule_id = "ARCH-OTHER-1".to_string();
+    elsewhere.captures = [
+        (FINDER_PROBLEM_CAPTURE, "1"),
+        (FINDER_RULES_CAPTURE, "ARCH-WAYS-1,ARCH-OTHER-1"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+    let mut before = counted(&["1", "2"], &[]);
+    before.judged_option_id = Some("a".to_string());
+    let there = files(&["1", "2", "changed"]);
+    for (recorded, is_kept) in [(true, false), (true, true), (false, false)] {
+        let mut prior = ScanManifest::default();
+        if recorded {
+            prior
+                .conventions
+                .insert(REPO.to_string(), vec![before.clone()]);
+        }
+        let part = Partition {
+            changed: files(&["changed"]),
+            unchanged_count: 2,
+            ..Partition::default()
+        };
+        let ways = EarlierWays::of(Some(&prior), REPO, &there, &part).unwrap();
+        let mut kept = rows_of(&before);
+        let mut fresh = Vec::new();
+        if is_kept {
+            kept.push(elsewhere.clone());
+        } else {
+            fresh.push(elsewhere.clone());
+        }
+        let rows = Rows {
+            fresh: &mut fresh,
+            kept: &mut kept,
+            about_the_repo: &mut Vec::new(),
+        };
+        ways.join(None, Vec::new(), rows);
+        kept.append(&mut fresh);
+        assert_eq!(kept.len(), 1, "{recorded} {is_kept}: {kept:?}");
+        assert_eq!(kept[0].detail, elsewhere.detail);
+    }
+}
+
+/// `now` after an inspection that found the way A in four files.
+fn after_four_of_a(corpus: Option<&RuleSet>, before: RuleConvention, now: RuleConvention) -> After {
+    let mut prior = ScanManifest::default();
+    let mut kept = rows_of(&before);
+    prior.conventions.insert(REPO.to_string(), vec![before]);
+    let part = Partition {
+        changed: files(&["new"]),
+        unchanged_count: 4,
+        ..Partition::default()
+    };
+    let there = files(&["1", "2", "3", "4", "new"]);
+    let ways = EarlierWays::of(Some(&prior), REPO, &there, &part).unwrap();
+    let mut fresh = rows_of(&now);
+    let rows = Rows {
+        fresh: &mut fresh,
+        kept: &mut kept,
+        about_the_repo: &mut Vec::new(),
+    };
+    let records = ways.join(corpus, vec![now], rows);
+    kept.append(&mut fresh);
+    After {
+        records,
+        rows: kept,
+    }
+}
+
+/// A place that nobody could find in its file and that departs from the way of the repository is a
+/// question for a person. The files read again have that other way as their own, so their review
+/// asked nothing.
+#[test]
+fn a_place_that_could_not_be_checked_is_still_held_for_a_decision() {
+    let mut now = counted(&[], &["new", "new", "new"]);
+    now.options[1].places[2].checked = false;
+    now.options[1].places[2].line = 9;
+    let held = |f: &&Finding| f.needs_review && f.path == "new" && f.line == 9;
+    assert_eq!(rows_of(&now).iter().filter(held).count(), 0);
+    let mut before = counted(&["1", "2", "3", "4"], &[]);
+    before.options[0].count = Some(8);
+    before.assessed_places = Some(8);
+    let after = after_four_of_a(None, before, now);
+    let held: Vec<_> = after.rows.iter().filter(held).collect();
+    assert_eq!(held.len(), 1, "{:?}", after.texts());
+    assert_eq!(held[0].rule_id, crate::ai_audit::OPEN_QUESTION_RULE);
+    assert!(held[0].detail.contains("It needs a decision."));
+}
+
+/// Two accepted ways of a choice, and the standard is only the rule's default: a place that uses the
+/// other one is no departure, as in a full inspection.
+#[test]
+fn a_place_that_only_differs_from_the_default_of_a_choice_has_no_row() {
+    let option = |id: &str| camerata_rules::RuleOption {
+        id: id.to_string(),
+        label: format!("way {id}"),
+        directive: format!("Do it the {id} way."),
+        why: "w".to_string(),
+        remediation: None,
+        finding_headline: None,
+        finding_detail: None,
+        escalation: None,
+        effort: None,
+        violates: false,
+    };
+    let mut before = counted(&["1", "2", "3", "4"], &[]);
+    before.standard.source = StandardSource::RuleDefault;
+    before.default_option_id = Some("a".to_string());
+    for (kind, rows) in [
+        (camerata_rules::RuleKind::Decision, 0),
+        (camerata_rules::RuleKind::Defect, 1),
+    ] {
+        let mut rule = camerata_rules::bare_rule(RULE, "universal");
+        rule.options = vec![option("a"), option("b")];
+        rule.kind = Some(kind);
+        let mut corpus = RuleSet::default();
+        corpus.push(rule);
+        let now = counted(&[], &["new"]);
+        let after = after_four_of_a(Some(&corpus), before.clone(), now);
+        let places = after.rows.iter().filter(|f| f.path == "new");
+        assert_eq!(places.count(), rows, "{kind:?}: {:?}", after.texts());
+    }
+}
+
+/// "No single way" that was there stays as the inspection left it, with its proposal.
+#[test]
+fn no_single_way_is_not_made_again() {
+    use camerata_api_types::audit::{Proposal, ProposalBasis};
+    let mut before = counted(&["1", "2"], &["3", "4"]);
+    before.standard.proposal = Some(Proposal {
+        option_id: "b".to_string(),
+        basis: ProposalBasis::EarlierChoice,
+    });
+    let unchanged = ["1", "2", "3", "4"];
+    let now = counted(&["new"], &["new"]);
+    let after = rescan(&before, Some(&now), &unchanged, &["new"], true);
+    let way = after.way().unwrap();
+    assert_eq!(way.snippet, "way a (2 sites) / way b (2 sites)");
+    let proposal = &after.record().standard.proposal;
+    assert_eq!(proposal, &before.standard.proposal);
+}
+
+/// The first counts of a rule have no single way, beside a problem of the rule: both stay.
+#[test]
+fn a_first_no_single_way_stays_beside_a_problem() {
+    let now = counted(&["new"], &["new"]);
+    let part = Partition {
+        changed: files(&["new"]),
+        unchanged_count: 1,
+        ..Partition::default()
+    };
+    let nothing = ScanManifest::default();
+    let there = files(&["old", "new"]);
+    let ways = EarlierWays::of(Some(&nothing), REPO, &there, &part).unwrap();
+    let mut fresh = rows_of(&now);
+    fresh.push(a_problem("new"));
+    let rows = Rows {
+        fresh: &mut fresh,
+        kept: &mut Vec::new(),
+        about_the_repo: &mut Vec::new(),
+    };
+    ways.join(None, vec![now], rows);
+    assert_eq!(fresh.len(), 2, "{fresh:?}");
+    assert!(fresh.iter().any(is_no_single_way));
+}
+
+/// Exactly two thirds of the places follow the way: that is enough, as in a full inspection.
+#[test]
+fn two_thirds_are_enough_for_a_way() {
+    let before = counted(&["1", "2", "3", "4"], &[]);
+    let unchanged = ["1", "2", "3", "4"];
+    for (others, way) in [(2, Some("a")), (3, None)] {
+        let now = counted(&[], &vec!["new"; others]);
+        let after = rescan(&before, Some(&now), &unchanged, &["new"], true);
+        let standard = &after.record().standard.option_id;
+        assert_eq!(standard.as_deref(), way, "{others} others");
+    }
+}
+
+/// Without a record the row about the way says how many places do it another way, not which. That is
+/// a number and no way of the rule.
+#[test]
+fn places_without_a_named_way_are_no_way_of_their_own() {
+    let before = counted(&["1", "2", "3", "4"], &[]);
+    let mut kept = rows_of(&before);
+    let Some(FindingKind::ConventionObserved(kind)) = &mut kept[0].kind else {
+        panic!("{kept:?}");
+    };
+    (kind.checked_places, kind.other_places) = (Some(5), 1);
+    let nothing = ScanManifest::default();
+    let now = counted(&["new"], &[]);
+    let unchanged = ["1", "2", "3", "4"];
+    let after = after(&nothing, Some(&now), &unchanged, &["new"], kept, vec![]);
+    let options = &after.record().options;
+    let ids: Vec<_> = options.iter().map(|o| o.option_id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert_eq!(after.record().assessed_places, Some(6), "it is counted");
+}

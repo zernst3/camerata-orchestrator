@@ -1868,7 +1868,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         NOTHING_TO_REPORT_NOT_CLEAN,
-        "The rule was looked at everywhere and there is no problem to report, but nobody can say that the code keeps it. The code does it another way than the rule says and that does no harm, or an earlier inspection did not count the rule as clean in files that have not changed since. The line below the result says which.",
+        "The rule was looked at everywhere and there is no problem to report, but nobody can say that the code keeps it. The code does it another way than the rule says and that does no harm, or what an earlier inspection says of files that have not changed since does not show that they keep the rule. The line below the result says which.",
         "Rules checked",
     ),
     e(
