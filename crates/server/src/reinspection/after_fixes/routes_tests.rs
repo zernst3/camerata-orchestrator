@@ -207,7 +207,9 @@ async fn an_inspection_whose_report_was_replaced_needs_its_statuses_again() {
     let entry = fx.state.inspections.get(&fx.project, &fx.inspection);
     let entry = entry.expect("the entry");
     let mut same = entry.report.clone();
-    same.ledger.record_key_values(Default::default());
+    let other_values = crate::key_values::KeyValueRecord::saved_before_recording();
+    assert_ne!(same.ledger.key_values(), &other_values);
+    same.ledger.record_key_values(other_values);
     let replace = |report: ScanReport| {
         let replaced = fx.state.inspections.replace_report(&fx.inspection, report);
         assert!(replaced.expect("saved"));
