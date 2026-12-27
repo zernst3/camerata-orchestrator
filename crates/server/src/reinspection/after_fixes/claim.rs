@@ -6,7 +6,7 @@
 //! else, each half only when the facts carry it, and [`BANNED`] is searched on the finished pages.
 //! No text a person types reaches these sentences.
 
-use super::facts::Facts;
+use super::facts::{Facts, StatusCounts};
 use super::statuses::FixStatus;
 use crate::report_export::counts_prose::join_and;
 
@@ -76,18 +76,42 @@ pub fn claim(facts: &Facts, at: &str) -> Vec<String> {
     out
 }
 
-/// The first half as counts.
+/// The first half as counts, the dependency advisories apart as the package has them.
 fn counted(facts: &Facts, original: usize, at: &str) -> Vec<String> {
-    if original == 0 {
-        return vec!["The original report listed 0 critical and high problems.".to_string()];
+    let mut out = if original == 0 {
+        vec!["The original report listed 0 critical and high problems.".to_string()]
+    } else {
+        of_kind(
+            &facts.major,
+            original,
+            &format!("At {at}, "),
+            ["critical or high problem", "critical and high problems"],
+        )
+    };
+    let advisories = &facts.major_advisories;
+    if advisories.total() > 0 {
+        out.extend(of_kind(
+            advisories,
+            advisories.total(),
+            "",
+            [
+                "critical or high dependency advisory",
+                "critical and high dependency advisories",
+            ],
+        ));
     }
-    let fixed = facts.major.fixed;
+    out
+}
+
+/// How many of the `original` ones of a kind are fixed, and what the others are.
+fn of_kind(now: &StatusCounts, original: usize, at: &str, [one, many]: [&str; 2]) -> Vec<String> {
+    let fixed = now.fixed;
     let head = if original == 1 {
-        format!("At {at}, the one critical or high problem in the original report is not fixed.")
+        let not = if fixed == 1 { "" } else { "not " };
+        format!("{at}the one {one} in the original report is {not}fixed.")
     } else {
         format!(
-            "At {at}, {fixed} of the {original} critical and high problems in the original \
-             report {} fixed.",
+            "{at}{fixed} of the {original} {many} in the original report {} fixed.",
             are(fixed)
         )
     };
@@ -97,28 +121,32 @@ fn counted(facts: &Facts, original: usize, at: &str) -> Vec<String> {
         (FixStatus::Regressed, "in the code again after a fix"),
         (FixStatus::NotConfirmed, "not confirmed"),
     ];
-    let rest: Vec<String> = words
-        .iter()
-        .filter(|(status, _)| facts.major.of(*status) > 0)
-        .map(|(status, words)| {
-            let n = facts.major.of(*status);
-            format!("{n} {} {words}", are(n))
-        })
+    let rest: Vec<(usize, &str)> = words
+        .into_iter()
+        .map(|(status, words)| (now.of(status), words))
+        .filter(|(n, _)| *n > 0)
         .collect();
+    let mut out = vec![capital(&head)];
     if original == 1 {
         // The one that is left: "It is still open."
-        let is = words
+        out.extend(rest.first().map(|(_, words)| format!("It is {words}.")));
+    } else if !rest.is_empty() {
+        let rest: Vec<String> = rest
             .iter()
-            .find(|(status, _)| facts.major.of(*status) > 0)
-            .map(|(_, words)| format!("It is {words}."));
-        return std::iter::once(head).chain(is).collect();
-    }
-    let mut out = vec![head];
-    if !rest.is_empty() {
+            .map(|(n, words)| format!("{n} {} {words}", are(*n)))
+            .collect();
         let of = if fixed > 0 { "Of the others, " } else { "" };
         out.push(format!("{of}{}.", join_and(&rest)));
     }
     out
+}
+
+/// `text` with its first letter in upper case.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// `1 rule`, `2 rules`.

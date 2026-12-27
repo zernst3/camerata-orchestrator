@@ -10,7 +10,7 @@ use super::super::matching::{
     code_key, is_copy, matches, same_rule, Found, Reported, Target, Wanted,
 };
 use super::super::matching::{SHORTEST_CODE, WINDOW};
-use super::search::{ChangedTexts, LineAt};
+use super::search::{dense, masked, ChangedTexts, LineAt};
 use super::{
     only_in_other_files, read_enough, At, ChangedFile, FixStatus, NewProblem, PlaceOutcome,
     PlaceStatus, ProblemStatus, Verification, Why,
@@ -98,11 +98,14 @@ pub fn verify(
             for (i, place) in row.places.iter().enumerate() {
                 let target = Target::of(place, look.maps.get(&repo_key(&place.repo)).copied());
                 let answer = look.answer(row, i, &target);
+                // At a place that is gone nothing can still be there: it may have moved.
+                let still_there = target.place().is_some()
+                    && matches!(&answer, Some((a, _)) if a.verdict == Verdict::StillPresent);
                 wanted.push(Wanted {
                     row,
                     place,
                     target,
-                    still_there: matches!(&answer, Some((a, _)) if a.verdict == Verdict::StillPresent),
+                    still_there,
                 });
                 of.push((p, answer));
             }
@@ -131,7 +134,7 @@ pub fn verify(
         report: evidence.report.clone(),
         inspected_at: evidence.inspected_at.clone(),
         problems: statuses,
-        new_problems: look.new_problems(&wanted, &found, &reported),
+        new_problems: look.new_problems(&wanted, &after.new),
         rules: evidence.rules.clone(),
         not_completed: look.not_completed.iter().cloned().collect(),
         has_fix_record: evidence.fixes.is_some(),
@@ -153,44 +156,61 @@ fn rules_not_completed(found: &[DeliveredRow]) -> BTreeSet<String> {
 /// What the matching leaves for the places nothing was found for.
 struct After<'a> {
     reported: &'a [Reported<'a>],
-    /// The reported places that no delivered place was matched to.
-    unmatched: Vec<&'a Reported<'a>>,
-    /// The lines that belong to a delivered place, by its code: where it still is unchanged and
-    /// what was matched to it. The same code there is that problem, not one that moved.
-    known: BTreeMap<String, Vec<LineAt>>,
+    /// What was reported and is no delivered problem. A row that was matched can still name a
+    /// place that no delivered row had, for example a copy: that place counts as new.
+    new: Vec<&'a Reported<'a>>,
+    /// The lines that belong to a delivered place, by its code: where it still is unchanged
+    /// (`None` beside it) and what was matched to it, as a position in `reported`.
+    known: BTreeMap<String, Vec<(LineAt, Option<usize>)>>,
 }
 
 impl<'a> After<'a> {
     fn new(wanted: &[Wanted], found: &[Found], reported: &'a [Reported<'a>]) -> Self {
-        let mut taken = vec![false; reported.len()];
-        let mut known: BTreeMap<String, Vec<LineAt>> = BTreeMap::new();
+        let mut matched: Vec<&Reported> = Vec::new();
+        let mut known: BTreeMap<String, Vec<(LineAt, Option<usize>)>> = BTreeMap::new();
         for (want, found) in wanted.iter().zip(found) {
-            let lines = known.entry(code_key(&want.place.code)).or_default();
+            let lines = known.entry(dense(&want.place.code)).or_default();
             if let Target::At {
                 path,
                 line: Some(line),
                 ..
             } = &want.target
             {
-                lines.push((repo_key(&want.place.repo), path.clone(), *line));
+                let at = (repo_key(&want.place.repo), path.clone(), *line);
+                lines.push((at, None));
             }
             for &r in found.here.iter().chain(&found.elsewhere) {
-                taken[r] = true;
+                matched.push(&reported[r]);
                 let at = reported[r].place;
-                lines.push((repo_key(&at.repo), at.path.clone(), at.line));
+                lines.push(((repo_key(&at.repo), at.path.clone(), at.line), Some(r)));
             }
         }
-        let unmatched = reported
-            .iter()
-            .zip(taken)
-            .filter(|(_, taken)| !taken)
-            .map(|(new, _)| new)
-            .collect();
+        let is_matched = |new: &&Reported| {
+            matched.iter().any(|m| {
+                m.row.id == new.row.id
+                    && repo_key(&m.place.repo) == repo_key(&new.place.repo)
+                    && m.place.path == new.place.path
+                    && m.place.line.abs_diff(new.place.line) <= WINDOW
+            })
+        };
+        let new = reported.iter().filter(|new| !is_matched(new)).collect();
         Self {
             reported,
-            unmatched,
+            new,
             known,
         }
+    }
+
+    /// The lines where `code` is another delivered problem's, or `want`'s own, and not one that
+    /// moved. What was reported under other rules only does not speak for `want`: two rules can
+    /// quote the same line, and the report of one says nothing about the other.
+    fn known(&self, want: &Wanted, code: &str) -> Vec<LineAt> {
+        let lines = self.known.get(code).map_or(&[][..], Vec::as_slice);
+        lines
+            .iter()
+            .filter(|(_, by)| by.is_none_or(|r| same_rule(want, &self.reported[r])))
+            .map(|(at, _)| at.clone())
+            .collect()
     }
 }
 
@@ -217,15 +237,21 @@ impl Look<'_> {
     ) -> Option<(DirectAnswer, bool)> {
         let repo = &row.places.get(place)?.repo;
         let commit = &self.original.pair(repo)?.to;
-        let mut given = self.evidence.answers.iter().filter(|a| {
+        let given = self.evidence.answers.iter().filter(|a| {
             a.row == row.id
                 && a.place == place
                 && a.commit == *commit
                 && (a.by == CheckedBy::Question || row.producer == Producer::TokenFree)
         });
-        let mut answer = given.next()?.clone();
+        let mut answer = given.clone().next()?.clone();
+        // Of a removed file there is no code to quote. An answer that still finds the problem
+        // counts all the same: it speaks against a fix.
+        let still = given.clone().find(|a| a.verdict == Verdict::StillPresent);
+        if let (Target::FileRemoved, Some(still)) = (target, still) {
+            return Some((still.clone(), false));
+        }
         // Two answers that differ are no answer.
-        if given.any(|other| other.verdict != answer.verdict) {
+        if given.clone().any(|other| other.verdict != answer.verdict) {
             answer.verdict = Verdict::CannotTell;
         }
         let quoted = answer.by == CheckedBy::SameCheckAgain || {
@@ -341,15 +367,17 @@ impl Look<'_> {
         now.is_some_and(|(path, _)| !map.changed_paths().contains(path))
     }
 
-    /// Whether the later inspection checked the place's rule as the original one did.
+    /// Whether the later inspection checked the place's rules as the original one did: its own
+    /// and the others its row stands for.
     fn rule_doubt(&self, want: &Wanted) -> Option<Why> {
-        let rule = &want.place.rule_id;
-        if !self.evidence.rules.has_unchanged(rule, self.original) {
+        let rules = || std::iter::once(&want.place.rule_id).chain(&want.row.also_rules);
+        let unchanged = |rule: &&String| self.evidence.rules.has_unchanged(rule, self.original);
+        if let Some(rule) = rules().find(|rule| !unchanged(rule)) {
             return Some(Why::RuleChanged { rule: rule.clone() });
         }
-        self.not_completed
-            .contains(rule)
-            .then(|| Why::RuleNotCompleted { rule: rule.clone() })
+        rules()
+            .find(|rule| self.not_completed.contains(*rule))
+            .map(|rule| Why::RuleNotCompleted { rule: rule.clone() })
     }
 
     /// What keeps a place where nothing was reported from being fixed. `None`: nothing does.
@@ -365,6 +393,9 @@ impl Look<'_> {
         }
         let removed = want.target == Target::FileRemoved;
         if removed {
+            if seen.answer.as_ref().map(|a| a.verdict) == Some(Verdict::StillPresent) {
+                return Some(Why::FileRemovedStillPresent);
+            }
             let read = |f: &ChangedFile| matches!(f.read, FileRead::InFull | FileRead::NotCode);
             if !self.changed.iter().all(read) {
                 return Some(Why::FileRemovedRestNotRead);
@@ -381,7 +412,7 @@ impl Look<'_> {
                 Some(_) => return Some(Why::CannotTell),
                 None => return Some(Why::NotChecked),
             }
-            if seen.code_unchanged {
+            if seen.code_unchanged || quotes_the_old_code(want, seen) {
                 return Some(Why::CodeUnchanged);
             }
         }
@@ -389,35 +420,74 @@ impl Look<'_> {
     }
 
     /// Whether the fault may be in another place of the changed code, where nothing was reported
-    /// for it. Its code is searched in every changed file of every repository, also in its own.
+    /// for it.
     fn moved_unreported(&self, want: &Wanted, removed: bool, after: &After) -> Option<Why> {
-        let code = code_key(&want.place.code);
-        let long_enough = code.chars().count() >= SHORTEST_CODE;
-        if long_enough {
-            let known = after.known.get(&code).map_or(&[][..], Vec::as_slice);
-            if let Some(file) = self.texts.with_code(&code, known) {
+        let long_enough = is_long(&want.place.code);
+        // Its code is searched in every changed file of every repository, also in its own. Short
+        // code says nothing about another file, but the line can still have moved in its own.
+        let own = want
+            .target
+            .place()
+            .map(|(path, _)| (want.place.repo.as_str(), path));
+        if long_enough || own.is_some() {
+            let only = own.filter(|_| !long_enough);
+            let code = dense(&want.place.code);
+            let known = after.known(want, &code);
+            if let Some((file, line)) = self.texts.with_code(&code, &known, only) {
                 return Some(Why::SameCodeIn {
                     path: shown(&file.repo, &file.path, want),
+                    line,
                 });
             }
-            if !self.texts.complete {
+            if !code.is_empty() && !self.texts.complete(only) {
                 return Some(Why::NotSearched);
             }
         }
-        if !removed {
-            return None;
+        if let Some((file, line)) = self.one_line_moved(want, after) {
+            return Some(Why::OneLineIn {
+                path: shown(&file.repo, &file.path, want),
+                line,
+            });
         }
-        // Nobody could look at the old place, so what else speaks for a move counts.
+        // Written another way, the code is found by no search. A new report of the same rule in
+        // the changed code can be the old problem in other words.
         let same_rule = after
-            .unmatched
+            .new
             .iter()
             .find(|new| same_rule(want, new) && self.has_changed(&new.place.repo, &new.place.path));
         if let Some(new) = same_rule {
-            return Some(Why::FileRemovedSameRule {
-                path: shown(&new.place.repo, &new.place.path, want),
+            let path = shown(&new.place.repo, &new.place.path, want);
+            return Some(if removed {
+                Why::FileRemovedSameRule { path }
+            } else {
+                Why::SameRuleIn { path }
             });
         }
-        (!long_enough).then_some(Why::FileRemovedShortCode)
+        (removed && !long_enough).then_some(Why::FileRemovedShortCode)
+    }
+
+    /// The new place of one line of a quote of several: a line that is no longer near its old
+    /// place and is in the changed code elsewhere.
+    fn one_line_moved(&self, want: &Wanted, after: &After) -> Option<(&ChangedFile, usize)> {
+        let lines: Vec<&str> = want.place.code.lines().collect();
+        if lines.len() < 2 {
+            return None;
+        }
+        let stayed = |line: &str| {
+            want.target.place().is_some_and(|(path, at)| {
+                let file = (want.place.repo.as_str(), path);
+                self.texts.is_near(line, file, at, WINDOW + lines.len())
+            })
+        };
+        lines
+            .iter()
+            .filter(|line| is_long(line))
+            .map(|line| dense(line))
+            .filter(|line| !stayed(line))
+            .find_map(|line| {
+                let known = after.known(want, &line);
+                self.texts.with_code(&line, &known, None)
+            })
     }
 
     fn has_changed(&self, repo: &str, path: &str) -> bool {
@@ -462,6 +532,7 @@ impl Look<'_> {
             .map(|f| (*f).clone());
         ProblemStatus {
             row: head.id.clone(),
+            list: head.list,
             severity: head.severity.counted(),
             rule_id: head
                 .own_place()
@@ -494,32 +565,10 @@ impl Look<'_> {
         }
     }
 
-    /// What was reported and is no delivered problem. A row that was matched can still name a
-    /// place that no delivered row had, for example a copy: that place counts as new.
-    fn new_problems(
-        &self,
-        wanted: &[Wanted],
-        found: &[Found],
-        reported: &[Reported],
-    ) -> Vec<NewProblem> {
-        let matched: Vec<&Reported> = found
-            .iter()
-            .flat_map(|f| f.here.iter().chain(&f.elsewhere))
-            .map(|&r| &reported[r])
-            .collect();
-        let known = |new: &Reported| {
-            matched.iter().any(|m| {
-                m.row.id == new.row.id
-                    && repo_key(&m.place.repo) == repo_key(&new.place.repo)
-                    && m.place.path == new.place.path
-                    && m.place.line.abs_diff(new.place.line) <= WINDOW
-            })
-        };
-        let mut seen = std::collections::BTreeSet::new();
-        let new: Vec<&Reported> = reported
-            .iter()
-            .filter(|new| !known(new) && seen.insert(&new.row.id))
-            .collect();
+    /// The problems behind the reports `new`, each row once.
+    fn new_problems(&self, wanted: &[Wanted], new: &[&Reported]) -> Vec<NewProblem> {
+        let mut seen = BTreeSet::new();
+        let new: Vec<&&Reported> = new.iter().filter(|new| seen.insert(&new.row.id)).collect();
         new.iter()
             // Two rows at one place are one problem, counted under the row that heads it.
             .filter(|n| {
@@ -542,6 +591,25 @@ struct Seen {
     answer: Option<DirectAnswer>,
     bad_quote: bool,
     code_unchanged: bool,
+}
+
+/// Whether `code` is long enough to be found again.
+fn is_long(code: &str) -> bool {
+    code_key(code).chars().count() >= SHORTEST_CODE
+}
+
+/// Whether the old line is still there, whatever changed around it, and the answer quotes no other
+/// code than the original report did. Such an answer shows no fix. One that quotes a guard above
+/// the line does.
+fn quotes_the_old_code(want: &Wanted, seen: &Seen) -> bool {
+    let kept = matches!(&want.target, Target::At { line: Some(_), .. });
+    let old = dense(&want.place.code);
+    let quote = seen
+        .answer
+        .as_ref()
+        .map(|a| dense(&masked(&a.quote)))
+        .unwrap_or_default();
+    kept && !old.is_empty() && !quote.is_empty() && (quote.contains(&old) || old.contains(&quote))
 }
 
 /// `path` for a sentence about `want`, with its repository when that is another one.

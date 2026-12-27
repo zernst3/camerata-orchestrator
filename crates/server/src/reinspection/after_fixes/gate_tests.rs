@@ -2,7 +2,7 @@ use super::*;
 use crate::fix_record_agreement::RecordClaim;
 use crate::reinspection::after_fixes::claim::{ALL_FIXED, NO_NEW};
 use crate::reinspection::after_fixes::evidence::{FileRead, Verdict};
-use crate::reinspection::after_fixes::fixture::{row, Case, TO};
+use crate::reinspection::after_fixes::fixture::{advisory, row, Case, TO};
 use crate::reinspection::after_fixes::review::{Action, ReviewEvent};
 use crate::reinspection::after_fixes::statuses::FixStatus;
 
@@ -121,6 +121,30 @@ fn the_full_sentence_on_a_page_with_an_open_problem_is_refused() {
     failed.kind = "not_assessed".to_string();
     let checks = tampered(&fixed(2).found(failed), |p| p.claim = vec![ruled]);
     assert_eq!(checks, [Check::Claim, Check::ChangedCode]);
+}
+
+#[test]
+fn an_advisory_counted_as_a_problem_is_refused() {
+    let high = row(
+        "d1",
+        Severity::High,
+        "DEP-AUDIT",
+        ("old.lock", 0),
+        "left-pad@1.0.0",
+    );
+    let case = fixed(1).row(advisory(high)).removed_file("old.lock");
+    let reviewed = confirmed(&case);
+    assert!(check_page(&reviewed, &case.delivered, &page(&reviewed)).is_empty());
+    let counted = tampered(&case, |p| p.original_counts[1].count = 2);
+    assert_eq!(counted, [Check::Facts]);
+    // The kept rows say which list it is in.
+    let mut other = case.delivered.clone();
+    other.rows[1].list = crate::reinspection::delivered::DeliveredList::Findings;
+    let refused: Vec<Check> = check_page(&reviewed, &other, &page(&reviewed))
+        .into_iter()
+        .map(|r| r.check)
+        .collect();
+    assert_eq!(refused, [Check::Rows]);
 }
 
 #[test]

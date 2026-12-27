@@ -256,6 +256,66 @@ fn an_original_report_with_none_or_one_reads_well() {
     );
 }
 
+/// The package counts advisories apart, so their number stands apart. An open one takes the ruled
+/// sentence away all the same: nobody who reads only that sentence knows about the other list.
+#[test]
+fn a_dependency_advisory_that_is_not_fixed_takes_the_ruled_sentence_away() {
+    let with = |major_advisories: StatusCounts| Facts {
+        major_advisories,
+        ..all_fixed()
+    };
+    let two = StatusCounts {
+        fixed: 2,
+        ..StatusCounts::default()
+    };
+    assert_eq!(claim(&with(two), AT), claim(&all_fixed(), AT));
+    let one_open = with(StatusCounts {
+        fixed: 1,
+        still_open: 1,
+        ..StatusCounts::default()
+    });
+    assert_eq!(
+        claim(&one_open, AT),
+        [
+            "At commit 2b2b2b2b2b2b, 11 of the 11 critical and high problems in the original \
+             report are fixed.",
+            "1 of the 2 critical and high dependency advisories in the original report is fixed.",
+            "Of the others, 1 is still open.",
+            "Every changed file was read in full and 0 new critical and high problems were found.",
+        ]
+    );
+    // One of each, and an original report with advisories only.
+    let mut single = with(StatusCounts {
+        not_confirmed: 1,
+        ..StatusCounts::default()
+    });
+    single.original = SeverityCounts {
+        high: 1,
+        ..SeverityCounts::default()
+    };
+    single.major.fixed = 1;
+    assert!(
+        say(&single).starts_with(
+            "At commit 2b2b2b2b2b2b, the one critical or high problem in the original report is \
+             fixed. The one critical or high dependency advisory in the original report is not \
+             fixed. It is not confirmed."
+        ),
+        "{}",
+        say(&single)
+    );
+    let mut only = with(two);
+    only.original = SeverityCounts::default();
+    only.major = StatusCounts::default();
+    assert!(
+        say(&only).starts_with(
+            "The original report listed 0 critical and high problems. 2 of the 2 critical and \
+             high dependency advisories in the original report are fixed."
+        ),
+        "{}",
+        say(&only)
+    );
+}
+
 /// Every combination of small counts: no banned phrase, no dash, no serial comma, and each half
 /// of the ruled sentence exactly when its facts carry it.
 #[test]

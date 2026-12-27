@@ -1,0 +1,334 @@
+//! What still looked fixed and was not after the first round (second review of 2026-12-27): code
+//! that moved in another shape, answers that prove nothing and rules a row also stands for.
+
+use super::*;
+use crate::reinspection::after_fixes::facts::Facts;
+use crate::reinspection::after_fixes::fixture::{place, row, Case};
+use crate::reinspection::after_fixes::review::Reviewed;
+use crate::reinspection::delivered::{DeliveredRow, PlaceRole, Producer};
+
+const SQL: &str = "db.query(`SELECT ${term}`)";
+const RULE: &str = "ACME-SQL-1";
+const NEW: &str = "db.query(QUERY, [term])";
+
+/// A critical problem at `src/a.ts:10` that quotes `code`. Its line was rewritten, `text` is the
+/// file now and the direct check says "gone".
+fn rewritten(code: &str, text: &str) -> Case {
+    Case::new()
+        .row(row("p1", Severity::Critical, RULE, ("src/a.ts", 10), code))
+        .edited("src/a.ts", (10, 1, 10, 1))
+        .file("src/a.ts", FileRead::InFull, text)
+        .answer("p1", 0, Verdict::NoLongerPresent, NEW)
+}
+
+/// The report `id` of `rule`, which the later inspection made in other words.
+fn report(id: &str, severity: Severity, rule: &str, at: (&str, usize)) -> DeliveredRow {
+    row(id, severity, rule, at, "db.query(other)")
+}
+
+/// `text` at line `line` of a file whose line 10 is [`NEW`].
+fn at_line(line: usize, text: &str) -> String {
+    let mut lines = vec![String::new(); line.max(10)];
+    lines[9] = NEW.to_string();
+    lines[line - 1] = text.to_string();
+    lines.join("\n")
+}
+
+fn why(problem: &ProblemStatus) -> Why {
+    assert_eq!(problem.status, FixStatus::NotConfirmed, "{problem:?}");
+    problem.why().expect("a reason").1.clone()
+}
+
+fn same_code_in(path: &str, line: usize) -> Why {
+    Why::SameCodeIn {
+        path: path.to_string(),
+        line,
+    }
+}
+
+fn one_line_in(path: &str, line: usize) -> Why {
+    Why::OneLineIn {
+        path: path.to_string(),
+        line,
+    }
+}
+
+fn same_rule_in(path: &str) -> Why {
+    Why::SameRuleIn {
+        path: path.to_string(),
+    }
+}
+
+/// The owner may call it fixed, with a reason.
+fn owner_may_settle(problem: &ProblemStatus) -> bool {
+    problem.places.iter().all(PlaceStatus::supports_fixed)
+}
+
+fn all_major_fixed(case: &Case) -> bool {
+    Facts::of(&Reviewed::of(&case.verify(), &[])).all_major_fixed()
+}
+
+// ── 1. The direct check still finds it ───────────────────────────────────
+
+/// `package-lock.json` was replaced by `yarn.lock`, and the check of `left-pad` says `verdict`.
+fn lock_file_replaced(by: CheckedBy, verdict: Verdict) -> Case {
+    let mut case = Case::new()
+        .row(row(
+            "p1",
+            Severity::High,
+            "DEP-AUDIT",
+            ("package-lock.json", 0),
+            "left-pad@1.0.0",
+        ))
+        .removed_file("package-lock.json")
+        .added_file("yarn.lock")
+        .file_without_text("yarn.lock", FileRead::NotCode)
+        .answer("p1", 0, verdict, "");
+    case.delivered.rows[0].producer = Producer::TokenFree;
+    case.evidence.answers[0].by = by;
+    case
+}
+
+#[test]
+fn a_removed_file_is_not_fixed_when_the_direct_check_still_finds_the_problem() {
+    for by in [CheckedBy::SameCheckAgain, CheckedBy::Question] {
+        let case = lock_file_replaced(by, Verdict::StillPresent);
+        let problem = case.only();
+        assert_eq!(why(&problem), Why::FileRemovedStillPresent, "{by:?}");
+        assert!(!owner_may_settle(&problem), "the check has to run again");
+        assert!(!all_major_fixed(&case));
+        let answer = problem.places[0].answer.as_ref().expect("the answer");
+        assert_eq!(answer.verdict, Verdict::StillPresent, "shown as given");
+        // One of two answers is enough: it speaks against a fix.
+        let mut two = case.answer("p1", 0, Verdict::NoLongerPresent, "");
+        two.evidence.answers.swap(0, 1);
+        assert_eq!(why(&two.only()), Why::FileRemovedStillPresent);
+        // A run answers "cannot tell" for every removed file, so that says nothing.
+        for says_nothing in [Verdict::CannotTell, Verdict::NoLongerPresent] {
+            let case = lock_file_replaced(by, says_nothing);
+            assert_eq!(case.only().status, FixStatus::Fixed);
+        }
+    }
+    let mut older = lock_file_replaced(CheckedBy::SameCheckAgain, Verdict::StillPresent);
+    older.evidence.answers[0].commit = older.original.repos[0].from.clone();
+    assert_eq!(older.only().status, FixStatus::Fixed, "another commit");
+}
+
+#[test]
+fn what_is_still_there_after_its_file_was_removed_has_moved_when_it_was_reported() {
+    let case = lock_file_replaced(CheckedBy::SameCheckAgain, Verdict::StillPresent).found(row(
+        "n1",
+        Severity::High,
+        "DEP-AUDIT",
+        ("yarn.lock", 0),
+        "left-pad@1.0.0",
+    ));
+    assert_eq!(case.only().status, FixStatus::Moved);
+    assert!(case.verify().new_problems.is_empty());
+}
+
+// ── 2. Another problem's report on the same line ─────────────────────────
+
+#[test]
+fn a_report_of_another_rule_does_not_hide_code_that_moved() {
+    // Two rules quote the same code. The block moved to line 90, and only one was reported.
+    let case = Case::new()
+        .row(row("p1", Severity::Critical, RULE, ("src/a.ts", 10), SQL))
+        .row(row("p2", Severity::High, "ACME-Z-1", ("src/a.ts", 11), SQL))
+        .edited("src/a.ts", (10, 2, 10, 1))
+        .file("src/a.ts", FileRead::InFull, &at_line(90, SQL))
+        .answer("p1", 0, Verdict::NoLongerPresent, NEW)
+        .answer("p2", 0, Verdict::NoLongerPresent, NEW)
+        .found(row("n1", Severity::High, "ACME-Z-1", ("src/a.ts", 90), SQL));
+    let problems = case.verify().problems;
+    assert_eq!(why(&problems[0]), same_code_in("src/a.ts", 90));
+    assert_eq!(why(&problems[1]), Why::Contradicted);
+}
+
+#[test]
+fn a_report_of_the_same_rule_that_is_another_problem_is_no_code_that_moved() {
+    // The other problem has the same rule and the same code, and is still where it was.
+    let case = rewritten(SQL, &at_line(10, NEW))
+        .row(row("p2", Severity::High, RULE, ("src/b.ts", 5), SQL))
+        .edited("src/b.ts", (4, 3, 4, 3))
+        .file("src/b.ts", FileRead::InFull, &format!("\n\n\n\n\n{SQL}\n"))
+        .found(row("n1", Severity::High, RULE, ("src/b.ts", 6), SQL));
+    let statuses: Vec<FixStatus> = case.verify().problems.iter().map(|p| p.status).collect();
+    assert_eq!(statuses, [FixStatus::Fixed, FixStatus::StillOpen]);
+}
+
+// ── 3. An answer that quotes the old line ────────────────────────────────
+
+#[test]
+fn an_answer_that_quotes_the_old_line_shows_no_fix() {
+    // The only change is a new line two above the faulty one, which is at line 11 now.
+    let guard = "if (!known(term)) return;";
+    let quoting = |quote: &str| {
+        Case::new()
+            .row(row("p1", Severity::Critical, RULE, ("src/a.ts", 10), SQL))
+            .edited("src/a.ts", (7, 0, 8, 1))
+            .file(
+                "src/a.ts",
+                FileRead::InFull,
+                &format!("{}{guard}\n\n\n{SQL}\n", "\n".repeat(7)),
+            )
+            .answer("p1", 0, Verdict::NoLongerPresent, quote)
+    };
+    for old in [
+        SQL.to_string(),
+        format!("  {SQL}"),
+        "SELECT ${term}".to_string(),
+        format!("{guard}\n\n\n{SQL}"),
+    ] {
+        let case = quoting(&old);
+        let problem = case.only();
+        assert_eq!(why(&problem), Why::CodeUnchanged, "{old:?}");
+        assert!(owner_may_settle(&problem));
+        assert!(!all_major_fixed(&case));
+    }
+    assert_eq!(quoting(guard).only().status, FixStatus::Fixed);
+}
+
+// ── 4. A new report of the same rule ─────────────────────────────────────
+
+#[test]
+fn a_new_report_of_the_same_rule_in_changed_code_is_a_doubt_for_every_place() {
+    let moved = |severity: Severity, rule: &str, path: &str| {
+        rewritten(SQL, &at_line(10, NEW))
+            .added_file("src/n.ts")
+            .file("src/n.ts", FileRead::InFull, "db.query(`SELECT ${word}`)")
+            .found(report("n1", severity, rule, (path, 1)))
+    };
+    for severity in [Severity::Critical, Severity::Medium] {
+        let case = moved(severity, RULE, "src/n.ts");
+        let problem = case.only();
+        assert_eq!(why(&problem), same_rule_in("src/n.ts"));
+        assert!(owner_may_settle(&problem));
+        assert!(!all_major_fixed(&case));
+        assert_eq!(case.verify().new_problems.len(), 1);
+    }
+    for (rule, path) in [("ACME-Z-1", "src/n.ts"), (RULE, "src/old.ts")] {
+        let other = moved(Severity::Critical, rule, path);
+        assert_eq!(other.only().status, FixStatus::Fixed, "{rule} in {path}");
+    }
+}
+
+#[test]
+fn a_report_that_matches_a_problem_of_the_original_report_is_not_a_new_one() {
+    let mut matched = report("n1", Severity::High, RULE, ("src/b.ts", 5));
+    // Another source found the same line, which is a second place of the same report.
+    let mut second = place(RULE, "src/b.ts", 6, "");
+    second.role = PlaceRole::Collapsed;
+    matched.places.push(second);
+    let case = rewritten(SQL, &at_line(10, NEW))
+        .row(row(
+            "p2",
+            Severity::High,
+            RULE,
+            ("src/b.ts", 5),
+            "db.run(raw)",
+        ))
+        .edited("src/b.ts", (5, 1, 5, 1))
+        .file("src/b.ts", FileRead::InFull, "db.run(raw2)")
+        .found(matched);
+    let seen = case.verify();
+    let statuses: Vec<FixStatus> = seen.problems.iter().map(|p| p.status).collect();
+    assert_eq!(statuses, [FixStatus::Fixed, FixStatus::StillOpen]);
+    assert!(seen.new_problems.is_empty());
+}
+
+// ── 5. Short code ────────────────────────────────────────────────────────
+
+#[test]
+fn short_code_that_moved_down_in_its_own_file_is_not_fixed() {
+    let moved = rewritten("eval(x)", &at_line(40, "eval(x)")).only();
+    assert_eq!(why(&moved), same_code_in("src/a.ts", 40));
+    assert!(owner_may_settle(&moved));
+    // In another file so little code says nothing.
+    let elsewhere = rewritten("eval(x)", &at_line(10, NEW))
+        .added_file("src/n.ts")
+        .file("src/n.ts", FileRead::InFull, "eval(x)");
+    assert_eq!(elsewhere.only().status, FixStatus::Fixed);
+    // Neither does a file elsewhere that nobody could search.
+    let unread = rewritten("eval(x)", &at_line(10, NEW)).added_file("src/n.ts");
+    assert_eq!(unread.only().status, FixStatus::Fixed);
+}
+
+// ── 6. The other rules of a row ──────────────────────────────────────────
+
+#[test]
+fn every_rule_a_row_stands_for_must_have_run() {
+    let with_second_rule = || {
+        let mut case = rewritten(SQL, &at_line(10, NEW));
+        case.delivered.rows[0].also_rules = vec!["ACME-INJ-2".to_string()];
+        case
+    };
+    assert_eq!(with_second_rule().only().status, FixStatus::Fixed);
+    let rule = "ACME-INJ-2".to_string();
+    let mut off = with_second_rule();
+    off.evidence.rules.changed = Some(vec![rule.clone()]);
+    assert_eq!(why(&off.only()), Why::RuleChanged { rule: rule.clone() });
+    let mut failed = row("x1", Severity::Info, &rule, ("", 0), "");
+    failed.kind = "not_assessed".to_string();
+    assert_eq!(
+        why(&with_second_rule().found(failed).only()),
+        Why::RuleNotCompleted { rule }
+    );
+}
+
+// ── What the search finds ────────────────────────────────────────────────
+
+const THREE: &str = "const term = req.query.term;\ndb.query(`SELECT ${term}`);\nreturn send(rows);";
+
+#[test]
+fn one_line_of_three_that_moved_is_not_fixed() {
+    let around = |middle: &str, below: &str| {
+        let text = THREE.replace("db.query(`SELECT ${term}`);", middle);
+        rewritten(
+            THREE,
+            &format!("{}{text}\n{}{below}", "\n".repeat(9), "\n".repeat(40)),
+        )
+    };
+    // The lines around it are where they were, and that is no move.
+    assert_eq!(around(NEW, "").only().status, FixStatus::Fixed);
+    let moved = around(NEW, "  db.query(`SELECT ${term}`);\n").only();
+    assert_eq!(why(&moved), one_line_in("src/a.ts", 53));
+    assert!(owner_may_settle(&moved));
+    // In another file, and too short to say anything.
+    let other = around(NEW, "").added_file("src/n.ts").file(
+        "src/n.ts",
+        FileRead::InFull,
+        "db.query(`SELECT ${term}`);",
+    );
+    assert_eq!(why(&other.only()), one_line_in("src/n.ts", 1));
+    // Its file is gone: one line can be a common one, so the owner may settle it.
+    let removed = Case::new()
+        .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), THREE))
+        .removed_file("src/a.ts")
+        .added_file("src/n.ts")
+        .file("src/n.ts", FileRead::InFull, "x\nreturn send(rows);")
+        .only();
+    assert_eq!(why(&removed), one_line_in("src/n.ts", 2));
+    assert!(owner_may_settle(&removed));
+}
+
+#[test]
+fn a_line_a_formatter_broke_in_several_is_still_the_same_code() {
+    let moved = rewritten(
+        "db.query(`SELECT ${term}`, options)",
+        &at_line(40, "db.query(\n    `SELECT ${term}`,\n    options,\n  )"),
+    );
+    assert_eq!(why(&moved.only()), same_code_in("src/a.ts", 40));
+}
+
+#[test]
+fn a_masked_secret_is_found_in_a_file_that_has_it_in_full() {
+    let line = format!(
+        "const stripe = new Stripe(\"{}\");",
+        camerata_secrets::fixtures::stripe_docs_test_key()
+    );
+    let quoted = crate::onboard::redact::redact_visible_for_client(&line).into_owned();
+    assert_ne!(quoted, line, "the report masks it");
+    let moved = rewritten(&quoted, &at_line(40, &line)).only();
+    assert_eq!(why(&moved), same_code_in("src/a.ts", 40));
+}

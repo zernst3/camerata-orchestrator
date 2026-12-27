@@ -12,8 +12,10 @@
 //! row. So a problem is only fixed when every place is.
 //!
 //! A file that was deleted can't be read. The commit itself shows that it is gone, so its fault is
-//! gone too when every changed file was read in full, none of them has the quoted code and nothing
-//! new was reported there for the same rule.
+//! gone too when every changed file was read in full and no direct check still finds it.
+//!
+//! For every place: the quoted code is nowhere else in the changed files, and nothing new was
+//! reported there for the same rule.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +23,7 @@ use super::evidence::{
     repo_key, CheckedBy, DirectAnswer, FileRead, RecordedFix, ReportDigest, RulesUsed, Verdict,
 };
 use crate::fix_record_agreement::ReinspectionStatus;
-use crate::reinspection::delivered::{DeliveredDecision, RowId, Severity};
+use crate::reinspection::delivered::{DeliveredDecision, DeliveredList, RowId, Severity};
 use crate::reinspection::earlier::EarlierInspection;
 
 mod search;
@@ -90,16 +92,29 @@ pub enum Why {
     QuoteNotFound,
     /// The inspection reported the problem here, and the direct check says that it is gone.
     Contradicted,
-    /// The code within reach of the place is as it was, and the direct check says that the problem
-    /// is gone. The fix can be in another place, which the owner settles.
+    /// The code within reach of the place is as it was, or its line is and the answer quotes
+    /// nothing else, and the direct check says that the problem is gone. The fix can be in
+    /// another place, which the owner settles.
     CodeUnchanged,
     /// The quoted code is in a changed file, on a line that nothing was reported for. It can be
     /// the place's own file.
     SameCodeIn {
         path: String,
+        line: usize,
+    },
+    /// One line of a quote of several is no longer at the place and is in a changed file.
+    OneLineIn {
+        path: String,
+        line: usize,
+    },
+    /// A changed file has a new report of the same rule. It can be this problem in other words.
+    SameRuleIn {
+        path: String,
     },
     /// Several delivered places have this code, and it is in fewer places now.
     CannotTellWhichMoved,
+    /// The file is gone, and a direct check still finds the problem.
+    FileRemovedStillPresent,
     /// The file is gone, and not every changed file was read in full.
     FileRemovedRestNotRead,
     /// The file is gone, and the original row quotes no code or too little to find it again.
@@ -143,9 +158,19 @@ impl Why {
                  is gone."
                     .to_string()
             }
-            Self::SameCodeIn { path } => format!("The same code is in {path}."),
+            Self::SameCodeIn { path, line } => format!("The same code is in {path}:{line}."),
+            Self::OneLineIn { path, line } => {
+                format!("One line of this code is in {path}:{line} now.")
+            }
+            Self::SameRuleIn { path } => {
+                format!("The inspection reported a new problem of the same rule in {path}.")
+            }
             Self::CannotTellWhichMoved => {
                 "The same code is in another file, but it came from more than one place."
+                    .to_string()
+            }
+            Self::FileRemovedStillPresent => {
+                "The file was removed, but the direct check says that the problem is still there."
                     .to_string()
             }
             Self::FileRemovedRestNotRead => {
@@ -252,7 +277,8 @@ impl PlaceStatus {
     /// that the fault is gone, or the file itself is gone. Only then may the owner call it fixed.
     ///
     /// For a removed file the owner may also settle what only speaks for a move: too little code
-    /// to look for, or a new report of the same rule. Every changed file was read in full then.
+    /// to look for, one line of it elsewhere or a new report of the same rule. Every changed file
+    /// was read in full then.
     #[must_use]
     pub fn supports_fixed(&self) -> bool {
         match &self.outcome {
@@ -260,8 +286,13 @@ impl PlaceStatus {
             PlaceOutcome::NotConfirmed(
                 Why::FileRemovedShortCode | Why::FileRemovedSameRule { .. },
             ) => true,
+            PlaceOutcome::NotConfirmed(Why::OneLineIn { .. }) if self.read.is_none() => true,
             PlaceOutcome::NotConfirmed(
-                Why::Contradicted | Why::CodeUnchanged | Why::SameCodeIn { .. },
+                Why::Contradicted
+                | Why::CodeUnchanged
+                | Why::SameCodeIn { .. }
+                | Why::OneLineIn { .. }
+                | Why::SameRuleIn { .. },
             ) => {
                 read_enough(self.read, self.answer.as_ref())
                     && self
@@ -279,6 +310,8 @@ impl PlaceStatus {
 pub struct ProblemStatus {
     /// The row the package counts the problem under.
     pub row: RowId,
+    /// Its list in the package, which counts a dependency advisory apart from its problems.
+    pub list: DeliveredList,
     pub severity: Severity,
     pub rule_id: String,
     /// The headline the client read. For showing only.
@@ -307,6 +340,12 @@ fn only_in_other_files(places: &[PlaceStatus]) -> bool {
 }
 
 impl ProblemStatus {
+    /// Whether it is a dependency advisory, which the package lists and counts separately.
+    #[must_use]
+    pub fn is_advisory(&self) -> bool {
+        self.list == DeliveredList::Dependencies
+    }
+
     /// Why it is not confirmed, by the first place that says so, and which place that is.
     #[must_use]
     pub fn why(&self) -> Option<(&At, &Why)> {
@@ -402,3 +441,7 @@ mod tests;
 #[cfg(test)]
 #[path = "looks_fixed_tests.rs"]
 mod looks_fixed_tests;
+
+#[cfg(test)]
+#[path = "still_there_tests.rs"]
+mod still_there_tests;

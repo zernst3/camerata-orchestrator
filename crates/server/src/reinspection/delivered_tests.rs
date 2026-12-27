@@ -354,3 +354,61 @@ fn a_damaged_package_is_refused_and_never_kept_in_part() {
     });
     assert_eq!(gone(recounted), ("problems", 2, 3));
 }
+
+/// An advisory of `coord` in the lock file.
+fn advisory(coord: &str, severity: &str, id: &str) -> Finding {
+    let mut f = finding(
+        REPO,
+        crate::dep_audit::DEP_AUDIT_RULE_ID,
+        "package-lock.json",
+        0,
+        severity,
+    );
+    f.snippet = coord.to_string();
+    f.detail = format!("{id} affects {coord}");
+    f.captures.insert("advisory".to_string(), id.to_string());
+    f
+}
+
+/// The package counts its problems and its dependency advisories apart, and prints both numbers.
+#[test]
+fn dependency_advisories_are_kept_and_counted_as_the_package_counts_them() {
+    let (mut report, mut decisions) = sample();
+    // Two of one package, which the review tree has as one place, and one of another.
+    report.findings.extend([
+        advisory("left-pad@1.0.0", "high", "GHSA-made-up-1"),
+        advisory("left-pad@1.0.0", "medium", "GHSA-made-up-2"),
+        advisory("right-pad@2.0.0", "low", "GHSA-made-up-3"),
+    ]);
+    report.assign_site_keys();
+    for f in report.findings.iter().filter(|f| f.line == 0) {
+        decisions.insert(f.site_key.clone(), decided("Confirmed", ""));
+    }
+    let (reviewed, zip) = released_zip(report, None, &decisions);
+    let kept = freeze(&zip, &zip.package_record(), &reviewed).expect("frozen");
+    let files = read_zip_entries(&zip.bytes).expect("the zip reads");
+    let json: Value = serde_json::from_slice(&files[INSPECTION_JSON]).expect("json");
+    let of = |list: DeliveredList| {
+        let problems = kept.problems();
+        problems
+            .iter()
+            .filter(|(head, _)| head.list == list)
+            .count()
+    };
+    assert_eq!(json["counts"]["problems"]["total"], 3);
+    assert_eq!(of(DeliveredList::Findings), 3);
+    assert_eq!(json["counts"]["rows"]["dependency"], 3);
+    assert_eq!(of(DeliveredList::Dependencies), 3);
+
+    let recounted = changed(&zip, INSPECTION_JSON, |json| {
+        json["counts"]["rows"]["dependency"] = 2.into();
+    });
+    assert_eq!(
+        freeze(&recounted, &recounted.package_record(), &reviewed),
+        Err(FreezeError::Counts {
+            what: "dependency advisories",
+            counted: 2,
+            kept: 3
+        })
+    );
+}

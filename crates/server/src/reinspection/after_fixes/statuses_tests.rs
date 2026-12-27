@@ -171,7 +171,8 @@ fn a_removed_file_is_fixed_only_when_its_code_went_nowhere() {
     assert_eq!(
         why(&pasted),
         Why::SameCodeIn {
-            path: "src/new.ts".to_string()
+            path: "src/new.ts".to_string(),
+            line: 1,
         }
     );
 }
@@ -320,8 +321,16 @@ fn short_code_identifies_nothing() {
         .file("src/c.ts", FileRead::InFull, "run()")
         .found(row("n1", Severity::High, RULE, ("src/c.ts", 3), "run()"));
     case.delivered.rows[0].places[0].code = "run()".to_string();
-    assert_eq!(case.only().status, FixStatus::Fixed);
+    // It is not matched, so it is a new problem. Of the same rule, so the owner looks at both.
+    assert_eq!(
+        why(&case.only()),
+        Why::SameRuleIn {
+            path: "src/c.ts".to_string()
+        }
+    );
     assert_eq!(case.verify().new_problems.len(), 1);
+    case.evidence.found.clear();
+    assert_eq!(case.only().status, FixStatus::Fixed);
 }
 
 #[test]

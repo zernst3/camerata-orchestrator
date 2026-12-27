@@ -21,6 +21,12 @@ pub struct StatusCounts {
 }
 
 impl StatusCounts {
+    /// Still open, moved and returned together.
+    #[must_use]
+    pub fn open(&self) -> usize {
+        self.still_open + self.moved + self.regressed
+    }
+
     fn add(&mut self, status: FixStatus) {
         *match status {
             FixStatus::Fixed => &mut self.fixed,
@@ -92,7 +98,8 @@ pub struct Remaining {
 /// Every count and condition the report rests on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
-    /// The original report's problems by severity, in full.
+    /// The original report's problems by severity, in full. Its dependency advisories are not
+    /// among them, because the package counts them apart.
     pub original: SeverityCounts,
     /// The critical and high ones by status.
     pub major: StatusCounts,
@@ -100,6 +107,10 @@ pub struct Facts {
     pub other: StatusCounts,
     /// Not fixed, by the client's decision.
     pub remaining: Remaining,
+    /// The original report's critical and high dependency advisories by status.
+    pub major_advisories: StatusCounts,
+    /// Its medium and low ones by status.
+    pub other_advisories: StatusCounts,
     /// New problems anywhere in the inspected code.
     pub new: SeverityCounts,
     /// The new critical and high ones that are in files that did not change.
@@ -129,6 +140,14 @@ impl Facts {
             ..Self::default()
         };
         for problem in &reviewed.problems {
+            if problem.found.is_advisory() {
+                if problem.found.severity.is_major() {
+                    facts.major_advisories.add(problem.status);
+                } else {
+                    facts.other_advisories.add(problem.status);
+                }
+                continue;
+            }
             facts.original.add(problem.found.severity);
             if problem.found.severity.is_major() {
                 facts.major.add(problem.status);
@@ -160,10 +179,27 @@ impl Facts {
         facts
     }
 
-    /// Whether every critical and high problem of the original report is fixed.
+    /// Whether every critical and high problem of the original report is fixed, and every critical
+    /// and high dependency advisory too: a reader of the sentence does not know that the package
+    /// counts those apart.
     #[must_use]
     pub fn all_major_fixed(&self) -> bool {
-        self.original.major() == self.major.total() && self.major.fixed == self.original.major()
+        self.original.major() == self.major.total()
+            && self.major.fixed == self.original.major()
+            && self.major_advisories.fixed == self.major_advisories.total()
+    }
+
+    /// The dependency advisories of the original report by status, whatever their severity.
+    #[must_use]
+    pub fn advisories(&self) -> StatusCounts {
+        let (a, b) = (&self.major_advisories, &self.other_advisories);
+        StatusCounts {
+            fixed: a.fixed + b.fixed,
+            still_open: a.still_open + b.still_open,
+            moved: a.moved + b.moved,
+            regressed: a.regressed + b.regressed,
+            not_confirmed: a.not_confirmed + b.not_confirmed,
+        }
     }
 
     /// Whether the report may say that the changed code shows no new critical or high problem:

@@ -177,6 +177,20 @@
       "fix_later": 1,
       "to_fix": 1
     },
+    "major_advisories": {
+      "fixed": 0,
+      "still_open": 0,
+      "moved": 0,
+      "regressed": 0,
+      "not_confirmed": 0
+    },
+    "other_advisories": {
+      "fixed": 0,
+      "still_open": 0,
+      "moved": 0,
+      "regressed": 0,
+      "not_confirmed": 0
+    },
     "new": {
       "critical": 0,
       "high": 0,

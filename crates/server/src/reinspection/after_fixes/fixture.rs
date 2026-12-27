@@ -252,6 +252,13 @@ pub(crate) fn row(
     }
 }
 
+/// `row` as an entry of the package's dependency file.
+pub(crate) fn advisory(mut row: DeliveredRow) -> DeliveredRow {
+    row.list = DeliveredList::Dependencies;
+    row.producer = Producer::TokenFree;
+    row
+}
+
 pub(crate) fn decided(mut row: DeliveredRow, kind: &str, label: &str) -> DeliveredRow {
     row.decision = Some(DeliveredDecision {
         kind: kind.to_string(),

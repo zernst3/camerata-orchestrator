@@ -274,7 +274,7 @@ pub fn freeze(
         .map(|f| (site_id(&finding_key(f)), f))
         .collect();
     let mut rows = Vec::new();
-    let mut findings_problems = 0;
+    let (mut problems, mut advisories) = (0, 0);
     for (file, list) in [
         (INSPECTION_JSON, DeliveredList::Findings),
         (DEPENDENCIES_JSON, DeliveredList::Dependencies),
@@ -290,13 +290,15 @@ pub fn freeze(
                 .ok_or(FreezeError::UnknownRow { id: id.clone() })?;
             kept.push(delivered_row(row, RowId(id), list, finding, file)?);
         }
-        let problems = name_heads(&mut kept, &printed);
-        if list == DeliveredList::Findings {
-            findings_problems = problems;
+        match list {
+            DeliveredList::Findings => problems = name_heads(&mut kept, &printed),
+            // The package counts each advisory, also two of one package.
+            DeliveredList::Dependencies => advisories = kept.len(),
+            DeliveredList::RuledOut => {}
         }
         rows.extend(kept);
     }
-    same_counts(&files, rows.len(), findings_problems)?;
+    same_counts(&files, rows.len(), problems, advisories)?;
     Ok(DeliveredRows {
         package: PackageHash(package.zip_sha256.clone()),
         released_at: package.generated_at.clone(),
@@ -371,11 +373,13 @@ fn name_heads(kept: &mut [DeliveredRow], printed: &[Value]) -> usize {
 }
 
 /// Hold the kept rows to the counts the package prints, so that a package with rows missing is
-/// refused and the report after the fixes starts from the client's own number of problems.
+/// refused and the report after the fixes starts from the client's own numbers: of problems, and
+/// apart from them of dependency advisories.
 fn same_counts(
     files: &std::collections::BTreeMap<String, Vec<u8>>,
     rows: usize,
     problems: usize,
+    advisories: usize,
 ) -> Result<(), FreezeError> {
     let bad = |why: String| FreezeError::File {
         file: INSPECTION_JSON,
@@ -395,6 +399,11 @@ fn same_counts(
     for (what, counted, kept) in [
         ("rows", number("/counts/rows/total")?, rows),
         ("problems", counted, problems),
+        (
+            "dependency advisories",
+            number("/counts/rows/dependency")?,
+            advisories,
+        ),
     ] {
         if counted != kept {
             return Err(FreezeError::Counts {

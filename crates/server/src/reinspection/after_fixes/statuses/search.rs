@@ -1,16 +1,46 @@
 //! Where the code of a delivered place still is in the files that changed. A fault that was only
 //! moved is not fixed, and the later inspection may have missed it at its new place.
+//!
+//! Code is compared without its spaces, so that a line a formatter broke in several is still the
+//! same line. A file with a secret is searched as it is and with its secrets masked, because the
+//! original report quotes them masked.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 
 use super::super::evidence::{repo_key, FileRead, Files};
-use super::super::matching::code_key;
 use super::ChangedFile;
 
 /// A line of the final commit: repository key, path and line.
 pub(super) type LineAt = (String, String, usize);
 
-/// The text of one changed file with its spacing evened out, and where each line starts in it.
+/// Add `line` to `text` without its spaces, and without a comma that stands before a closing
+/// bracket: a formatter adds one when it breaks a call. Where the line starts in `text`; `None`
+/// when it has no code.
+fn push_dense(text: &mut String, line: &str) -> Option<usize> {
+    let mut start = None;
+    for c in line.chars().filter(|c| !c.is_whitespace()) {
+        if matches!(c, ')' | ']' | '}') && text.ends_with(',') {
+            text.pop();
+        }
+        start = start.or(Some(text.len()));
+        text.push(c);
+    }
+    start
+}
+
+/// `code` as the search compares it.
+pub(super) fn dense(code: &str) -> String {
+    let mut out = String::new();
+    push_dense(&mut out, code);
+    out
+}
+
+/// `text` with its secrets masked, as the original report quotes code.
+pub(super) fn masked(text: &str) -> Cow<'_, str> {
+    crate::onboard::redact::redact_visible_for_client(text)
+}
+
+/// The text of one changed file as it is compared, and where each line starts in it.
 struct ChangedText<'a> {
     file: &'a ChangedFile,
     text: String,
@@ -23,15 +53,9 @@ impl<'a> ChangedText<'a> {
         let mut text = String::new();
         let mut lines = Vec::new();
         for (i, line) in whole.lines().enumerate() {
-            let line = code_key(line);
-            if line.is_empty() {
-                continue;
+            if let Some(start) = push_dense(&mut text, line) {
+                lines.push((start, i + 1));
             }
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            lines.push((text.len(), i + 1));
-            text.push_str(&line);
         }
         Self { file, text, lines }
     }
@@ -47,45 +71,90 @@ impl<'a> ChangedText<'a> {
             .map(|(at, found)| (line_of(at), line_of(at + found.len() - 1)))
             .collect()
     }
+
+    fn is_file(&self, repo: &str, path: &str) -> bool {
+        self.file.path == path && repo_key(&self.file.repo) == repo_key(repo)
+    }
 }
 
 /// The changed files of every repository, ready to be searched.
 pub(super) struct ChangedTexts<'a> {
     texts: Vec<ChangedText<'a>>,
-    /// Whether every changed file with source code was handed in with its text.
-    pub complete: bool,
+    /// The changed files with source code that were handed in without their text.
+    missing: Vec<&'a ChangedFile>,
 }
 
 impl<'a> ChangedTexts<'a> {
     pub(super) fn new(changed: &'a [ChangedFile], files: &Files) -> Self {
-        let mut complete = true;
+        let mut missing = Vec::new();
         let mut texts = Vec::new();
         for file in changed {
             let text = files
                 .get(&file.repo, &file.path)
                 .and_then(|f| f.text.as_deref());
             match text {
-                Some(text) => texts.push(ChangedText::new(file, text)),
-                None => complete &= file.read == FileRead::NotCode,
+                Some(text) => {
+                    texts.push(ChangedText::new(file, text));
+                    if let Cow::Owned(masked) = masked(text) {
+                        texts.push(ChangedText::new(file, &masked));
+                    }
+                }
+                None if file.read == FileRead::NotCode => {}
+                None => missing.push(file),
             }
         }
-        Self { texts, complete }
+        Self { texts, missing }
     }
 
-    /// The first changed file that has `code` (as [`code_key`] gives it) on lines other than
-    /// `known`.
-    pub(super) fn with_code(&self, code: &str, known: &[LineAt]) -> Option<&'a ChangedFile> {
-        let mut known_in: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
-        for (repo, path, line) in known {
-            known_in.entry((repo, path)).or_default().push(*line);
-        }
-        let has_it = |text: &&ChangedText| {
-            let repo = repo_key(&text.file.repo);
-            let known = known_in.get(&(repo.as_str(), text.file.path.as_str()));
-            text.spans(code).into_iter().any(|(first, last)| {
-                known.is_none_or(|known| !known.iter().any(|line| (first..=last).contains(line)))
+    /// Whether every changed file could be searched, or the one that `only` names.
+    pub(super) fn complete(&self, only: Option<(&str, &str)>) -> bool {
+        !self.missing.iter().any(|file| {
+            only.is_none_or(|(repo, path)| {
+                file.path == path && repo_key(&file.repo) == repo_key(repo)
             })
-        };
-        self.texts.iter().find(has_it).map(|text| text.file)
+        })
+    }
+
+    /// The first changed file that has `code` (as [`dense`] gives it) on lines other than
+    /// `known`, and the line. `only`: look in this one file.
+    pub(super) fn with_code(
+        &self,
+        code: &str,
+        known: &[LineAt],
+        only: Option<(&str, &str)>,
+    ) -> Option<(&'a ChangedFile, usize)> {
+        if code.is_empty() {
+            return None;
+        }
+        self.texts
+            .iter()
+            .filter(|text| only.is_none_or(|(repo, path)| text.is_file(repo, path)))
+            .find_map(|text| {
+                let known: Vec<usize> = known
+                    .iter()
+                    .filter(|(repo, path, _)| text.is_file(repo, path))
+                    .map(|(_, _, line)| *line)
+                    .collect();
+                text.spans(code)
+                    .into_iter()
+                    .find(|(first, last)| !known.iter().any(|l| (first..=last).contains(&l)))
+                    .map(|(first, _)| (text.file, first))
+            })
+    }
+
+    /// Whether `code` is in the changed file `path` within `reach` lines of `line`; anywhere in
+    /// it when `line` is 0.
+    pub(super) fn is_near(
+        &self,
+        code: &str,
+        (repo, path): (&str, &str),
+        line: usize,
+        reach: usize,
+    ) -> bool {
+        self.texts
+            .iter()
+            .filter(|text| text.is_file(repo, path))
+            .flat_map(|text| text.spans(code))
+            .any(|(first, last)| line == 0 || (first <= line + reach && line <= last + reach))
     }
 }

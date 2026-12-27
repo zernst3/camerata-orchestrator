@@ -124,6 +124,9 @@ fn status_counts(counts: &StatusCounts) -> Vec<Count> {
 /// Beside a status the owner corrected.
 const SET_BY_THE_REVIEWER: &str = "Set by the reviewer after reading the code.";
 
+/// Beside a dependency advisory.
+const ADVISORY: &str = "Dependency advisory.";
+
 /// How many commits the report is about, as the claim names them.
 #[must_use]
 pub fn commit_name(reviewed: &Reviewed) -> String {
@@ -136,6 +139,16 @@ pub fn commit_name(reviewed: &Reviewed) -> String {
 /// The sentence behind a status. A status the owner set has always one: the evidence often has
 /// no words for it.
 fn detail(problem: &ReviewedProblem, several: bool) -> String {
+    let said = status_detail(problem, several);
+    // It is on the list and not in the counts of the problems above it.
+    if problem.found.is_advisory() {
+        format!("{ADVISORY} {said}").trim_end().to_string()
+    } else {
+        said
+    }
+}
+
+fn status_detail(problem: &ReviewedProblem, several: bool) -> String {
     let from_evidence = evidence_detail(problem, several);
     let own_reason = problem.status == FixStatus::NotConfirmed || from_evidence.is_empty();
     if problem.corrected && own_reason {
@@ -242,7 +255,7 @@ fn remaining(facts: &Facts) -> Vec<String> {
                 "medium and low problems"
             ),
             o.fixed,
-            o.still_open + o.moved + o.regressed,
+            o.open(),
             o.not_confirmed
         ));
     }
@@ -282,6 +295,20 @@ fn remaining(facts: &Facts) -> Vec<String> {
             }
             .to_string(),
         );
+    }
+    let apart = facts.advisories();
+    if apart.total() > 0 {
+        out.push(format!(
+            "The original report lists {} separately: {} fixed, {} open and {} not confirmed.",
+            count(
+                apart.total(),
+                "dependency advisory",
+                "dependency advisories"
+            ),
+            apart.fixed,
+            apart.open(),
+            apart.not_confirmed
+        ));
     }
     out
 }

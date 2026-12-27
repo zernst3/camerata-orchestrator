@@ -16,7 +16,7 @@ use super::claim::{banned_in, claim};
 use super::facts::{Facts, SeverityCounts};
 use super::page::{build, commit_name, Names, Page, MAIN_ROWS};
 use super::review::Reviewed;
-use crate::reinspection::delivered::{DeliveredRows, Severity};
+use crate::reinspection::delivered::{DeliveredList, DeliveredRows, Severity};
 use crate::release_gate::text_style::{pdf_text, PdfText};
 
 /// The pages the claim and the counts may take. The annex comes after them.
@@ -216,23 +216,23 @@ fn rows_differ(reviewed: &Reviewed, delivered: &DeliveredRows, page: &Page) -> O
     if reviewed.verification.original.package != delivered.package {
         return Some("The statuses belong to another package than the one delivered.".to_string());
     }
-    let rows: Vec<(&str, Severity)> = delivered
+    let rows: Vec<(&str, Severity, DeliveredList)> = delivered
         .problems()
         .iter()
-        .map(|(head, _)| (head.id.0.as_str(), head.severity.counted()))
+        .map(|(head, _)| (head.id.0.as_str(), head.severity.counted(), head.list))
         .collect();
-    let given: Vec<(&str, Severity)> = reviewed
+    let given: Vec<(&str, Severity, DeliveredList)> = reviewed
         .problems
         .iter()
-        .map(|p| (p.found.row.0.as_str(), p.found.severity))
+        .map(|p| (p.found.row.0.as_str(), p.found.severity, p.found.list))
         .collect();
     if rows != given {
         return Some("The statuses are not about the rows that were delivered.".to_string());
     }
     let mut wanted: Vec<&str> = rows
         .iter()
-        .filter(|(_, severity)| severity.is_major())
-        .map(|(id, _)| *id)
+        .filter(|(_, severity, _)| severity.is_major())
+        .map(|(id, _, _)| *id)
         .collect();
     let mut on_page: Vec<&str> = page.problems.iter().map(|p| p.id.as_str()).collect();
     wanted.sort_unstable();

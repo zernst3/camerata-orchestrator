@@ -37,9 +37,10 @@ fn why(problem: &ProblemStatus) -> Why {
     problem.why().expect("a reason").1.clone()
 }
 
-fn same_code_in(path: &str) -> Why {
+fn same_code_in(path: &str, line: usize) -> Why {
     Why::SameCodeIn {
         path: path.to_string(),
+        line,
     }
 }
 
@@ -58,7 +59,7 @@ fn owner_may_settle(problem: &ProblemStatus) -> bool {
 fn a_line_that_moved_down_in_its_own_file_is_not_fixed() {
     let nine = "\n".repeat(9);
     let moved = gone_with(&format!("{nine}{NEW}\nother()\n  {SQL};\n")).only();
-    assert_eq!(why(&moved), same_code_in("src/a.ts"));
+    assert_eq!(why(&moved), same_code_in("src/a.ts", 12));
     assert!(owner_may_settle(&moved), "it was read and answered");
     let clean = gone_with(&format!("{nine}{NEW}\nother()\n")).only();
     assert_eq!(clean.status, FixStatus::Fixed);
@@ -68,7 +69,7 @@ fn a_line_that_moved_down_in_its_own_file_is_not_fixed() {
 fn code_over_several_lines_is_found_with_other_spacing() {
     let mut case = gone_with(&format!("{NEW}\nif (x) {{\n      run(\n  raw)\n}}\n"));
     case.delivered.rows[0].places[0].code = "run(\n    raw)".to_string();
-    assert_eq!(why(&case.only()), same_code_in("src/a.ts"));
+    assert_eq!(why(&case.only()), same_code_in("src/a.ts", 3));
 }
 
 #[test]
@@ -98,12 +99,12 @@ fn code_that_went_to_another_repository_is_not_fixed() {
     let pasted = gone_with(NEW).file_elsewhere("src/x.ts", SQL);
     assert_eq!(
         why(&pasted.only()),
-        same_code_in(&format!("{OTHER} src/x.ts"))
+        same_code_in(&format!("{OTHER} src/x.ts"), 1)
     );
     let removed = removed_with("clean(x)").file_elsewhere("src/x.ts", SQL);
     assert_eq!(
         why(&removed.only()),
-        same_code_in(&format!("{OTHER} src/x.ts"))
+        same_code_in(&format!("{OTHER} src/x.ts"), 1)
     );
     // Of the other repository, too, every changed file must have been read.
     let mut part = removed_with("clean(x)").file_elsewhere("src/x.ts", "clean(x)");

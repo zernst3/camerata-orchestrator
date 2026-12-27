@@ -1,6 +1,6 @@
 use super::*;
 use crate::reinspection::after_fixes::evidence::{FileRead, RulesUsed, Verdict};
-use crate::reinspection::after_fixes::fixture::{decided, place, row, Case};
+use crate::reinspection::after_fixes::fixture::{advisory, decided, place, row, Case};
 use crate::reinspection::after_fixes::review::{Action, ReviewEvent};
 use crate::reinspection::delivered::{RowId, Severity};
 
@@ -220,6 +220,35 @@ fn a_report_with_nothing_to_fix_does_not_say_that_everything_is_fixed() {
         page_of(&fixed).remaining,
         ["Every problem in the original report is fixed."]
     );
+}
+
+/// Four problems and one high advisory: the package says 4, and so does the report.
+#[test]
+fn dependency_advisories_are_counted_apart_as_in_the_package() {
+    let lock = ("package-lock.json", 0);
+    let high = row("d1", Severity::High, "DEP-AUDIT", lock, "left-pad@1.0.0");
+    let case = mixed().row(advisory(high));
+    let page = page_of(&case);
+    assert_eq!(page.original_counts, page_of(&mixed()).original_counts);
+    assert_eq!(page.original_counts[4].count, 4);
+    assert_eq!(page.major_counts, page_of(&mixed()).major_counts);
+    assert_eq!(
+        page.remaining[1..],
+        [
+            page_of(&mixed()).remaining[1].clone(),
+            "The original report lists 1 dependency advisory separately: 0 fixed, 0 open and 1 \
+             not confirmed."
+                .to_string()
+        ]
+    );
+    // It still has its status, and the reader sees what it is.
+    let listed = page.problems.iter().find(|p| p.id == "d1").expect("listed");
+    assert_eq!(listed.status, "Not confirmed");
+    assert_eq!(
+        listed.detail,
+        "Dependency advisory. The file was not read at the final commit."
+    );
+    assert_eq!(page.problems.len(), 4);
 }
 
 #[test]
