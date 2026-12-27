@@ -1063,8 +1063,9 @@ const EXPECTED_CORPUS_TEXTS: usize = 860;
 /// 33 since #1579: `body_limit_tests.rs` holds one (500 characters, to weigh a heavy finding).
 /// 34 since the texts that sound like a certificate: `client_wording_tests.rs` holds one ("Fix
 /// problem 4 first.").
-/// 35 since the package was held to the table: `tests/package_row_parity.rs` holds one.
-const EXPECTED_FIXTURE_TEXTS: usize = 35;
+/// 35 since the patched version of a dependency: `dep_audit/fixed_version_tests.rs` holds one.
+/// 36 since the package was held to the table: `tests/package_row_parity.rs` holds one.
+const EXPECTED_FIXTURE_TEXTS: usize = 36;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

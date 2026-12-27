@@ -1232,6 +1232,9 @@ fn an_em_dash_in_a_model_headline_never_reaches_the_flagged_here_note() {
 /// from the one shared list fails this test instead of passing it.
 const BOOKKEEPING_KEY_NAMES: [&str; 52] = [
     "fix-written-for",
+    // What an advisory says of the patched version of its own package.
+    "osv_affected_versions",
+    "osv_fixed_unknown",
     // #616: the library rule a finder-named id fits, and why.
     "rule_fit",
     "rule_fit_reason",
