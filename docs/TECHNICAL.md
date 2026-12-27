@@ -1777,7 +1777,11 @@ holds its own mark, because the finder's pieces wait in parallel. The job poll
 and `until_ms` (the poll's wall clock plus that). While it is present the live view
 (`ScanResults`) shows `provider_wait_line` ("Waiting on the provider's rate limit, retrying in
 3m", "Waiting out a provider overload, retrying in 45s") in place of the stall warning; once the
-poll serves none, the stall warning reads `idle_ms` as before. A stage waiting on a batch follows
+poll serves none, the stall warning reads `idle_ms` as before. While the job's deterministic progress has
+Semgrep `running`, `still_reading_line` (`cockpit/scan/banners_panels.rs`) stands in place of the warning
+for up to 20 minutes of silence: Semgrep prints its results only at the end, each check has 30 seconds
+for a file and nothing ends the whole run, so a longer silence reads as a stall again
+(`cockpit/scan/still_reading_tests.rs`). A stage waiting on a batch follows
 the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
 tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
 overload the stage paces like one. A wait for a network that is down, or after another server
@@ -3676,6 +3680,9 @@ into one row) looks exactly like a detection miss. Five guarantees were added on
   columns) and the PDF's data. Note that `also_matches` ALONE is not a complete
   record: an absorbed row sharing the primary's rule id leaves no `also_matches`
   entry, so `also_locations` is the field to read.
+  A source collapsed into a row is in `flagged_by` with its rule, tool, path, line and `site_id`,
+  the id every row is named by. Its key (`site_key`) is never in a file: it holds our own name for a
+  repository outside GitHub, which the text style check of the package refuses.
 - **The merge is KIND-AWARE** (W7). `primary_rank` was not, so a deterministic
   `ConventionObserved` row could outrank an AI-tier `Defect` and absorb it: a real
   violation deleted into a compliment. `kinds_merge_compatible` now forbids an
@@ -4823,8 +4830,14 @@ the same two tiers:
   word inside one of them is no hit and is not cut out. Files no row is about are in
   `json/inspection.json` too, which is where the check of a finished package reads the names: the
   dependency files that were checked (`dependency_files_checked`), the files that were not read
-  (`coverage.skipped_files`) and the ones a dependency note names (`dep_audit::files_named_in`). A
-  name counts up to the end of a word: `non_github/a` doesn't excuse `non_github/app`. The same word anywhere else still is, but
+  (`coverage.skipped_files`) and the ones a note names, which stand only in its sentence
+  (`files_in_notes::files_named_in`, over `coverage.dependency_gaps` and `summary.failed_passes`): the
+  manifests without a lockfile, the files that could not be copied, a requirements file with an
+  include that was not followed, and the files on which a check did not finish. A new note that names
+  files needs its sentence there. `client_wording::names_of_files` takes the same files from the
+  report, so shortening the name of a repository outside GitHub leaves a client's own folder
+  `non_github` alone. A name counts up to the end of a word: `non_github/a` doesn't excuse
+  `non_github/app`. The same word anywhere else still is, but
   for a problem number inside quotation marks, which quotes a text of the client's.
   `client_text::engine_words` builds the patterns of the check and of the cleaner from the same
   words, with any white space between them, so the check never stops an export for something the
@@ -4844,9 +4857,7 @@ the same two tiers:
   decided after that is asked about again when the next inspection finds it high by itself; so is a
   row that was high and decided, medium in the next inspection and high in the one after. A text
   that names a file no row is about, or one whose only row was ruled out, can lose the number in the
-  file's name or be refused; the reviewer can edit the text. A file that could not be copied for the
-  code tools is named only in the PDF and the workbook, so a name that reads like a word of ours
-  still stops the export there. Rows moved to a group of their own read "Reviewed and edited by the
+  file's name or be refused; the reviewer can edit the text. Rows moved to a group of their own read "Reviewed and edited by the
   reviewer, no decision made", though their text was not changed.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
@@ -6460,6 +6471,24 @@ package keeps today's words (`every_note_text`). The lines reach the PDF's
 "Not checked in full in this inspection" list and the workbook. Pinned by
 `release_gate/private_copy_note_repo_tests.rs`.
 
+What Semgrep did not finish is a note of its own (`UNFINISHED_CHECK_NOTE_TOOL`,
+`scan_tools/semgrep_gaps.rs`): a check that ran out of time or stopped on a file, and a file it
+could not read whole. Semgrep writes these only as notifications beside the results, and a file
+named there has no row, just as a clean one. Each check and reason is one sentence that names the
+check and up to ten files, for the client as well. On the workbook's Not checked sheet these notes
+have a kind of their own ("Check did not finish on every file", `ToolNoteKind::NotFinished`), since
+the tool did run. In a package of several repositories each line names its repository, as the
+private-copy notes do.
+
+A check that did not finish also marks the ledger entry of its rule in that repository
+(`RuleLedgerEntry::unfinished_check`, written by `note_unfinished_checks` in `routes/scan_jobs.rs`
+after the reconciliation). The rule ran, so the mark is no failed part and does not hold a release.
+But the rule was not checked in full there: it is never `verified_clean`, it is on the Not checked
+sheet with the check and the files as its reason, and no list or number of clean rules has it. A
+file that Semgrep could not read whole marks no rule, since that says nothing of a single one. A
+ledger saved before the mark was kept reads as before. Pinned by
+`release_gate/unfinished_check_tests.rs`.
+
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
 repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
 from the wire, and each row shows it between the tool and the message
@@ -6879,13 +6908,12 @@ key values, the client's own names that excuse a claim word), so a file, a folde
 record or a name that changed after the first pass has no answer and is swept. A new sweep whose
 answer depends on anything beside the file has to put it into `against` (`Sweeps::of`). The whole list of problems is kept, a file that could not be read included, so
 the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
-kept. Inside a pass the workbook is parsed once for the checks that read it
-(`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
+kept. The PDF's text is extracted once. The
 secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
 closed up: the second and third search now read only the strings that differ (`only_changed`). The
 judge is a test: `a_bad_package_is_refused_as_before_and_a_claim_is_only_named` holds the gate to the
 old path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
-pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
+pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
 commit they state. The framework claim check and the Framework references column of the Fix plan
@@ -6893,6 +6921,37 @@ came later and took it to 160 s; the check now keeps its answers like the other 
 word up in its lists (`FormsByFirstWord` in `crates/rules/src/frameworks/wording.rs`) in place of
 holding every word to every form, and the Fix plan takes the rows of a Fix from the layout
 (`Layout::rows_of_fix`) in place of searching every row for each Fix: 62 s.
+
+**Each file is read once and the checks run side by side (#1715).** `release_gate/reading.rs` gives
+every check of a pass the one parsed reading of each file (JSON, CSV rows, workbook cells). Inside a
+pass a file is recognised by where its bytes lie in memory; the next pass takes a reading over only
+for bytes with the same SHA-256. Bytes the pass does not know are read on the spot, so a check that is
+handed something else still reads what it was handed. A pass also remembers the texts in which a
+search found nothing, by the whole text, and does not search the same text again in the next file; a
+text with a hit is never remembered. `release_gate/side_by_side.rs` runs the checks on up to eight
+threads and lists their problems in the order the checks were added, whichever ends first. The
+workbook, the findings and the tables of a package are written side by side too. A new check goes in
+with `Checks::add` and reads a file with `json_of`, `csv_of` or the workbook readers of `archive.rs`.
+The numbers are in `docs/EXPORT_SPEED.md`.
+
+**Where an export is.** `export_progress::ExportsRunning` in the app state holds the step of each
+running export, by project and by the saved inspection's own id, never by "the latest": that is another
+inspection as soon as a new one is saved.
+`GET /api/projects/:id/product-export/progress?inspection=<id>` answers
+`{ "inspection": <the id it is about>, "running": <the step, or null when none runs> }`; without
+`inspection` it is about the latest and names its id. The app gives each export a name
+(`export=<name>` on both routes), so that two windows exporting the same inspection each hear of their
+own. The gate's long work runs in `beside_the_runtime`, so the server answers while it goes on. The
+words of a step are in `crates/ui-core/src/export_progress.rs`.
+
+The export names its inspection once, when it begins, and the package is recorded on that one: another
+can be the latest by the time it ends.
+
+The app and not the panel holds a running export and what the last one said
+(`crates/ui/src/cockpit/scan/running_export.rs`), by the same id: the export goes on when the screen is
+left, a refusal stays under the inspection it was about, and a new inspection starts with an empty
+panel. A refusal also makes the panel on the screen read the gate again, whichever panel began the
+export.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -8875,8 +8934,9 @@ a title each (`are_two_problems`, section 6l).
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
 place departs to another accepted way. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
-that such a problem was cited to (`has_departing_finder_row`). The engine's row and a named fault are
-never one row, wherever they stand, because the row is a deviation and would cap the fault at medium.
+that such a problem was cited to (`has_departing_finder_row`). The engine's row and a problem
+that the finder wrote are never one row, wherever they stand (`is_the_finders_problem`): the row has the
+engine's text, a deviation's ceiling at medium, and a ruling on the standard removes it (`resolve`).
 
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
@@ -11322,9 +11382,13 @@ model at one line. Two rows collapse only when all of these hold:
    place too. Two problems that the finder wrote under two numbers and two titles are never one row
    (`are_two_problems`), also when a third row at the place could join each of them. Titles are compared
    without case, quote marks, repeated blanks and the punctuation around words, so one more full stop
-   makes no second problem. Neither is the engine's own row about a departing place
-   (`CONVENTION_PLACE_CAPTURE`) one with a fault that the rule's text names (`finder-named-fault`). Both
-   marks stay on the rows while other bookkeeping is held aside.
+   makes no second problem, a Chinese or Japanese one included. A word of nothing but signs is compared as
+   a whole: `'('` is not `')'`. Neither is the engine's own row about a departing place
+   (`CONVENTION_PLACE_CAPTURE`) one with a problem of the finder, nor with the row of a check that has
+   taken in a fault that the rule's text names (`finder-named-fault`). Only a problem under the rule that
+   speaks first for its group (`one_speaker.rs`) takes the engine's row in. When the engine's row and
+   the row of a check become one, the check's row is the one that stays. Both marks stay on the rows
+   while other bookkeeping is held aside.
    `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the

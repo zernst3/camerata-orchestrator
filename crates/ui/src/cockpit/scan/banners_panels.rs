@@ -281,6 +281,39 @@ pub(in crate::cockpit) fn local_checks_running(checks: Option<&DetProgressView>)
     checks.is_some_and(|c| c.done < c.total)
 }
 
+/// How long an inspection may be without progress before the live view says so.
+pub(in crate::cockpit) const STALL_AFTER_MS: u128 = 120_000;
+
+/// The longest that Semgrep is taken to be reading with nothing to show for it. It ends each check
+/// on each file by itself, but nothing ends the whole run, so a longer silence is told as one.
+const SEMGREP_MAY_READ_MS: u128 = 20 * 60 * 1_000;
+
+/// The live view's line for an inspection that is silent because Semgrep still reads: it writes
+/// its results only at the end, and large files take it minutes. `None` when it does not run, before
+/// the silence is long enough to be told and after longer than Semgrep can take: it may then be a
+/// stall.
+pub(in crate::cockpit) fn still_reading_line(
+    idle_ms: u128,
+    checks: Option<&DetProgressView>,
+) -> Option<String> {
+    // Over several repos a tool is named `owner/repo:semgrep`.
+    let reads = checks?.tools.iter().any(|t| {
+        t.status == "running"
+            && t.tool
+                .rsplit(':')
+                .next()
+                .is_some_and(|name| name == "semgrep")
+    });
+    let silent = idle_ms > STALL_AFTER_MS && idle_ms <= SEMGREP_MAY_READ_MS;
+    (reads && silent).then(|| {
+        format!(
+            "Semgrep is still reading large files. It shows its results at the end: nothing new \
+             for {}",
+            crate::cockpit::format_idle(idle_ms)
+        )
+    })
+}
+
 /// How far the job is. Before its number of passes is known there is no count to show ("0/0
 /// passes" would read as nothing going on). The line then says that the local checks are running,
 /// when they are (`local_checks`), and that the inspection has started otherwise; without an AI

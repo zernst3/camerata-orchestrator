@@ -4,11 +4,15 @@
 //! read whole counts as an unchecked one.
 
 use super::guard::{is_checked, is_cleaned};
+use super::python_text;
 use super::scope::{
     all_bindings, binding_above, has_word, is_constant_at, is_name, is_plain_parameter,
     list_of_loop, may_set, only_binding, takes_apart, Binding,
 };
-use super::text::{closing_bracket, code_chars, is_literal, operands, ways};
+use super::text::{
+    closing_bracket, code_chars, is_literal, operands, string_end, top_level,
+    values_with_the_text_before, ways, without_outer_brackets,
+};
 
 /// How many bindings a value is followed through.
 const STEPS: usize = 6;
@@ -52,6 +56,21 @@ pub(super) struct Place<'a> {
     pub(super) code: &'a [String],
 }
 
+impl Place<'_> {
+    pub(super) fn is_python(&self) -> bool {
+        self.path.ends_with(".py")
+    }
+
+    /// The values in a built text, each with the text in front of it, as the language reads it.
+    pub(super) fn operands(&self, expr: &str) -> Vec<(String, String)> {
+        if self.is_python() {
+            values_with_the_text_before(python_text::pieces(expr))
+        } else {
+            operands(expr)
+        }
+    }
+}
+
 /// Where `value`, which stands in line `idx` right after the text `before`, comes from.
 pub(super) fn of(
     place: Place<'_>,
@@ -85,7 +104,7 @@ fn follow_one(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin
     if value.is_empty() {
         return Origin::NotLimited;
     }
-    let parts = operands(value);
+    let parts = place.operands(value);
     let is_joined = parts.len() != 1 || parts[0].0 != value;
     if is_joined {
         return parts
@@ -120,7 +139,7 @@ fn follow_name(place: Place<'_>, idx: usize, name: &str, steps: usize) -> Origin
             };
             // Without `const`, any line of the file may set the name, so all of them are read.
             let is_read = |line: &String| {
-                !takes_apart(line, name) && (is_constant || line.trim_start().starts_with(name))
+                !takes_apart(line, name) && (is_constant || sets_the_name(line, name))
             };
             if !bindings.iter().all(|(line, _)| is_read(&code[*line]))
                 || (!is_constant && code.iter().any(|line| may_set(line, name)))
@@ -174,11 +193,11 @@ fn follow_list(place: Place<'_>, at: usize, list: &str, steps: usize) -> Origin 
 
 /// A literal, a number or a date: it holds no comma, quote or parenthesis of a user.
 fn is_harmless_kind(place: Place<'_>, value: &str) -> bool {
-    let Place { path, code } = place;
+    let code = place.code;
     if is_literal(value) {
         return true;
     }
-    let numbers: &[&str] = if path.ends_with(".py") {
+    let numbers: &[&str] = if place.is_python() {
         &["int", "float"]
     } else {
         &[
@@ -198,6 +217,82 @@ fn is_harmless_kind(place: Place<'_>, value: &str) -> bool {
     }) || [".toISOString()", ".isoformat()"]
         .iter()
         .any(|end| value.strip_suffix(end).is_some_and(is_one_term))
+}
+
+/// Whether `value` in Python code is written in the file: a literal, a number that the code made, a
+/// list of marks such as `", ".join(["%s"] * len(ids))`, or a name that the file sets once, to one
+/// of these. Stricter than [`of`]: nothing is held for it, so no check on the way counts.
+pub(super) fn is_fixed(place: Place<'_>, idx: usize, value: &str) -> bool {
+    is_fixed_within(place, idx, value, 2)
+}
+
+fn is_fixed_within(place: Place<'_>, idx: usize, value: &str, steps: usize) -> bool {
+    ways(value).iter().all(|way| {
+        let parts = place.operands(way);
+        if parts.len() != 1 || parts[0].0 != *way {
+            return !way.is_empty()
+                && parts
+                    .iter()
+                    .all(|(part, _)| is_fixed_within(place, idx, part, steps));
+        }
+        let is_length = way
+            .strip_prefix("len")
+            .is_some_and(|rest| closing_bracket(rest) == Some(rest.len().saturating_sub(1)))
+            && !is_made_here(place.code, "len");
+        if is_length || is_harmless_kind(place, way) || repeats_a_literal(way) {
+            return true;
+        }
+        if steps == 0 || !way.chars().all(is_name) {
+            return false;
+        }
+        // The name must be the one this line sees, and no parameter of the same name.
+        if !matches!(binding_above(place.code, idx, way), Binding::Set(..)) {
+            return false;
+        }
+        only_binding(place.code, way).is_some_and(|(at, bound)| {
+            sets_the_name(&place.code[at], way) && is_fixed_within(place, at, &bound, steps - 1)
+        })
+    })
+}
+
+/// Whether `line` gives `name` its whole value: `team.name = "a"` sets a part of a value that comes
+/// from elsewhere.
+fn sets_the_name(line: &str, name: &str) -> bool {
+    let left = line.split(['=', ':']).next().unwrap_or_default();
+    left.trim() == name
+}
+
+/// `",".join("?" for _ in ids)` and `", ".join(["%s"] * len(ids))`: only written text, repeated.
+fn repeats_a_literal(value: &str) -> bool {
+    let Some(at) = top_level(value)
+        .into_iter()
+        .map(|(at, _)| at)
+        .find(|at| value[*at..].starts_with(".join("))
+    else {
+        return false;
+    };
+    let open = at + ".join".len();
+    if !is_literal(&value[..at]) || closing_bracket(&value[open..]) != Some(value.len() - open - 1)
+    {
+        return false;
+    }
+    let list = without_outer_brackets(&value[open..]);
+    let whole = list
+        .strip_prefix('[')
+        .filter(|_| closing_bracket(list) == Some(list.len() - 1))
+        .map_or(list, |inner| &inner[..inner.len() - 1]);
+    // `["%s"] * n`: the literal alone in the brackets.
+    let first = match whole.strip_prefix('[') {
+        Some(inner) => closing_bracket(whole).map(|end| (&inner[..end - 1], &whole[end + 1..])),
+        None => string_end(whole, false).map(|end| (&whole[..end], &whole[end..])),
+    };
+    first.is_some_and(|(literal, rest)| {
+        let rest = rest.trim_start();
+        literal.starts_with(['"', '\''])
+            && is_literal(literal)
+            && (rest.starts_with('*') || rest.starts_with("for "))
+            && !rest.contains('+')
+    })
 }
 
 /// Whether the file gives the name of a built-in function a meaning of its own.

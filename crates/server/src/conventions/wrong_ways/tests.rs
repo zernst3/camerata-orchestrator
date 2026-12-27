@@ -287,6 +287,20 @@ fn the_row_for_the_app_stays_while_a_place_is_left_that_nobody_reports() {
     counted.options[2] = way("lost", 3, &[("b.ts", 9)]);
     let row = row_for_the_app(app.clone(), &counted, &[of(9, "ACME-MAIL-1")]);
     assert_eq!(row.map(|f| f.line), Some(9));
+    // A problem beyond the list tells of a place beyond it, never of a listed one. The wrong way is the
+    // only other one in use here, so a place that no way lists belongs to it.
+    c.options.remove(1);
+    c.options[1] = way("lost", 3, &[("b.ts", 9), ("b.ts", 20), ("b.ts", 30)]);
+    let left = |rows: &[Finding]| row_for_the_app(app.clone(), &c, rows).map(|f| f.line);
+    let beyond = [40, 50, 60].map(|line| of(line, "ACME-MAIL-1"));
+    assert_eq!(left(&beyond), Some(9), "nobody reports the listed places");
+    // Two problems on one line are one place.
+    let mut counted = c.clone();
+    counted.options[1] = way("lost", 3, &[("b.ts", 9)]);
+    let twice = [9, 40, 40].map(|line| of(line, "ACME-MAIL-1"));
+    assert!(row_for_the_app(app.clone(), &counted, &twice).is_some());
+    let each = [9, 40, 50].map(|line| of(line, "ACME-MAIL-1"));
+    assert!(row_for_the_app(app.clone(), &counted, &each).is_none());
     let mut noting = c.clone();
     noting.note_only = true;
     assert!(row_for_the_app(app.clone(), &noting, &[of(9, "ACME-MAIL-1")]).is_none());

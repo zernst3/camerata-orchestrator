@@ -81,6 +81,7 @@ use serde::Serialize;
 
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::ScanReport;
+use crate::release_gate::side_by_side::{side_by_side, Work};
 use crate::report_export::{
     category_for_finding, citation_for_finding, classify, client_headline_and_detail,
     effort_hours_bounds, finding_key, hedge_confidence, is_hedged, normalize_severity,
@@ -109,6 +110,30 @@ impl DispositionInFiles {
                 Self::Kind(kind)
             }
         })
+    }
+}
+
+/// A source that was collapsed into a row ([`crate::review_tree::FlaggedBy`]), as the files carry
+/// it. It is named by its [`crate::report_export::site_id`], as every row is: the key itself holds
+/// our own name of the repository and is never printed.
+#[derive(Debug, Clone, Serialize)]
+struct CollapsedSource {
+    rule_id: String,
+    tool: Option<String>,
+    site_id: String,
+    path: String,
+    line: usize,
+}
+
+impl CollapsedSource {
+    fn of(source: &crate::review_tree::FlaggedBy) -> Self {
+        Self {
+            rule_id: source.rule_id.clone(),
+            tool: source.tool.clone(),
+            site_id: crate::report_export::site_id(&source.site_key),
+            path: source.path.clone(),
+            line: source.line,
+        }
     }
 }
 
@@ -295,7 +320,7 @@ pub struct FindingRow {
     /// (`Finding::flagged_by`), each with its OWN path and line (amendment A1): a collapse never
     /// loses a location. Serialized into `json/inspection.json` and listed in the workbook's "Also found
     /// at" column when the source cited another line.
-    flagged_by: Vec<crate::review_tree::FlaggedBy>,
+    flagged_by: Vec<CollapsedSource>,
     /// The library rule each made-up id merged into this row (an absorbed site, a collapsed
     /// source or a demoted match) was fitted to, by made-up id (#742). Such a place counts under
     /// the library rule, as the made-up id's own rows do. Not exported: `json/inspection.json`
@@ -969,7 +994,7 @@ fn partition_rows_for(
             review_flags: crate::review_flags::flags_of(f).join(", "),
             held: held_reasons(f),
             also_locations: f.also_locations.clone(),
-            flagged_by: f.flagged_by.clone(),
+            flagged_by: f.flagged_by.iter().map(CollapsedSource::of).collect(),
             absorbed_fits: crate::rule_fit::absorbed_fits(f, &fits),
             site_count: places.at.len(),
             places,
@@ -1867,6 +1892,12 @@ pub(crate) fn counting_view(
 #[cfg(test)]
 pub(crate) fn reset_fix_folds() {
     subgroups::FIX_FOLDS.with(|n| n.set(0));
+}
+
+/// Count `folds` more on this thread, made by a thread that helped it (tests only).
+#[cfg(test)]
+pub(crate) fn add_fix_folds(folds: usize) {
+    subgroups::FIX_FOLDS.with(|n| n.set(n.get() + folds));
 }
 
 /// How many times this thread folded the Fixes since [`reset_fix_folds`] (tests only).
@@ -3641,7 +3672,11 @@ pub(crate) mod framework_item_builds {
     thread_local!(static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
     pub(super) fn count() {
-        BUILDS.with(|b| b.set(b.get() + 1));
+        add(1);
+    }
+
+    pub(crate) fn add(builds: usize) {
+        BUILDS.with(|b| b.set(b.get() + builds));
     }
 
     pub(crate) fn taken() -> usize {
@@ -3878,25 +3913,57 @@ pub fn build_csv_exports(
     corpus: Option<&camerata_rules::RuleSet>,
     opts: &ReportOptions,
 ) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
-    let json = build_json_exports(reviewed, corpus, opts)?;
-    let mut csv: Vec<(String, Vec<u8>)> = json
-        .into_iter()
-        .map(|(path, bytes)| {
+    csv_exports_of(
+        &build_json_exports(reviewed, corpus, opts)?,
+        reviewed,
+        corpus,
+        opts,
+    )
+}
+
+/// [`build_csv_exports`] of the `json` tables that are already built.
+fn csv_exports_of(
+    json: &[(String, Vec<u8>)],
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    opts: &ReportOptions,
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
+    type File = (String, Vec<u8>);
+    let mut files: Vec<Work<'_, anyhow::Result<File>>> = vec![Box::new(|| {
+        let tickets = tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?;
+        Ok((tickets::TICKETS_CSV.to_string(), tickets))
+    })];
+    for (path, bytes) in json {
+        files.push(Box::new(|| {
             // json/foo.json -> csv/foo.csv
             let name = path
                 .strip_prefix(JSON_DIR)
                 .and_then(|s| s.strip_suffix(".json"))
-                .unwrap_or(&path);
-            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                .unwrap_or(path);
+            let value: serde_json::Value = serde_json::from_slice(bytes)?;
             Ok((csv_path(name), json_array_to_csv(name, &value)?))
-        })
+        }));
+    }
+    let mut csv: Vec<_> = side_by_side(files)
+        .into_iter()
         .collect::<anyhow::Result<_>>()?;
-    // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
-    csv.push((
-        tickets::TICKETS_CSV.to_string(),
-        tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?,
-    ));
+    // The tickets are the last file of the folder.
+    csv.rotate_left(1);
     Ok(csv)
+}
+
+/// Every table of the package: [`build_csv_exports`], then [`build_json_exports`], with the JSON
+/// tables built once for both.
+pub(crate) fn build_table_exports(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    opts: &ReportOptions,
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    let json = build_json_exports(reviewed, corpus, opts)?;
+    let mut tables = csv_exports_of(&json, reviewed, corpus, opts)?;
+    tables.extend(json);
+    Ok(tables)
 }
 
 pub(crate) mod fix_lead;
@@ -6986,6 +7053,15 @@ mod tests {
         assert_eq!(sources[0]["path"], "src/orders.rs");
         assert_eq!(sources[0]["line"], 12, "the source keeps its own line");
         assert_eq!(sources[0]["tool"], "semgrep");
+        assert_eq!(
+            sources[0]["site_id"],
+            crate::report_export::site_id(&report.findings[0].flagged_by[0].site_key),
+            "the source is named as a row is"
+        );
+        assert!(
+            sources[0].get("site_key").is_none(),
+            "a key is never printed: {row}"
+        );
         assert_eq!(
             row["site_count"], 2,
             "the source's line is another place: {row}"

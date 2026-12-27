@@ -566,6 +566,58 @@ fn the_gate_refuses_a_dataset_that_is_not_a_json_array() {
     );
 }
 
+/// The files mark a row unsure that nobody decided: the claim that every unsure row is decided does
+/// not stand, whatever else the row says of itself. This is the recount's answer alone: the check
+/// compares numbers and no yes or no, and such a row is refused by [`super::needs_decision`].
+#[test]
+fn the_recount_holds_the_claim_that_every_unsure_row_is_decided_against_the_rows() {
+    let (mut entries, report) =
+        package_of_rows(vec![plain_row("SYN-A-1", "src/a.rs", 5, "medium")], &[]);
+    let claim = |entries: &BTreeMap<String, Vec<u8>>| {
+        let counted = super::counts_check::recount(entries, &report);
+        counted
+            .expect("it counts")
+            .review
+            .every_major_and_unsure_decided
+    };
+    assert!(report.counts.review.every_major_and_unsure_decided);
+    assert!(claim(&entries), "no row is unsure");
+    edit_json(&mut entries, "json/all-findings.json", |rows| {
+        assert_eq!(rows[0]["needs_review"], json!(false), "{rows}");
+        rows[0]["needs_review"] = json!(true);
+    });
+    assert!(!claim(&entries));
+}
+
+/// `json/inspection.json` holds only `null`, or another value that is no document: the whole gate
+/// answers, and says so in plain words.
+#[test]
+fn the_gate_refuses_an_inspection_file_that_holds_nothing() {
+    for (held, said) in [
+        ("null", "it holds nothing (`null`)"),
+        ("[]", "it has no fixes array"),
+        ("7", "it has no fixes array"),
+    ] {
+        let mut package = package_for(scan_report());
+        package.findings_json = held.as_bytes().to_vec();
+        let Err(ReleaseError::Blocked(refused)) = release(package) else {
+            panic!("{held}: the package must be refused");
+        };
+        let counts = refused
+            .report
+            .checks
+            .iter()
+            .find(|o| o.check == CheckId::Counts);
+        let problems = &counts.expect("the check ran").problems;
+        let is_said = |p: &&Problem| p.file == INSPECTION_JSON && p.message.contains(said);
+        assert_eq!(
+            problems.iter().filter(is_said).count(),
+            1,
+            "{held}: {problems:?}"
+        );
+    }
+}
+
 #[test]
 fn the_gate_refuses_a_missing_dataset() {
     let (mut entries, report) = consistent();

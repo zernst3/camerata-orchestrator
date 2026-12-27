@@ -307,6 +307,52 @@ async fn a_problem_of_another_rule_at_a_wrong_place_is_the_only_row_there() {
     }
 }
 
+/// The agent quotes the place that is always wrong and names a line near it. Lines of a model drift,
+/// so the quote decides: the place has one row, the agent's own, with the severity it gave.
+#[tokio::test]
+async fn a_problem_whose_line_is_off_is_the_only_row_at_the_wrong_place() {
+    for (line, filed_under, rated) in [
+        (5, RULE, "low"),
+        (4, RULE, "medium"),
+        (5, "SEC-TWO-1", "low"),
+        (4, "SEC-TWO-1", "critical"),
+    ] {
+        let what = format!("line {line}, {filed_under}, {rated}");
+        let mut corpus = corpus_of(RuleKind::DecisionWithFloor);
+        corpus.push(camerata_rules::bare_rule("SEC-TWO-1", "universal"));
+        let mut p = problem(1, "src/a.rs", line, rated, "fn item_6() { run(6); }");
+        p["title"] = json!("Anyone can cancel an order");
+        let of_the_other = if filed_under == RULE {
+            json!({"rule": "SEC-TWO-1", "answer": "clean", "places": [at(1)]})
+        } else {
+            json!({"rule": "SEC-TWO-1", "answer": "problems", "problems": [1]})
+        };
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![p],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "problems", "problems": [1],
+                       "options": a_mix_with_a_fault()}),
+                of_the_other,
+            ],
+        ));
+        let rules = [
+            AuditRule::new(RULE, "Check the login the central way."),
+            AuditRule::new("SEC-TWO-1", "Check the caller."),
+        ];
+        let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+            .await
+            .0;
+        let there: Vec<_> = rows.iter().filter(|f| f.line == 6).collect();
+        assert_eq!(there.len(), 1, "{what}: {there:?}");
+        assert_eq!(there[0].severity, rated, "{what}: {there:?}");
+        assert!(!there[0].needs_review, "{what}: {there:?}");
+        assert!(there[0].detail.contains("Anyone can cancel an order"));
+        assert!(rows.iter().all(|f| f.line != line), "{what}: {rows:?}");
+    }
+}
+
 /// Most of the code takes the way that is always wrong, and the one problem of the agent is filed under
 /// another rule. The report still says that the way is used at the other places.
 #[tokio::test]

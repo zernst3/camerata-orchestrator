@@ -1647,6 +1647,9 @@ pub async fn find_repo(
         crate::engine_discard::reason_of(f) == Some(crate::engine_discard::ACCEPTED_WAY)
     });
     let mut rows = kept;
+    // The line a model names can be off by a few. The quote decides, before the engine asks who already
+    // reports a place: else that place would have the model's row and the engine's own beside it.
+    crate::ai_audit::resolve_finding_lines(&mut rows, &model_files);
     for c in &conv.records {
         crate::conventions::give_way(&mut rows, c);
     }

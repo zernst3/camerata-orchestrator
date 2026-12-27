@@ -236,6 +236,12 @@ pub(crate) fn is_named_fault_of(row: &Finding, rule: &str) -> bool {
         .is_some_and(|r| same_rule(r, rule))
 }
 
+/// Whether the row holds a problem that the finder wrote: its own row, or the row of a check that is
+/// one with a fault the rule's text names. The engine's own row about a way is none.
+pub(crate) fn is_the_finders_problem(row: &Finding) -> bool {
+    !is_engine_departure(row) && (is_finder_row(row) || is_named_fault_of(row, &row.rule_id))
+}
+
 fn label_of<'a>(c: &'a RuleConvention, option: &'a str) -> &'a str {
     c.options
         .iter()
