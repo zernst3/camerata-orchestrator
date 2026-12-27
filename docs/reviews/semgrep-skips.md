@@ -29,9 +29,8 @@ refused because of the name of a client's folder.
   dash in front; Windows and old Mac line ends, a byte order mark, Latin-1, Python 2 and code with a
   mistake in one place. The planted fault was found in each. `RUN.JS` in capitals is not opened, and it is named.
 - *A file over our own size limit* gets no mark from this change. Coverage names it, as before.
-- *Marked although it was read:* only a file with a backslash in its name, on Linux (Later 4). An empty
-  file and a `.vue` file with no script are marked too when Semgrep did not open them. That is right
-  for the first look, since nobody read them.
+- *Marked although it was read:* I found no such case. A `.vue` file with no script is marked too. That
+  is right, since Semgrep did not open it.
 
 **2. The ignore file.** It can't reach the client's folder.
 
@@ -97,8 +96,9 @@ earlier commits in another form.)
    out by name when it takes too long, so that the rest is still checked.
 3. A folder named `.semgrepignore` in the client's repository: leave it out of the copy like the file of
    that name (`is_steering_file` looks at the last part of a path only).
-4. `files_with_code` turns `\` into `/` on every system. On Linux a file `back\slash.js` is then named as
-   not looked at, although it was. Only Windows needs it.
+4. `files_with_code` turns `\` into `/` on every system, and only Windows needs it. On Linux a file
+   `back\slash.js` in the copy would be named as not looked at, although it was. This is from reading
+   only: in the folder without git that I tried, such a file did not get into the copy.
 5. In the reason of a rule with several checks, name the files once.
 6. `--time` changes nothing in 1.185.0: the record has the same parts without it, and no test fails.
    Keep it if you like, but the comment says that it is needed.
