@@ -299,7 +299,7 @@ replaced; disregard it for current code.
 
 ## Switched-off parts (feature flags)
 
-`camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
+`camerata_api_types::features::Feature` names the parts with a switch. All are off by default but the comparison of an app with its server (`Feature::is_on_by_default`). `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>` only, where the exact value `true` means on and any other value means off: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
 
 Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
 
@@ -8267,12 +8267,20 @@ keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are
 The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
 `agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
 
-### The app compared with its server (off by default, #1776)
+### The app compared with its server (#1776)
 
-Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
-started with (`ModelsRecord::compare_app_and_server`). Design:
+A part of every inspection with the agent finder. `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false` switches
+it off. A run keeps the setting it started with (`ModelsRecord::compare_app_and_server`), and a run saved
+before the setting was recorded resumes without it. `camerata prove-rule` and `camerata repeatability` leave
+it out. Design:
 `docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
 what it shares with the app and its database in `crates/server/src/two_ends/`, the saved format in `crates/api-types/src/app_server.rs`.
+
+**Only where both ends are there.** Before the first repository is reviewed, `signs.rs` reads the code of
+all of them for a call of an app and for a server that answers one. Without both, no list is asked for and
+nothing is compared: the run costs and says what it does with the comparison off, but for one calm line for
+the operator. The signs are set wide, because one too many costs a list and one too few leaves an app
+uncompared. The estimates ask the same question (`Compares::for_code`).
 
 **The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
@@ -8330,8 +8338,7 @@ server that changes or ignores it by itself (ASP.NET Core, Go).
 converter would explain them all. What the app sends and what it reads are two kinds (`Ends::kind`), and
 two servers never share a row (`Ends::other_end`). The row lists every call on a line of its own with its
 names in both spellings and both places (`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest
-severity of them, and says once which calls have a server that was worked out. Each stays a difference of its
-own in the saved comparison.
+severity of them. Each stays a difference of its own in the saved comparison.
 
 **A decision about such a row covers its calls and no other.** `Finding::all_calls` holds the app's other
 end with the kind, every call, and a fingerprint of all calls without their lines. These stand for the path
@@ -8357,7 +8364,13 @@ calls that could not be compared. The answers are stored under `finder_app-serve
 and a call that fails is a failed part of the run.
 
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
-code that names both places and takes no side. One missing address that several calls use is one problem
+code that names both places and takes no side. A name that the other side has at another level (`items` and
+`data.items`) is never called missing: `fields.rs` notes where it stands (`Difference::other_level`), and
+`rows/level.rs` says that one of the two sides has to change its level. When the name stands in several places, or the
+inside of an answer is not shown, the row says what each side has and asks for one real answer first. The fix
+of a wrong method names the one method that does the work of the call (`methods.rs`), or says that none does.
+That a server was worked out from the other calls is no part of the text: the operator has it in the saved
+comparison (`Difference::worked_out_from`). One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
 counts it. A confirmed difference always keeps a row of its own. When the reviewer says that a row of the
 inspection reports the same thing (`covered_by`), or one stands at the same place (`rows/about.rs`), both
@@ -8367,7 +8380,8 @@ is in `second_look.already_reported`.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
-never as clean. That is no failed part: it does not make the run incomplete and does not hold the
+never as clean. A call to a server that is not part of the inspection is counted and leaves nothing open,
+as long as every list is whole. What stays open is no failed part: it does not make the run incomplete and does not hold the
 release. The operator gets a line with the counts and one for each difference that has no row of its
 own ("agrees", reported by another row, or "differs, not confirmed", with place and reason), as notes
 of the run. The message in
@@ -11969,10 +11983,15 @@ name alone: no model reads the rule's text for it, so the check of step 2 does n
 
 **Step 2, the rule fit judge** (`rule_fit::judge`, stage `rule-fit`). For each id the engine did not
 settle, a model is shown the id, its category, up to 3 of its findings (headline 200 characters,
-explanation 400) and a **shortlist** of at most 8 library rules (`shortlist`: the allowed rules that
-share at least one word with the id or those headlines, most shared words first, then the rules of
-the rows' own category; each with its id, title and summary. The category only orders the list: it
-is worked out from a rule's id alone, too coarse to keep a rule from a judge who reads the rule). An id whose shortlist is empty is recorded as no fit by the engine and no call
+explanation 400) and a **shortlist** of at most 8 library rules (`shortlist.rs`: the allowed rules whose
+words fit the id and those headlines best, then the rules of the rows' own category; each with its id,
+title and summary. The category only orders the list: it is worked out from a rule's id alone, too coarse
+to keep a rule from a judge who reads the rule). The words are those of the rule's whole text and of the
+names it had before rules were merged: a title says how it should be, a finding says what is wrong, and
+the two often share no word. A word few rules use counts more. A rule that a sample finding names has a place
+on the list, and so has `ARCH-APP-SERVER-AGREE-1` where the inspection checks it, because such a fault is
+told in the app's own words. `crates/cli/tests/rule_fit_list.rs` measures on the made-up cases of
+`camerata prove-rule` which rules the judge is not shown for their own faults. An id whose shortlist is empty is recorded as no fit by the engine and no call
 is made for it. The judge answers, for each id, one of the listed rule ids or `null`, with one
 sentence. That answer is only a **proposal**: it was made from a title and a summary, and only a
 rule's full text says what the rule does not call a fault. Its prompt says a rule that is only related, about the same technology, or the closest of

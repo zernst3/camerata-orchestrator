@@ -1,6 +1,6 @@
 //! Version 1 from a new project to the client package, over the real router, with every part of
-//! [`crate::feature_gate::Feature`] switched off as the installed app has them. (A test's own
-//! [`AppState`] has them on, so the walk switches them off itself.) No address the walk calls may
+//! [`crate::feature_gate::Feature`] switched as the installed app has them: off, but for the ones that
+//! are on by default. (A test's own [`AppState`] has all on, so the walk switches them itself.) No address the walk calls may
 //! answer with the switched-off refusal, and each one does its work.
 
 use axum::body::Body;
@@ -38,14 +38,16 @@ async fn library_option(rule: &str, option: &str) -> camerata_rules::RuleOption 
     found.expect("an option of the rule").clone()
 }
 
-/// The rig's fake model and fixture repository, and the server state with every part off.
+/// The rig's fake model and fixture repository, and the server state with every part off that is
+/// off by default.
 pub(crate) fn rig_with_every_part_off() -> (AppRig, AppState) {
     // No stage is called "none": nothing is down.
     let rig = app_rig("drop:none", false);
     let mut state = rig.state.clone();
     state.feature_flags = FeatureFlags::default();
     for feature in Feature::ALL {
-        assert!(!state.feature_flags.is_on(feature), "{feature:?}");
+        let on = feature.is_on_by_default();
+        assert_eq!(state.feature_flags.is_on(feature), on, "{feature:?}");
     }
     (rig, state)
 }

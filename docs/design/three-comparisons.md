@@ -20,7 +20,7 @@ They come from three branches that started at the same commit (`76f859f1a`): `cl
 
 All are off by default. No config file can turn one on.
 
-**Off means off.** `crates/cli/tests/both_comparisons_off.rs` runs whole inspections with all seven switches off, the two older ones included. It holds them byte for byte to two files:
+**Off means off.** `crates/cli/tests/both_comparisons_off.rs` runs whole inspections with all seven switches off, the two older ones included. (The older comparison of an app with its server is on by default since 2026-12-27; the test switches it off.) It holds them byte for byte to two files:
 
 - `both-comparisons-off.txt` is feat's own file, unchanged: the saved report and every prompt.
 - `comparisons-off-stored.txt` is new and was **written by feat's code**, not by this branch: the run's record, its estimate, the names of its files and the key of every stored answer. Feat has since changed what a run records and how it estimates, so feat's code at `8a91e998c` wrote the file again.
