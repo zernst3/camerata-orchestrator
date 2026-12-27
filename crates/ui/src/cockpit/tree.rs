@@ -1601,6 +1601,20 @@ pub(crate) fn TreeHost(
             .unwrap_or_default()
     };
 
+    // A jump asks the server for its row first, so it can land late. A reviewer who has moved the
+    // cursor by then stays where they are: pulled back to the row, the next key would decide it.
+    let mut jumping = use_signal(|| None::<dioxus::core::Task>);
+    let drop_the_jump = use_callback(move |()| {
+        let late = jumping.write().take();
+        if let Some(late) = late {
+            late.cancel();
+            jump_origin.set(None);
+            if let Some(mut door) = door {
+                door.0.set(None);
+            }
+        }
+    });
+
     // A door from the export panel: open the site's place in the tree and focus it.
     use_effect({
         let api = api.clone();
@@ -1629,7 +1643,10 @@ pub(crate) fn TreeHost(
             }
             let api = api.clone();
             let mut door_slot = door.0;
-            spawn(async move {
+            if let Some(older) = jumping.write().take() {
+                older.cancel();
+            }
+            let jump = spawn(async move {
                 let idx = index.peek().clone();
                 match wanted {
                     Door::Node { id } => {
@@ -1683,7 +1700,9 @@ pub(crate) fn TreeHost(
                     }
                 }
                 door_slot.set(None);
+                jumping.set(None);
             });
+            jumping.set(Some(jump));
         }
     });
 
@@ -2354,6 +2373,12 @@ pub(crate) fn TreeHost(
         let Some(cmd) = tree_command(*focus.peek(), &key, mods, kind) else {
             return;
         };
+        if matches!(
+            cmd,
+            TreeCommand::Move(_) | TreeCommand::Open | TreeCommand::Close | TreeCommand::Enter
+        ) {
+            drop_the_jump.call(());
+        }
         match cmd {
             TreeCommand::Move(dir) => state.write().move_cursor(&idx, dir),
             TreeCommand::Open => {
@@ -2950,9 +2975,15 @@ pub(crate) fn TreeHost(
                     focus.set(next);
                 }
             },
-            on_toggle,
-            on_focus_node: move |id: String| state.write().focus_node(&id),
-            on_focus_site: move |(node, key): (String, String)| state.write().focus_site(&node, &key),
+            on_open,
+            on_focus_node: move |id: String| {
+                drop_the_jump.call(());
+                state.write().focus_node(&id);
+            },
+            on_focus_site: move |(node, key): (String, String)| {
+                drop_the_jump.call(());
+                state.write().focus_site(&node, &key);
+            },
             on_goto: goto,
             back_label: jump_origin.read().as_ref().map(|o| o.label()),
             on_back: go_back,

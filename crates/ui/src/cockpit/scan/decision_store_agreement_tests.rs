@@ -5,6 +5,7 @@
 //! takes it away, so nothing here depends on how long anything takes.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum07::extract::{Path, Query, State};
@@ -99,6 +100,9 @@ struct Server {
     store_answers: Arc<watch::Sender<bool>>,
     /// The same for the question which project is open.
     project_answers: Arc<watch::Sender<bool>>,
+    /// The same for the reads of the table's rows, and how many wait.
+    row_answers: Arc<watch::Sender<bool>>,
+    rows_waiting: Arc<AtomicUsize>,
 }
 
 impl Server {
@@ -131,6 +135,8 @@ impl Server {
             answers: Arc::new(watch::channel(true).0),
             store_answers: Arc::new(watch::channel(true).0),
             project_answers: Arc::new(watch::channel(true).0),
+            row_answers: Arc::new(watch::channel(true).0),
+            rows_waiting: Arc::default(),
         };
         let app = Router::new()
             .route("/api/onboard/draft", get(draft).post(|| async { "{}" }))
@@ -297,6 +303,10 @@ async fn review_part(
     Path((id, part)): Path<(String, String)>,
     asked: Query<BTreeMap<String, String>>,
 ) -> Review {
+    if part == "sites" && !*server.row_answers.borrow() {
+        server.rows_waiting.fetch_add(1, Ordering::SeqCst);
+        let _ = server.row_answers.subscribe().wait_for(|on| *on).await;
+    }
     server.with(|held| {
         held.reviewed.push(id);
         if held.gone {
@@ -939,11 +949,50 @@ async fn a_refused_export_with_a_hold_on_the_row_that_waits_shows_both() {
 async fn open_row(screen: &mut Mounted, line: usize) {
     review_stub::go_to(&screen.vdom, &key_of(line), RULE);
     let place = format!("src/a.rs:{line}");
+    // The table names every place it holds and the pane has its buttons for any row, so it is the
+    // row in hand that is waited for.
+    let in_hand = |row: &str| {
+        let class = row.split('"').next().unwrap_or_default();
+        class.starts_with("site-row") && class.ends_with(" focused") && row.contains(&place)
+    };
     screen
         .until("the row in the pane", |html| {
-            html.contains(CONFIRMED) && html.contains(&place)
+            html.contains(CONFIRMED) && html.split("<tr class=\"").skip(1).any(in_hand)
         })
         .await;
+}
+
+/// A jump asks the server for its row before it lands. A reviewer who has clicked something else
+/// meanwhile stays there: pulled back to the row, the next key would decide it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_jump_that_would_land_late_leaves_the_reviewer_where_they_clicked() {
+    use crate::cockpit::tree::BATCH_DEBT_NOW;
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    open_row(&mut screen, FIRST).await;
+
+    server.row_answers.send_replace(false);
+    review_stub::go_to(&screen.vdom, &key_of(SECOND), RULE);
+    let waiting = || server.rows_waiting.load(Ordering::SeqCst) > 0;
+    until_server(&mut screen, "the jump's read", waiting).await;
+    screen.click(&format!(
+        "node:{}",
+        camerata_ui_core::tree::dom_token(&group())
+    ));
+    screen
+        .until("the group in the pane", |html| {
+            html.contains(BATCH_DEBT_NOW)
+        })
+        .await;
+    server.row_answers.send_replace(true);
+    screen.pump(500).await;
+    let html = dioxus_ssr::render(&screen.vdom);
+    assert!(html.contains(BATCH_DEBT_NOW), "the group is left: {html}");
+
+    // The next jump lands.
+    open_row(&mut screen, SECOND).await;
 }
 
 /// Put the cursor on the row and press **Confirmed**.
