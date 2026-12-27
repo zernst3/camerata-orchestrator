@@ -12,6 +12,8 @@ pub(crate) struct DoBlock {
     /// The same in lower case on one line, with every quoted text.
     pub(super) text: String,
     pub(crate) statements: Vec<DoStatement>,
+    /// `body` may not be what PostgreSQL reads, because of its comments. See [`comments_mislead`].
+    pub(super) comments_mislead: bool,
 }
 
 /// One statement of a block.
@@ -46,13 +48,36 @@ impl DoBlock {
             let end = inside.len().saturating_sub(mark).max(mark);
             inside.get(mark..end)?.to_string()
         };
+        let comments_mislead = comments_mislead(&body);
         let body = strip_sql_comments(&body);
         Some(Self {
+            comments_mislead,
             text: one_line(&body),
             statements: Walk::default().through(&body),
             body,
         })
     }
+}
+
+/// Whether a text without its comments may differ from what PostgreSQL reads. A comment that opens
+/// inside another one ends later there, so what follows may be no code at all. And a comment
+/// between two halves of a word parts them, where [`strip_sql_comments`] joins them. A quoted text
+/// that looks like either counts too.
+fn comments_mislead(text: &str) -> bool {
+    let in_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut parts = text.split("/*").peekable();
+    let mut before = parts.next().and_then(|code| code.chars().next_back());
+    while let Some(part) = parts.next() {
+        let Some((_, code)) = part.split_once("*/") else {
+            // Nothing closes this comment before the next one opens.
+            return parts.peek().is_some();
+        };
+        if in_word(before) && in_word(code.chars().next()) {
+            return true;
+        }
+        before = code.chars().next_back().or(before);
+    }
+    false
 }
 
 impl DoStatement {
