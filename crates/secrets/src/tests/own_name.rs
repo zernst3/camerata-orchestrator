@@ -227,6 +227,154 @@ fn every_row_that_is_gone_has_its_reason() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A line with a host under `NAME`. Its key comes from a variable.
+const TIDES: &str =
+    "fetch(address, { headers: { 'x-harbour-key': HARBOUR_KEY, 'NAME': 'VALUE' } })";
+
+/// A host that ends in `ending`, with digits as [`host`] has them.
+fn host_in(ending: &str) -> String {
+    ["api-2024", "eu-west-1", "harbourtides", ending].join(".")
+}
+
+fn tides_row(name: &str, value: &str) -> bool {
+    let code = TIDES.replace("NAME", name).replace("VALUE", value);
+    assert!(was_a_row("src/a.ts", &code), "no row before: {code}");
+    is_a_row("src/a.ts", &code)
+}
+
+#[test]
+fn a_host_under_a_field_that_says_host_may_end_in_any_word() {
+    let names = [
+        "x-harbour-host",
+        "harbourHostname",
+        "domain",
+        "api_endpoint",
+    ];
+    let endings = [
+        "example",
+        "agency",
+        "store",
+        "world",
+        "travelersinsurance",
+        "eu",
+    ];
+    for name in names {
+        for ending in endings {
+            assert!(!tides_row(name, &host_in(ending)), "{name}: {ending}");
+        }
+    }
+    // `.example` is no real host, so it needs no more than the names that counted already.
+    assert!(!tides_row("server", &host_in("example")));
+    assert!(tides_row("server", &host_in("agency")));
+}
+
+#[test]
+fn what_only_stands_where_a_host_does_stays_a_row() {
+    let letters = "abcdefghijkmnpqrstuvwxyz23456789";
+    let key = body(24, letters, 51);
+    let host = host_in("agency");
+    let values = [
+        // A key, alone, with dots in it, or as a part of a host.
+        format!("hk_live_{key}"),
+        format!("hk.live.{key}"),
+        format!("hk.live.tides.{}", body(20, ALNUM, 42)),
+        host_in("Agency"),
+        host_in("agency9"),
+        host_in("ag9ncy"),
+        format!("{key}.harbour.agency"),
+        format!("{key}.harbour.example"),
+        // Short parts of a key, with a word at the end.
+        ["x7k2p9q4w1", "m3n8b5v6c2", "zxcvbnmq"].join("."),
+        // The same in parts so short that no part alone looks like one.
+        ["a1b2", "c3d4", "e5f6", "a7b8", "c9d0", "keeper"].join("."),
+        ["ab-12", "cd-34", "ef-56", "gh-78", "tides", "keeper"].join("."),
+        // More than a host.
+        format!("{host}."),
+        host.replacen('.', "..", 1),
+        // No ending of a host.
+        host_in(&"a".repeat(25)),
+        host_in("x"),
+    ];
+    let row = |value: &&String| !tides_row("x-harbour-host", value);
+    let quiet: Vec<&String> = values.iter().filter(row).collect();
+    assert!(quiet.is_empty(), "{quiet:#?}");
+}
+
+/// The pattern reads none of these today. Were it to, none would pass for a host.
+#[test]
+fn a_user_a_port_a_path_or_a_scheme_makes_more_than_a_host() {
+    use crate::own_name::{belongs_to_another_name, language::Language};
+    let is_left_out = |value: &str| {
+        let text = TIDES
+            .replace("NAME", "x-harbour-host")
+            .replace("VALUE", value);
+        let at = text.find(value).unwrap();
+        let mut language = Language::of(&text, Some("src/a.ts"));
+        belongs_to_another_name(&text, at..at + value.len(), &mut language)
+    };
+    let host = host_in("agency");
+    assert!(is_left_out(&host));
+    for value in [
+        format!("keeper:hunter2@{host}"),
+        format!("keeper@{host}"),
+        format!("https://{host}"),
+        format!("{host}:8443"),
+        format!("{host}/hunter2"),
+        format!("{host}?k=hunter2"),
+    ] {
+        assert!(!is_left_out(&value), "{value}");
+    }
+}
+
+#[test]
+fn a_name_that_only_looks_like_a_hosts_stays_a_row() {
+    for name in [
+        "ghostKey",
+        "ghost",
+        "domain_token",
+        "hostSecret",
+        "host_password",
+        "domains_of",
+        "hosted",
+        "endpointKey",
+        "tokenEndpoint",
+        "x-harbour-host-key",
+        "note",
+    ] {
+        assert!(tides_row(name, &host_in("agency")), "{name}");
+    }
+}
+
+#[test]
+fn a_real_key_beside_such_a_host_stays_a_row() {
+    for code in [
+        "{ 'x-harbour-key': 'SECRET', 'x-harbour-host': 'TIDES' }",
+        "{ 'x-harbour-host': 'TIDES', 'x-harbour-key': 'SECRET' }",
+        "{ apiKey: KEY, pw: 'hunter2', host: 'TIDES' }",
+        "{ apiKey: KEY ?? 'hunter2', host: 'TIDES' }",
+        "{ apiKey: KEY, host: 'TIDES' } // hunter2",
+        "{ apiKey: KEY, host: NAME || 'TIDES' }",
+    ] {
+        let code = code.replace("TIDES", &host_in("agency"));
+        assert!(was_a_row("src/a.ts", &code), "no row before: {code}");
+        assert!(is_a_row("src/a.ts", &code), "{code}");
+    }
+}
+
+/// Terraform reads the names of a host in its own way, which stays as it was but for `.example`.
+#[test]
+fn terraform_takes_no_longer_endings() {
+    use crate::own_name::is_host_of_its_name;
+    let before = "auth_domain = \"";
+    assert!(is_host_of_its_name(before, "tides.harbour.example"));
+    assert!(is_host_of_its_name(before, "tides.harbour.eu"));
+    assert!(!is_host_of_its_name(before, "tides.harbour.agency"));
+    assert!(!is_host_of_its_name(
+        "api_token = \"",
+        "tides.harbour.example"
+    ));
+}
+
 /// Values in which the credential, or a part of it, is written out in any language.
 const WRITTEN_OUT: &[&str] = &[
     "'hunter2'",
