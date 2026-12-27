@@ -546,6 +546,80 @@ async fn a_check_that_did_not_finish_is_a_gap_of_its_repository_in_every_file() 
     }
 }
 
+/// Two gaps of one rule at once: its check did not finish on a file, and the answer of its group
+/// review could be read only in part. The client reads the first one and not the second, which is
+/// for the reviewer: on the screen and in the package of their own.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_review_read_in_part_is_for_the_reviewer_and_an_unfinished_check_for_the_client() {
+    const FLAG: &str =
+        "The group review of this rule could be read only in part: 3 places stay as \
+                        they were grouped before";
+    const WHAT: &str =
+        "the Semgrep check taint-xss-js ran out of time and did not finish on src/z.ts";
+    let mut one = row(FLOOR_RULE, "src/a.rs", 4, "high");
+    one.detail = "The value is not checked.".to_string();
+    let t = triaged::triaged_with(vec![one], |report| {
+        report.provenance.audited_rule_ids = [FLOOR_RULE, CRITICAL_RULE].map(String::from).into();
+        let ledger = &mut report.ledger;
+        for (rule, found) in [(FLOOR_RULE, 1), (CRITICAL_RULE, 0)] {
+            let tier = RuleTier::ExternalTool;
+            ledger.record_rule(triaged::REPO, rule, tier, true, None, 2, found);
+            ledger.note_unfinished_check(rule, triaged::REPO, WHAT.to_string());
+        }
+        ledger.record_runner_notes(vec![format!(
+            "group review: the reply about the rule {FLOOR_RULE} (rule:{FLOOR_RULE}) could be read \
+             only in part. What could not be read was left out (a group without members); 3 of its \
+             3 site(s) keep the placement the grouping gave them"
+        )]);
+    })
+    .reopened(|report| {
+        let nodes = report["tree"]["nodes"].as_array_mut().unwrap();
+        let rule = nodes.iter_mut().find(|n| n["level"] == "rule").unwrap();
+        rule["flags"] = json!(["read_in_part:3"]);
+    });
+    assert!(t.get("/review/tree").await.to_string().contains(FLAG));
+    let key = t.row_at("src/a.rs").await.site_key;
+    t.decide(json!("site"), &key, "confirmed", "seen").await;
+
+    let client = t.package().await.unwrap();
+    let coverage: Value = serde_json::from_slice(&client["json/coverage.json"]).unwrap();
+    for rule in coverage.as_array().unwrap() {
+        assert_eq!(rule["not_fully_checked"], true, "{rule}");
+        assert_ne!(rule["result"], "clean", "{rule}");
+    }
+    assert_eq!(coverage.as_array().unwrap().len(), 2, "{coverage}");
+    let not_checked = triaged::sheet(&client, "Not checked");
+    let because = |rule: &str| {
+        let mut rows = not_checked.iter();
+        rows.any(|r| r.iter().any(|c| c == rule) && r.iter().any(|c| c.contains(WHAT)))
+    };
+    assert!(
+        because(FLOOR_RULE) && because(CRITICAL_RULE),
+        "{not_checked:#?}"
+    );
+    for name in client.keys() {
+        let text = triaged::text_of(&client, name).to_lowercase();
+        for word in [
+            "only in part",
+            "read_in_part",
+            "placement the grouping",
+            "grouped before",
+        ] {
+            assert!(!text.contains(word), "{word} in {name}");
+        }
+    }
+
+    // The package of the operator's own project.
+    t.state
+        .projects()
+        .set_client_engagement(&t.project_id, false, false)
+        .unwrap();
+    let own = t.package().await.unwrap();
+    let grouped = triaged::sheet(&own, "How problems were grouped");
+    assert!(grouped.iter().flatten().any(|c| c == FLAG), "{grouped:#?}");
+}
+
 /// Texts of the client's that read like a note of ours stay whole, a note of ours goes however its
 /// line wraps, and neither stops the export.
 #[tokio::test]
