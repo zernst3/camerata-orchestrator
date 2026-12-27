@@ -66,6 +66,8 @@ async def next_step(repair_id: int, step: Step, person: Mechanic, db: Db) -> Non
     if step.bill_cents is not None:
         repair.bill_cents = step.bill_cents * (100 - owner.discount_percent) // 100
         repair.billed_at = datetime.now(UTC)
+        amount = f"{repair.bill_cents / 100:.2f} {repair.currency}"
+        db.add(DiaryLine(repair_id=repair.id, line=f"bill set to {amount}", written_by=person.id))
     db.add(DiaryLine(repair_id=repair.id, line=step.line, written_by=person.id))
     if step.state == "ready":
         db.add(Letter(receiver=owner.email, subject=f"Repair {repair.tag}", body="Your machine is ready."))

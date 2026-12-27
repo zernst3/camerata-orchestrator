@@ -231,6 +231,7 @@ function Storm() {
   const [message, setMessage] = useState<string | null>(null);
   const send = useAction(async () => {
     if (!window.confirm("Send this text to all members now?")) return;
+    setMessage(null);
     const { people, failed } = await sendStormMessage(body);
     setMessage(failed === 0 ? `${people} people were told.` : `${failed} of ${people} texts were not sent.`);
   });
@@ -287,6 +288,7 @@ function PrintForm() {
   const [body, setBody] = useState("");
   const [done, setDone] = useState(false);
   const print = useAction(async () => {
+    setDone(false);
     await printList(name, body);
     setBody("");
     setDone(true);

@@ -12,6 +12,7 @@ export function BringFriend({ booking }: Props) {
   const [friend, setFriend] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
   const ask = useAction(async () => {
+    setAsked(null);
     await api.post(`/bookings/${booking.id}/friend`, { to: friend });
     setAsked(friend);
     setFriend("");

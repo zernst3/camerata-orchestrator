@@ -20,8 +20,8 @@ only when its planted cases are found in three real runs out of three and its tw
   questions of the comparison (#1776). Written by hand on December 23, 2026, for the same purpose.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
-- `twin-notes.md`: what the walk of each twin with every architecture rule found outside the
-  key's rules, with the reason it stays.
+- `twin-notes.md`: what the walk of each twin with every architecture rule, and since December 27,
+  2026 with every rule of the library, found outside the key's rules, with the reason it stays.
 - `shapes-to-plant.txt`: the shapes each rule still lacks (six shapes of each fault) and the
   planted cases payments, sign in and the app against its server still lack (twelve each). It
   must match the keys exactly and may only shrink.

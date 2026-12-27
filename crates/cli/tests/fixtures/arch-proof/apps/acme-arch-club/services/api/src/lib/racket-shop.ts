@@ -6,7 +6,7 @@ const TIMEOUT_MS = 6_000;
 export class RacketShop {
   readonly headers: Record<string, string> = { "X-Club-Key": config.PARTNER_KEY };
 
-  async get(path: string): Promise<any> {
+  async get(path: string): Promise<unknown> {
     const res = await fetch(new URL(path, config.PARTNER_URL), {
       headers: this.headers,
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -15,7 +15,7 @@ export class RacketShop {
     return res.json();
   }
 
-  async post(path: string, body: unknown): Promise<any> {
+  async post(path: string, body: unknown): Promise<unknown> {
     const res = await fetch(new URL(path, config.PARTNER_URL), {
       method: "POST",
       headers: { ...this.headers, "Content-Type": "application/json" },

@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import { one } from "./db.js";
 import { onError } from "./middleware/errors.js";
+import { ownPagesOnly } from "./middleware/own-pages.js";
 import { requireLogin } from "./middleware/session.js";
 import { shopTicket } from "./middleware/shop-ticket.js";
 import { authRoutes } from "./routes/auth.js";
@@ -55,6 +56,9 @@ app.get("/api/health", async (_req, res) => {
 // line that reads JSON.
 app.use("/api/events/paylane", paymentEventRoutes);
 app.use("/api/events/gifts", giftEventRoutes);
+
+// People are known by a cookie, so whatever changes something has to come from the club's own pages.
+app.use("/api", ownPagesOnly);
 
 app.use(express.json({ limit: "300kb" }));
 

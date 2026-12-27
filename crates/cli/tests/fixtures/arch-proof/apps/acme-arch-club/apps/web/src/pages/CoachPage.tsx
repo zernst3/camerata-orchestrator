@@ -71,6 +71,7 @@ function TellForm({ coach }: { coach: Coach }) {
   const [words, setWords] = useState("");
   const [told, setTold] = useState(false);
   const tell = useAction(async () => {
+    setTold(false);
     await api.post(`/coaches/${coach.id}/tell`, { to, subject, words });
     setTo("");
     setWords("");

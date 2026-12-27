@@ -11,23 +11,20 @@ export function InvoicePage() {
   return <InvoiceView key={id} id={id} />;
 }
 
+type Mail = { status: "waiting" | "sending" | "sent" } | { status: "failed"; message: string };
+
 function InvoiceView({ id }: { id: string }) {
   const { invoice, error } = useInvoice(id);
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [mail, setMail] = useState<Mail>({ status: "waiting" });
 
   async function send(invoiceId: string) {
-    if (sending) return;
-    setSending(true);
-    setSendError(null);
+    if (mail.status === "sending") return;
+    setMail({ status: "sending" });
     try {
       await sendInvoice(invoiceId);
-      setSent(true);
+      setMail({ status: "sent" });
     } catch (e) {
-      setSendError((e as Error).message);
-    } finally {
-      setSending(false);
+      setMail({ status: "failed", message: (e as Error).message });
     }
   }
 
@@ -51,16 +48,16 @@ function InvoiceView({ id }: { id: string }) {
         </tbody>
       </table>
       <p>Total {invoice.totalLabel}</p>
-      {sent && <p>Sent to {invoice.customer_email}.</p>}
-      {invoice.status === "draft" && !sent && (
+      {mail.status === "sent" && <p>Sent to {invoice.customer_email}.</p>}
+      {invoice.status === "draft" && mail.status !== "sent" && (
         <>
           <Link to={`/invoices/${invoice.id}/edit`}>Edit</Link>
-          <button type="button" disabled={sending} onClick={() => void send(invoice.id)}>
-            {sending ? "Sending" : `Send to ${invoice.customer_email}`}
+          <button type="button" disabled={mail.status === "sending"} onClick={() => void send(invoice.id)}>
+            {mail.status === "sending" ? "Sending" : `Send to ${invoice.customer_email}`}
           </button>
         </>
       )}
-      {sendError && <p className="error">{sendError}</p>}
+      {mail.status === "failed" && <p className="error">{mail.message}</p>}
     </article>
   );
 }

@@ -138,6 +138,7 @@ function InviteForm() {
   const [words, setWords] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
   const invite = useAction(async () => {
+    setAsked(null);
     await api.post("/family/invitations", { email, part, words });
     setAsked(email);
     setEmail("");

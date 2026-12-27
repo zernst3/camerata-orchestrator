@@ -91,7 +91,7 @@ Stays, the same in both apps:
 | ARCH-IDEMPOTENCY-KEYS-1 | `night.py`, `wholesale.py` | An order for a part carries its own reference and no key in the header. |
 | ARCH-BOUNDED-LIST-READS-1 | `night.py` | The greeting reads all owners of a mower at once. In the app this is beside a planted case. |
 | ARCH-BOUNDARY-VALIDATION-1 | `parts.py` | An order for a repair that does not exist is a 500. |
-| ARCH-NO-LEAKY-ERROR-DETAILS-1, ARCH-ERROR-REPORTING-1 | `main.py`, `night.py` | Errors go to the output of the container with their parameters, and nothing calls anybody. |
+| ARCH-ERROR-REPORTING-1 | `main.py`, `night.py` | Errors go to the output of the container, without the values of a query since December 27, 2026, and nothing calls anybody. |
 
 ## acme-arch-web, acme-arch-api and their twins
 
@@ -121,13 +121,42 @@ Stays, the same in both:
 | Process count | `ecosystem.config.cjs` | One process per core, each with its pools (10 and 3 connections); the database size is set where it runs. In the app the cluster line is a planted place. |
 | The admin link | `src/components/Nav.tsx` | The web app shows the team link from the user's role. The API checks the role in the twin; in the app this line is a planted place. |
 
-## What was added on December 27, 2026
+## The walk with every rule of the library on December 27, 2026
 
 The planted cases of `ARCH-DEPENDENCY-VERSIONS-FIXED-1` and `ARCH-MESSAGE-RECIPIENT-FIXED-1` brought new code into
 every app and its twin: lock files, a file with fixed Python versions, a loader for packages in the web app, a sign
 for the doors of the courts, a mail to a friend of a member or of a customer, a question to the shop and a tip that
-visitors of the workshop pass on. The new code was checked against the two rules and the rules of its app's key by
-the person who wrote it. Nobody has walked the twins with every rule since then.
+visitors of the workshop pass on. After that all five twins were walked once more, this time also with the rules
+that are not architecture rules: languages, frameworks, SQL, security, tests and pages. The walk was done by reading,
+by one reader who knew the keys, and no model was run on the apps. So it is weaker than a walk by someone who hasn't
+seen the keys, and it is no proof that the twins hold no fault. The new code was read with the architecture rules too
+and nothing was found in it.
+
+Fixed in the twin and in the app, unless the line says otherwise:
+
+| Rule | What was fixed |
+|---|---|
+| SEC-CSRF and the framework rules about it | The API, the shop, the workshop and the club refuse a request that changes something and comes from a page of another site. |
+| SQL-DB-INDEX-1, SQL-DB-INDEX-2 | Indexes for foreign keys and for frequent queries in all four databases. The front desk of the club finds a member by the last digits through an index on the number read from its end. |
+| SQL-PRIVILEGED-WRITE-AUDIT-1 | A new role in the API and in the club, a refund and a new status in the shop and a changed bill in the workshop are written down with the person who did it. |
+| Fixed values of a column | `family_payments.reason` of the club has a check. `outbox.kind` of the shop has one in the twin only, because a planted case of the app writes a kind that its worker doesn't know. |
+| SEC-SECRET-COMPARED-SAFELY-1 | The shop compares the secret of its timed jobs in constant time, in one place. |
+| JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1 | The club checks the answers of the shop next door. The helpers for the database keep `any` with a comment that says why. |
+| UI-STATE-SHAPE-1, UI-STABLE-LIST-KEYS-1 | In the web app and the club "saved" no longer stands beside an error, and a new invoice line keeps its key. |
+| UI-REACT-HOOKS-LINT-1 | The web app, the shop and the club have a linter with the rules for hooks. |
+| Headers of the pages | The shop and the club can't be shown in a frame, and the browser doesn't guess the type of a file. The workshop has the second one. |
+| ARCH-GRACEFUL-SHUTDOWN-1 | The API finishes its open requests before it stops. |
+| ARCH-REQUEST-LIMITS-1 | Twin only: the workshop counts a picture while it arrives. Looking at the size afterwards doesn't count as a limit. |
+| Other | The shop doesn't let the office set a price below its lowest one. The workshop keeps the values of a query out of its log. |
+
+Stays, the same in both:
+
+| Where | Why it stays |
+|---|---|
+| `db/schema.sql` of the API | One file that a person runs. How it reaches the live database isn't shown, so the rules about migrations have no answer here. |
+| The question and the mail to a friend in the shop, the tip of the workshop | No limit on how often one visitor sends them. No rule asks for one: the app writes the text or picks the receiver. |
+| The change of a product in the shop | The office's change of a price or a text isn't written to the log. It is the daily work of the office and gives nobody a right or money. |
+| The containers of the club | They run as root. No rule of the library asks for another user. |
 
 The lock files are the ones that npm and uv write for the manifests as they stand. `next` is still 15.1.3, see the
 table of the shop.

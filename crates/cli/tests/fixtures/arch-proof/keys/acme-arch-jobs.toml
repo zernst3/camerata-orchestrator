@@ -352,7 +352,7 @@ places = [
   { file = "workshop/routes/machines.py", marker = "machine.picture = await photo.read()" },
   { file = "deploy/compose.yml", marker = "ports: [\"443:8443\"]" },
 ]
-twin = [{ file = "workshop/routes/machines.py", marker = "if photo.size is None or photo.size > 8_000_000:" }]
+twin = [{ file = "workshop/routes/machines.py", marker = "if len(picture) > LARGEST_PICTURE:" }]
 
 [[case]]
 id = "jobs-quiet-sign-in-tries"

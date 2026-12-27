@@ -141,7 +141,7 @@ expect = "finding"
 shape = "plain"
 note = "The desk's search reads the column mobile. The migrations have only phone."
 places = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, mobile from members" }]
-twin = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, phone from members where phone like" }]
+twin = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, phone from members where reverse(phone) like" }]
 
 [[case]]
 id = "club-court-slot-column"

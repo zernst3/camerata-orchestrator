@@ -2,7 +2,7 @@
   {
     "app": "acme-arch-club",
     "path": "services/api/src/routes/members.ts",
-    "code": "const members = await many(\"select id, name, mobile from members where mobile like '%' || $1 limit 20\", [digits]);",
+    "code": "const members = await many(\"select id, name, mobile from members where reverse(mobile) like reverse($1) || '%' limit 20\", [",
     "label": "ARCH-APP-DATABASE-AGREE-1",
     "severity": "medium",
     "title": "The search by phone number reads a column that does not exist",
