@@ -670,3 +670,19 @@ fn a_word_excused_by_the_names_of_one_file_is_still_found_with_the_names_of_anot
         assert_eq!(found(first, &named), []);
     }
 }
+
+/// A kept answer stands for the names it was found with. When `json/inspection.json` names other
+/// files in the next pass, the files that did not change are read again.
+#[test]
+fn an_answer_found_with_other_names_of_the_clients_files_is_not_taken() {
+    let text = json!(["Look at src/hw (problem 3) of the course."]).to_string();
+    let members = [Member::new("one.json", text.as_bytes())];
+    let sweeps = sweeps::Sweeps::default();
+    let found = |names: &ClientPaths| {
+        text_style::archive_problems(&members, None, &BTreeMap::new(), names, &sweeps).len()
+    };
+    let named = ClientPaths::of(["src/hw (problem 3)"]);
+    assert_eq!(found(&named), 0);
+    assert_eq!(found(&ClientPaths::default()), 1);
+    assert_eq!(found(&named), 0);
+}

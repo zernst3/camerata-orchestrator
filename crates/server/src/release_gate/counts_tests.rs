@@ -565,6 +565,29 @@ fn the_gate_refuses_a_dataset_that_is_not_a_json_array() {
     );
 }
 
+/// The files mark a row unsure that nobody decided: the claim that every unsure row is decided does
+/// not stand, whatever else the row says of itself.
+#[test]
+fn the_recount_holds_the_claim_that_every_unsure_row_is_decided_against_the_rows() {
+    let (mut entries, report) =
+        package_of_rows(vec![plain_row("SYN-A-1", "src/a.rs", 5, "medium")], &[]);
+    let claim = |entries: &BTreeMap<String, Vec<u8>>| {
+        let counted = super::counts_check::recount(entries, &report);
+        counted
+            .expect("it counts")
+            .review
+            .every_major_and_unsure_decided
+    };
+    assert!(report.counts.review.every_major_and_unsure_decided);
+    assert!(claim(&entries), "no row is unsure");
+    edit_json(&mut entries, "json/all-findings.json", |rows| {
+        assert_eq!(rows[0]["needs_review"], json!(false), "{rows}");
+        rows[0]["needs_review"] = json!(true);
+    });
+    assert!(!claim(&entries));
+    assert!(!counts_problems(&entries, &report).is_empty());
+}
+
 /// `json/inspection.json` holds only `null`, or another value that is no document: the whole gate
 /// answers, and says so in plain words.
 #[test]

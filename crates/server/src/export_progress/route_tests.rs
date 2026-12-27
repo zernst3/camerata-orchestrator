@@ -1,13 +1,30 @@
 //! The export route says where it is while it runs, to whoever asks (#1715).
 
+use std::convert::Infallible;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use axum::response::Response;
 use serde_json::{json, Value};
+use tokio::task::JoinHandle;
 use tower::ServiceExt;
 
+use crate::release_gate::export_size::decide;
 use crate::review_view::saved_inspection_tests::saved::Saved;
 
 const PROGRESS: &str = "product-export/progress";
+
+/// An export of the project of `saved`, begun as the app does.
+fn begin_export(saved: &Saved, query: &str) -> JoinHandle<Result<Response, Infallible>> {
+    let project = &saved.project_id;
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/projects/{project}/product-export?{query}"))
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .expect("a request");
+    tokio::spawn(saved.app.clone().oneshot(request))
+}
 
 /// An inspection with rows nobody has decided: the gate reads the whole package and refuses it.
 /// The export and the questions share the one thread of the server, so they are answered only
@@ -30,16 +47,7 @@ async fn ask_while_it_runs() {
         .to_string();
     let of_this_one = format!("{PROGRESS}?inspection={id}&export=mine");
 
-    let request = Request::builder()
-        .method("POST")
-        .uri(format!(
-            "/api/projects/{}/product-export?export=mine",
-            saved.project_id
-        ))
-        .header("content-type", "application/json")
-        .body(Body::from("{}"))
-        .expect("a request");
-    let export = tokio::spawn(saved.app.clone().oneshot(request));
+    let export = begin_export(&saved, "export=mine");
     let mut seen: Vec<Value> = Vec::new();
     let mut is_followed = false;
     while !export.is_finished() {
@@ -82,4 +90,47 @@ async fn ask_while_it_runs() {
     );
     let unknown = saved.read(&format!("{PROGRESS}?inspection=nobodys")).await;
     assert_eq!(unknown, json!({ "inspection": null, "running": null }));
+}
+
+/// A new inspection is saved while the package of the one before is made. The package belongs to
+/// the one it was made from, whether the request names it or means the latest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_package_is_recorded_on_the_inspection_it_was_made_from() {
+    if !camerata_test_env::typst_on_path() {
+        return;
+    }
+    for is_named in [true, false] {
+        let saved = Saved::in_memory(150);
+        let named = json!({ "client_name": "Example Client Ltd" });
+        saved.send("client-name", named).await;
+        decide(&saved, &[]);
+        let latest = || saved.state.inspections.latest(&saved.project_id);
+        let old = latest().expect("an inspection").id;
+        let query = format!("export=mine&inspection={old}");
+        let export = begin_export(&saved, if is_named { &query } else { "export=mine" });
+        let mut step = Value::Null;
+        while step != "writing_files" && step != "checking_package" {
+            assert!(!export.is_finished(), "it ended after {step}");
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            let asked = saved.read(&format!("{PROGRESS}?inspection={old}")).await;
+            step = asked["running"]["step"].clone();
+        }
+        saved.inspect_again();
+        assert!(!export.is_finished(), "it runs while the new one is saved");
+        let new = latest().expect("the new inspection").id;
+        assert_ne!(new, old);
+
+        let reply = export.await.expect("it ran").expect("a reply");
+        let status = reply.status();
+        let body = axum::body::to_bytes(reply.into_body(), usize::MAX).await;
+        let body = body.expect("a body");
+        let said = String::from_utf8_lossy(&body[..body.len().min(2_000)]);
+        assert_eq!(status, StatusCode::OK, "{said}");
+        let package = |id: &str| {
+            let entry = saved.state.inspections.get(&saved.project_id, id);
+            entry.expect("it is kept").package
+        };
+        assert!(package(&old).is_some(), "named: {is_named}");
+        assert!(package(&new).is_none(), "nobody exported it: {is_named}");
+    }
 }

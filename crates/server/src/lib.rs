@@ -5309,12 +5309,13 @@ async fn export_product(
         )
             .into_response();
     };
-    // Listed until this handler ends, however it ends, and by the inspection's own id: a new
-    // inspection is the latest from the moment it is saved, and this export is not its own.
-    let running = state
-        .inspections
-        .named(&id, q.id())
-        .map(|named| state.exports_running.begin(&id, &named.id, q.export_name()));
+    // Named once, here: a new inspection is the latest from the moment it is saved, and nothing of
+    // this export is its own.
+    let exported_id = state.inspections.named(&id, q.id()).map(|named| named.id);
+    // Listed until this handler ends, however it ends.
+    let running = exported_id
+        .as_deref()
+        .map(|it| state.exports_running.begin(&id, it, q.export_name()));
     let progress = running
         .as_ref()
         .map_or_else(crate::export_progress::Progress::none, |r| r.progress());
@@ -5329,7 +5330,8 @@ async fn export_product(
 
     // The inspection named (#790): an unknown id is refused with its one sentence. An earlier
     // inspection is exported again (#1189), and its package is recorded on it.
-    let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
+    let named = exported_id.as_deref().or(q.id());
+    let (report, earlier_id) = match exported_scan(&state, &id, named) {
         Ok(found) => found,
         Err(r) => return r,
     };
@@ -5402,18 +5404,13 @@ async fn export_product(
     };
     // Proof the gate ran, visible to the cockpit without reading the zip.
     let release_checks = released.report.check_names().join(", ");
-    // Remember what was delivered on the inspection it came from (hash and manifest). A failure
-    // to save never blocks the export the operator asked for.
-    let recorded = match earlier_id.as_deref() {
-        Some(entry) => state
-            .inspections
-            .set_package_of(&id, entry, released.package_record()),
-        None => state
-            .inspections
-            .set_package(&id, released.package_record()),
-    };
-    if let Err(e) = recorded {
-        tracing::warn!(project = %id, "could not record the delivered package: {e}");
+    // Remember what was delivered on the inspection it came from (hash and manifest), which need
+    // not be the latest any more. A failure to save never blocks the export the operator asked for.
+    if let Some(entry) = exported_id.as_deref() {
+        let package = released.package_record();
+        if let Err(e) = state.inspections.set_package_of(&id, entry, package) {
+            tracing::warn!(project = %id, "could not record the delivered package: {e}");
+        }
     }
     // A client package released from a saved run is recorded on that run (#646), as the command
     // line records its own export, so a later recheck seals the next version, not this one again.

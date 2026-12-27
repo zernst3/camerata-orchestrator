@@ -33,6 +33,26 @@ pub(crate) fn decided_after(
     change: impl FnOnce(&mut ScanReport),
 ) -> Decided {
     let saved = Saved::in_memory(findings);
+    decide(&saved, undecided);
+    let mut report = saved
+        .state
+        .get_last_scan(&saved.project_id)
+        .expect("an inspection");
+    change(&mut report);
+    let report = report.seal();
+    let reviewed =
+        crate::reviewed_for_export(&saved.state, &saved.project_id, &report, &HashMap::new())
+            .expect("a reviewed report");
+    assert_eq!(reviewed.report().repos.len(), REPOS);
+    Decided {
+        reviewed,
+        rules: crate::export_rules::test_support::bundled_rules().clone(),
+        options: super::tests::client_options(),
+    }
+}
+
+/// A decision on every row of the latest inspection but the `undecided` ones.
+pub(crate) fn decide(saved: &Saved, undecided: &[usize]) {
     let latest = saved
         .state
         .inspections
@@ -77,20 +97,5 @@ pub(crate) fn decided_after(
             .decisions
             .record_site(&saved.project_id, &of_row(i, row.site_key.clone()), ctx)
             .expect("a decision");
-    }
-    let mut report = saved
-        .state
-        .get_last_scan(&saved.project_id)
-        .unwrap_or(latest.report);
-    change(&mut report);
-    let report = report.seal();
-    let reviewed =
-        crate::reviewed_for_export(&saved.state, &saved.project_id, &report, &HashMap::new())
-            .expect("a reviewed report");
-    assert_eq!(reviewed.report().repos.len(), REPOS);
-    Decided {
-        reviewed,
-        rules: crate::export_rules::test_support::bundled_rules().clone(),
-        options: super::tests::client_options(),
     }
 }
