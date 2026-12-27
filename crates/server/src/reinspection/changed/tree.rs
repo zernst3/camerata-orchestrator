@@ -1,7 +1,7 @@
 //! The code of one commit: a folder that stands at it, read with the file filter of every
 //! inspection. The choice of the files and the run over them both read it here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,6 +9,7 @@ use crate::client_source::git;
 use crate::onboard::count::not_read_reasons;
 use crate::onboard::scope::RepoScope;
 use crate::reinspection::earlier::CommitId;
+use crate::repo_path_rule::{enclosing_root, not_root_reason};
 
 /// The code to read: any checkout of the repository that stands at the commit.
 #[derive(Debug, Clone)]
@@ -24,6 +25,10 @@ pub struct Tree {
 pub enum TreeRefused {
     #[error("The folder does not hold a Git repository with a commit.")]
     NoCommit,
+    /// Git names the paths from the root, so in a folder below it every changed path would read as
+    /// a file that no inspection reads.
+    #[error("{0}.")]
+    NotTheRoot(String),
     #[error("The folder is at the commit {found}, not at {}.", wanted.as_str())]
     OtherCommit { wanted: CommitId, found: String },
     #[error("The folder has changes that are not in the commit: {}.", listed(.0))]
@@ -47,13 +52,24 @@ fn listed(paths: &[String]) -> String {
 pub(crate) struct ReadTree {
     pub files: Vec<(String, String)>,
     not_read: HashMap<String, String>,
+    /// Every file of the commit.
+    in_commit: HashSet<String>,
 }
 
 impl ReadTree {
     /// Why an inspection does not read `path`, which is none of `files`.
     pub fn why_not_read(&self, path: &str) -> String {
-        let why = self.not_read.get(path).cloned();
-        why.unwrap_or_else(|| "The file is not there.".to_string())
+        if let Some(why) = self.not_read.get(path) {
+            return why.clone();
+        }
+        // The walk leaves some files out without a reason: lockfiles, links, a folder of build
+        // output. The commit tells whether the file is there, also when its name is not text.
+        let why = if self.in_commit.contains(path) {
+            "An inspection does not read this file."
+        } else {
+            "The commit does not hold this file."
+        };
+        why.to_string()
     }
 }
 
@@ -69,15 +85,25 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
             found: head,
         });
     }
+    match enclosing_root(&tree.folder).await {
+        Ok(None) => {}
+        Ok(Some(root)) => {
+            return Err(TreeRefused::NotTheRoot(not_root_reason(
+                &tree.folder,
+                &root,
+            )))
+        }
+        Err(why) => return Err(TreeRefused::Unreadable(why)),
+    }
     let (folder, excluded) = (tree.folder.clone(), tree.excluded.clone());
-    let (walk, not_committed, missing) = git::blocking_until_dropped(move |stop| {
+    let (walk, in_commit, not_committed, missing) = git::blocking_until_dropped(move |stop| {
         let walk =
             crate::onboard::read_local_repo_files(&folder, &excluded).map_err(|e| e.to_string())?;
-        let changed = not_committed(&folder, stop)?;
+        let (in_commit, changed) = compared_with_the_commit(&folder, stop)?;
         // A file that is missing from the folder cannot be told by the walk.
         let gone = |path: &&String| std::fs::symlink_metadata(folder.join(path)).is_err();
         let missing: Vec<String> = changed.iter().filter(gone).cloned().collect();
-        Ok::<_, String>((walk, changed, missing))
+        Ok::<_, String>((walk, in_commit, changed, missing))
     })
     .await
     .unwrap_or_else(|why| Err(format!("reading it stopped ({why})")))
@@ -103,22 +129,29 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
     Ok(ReadTree {
         not_read: not_read_reasons(&walk),
         files: walk.files,
+        in_commit,
     })
 }
 
-/// Every path of the working tree that differs from the commit, new files included. A file the
-/// index hides from the status (assume-unchanged, skip-worktree) counts as different, because
-/// nothing can vouch for it.
-fn not_committed(folder: &Path, stop: &AtomicBool) -> Result<Vec<String>, String> {
+/// Every file of the index, and every path of the working tree that differs from the commit, new
+/// files included. With no difference the index is the commit. A file the index hides from the
+/// status (assume-unchanged, skip-worktree) counts as different, because nothing can vouch for it.
+fn compared_with_the_commit(
+    folder: &Path,
+    stop: &AtomicBool,
+) -> Result<(HashSet<String>, Vec<String>), String> {
     let failed = |e: &dyn std::fmt::Debug| format!("its changes could not be listed ({e:?})");
     let repo = git::open_trusted(folder)?;
     let index = repo.index_or_empty().map_err(|e| failed(&e))?;
+    // A name that is not text reads the way the comparison of the commits writes it.
+    let name = |e: &gix::index::Entry| String::from_utf8_lossy(e.path(&index)).into_owned();
+    let in_commit = index.entries().iter().map(name).collect();
     let hidden = gix::index::entry::Flags::ASSUME_VALID | gix::index::entry::Flags::SKIP_WORKTREE;
     let mut paths: Vec<String> = index
         .entries()
         .iter()
         .filter(|e| e.flags.intersects(hidden))
-        .map(|e| e.path(&index).to_string())
+        .map(name)
         .collect();
     let status = repo
         .status(gix::progress::Discard)
@@ -134,5 +167,5 @@ fn not_committed(folder: &Path, stop: &AtomicBool) -> Result<Vec<String>, String
         }
         paths.push(item.map_err(|e| failed(&e))?.location().to_string());
     }
-    Ok(paths)
+    Ok((in_commit, paths))
 }

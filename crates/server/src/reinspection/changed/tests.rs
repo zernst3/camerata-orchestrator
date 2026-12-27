@@ -7,6 +7,9 @@ use crate::reinspection::delivered::{
 };
 use crate::test_git::{commit_all, git, init_repo, write_file};
 
+const NOT_IN_COMMIT: &str = "The commit does not hold this file.";
+const NOT_READ: &str = "An inspection does not read this file.";
+
 /// The registry's own limits: these repositories belong to no project.
 #[allow(clippy::disallowed_methods)]
 pub(super) fn limits() -> Limits {
@@ -219,13 +222,120 @@ async fn a_changed_file_no_inspection_reads_is_named_with_the_reason() {
         ]
     );
     for left in &choice.left_out {
-        assert_ne!(left.why, "The file is not there.", "{}", left.path);
+        assert_ne!(left.why, NOT_IN_COMMIT, "{}", left.path);
     }
     assert_eq!(
         choice.sentence(),
         "acme/app: no changes in files an inspection reads. Not read."
     );
     assert_eq!(choice.size.full_is_better(size::FULL_ABOVE_PERCENT), None);
+}
+
+/// The walk of the folder leaves these out without a reason of its own.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_is_there_is_never_said_to_be_missing() {
+    let repo = Repo::new("acme/app");
+    let root = repo.dir.path();
+    repo.put("Cargo.lock", "version = 4\n");
+    repo.put("yarn.lock", "# yarn lockfile v1\n");
+    repo.put("dist/app.js.map", "{\"version\": 3}\n");
+    repo.put("target/out.o", "binary");
+    std::fs::write(root.join("logo.png"), [137u8, 80, 78, 71, 13, 10]).unwrap();
+    std::fs::create_dir_all(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../src", root.join("node_modules/own")).unwrap();
+    // Only Linux takes a file name that is not text.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::OsStr::from_bytes(b"src/caf\xe9.rs");
+        std::fs::write(root.join(name), "fn x() {}\n").unwrap();
+    }
+    repo.commit();
+    let choice = repo.choose(&Purpose::ChangedCode).await;
+    let expected = if cfg!(target_os = "linux") { 7 } else { 6 };
+    let all: Vec<_> = choice.left_out.iter().map(|l| (&l.path, &l.why)).collect();
+    assert_eq!(all.len(), expected, "{all:?} {:?}", choice.files);
+    assert!(all.iter().all(|(_, why)| *why != NOT_IN_COMMIT), "{all:?}");
+    let own_words = all.iter().filter(|(_, why)| *why == NOT_READ).count();
+    assert!(own_words > 0, "{all:?}");
+}
+
+#[tokio::test]
+async fn a_changed_binary_file_is_listed_and_a_link_that_became_a_file_is_not_removed() {
+    let mut repo = Repo::new("acme/app");
+    let root = repo.dir.path().to_path_buf();
+    std::fs::write(root.join("data.bin"), [0u8, 1, 2]).unwrap();
+    repo.put("target.txt", "src/a.rs");
+    commit_all(&root, "a binary file");
+    // A link, written straight into the index so that every system can make it.
+    let blob = git(&root, &["hash-object", "-w", "target.txt"]);
+    let link = format!("120000,{blob},src/link.rs");
+    git(&root, &["update-index", "--add", "--cacheinfo", &link]);
+    git(&root, &["commit", "-q", "-m", "a link"]);
+    repo.earlier = CommitId::new(&git(&root, &["rev-parse", "HEAD"])).unwrap();
+
+    std::fs::write(root.join("data.bin"), [0u8, 1, 3]).unwrap();
+    repo.put("src/link.rs", "fn linked() {}\n");
+    repo.commit();
+    let choice = repo.choose(&Purpose::ChangedCode).await;
+    let left: Vec<_> = choice.left_out.iter().map(|l| l.path.as_str()).collect();
+    assert_eq!(left, ["data.bin"]);
+    let read: Vec<_> = choice.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(read, ["src/link.rs"]);
+    assert!(choice.removed.is_empty(), "{:?}", choice.removed);
+}
+
+#[tokio::test]
+async fn a_high_problem_and_an_absorbed_place_count_after_the_fixes() {
+    let repo = Repo::new("acme/app");
+    let mut merged = problem("acme/app", "src/b.rs", Severity::High);
+    let mut absorbed = merged.places[0].clone();
+    absorbed.role = PlaceRole::Absorbed;
+    absorbed.path = "src/d.rs".to_string();
+    merged.places.push(absorbed);
+    let holding = HoldingFiles::of(&[merged]);
+    let choice = repo.choose(&Purpose::AfterFixes(holding)).await;
+    let read: Vec<_> = choice.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(read, ["src/b.rs", "src/d.rs"]);
+}
+
+#[tokio::test]
+async fn a_folder_inside_the_repository_is_refused() {
+    let repo = Repo::new("acme/app");
+    repo.put("src/a.rs", "fn other() {}\n");
+    repo.commit();
+    let mut inside = repo.compared();
+    inside.folder.push("src");
+    let refused = choose(&[inside], &Purpose::ChangedCode, &limits()).await;
+    let why = refused.err().unwrap();
+    assert!(
+        matches!(
+            &why,
+            NotChosen::Folder {
+                why: TreeRefused::NotTheRoot(_),
+                ..
+            }
+        ),
+        "{why}"
+    );
+    assert!(why.to_string().contains("not its root"), "{why}");
+}
+
+/// `git status` says nothing about these, so nothing can vouch for what is in the folder.
+#[tokio::test]
+async fn a_file_hidden_from_the_status_is_refused() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let repo = Repo::new("acme/app");
+        git(repo.dir.path(), &["update-index", flag, "src/a.rs"]);
+        repo.put("src/a.rs", "fn edited() {}\n");
+        let refused = choose(&[repo.compared()], &Purpose::ChangedCode, &limits()).await;
+        let why = refused.err().unwrap().to_string();
+        assert!(
+            why.ends_with("not in the commit: src/a.rs."),
+            "{flag}: {why}"
+        );
+    }
 }
 
 #[tokio::test]
