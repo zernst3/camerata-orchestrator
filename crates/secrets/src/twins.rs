@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 
 use crate::firebase::{is_firebase_web_api_key, TwinContext};
 use crate::shapes::{prefix_of, SecretShape};
+use crate::state_path::is_state_path;
 
 /// Why a match is NOT a secret (left readable, never a gate failure).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -49,6 +50,9 @@ pub enum Twin {
     /// The ciphertext of a sealed secret: a long base64 value under `encryptedData` in a
     /// `kind: SealedSecret` document. Encrypted for committing, so it is not a credential.
     SealedCiphertext,
+    /// The `key` of a Terraform state backend: the path of the state file in its bucket
+    /// ([`crate::state_path`]).
+    TerraformStatePath,
 }
 
 impl Twin {
@@ -68,6 +72,7 @@ impl Twin {
                 | Twin::BlockHeaderLabel
                 | Twin::ModulePath
                 | Twin::SealedCiphertext
+                | Twin::TerraformStatePath
         )
     }
 }
@@ -79,8 +84,8 @@ impl Twin {
     /// Allowed because the value is public by design or is not a value at all: a Supabase `anon`
     /// or `authenticated` JWT, a publishable key, a Firebase web API key, an environment variable
     /// name, a path, a readable name, a label, a module path, a template token, an already
-    /// redacted form, a PEM header with no key material, and a sealed secret's ciphertext
-    /// (encrypted for committing). A placeholder word (`sk_live_your_key_here`) is allowed too
+    /// redacted form, a PEM header with no key material, the path of a Terraform state file and a
+    /// sealed secret's ciphertext (encrypted for committing). A placeholder word (`sk_live_your_key_here`) is allowed too
     /// when it is delimited or the body is single-case (the client path checks that, see
     /// [`crate::SecretMatch::is_client_visible_secret`]): it is a fake by its own spelling, and
     /// the placeholder is the documented way to show a key slot without a key.
@@ -106,7 +111,8 @@ impl Twin {
             | Twin::QualifiedLabelName
             | Twin::BlockHeaderLabel
             | Twin::ModulePath
-            | Twin::SealedCiphertext => true,
+            | Twin::SealedCiphertext
+            | Twin::TerraformStatePath => true,
         }
     }
 }
@@ -347,7 +353,7 @@ fn is_name_separator(c: char) -> bool {
 }
 
 /// One word of a readable name: all lowercase, all uppercase or Capitalized (digits tolerated).
-fn is_name_word(segment: &str) -> bool {
+pub(crate) fn is_name_word(segment: &str) -> bool {
     let mut letters = segment.chars().filter(char::is_ascii_alphabetic);
     let Some(first) = letters.next() else {
         return !segment.is_empty();
@@ -838,6 +844,12 @@ pub(crate) fn classify(
     }
     if shape == SecretShape::NamedSecretLiteral && is_block_header_label(value, context) {
         return Some(Twin::BlockHeaderLabel);
+    }
+    if shape == SecretShape::NamedSecretLiteral
+        && !names_a_passphrase_holder(&identifier_head(before_value, context))
+        && is_state_path(value, before_value, context)
+    {
+        return Some(Twin::TerraformStatePath);
     }
     if shape == SecretShape::BasicAuthCredential && value.bytes().all(|b| b.is_ascii_lowercase()) {
         // `Authorization: Basic authentication ...` is prose; a real credential is not one word.

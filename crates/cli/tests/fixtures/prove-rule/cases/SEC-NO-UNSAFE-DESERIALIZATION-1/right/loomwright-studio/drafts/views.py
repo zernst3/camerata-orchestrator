@@ -1,4 +1,7 @@
-"""The pages where weavers keep their drafts and see how the cloth will look."""
+"""The pages where weavers keep their drafts and see how the cloth will look.
+
+The office makes an account in the admin for each weaver who rents a loom. Nobody signs up here.
+"""
 
 import hashlib
 import json

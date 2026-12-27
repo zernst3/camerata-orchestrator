@@ -19,6 +19,7 @@ pool.on("error", (error) => console.error("database connection lost", error.name
 
 const regions = ["north", "east", "south", "west"] as const;
 const PAGE_SIZE = 20;
+const LARGEST_GROUP = 40;
 const LAST_PAGE = 100;
 
 interface FreeHut {
@@ -81,6 +82,8 @@ app.get("/healthz", (c) => c.json({ status: "ok" }));
 app.get("/", async (c) => {
   const night = nightFrom(c.req.query("night"));
   const region = regions.find((known) => known === c.req.query("region")) ?? null;
+  const people = Number.parseInt(c.req.query("group") ?? "1", 10);
+  const group = people >= 1 && people <= LARGEST_GROUP ? people : 1;
   const asked = Number.parseInt(c.req.query("page") ?? "1", 10);
   const number = asked >= 1 && asked <= LAST_PAGE ? asked : 1;
 
@@ -97,7 +100,12 @@ app.get("/", async (c) => {
     [night, region, PAGE_SIZE + 1, (number - 1) * PAGE_SIZE],
   );
   const huts = found.rows.slice(0, PAGE_SIZE);
-  const next = new URLSearchParams({ night, region: region ?? "", page: String(number + 1) });
+  const next = new URLSearchParams({
+    night,
+    region: region ?? "",
+    group: String(group),
+    page: String(number + 1),
+  });
 
   return c.html(
     page(
@@ -113,6 +121,7 @@ app.get("/", async (c) => {
               )}
             </select>
           </label>
+          <label>People <input type="number" name="group" value="${group}" min="1" max="40" /></label>
           <button>Show</button>
         </form>
         ${huts.length === 0 && number === 1 ? html`<p>Every hut is full that night.</p>` : ""}
@@ -121,7 +130,8 @@ app.get("/", async (c) => {
           ${huts.map(
             (hut) => html`<li>
               <a href="/huts/${hut.slug}?night=${night}">${hut.name}</a>, ${hut.region},
-              ${hut.altitude_m} m: ${hut.free} free
+              ${hut.altitude_m} m: ${hut.free} free,
+              ${hut.free >= group ? "room for all of you" : "too small for your group"}
             </li>`,
           )}
         </ul>

@@ -12,6 +12,7 @@ id = "page-of-the-list-not-a-number"
 rule = "ARCH-TYPED-PATH-PARAMS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "With page=abc or an empty page the offset is NaN, PostgreSQL refuses the query and the visitor gets the error page."
 places = [

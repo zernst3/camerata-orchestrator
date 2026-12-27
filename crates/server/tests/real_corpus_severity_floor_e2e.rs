@@ -274,10 +274,9 @@ async fn an_info_observation_is_never_raised_by_the_floor_but_a_low_defect_still
 /// unrelated part of the export pipeline happened to raise everything — it proves the raise is
 /// attributable to the authored floor specifically.
 ///
-/// `ARCH-OBSERVABILITY-SILENT-FAILURE-1` is the deliberate counterpart: its prose says the
-/// pipeline "forces every finding of this rule to severity Low … regardless of the model's
-/// proposed severity" and that it is "deliberately CAPPED LOW (owner directive)", so it is
-/// exactly the rule a floor must never have been swept onto.
+/// `ARCH-OBSERVABILITY-SILENT-FAILURE-1` is the deliberate counterpart: the owner limited
+/// it to medium, and its text rates every case low but one, so it is exactly the rule a floor must
+/// never have been swept onto.
 #[tokio::test]
 async fn req_w8_a_rule_that_authored_no_floor_is_untouched() {
     let Some(corpus) = real_corpus().await else {
@@ -291,7 +290,7 @@ async fn req_w8_a_rule_that_authored_no_floor_is_untouched() {
             .expect("the control rule exists in the corpus")
             .min_severity
             .is_none(),
-        "{RULE} is CAPPED LOW by owner directive — it must carry NO floor. A floor here would \
+        "{RULE} is limited by the owner, so it must carry NO floor. A floor here would \
          be the over-reach failure: silently inflating a row the owner capped."
     );
 

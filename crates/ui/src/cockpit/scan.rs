@@ -131,6 +131,7 @@ mod rule_draft;
 mod rule_options;
 mod run_choices;
 mod run_figures_panel;
+mod running_export;
 mod running_inspection;
 mod scan_results;
 mod start_panel;
@@ -155,6 +156,8 @@ use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_choices::*;
 pub(crate) use run_figures_panel::*;
+pub(in crate::cockpit) use running_export::Exports;
+use running_export::{export_and_tell, ExportProgressNote, ExportState};
 pub(in crate::cockpit) use running_inspection::*;
 pub use scan_results::*;
 pub(super) use start_panel::*;
@@ -172,6 +175,9 @@ mod export_panel_inspection_tests;
 mod held_rows_tests;
 #[cfg(test)]
 mod reinstall_button_tests;
+/// A running export says how far it is, and leaving the screen does not end it (#1715).
+#[cfg(test)]
+mod running_export_tests;
 
 /// The Queue and the decision store agree: a decision made in Review reaches the Queue, so a group
 /// action there never writes over it, and one the store did not take is said and sent again.

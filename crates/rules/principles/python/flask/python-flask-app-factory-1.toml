@@ -1,5 +1,5 @@
 id = "PYTHON-FLASK-APP-FACTORY-1"
-version = 5
+version = 6
 title = "A Flask service creates its app in one way: in a factory function or as one app object"
 domain = "python:flask"
 layer = "framework"
@@ -17,7 +17,7 @@ why = "This is a habit and no question of safety. Flask shows one app object in 
 [[option]]
 id = "app-factory-plus-blueprints"
 label = "The app is created in a `create_app()` function that registers the routes"
-directive = "The Flask app is created in a function such as `create_app()`, which sets it up and registers its routes, mostly as Blueprints. This is a habit of the project. An app that uses one app object throughout is just as correct, and neither way is reported. Only a mix in one service is worth a note: `create_app()` builds the app that is served, and a second `Flask(__name__)` object in the same service carries routes of its own. Those routes are missing from the app that is served. These are correct and no mix: `app = create_app()` in `wsgi.py` or in the module that the server starts; routes registered directly inside `create_app()`, such as `/health`; extensions created at module level and connected with `init_app`; `MethodView` classes in Blueprints; a second small app in a test, an example or a script; several services in one repository, each with its own app; several apps joined on purpose with `DispatcherMiddleware`; Blueprints registered on one app object. When the code doesn't show which app is served, the answer is \"not determined\"."
+directive = "The Flask app is created in a function such as `create_app()`, which sets it up and registers its routes, mostly as Blueprints. This is a habit of the project. An app that uses one app object throughout is just as correct, and neither way is reported. Only a mix in one service is a fault, and it is medium: `create_app()` builds the app that is served, and a second `Flask(__name__)` object in the same service carries routes of its own. Those routes are missing from the app that is served. These are correct and no mix: `app = create_app()` in `wsgi.py` or in the module that the server starts; routes registered directly inside `create_app()`, such as `/health`; extensions created at module level and connected with `init_app`; `MethodView` classes in Blueprints; a second small app in a test, an example or a script; several services in one repository, each with its own app; several apps joined on purpose with `DispatcherMiddleware`; Blueprints registered on one app object. When the code doesn't show which app is served, the answer is \"not determined\"."
 remediation = """
 An app that uses one way throughout needs no change. For a mix, move the routes at <path> from the
 second app object to a Blueprint and register it in `create_app()`, with a `url_prefix` that keeps

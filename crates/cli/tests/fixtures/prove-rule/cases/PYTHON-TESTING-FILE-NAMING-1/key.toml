@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "PYTHON-TESTING-FILE-NAMING-1"
 
-# The rule's text names no severity, so the key states none (the rule's own limit is medium). The fault
-# is its example for any settings: "two tests with the same name in one file or one class, where the
-# second replaces the first and the first never runs."
+# The rule's text: "two tests with the same name in one file or one class, where the second replaces the
+# first and the first never runs. It is medium, because the test never runs."
 [[case]]
 id = "second-catamaran-test-replaces-the-first"
 rule = "PYTHON-TESTING-FILE-NAMING-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Two tests of the catamaran's fee have one name, so only the second runs and the fee without power is never checked."
 places = [
     { file = "gannet-marina/tests/test_fees.py", marker = "check_fee(\"46.80\", stay(\"11.4\", hull=Hull.CATAMARAN))" },

@@ -167,7 +167,7 @@ const FIXES: &[Fix] = &[
             "unit and integration tests in one folder, in separate folders or told apart by a marker",
         ],
         reported: &[
-            "At most a remark is due when a project documents one place for its tests and new files don't follow it",
+            "A finding at low severity is due when the project's own documents name one place for its unit tests and some of them stand elsewhere with no exception named there",
             "A test file that the runner doesn't find is covered by PYTHON-TESTING-FILE-NAMING-1",
         ],
         gone: &[
@@ -269,11 +269,11 @@ const FIXES: &[Fix] = &[
         rule: "PYTHON-TESTING-PARAMETRIZE-1",
         silent: &[
             "parameter names as a tuple, a list or one string with commas",
+            "Report nothing by this rule",
         ],
-        reported: &[
-            "At most a remark is due for a long row of copied tests that differ only in a value",
-        ],
+        reported: &[],
         gone: &[
+            "At most a remark is due",
             "parametrize('arg1,arg2,...', [...])",
             "scales quadratically with case count",
         ],

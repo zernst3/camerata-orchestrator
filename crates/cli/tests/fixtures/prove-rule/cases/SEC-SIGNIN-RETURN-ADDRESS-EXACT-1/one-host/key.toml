@@ -13,6 +13,7 @@ id = "open-path-on-the-booking-host"
 rule = "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The list of the live project holds a pattern for every path of the booking site. The host is exact."
 places = [{ file = "tern-kayaks-infra/infra/auth_settings.py", marker = "\"https://book.ternkayaks.example/**\"," }]

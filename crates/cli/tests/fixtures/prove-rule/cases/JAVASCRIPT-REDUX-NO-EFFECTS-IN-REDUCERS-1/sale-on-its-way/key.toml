@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1"
 
-# The text names no severity for "a reducer that sends a request". It only sets the clock and the random
-# id apart from it as low, "because it only shows when actions are run again". So a request is above low.
+# The rule's text: "The fault is a reducer that sends a request". The clock and the random id are low, and
+# "Every other effect is medium."
 [[case]]
 id = "request-started-by-the-reducer"
 rule = "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The reducer that closes the bill sends the sale to the office itself. The answer can't reach the state, so the sale stays marked as waiting."
 places = [{ file = "harrow-and-finch-till/src/till.ts", marker = "reducer(state, action: PayloadAction<Pick<Sale,", span = 10 }]
 twin = [

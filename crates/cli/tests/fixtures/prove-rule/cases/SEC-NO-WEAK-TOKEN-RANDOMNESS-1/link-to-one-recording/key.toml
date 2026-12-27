@@ -5,15 +5,16 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
 
-# The rule's text: "That is high where the value opens an account, and medium at least otherwise." The text
-# names no highest severity for the milder case, so none stands here.
+# The rule's text: "That is high where the value opens an account, private data, a payment or a
+# right and medium otherwise." The link plays one concert that everyone could hear.
 [[case]]
 id = "listening-link-from-the-general-function"
 rule = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
-note = "The secret part of a link to one recording comes from the general random function. The link opens no account."
+highest_severity = "medium"
+note = "The secret part of a link to one recording comes from the general random function. It opens no account and nothing private, because the concerts are open to everyone."
 places = [{ file = "wren-hall-recordings/src/server.ts", marker = "const link = Math.random()" }]
 twin = [{ file = "wren-hall-recordings/src/server.ts", marker = "const kept = await pool.query(" }]
 

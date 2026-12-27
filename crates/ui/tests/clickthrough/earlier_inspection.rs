@@ -80,7 +80,7 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
         .collect();
     assert_eq!(exports.len(), 1, "one export: {exports:?}");
     assert!(
-        exports[0].ends_with(&format!("inspection={earlier}")),
+        exports[0].contains(&format!("?inspection={earlier}&export=")),
         "the export named the inspection on screen: {exports:?}"
     );
     assert!(

@@ -31,6 +31,7 @@ use camerata_api_types::package_paths::{
 use serde_json::{json, Map, Value};
 
 use crate::client_text::without_code_marks;
+use crate::release_gate::side_by_side::{side_by_side, Work};
 use crate::release_gate::text_style::is_verbatim_code;
 
 /// The rows a FindingRow-shaped dataset holds, and so the datasets that get the added fields.
@@ -39,7 +40,7 @@ const FINDING_DATASETS: [&str; 2] = [DS_ALL_FINDINGS, DS_FALSE_POSITIVES];
 /// The columns of `all-findings` and `false-positives` (one row shape), in the order the rows
 /// write them. A row of a deviation, a convention, a missing convention or a rule that could not be
 /// assessed adds its own payload columns at the end.
-const FINDING_COLUMNS: [&str; 60] = [
+const FINDING_COLUMNS: [&str; 61] = [
     "severity",
     "headline",
     "repo",
@@ -95,6 +96,7 @@ const FINDING_COLUMNS: [&str; 60] = [
     "differs_from_default",
     "following_sites",
     "other_places",
+    "open_places",
     "checked_places",
     "observed_options",
     "left_to_client",
@@ -407,31 +409,40 @@ pub fn finish(
     findings_json: &mut Vec<u8>,
     datasets: &mut [(String, Vec<u8>)],
 ) -> anyhow::Result<()> {
-    *findings_json = finish_findings_json(findings_json)?;
+    let mut files: Vec<Work<'_, anyhow::Result<()>>> = vec![Box::new(|| {
+        *findings_json = finish_findings_json(findings_json)?;
+        Ok(())
+    })];
     for (path, bytes) in datasets.iter_mut() {
-        let Some(dataset) = dataset_of(path) else {
-            continue;
-        };
-        let is_finding_rows = FINDING_DATASETS.contains(&dataset);
-        if path.starts_with(JSON_DIR) && is_finding_rows {
-            *bytes = finish_json(bytes)?;
-        } else if path.starts_with(CSV_DIR) {
-            if is_headerless_empty_csv(bytes) {
-                if let Some(columns) = columns_of(dataset) {
-                    *bytes = header_only_csv(&columns)?;
-                }
-            } else if is_finding_rows {
-                *bytes = finish_csv_rows(bytes)?;
+        files.push(Box::new(|| finish_dataset(path, bytes)));
+    }
+    side_by_side(files).into_iter().collect()
+}
+
+/// [`finish`] for the dataset at `path`. Each file is finished from its own bytes alone.
+fn finish_dataset(path: &str, bytes: &mut Vec<u8>) -> anyhow::Result<()> {
+    let Some(dataset) = dataset_of(path) else {
+        return Ok(());
+    };
+    let is_finding_rows = FINDING_DATASETS.contains(&dataset);
+    if path.starts_with(JSON_DIR) && is_finding_rows {
+        *bytes = finish_json(bytes)?;
+    } else if path.starts_with(CSV_DIR) {
+        if is_headerless_empty_csv(bytes) {
+            if let Some(columns) = columns_of(dataset) {
+                *bytes = header_only_csv(&columns)?;
             }
+        } else if is_finding_rows {
+            *bytes = finish_csv_rows(bytes)?;
         }
-        // A file without a backtick stays byte for byte what its builder wrote.
-        if bytes.contains(&b'`') {
-            *bytes = if path.starts_with(JSON_DIR) {
-                json_without_code_marks(bytes)?
-            } else {
-                csv_without_code_marks(bytes)?
-            };
-        }
+    }
+    // A file without a backtick stays byte for byte what its builder wrote.
+    if bytes.contains(&b'`') {
+        *bytes = if path.starts_with(JSON_DIR) {
+            json_without_code_marks(bytes)?
+        } else {
+            csv_without_code_marks(bytes)?
+        };
     }
     Ok(())
 }

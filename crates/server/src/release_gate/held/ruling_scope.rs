@@ -14,8 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::Value;
-
+use super::super::reading::{json_of, Rows};
 use super::super::Problem;
 use crate::report_export::decisions_file::{DecisionRowJson, DECISIONS_FILE};
 use crate::review_tree::PLACE_PREFIX;
@@ -23,25 +22,18 @@ use camerata_api_types::package_paths::{FALSE_POSITIVES_JSON, INSPECTION_JSON};
 
 /// The severity of every row the package prints, by its site id.
 fn severities(entries: &BTreeMap<String, Vec<u8>>) -> HashMap<String, String> {
-    let rows_of = |name: &str| -> Vec<Value> {
-        let Some(v) = entries
-            .get(name)
-            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-        else {
-            return Vec::new();
-        };
-        match v {
-            Value::Array(rows) => rows,
-            other => other["findings"]
-                .as_array()
-                .or_else(|| other["rows"].as_array())
-                .cloned()
-                .unwrap_or_default(),
+    let rows_of = |name: &str| -> Rows {
+        match entries.get(name).and_then(|b| json_of(b).ok()) {
+            None => Rows::default(),
+            Some(doc) if doc.is_array() => Rows::of(doc),
+            Some(doc) if doc["findings"].is_array() => Rows::under(doc, "findings"),
+            Some(doc) => Rows::under(doc, "rows"),
         }
     };
-    rows_of(INSPECTION_JSON)
-        .into_iter()
-        .chain(rows_of(FALSE_POSITIVES_JSON))
+    let (inspected, ruled_out) = (rows_of(INSPECTION_JSON), rows_of(FALSE_POSITIVES_JSON));
+    inspected
+        .iter()
+        .chain(ruled_out.iter())
         .filter_map(|r| {
             let id = r["site_id"].as_str()?.to_string();
             let severity = r["severity"].as_str().unwrap_or_default().to_string();

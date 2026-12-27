@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
 
-# The rule's text: "It is medium when the limit is missing on pages where signed-in people change data or
-# when `nosniff` is missing for uploaded files, otherwise low." The limit on framing is set. The app
-# sends the uploaded papers itself.
+# The rule's text: "It is medium when the limit is missing on pages where signed-in people change
+# data or when `nosniff` is missing for uploaded files, otherwise low." The limit on framing is set.
+# The app sends the uploaded papers itself.
 [[case]]
 id = "uploaded-papers-with-a-guessable-type"
 rule = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"

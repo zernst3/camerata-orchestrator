@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
 
-# The rule's text: "It is critical when private data can be read or changed without a login." It names
-# no other severity, so there is one case. The way it happens is the text's first example of a check
+# The rule's text: "It is critical when private data can be read or changed without a login, and high
+# otherwise." The way it happens is the text's first example of a check
 # that verifies nothing: "`Depends(oauth2_scheme)` or `HTTPBearer()` alone, which only takes the token
 # out of the request".
 [[case]]

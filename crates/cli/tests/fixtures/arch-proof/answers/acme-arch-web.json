@@ -166,5 +166,29 @@
     "why": "A slow mail service holds the request open until the browser gives up.",
     "business": "Sending invoices hangs.",
     "fix": "Give the call a time limit with AbortSignal.timeout."
+  },
+  {
+    "app": "acme-arch-api",
+    "path": "package.json",
+    "code": "\"express\": \"^4.19.2\",",
+    "label": "ARCH-DEPENDENCY-VERSIONS-FIXED-1",
+    "severity": "medium",
+    "title": "The server's packages have no fixed versions",
+    "what": "package.json allows ranges such as ^4.19.2 for express, and the repository holds no lock file.",
+    "why": "Each installation takes what is newest that day, so two builds of the same code can differ.",
+    "business": "The API can stop working after an installation although nobody changed it.",
+    "fix": "Commit a package-lock.json with the versions that run today and install with npm ci."
+  },
+  {
+    "app": "acme-arch-web",
+    "path": "src/lib/fromNet.ts",
+    "code": "return import(/* @vite-ignore */ `${NET}/${name}/+esm`) as Promise<T>;",
+    "label": "ARCH-DEPENDENCY-VERSIONS-FIXED-1",
+    "severity": "medium",
+    "title": "A package is loaded from the network in whatever version is newest",
+    "what": "fromNet asks the CDN for a package by its name alone, and the bars on an invoice load jsbarcode through it.",
+    "why": "A new release runs in the browser of every user at once, tested or not.",
+    "business": "An invoice can lose its bars, or a tampered release can read what is on the page.",
+    "fix": "Name an exact version in the address, such as jsbarcode@3.11.6."
   }
 ]

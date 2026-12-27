@@ -8,6 +8,8 @@ export const pool = new pg.Pool({
   statement_timeout: 20_000,
 });
 
+// The helpers hand out rows as `any`, as pg does: only the text of a query says which columns come back.
+
 /** The rows of a query. */
 export async function many(sql: string, params: unknown[] = []): Promise<any[]> {
   return (await pool.query(sql, params)).rows;

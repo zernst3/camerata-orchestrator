@@ -13,6 +13,7 @@ id = "claimed-uniqueness-no-write-breaks-it"
 rule = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The model claims one booking for each bench of a sitting, and no migration creates the constraint. The only code that adds a booking locks the sitting and looks first."
 places = [

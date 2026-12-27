@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-BOUNDED-WORK-1"
 
-# The rule's text: "It is medium when customers' work is lost, when anybody can fill the memory from
-# outside or when the list is the whole customer base, and low otherwise." The route needs
-# no sign in.
+# The rule's text: "It is medium when customers' work is lost, when anybody, or any customer after
+# signing up, can fill the memory from outside or when the list is the whole customer base, and
+# low otherwise." The route needs no sign in.
 [[case]]
 id = "sign-pictures-kept-for-any-text"
 rule = "ARCH-BOUNDED-WORK-1"

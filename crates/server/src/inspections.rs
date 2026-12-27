@@ -589,6 +589,8 @@ impl InspectionStore {
 
     /// Record the client package generated from the latest entry. A package already recorded
     /// on it is never overwritten (#646): it moves to [`InspectionEntry::earlier_packages`].
+    /// An export takes a while and another entry can be the latest by its end, so it records with
+    /// [`Self::set_package_of`] (#1715).
     pub fn set_package(
         &self,
         project_id: &str,

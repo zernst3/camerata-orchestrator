@@ -264,6 +264,7 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects/:id/key-value-check", Part::V1),
     ("/api/projects/:id/audit-report", Part::V1),
     ("/api/projects/:id/product-export", Part::V1),
+    ("/api/projects/:id/product-export/progress", Part::V1),
     ("/api/credentials", Part::V1),
     ("/api/credentials/:name", Part::V1),
     ("/api/projects/:id/review", Part::V1),

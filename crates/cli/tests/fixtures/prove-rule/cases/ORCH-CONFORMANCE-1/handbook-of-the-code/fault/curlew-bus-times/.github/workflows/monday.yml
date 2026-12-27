@@ -1,0 +1,75 @@
+name: monday
+
+on:
+  schedule:
+    - cron: "10 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency: monday
+
+jobs:
+  # Brings docs/ in line with what changed in src/ during the week.
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: |
+          claude --print --max-turns 30 --allowedTools "Read,Glob,Grep,Edit(docs/**),Write(docs/**)" -- \
+            "Read the files in src and the page of each one in docs. Correct what a page says and the \
+          code no longer does, and write the page of a file that has none. Keep them short."
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - run: |
+          if [ -z "$(git status --porcelain docs)" ]; then exit 0; fi
+          git config user.name "curlew-monday"
+          git config user.email "monday@curlewbus.example"
+          git add docs
+          git commit --message "Bring the pages in docs up to date"
+          git push origin HEAD:main
+
+  # Looks for a case of the timetable that no test covers. Ines reads the test before it goes in.
+  one-more-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: |
+          claude --print --max-turns 30 --allowedTools "Read,Glob,Grep,Edit(test/**)" -- \
+            "Find one case in src/times.ts or src/delays.ts that no test covers and add a test for it \
+          in the way of the others."
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - run: npm run check
+      - run: npm test
+      - run: |
+          if [ -z "$(git status --porcelain test)" ]; then exit 0; fi
+          git config user.name "curlew-monday"
+          git config user.email "monday@curlewbus.example"
+          git switch --create "test-$GITHUB_RUN_ID"
+          git add test
+          git commit --message "Cover one more case of the timetable"
+          git push origin "test-$GITHUB_RUN_ID"
+          gh pr create --reviewer ines-curlew --title "One more test" \
+            --body "For Ines: is this what the display should do?"
+        env:
+          GH_TOKEN: ${{ github.token }}

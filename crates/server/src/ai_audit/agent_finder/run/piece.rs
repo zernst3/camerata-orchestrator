@@ -586,7 +586,7 @@ pub(super) fn interpret(
             }
         }
     }
-    let rated_again = reply::rate_by_citation(&mut output.problems, &citations);
+    let rated_again = reply::rate_by_citation(&mut output.problems, &citations, checklist);
     View {
         output,
         rated_again,

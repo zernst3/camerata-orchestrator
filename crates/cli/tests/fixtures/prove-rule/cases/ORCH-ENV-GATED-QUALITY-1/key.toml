@@ -7,13 +7,14 @@ id = "ORCH-ENV-GATED-QUALITY-1"
 
 # The rule's text: "The fault is a production deploy that can finish although the checks of the same
 # change failed or never ran, when nothing stops the change before the merge either: a deploy job that
-# runs on a push to the main branch next to the test job without waiting for it [...]", and "a deploy
-# that doesn't wait for the checks [...] stay[s] here". The text names no severity.
+# runs on a push to the main branch next to the test job without waiting for it" and "It is medium."
 [[case]]
 id = "production-next-to-the-tests"
 rule = "ORCH-ENV-GATED-QUALITY-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "On a push to the main branch the job that puts the app online starts beside the tests and doesn't wait for them. No workflow runs before the merge."
 places = [{ file = "dovecote-ringers/.github/workflows/main.yml", marker = "  deploy:", span = 9 }]
 twin = [{ file = "dovecote-ringers/.github/workflows/main.yml", marker = "needs: checks" }]

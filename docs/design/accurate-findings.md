@@ -29,7 +29,8 @@ nobody chose one.
 - **A place that is always wrong keeps a row of its own.** One problem can cover accepted places and one
   that is always wrong. It used to get one row for all of them, named after the first way, so the row
   went with the accepted one. Now the wrong place has its own row at its own line, also when the other
-  one stays.
+  one stays. It has one without a standard too, and no ruling on the accepted ways takes it away. When a
+  problem or a check reports exactly this place already, that row takes its place.
 - **"N more places do it another way" counts places, not a difference.** It counts the checked places of
   an accepted way that have no row. A place whose row a reviewer ruled out and one that could not be
   checked are not among them.
@@ -74,7 +75,9 @@ Decisions:
 - **Two problems on one line are two rows** when the finder wrote them as two, with a number and a title
   each. This also covers rules with one accepted way, where the merge used to drop the second text. Two
   problems with the same title stay one row, also when a full stop, a quote mark, a blank or a capital
-  differs. Signs of the code count: `role == admin` is not `role != admin`. *Accepted:* when the pass over the joints tells a problem of
+  differs. Signs of the code count: `role == admin` is not `role != admin`, and a word of nothing but
+  signs is read as a whole, so "Accepts '(' in the path" is not "Accepts ')' in the path". *Accepted:* a
+  title with a dash between two words and one without are two problems. *Accepted too:* when the pass over the joints tells a problem of
   a part again under another title, both are shown. That is better than a lost text.
 - **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
   takes only findings whose name the finder made up. A finding that stands under a library rule is not
@@ -86,9 +89,14 @@ Decisions:
 - **For whoever joins `claude/next-rules-engine`:** a rule that is a note only must not keep findings
   through `mark_named_faults`.
 
-- **The engine's note never swallows a named fault.** The program writes a low row of its own where a
-  problem of another rule departs from this one. A named fault that covered that line was joined to it
-  and shipped at medium, without its title. The two now stay two rows, on one line as well.
+- **The engine's note never swallows a problem.** The program writes a low row of its own where a
+  problem of another rule departs from this one. A problem that covered that line was joined to it and
+  shipped at medium, without its title. A reviewer's choice of a standard then removed the note, and the
+  problem with it: a finding lost by a decision about something else. The two now stay two rows, on one
+  line as well, whether the rule's text names the fault or not. *Accepted:* a few places have a note
+  beside a problem that says the same.
+- **A check's row outlives the note.** Where the row of a check and the engine's note become one, the
+  check's row stays, whatever the two are rated, for the same reason.
 - **No note at a place that uses the standard.** It said "This place uses A. Most of the code follows
   A." The problem itself stays, under the rule it stands under. The note did one more thing: beside it
   the report didn't claim that nobody breaks the rule. That claim is now held back by the problem itself.
@@ -141,12 +149,14 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 
 | Point | Tests |
 |---|---|
-| The engine's note and a named fault stay two rows | `named_faults_and_other_rows.rs`, `onboard.rs` |
+| The engine's note and a problem stay two rows, also after a ruling | `ai_audit/agent_finder/run/tests/problems_beside_the_engines_note.rs`, `named_faults_and_other_rows.rs`, `onboard.rs` |
+| A check's row outlives the engine's note | `review_tree/check_and_reviewer_tests.rs` |
+| Two titles that differ in a sign are two problems | `ai_audit/tests/quote_merges.rs` |
 | Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |
 | A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
 | A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |
 | A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
-| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs` |
+| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs`, `conventions/wrong_ways/tests.rs` |
 | The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
 | A named fault reads the same in the table, the counts and the client package | `crates/server/tests/package_named_fault_e2e.rs` |
 
@@ -155,9 +165,10 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 An independent review went over the three fixes. What it found is fixed above. These points are left:
 
 - **A field in the rule in place of the list of phrases.** `names_a_fault` looks for words the library
-  uses. 60 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
-  not whether it names this one, so another problem cited to such a rule stays there as well.
-  `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match, and "it is low" also
+  uses. 56 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
+  not whether it names this one, so another problem cited to such a rule stays there as well. A rule that
+  words its fault in a new way does not match until its words are in the list, as was the case for
+  `CICD-SEMGREP-SECURITY-SCAN-1`, `UI-QUERY-LIBRARY-1` and `ARCH-API-VERSIONING-1`. And "it is low" also
   matches in "it is lower". A field that says which fault a rule reports would settle all three. It needs
   a change of the rule files.
 - **A style that the finder rates as serious.** When the finder calls a plain difference in style high or

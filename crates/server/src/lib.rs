@@ -141,6 +141,7 @@ pub mod machine_files;
 pub mod more_ends;
 mod native_units;
 pub mod network_wait;
+pub mod note_only;
 pub mod notify;
 pub mod onboard;
 mod one_speaker;
@@ -159,6 +160,7 @@ pub mod project_inspections;
 /// Delimiting client content for a model with a per-run random token (prompt-injection defense).
 pub mod prompt_frame;
 pub mod provider;
+pub(crate) mod rated_text;
 pub mod reconcile;
 pub mod reinspection;
 /// Inspection findings become units of work (roadmap 2c): the plan and create routes, the
@@ -231,6 +233,7 @@ pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
 pub mod engine_discard;
+pub mod export_progress;
 pub mod export_recheck;
 /// D3: the standard JavaScript, Web and Node API names and the ESLint rule names a fix may use
 /// without them being in the finding's evidence.
@@ -485,6 +488,8 @@ pub struct AppState {
     /// The holds the client-export evidence re-check found, beside the decisions. See
     /// [`crate::export_recheck`].
     recheck_holds: crate::export_recheck::RecheckHoldStore,
+    /// The exports that run now, for the screens that wait for one (#1715).
+    exports_running: crate::export_progress::ExportsRunning,
 }
 
 impl AppState {
@@ -557,6 +562,7 @@ impl AppState {
             #[cfg(test)]
             export_recheck: false,
             recheck_holds: crate::export_recheck::RecheckHoldStore::new(),
+            exports_running: crate::export_progress::ExportsRunning::default(),
         }
     }
 
@@ -2470,6 +2476,10 @@ fn router_listening_on(
         .route(
             "/api/projects/:id/product-export",
             crate::body_limit::limited(post(export_product), crate::body_limit::DISPOSITIONS),
+        )
+        .route(
+            "/api/projects/:id/product-export/progress",
+            get(product_export_progress),
         )
         // ── Remediation work: inspection findings become units of work (roadmap 2c) ──
         .route(
@@ -4706,7 +4716,14 @@ async fn export_audit_report(
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
     // the PDF exactly as it refuses the zip. Only the PDF is returned.
-    let gated = match Box::pin(gated_release(&reviewed, &rules, &req.options)).await {
+    let gated = match Box::pin(gated_release(
+        &reviewed,
+        &rules,
+        &req.options,
+        &crate::export_progress::Progress::none(),
+    ))
+    .await
+    {
         Ok(gated) => gated,
         Err(response) => return response,
     };
@@ -4792,12 +4809,18 @@ async fn gated_release(
     reviewed: &crate::report_export::ReviewedReport,
     rules: &camerata_rules::RuleSet,
     options: &crate::report_export::ReportOptions,
+    progress: &crate::export_progress::Progress,
 ) -> Result<GatedExport, Response> {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
-    let package = match crate::release_gate::build_product_package(reviewed, Some(rules), options)
-        .await
+    let package = match crate::release_gate::build_product_package_telling(
+        reviewed,
+        Some(rules),
+        options,
+        progress,
+    )
+    .await
     {
         Ok(package) => package,
         Err(e) => {
@@ -4832,11 +4855,14 @@ async fn gated_release(
         }
     };
     let pdf = package.pdf.clone();
-    let released = match if options.internal {
-        crate::release_gate::release_internal(package)
-    } else {
-        crate::release_gate::release(package)
-    } {
+    let internal = options.internal;
+    let released = match crate::export_progress::beside_the_runtime(|| {
+        if internal {
+            crate::release_gate::release_internal(package)
+        } else {
+            crate::release_gate::release(package)
+        }
+    }) {
         Ok(released) => released,
         Err(crate::release_gate::ReleaseError::Blocked(failure)) => {
             return Err(release_blocked_response(&failure));
@@ -5248,6 +5274,23 @@ fn shared_owner_slug(repos: &[String]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// `GET /api/projects/:id/product-export/progress`: which saved inspection the question is about,
+/// and where its export is while one runs (#1715). It reads no report.
+async fn product_export_progress(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
+) -> Json<camerata_api_types::export_progress::InspectionExports> {
+    let inspection = state.inspections.named(&id, q.id()).map(|named| named.id);
+    let running = inspection
+        .as_deref()
+        .and_then(|it| state.exports_running.of(&id, it, q.export_name()));
+    Json(camerata_api_types::export_progress::InspectionExports {
+        inspection,
+        running,
+    })
+}
+
 /// `POST /api/projects/:id/product-export` — the primary export button's target: a ZIP
 /// containing the SAME curated PDF `/audit-report` produces, a fully-formatted Excel
 /// workbook (the uncut dataset — every finding, false positives on their own sheet,
@@ -5267,6 +5310,7 @@ async fn export_product(
 ) -> Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
+    use camerata_api_types::export_progress::ExportStep;
 
     let Some(project) = state.projects.get(&id) else {
         return (
@@ -5275,6 +5319,16 @@ async fn export_product(
         )
             .into_response();
     };
+    // Named once, here: a new inspection is the latest from the moment it is saved, and nothing of
+    // this export is its own.
+    let exported_id = state.inspections.named(&id, q.id()).map(|named| named.id);
+    // Listed until this handler ends, however it ends.
+    let running = exported_id
+        .as_deref()
+        .map(|it| state.exports_running.begin(&id, it, q.export_name()));
+    let progress = running
+        .as_ref()
+        .map_or_else(crate::export_progress::Progress::none, |r| r.progress());
     // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
     // from guesses.
     if state.decisions.is_corrupt(&id) {
@@ -5286,7 +5340,8 @@ async fn export_product(
 
     // The inspection named (#790): an unknown id is refused with its one sentence. An earlier
     // inspection is exported again (#1189), and its package is recorded on it.
-    let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
+    let named = exported_id.as_deref().or(q.id());
+    let (report, earlier_id) = match exported_scan(&state, &id, named) {
         Ok(found) => found,
         Err(r) => return r,
     };
@@ -5346,30 +5401,26 @@ async fn export_product(
         Ok(reviewed) => reviewed,
         Err(message) => return as_then_refusal(message),
     };
+    progress.at(ExportStep::CheckingEvidence, 0, 0);
     // A client export re-checks each row's evidence against the clone at the inspected commit.
     let reviewed =
         match recheck_reviewed(&state, &id, &report, reviewed, &req, earlier_id.is_some()).await {
             Ok(reviewed) => reviewed,
             Err(response) => return response,
         };
-    let released = match Box::pin(gated_release(&reviewed, &rules, &req.options)).await {
+    let released = match Box::pin(gated_release(&reviewed, &rules, &req.options, &progress)).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
     };
     // Proof the gate ran, visible to the cockpit without reading the zip.
     let release_checks = released.report.check_names().join(", ");
-    // Remember what was delivered on the inspection it came from (hash and manifest). A failure
-    // to save never blocks the export the operator asked for.
-    let recorded = match earlier_id.as_deref() {
-        Some(entry) => state
-            .inspections
-            .set_package_of(&id, entry, released.package_record()),
-        None => state
-            .inspections
-            .set_package(&id, released.package_record()),
-    };
-    if let Err(e) = recorded {
-        tracing::warn!(project = %id, "could not record the delivered package: {e}");
+    // Remember what was delivered on the inspection it came from (hash and manifest), which need
+    // not be the latest any more. A failure to save never blocks the export the operator asked for.
+    if let Some(entry) = exported_id.as_deref() {
+        let package = released.package_record();
+        if let Err(e) = state.inspections.set_package_of(&id, entry, package) {
+            tracing::warn!(project = %id, "could not record the delivered package: {e}");
+        }
     }
     // A client package released from a saved run is recorded on that run (#646), as the command
     // line records its own export, so a later recheck seals the next version, not this one again.
@@ -6552,3 +6603,6 @@ mod body_limit_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod severity_reach_tests;

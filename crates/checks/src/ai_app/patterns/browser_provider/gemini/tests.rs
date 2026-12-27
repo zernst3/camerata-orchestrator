@@ -7,7 +7,7 @@ use crate::ai_app::patterns::browser_provider::{
 };
 use crate::ai_app::patterns::runtime::NOT_SHOWN;
 use crate::arch_checker::{
-    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_INFO,
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_INFO,
 };
 
 fn check(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {
@@ -31,7 +31,7 @@ fn assert_one_defect(v: &[ArchViolation], line: usize, what: &str) {
     assert_eq!(v.len(), 1, "{what}: {v:?}");
     assert_eq!(v[0].rule_id, RULE_BROWSER_PROVIDER_CALLS, "{what}");
     assert_eq!(v[0].grade, ViolationGrade::Defect, "{what}");
-    assert_eq!(v[0].severity, SEVERITY_HIGH, "{what}");
+    assert_eq!(v[0].severity, SEVERITY_CRITICAL, "{what}");
     assert_eq!(v[0].line, line, "{what}: {v:?}");
 }
 

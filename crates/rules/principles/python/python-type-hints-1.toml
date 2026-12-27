@@ -1,5 +1,5 @@
 id = "PYTHON-TYPE-HINTS-1"
-version = 4
+version = 5
 title = "Type hints on public functions and a type checker are the team's choice, made step by step"
 domain = "python"
 layer = "language"
@@ -43,7 +43,7 @@ why = "Type hints tell a reader what a function takes and returns, and a type ch
 [[option]]
 id = "annotate-and-check"
 label = "Public functions carry type hints, and a type checker runs in CI"
-directive = "New public functions and methods get type hints for their parameters and their return value, and a type checker (mypy, pyright, basedpyright, ty, pyrefly or another one) runs in CI with a setup that the project can pass. This is a habit. Python keeps type hints optional, so code without them is not a fault, and neither is a missing type checker or a checker that only warns. These are all correct, also side by side in one project: functions with hints beside older ones without; no hints on test functions, `self` and `cls`, private helpers, scripts, migrations, admin classes or functions whose form the framework fixes; `Any` where the type is really open; a `# type: ignore` with a reason. At most a remark is due where a hint plainly contradicts the code, such as `-> User` on a function that returns `None` when nothing is found: readers and tools then trust something wrong. A FastAPI body without a type is covered by PYTHON-FASTAPI-PYDANTIC-MODELS-1. When it isn't clear whether a hint is wrong, nothing is reported."
+directive = "New public functions and methods get type hints for their parameters and their return value, and a type checker (mypy, pyright, basedpyright, ty, pyrefly or another one) runs in CI with a setup that the project can pass. This is a habit. Python keeps type hints optional, so code without them is not a fault, and neither is a missing type checker or a checker that only warns. These are all correct, also side by side in one project: functions with hints beside older ones without; no hints on test functions, `self` and `cls`, private helpers, scripts, migrations, admin classes or functions whose form the framework fixes; `Any` where the type is really open; a `# type: ignore` with a reason. A remark at low severity is due where a hint plainly contradicts the code, such as `-> User` on a function that returns `None` when nothing is found: readers and tools then trust something wrong. A FastAPI body without a type is covered by PYTHON-FASTAPI-PYDANTIC-MODELS-1. When it isn't clear whether a hint is wrong, nothing is reported."
 remediation = """
 Missing type hints break nothing, so there is nothing to repair. If the team wants them, add them
 step by step, starting with the functions that many others call. Hints are read at run time by

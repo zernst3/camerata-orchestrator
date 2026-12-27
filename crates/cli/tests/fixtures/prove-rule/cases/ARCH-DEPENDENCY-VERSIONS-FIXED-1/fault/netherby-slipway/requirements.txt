@@ -1,0 +1,6 @@
+fastapi
+psycopg[binary]
+psycopg-pool
+pydantic
+pydantic-settings
+uvicorn

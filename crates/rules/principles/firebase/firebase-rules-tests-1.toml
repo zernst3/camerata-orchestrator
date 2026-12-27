@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-TESTS-1"
-version = 5
+version = 6
 title = "Security rules that let clients reach data are tested against the emulator"
 domain = "firebase"
 layer = "platform"
@@ -31,7 +31,7 @@ why = "Rules are code that decides who can read and write every document, and a 
 [[option]]
 id = "security-rules-have-unit-tests"
 label = "Security rules that let clients reach data have tests that run against the emulator"
-directive = "Security rules that let clients reach data are tested against the Firebase emulator before they are deployed, for example with `@firebase/rules-unit-testing`. Good tests cover what an owner may do and, where the rules restrict it, what another signed in user and an unauthenticated caller may not. The fault is a project whose deployed rules let clients read or write data and that has no test of those rules at all: a small edit can then open a collection and nothing fails. It is always low, because untested rules can still be right. These are correct and not a fault: tests with another library or with the client of another platform, such as a Flutter integration test that uses the emulator and expects a refusal; tests in a folder or package of their own; tests that aren't run in CI; rules that refuse everything because all access goes through a server; a public collection with no test for a refused read; tests that cover only some of the collections. When the repository says that its rules or their tests are kept somewhere else, the answer is \"not determined\"."
+directive = "Security rules that let clients reach data are tested against the Firebase emulator before they are deployed, for example with `@firebase/rules-unit-testing`. Good tests cover what an owner may do and, where the rules restrict it, what another signed in user and an unauthenticated caller may not. The fault is a project whose deployed rules let clients read or write data and that has no test of those rules at all: a small edit can then open a collection and nothing fails. It is always low, because untested rules can still be right. The finding stands at the rules file, and at the first one by path when there are several. These are correct and not a fault: tests with another library or with the client of another platform, such as a Flutter integration test that uses the emulator and expects a refusal; tests in a folder or package of their own; tests that aren't run in CI; rules that refuse everything because all access goes through a server; a public collection with no test for a refused read; tests that cover only some of the collections. When the repository says that its rules or their tests are kept somewhere else, the answer is \"not determined\"."
 remediation = """
 Add tests that run the project's rules file against the Firebase emulator. In a JavaScript or
 TypeScript project use `@firebase/rules-unit-testing` with `initializeTestEnvironment`,

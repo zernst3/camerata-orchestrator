@@ -5,9 +5,8 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1"
 
-# The text gives low to a left out value that stays the same while the page is open. This one changes
-# with each click, so it is above low, and the rule's `max_severity` is "medium". Its comment says "names
-# medium for this rule. The harm is an old value on the screen or in a request."
+# The rule's text: "A left out value that in practice stays the same while the page is open [...] is low
+# severity. Any other left out value is medium." The chosen Monday changes with each click.
 [[case]]
 id = "chosen-monday-left-out"
 rule = "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1"
