@@ -350,3 +350,54 @@ fn every_status() -> Case {
         .recorded("back", RecordClaim::FixedAndMerged)
         .recorded("unclear", RecordClaim::NotInMergedCode)
 }
+
+/// The gate asks for the owner's word on a medium status whose correction lapsed.
+#[test]
+fn a_correction_made_on_other_evidence_holds_the_report_back() {
+    let mut case = fixed(1);
+    case.delivered.rows[0].severity = Severity::Medium;
+    let verification = case.verify();
+    let event = ReviewEvent {
+        row: verification.problems[0].row.clone(),
+        action: Action::Correct {
+            status: FixStatus::StillOpen,
+            mark: crate::reinspection::after_fixes::review::StatusMark("sha256:other".to_string()),
+        },
+        reason: "I read the code.".to_string(),
+        by: "The owner".to_string(),
+        at: "2026-12-21T08:00:00Z".to_string(),
+    };
+    let reviewed = Reviewed::of(&verification, &[event]);
+    let refused = check_page(&reviewed, &case.delivered, &page(&reviewed));
+    let messages: Vec<&str> = refused.iter().map(|r| r.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["1 medium or low status was corrected on other evidence and is not confirmed."]
+    );
+    let untouched = Reviewed::of(&verification, &[]);
+    assert!(check_page(&untouched, &case.delivered, &page(&untouched)).is_empty());
+}
+
+#[tokio::test]
+async fn many_problems_with_many_reasons_still_fit() {
+    if !camerata_test_env::typst_on_path_for("many_problems_with_many_reasons_still_fit") {
+        return;
+    }
+    let mut case = fixed(25);
+    for (i, file) in case.evidence.files.iter_mut().enumerate() {
+        file.text = Some(format!(
+            "db.query(QUERY)\n{}",
+            format!("db.run(raw{i})\n").repeat(5)
+        ));
+    }
+    let reviewed = confirmed(&case);
+    assert!(reviewed
+        .problems
+        .iter()
+        .all(|p| p.found.reasons().len() == 5));
+    let report = release(&reviewed, &case.delivered, &names(), now(), false)
+        .await
+        .unwrap_or_else(|why| panic!("{why}"));
+    let text = squeezed(&pdf_pages(&report.pdf).join("\n"));
+    assert!(text.contains(&squeezed("There are 2 more reasons.")));
+}

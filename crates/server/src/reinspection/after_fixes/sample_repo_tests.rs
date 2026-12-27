@@ -102,12 +102,20 @@ async fn every_case_of_the_sample_repository_gets_its_status() {
     let maps = BTreeMap::from([(REPO.to_string(), map)]);
     let seen = verify(&case.original, &case.delivered, &maps, &case.evidence).expect("verified");
 
-    let of = |kind: CaseKind| -> Vec<(FixStatus, Option<Why>)> {
+    let of = |kind: CaseKind| -> Vec<(FixStatus, Vec<Why>)> {
         let mut out = Vec::new();
         for (i, problem) in shop.problems.iter().enumerate() {
             let row = seen.problems.iter().find(|p| p.row.0 == format!("p{i}"));
             if problem.case == kind {
-                out.extend(row.map(|p| (p.status, p.why().map(|(_, why)| why.clone()))));
+                out.extend(row.map(|p| {
+                    (
+                        p.status,
+                        p.reasons()
+                            .into_iter()
+                            .map(|(_, why)| why.clone())
+                            .collect(),
+                    )
+                }));
             }
         }
         out
@@ -137,20 +145,21 @@ async fn every_case_of_the_sample_repository_gets_its_status() {
         of(K::FileDeleted),
         [(
             S::NotConfirmed,
-            Some(Why::FileRemovedSameRule {
-                path: "src/cart/checkout.ts".to_string()
-            })
+            vec![Why::FileRemovedSameRule {
+                path: "src/cart/checkout.ts".to_string(),
+                line: 6,
+            }]
         )]
     );
     // The fix is in another file. The answer could not tell, so nothing says that it is fixed.
     assert_eq!(
         of(K::FixedInAnotherFile),
-        [(S::NotConfirmed, Some(Why::CannotTell))]
+        [(S::NotConfirmed, vec![Why::CannotTell])]
     );
     // Nobody asked about these: the sample expects "fixed" from silence, and #394 forbids it.
     assert_eq!(
         of(K::DependencyBump),
-        [(S::NotConfirmed, Some(Why::NotChecked))]
+        [(S::NotConfirmed, vec![Why::NotChecked])]
     );
     // Of two same lines one is left. Which one was fixed needs its own check.
     let twins: Vec<FixStatus> = of(K::IdenticalLines).into_iter().map(|(s, _)| s).collect();

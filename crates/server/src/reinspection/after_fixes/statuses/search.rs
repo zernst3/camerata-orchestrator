@@ -77,6 +77,20 @@ impl<'a> ChangedText<'a> {
     }
 }
 
+/// A place in a changed file that has the code that was looked for.
+pub(super) struct Copy<'a> {
+    pub(super) file: &'a ChangedFile,
+    pub(super) first: usize,
+    last: usize,
+}
+
+impl Copy<'_> {
+    /// Whether `line` of `file` is a part of it.
+    pub(super) fn covers(&self, file: &ChangedFile, line: usize) -> bool {
+        std::ptr::eq(self.file, file) && (self.first..=self.last).contains(&line)
+    }
+}
+
 /// The changed files of every repository, ready to be searched.
 pub(super) struct ChangedTexts<'a> {
     texts: Vec<ChangedText<'a>>,
@@ -106,40 +120,61 @@ impl<'a> ChangedTexts<'a> {
         Self { texts, missing }
     }
 
-    /// Whether every changed file could be searched, or the one that `only` names.
-    pub(super) fn complete(&self, only: Option<(&str, &str)>) -> bool {
-        !self.missing.iter().any(|file| {
-            only.is_none_or(|(repo, path)| {
-                file.path == path && repo_key(&file.repo) == repo_key(repo)
-            })
-        })
+    /// Whether every changed file could be searched, or the one that `only` names. `unread`: a
+    /// file that is not counted, because it is known that nobody read it.
+    pub(super) fn complete(
+        &self,
+        only: Option<(&str, &str)>,
+        unread: Option<(&str, &str)>,
+    ) -> bool {
+        let is = |file: &ChangedFile, (repo, path): (&str, &str)| {
+            file.path == path && repo_key(&file.repo) == repo_key(repo)
+        };
+        !self
+            .missing
+            .iter()
+            .filter(|file| only.is_none_or(|one| is(file, one)))
+            .any(|file| unread.is_none_or(|one| !is(file, one)))
     }
 
-    /// The first changed file that has `code` (as [`dense`] gives it) on lines other than
-    /// `known`, and the line. `only`: look in this one file.
+    /// Every place in the changed files that has `code` (as [`dense`] gives it) on lines other
+    /// than `known`. `only`: look in this one file.
     pub(super) fn with_code(
         &self,
         code: &str,
         known: &[LineAt],
         only: Option<(&str, &str)>,
-    ) -> Option<(&'a ChangedFile, usize)> {
+    ) -> Vec<Copy<'a>> {
+        let mut out: Vec<Copy<'a>> = Vec::new();
         if code.is_empty() {
-            return None;
+            return out;
         }
-        self.texts
-            .iter()
-            .filter(|text| only.is_none_or(|(repo, path)| text.is_file(repo, path)))
-            .find_map(|text| {
-                let known: Vec<usize> = known
+        for text in &self.texts {
+            if only.is_some_and(|(repo, path)| !text.is_file(repo, path)) {
+                continue;
+            }
+            let known: Vec<usize> = known
+                .iter()
+                .filter(|(repo, path, _)| text.is_file(repo, path))
+                .map(|(_, _, line)| *line)
+                .collect();
+            for (first, last) in text.spans(code) {
+                let copy = Copy {
+                    file: text.file,
+                    first,
+                    last,
+                };
+                let is_known = known.iter().any(|l| (first..=last).contains(l));
+                // A file with a secret is searched twice, and a line can have the code twice.
+                let is_listed = out
                     .iter()
-                    .filter(|(repo, path, _)| text.is_file(repo, path))
-                    .map(|(_, _, line)| *line)
-                    .collect();
-                text.spans(code)
-                    .into_iter()
-                    .find(|(first, last)| !known.iter().any(|l| (first..=last).contains(&l)))
-                    .map(|(first, _)| (text.file, first))
-            })
+                    .any(|c| std::ptr::eq(c.file, text.file) && c.first == first);
+                if !is_known && !is_listed {
+                    out.push(copy);
+                }
+            }
+        }
+        out
     }
 
     /// Whether `code` is in the changed file `path` within `reach` lines of `line`; anywhere in

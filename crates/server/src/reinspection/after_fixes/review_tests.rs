@@ -74,7 +74,12 @@ impl Review {
     }
 
     fn correct(&mut self, id: &str, status: FixStatus) -> Result<(), ReviewRefusal> {
-        self.add(event(id, Action::Correct { status }, "I read the code."))
+        let mark = self.problem(id).mark;
+        self.add(event(
+            id,
+            Action::Correct { status, mark },
+            "I read the code.",
+        ))
     }
 
     fn waiting(&self) -> Vec<String> {
@@ -181,7 +186,11 @@ fn a_confirmation_of_what_is_no_longer_shown_is_refused() {
 #[test]
 fn a_correction_needs_a_reason_and_may_not_invent_a_fix() {
     let mut review = Review::of(&case());
-    let to = |status| Action::Correct { status };
+    let mark = review.problem("p1").mark;
+    let to = |status| Action::Correct {
+        status,
+        mark: mark.clone(),
+    };
     assert_eq!(
         review.add(event("p1", to(FixStatus::StillOpen), " ")),
         Err(ReviewRefusal::NoReason)
@@ -274,4 +283,104 @@ fn what_is_saved_reads_back_and_gives_the_same_review() {
     let read: AfterFixes = serde_json::from_str(&saved).expect("reads back");
     assert_eq!(read, kept);
     assert_eq!(read.reviewed(), review.now());
+}
+
+/// `p3`, medium here, whose file was rewritten and has the old code at line 40.
+fn with_a_copy() -> Case {
+    let text = format!("{}const x = send(raw);\n", "\n".repeat(39));
+    let mut case = Case::new()
+        .row(row(
+            "p3",
+            Severity::Medium,
+            RULE,
+            ("src/c.ts", 7),
+            "send(raw);",
+        ))
+        .edited("src/c.ts", (7, 1, 7, 1))
+        .file("src/c.ts", FileRead::InFull, &format!("send(clean);{text}"))
+        .answer("p3", 0, Verdict::NoLongerPresent, "send(clean);");
+    case.delivered.rows[0].severity = Severity::Medium;
+    case
+}
+
+fn new_report(case: Case, severity: Severity) -> Case {
+    case.added_file("src/n.ts")
+        .file("src/n.ts", FileRead::InFull, "push(other)")
+        .found(row("n1", severity, RULE, ("src/n.ts", 1), "push(other)"))
+}
+
+/// The reviewer's example: the copy the owner read is gone, and a new critical problem of the same
+/// rule came instead.
+#[test]
+fn fixed_by_the_owner_ends_when_another_doubt_comes() {
+    let mut review = Review::of(&with_a_copy());
+    assert!(review.waiting().is_empty(), "a medium one waits for nobody");
+    review.correct("p3", FixStatus::Fixed).expect("settled");
+    assert_eq!(review.problem("p3").status, FixStatus::Fixed);
+    assert!(review.waiting().is_empty());
+
+    // The same evidence again: the decision holds.
+    review.verification = with_a_copy().verify();
+    assert_eq!(review.problem("p3").status, FixStatus::Fixed);
+
+    let mut other = new_report(with_a_copy(), Severity::Critical);
+    other.evidence.files[0].text = Some("send(clean);".to_string());
+    review.verification = other.verify();
+    let lapsed = review.problem("p3");
+    assert_eq!(lapsed.status, FixStatus::NotConfirmed);
+    assert!(!lapsed.corrected && lapsed.lapsed);
+    // The owner is asked, whatever the severity, and may decide again.
+    assert_eq!(review.waiting(), ["p3"]);
+    review.correct("p3", FixStatus::Fixed).expect("settled");
+    assert_eq!(review.problem("p3").status, FixStatus::Fixed);
+    assert!(review.waiting().is_empty());
+}
+
+#[test]
+fn a_confirmed_correction_ends_when_a_second_doubt_joins_the_first() {
+    let critical = |mut case: Case| {
+        case.delivered.rows[0].severity = Severity::Critical;
+        case
+    };
+    let mut review = Review::of(&critical(with_a_copy()));
+    review.correct("p3", FixStatus::Fixed).expect("settled");
+    review.confirm("p3").expect("confirmed");
+    assert!(review.waiting().is_empty());
+    // The first doubt is as it was.
+    review.verification = critical(new_report(with_a_copy(), Severity::High)).verify();
+    assert_eq!(review.problem("p3").status, FixStatus::NotConfirmed);
+    assert_eq!(review.waiting(), ["p3"]);
+}
+
+/// The other way round: the owner's "Still open" doesn't turn into "Fixed" unseen either.
+#[test]
+fn a_worse_status_the_owner_set_does_not_disappear_unseen() {
+    let fixed = |quote: &str| {
+        let mut case = with_a_copy();
+        case.evidence.files[0].text = Some("send(clean); // checked".to_string());
+        case.evidence.answers[0].quote = quote.to_string();
+        case
+    };
+    let mut review = Review::of(&fixed("send(clean);"));
+    assert_eq!(review.problem("p3").status, FixStatus::Fixed);
+    review.correct("p3", FixStatus::StillOpen).expect("worse");
+    review.verification = fixed("send(clean); // checked").verify();
+    assert_eq!(review.problem("p3").status, FixStatus::Fixed);
+    assert_eq!(review.waiting(), ["p3"]);
+    review.confirm("p3").expect("confirmed");
+    assert!(review.waiting().is_empty());
+    review
+        .add(event("p3", Action::Revoke, ""))
+        .expect("revoked");
+    assert_eq!(review.waiting(), ["p3"]);
+}
+
+#[test]
+fn a_correction_of_what_is_no_longer_shown_is_refused() {
+    let mut review = Review::of(&case());
+    let mark = review.problem("p1").mark;
+    review.correct("p1", FixStatus::StillOpen).expect("worse");
+    let status = FixStatus::NotConfirmed;
+    let late = event("p1", Action::Correct { status, mark }, "I read the code.");
+    assert_eq!(review.add(late), Err(ReviewRefusal::StatusChanged));
 }

@@ -32,9 +32,17 @@ fn removed_with(text: &str) -> Case {
         .file("src/new.ts", FileRead::InFull, text)
 }
 
+/// Every reason in order.
+fn whys(problem: &ProblemStatus) -> Vec<Why> {
+    let reasons = problem.reasons();
+    reasons.into_iter().map(|(_, why)| why.clone()).collect()
+}
+
 fn why(problem: &ProblemStatus) -> Why {
     assert_eq!(problem.status, FixStatus::NotConfirmed, "{problem:?}");
-    problem.why().expect("a reason").1.clone()
+    let reasons = problem.reasons();
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    reasons[0].1.clone()
 }
 
 fn same_code_in(path: &str, line: usize) -> Why {
@@ -156,7 +164,8 @@ fn a_removed_file_and_a_new_report_of_its_rule_in_changed_code_is_not_confirmed(
     assert_eq!(
         why(&renamed),
         Why::FileRemovedSameRule {
-            path: "src/new.ts".to_string()
+            path: "src/new.ts".to_string(),
+            line: 3,
         }
     );
     assert!(owner_may_settle(&renamed));
@@ -271,11 +280,10 @@ fn a_changed_rule_is_named_before_a_contradiction() {
     };
     assert_eq!(why(&reported(Some(Vec::new()))), Why::Contradicted);
     let changed = reported(Some(vec![RULE.to_string()]));
+    let rule = RULE.to_string();
     assert_eq!(
-        why(&changed),
-        Why::RuleChanged {
-            rule: RULE.to_string()
-        }
+        whys(&changed),
+        [Why::RuleChanged { rule }, Why::Contradicted]
     );
     assert!(!owner_may_settle(&changed));
 }
@@ -330,8 +338,11 @@ fn a_contradiction_in_a_file_read_in_part_is_not_for_the_owner_to_settle() {
             .only()
     };
     assert!(owner_may_settle(&read(FileRead::InFull)));
-    for part in [FileRead::InPart, FileRead::NotRead] {
-        assert_eq!(why(&read(part)), Why::Contradicted);
+    for (part, gap) in [
+        (FileRead::InPart, Why::ReadInPart),
+        (FileRead::NotRead, Why::NotRead),
+    ] {
+        assert_eq!(whys(&read(part)), [Why::Contradicted, gap]);
         assert!(!owner_may_settle(&read(part)));
     }
 }

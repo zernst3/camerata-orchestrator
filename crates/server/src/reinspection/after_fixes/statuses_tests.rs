@@ -26,9 +26,17 @@ fn read() -> Case {
     one().file("src/a.ts", FileRead::InFull, "db.query(QUERY, [term])")
 }
 
+/// Every reason in order.
+fn whys(problem: &ProblemStatus) -> Vec<Why> {
+    let reasons = problem.reasons();
+    reasons.into_iter().map(|(_, why)| why.clone()).collect()
+}
+
 fn why(problem: &ProblemStatus) -> Why {
     assert_eq!(problem.status, FixStatus::NotConfirmed, "{problem:?}");
-    problem.why().expect("a reason").1.clone()
+    let reasons = problem.reasons();
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    reasons[0].1.clone()
 }
 
 fn now(problem: &ProblemStatus) -> Vec<(String, usize)> {
@@ -65,6 +73,11 @@ fn a_place_that_was_not_read_in_full_is_not_confirmed_whatever_the_answer() {
     assert_eq!(why(&gone(none)), Why::NotRead);
     // No record of the file at all.
     assert_eq!(why(&gone(one())), Why::NotRead);
+    // That is one gap. Another changed file without its text is a second one.
+    let two = one()
+        .added_file("src/c.ts")
+        .file_without_text("src/c.ts", FileRead::InFull);
+    assert_eq!(whys(&gone(two)), [Why::NotRead, Why::NotSearched]);
 }
 
 #[test]
@@ -325,7 +338,8 @@ fn short_code_identifies_nothing() {
     assert_eq!(
         why(&case.only()),
         Why::SameRuleIn {
-            path: "src/c.ts".to_string()
+            path: "src/c.ts".to_string(),
+            line: 3,
         }
     );
     assert_eq!(case.verify().new_problems.len(), 1);
@@ -345,7 +359,11 @@ fn two_places_with_the_same_code_do_not_share_one_new_place() {
         .found(row("n1", Severity::High, RULE, ("src/c.ts", 3), SQL));
     let problems = case.verify().problems;
     assert_eq!(problems[0].status, FixStatus::Moved);
-    assert_eq!(why(&problems[1]), Why::CannotTellWhichMoved);
+    let pasted = Why::SameCodeIn {
+        path: "src/c.ts".to_string(),
+        line: 1,
+    };
+    assert_eq!(whys(&problems[1]), [Why::CannotTellWhichMoved, pasted]);
 }
 
 // ── A copy ───────────────────────────────────────────────────────────────

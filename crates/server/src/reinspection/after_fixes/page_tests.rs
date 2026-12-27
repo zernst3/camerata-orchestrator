@@ -175,11 +175,40 @@ fn a_problem_whose_file_was_removed_says_so() {
 }
 
 #[test]
+fn three_reasons_are_printed_and_the_others_are_counted() {
+    const SQL: &str = "db.query(`SELECT ${term}`)";
+    let copies = |n: usize| {
+        let text = format!("db.query(QUERY)\n{}", format!("{SQL}\n").repeat(n));
+        let case = Case::new()
+            .row(row(
+                "p1",
+                Severity::Critical,
+                "ACME-SQL-1",
+                ("src/a.ts", 10),
+                SQL,
+            ))
+            .edited("src/a.ts", (10, 1, 10, 1))
+            .file("src/a.ts", FileRead::InFull, &text)
+            .answer("p1", 0, Verdict::NoLongerPresent, "db.query(QUERY)");
+        page_of(&case).problems[0].detail.clone()
+    };
+    let three = "The same code is in src/a.ts:2. The same code is in src/a.ts:3. The same code is \
+                 in src/a.ts:4.";
+    assert_eq!(copies(1), "The same code is in src/a.ts:2.");
+    assert_eq!(copies(3), three);
+    assert_eq!(copies(4), format!("{three} There is 1 more reason."));
+    assert_eq!(copies(5), format!("{three} There are 2 more reasons."));
+}
+
+#[test]
 fn a_status_the_reviewer_set_says_so() {
     let set = |id: &str, status: FixStatus| {
+        let open = Reviewed::of(&mixed().verify(), &[]);
+        let shown = open.problems.iter().find(|p| p.found.row.0 == id);
+        let mark = shown.expect("listed").mark.clone();
         let event = ReviewEvent {
             row: RowId(id.to_string()),
-            action: Action::Correct { status },
+            action: Action::Correct { status, mark },
             reason: "I read the code.".to_string(),
             by: "The owner".to_string(),
             at: "2026-12-21T08:00:00Z".to_string(),

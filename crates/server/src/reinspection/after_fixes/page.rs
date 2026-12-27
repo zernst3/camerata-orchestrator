@@ -7,7 +7,7 @@ use super::claim::claim;
 use super::evidence::CheckedBy;
 use super::facts::{Facts, StatusCounts};
 use super::review::{Reviewed, ReviewedProblem};
-use super::statuses::{FixStatus, NewProblem, PlaceOutcome};
+use super::statuses::{FixStatus, NewProblem, PlaceOutcome, ProblemStatus};
 use crate::reinspection::earlier::naming::long_day;
 
 /// Critical and high problems the first two pages list. More go on the annex page.
@@ -124,6 +124,9 @@ fn status_counts(counts: &StatusCounts) -> Vec<Count> {
 /// Beside a status the owner corrected.
 const SET_BY_THE_REVIEWER: &str = "Set by the reviewer after reading the code.";
 
+/// How many reasons are printed beside a problem that is not confirmed.
+const REASONS: usize = 3;
+
 /// Beside a dependency advisory.
 const ADVISORY: &str = "Dependency advisory.";
 
@@ -186,10 +189,25 @@ fn evidence_detail(problem: &ReviewedProblem, several: bool) -> String {
         FixStatus::StillOpen => format!("At {now}."),
         FixStatus::Moved => format!("Still open, now at {now}."),
         FixStatus::Regressed => format!("Fixed before, and in the code again at {now}."),
-        FixStatus::NotConfirmed => problem.found.why().map_or_else(String::new, |(at, why)| {
-            problem.found.about(at, &why.sentence(), several)
-        }),
+        FixStatus::NotConfirmed => reasons(&problem.found, several),
     }
+}
+
+/// The first [`REASONS`] reasons why `problem` is not confirmed, and how many more there are. The
+/// owner reads all of them in the review.
+fn reasons(problem: &ProblemStatus, several: bool) -> String {
+    let all = problem.reasons();
+    let mut out: Vec<String> = all
+        .iter()
+        .take(REASONS)
+        .map(|(at, why)| problem.about(at, &why.sentence(), several))
+        .collect();
+    match all.len().saturating_sub(REASONS) {
+        0 => {}
+        1 => out.push("There is 1 more reason.".to_string()),
+        n => out.push(format!("There are {n} more reasons.")),
+    }
+    out.join(" ")
 }
 
 fn listed(problem: &ReviewedProblem, several: bool) -> ListedProblem {

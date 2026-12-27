@@ -161,14 +161,20 @@ async fn the_owner_reads_confirms_and_the_events_outlive_a_restart() {
 #[tokio::test]
 async fn a_refused_event_says_why_and_keeps_nothing() {
     let fx = Fx::new();
-    let body = json!({ "row": "p2", "do": "correct", "status": "fixed", "reason": "Trust me.",
-        "by": "The owner" });
-    let (status, answer, _) = fx.send("POST", "/review", body).await;
+    let (_, shown, _) = fx.send("GET", "", Value::Null).await;
+    let mark = &shown["problems"][1]["mark"];
+    let mut body = json!({ "row": "p2", "do": "correct", "status": "fixed",
+        "reason": "Trust me.", "by": "The owner", "mark": mark });
+    let (status, answer, _) = fx.send("POST", "/review", body.clone()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         answer["message"],
         "It cannot be called fixed: The problem was found at the final commit."
     );
+    // A correction says what the owner was shown.
+    body.as_object_mut().expect("a body").remove("mark");
+    let (status, _, _) = fx.send("POST", "/review", body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, shown, _) = fx.send("GET", "", Value::Null).await;
     assert_eq!(shown["events"], json!([]));
 

@@ -115,13 +115,27 @@ pub fn check_page(reviewed: &Reviewed, delivered: &DeliveredRows, page: &Page) -
     let mut refuse = |check: Check, message: String| out.push(Refused { check, message });
 
     let waiting = reviewed.waiting();
-    if !waiting.is_empty() {
+    let major = waiting
+        .iter()
+        .filter(|p| p.found.severity.is_major())
+        .count();
+    if major > 0 {
         refuse(
             Check::Confirmed,
             n_of(
-                waiting.len(),
+                major,
                 "critical or high status is not confirmed.",
                 "critical or high statuses are not confirmed.",
+            ),
+        );
+    }
+    if waiting.len() > major {
+        refuse(
+            Check::Confirmed,
+            n_of(
+                waiting.len() - major,
+                "medium or low status was corrected on other evidence and is not confirmed.",
+                "medium and low statuses were corrected on other evidence and are not confirmed.",
             ),
         );
     }

@@ -110,7 +110,10 @@ pub enum Why {
     /// A changed file has a new report of the same rule. It can be this problem in other words.
     SameRuleIn {
         path: String,
+        line: usize,
     },
+    /// There is a new report of the same rule that names no file.
+    SameRuleNoFile,
     /// Several delivered places have this code, and it is in fewer places now.
     CannotTellWhichMoved,
     /// The file is gone, and a direct check still finds the problem.
@@ -122,6 +125,7 @@ pub enum Why {
     /// The file is gone, and a changed file has a new report of the same rule.
     FileRemovedSameRule {
         path: String,
+        line: usize,
     },
     /// A changed file was handed in without its text.
     NotSearched,
@@ -136,6 +140,34 @@ pub enum Why {
 }
 
 impl Why {
+    /// Whether the owner may call the problem fixed all the same, after reading the code. The
+    /// others are gaps in the evidence, which only another check can fill.
+    #[must_use]
+    pub fn owner_may_settle(&self) -> bool {
+        match self {
+            Self::Contradicted
+            | Self::CodeUnchanged
+            | Self::SameCodeIn { .. }
+            | Self::OneLineIn { .. }
+            | Self::SameRuleIn { .. }
+            | Self::SameRuleNoFile
+            | Self::FileRemovedShortCode
+            | Self::FileRemovedSameRule { .. } => true,
+            Self::NotRead
+            | Self::ReadInPart
+            | Self::NotChecked
+            | Self::CannotTell
+            | Self::QuoteNotFound
+            | Self::CannotTellWhichMoved
+            | Self::FileRemovedStillPresent
+            | Self::FileRemovedRestNotRead
+            | Self::NotSearched
+            | Self::RuleChanged { .. }
+            | Self::RuleNotCompleted { .. }
+            | Self::NotFollowed => false,
+        }
+    }
+
     /// The sentence behind "Not confirmed".
     #[must_use]
     pub fn sentence(&self) -> String {
@@ -158,12 +190,20 @@ impl Why {
                  is gone."
                     .to_string()
             }
-            Self::SameCodeIn { path, line } => format!("The same code is in {path}:{line}."),
-            Self::OneLineIn { path, line } => {
-                format!("One line of this code is in {path}:{line} now.")
+            Self::SameCodeIn { path, line } => {
+                format!("The same code is in {}.", file_and_line(path, *line))
             }
-            Self::SameRuleIn { path } => {
-                format!("The inspection reported a new problem of the same rule in {path}.")
+            Self::OneLineIn { path, line } => format!(
+                "One line of this code is in {} now.",
+                file_and_line(path, *line)
+            ),
+            Self::SameRuleIn { path, line } => format!(
+                "The inspection reported a new problem of the same rule in {}.",
+                file_and_line(path, *line)
+            ),
+            Self::SameRuleNoFile => {
+                "The inspection reported a new problem of the same rule that names no file."
+                    .to_string()
             }
             Self::CannotTellWhichMoved => {
                 "The same code is in another file, but it came from more than one place."
@@ -181,9 +221,10 @@ impl Why {
                  it elsewhere."
                     .to_string()
             }
-            Self::FileRemovedSameRule { path } => format!(
+            Self::FileRemovedSameRule { path, line } => format!(
                 "The file was removed, and the inspection reported a problem of the same rule in \
-                 {path}."
+                 {}.",
+                file_and_line(path, *line)
             ),
             Self::NotSearched => {
                 "Not every changed file could be searched for this code.".to_string()
@@ -198,6 +239,15 @@ impl Why {
                 "This place could not be followed to the final commit.".to_string()
             }
         }
+    }
+}
+
+/// `src/a.ts:10`, or the file alone when no line is known.
+fn file_and_line(path: &str, line: usize) -> String {
+    if line > 0 {
+        format!("{path}:{line}")
+    } else {
+        path.to_string()
     }
 }
 
@@ -219,11 +269,7 @@ impl At {
         } else {
             String::new()
         };
-        if self.line > 0 {
-            format!("{repo}{}:{}", self.path, self.line)
-        } else {
-            format!("{repo}{}", self.path)
-        }
+        format!("{repo}{}", file_and_line(&self.path, self.line))
     }
 
     fn same_file(&self, other: &Self) -> bool {
@@ -241,7 +287,10 @@ pub enum PlaceOutcome {
     Open {
         now_at: Vec<At>,
     },
-    NotConfirmed(Why),
+    /// With every reason that was found, never only the first: the owner decides on all of them.
+    NotConfirmed {
+        reasons: Vec<Why>,
+    },
 }
 
 /// One place of a delivered row, with the evidence for its outcome.
@@ -274,33 +323,24 @@ fn read_enough(read: Option<FileRead>, answer: Option<&DirectAnswer>) -> bool {
 
 impl PlaceStatus {
     /// Whether the evidence the ruling asks for is there: read in full and the direct check says
-    /// that the fault is gone, or the file itself is gone. Only then may the owner call it fixed.
-    ///
-    /// For a removed file the owner may also settle what only speaks for a move: too little code
-    /// to look for, one line of it elsewhere or a new report of the same rule. Every changed file
-    /// was read in full then.
+    /// that the fault is gone, or the file itself is gone and every changed file was read in full.
+    /// Only then may the owner call it fixed, and only when every reason against it is one that
+    /// the owner may settle ([`Why::owner_may_settle`]).
     #[must_use]
     pub fn supports_fixed(&self) -> bool {
         match &self.outcome {
             PlaceOutcome::Gone | PlaceOutcome::FileRemoved => true,
-            PlaceOutcome::NotConfirmed(
-                Why::FileRemovedShortCode | Why::FileRemovedSameRule { .. },
-            ) => true,
-            PlaceOutcome::NotConfirmed(Why::OneLineIn { .. }) if self.read.is_none() => true,
-            PlaceOutcome::NotConfirmed(
-                Why::Contradicted
-                | Why::CodeUnchanged
-                | Why::SameCodeIn { .. }
-                | Why::OneLineIn { .. }
-                | Why::SameRuleIn { .. },
-            ) => {
-                read_enough(self.read, self.answer.as_ref())
+            PlaceOutcome::NotConfirmed { reasons } => {
+                let checked = read_enough(self.read, self.answer.as_ref())
                     && self
                         .answer
                         .as_ref()
-                        .is_some_and(|a| a.verdict == Verdict::NoLongerPresent)
+                        .is_some_and(|a| a.verdict == Verdict::NoLongerPresent);
+                // Only a removed file has no answer to how far it was read; a place that can't be
+                // followed has none either, and that is a reason of its own.
+                (checked || self.read.is_none()) && reasons.iter().all(Why::owner_may_settle)
             }
-            PlaceOutcome::NotConfirmed(_) | PlaceOutcome::Open { .. } => false,
+            PlaceOutcome::Open { .. } => false,
         }
     }
 }
@@ -346,13 +386,17 @@ impl ProblemStatus {
         self.list == DeliveredList::Dependencies
     }
 
-    /// Why it is not confirmed, by the first place that says so, and which place that is.
+    /// Every reason why it is not confirmed, of all its places, each with its place.
     #[must_use]
-    pub fn why(&self) -> Option<(&At, &Why)> {
-        self.places.iter().find_map(|p| match &p.outcome {
-            PlaceOutcome::NotConfirmed(why) => Some((&p.original, why)),
-            _ => None,
-        })
+    pub fn reasons(&self) -> Vec<(&At, &Why)> {
+        self.places
+            .iter()
+            .filter_map(|p| match &p.outcome {
+                PlaceOutcome::NotConfirmed { reasons } => Some((&p.original, reasons)),
+                _ => None,
+            })
+            .flat_map(|(at, reasons)| reasons.iter().map(move |why| (at, why)))
+            .collect()
     }
 
     /// `sentence` about the original place `at`, which is named when it is not the problem's

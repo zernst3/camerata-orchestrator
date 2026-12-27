@@ -36,7 +36,16 @@ fn at_line(line: usize, text: &str) -> String {
 
 fn why(problem: &ProblemStatus) -> Why {
     assert_eq!(problem.status, FixStatus::NotConfirmed, "{problem:?}");
-    problem.why().expect("a reason").1.clone()
+    let reasons = problem.reasons();
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    reasons[0].1.clone()
+}
+
+/// Every reason, with the line of its original place.
+fn all_reasons(problem: &ProblemStatus) -> Vec<(usize, Why)> {
+    let reasons = problem.reasons();
+    let with_line = |(at, why): (&At, &Why)| (at.line, why.clone());
+    reasons.into_iter().map(with_line).collect()
 }
 
 fn same_code_in(path: &str, line: usize) -> Why {
@@ -53,9 +62,10 @@ fn one_line_in(path: &str, line: usize) -> Why {
     }
 }
 
-fn same_rule_in(path: &str) -> Why {
+fn same_rule_in(path: &str, line: usize) -> Why {
     Why::SameRuleIn {
         path: path.to_string(),
+        line,
     }
 }
 
@@ -202,7 +212,7 @@ fn a_new_report_of_the_same_rule_in_changed_code_is_a_doubt_for_every_place() {
     for severity in [Severity::Critical, Severity::Medium] {
         let case = moved(severity, RULE, "src/n.ts");
         let problem = case.only();
-        assert_eq!(why(&problem), same_rule_in("src/n.ts"));
+        assert_eq!(why(&problem), same_rule_in("src/n.ts", 1));
         assert!(owner_may_settle(&problem));
         assert!(!all_major_fixed(&case));
         assert_eq!(case.verify().new_problems.len(), 1);
@@ -334,4 +344,152 @@ fn a_masked_secret_is_found_in_a_file_that_has_it_in_full() {
     assert_ne!(quoted, line, "the report masks it");
     let moved = rewritten(&quoted, &at_line(40, &line)).only();
     assert_eq!(why(&moved), same_code_in("src/a.ts", 40));
+}
+
+// ── Every doubt, not only the first ──────────────────────────────────────
+
+#[test]
+fn every_copy_and_every_new_report_of_the_rule_is_a_reason() {
+    // A harmless copy and a new critical problem of the same rule: the owner must see both.
+    let mut text = at_line(40, SQL);
+    text.push_str(&format!("\n{SQL} || {SQL}\n\n"));
+    let case = rewritten(SQL, &text)
+        .added_file("src/m.ts")
+        .file("src/m.ts", FileRead::InFull, "db.query(other)")
+        .added_file("src/n.ts")
+        .file(
+            "src/n.ts",
+            FileRead::InFull,
+            &format!("db.query(other)\n{SQL}"),
+        )
+        .found(report("n1", Severity::Critical, RULE, ("src/n.ts", 1)))
+        .found(report("n2", Severity::Medium, RULE, ("src/m.ts", 1)))
+        .found(report("n3", Severity::Medium, RULE, ("src/m.ts", 9)));
+    let problem = case.only();
+    assert_eq!(
+        all_reasons(&problem),
+        [
+            (10, same_code_in("src/a.ts", 40)),
+            (10, same_code_in("src/a.ts", 41)),
+            (10, same_code_in("src/n.ts", 2)),
+            (10, same_rule_in("src/n.ts", 1)),
+            (10, same_rule_in("src/m.ts", 1)),
+            (10, same_rule_in("src/m.ts", 9)),
+        ]
+    );
+    assert!(owner_may_settle(&problem));
+}
+
+#[test]
+fn a_doubt_at_each_of_two_places_is_two_reasons() {
+    let mut case = rewritten(SQL, &at_line(40, SQL))
+        .edited("src/b.ts", (5, 1, 5, 1))
+        .file("src/b.ts", FileRead::InFull, &format!("{NEW}\n\n{SQL}"))
+        .answer("p1", 1, Verdict::NoLongerPresent, NEW);
+    let mut second = place(RULE, "src/b.ts", 5, SQL);
+    second.role = PlaceRole::Collapsed;
+    case.delivered.rows[0].places.push(second);
+    let reasons = all_reasons(&case.only());
+    for at in [10, 5] {
+        for copy in [same_code_in("src/a.ts", 40), same_code_in("src/b.ts", 3)] {
+            assert!(reasons.contains(&(at, copy.clone())), "{at} {copy:?}");
+        }
+    }
+    assert_eq!(reasons.len(), 4, "{reasons:?}");
+}
+
+#[test]
+fn every_line_that_moved_is_a_reason_and_a_whole_copy_is_one() {
+    let gone = |below: &str| {
+        let text = format!("{}{NEW}\n{}{below}", "\n".repeat(9), "\n".repeat(40));
+        rewritten(THREE, &text).only()
+    };
+    let apart = gone("return send(rows);\n\ndb.query(`SELECT ${term}`);\n");
+    let reasons = all_reasons(&apart);
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert!(reasons.contains(&(10, one_line_in("src/a.ts", 51))));
+    assert!(reasons.contains(&(10, one_line_in("src/a.ts", 53))));
+    // The lines of a whole copy are not named again.
+    assert_eq!(why(&gone(THREE)), same_code_in("src/a.ts", 51));
+}
+
+#[test]
+fn a_gap_in_the_evidence_hides_no_doubt() {
+    // Read in part only, another rule library and the code further down.
+    let mut case = rewritten(SQL, &at_line(40, SQL));
+    case.evidence.files[0].read = FileRead::InPart;
+    case.evidence.rules.changed = Some(vec![RULE.to_string()]);
+    let problem = case.only();
+    let rule = RULE.to_string();
+    assert_eq!(
+        all_reasons(&problem),
+        [
+            (10, Why::RuleChanged { rule }),
+            (10, Why::ReadInPart),
+            (10, same_code_in("src/a.ts", 40)),
+        ]
+    );
+    assert!(!owner_may_settle(&problem), "the owner fills no gap");
+    // The same beside a report that contradicts the direct check.
+    let contradicted = rewritten(SQL, &at_line(40, SQL)).found(report(
+        "n1",
+        Severity::High,
+        RULE,
+        ("src/a.ts", 10),
+    ));
+    assert_eq!(
+        all_reasons(&contradicted.only()),
+        [(10, Why::Contradicted), (10, same_code_in("src/a.ts", 40)),]
+    );
+}
+
+#[test]
+fn a_new_report_of_the_same_rule_without_a_file_is_a_doubt() {
+    let with = |rule: &str| {
+        rewritten(SQL, &at_line(10, NEW)).found(row("n1", Severity::High, rule, ("", 0), ""))
+    };
+    let problem = with(RULE).only();
+    assert_eq!(why(&problem), Why::SameRuleNoFile);
+    assert!(owner_may_settle(&problem));
+    assert_eq!(with("ACME-Z-1").only().status, FixStatus::Fixed);
+}
+
+#[test]
+fn the_owner_may_settle_a_copy_of_the_code_of_a_removed_file() {
+    let removed = |read: FileRead| {
+        Case::new()
+            .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), SQL))
+            .removed_file("src/a.ts")
+            .added_file("src/n.ts")
+            .file("src/n.ts", read, SQL)
+            .only()
+    };
+    let read = removed(FileRead::InFull);
+    assert_eq!(why(&read), same_code_in("src/n.ts", 1));
+    assert!(owner_may_settle(&read));
+    // Not while a changed file was read in part only: that is a gap.
+    let part = removed(FileRead::InPart);
+    assert_eq!(
+        all_reasons(&part),
+        [
+            (10, Why::FileRemovedRestNotRead),
+            (10, same_code_in("src/n.ts", 1)),
+        ]
+    );
+    assert!(!owner_may_settle(&part));
+}
+
+#[test]
+fn an_answer_that_quotes_the_old_line_with_its_secret_shows_no_fix() {
+    let line = format!(
+        "const stripe = new Stripe(\"{}\");",
+        camerata_secrets::fixtures::stripe_docs_test_key()
+    );
+    let masked = crate::onboard::redact::redact_visible_for_client(&line).into_owned();
+    let case = Case::new()
+        .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), &masked))
+        .edited("src/a.ts", (7, 0, 8, 1))
+        .file("src/a.ts", FileRead::InFull, &at_line(11, &line))
+        .answer("p1", 0, Verdict::NoLongerPresent, &line);
+    assert_eq!(why(&case.only()), Why::CodeUnchanged);
 }

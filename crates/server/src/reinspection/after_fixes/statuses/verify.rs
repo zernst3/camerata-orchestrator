@@ -10,7 +10,7 @@ use super::super::matching::{
     code_key, is_copy, matches, same_rule, Found, Reported, Target, Wanted,
 };
 use super::super::matching::{SHORTEST_CODE, WINDOW};
-use super::search::{dense, masked, ChangedTexts, LineAt};
+use super::search::{dense, masked, ChangedTexts, Copy, LineAt};
 use super::{
     only_in_other_files, read_enough, At, ChangedFile, FixStatus, NewProblem, PlaceOutcome,
     PlaceStatus, ProblemStatus, Verification, Why,
@@ -301,8 +301,9 @@ impl Look<'_> {
 
         let outcome = if let Some(here) = &found.here {
             if gone {
-                let why = self.rule_doubt(want).unwrap_or(Why::Contradicted);
-                PlaceOutcome::NotConfirmed(why)
+                PlaceOutcome::NotConfirmed {
+                    reasons: self.doubts(want, found, &seen, after),
+                }
             } else {
                 PlaceOutcome::Open {
                     now_at: vec![at(here)],
@@ -323,10 +324,13 @@ impl Look<'_> {
                 now_at: found.elsewhere.iter().map(at).collect(),
             }
         } else {
-            match self.doubt(want, found, &seen, after) {
-                Some(why) => PlaceOutcome::NotConfirmed(why),
-                None if want.target == Target::FileRemoved => PlaceOutcome::FileRemoved,
-                None => PlaceOutcome::Gone,
+            let reasons = self.doubts(want, found, &seen, after);
+            if !reasons.is_empty() {
+                PlaceOutcome::NotConfirmed { reasons }
+            } else if want.target == Target::FileRemoved {
+                PlaceOutcome::FileRemoved
+            } else {
+                PlaceOutcome::Gone
             }
         };
         PlaceStatus {
@@ -367,61 +371,88 @@ impl Look<'_> {
         now.is_some_and(|(path, _)| !map.changed_paths().contains(path))
     }
 
-    /// Whether the later inspection checked the place's rules as the original one did: its own
-    /// and the others its row stands for.
-    fn rule_doubt(&self, want: &Wanted) -> Option<Why> {
-        let rules = || std::iter::once(&want.place.rule_id).chain(&want.row.also_rules);
-        let unchanged = |rule: &&String| self.evidence.rules.has_unchanged(rule, self.original);
-        if let Some(rule) = rules().find(|rule| !unchanged(rule)) {
-            return Some(Why::RuleChanged { rule: rule.clone() });
-        }
-        rules()
-            .find(|rule| self.not_completed.contains(*rule))
-            .map(|rule| Why::RuleNotCompleted { rule: rule.clone() })
+    /// Which of the place's rules, its own and the others its row stands for, the later inspection
+    /// did not check as the original one did.
+    fn rule_doubts(&self, want: &Wanted) -> Vec<Why> {
+        std::iter::once(&want.place.rule_id)
+            .chain(&want.row.also_rules)
+            .filter_map(|id| {
+                let rule = id.clone();
+                if !self.evidence.rules.has_unchanged(id, self.original) {
+                    Some(Why::RuleChanged { rule })
+                } else if self.not_completed.contains(id) {
+                    Some(Why::RuleNotCompleted { rule })
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
-    /// What keeps a place where nothing was reported from being fixed. `None`: nothing does.
-    fn doubt(&self, want: &Wanted, found: &Found, seen: &Seen, after: &After) -> Option<Why> {
+    /// Everything that keeps a place from being fixed where nothing shows that it is open. Empty:
+    /// nothing does. All of it and never only the first: the owner reads every one before the
+    /// place is called fixed, and a confirmation or correction holds for exactly these.
+    fn doubts(&self, want: &Wanted, found: &Found, seen: &Seen, after: &After) -> Vec<Why> {
+        let removed = want.target == Target::FileRemoved;
+        let verdict = seen.answer.as_ref().map(|a| a.verdict);
+        let mut out = Vec::new();
         if found.unclear {
-            return Some(Why::CannotTellWhichMoved);
+            out.push(Why::CannotTellWhichMoved);
+        }
+        out.extend(self.rule_doubts(want));
+        if found.here.is_some() {
+            out.push(Why::Contradicted);
         }
         if want.target == Target::Unknown {
-            return Some(Why::NotFollowed);
-        }
-        if let Some(why) = self.rule_doubt(want) {
-            return Some(why);
-        }
-        let removed = want.target == Target::FileRemoved;
-        if removed {
-            if seen.answer.as_ref().map(|a| a.verdict) == Some(Verdict::StillPresent) {
-                return Some(Why::FileRemovedStillPresent);
+            out.push(Why::NotFollowed);
+        } else if removed {
+            if verdict == Some(Verdict::StillPresent) {
+                out.push(Why::FileRemovedStillPresent);
             }
             let read = |f: &ChangedFile| matches!(f.read, FileRead::InFull | FileRead::NotCode);
             if !self.changed.iter().all(read) {
-                return Some(Why::FileRemovedRestNotRead);
+                out.push(Why::FileRemovedRestNotRead);
             }
         } else {
-            match seen.read {
-                read if read_enough(read, seen.answer.as_ref()) => {}
-                Some(FileRead::InPart) => return Some(Why::ReadInPart),
-                _ => return Some(Why::NotRead),
-            }
-            match seen.answer.as_ref().map(|a| a.verdict) {
-                Some(Verdict::NoLongerPresent) => {}
-                Some(_) if seen.bad_quote => return Some(Why::QuoteNotFound),
-                Some(_) => return Some(Why::CannotTell),
-                None => return Some(Why::NotChecked),
-            }
-            if seen.code_unchanged || quotes_the_old_code(want, seen) {
-                return Some(Why::CodeUnchanged);
+            let unread = match seen.read {
+                read if read_enough(read, seen.answer.as_ref()) => false,
+                Some(FileRead::InPart) => {
+                    out.push(Why::ReadInPart);
+                    false
+                }
+                _ => {
+                    out.push(Why::NotRead);
+                    true
+                }
+            };
+            match verdict {
+                Some(Verdict::NoLongerPresent) => {
+                    if seen.code_unchanged || quotes_the_old_code(want, seen) {
+                        out.push(Why::CodeUnchanged);
+                    }
+                }
+                // Of a file nobody read there is no answer to speak of. That is one gap, not two.
+                _ if unread => {}
+                Some(_) if seen.bad_quote => out.push(Why::QuoteNotFound),
+                Some(_) => out.push(Why::CannotTell),
+                None => out.push(Why::NotChecked),
             }
         }
-        self.moved_unreported(want, removed, after)
+        out.extend(self.moved_unreported(want, seen, after));
+        let mut once: Vec<Why> = Vec::new();
+        for why in out {
+            if !once.contains(&why) {
+                once.push(why);
+            }
+        }
+        once
     }
 
-    /// Whether the fault may be in another place of the changed code, where nothing was reported
-    /// for it.
-    fn moved_unreported(&self, want: &Wanted, removed: bool, after: &After) -> Option<Why> {
+    /// Where else in the changed code the fault may be, although nothing was reported for it
+    /// there: each copy of its code, each line of it that moved and each new report of its rule.
+    fn moved_unreported(&self, want: &Wanted, seen: &Seen, after: &After) -> Vec<Why> {
+        let removed = want.target == Target::FileRemoved;
+        let mut out = Vec::new();
         let long_enough = is_long(&want.place.code);
         // Its code is searched in every changed file of every repository, also in its own. Short
         // code says nothing about another file, but the line can still have moved in its own.
@@ -429,49 +460,53 @@ impl Look<'_> {
             .target
             .place()
             .map(|(path, _)| (want.place.repo.as_str(), path));
+        let mut copies = Vec::new();
         if long_enough || own.is_some() {
             let only = own.filter(|_| !long_enough);
             let code = dense(&want.place.code);
-            let known = after.known(want, &code);
-            if let Some((file, line)) = self.texts.with_code(&code, &known, only) {
-                return Some(Why::SameCodeIn {
-                    path: shown(&file.repo, &file.path, want),
-                    line,
+            copies = self.texts.with_code(&code, &after.known(want, &code), only);
+            out.extend(copies.iter().map(|copy| Why::SameCodeIn {
+                path: shown(&copy.file.repo, &copy.file.path, want),
+                line: copy.first,
+            }));
+            let unread = own.filter(|_| seen.read == Some(FileRead::NotRead));
+            if !code.is_empty() && !self.texts.complete(only, unread) {
+                out.push(Why::NotSearched);
+            }
+        }
+        let lines = self.lines_moved(want, after);
+        let apart = |line: &&Copy| !copies.iter().any(|copy| copy.covers(line.file, line.first));
+        out.extend(lines.iter().filter(apart).map(|line| Why::OneLineIn {
+            path: shown(&line.file.repo, &line.file.path, want),
+            line: line.first,
+        }));
+        // Written another way, the code is found by no search. A new report of the same rule in
+        // the changed code, or one that names no file, can be the old problem in other words.
+        for new in after.new.iter().filter(|new| same_rule(want, new)) {
+            let line = new.place.line;
+            if new.place.path.trim().is_empty() {
+                out.push(Why::SameRuleNoFile);
+            } else if self.has_changed(&new.place.repo, &new.place.path) {
+                let path = shown(&new.place.repo, &new.place.path, want);
+                out.push(if removed {
+                    Why::FileRemovedSameRule { path, line }
+                } else {
+                    Why::SameRuleIn { path, line }
                 });
             }
-            if !code.is_empty() && !self.texts.complete(only) {
-                return Some(Why::NotSearched);
-            }
         }
-        if let Some((file, line)) = self.one_line_moved(want, after) {
-            return Some(Why::OneLineIn {
-                path: shown(&file.repo, &file.path, want),
-                line,
-            });
+        if removed && !long_enough {
+            out.push(Why::FileRemovedShortCode);
         }
-        // Written another way, the code is found by no search. A new report of the same rule in
-        // the changed code can be the old problem in other words.
-        let same_rule = after
-            .new
-            .iter()
-            .find(|new| same_rule(want, new) && self.has_changed(&new.place.repo, &new.place.path));
-        if let Some(new) = same_rule {
-            let path = shown(&new.place.repo, &new.place.path, want);
-            return Some(if removed {
-                Why::FileRemovedSameRule { path }
-            } else {
-                Why::SameRuleIn { path }
-            });
-        }
-        (removed && !long_enough).then_some(Why::FileRemovedShortCode)
+        out
     }
 
-    /// The new place of one line of a quote of several: a line that is no longer near its old
-    /// place and is in the changed code elsewhere.
-    fn one_line_moved(&self, want: &Wanted, after: &After) -> Option<(&ChangedFile, usize)> {
+    /// The new places of single lines of a quote of several: lines that are no longer near their
+    /// old place and are in the changed code elsewhere.
+    fn lines_moved(&self, want: &Wanted, after: &After) -> Vec<Copy<'_>> {
         let lines: Vec<&str> = want.place.code.lines().collect();
         if lines.len() < 2 {
-            return None;
+            return Vec::new();
         }
         let stayed = |line: &str| {
             want.target.place().is_some_and(|(path, at)| {
@@ -484,10 +519,8 @@ impl Look<'_> {
             .filter(|line| is_long(line))
             .map(|line| dense(line))
             .filter(|line| !stayed(line))
-            .find_map(|line| {
-                let known = after.known(want, &line);
-                self.texts.with_code(&line, &known, None)
-            })
+            .flat_map(|line| self.texts.with_code(&line, &after.known(want, &line), None))
+            .collect()
     }
 
     fn has_changed(&self, repo: &str, path: &str) -> bool {

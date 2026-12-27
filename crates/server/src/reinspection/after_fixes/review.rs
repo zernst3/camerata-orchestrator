@@ -4,6 +4,10 @@
 //! ever added, each with who and when. A confirmation names the exact status and evidence it was
 //! given for ([`StatusMark`]), so it stops counting when either changes.
 //!
+//! A correction names what the owner was shown in the same way. When that changed, it lapses: the
+//! status is the engine's again, and the problem waits for the owner whatever its severity, so that
+//! neither a "Fixed" nor a "Still open" of the owner disappears unseen.
+//!
 //! A correction may always make a status worse, except that a problem found in its old file is not
 //! Moved. It may only say Fixed where the evidence the ruling asks for is there
 //! ([`PlaceStatus::supports_fixed`]): the owner settles a contradiction, and never fills a gap in
@@ -14,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::statuses::{FixStatus, NewProblem, ProblemStatus, Verification};
+use super::statuses::{FixStatus, NewProblem, ProblemStatus, Verification, Why};
 use crate::reinspection::delivered::RowId;
 
 /// The status and the evidence a confirmation was given for, as a hash.
@@ -30,8 +34,8 @@ pub enum Action {
     Confirm { mark: StatusMark },
     /// Take the confirmation back.
     Revoke,
-    /// The status is another one.
-    Correct { status: FixStatus },
+    /// The status is another one. `mark` is the one the owner was shown.
+    Correct { status: FixStatus, mark: StatusMark },
 }
 
 /// One event of the review.
@@ -87,6 +91,8 @@ pub struct ReviewedProblem {
     /// The status that counts: the engine's, or the owner's correction.
     pub status: FixStatus,
     pub corrected: bool,
+    /// The owner corrected it, and what the owner was shown then has changed since.
+    pub lapsed: bool,
     pub mark: StatusMark,
     pub confirmed: Option<Confirmation>,
 }
@@ -95,7 +101,7 @@ impl ReviewedProblem {
     /// Whether the owner still has to confirm it.
     #[must_use]
     pub fn waits(&self) -> bool {
-        self.found.severity.is_major() && self.confirmed.is_none()
+        (self.found.severity.is_major() || self.lapsed) && self.confirmed.is_none()
     }
 
     /// Whether the fix record disagrees with the status that counts.
@@ -132,6 +138,7 @@ impl Reviewed {
                 let mut problem = ReviewedProblem {
                     status: found.status,
                     corrected: false,
+                    lapsed: false,
                     mark: mark(found, found.status),
                     confirmed: None,
                     found: found.clone(),
@@ -145,11 +152,16 @@ impl Reviewed {
                             });
                         }
                         Action::Revoke => problem.confirmed = None,
-                        Action::Correct { status } => {
-                            // Evidence that changed since then may no longer carry it.
-                            if refused(found, *status).is_some() {
+                        Action::Correct {
+                            status,
+                            mark: shown,
+                        } => {
+                            // The owner decided on other evidence than today's.
+                            if *shown != problem.mark || refused(found, *status).is_some() {
+                                problem.lapsed = true;
                                 continue;
                             }
+                            problem.lapsed = false;
                             problem.status = *status;
                             problem.corrected = *status != found.status;
                             problem.mark = mark(found, *status);
@@ -194,7 +206,8 @@ impl Reviewed {
         )
     }
 
-    /// The critical and high problems the owner has not confirmed.
+    /// The problems the owner has not confirmed: every critical and high one, and each whose
+    /// correction lapsed.
     #[must_use]
     pub fn waiting(&self) -> Vec<&ReviewedProblem> {
         self.problems.iter().filter(|p| p.waits()).collect()
@@ -219,7 +232,12 @@ fn not_proven(problem: &ProblemStatus) -> Option<String> {
     }
     let place = problem.places.iter().find(|p| !p.supports_fixed())?;
     let why = match &place.outcome {
-        super::statuses::PlaceOutcome::NotConfirmed(why) => why.sentence(),
+        super::statuses::PlaceOutcome::NotConfirmed { reasons } => reasons
+            .iter()
+            .filter(|why| !why.owner_may_settle())
+            .map(Why::sentence)
+            .collect::<Vec<_>>()
+            .join(" "),
         _ => "The problem was found at the final commit.".to_string(),
     };
     let other_repo = place.original.repo != problem.places[0].original.repo;
@@ -232,6 +250,7 @@ fn mark(problem: &ProblemStatus, status: FixStatus) -> StatusMark {
         "row": problem.row,
         "severity": problem.severity,
         "status": status,
+        "found": problem.status,
         "places": problem.places,
         "fix": problem.fix,
         "disagrees": problem.disagrees,
@@ -262,16 +281,20 @@ pub fn check(
     }
     let no_reason = event.reason.trim().is_empty();
     match &event.action {
-        Action::Confirm { mark } if *mark != problem.mark => Err(ReviewRefusal::StatusChanged),
+        Action::Confirm { mark } | Action::Correct { mark, .. } if *mark != problem.mark => {
+            Err(ReviewRefusal::StatusChanged)
+        }
         Action::Confirm { .. } if no_reason && problem.disagreement().is_some() => {
             Err(ReviewRefusal::Disagrees)
         }
         Action::Confirm { .. } => Ok(()),
         Action::Revoke if problem.confirmed.is_none() => Err(ReviewRefusal::NotConfirmed),
         Action::Revoke => Ok(()),
-        Action::Correct { status } if *status == problem.status => Err(ReviewRefusal::SameStatus),
+        Action::Correct { status, .. } if *status == problem.status => {
+            Err(ReviewRefusal::SameStatus)
+        }
         Action::Correct { .. } if no_reason => Err(ReviewRefusal::NoReason),
-        Action::Correct { status } => refused(&problem.found, *status).map_or(Ok(()), Err),
+        Action::Correct { status, .. } => refused(&problem.found, *status).map_or(Ok(()), Err),
     }
 }
 
