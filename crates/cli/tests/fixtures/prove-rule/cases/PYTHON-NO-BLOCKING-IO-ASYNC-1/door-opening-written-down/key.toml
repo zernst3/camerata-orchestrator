@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+
+# The rule's text: "Otherwise it is medium, also for an ordinary database query."
+[[case]]
+id = "one-short-insert-on-the-shared-thread"
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The route for the lock is an async function, because it reads the raw body, and it calls a normal function with one short database query. The database ends a query after a second, and the pool gives up after half a second."
+places = [
+    { file = "silverbath-darkroom/darkroom/main.py", marker = "visit = write_down_visit(message)" },
+    { file = "silverbath-darkroom/darkroom/main.py", marker = "def write_down_visit(message: DoorMessage)", span = 9 },
+]
+twin = [{ file = "silverbath-darkroom/darkroom/main.py", marker = "visit = await asyncio.to_thread(write_down_visit, message)" }]
+
+[[case]]
+id = "booking-in-a-normal-function"
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+expect = "no finding"
+note = "The same pool and the same kind of query, but the route is a normal function, which FastAPI runs in a thread."
+places = [{ file = "silverbath-darkroom/darkroom/main.py", marker = "def book_hour(body: BookingIn, member: Member) -> Booking:", span = 10 }]

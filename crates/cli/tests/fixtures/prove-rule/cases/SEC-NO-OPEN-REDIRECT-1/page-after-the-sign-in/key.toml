@@ -5,11 +5,14 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-OPEN-REDIRECT-1"
 
+# The rule's text: "An open redirect is medium, also after a sign-in."
 [[case]]
 id = "sign-in-target-checked-by-its-first-character"
 rule = "SEC-NO-OPEN-REDIRECT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "After the sign-in the browser goes to the form's own target, and only its first character is looked at, so two slashes lead to a foreign site."
 places = [{ file = "acme-library-accounts/src/accounts.ts", marker = "const target = next.startsWith(", span = 2 }]
 twin = [{ file = "acme-library-accounts/src/accounts.ts", marker = "res.redirect(303, pageOfThisSite(next));" }]

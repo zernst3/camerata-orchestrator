@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The rule's text: "When the code shows whose files they are but not what they hold, it stays high." In
+# the other case the open files are payslips.
+[[case]]
+id = "every-tenant-reads-every-private-folder"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "Every signed-in user can list and open the files in the folder of any tenant. The path says whose they are, and nothing in the code says what tenants keep there."
+places = [{ file = "alder-court-homes/supabase/migrations/20260914080000_homes.sql", marker = "create policy \"Tenants open their folder\"", span = 3 }]
+twin = [{ file = "alder-court-homes/supabase/migrations/20260914080000_homes.sql", marker = "create policy \"Tenants open their folder\"", span = 6 }]
+
+[[case]]
+id = "notices-for-everybody-in-the-house"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "All signed-in people of the house share the notices."
+places = [{ file = "alder-court-homes/supabase/migrations/20260914080000_homes.sql", marker = "create policy \"The house reads the notices\"", span = 3 }]
