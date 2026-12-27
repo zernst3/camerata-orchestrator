@@ -293,6 +293,10 @@ jobs:
       - name: Install typst (pinned)
         if: env.CRATES != ''
         run: ./scripts/ci-install-typst.sh
+      # The real Semgrep: the server's `live_semgrep` tests fail under CI without it.
+      - name: Install semgrep (pinned)
+        if: env.CRATES != ''
+        run: ./scripts/ci-install-semgrep.sh
       - name: Read the pinned toolchain
         if: env.CRATES != ''
         id: toolchain
@@ -478,6 +482,9 @@ jobs:
       # not ignored and fails, naming typst, if this step is ever dropped.
       - name: Install typst (pinned)
         run: ./scripts/ci-install-typst.sh
+      # The real Semgrep: the server's `live_semgrep` tests fail under CI without it.
+      - name: Install semgrep (pinned)
+        run: ./scripts/ci-install-semgrep.sh
       # Some tests run cargo or clippy against a fixture, so the pinned toolchain is installed
       # here as it was in the single job.
       - name: Read the pinned toolchain
