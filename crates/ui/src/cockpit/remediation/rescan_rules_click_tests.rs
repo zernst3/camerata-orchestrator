@@ -84,8 +84,13 @@ async fn stub(answer: serde_json::Value) -> (wiremock::MockServer, camerata_test
 async fn reads_the_answer_and_opens_the_inspection_tab(view: fn() -> Element) {
     let (server, _env) = stub(only_the_rules()).await;
     let mut page = Mounted::mount(view);
-    page.until("the button", |h| h.contains("Rescan changes"))
+    let html = page
+        .until("the button", |h| h.contains("Rescan changes"))
         .await;
+    // The button says before the press that it may read more, or start nothing.
+    for part in ["may read every file again", "starts nothing"] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
     page.click(CTRL_RESCAN_CHANGES);
     let html = page
         .until("the answer about the rules", |h| h.contains(REST))
