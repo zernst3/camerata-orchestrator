@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isScheduledCall } from "@/lib/cron";
 import { env } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/email";
@@ -8,7 +9,7 @@ import { reportError } from "@/lib/report-error";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function GET(request: Request) {
-  if (request.headers.get("authorization") !== `Bearer ${env.CRON_SECRET}`) {
+  if (!isScheduledCall(request, env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

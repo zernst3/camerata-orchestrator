@@ -5,9 +5,10 @@ twin = "right"
 [[rule]]
 id = "CICD-NO-SECRET-LOGGING-1"
 
-# The rule's text: "medium for a token that ends with the run in a log that only the team can read".
-# The staging system gives the token for ten minutes, the last step ends it, the bookings that it opens
-# are invented, and the repository is private.
+# The rule's text: "medium for a token that ends with the run, belongs to no production system and
+# opens no private data, in a log that only the team can read". The staging system gives the token
+# for ten minutes, the last step ends it, the bookings that it opens are invented, and the
+# repository is private.
 [[case]]
 id = "staging-token-listed-by-later-steps"
 rule = "CICD-NO-SECRET-LOGGING-1"

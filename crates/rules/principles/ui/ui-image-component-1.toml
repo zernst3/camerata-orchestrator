@@ -1,5 +1,5 @@
 id = "UI-IMAGE-COMPONENT-1"
-version = 6
+version = 7
 title = "Pictures of the same kind are shown in one way across the app"
 domain = "ui"
 layer = "universal"
@@ -67,5 +67,5 @@ why = "A legitimate choice for an app with few pictures or with pictures that ar
 [[option]]
 id = "the-project-provides-a-project-level-image-compo"
 label = "The app has an image component of its own, and its use is optional"
-directive = "The app has an image component of its own, and screens may use it or show pictures in another way."
+directive = "The project says in a comment or a document that its image component is optional or that its screens are still moving to it, and until then they may show pictures in another way."
 why = "Workable while the component is new and screens move over to it. Until then a change to the component doesn't reach every picture."

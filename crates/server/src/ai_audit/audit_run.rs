@@ -802,6 +802,10 @@ pub async fn audit_repo(
     // guarantee — it also catches the rare case where a model free-associates a violation
     // under that rule id anyway (the prompt's "flag any other genuine issues you find"
     // catch-all), whether cited under the bare adopted id or the `AI-` invented-name prefix.
+    // A fault filed under a rule that only notes which way the app does it leaves that rule first
+    // (`crate::note_only`): neither filter below may take it for a remark on the convention.
+    let note_only = crate::note_only::ids_of(selected);
+    crate::note_only::move_faults_off(&mut verified, &note_only);
     let mut dropped_not_applicable = 0usize;
     let mut dropped_no_convention = 0usize;
     if !recommendations.is_empty() {
@@ -809,6 +813,7 @@ pub async fn audit_repo(
             .iter()
             .filter(|r| !r.applicable)
             .map(|r| r.rule_id.to_ascii_uppercase())
+            .filter(|r| !note_only.contains(r))
             .collect();
         if !not_applicable.is_empty() {
             for f in verified.iter_mut() {
@@ -829,6 +834,7 @@ pub async fn audit_repo(
             .iter()
             .filter(|r| r.no_convention)
             .map(|r| r.rule_id.to_ascii_uppercase())
+            .filter(|r| !note_only.contains(r))
             .collect();
         if !no_convention.is_empty() {
             for f in verified.iter_mut() {
@@ -956,6 +962,8 @@ pub async fn audit_repo(
         if rows.is_empty() {
             continue;
         }
+        let mut rows = rows;
+        crate::note_only::word_notes(&mut rows, &note_only);
         let rows_in = verified.len();
         verified.extend(rows);
         let rows_out = verified.len();

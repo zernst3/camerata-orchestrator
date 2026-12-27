@@ -367,6 +367,7 @@ impl Rule {
             max_severity,
             min_severity,
             deviation_ceiling,
+            note_only,
             cwe,
             asvs,
             superseded_since,
@@ -415,6 +416,7 @@ impl Rule {
         o.opt_text("max_severity", max_severity);
         o.opt_text("min_severity", min_severity);
         o.opt_text("deviation_ceiling", deviation_ceiling);
+        o.flag("note_only", *note_only);
         o.strings("cwe", cwe);
         o.strings("asvs", asvs);
         o.opt_text("superseded_since", superseded_since);

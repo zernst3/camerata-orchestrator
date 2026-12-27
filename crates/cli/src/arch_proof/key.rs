@@ -36,7 +36,8 @@
 //! The case of one rule (`crate::prove_rule`) is written the same way, with one difference: its
 //! rule may leave out `story` and `severity`, because the rule is in the library already
 //! ([`parse_case_key`]). Its planted case may say which severities are right for it
-//! (`lowest_severity`, `highest_severity`, each may be left out: [`Accepted`]).
+//! (`lowest_severity`, `highest_severity`, each may be left out: [`Accepted`]), and why its two sides
+//! differ in more lines than the smallest fix needs (`changed_on_purpose`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -257,6 +258,9 @@ pub struct KeyCase {
     pub shape: Option<Shape>,
     /// The part of the app it is in, for the parts held to twelve cases.
     pub area: Option<Area>,
+    /// Why the correct side changes more lines than the free check allows, in words. Only the
+    /// planted case of one rule says so.
+    pub changed_on_purpose: Option<String>,
 }
 
 /// One key, as written.
@@ -370,6 +374,8 @@ struct RawCase {
     shape: Option<String>,
     #[serde(default)]
     area: Option<String>,
+    #[serde(default)]
+    changed_on_purpose: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -528,6 +534,16 @@ fn read_key(text: &str, source: &str, of_an_app: bool) -> Result<Key, ProofError
                 "is a trap or a place not followed: it has no shape, severity or area",
             ));
         }
+        if let Some(why) = &c.changed_on_purpose {
+            if of_an_app || expect != Expect::Finding {
+                return Err(problem(
+                    "changed_on_purpose stands only in the planted case of one rule",
+                ));
+            }
+            if why.trim().is_empty() {
+                return Err(problem("changed_on_purpose says why, in words"));
+            }
+        }
         if expect == Expect::NotFollowed && !c.twin.is_empty() {
             return Err(problem("is a place not followed: it has no twin place"));
         }
@@ -623,6 +639,7 @@ fn read_key(text: &str, source: &str, of_an_app: bool) -> Result<Key, ProofError
             accepted,
             shape,
             area,
+            changed_on_purpose: c.changed_on_purpose,
         });
     }
     Ok(Key {

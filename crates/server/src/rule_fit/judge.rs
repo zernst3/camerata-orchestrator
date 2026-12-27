@@ -39,7 +39,9 @@
 //! cut off or left out, that names a rule it was not shown or that has two answers that do not
 //! agree has no answer, and its neighbours keep theirs. Those items alone are asked about once
 //! more ([`super::rounds`]). An item that names the same unlisted rule both times has said that
-//! none of the listed ones fits, and the run notes the id and the rule. An id that still has no
+//! none of the listed ones fits, and the run notes the id and the rule. An item that the second
+//! reply answered with another unlisted rule or with two answers is asked about a last time, alone.
+//! An id that still has no
 //! answer, or whose call was stopped by the spend limit, a cost checkpoint, an outage or a cancel
 //! is **not judged**: it stays as found and is listed as a rule candidate marked not judged, and
 //! the run names it. An answer to a number nobody asked about is ignored, and the run notes it.
@@ -364,11 +366,13 @@ impl Asked {
     /// The checkpoint key of a call about these. The model is part of it: a resume on another
     /// model asks again, so a stored decision never names a model that did not give it. So is the
     /// rule a check is about, and `named`, the unlisted rules the reply before named: the answer
-    /// is read beside them.
+    /// is read beside them. `question` is the number of a question about the same items as one
+    /// before it whose reply is stored: that reply is no answer to this one.
     pub(super) fn key(
         &self,
         model: &str,
         named: &std::collections::BTreeMap<String, String>,
+        question: Option<u32>,
     ) -> String {
         let mut parts = vec![model.to_string()];
         let round = match self {
@@ -386,6 +390,7 @@ impl Asked {
             }
         };
         parts.extend(named.iter().map(|(id, rule)| format!("{id} named {rule}")));
+        parts.extend(question.map(|n| format!("question {n}")));
         crate::checkpoint::batch_key(round, parts.iter().map(String::as_str))
     }
 
@@ -403,13 +408,15 @@ impl Asked {
     }
 
     /// The request that asks `model`. `ask` is how many times these were asked about before: 0
-    /// for a first call.
+    /// for a first call. `question` is as in [`Self::key`], and in the prompt for the same reason:
+    /// a request with the same words is answered with the reply stored for the earlier one.
     pub(super) fn request(
         &self,
         model: &str,
         nonce: &crate::prompt_frame::FrameNonce,
         max_tokens: u32,
         ask: u32,
+        question: Option<u32>,
     ) -> LlmRequest {
         let (system, mut prompt) = match self {
             Self::Rules(items) => (system_prompt(), items_prompt(items, nonce)),
@@ -420,6 +427,11 @@ impl Asked {
                 Self::Rules(items) => asks_again(items.len(), ask),
                 Self::Checks(checks) => checks_again(checks.len(), ask),
             });
+        }
+        if let Some(n) = question {
+            prompt.push_str(&format!(
+                "This is question {n} about the same. Give exactly one answer for each item.\n"
+            ));
         }
         crate::ai_audit::with_stage_effort(
             LlmRequest::new(prompt)

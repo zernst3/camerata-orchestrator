@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+
+# The rule's text: "It is medium when the work grows with the data, when a limit of the host that the
+# files show can cut it off, when its failure fails the request or when it is started and forgotten
+# in a serverless function, and low otherwise." Here the number of letters grows with the children in
+# the course. A letter that fails is logged and stops nothing.
+[[case]]
+id = "teacher-waits-for-three-hundred-letters"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Calling a course off sends one letter after the other to all its families before it answers. The answer says only that the course is called off."
+places = [{ file = "sandpiper-swim-school/src/desk.ts", marker = "app.post(\"/courses/:id/call-off\"", span = 28 }]
+twin = [{ file = "sandpiper-swim-school/src/desk.ts", marker = "await putInTray(calledOffLetters(" }]
+
+[[case]]
+id = "one-letter-that-the-request-is-for"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "no finding"
+note = "The request is there to send this one letter, and the answer says whether it went out."
+places = [{ file = "sandpiper-swim-school/src/desk.ts", marker = "app.post(\"/families/:id/letter\"", span = 14 }]
+
+[[case]]
+id = "tray-emptied-by-the-clock"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "no finding"
+note = "Many letters one after the other, but a timer starts this round and nobody waits for it."
+places = [{ file = "sandpiper-swim-school/src/desk.ts", marker = "async function round(): Promise<void> {", span = 17 }]

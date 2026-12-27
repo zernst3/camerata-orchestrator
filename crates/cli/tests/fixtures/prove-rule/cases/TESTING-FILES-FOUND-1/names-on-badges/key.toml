@@ -5,18 +5,20 @@ twin = "right"
 [[rule]]
 id = "TESTING-FILES-FOUND-1"
 
-# The rule's text: "It is medium when the file is the only test for sign-in, rights, payment or another
-# main action and low otherwise." Here it is the test of the name badges and the seating plan.
+# The rule's text: "It is medium when the file is the only test for sign-in, rights, payment or
+# another main action and low otherwise." The place is the setting, because "The finding stands at
+# the setting or the test command that leaves the file out, and at the test file when neither does."
+# Here it is the test of the name badges and the seating plan.
 [[case]]
 id = "badge-tests-under-the-other-ending"
 rule = "TESTING-FILES-FOUND-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "low"
 highest_severity = "low"
 note = "Jest looks only for names that end in .spec.js. The tests of the badges end in .test.js, so they never run and the run is green."
 places = [
     { file = "orchard-street-choir/package.json", marker = "\"testMatch\": [\"**/tests/*.spec.js\"]" },
-    { file = "orchard-street-choir/tests/badges.test.js", marker = "const { badgeName, seatingPlan } = require(\"../src/members\");", span = 37 },
 ]
 twin = [{ file = "orchard-street-choir/package.json", marker = "\"testMatch\": [\"**/tests/*.{spec,test}.js\"]" }]
 

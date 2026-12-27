@@ -13,6 +13,7 @@ id = "directions-link-leads-to-no-page"
 rule = "ARCH-MAIN-PATH-COMPLETE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The page after a paid booking links to /studio/getting-here. The route is /getting-here, so the page for unknown addresses comes up."
 places = [

@@ -51,7 +51,11 @@ fn line(r: &Rule) -> String {
     let or_dash = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".to_owned());
     [
         r.id.0.clone(),
-        kind.to_owned(),
+        if r.note_only {
+            format!("{kind} (note only)")
+        } else {
+            kind.to_owned()
+        },
         if r.security { "yes" } else { "-" }.to_owned(),
         offered.to_owned(),
         or_dash(&r.min_severity),

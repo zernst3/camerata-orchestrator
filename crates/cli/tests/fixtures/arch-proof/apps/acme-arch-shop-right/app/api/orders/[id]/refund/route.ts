@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordOfficeAction } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { paylane } from "@/lib/paylane";
@@ -26,6 +27,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   if (!order) {
     return NextResponse.json({ error: "This order cannot be refunded" }, { status: 409 });
   }
+
+  // Written before the money moves, so no refund goes out without a name to it.
+  await recordOfficeAction(admin.id, "order.refund", { order_id: order.id, amount_cents: order.total_cents });
 
   try {
     await paylane.refund({

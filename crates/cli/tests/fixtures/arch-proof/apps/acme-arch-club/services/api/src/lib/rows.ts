@@ -4,7 +4,10 @@ import { one, run } from "../db.js";
 type Table = "members" | "courses" | "court_slots" | "partners" | "coach_profiles";
 type Values = Record<string, unknown>;
 
-/** Adds a row and hands it back. The keys of `values` are the names of the columns. */
+/**
+ * Adds a row and hands it back. The keys of `values` are the names of the columns. The row is
+ * `any` because its columns depend on the table.
+ */
 export async function addRow(table: Table, values: Values): Promise<any> {
   const names = Object.keys(values);
   const columns = names.map(pg.escapeIdentifier).join(", ");

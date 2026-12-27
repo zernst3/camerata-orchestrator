@@ -523,6 +523,17 @@ impl CommitFiles {
             QuoteAt::NotNear
         })
     }
+
+    /// Whether the snippet of `site`, whose file [`Self::quote`] has read, is a check's own words.
+    fn own_words_of_a_check(
+        &self,
+        place: &Place<'_>,
+        site: &crate::onboard::MergedLocation,
+    ) -> bool {
+        self.texts
+            .get(&place.key())
+            .is_some_and(|file| evidence_check::site_quote_is_own_words(file, site))
+    }
 }
 
 /// One place a row cites.
@@ -699,6 +710,8 @@ pub async fn find_holds(
                     .map_err(|e| read_failed(place.repo, e))?
                 {
                     QuoteAt::Near => None,
+                    // The words of a check in place of a quote, as in the scan's check.
+                    QuoteAt::NotNear if evidence_check::may_carry_check_words(f) => None,
                     QuoteAt::NotNear => {
                         Some(Problem::Quote(quote_absent_reason(f.line, &repo_ready.sha)))
                     }
@@ -735,6 +748,13 @@ pub async fn find_holds(
                     .map_err(|e| read_failed(place.repo, e))?
                 {
                     QuoteAt::Near => None,
+                    // The words of a check in place of a quote, as in the scan's check.
+                    QuoteAt::NotNear
+                        if det_rules.contains(&site.rule_id)
+                            && files.own_words_of_a_check(&place, site) =>
+                    {
+                        None
+                    }
                     QuoteAt::NotNear => Some(Problem::SiteQuote),
                     QuoteAt::TooLarge => Some(Problem::File(too_large_reason(place.path))),
                 }

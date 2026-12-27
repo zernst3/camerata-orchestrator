@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
 
-# The rule's text names no severity. "On Express 4, an async handler or async middleware whose rejected
-# promise nobody catches, so the caller waits for nothing and current Node.js versions end the process by
-# default". package.json holds Express 4.22.3.
+# The rule's text: "It is high when the lost error can end the process, as an uncaught rejection on
+# Express 4 or a throw inside a timer or an event callback does, and medium otherwise." package.json
+# holds Express 4.22.3.
 [[case]]
 id = "arrival-route-without-the-wrapper"
 rule = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
 expect = "finding"
 shape = "long file"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The arrival route is an async handler on Express 4 without the app's wrapper and without a try. A bad id or a failed query rejects a promise that nobody catches."
 places = [{ file = "pine-hollow-desk/src/server.ts", marker = "app.post(\"/bookings/:id/arrival\", async (req, res) => {", span = 16 }]
 twin = [{ file = "pine-hollow-desk/src/server.ts", marker = "app.post(\"/bookings/:id/arrival\", route(async (req, res) => {" }]

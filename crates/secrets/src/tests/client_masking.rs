@@ -115,6 +115,7 @@ fn every_twin_has_a_decided_client_policy() {
         Twin::QualifiedLabelName,
         Twin::BlockHeaderLabel,
         Twin::ModulePath,
+        Twin::TerraformStatePath,
         Twin::SealedCiphertext,
     ];
     for twin in &allowed {
@@ -137,6 +138,7 @@ fn every_twin_has_a_decided_client_policy() {
         | Twin::QualifiedLabelName
         | Twin::BlockHeaderLabel
         | Twin::ModulePath
+        | Twin::TerraformStatePath
         | Twin::SealedCiphertext => true,
     };
     for twin in allowed.iter().chain([&Twin::PublishedExampleKey]) {

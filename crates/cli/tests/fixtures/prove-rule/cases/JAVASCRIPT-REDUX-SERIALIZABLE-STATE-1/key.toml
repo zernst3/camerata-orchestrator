@@ -5,11 +5,15 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
 
+# The rule's text: "Report it as medium when the code uses the value after the restore as if it were still
+# what it was, such as `.getTime()` on a date". The choice of the cards for a round calls it.
 [[case]]
 id = "due-time-kept-as-a-date-in-saved-state"
 rule = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The time a card is due is a Date in a part of the state that redux-persist saves. After a reload it is a text, and getTime fails."
 places = [
     { file = "wrenfield-cards/src/store.ts", marker = "type Resting = { box: number; dueAt: Date };" },

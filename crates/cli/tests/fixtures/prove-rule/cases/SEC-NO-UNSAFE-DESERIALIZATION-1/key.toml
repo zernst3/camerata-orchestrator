@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-UNSAFE-DESERIALIZATION-1"
 
-# The rule's text: "Whoever wrote the data can run their own code on the server, which is high at least."
+# The rule's text: "Whoever wrote the data can run their own code on the server, which is critical
+# when anyone can send the data, also after signing up by themselves, and high otherwise." The
+# office makes the accounts of the weavers.
 [[case]]
 id = "uploaded-draft-read-with-the-full-loader"
 rule = "SEC-NO-UNSAFE-DESERIALIZATION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The file that a weaver uploads is read with a loader of PyYAML that builds any Python object the file names."
 places = [{ file = "loomwright-studio/drafts/views.py", marker = "text = form.cleaned_data[\"file\"].read()", span = 2 }]
 twin = [{ file = "loomwright-studio/drafts/views.py", marker = "draft = draft_from(yaml.safe_load(text))" }]

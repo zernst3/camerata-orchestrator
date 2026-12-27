@@ -1,5 +1,5 @@
 id = "ARCH-TRIGGER-ENV-1"
-version = 5
+version = 6
 title = "It is clear which change goes to which environment, and a published version tag always stands for the same code"
 domain = "ci-cd"
 layer = "universal"
@@ -32,7 +32,7 @@ why = "When a branch, a tag or a named step decides where a change goes, nobody 
 [[option]]
 id = "git-ref-environment-immutable-prod-tags"
 label = "A branch or a tag decides which environment a change goes to, and a version tag is never moved"
-directive = "A branch, a tag or a finished step in the pipeline decides which environment a change goes to, and an exact version tag, such as v1.4.2, always stands for the same code. The one fault is a script, a workflow or a written release step that moves an exact version tag or uses it again for other code (`git tag -f v1.4.2`, a forced push of version tags, a tag that is deleted and created again on another commit): a rollback then brings back the wrong code. These are correct and not a fault: a push to main that goes to production; one branch per environment; a release branch or version tags; a hosting platform that deploys main and makes a preview for each pull request; an app with only one environment; a manual start for a rollback or a repeated deployment; several apps in one repository that deploy in different ways; tags that are meant to move, such as `latest`, `nightly`, `staging` or the major tag `v1` of a published action; a project with no version tags. When no deployment settings are in the repository, the answer is \"not determined\" and no fault is asserted. Missing tag protection is a setting that the files don't show, so it isn't reported."
+directive = "A branch, a tag or a finished step in the pipeline decides which environment a change goes to, and an exact version tag, such as v1.4.2, always stands for the same code. The one fault is a script, a workflow or a written release step that moves an exact version tag or uses it again for other code (`git tag -f v1.4.2`, a forced push of version tags, a tag that is deleted and created again on another commit): a rollback then brings back the wrong code. It is medium when a deployment or other people's installs use the tag, and low otherwise. These are correct and not a fault: a push to main that goes to production; one branch per environment; a release branch or version tags; a hosting platform that deploys main and makes a preview for each pull request; an app with only one environment; a manual start for a rollback or a repeated deployment; several apps in one repository that deploy in different ways; tags that are meant to move, such as `latest`, `nightly`, `staging` or the major tag `v1` of a published action; a project with no version tags. When no deployment settings are in the repository, the answer is \"not determined\" and no fault is asserted. Missing tag protection is a setting that the files don't show, so it isn't reported."
 remediation = """
 Take the forced tag out of the script or workflow at <path> and give each release a new version
 number, also when the last one failed. Leave the tags that exist as they are. A tag that has already

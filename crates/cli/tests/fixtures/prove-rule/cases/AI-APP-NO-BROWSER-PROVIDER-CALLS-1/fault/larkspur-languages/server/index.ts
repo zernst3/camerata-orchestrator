@@ -1,4 +1,4 @@
-/** Larkspur: ten minutes of a new language a day, in writing and out loud. */
+/** Larkspur: ten minutes of a new language a day, in writing and out loud. Anybody can join. */
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 

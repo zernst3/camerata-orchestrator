@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-MULTI-WRITE-ATOMIC-1"
 
-# The rule's text names no severity, so none is given.
+# The rule's text: "It is high when one of the writes that belong together concerns money, stock or
+# access and medium otherwise." The order holds the sum that the customer pays.
 [[case]]
 id = "order-saved-apart-from-its-items"
 rule = "ARCH-MULTI-WRITE-ATOMIC-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The order is saved in one call and its items in the next. When the second one fails, an order with a total and no items stays behind, and the workshop never makes it."
 places = [{ file = "tansy-and-thyme/src/server.ts", marker = "counter.post(\"/orders\", async (c) => {", span = 22 }]
 twin = [{ file = "tansy-and-thyme/src/server.ts", marker = "await tx.insert(orders).values(order)" }]

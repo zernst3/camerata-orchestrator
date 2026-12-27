@@ -60,6 +60,7 @@ fn convention_rows_never_count_as_problems_needing_a_decision() {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     let c = counts_for(vec![conv]);
@@ -78,6 +79,7 @@ fn problems_plus_dependency_advisories_reconcile_to_source_rows() {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     let mut unchecked = finding("SYN-B-1", "src/u.rs", 0, "info");

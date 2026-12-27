@@ -892,7 +892,8 @@ fn a_serious_case_rated_too_low_and_a_mild_one_rated_too_severe_fail() {
 fn the_severity_that_reaches_triage_counts_and_the_ais_own_stands_beside_it() {
     in_a_state_folder(|| async {
         let cases = Cases::of(CARD_RULE);
-        // The one raise the engine still makes for the finder: open to anybody, and card numbers.
+        // The engine raises an answer to the minimum of its rule, which is high here. This one goes
+        // further, because its reason says that anybody can read card numbers.
         let raised = Answer {
             why: "Anybody can read every card number without logging in.".to_string(),
             ..card(KEPT, "medium")

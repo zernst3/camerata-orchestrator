@@ -10,6 +10,10 @@ const reportPool = new pg.Pool({
 });
 reportPool.on("error", (error) => console.error("report connection lost", error));
 
+export function closeReportPool() {
+  return reportPool.end();
+}
+
 export async function withReportConnection(work) {
   const client = await reportPool.connect();
   try {

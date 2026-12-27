@@ -8,7 +8,8 @@ export const BRANCHES = [
 ] as const;
 
 export type BranchId = (typeof BRANCHES)[number]["id"];
-export type Item = { productId: string; name: string; priceCents: number; pieces: number };
+/** The name and the price come from the shelves, where they are up to date. */
+export type Item = { productId: string; pieces: number };
 
 type BasketState = {
   items: Item[];
@@ -16,7 +17,7 @@ type BasketState = {
   branch: BranchId;
   /** A wish for the people who pack, such as "ripe pears, please". */
   note: string;
-  add: (item: Omit<Item, "pieces">) => void;
+  add: (productId: string) => void;
   setPieces: (productId: string, pieces: number) => void;
   setBranch: (branch: BranchId) => void;
   setNote: (note: string) => void;
@@ -33,10 +34,10 @@ export const useBasket = create<BasketState>()(
       branch: "mill-street",
       note: "",
 
-      add: (item) =>
+      add: (productId) =>
         set(({ items }) => {
-          const before = items.find((i) => i.productId === item.productId);
-          if (!before) return { items: [...items, { ...item, pieces: 1 }] };
+          const before = items.find((i) => i.productId === productId);
+          if (!before) return { items: [...items, { productId, pieces: 1 }] };
           const pieces = Math.min(MAX_PIECES, before.pieces + 1);
           return { items: items.map((i) => (i === before ? { ...i, pieces } : i)) };
         }),

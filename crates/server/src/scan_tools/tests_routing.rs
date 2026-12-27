@@ -60,6 +60,7 @@ pub(super) fn rule_with(
         max_severity: None,
         min_severity: None,
         deviation_ceiling: None,
+        note_only: false,
     }
 }
 

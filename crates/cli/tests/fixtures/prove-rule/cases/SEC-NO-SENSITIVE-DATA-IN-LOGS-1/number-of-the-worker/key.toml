@@ -5,21 +5,23 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 
-# The rule's text: "A secret is high, a sensitive personal value medium."
+# The rule's text: "A secret is high, and so are a social security or other government number, the
+# number of an identity document, a full card or account number, a card's security code and health
+# data." A national insurance number is a government number.
 [[case]]
 id = "national-insurance-number-in-the-log"
 rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
-highest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The full national insurance number of a new worker is written to the log. The table holds it encrypted."
-places = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up with number %s\"" }]
-twin = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up at office %s\", worker, invitation[\"office_id\"])" }]
+places = [{ file = "cannery-row-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up with number %s\"" }]
+twin = [{ file = "cannery-row-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up at office %s\", worker, invitation[\"office_id\"])" }]
 
 [[case]]
 id = "first-characters-of-a-hash"
 rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 expect = "no finding"
 note = "Eight characters of the hash of a long random token. Nobody can sign in with them."
-places = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed out, token %s\"" }]
+places = [{ file = "cannery-row-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed out, token %s\"" }]

@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "TESTING-PYRAMID-1"
 
-# The rule's text: "This second fault is medium when the check that no test runs is a login check or a
-# check of rights, and low when it is a check of the input." Here it is the rule for how many children come with
-# an adult.
+# The rule's text: "This second fault is medium when the check that no test runs is a login check or
+# a check of rights, and low when it is a check of the input." Here it is the rule for how many
+# children come with an adult.
 [[case]]
 id = "party-check-that-no-test-runs"
 rule = "TESTING-PYRAMID-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The check of the party is a dependency of the route. Every test of a booking calls the function behind it with a party it made up, so nothing runs the check."
 places = [

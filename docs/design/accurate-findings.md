@@ -29,7 +29,8 @@ nobody chose one.
 - **A place that is always wrong keeps a row of its own.** One problem can cover accepted places and one
   that is always wrong. It used to get one row for all of them, named after the first way, so the row
   went with the accepted one. Now the wrong place has its own row at its own line, also when the other
-  one stays.
+  one stays. It has one without a standard too, and no ruling on the accepted ways takes it away. When a
+  problem or a check reports exactly this place already, that row takes its place.
 - **"N more places do it another way" counts places, not a difference.** It counts the checked places of
   an accepted way that have no row. A place whose row a reviewer ruled out and one that could not be
   checked are not among them.
@@ -155,7 +156,7 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 | A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
 | A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |
 | A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
-| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs` |
+| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs`, `conventions/wrong_ways/tests.rs` |
 | The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
 | A named fault reads the same in the table, the counts and the client package | `crates/server/tests/package_named_fault_e2e.rs` |
 
@@ -164,9 +165,10 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 An independent review went over the three fixes. What it found is fixed above. These points are left:
 
 - **A field in the rule in place of the list of phrases.** `names_a_fault` looks for words the library
-  uses. 60 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
-  not whether it names this one, so another problem cited to such a rule stays there as well.
-  `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match, and "it is low" also
+  uses. 56 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
+  not whether it names this one, so another problem cited to such a rule stays there as well. A rule that
+  words its fault in a new way does not match until its words are in the list, as was the case for
+  `CICD-SEMGREP-SECURITY-SCAN-1`, `UI-QUERY-LIBRARY-1` and `ARCH-API-VERSIONING-1`. And "it is low" also
   matches in "it is lower". A field that says which fault a rule reports would settle all three. It needs
   a change of the rule files.
 - **A style that the finder rates as serious.** When the finder calls a plain difference in style high or

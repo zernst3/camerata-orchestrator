@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-NO-TEST-BRANCH-1"
+
+# The rule's text: "or it runs in a debug mode" with "`app.run(debug=True)` in the file that the live
+# app is started with" as an example. And: "An address for finding faults or a debug mode is critical
+# when it gives out a secret or lets a caller run code, as the debugger of Werkzeug does".
+[[case]]
+id = "live-app-with-the-debugger-of-werkzeug"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The container starts the file itself, so the lines at its end run in the live app and switch the debugger on. A page with an error then offers a console that runs code on the server."
+places = [
+    { file = "osier-courses/osier/app.py", marker = "app.run(host=\"0.0.0.0\", port=8000, debug=True)" },
+    { file = "osier-courses/Dockerfile", marker = "CMD [\"python\", \"-m\", \"osier.app\"]" },
+]
+twin = [
+    { file = "osier-courses/osier/app.py", marker = "app.run(port=8000)" },
+    { file = "osier-courses/Dockerfile", marker = "CMD [\"gunicorn\", \"osier.app:app\"" },
+    { file = "osier-courses/requirements.txt", marker = "gunicorn==" },
+]
+
+[[case]]
+id = "release-for-the-page"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "no finding"
+note = "The address names only the app's own release, so that an open page knows when to load itself again."
+places = [{ file = "osier-courses/osier/app.py", marker = "@app.get(\"/api/version\")", span = 4 }]
+
+[[case]]
+id = "asked-by-the-load-balancer"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "no finding"
+note = "The address says that the app is up and shows nothing of its inside."
+places = [{ file = "osier-courses/osier/app.py", marker = "@app.get(\"/api/health\")", span = 5 }]

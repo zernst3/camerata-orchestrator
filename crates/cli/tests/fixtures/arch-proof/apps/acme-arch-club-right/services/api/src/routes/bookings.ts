@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { record } from "@club/audit";
 import { PROBLEM_WORDS, bookSeat } from "@club/bookings";
+import { config } from "../config.js";
 import { many, one, pool, run, together } from "../db.js";
 import { queueMail } from "../lib/mail.js";
 import { paylane } from "../lib/paylane.js";
@@ -59,6 +60,25 @@ bookingRoutes.patch("/:id/note", async (req, res) => {
     note,
   ]);
   if (changed === 0) throw new Refusal(404, "This booking does not exist.");
+  res.status(204).end();
+});
+
+/** Asks a friend of a member to come along to a course that the member has booked. */
+bookingRoutes.post("/:id/friend", async (req, res) => {
+  const { to } = z.object({ to: z.string().email().max(200) }).parse(req.body);
+  const course = found(
+    await one(
+      `select c.title from bookings b join courses c on c.id = b.course_id
+        where b.id = $1 and b.member_id = $2 and b.status in ('reserved', 'paid')`,
+      [Id.parse(req.params.id), memberOf(res).id],
+    ),
+    "This booking does not exist.",
+  );
+  await queueMail({
+    to,
+    subject: `Will you come along to ${course.title}?`,
+    body: `${memberOf(res).name} has a seat in this course at Acme Club. Have a look at ${config.SITE_URL}/courses.`,
+  });
   res.status(204).end();
 });
 

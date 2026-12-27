@@ -858,6 +858,30 @@ pub(super) fn names_cors_class(f: &Finding) -> bool {
             .is_some_and(|c| c.to_ascii_lowercase().contains("cors"))
 }
 
+/// Rules on CORS in the library whose text names no severity, so the clamp still rates their
+/// findings. `severity_reach_tests` compares this list with the texts.
+pub(crate) const CORS_RULES_THAT_RATE_NOTHING: &[&str] = &["CSHARP-ASPNETCORE-CORS-EXPLICIT-1"];
+
+/// Rules on CORS in the library whose text names a low case, so the clamp never lifts a finding of
+/// theirs (owner's decision of December 26, 2026). `severity_reach_tests` compares this list
+/// with the texts.
+pub(crate) const CORS_RULES_THAT_NAME_LOW: &[&str] = &["SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"];
+
+/// Whether the finding's own rule says how serious it is: a rule of the library, unless its text
+/// names no severity. An id that a model made up has no rule behind it.
+fn own_rule_rates_it(rule_id: &str) -> bool {
+    camerata_rules::rule_names::library().has_rule(rule_id)
+        && !CORS_RULES_THAT_RATE_NOTHING.contains(&rule_id)
+}
+
+/// Whether the clamp on CORS leaves the severity of `f` to its rule: the rule rates the fault, and
+/// `f` is medium or above, or the rule's text names a low case.
+fn cors_severity_is_the_rules(f: &Finding) -> bool {
+    own_rule_rates_it(&f.rule_id)
+        && (severity_rank(&f.severity) >= severity_rank("medium")
+            || CORS_RULES_THAT_NAME_LOW.contains(&f.rule_id.as_str()))
+}
+
 /// Whether `f` is of the secret class: a committed credential, key or token. Decided by the
 /// row's category or rule id (the cockpit's own secret test, the secret-rule list), an exact
 /// KEY word in the rule id, or a snippet that holds a real secret value. Over-exempting is the
@@ -939,27 +963,30 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
         ));
         return f;
     }
-    // D8 (owner-mandated opinion-class cap): the ARCH-OBSERVABILITY-* convention class
-    // (a swallowed error logged nowhere, inconsistent unstructured logging alongside an
-    // adopted structured logger, missing correlation/request id propagation) is SEMANTIC
-    // and repo-relative by the owner's own framing — never a universal defect like the R1-R4
-    // classes below, which all derive from the finding's TEXT. This one derives from the
+    // D8 (owner-mandated opinion-class cap): the rules on how an app logs (unstructured logging
+    // alongside an adopted structured logger, log levels, a request id that gets lost) are
+    // SEMANTIC and repo-relative by the owner's own framing, never a universal defect like the
+    // R1-R4 classes below, which all derive from the finding's TEXT. This one derives from the
     // finding's RULE IDENTITY instead (`crate::is_observability_convention_class`), checked
     // FIRST and unconditionally: it is authoritative over every other ceiling/floor result,
     // clamping to exactly Low bidirectionally (like R2's CORS clamp, not a cap-only ceiling
-    // like R1/R4) — an inflated Critical/High from this class is exactly as wrong as a
+    // like R1/R4): an inflated Critical/High from this class is exactly as wrong as a
     // silently-buried Info, since both misrepresent an opinionated convention. Capping the
     // severity STRING here is only HALF of the structural guarantee the owner asked for; the
-    // other half — keeping this class out of every action bucket regardless of severity — is
+    // other half, keeping this class out of every action bucket regardless of severity, is
     // `report_export::is_informational`'s matching rule-identity check, which holds even if
     // this pass somehow did not run first. See `crate::is_observability_convention_class`'s
     // doc comment for the full two-part design.
+    //
+    // ARCH-OBSERVABILITY-SILENT-FAILURE-1 is not in the class (owner's decision of December 25,
+    // 2026): its text rates a lost save, payment or deletion medium, and its own `max_severity`
+    // is the limit.
     if crate::is_observability_convention_class(&f.rule_id) {
         f.severity = "low".to_string();
         f.calibration_rationale = Some(
             "Severity ceiling: this is the observability/under-logging convention class \
-             (a swallowed error logged nowhere, inconsistent unstructured logging alongside \
-             an adopted structured logger, or missing correlation/request id propagation) — \
+             (inconsistent unstructured logging alongside an adopted structured logger, log \
+             levels, or missing correlation/request id propagation), \
              a repo-relative judgment call the owner designated as never a universal defect. \
              Capped to exactly Low and routed out of every action bucket, regardless of any \
              other calibrated severity."
@@ -1020,7 +1047,15 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
     // R2 runs after the floor check and only for a finding that NAMES the CORS class (M1): a
     // floor-earned critical is never clamped, and CORS words in another rule's prose never
     // move its rating.
-    if names_cors_class(&f) && !floor_earned_critical && mentions_cors_misconfig(&text) {
+    //
+    // A rule of the library that rates this fault itself comes first (owner's decision of
+    // December 26, 2026): the clamp never lowers its finding. It still lifts one below medium,
+    // except where the rule's text names a low case.
+    if names_cors_class(&f)
+        && !floor_earned_critical
+        && mentions_cors_misconfig(&text)
+        && !cors_severity_is_the_rules(&f)
+    {
         clamp_to(
             &mut f,
             "medium",

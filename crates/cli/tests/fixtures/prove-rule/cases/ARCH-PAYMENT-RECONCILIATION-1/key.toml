@@ -6,20 +6,19 @@ twin = "right"
 id = "ARCH-PAYMENT-RECONCILIATION-1"
 
 # The rule's text: "It is the same fault when a webhook handles only the first payment and access
-# depends on a stored subscription state that nothing ever takes back. It is at least medium when the
-# wrong state can cost money, leave a paid order unfulfilled, ship an unpaid one or give or take away
-# access wrongly."
+# depends on a stored subscription state that nothing ever takes back. The finding stands at the
+# code that stores the state. It is high when the wrong state can cost money, leave a paid order
+# unfulfilled, ship an unpaid one or give or take away access wrongly, and medium otherwise." The
+# code that stores it is savePatron and the webhook that calls it.
 [[case]]
 id = "patron-for-life-after-one-payment"
 rule = "ARCH-PAYMENT-RECONCILIATION-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The webhook stores that somebody is a patron after the first checkout and handles no later event of the subscription. Whoever cancels or stops paying keeps the archive."
-places = [
-    { file = "saltgrass-radio/src/server.ts", marker = "async function savePatron(", span = 37 },
-    { file = "saltgrass-radio/src/server.ts", marker = "if (!request.listener!.patron) {", span = 3 },
-]
+places = [{ file = "saltgrass-radio/src/server.ts", marker = "async function savePatron(", span = 37 }]
 twin = [{ file = "saltgrass-radio/src/server.ts", marker = "case \"customer.subscription.deleted\":", span = 3 }]
 
 [[case]]

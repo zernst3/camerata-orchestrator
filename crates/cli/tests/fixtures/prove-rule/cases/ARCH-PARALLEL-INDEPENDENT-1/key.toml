@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-PARALLEL-INDEPENDENT-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is medium when a person waits for three or more such calls, and low
+# otherwise." The skipper waits for three.
 [[case]]
 id = "three-harbour-services-in-line"
 rule = "ARCH-PARALLEL-INDEPENDENT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The arrival page asks three outside services one after the other. None needs the answer of another, and the skipper waits for the sum."
 places = [{ file = "north-quay-marina/marina/main.py", marker = "forecast = await ask(", span = 3 }]
 twin = [{ file = "north-quay-marina/marina/main.py", marker = "forecast, tides, lock = await asyncio.gather(", span = 5 }]

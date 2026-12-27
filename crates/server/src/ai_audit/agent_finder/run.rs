@@ -691,13 +691,18 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
 /// Whether a finder row keyed to `rule` is not a departure from the rule's standard, so it does
 /// not belong under the rule (convention model design, A1). A rule with no record keeps its
 /// rows, and so does a rule whose standard is its own named defect. A fault that the rule's own
-/// text names stays as well ([`mark_named_faults`]).
+/// text names stays as well ([`mark_named_faults`]). A rule that only notes which way the app does
+/// it (`note_only`) keeps none, record or not, and also not one that a text of it seems to name.
 fn leaves_rule(
     f: &Finding,
     rule: &str,
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
+    note_only: &HashSet<String>,
 ) -> bool {
+    if crate::note_only::holds(note_only, rule) {
+        return true;
+    }
     if crate::conventions::is_named_fault_of(f, rule) {
         return false;
     }
@@ -762,12 +767,13 @@ fn departs_from(
     rule: &str,
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
+    note_only: &HashSet<String>,
 ) -> bool {
     use crate::conventions::{is_named_fault_of, row_status, usable_standard};
     !is_named_fault_of(f, rule)
         // `row_status` alone says that a row under a rule judged by its own standard departs, also
         // where the agent listed the place under that standard.
-        && !leaves_rule(f, rule, records, open_choices)
+        && !leaves_rule(f, rule, records, open_choices, note_only)
         && record_of(rule, records).is_some_and(|c| {
             usable_standard(c).is_some()
                 && row_status(c, &c.standard, f) == camerata_api_types::audit::PlaceStatus::Departs
@@ -819,6 +825,9 @@ fn rank_under(f: &Finding, rule: &str, as_deviation: bool, corpus: &camerata_rul
 ///   is moved there, unless it would be less severe there than here;
 /// - a problem that would end up less severe under the rule than without it is not marked.
 ///
+/// A rule that only notes which way the app does it (`note_only`) is passed over: it names no fault
+/// and no problem is moved to it, whatever its text says.
+///
 /// Runs before [`rekey_non_departing`]; `findings` and `problems` are in the same order.
 fn mark_named_faults(
     findings: &mut [Finding],
@@ -828,6 +837,7 @@ fn mark_named_faults(
     corpus: &camerata_rules::RuleSet,
     adopted: &HashSet<String>,
 ) {
+    let note_only = &crate::note_only::ids(corpus);
     if findings.len() != problems.len() {
         return;
     }
@@ -841,8 +851,11 @@ fn mark_named_faults(
         let label = p.label.trim().to_ascii_uppercase();
         let cited = cited_rules(f);
         for rule in &cited {
-            let departs = departs_from(f, rule, records, open_choices);
-            if !departs && !leaves_rule(f, rule, records, open_choices) {
+            if crate::note_only::holds(note_only, rule) {
+                continue;
+            }
+            let departs = departs_from(f, rule, records, open_choices, note_only);
+            if !departs && !leaves_rule(f, rule, records, open_choices, note_only) {
                 break;
             }
             let of_another_rule = label != *rule && adopted.contains(&label);
@@ -857,13 +870,13 @@ fn mark_named_faults(
             let next = cited
                 .iter()
                 .filter(|r| *r != rule && adopted.contains(*r))
-                .find(|r| !leaves_rule(f, r, records, open_choices));
-            let fits_next = next.filter(|r| !departs_from(f, r, records, open_choices));
+                .find(|r| !leaves_rule(f, r, records, open_choices, note_only));
+            let fits_next = next.filter(|r| !departs_from(f, r, records, open_choices, note_only));
             if let (true, Some(other)) = (is_fault, fits_next) {
                 if !departs {
                     break;
                 }
-                let here = rank_under(f, rule, of_another_rule, corpus);
+                let here = rank_under(f, rule, of_another_rule && !is_wrong, corpus);
                 if rank_under(f, other, false, corpus) <= here {
                     f.also_matches.retain(|r| r != other);
                     f.also_matches.push(rule.clone());
@@ -871,7 +884,10 @@ fn mark_named_faults(
                     break;
                 }
             }
-            if is_fault && !of_another_rule {
+            // At a departing place of a wrong way `conventions::tag` asks the same question and calls
+            // the row a fault. A mark would only take the place out of the count of that way.
+            let tag_decides = departs && is_wrong && !is_named;
+            if is_fault && !of_another_rule && !tag_decides {
                 let without = match next {
                     _ if departs => rank_under(f, rule, true, corpus),
                     Some(other) => rank_under(f, other, true, corpus),
@@ -912,12 +928,15 @@ fn record_of<'a>(rule: &str, records: &'a [RuleConvention]) -> Option<&'a RuleCo
 /// its own label. A problem the agent found on its own judgment is never thrown out. The one
 /// problem that is refused (#1706, returned as a count) is one that only calls an accepted way of
 /// a choice rule wrong: see [`choice_verdict`]. It is marked and kept for the reviewer.
-/// `findings` and `problems` are in the same order.
+/// A problem filed under a rule that only notes which way the app does it leaves that rule in the
+/// same way, whatever its place uses (`crate::note_only`). `findings` and `problems` are in the
+/// same order.
 fn rekey_non_departing(
     findings: &mut [Finding],
     problems: &[Problem],
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
+    note_only: &HashSet<String>,
     adopted: &HashSet<String>,
 ) -> usize {
     let mut refused = 0;
@@ -930,13 +949,21 @@ fn rekey_non_departing(
         {
             continue;
         }
+        f.also_matches
+            .retain(|r| !crate::note_only::holds(note_only, r));
         let rule = f.rule_id.to_ascii_uppercase();
-        if !leaves_rule(f, &rule, records, open_choices) {
+        // The agent said that the place only uses another way and cited it to a rule beside the one on
+        // the choice too. Both can't be right, so it is no asserted fault of the other rule either.
+        let contradicts_itself = p.only_another_way
+            && cited_rules(f)
+                .iter()
+                .any(|r| open_choices.contains(r) || crate::note_only::holds(note_only, r));
+        if !leaves_rule(f, &rule, records, open_choices, note_only) {
             // The agent said that the place only uses another way, and the places it listed do not
             // say so. A problem under a name of its own was cited to no rule, so nothing can say so.
             let is_choice = open_choices.contains(&rule)
                 || (crate::rule_fit::names_no_library_rule(&rule) && !open_choices.is_empty());
-            if p.only_another_way && is_choice {
+            if contradicts_itself || (p.only_another_way && is_choice) {
                 hold_choice(f);
             }
             continue;
@@ -947,18 +974,24 @@ fn rekey_non_departing(
             .into_iter()
             .flat_map(|c| c.split(','))
             .map(|r| r.trim().to_ascii_uppercase())
-            .find(|r| adopted.contains(r) && !leaves_rule(f, r, records, open_choices));
+            .find(|r| adopted.contains(r) && !leaves_rule(f, r, records, open_choices, note_only));
         match next {
             Some(rule) => {
                 f.also_matches.retain(|r| *r != rule);
                 f.rule_id = rule;
+                if contradicts_itself {
+                    hold_choice(f);
+                }
             }
             None => {
-                match choice_verdict(f, p, records, open_choices) {
+                match choice_verdict(f, p, records, open_choices, note_only) {
                     ChoiceVerdict::Refuse => {
                         crate::engine_discard::mark(f, crate::engine_discard::ACCEPTED_WAY);
                         refused += 1;
                         continue;
+                    }
+                    ChoiceVerdict::Hold if crate::note_only::holds(note_only, &rule) => {
+                        crate::note_only::hold(f);
                     }
                     ChoiceVerdict::Hold => hold_choice(f),
                     ChoiceVerdict::Keep => {}
@@ -969,7 +1002,7 @@ fn rekey_non_departing(
         let keep: Vec<String> = f
             .also_matches
             .iter()
-            .filter(|r| !leaves_rule(f, &r.to_ascii_uppercase(), records, open_choices))
+            .filter(|r| !leaves_rule(f, &r.to_ascii_uppercase(), records, open_choices, note_only))
             .cloned()
             .collect();
         f.also_matches = keep;
@@ -996,21 +1029,27 @@ enum ChoiceVerdict {
 /// another accepted way, it listed the place under such a way, it wrote the problem from the rule
 /// and it rated it medium or low. When only a part of that holds, the problem is held. A problem at
 /// a place that no way lists, or with a label of its own, stands as it is.
+///
+/// Under a rule that only notes which way the app does it every way is right, also one that is
+/// listed nowhere or that the project did not pick. So the place needs no listing there: the
+/// agent's own statement decides, and a problem written from the rule without it is held.
 fn choice_verdict(
     f: &Finding,
     p: &Problem,
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
+    note_only: &HashSet<String>,
 ) -> ChoiceVerdict {
     let rule = f.rule_id.to_ascii_uppercase();
-    if !open_choices.contains(&rule) {
+    let only_notes = crate::note_only::holds(note_only, &rule);
+    if !only_notes && !open_choices.contains(&rule) {
         return ChoiceVerdict::Keep;
     }
     let from_the_rule = p.label.trim().eq_ignore_ascii_case(&rule);
     let serious = ["critical", "high"]
         .iter()
         .any(|s| f.severity.eq_ignore_ascii_case(s));
-    let accepted_here = under_accepted_way(f, &rule, records);
+    let accepted_here = only_notes || under_accepted_way(f, &rule, records);
     match (p.only_another_way, from_the_rule && accepted_here) {
         (true, true) if !serious => ChoiceVerdict::Refuse,
         (true, _) | (_, true) => ChoiceVerdict::Hold,
@@ -1028,7 +1067,7 @@ fn under_accepted_way(f: &Finding, rule: &str, records: &[RuleConvention]) -> bo
 
 /// What the operator reads on a problem held by [`ChoiceVerdict::Hold`].
 const HELD_CHOICE: &str =
-    "Its rule accepts more than one way. Decide whether this names a harm at \
+    "A rule it was cited to accepts more than one way. Decide whether this names a harm at \
                            this place or only the use of another accepted way.";
 
 /// Hold `f` for a person's decision.
@@ -1046,17 +1085,18 @@ fn restore_places_no_way_lists(
     siblings: &mut [Finding],
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
+    note_only: &HashSet<String>,
 ) {
     for f in siblings {
         if crate::engine_discard::reason_of(f) != Some(crate::engine_discard::ACCEPTED_WAY) {
             continue;
         }
         let rule = f.rule_id.to_ascii_uppercase();
-        if under_accepted_way(f, &rule, records) {
+        if crate::note_only::holds(note_only, &rule) || under_accepted_way(f, &rule, records) {
             continue;
         }
         crate::engine_discard::restore(f);
-        if leaves_rule(f, &rule, records, open_choices) {
+        if leaves_rule(f, &rule, records, open_choices, note_only) {
             f.rule_id = format!("{MADE_UP_MARK}{rule}");
             hold_choice(f);
         }
@@ -1496,20 +1536,6 @@ pub async fn find_repo(
         .iter()
         .map(|&i| reports[i].effective.clone())
         .collect();
-    // The problems that have a row: only those can carry the places of a rule's answer.
-    let problem_rows: HashSet<(usize, u32)> = answered
-        .iter()
-        .enumerate()
-        .flat_map(|(at, &i)| {
-            reports[i]
-                .findings
-                .iter()
-                // A problem the engine threw out (a placeholder) is no report of the rule.
-                .filter(|f| !crate::engine_discard::is_discarded(f))
-                .filter_map(|f| f.captures.get(FINDER_PROBLEM_CAPTURE)?.parse().ok())
-                .map(move |n: u32| (at, n))
-        })
-        .collect();
     // The census and the further places quote a client's lines: cut them from a set redacted as
     // a whole even when the operator switched model redaction off (#856 story 3).
     let shown_files = crate::onboard::redact::model_files_for_display(&model_files);
@@ -1520,7 +1546,6 @@ pub async fn find_repo(
         &shown_files,
         &selected,
         corpus,
-        &problem_rows,
     );
     extras.notes.extend(conv.notes.iter().cloned());
     if let Some(note) = agent.trace_note() {
@@ -1531,6 +1556,7 @@ pub async fn find_repo(
     // thrown out: it moves to the next rule it was cited to that it belongs under, else to its
     // own label. It stays listed on the rule's conforming places. The exception is a problem that
     // only calls an accepted way of a choice rule wrong: it is refused, marked and counted.
+    let note_only = crate::note_only::ids(corpus);
     let mut refused_problems = 0usize;
     for r in &mut reports {
         mark_named_faults(
@@ -1546,6 +1572,7 @@ pub async fn find_repo(
             &r.problems,
             &conv.records,
             &conv.open_choices,
+            &note_only,
             &adopted_all,
         );
     }
@@ -1562,6 +1589,7 @@ pub async fn find_repo(
         &joints_problems,
         &conv.records,
         &conv.open_choices,
+        &note_only,
         &adopted_all,
     );
     if refused_problems > 0 {
@@ -1595,7 +1623,7 @@ pub async fn find_repo(
         &mut siblings,
     );
 
-    restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices);
+    restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices, &note_only);
 
     // Every problem so far, in piece order.
     let mut rows: Vec<Finding> = Vec::new();
@@ -1619,6 +1647,9 @@ pub async fn find_repo(
         crate::engine_discard::reason_of(f) == Some(crate::engine_discard::ACCEPTED_WAY)
     });
     let mut rows = kept;
+    for c in &conv.records {
+        crate::conventions::give_way(&mut rows, c);
+    }
     let (departures, held_places, place_notes) =
         conventions::departure_and_held_rows(&conv.records, &rows, corpus);
     extras.notes.extend(place_notes);
@@ -1699,12 +1730,17 @@ pub async fn find_repo(
     );
 
     // A rule with no convention emits no per-site problems: any stray problem under it is set
-    // aside, and exactly one information row stands for the rule.
+    // aside, and exactly one information row stands for the rule. A place that is always wrong is no
+    // stray problem: it keeps its row whatever the convention is.
     let recs = conv.recommendations;
+    // Nothing that reports a fault is left under a rule that only notes, and nothing that was
+    // filed there is set aside with the rows of an unsettled convention.
+    crate::note_only::move_faults_off(&mut rows, &note_only);
     let no_convention: HashSet<String> = recs
         .iter()
         .filter(|r| r.no_convention)
         .map(|r| r.rule_id.to_ascii_uppercase())
+        .filter(|r| !note_only.contains(r))
         .collect();
     let mut dropped_no_convention = 0usize;
     if !no_convention.is_empty() {
@@ -1713,6 +1749,7 @@ pub async fn find_repo(
             // An agent problem is never set aside (it was moved off the rule above).
             if no_convention.contains(&bare)
                 && !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
+                && !crate::conventions::is_wrong_way_row(f)
                 && !crate::engine_discard::is_discarded(f)
             {
                 crate::engine_discard::mark(f, crate::engine_discard::NO_CONVENTION);
@@ -1737,9 +1774,17 @@ pub async fn find_repo(
             model: None,
         });
     }
-    if !conv.violates.is_empty() {
+    let for_the_app: Vec<Finding> = conv
+        .violates
+        .into_iter()
+        .filter_map(|f| match record_of(&f.rule_id, &conv.records) {
+            Some(c) => crate::conventions::row_for_the_app(f, c, &verified),
+            None => Some(f),
+        })
+        .collect();
+    if !for_the_app.is_empty() {
         let rows_in = verified.len();
-        verified.extend(conv.violates);
+        verified.extend(for_the_app);
         let mut acc = StageAccounting::default();
         acc.push_added("violates_option_emitted", verified.len() - rows_in);
         stage_samples.push(StageSample {
@@ -1797,9 +1842,11 @@ pub async fn find_repo(
             crate::ai_audit::not_assessed_findings(repo, &skipped_rules),
         ),
     ] {
+        let mut new_rows = new_rows;
         if new_rows.is_empty() {
             continue;
         }
+        crate::note_only::word_notes(&mut new_rows, &note_only);
         let rows_in = verified.len();
         verified.extend(new_rows);
         let mut acc = StageAccounting::default();

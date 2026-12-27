@@ -6,13 +6,14 @@ twin = "right"
 id = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"
 
 # The rule's text: "The fault is `"strict": false`, a version before 6.0 with no strict line anywhere, or
-# `strictNullChecks` or `noImplicitAny` switched off" and "Any other single check of the family that is off is low
-# severity." It names no word for the first group. It has to be above low, and the rule's max_severity is medium.
+# `strictNullChecks` or `noImplicitAny` switched off", "That is medium." and "Any other single check of
+# the family that is off is low severity."
 [[case]]
 id = "function-types-compared-loosely"
 rule = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "One smaller check of the strict family is off. Missing values and parameters without a type are still reported."
 places = [{ file = "heatherbank-apiary/tsconfig.json", marker = "\"strictFunctionTypes\": false" }]

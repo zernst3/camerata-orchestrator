@@ -611,7 +611,7 @@ pub fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
 /// hedge (former §2c) is now its OWN gate, [`is_held_for_review`], checked ahead of this one in
 /// [`effective_bucket`]: a hedge routes to the `held` bucket at ANY severity, never into this
 /// severity-capped appendix:
-///   - D8: the `ARCH-OBSERVABILITY-*` convention class (`crate::is_observability_convention_class`),
+///   - D8: the rules on how an app logs (`crate::is_observability_convention_class`),
 ///     checked BEFORE the hard critical/high invariant — the one rule-identity-driven signal
 ///     that is exempt from it, by owner mandate (see that function's doc comment),
 ///   - `info`-severity (e.g. the unexposed-schema RLS note from I3),
@@ -630,7 +630,7 @@ pub(crate) fn is_informational(
     if disposition != Disposition::Unresolved {
         return false;
     }
-    // D8 (owner-mandated opinion-class cap): the ARCH-OBSERVABILITY-* convention class is
+    // D8 (owner-mandated opinion-class cap): the class of the rules on how an app logs is
     // checked FIRST, ahead of the hard "critical/high is never informational" invariant right
     // below — deliberately, and ONLY for this one rule-IDENTITY-driven class. Every other
     // signal this function owns is a SEVERITY-DERIVED heuristic (an info-tier note, an

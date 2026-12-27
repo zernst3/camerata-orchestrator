@@ -58,6 +58,22 @@ bookingRoutes.patch("/:id/note", async (req, res) => {
   res.status(204).end();
 });
 
+/** Asks a friend of a member to come along to a course that the member has booked. */
+bookingRoutes.post("/:id/friend", async (req, res) => {
+  const letter = z
+    .object({ to: z.string().email().max(200), subject: z.string().max(200), body: z.string().max(5_000) })
+    .parse(req.body);
+  found(
+    await one("select 1 from bookings where id = $1 and member_id = $2 and status in ('reserved', 'paid')", [
+      Id.parse(req.params.id),
+      memberOf(res).id,
+    ]),
+    "This booking does not exist.",
+  );
+  await queueMail(letter);
+  res.status(204).end();
+});
+
 /** Opens the payment page for a reserved seat. The browser goes to the address in the answer. */
 bookingRoutes.post("/:id/payment", async (req, res) => {
   const booking = found(
