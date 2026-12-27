@@ -541,5 +541,44 @@ async fn a_place_decision_over_an_added_finding_exports_and_passes_the_gate() {
     assert_eq!(records.len(), 5, "{file}");
 }
 
+/// Third look at #1713, Later 2. The first rule of a place is ruled out by name, so the next one
+/// heads it and nothing lists the first any more. A decision on the place still offers **Apply to
+/// them too** for it, so the page says how severe every member is, and takes it back with the
+/// decision.
+#[tokio::test]
+async fn the_page_says_how_severe_a_member_is_that_nothing_carries_any_more() {
+    let mut rows = three_rule_place();
+    rows[0].severity = "medium".to_string();
+    let (state, app, pid, entry, place) = place_project(rows);
+    let out = key_of_rule(&entry, "SEC-1");
+    let by_name = req(&out, DecisionState::FalsePositive, "test fixture code");
+    let (status, value) = post_decision(&state, &app, &pid, by_name).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+
+    let node = &entry.report.findings[1].group_path[2];
+    let uri = format!("/api/projects/{pid}/review/sites?node={node}");
+    let (_, page) = call_unfilled(&app, "GET", &uri, None).await;
+    let all: Vec<camerata_api_types::review_view::SiteRow> =
+        serde_json::from_value(page["rows"].clone()).unwrap();
+    let head = all.iter().find(|r| !r.carries.is_empty()).expect("a head");
+    assert!(
+        head.site_key != out && head.carries.iter().all(|c| c.site_key != out),
+        "{page}"
+    );
+    let shown = |key: &str| {
+        let member = head.place_members.iter().find(|m| m.key == key);
+        member.expect("a member").severity.clone()
+    };
+    for f in &entry.report.findings {
+        assert_eq!(shown(&f.site_key), f.severity, "{}", f.rule_id);
+    }
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "the others are real");
+    body.seen_members = Some(head.place_members.clone());
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["kept"][0]["key"], out.as_str(), "offered: {value}");
+}
+
 #[path = "added_finding_guard_tests.rs"]
 mod added_finding_guard_tests;

@@ -854,6 +854,11 @@ impl DecisionQueue {
         }
     }
 
+    /// [`Self::unsynced`] for an export where no screen shows the decisions.
+    pub fn unsynced_here(&self) -> Vec<UnsyncedChange> {
+        self.unsynced(&self.wanted.borrow())
+    }
+
     /// The changes in `shown` the store does not hold, as an export lists them.
     pub fn unsynced(&self, shown: &Shown) -> Vec<UnsyncedChange> {
         let mut out = self.bridge.borrow().unsynced(shown);

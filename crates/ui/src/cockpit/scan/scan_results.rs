@@ -749,13 +749,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 let draft_queue = draft
                     .as_ref()
                     .filter(|d| d.scan.repos == report_repos)
-                    .map(|d| camerata_ui_core::decisions::DraftQueue {
-                        pending: d.dispositions.clone(),
-                        last_known: d.last_known.clone(),
-                        stamps: d.pending_stamps.clone(),
-                        unanswered: d.unanswered.clone(),
-                        asks: d.waiting_asks.clone(),
-                    })
+                    .map(OnboardingDraft::waiting)
                     .unwrap_or_default();
                 if let Some(d) = draft {
                     if d.scan.repos == report_repos {

@@ -20,6 +20,7 @@ use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+mod off_screen;
 mod whole;
 
 use super::*;
@@ -65,6 +66,9 @@ struct Held {
     arrived: Vec<String>,
     active: String,
     draft: Value,
+    /// How often the saved draft was read, and whether nobody can read it.
+    draft_reads: usize,
+    draft_gone: bool,
     gone: bool,
     /// The next decision is stored and its answer lost.
     lose_an_answer: bool,
@@ -170,6 +174,10 @@ impl Server {
             )
             .route("/api/projects/:id/review/export-gate", get(export_gate))
             .route("/api/projects/:id/product-export", post(export))
+            .route(
+                "/api/projects/:id/product-export/progress",
+                get(export_progress),
+            )
             .route("/api/projects/:id/review", get(review_shell))
             .route("/api/projects/:id/review/:part", get(review_part))
             .route(
@@ -452,8 +460,20 @@ async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (Status
     (StatusCode::UNPROCESSABLE_ENTITY, Json(refusal))
 }
 
-async fn draft(State(server): State<Server>) -> Json<Value> {
-    Json(server.with(|held| held.draft.clone()))
+async fn draft(State(server): State<Server>) -> Answer {
+    server.with(|held| {
+        held.draft_reads += 1;
+        match held.draft_gone {
+            true => Err(StatusCode::BAD_GATEWAY),
+            false => Ok(Json(held.draft.clone())),
+        }
+    })
+}
+
+/// The project's latest inspection is `insp-1`, and no export says how far it is.
+async fn export_progress(Query(asked): Query<BTreeMap<String, String>>) -> Json<Value> {
+    let named = asked.get("inspection").map_or("insp-1", String::as_str);
+    Json(json!({ "inspection": named, "running": null }))
 }
 
 async fn save_draft(State(server): State<Server>, Json(draft): Json<Value>) -> &'static str {
@@ -639,19 +659,24 @@ const LEAVE: &str = "leave-the-results";
 
 /// The open project: its results and a way out of them and back.
 fn project() -> Element {
+    app(false, || rsx! { p { "Another screen" } })
+}
+
+/// The app, on the results or, once they are left, on `other`.
+fn app(starts_left: bool, other: fn() -> Element) -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
     use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     use_context_provider(DecisionDesks::default);
-    let mut left = use_signal(|| false);
+    let mut left = use_signal(|| starts_left);
     let report: ScanReportView =
         serde_json::from_value(scan_with(&[])).expect("the scan the draft belongs to");
     rsx! {
         button { "data-control": LEAVE, onclick: move |_| left.toggle(), "Leave" }
         if left() {
-            p { "Another screen" }
+            {other()}
         } else {
             ScanResults { report }
         }
