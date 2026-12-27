@@ -63,3 +63,25 @@ fn one_constant_in_many_parts_of_a_text_in_typescript() {
         assert_eq!(found.lists.ends.len(), 1);
     });
 }
+
+/// A copy of a table's data is one statement, and the start of a channel stands in every row.
+#[test]
+fn a_long_statement_in_sql() {
+    let app = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(process.env.URL, process.env.KEY);\nexport const listen = (id, show) => db.channel(`room:${id}`).on(\"broadcast\", { event: \"created\" }, show).subscribe();\n";
+    let sends = "select realtime.send('{}'::jsonb, kind, 'hall:' || id, true) from halls;\n";
+    for between in [", ", ",\n"] {
+        at_most_evenly(400, |rows| {
+            let values: Vec<String> = (0..rows).map(|i| format!("('{i}', 'room:{i}')")).collect();
+            let seed = format!(
+                "insert into notes (id, topic) values {};\n",
+                values.join(between)
+            );
+            let found = repo(&[
+                ("app/a.ts", app),
+                ("supabase/migrations/1.sql", sends),
+                ("supabase/seed.sql", &seed),
+            ]);
+            assert_eq!(found.lists.beside.len(), 1);
+        });
+    }
+}

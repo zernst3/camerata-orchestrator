@@ -106,6 +106,7 @@ fn difference(kind: Kind, ends: &[usize]) -> Difference {
         ends: ends.to_vec(),
         alike: None,
         told: None,
+        beside: None,
     }
 }
 
