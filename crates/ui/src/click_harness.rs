@@ -186,13 +186,19 @@ impl Mounted {
 
     /// Click the most recently drawn element with the mark `mark`.
     pub(crate) fn click(&self, mark: &str) {
+        self.click_nth_last(mark, 0);
+    }
+
+    /// Click the element with the mark `mark` that was drawn `before` others with it.
+    pub(crate) fn click_nth_last(&self, mark: &str, before: usize) {
         let marks = self.marks.borrow();
         let id = self
             .listeners
             .borrow()
             .iter()
             .rev()
-            .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
+            .filter(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
+            .nth(before)
             .map(|(_, id)| *id)
             .unwrap_or_else(|| panic!("no clickable {mark}: {marks:?}"));
         let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(

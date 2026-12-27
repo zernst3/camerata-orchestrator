@@ -57,6 +57,7 @@ impl wiremock::Respond for DecisionPost {
             posted.len()
         };
         wiremock::ResponseTemplate::new(200).set_body_json(DecisionRecorded {
+            kept: Vec::new(),
             replaced: usize::from(replaces.is_some()),
             decision: Decision {
                 ruling_scope: None,

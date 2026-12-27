@@ -102,6 +102,11 @@ fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serd
     .unwrap()
 }
 
+/// The apply as the app sends it: with the kept rows of the offer and the decision each showed.
+fn as_offered(recorded: &DecisionRecorded) -> Option<serde_json::Value> {
+    Some(serde_json::json!({ "seen": recorded.kept }))
+}
+
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_fix_decision_keeps_a_row_decided_alone_until_the_reviewer_applies_it() {
@@ -201,7 +206,7 @@ async fn a_fix_decision_keeps_a_row_decided_alone_until_the_reviewer_applies_it(
         &app,
         "POST",
         &format!("{decisions}/{node_id}/apply-to-kept"),
-        None,
+        as_offered(&recorded),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -305,7 +310,7 @@ async fn the_tree_says_how_many_rows_kept_their_own_decision() {
         &app,
         "POST",
         &format!("{decisions}/{}/apply-to-kept", recorded.decision.id),
-        None,
+        as_offered(&recorded),
     )
     .await;
     let (_, tree) = call(&app, "GET", &tree_uri, None).await;
@@ -419,12 +424,13 @@ impl World {
         serde_json::from_value(body).unwrap()
     }
 
-    async fn apply(&self, decision_id: &str) -> (StatusCode, serde_json::Value) {
+    async fn apply(&self, recorded: &DecisionRecorded) -> (StatusCode, serde_json::Value) {
+        let id = &recorded.decision.id;
         call(
             &self.app,
             "POST",
-            &format!("{}/{decision_id}/apply-to-kept", self.uri()),
-            None,
+            &format!("{}/{id}/apply-to-kept", self.uri()),
+            as_offered(recorded),
         )
         .await
     }
@@ -458,7 +464,8 @@ fn path_key(key: &str) -> String {
     key.bytes().map(|b| format!("%{b:02X}")).collect()
 }
 
-/// The reviewer merges a kept row after the group decision: the merge stands, apply leaves it.
+/// The reviewer merges a kept row after the group decision: the merge stands, and an apply that
+/// offered the row as it was before is refused (#1713).
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn apply_does_not_overwrite_a_merge_made_after_the_group_decision() {
@@ -478,17 +485,22 @@ async fn apply_does_not_overwrite_a_merge_made_after_the_group_decision() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = w.apply(&recorded.decision.id).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let applied: DecisionRecorded = serde_json::from_value(body).unwrap();
-    assert_eq!(applied.inherited_count, 0);
+    let (status, body) = w.apply(&recorded).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "decision_changed", "{body}");
+    let said = body["message"].as_str().unwrap();
+    assert!(
+        said.contains("src/alone.rs:1 is"),
+        "the row is named: {said}"
+    );
     assert_eq!(
         w.effective_state(&w.alone),
         Some(DecisionState::MergedInto(w.other.clone()))
     );
 }
 
-/// A row the reviewer decided again after the group decision keeps that newer decision.
+/// A row the reviewer decided again after the group decision keeps that newer decision, and the apply
+/// says so.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn apply_leaves_a_row_decided_again_since_the_group_decision() {
@@ -496,10 +508,14 @@ async fn apply_leaves_a_row_decided_again_since_the_group_decision() {
     w.decide_alone(DecisionState::Ignored).await;
     let recorded = w.decide_node(w.fix()).await;
     w.decide_alone(DecisionState::TechDebtLater).await;
-    let (status, body) = w.apply(&recorded.decision.id).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let applied: DecisionRecorded = serde_json::from_value(body).unwrap();
-    assert_eq!(applied.inherited_count, 0);
+    let (status, body) = w.apply(&recorded).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "decision_changed", "{body}");
+    let said = body["message"].as_str().unwrap();
+    assert!(
+        said.contains("src/alone.rs:1 is"),
+        "the row is named: {said}"
+    );
     assert_eq!(
         w.effective_state(&w.alone),
         Some(DecisionState::TechDebtLater)
@@ -511,15 +527,17 @@ async fn apply_leaves_a_row_decided_again_since_the_group_decision() {
 async fn apply_refuses_an_unknown_or_revoked_decision_and_is_idempotent() {
     let w = World::two_rows();
     w.decide_alone(DecisionState::Ignored).await;
-    let (status, body) = w.apply("dec-999999").await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     let recorded = w.decide_node(w.fix()).await;
+    let mut unknown = recorded.clone();
+    unknown.decision.id = "dec-999999".to_string();
+    let (status, body) = w.apply(&unknown).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     // The first apply changes the row; the second changes nothing and answers the same way.
-    let (status, _) = w.apply(&recorded.decision.id).await;
+    let (status, _) = w.apply(&recorded).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(w.effective_state(&w.alone), Some(DecisionState::Confirmed));
     let records_after_first = w.state.decisions().list(&w.project).len();
-    let (status, body) = w.apply(&recorded.decision.id).await;
+    let (status, body) = w.apply(&recorded).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let again: DecisionRecorded = serde_json::from_value(body).unwrap();
     assert_eq!(again.inherited_count, 0);
@@ -536,7 +554,7 @@ async fn apply_refuses_an_unknown_or_revoked_decision_and_is_idempotent() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = w.apply(&recorded.decision.id).await;
+    let (status, body) = w.apply(&recorded).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
@@ -613,7 +631,7 @@ async fn a_rule_area_and_place_decision_keep_a_row_decided_alone_and_apply_to_it
             Some(DecisionState::Ignored),
             "{kind}"
         );
-        let (status, body) = w.apply(&recorded.decision.id).await;
+        let (status, body) = w.apply(&recorded).await;
         assert_eq!(status, StatusCode::OK, "{kind}: {body}");
         assert_eq!(
             w.effective_state(&w.alone),
@@ -750,7 +768,7 @@ async fn apply_leaves_a_row_held_by_an_engine_check_no_and_the_tree_does_not_cou
         Some(0),
         "a kept row held since the group decision is not counted: {tree}"
     );
-    let (status, body) = w.apply(&recorded.decision.id).await;
+    let (status, body) = w.apply(&recorded).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let applied: DecisionRecorded = serde_json::from_value(body).unwrap();
     assert_eq!(applied.inherited_count, 0);
@@ -898,7 +916,7 @@ async fn apply_to_kept_answers_503_corpus_unavailable_on_a_short_corpus() {
             "/api/projects/{}/decisions/{}/apply-to-kept",
             project.id, node.id
         ),
-        None,
+        Some(serde_json::json!({ "seen": [] })),
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");

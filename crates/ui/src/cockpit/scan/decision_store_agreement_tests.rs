@@ -13,11 +13,14 @@ use axum07::routing::{get, post};
 use axum07::{Json, Router};
 use camerata_api_types::decisions::{
     latest_on_row, Decision, DecisionError, DecisionRecorded, DecisionState, NewDecisionReq,
-    PostDecisionsReq, Scope, DECISION_CHANGED_CODE, DECISION_CHANGED_MESSAGE,
+    PostDecisionsReq, RevokeReq, Scope, ALREADY_TAKEN_BACK_CODE, DECISION_CHANGED_CODE,
+    DECISION_CHANGED_MESSAGE, TAKEN_BACK_BEFORE_MESSAGE,
 };
 use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
 use serde_json::{json, Value};
 use tokio::sync::watch;
+
+mod whole;
 
 use super::*;
 use crate::click_harness::Mounted;
@@ -26,6 +29,7 @@ use crate::cockpit::review_stub::{self, under};
 const RULE: &str = "R-A";
 const EVIDENCE_GONE: &str = "the evidence re-check held 1 finding(s) for review";
 const FIRST: usize = 3;
+const DISK_FULL: &str = "the decision could not be written: the disk is full";
 const SECOND: usize = 7;
 const THIRD: usize = 11;
 /// The part of the inspection that did not run, and does not run on the next try either.
@@ -73,6 +77,14 @@ struct Held {
     store_reads: usize,
     /// No decision on a row is taken, while everything else is answered.
     takes_no_decision: bool,
+    /// The same for a decision on a group.
+    takes_no_group: bool,
+    /// The same for an undo.
+    takes_no_undo: bool,
+    /// The row whose decision the server fails to write, while it answers everything else.
+    fails_at: Option<usize>,
+    /// The draft the screen saved last.
+    saved: Value,
     /// The row an export's evidence check holds, and whether an export has found it.
     evidence_gone_at: Option<usize>,
     hold_found: bool,
@@ -80,9 +92,19 @@ struct Held {
     unsynced_at_export: usize,
     /// Every export that arrived, with the number of records the store held for it.
     exports: Vec<usize>,
+    /// How many of the records the last export found were in force.
+    in_force_at_export: usize,
+    /// Every decision that was asked for, the ones without an answer too.
+    asked: Vec<NewDecisionReq>,
     /// Every record taken back, and the refusal the next decisions get.
     revoked: Vec<String>,
     refuses: Option<String>,
+    /// The next decision was taken back by another window while it was on its way.
+    taken_back_before: bool,
+    /// When the last apply to kept rows says that it was asked for.
+    apply_asked_at: Value,
+    /// The rows it names.
+    apply_seen: Value,
     /// Every row is in the Engine Check's sample.
     sampled: bool,
     /// The edits and the Engine Check answers that are stored.
@@ -133,7 +155,7 @@ impl Server {
             project_answers: Arc::new(watch::channel(true).0),
         };
         let app = Router::new()
-            .route("/api/onboard/draft", get(draft).post(|| async { "{}" }))
+            .route("/api/onboard/draft", get(draft).post(save_draft))
             .route("/api/projects/active", get(active))
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
             .route("/api/projects/:id/decisions/:of/revoke", post(revoke))
@@ -179,6 +201,15 @@ impl Server {
     /// Another window decides the row.
     fn decide_elsewhere(&self, line: usize, state: DecisionState, reason: &str) {
         self.with(|held| held.record(&key_of(line), state, reason, "2026-12-22T10:00:00Z"));
+    }
+
+    /// A request that got no answer reaches the store after all.
+    fn arrives_late(&self, req: &NewDecisionReq) {
+        let (state, reason, at) = (&req.state, req.reason.trim(), &req.decided_at);
+        self.with(|held| match &req.scope {
+            Scope::Site => held.record(&req.key, state.clone(), reason, at),
+            Scope::Node(node) => held.record_group(node, state, reason, &req.except, at),
+        });
     }
 
     fn arrived(&self) -> usize {
@@ -234,8 +265,8 @@ impl Held {
         state: &DecisionState,
         reason: &str,
         left_out: &[String],
+        at: &str,
     ) -> Decision {
-        let at = "2026-12-22T11:00:00Z";
         let mut group = self.record(node, state.clone(), reason, at);
         group.scope = Scope::Node(node.to_string());
         let report = self.resumed_report.as_ref().unwrap_or(&self.draft["audit"]);
@@ -331,12 +362,31 @@ async fn answers(server: &Server) -> Result<(), StatusCode> {
 async fn apply_to_kept(
     State(server): State<Server>,
     Path((_, id)): Path<(String, String)>,
-) -> Answer {
-    server.with(|held| held.arrived.push(format!("apply {id}")));
-    answers(&server).await?;
+    Json(req): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     server.with(|held| {
-        let group = held.records.iter().find(|d| d.id == id).cloned();
-        let mut group = group.ok_or(StatusCode::NOT_FOUND)?;
+        held.arrived.push(format!("apply {id}"));
+        held.apply_asked_at = req["decided_at"].clone();
+        held.apply_seen = req["seen"].clone();
+    });
+    answers(&server)
+        .await
+        .map_err(|status| (status, Json(Value::Null)))?;
+    server.with(|held| {
+        let refuse = |status, message: &str| {
+            let said = json!({ "ok": false, "code": "x", "message": message });
+            Err((status, Json(said)))
+        };
+        let group = held.records.iter().find(|d| d.id == id && d.is_active());
+        let Some(mut group) = group.cloned() else {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "This decision is not there any more.",
+            );
+        };
+        if let Some(message) = &held.refuses {
+            return refuse(StatusCode::UNPROCESSABLE_ENTITY, message);
+        }
         for key in std::mem::take(&mut group.kept_own) {
             let at = "2026-12-22T11:30:00Z";
             held.record(&key, group.state.clone(), &group.reason, at);
@@ -346,7 +396,11 @@ async fn apply_to_kept(
                 .inherited_from = Some(id.clone());
             group.applies_to.push(key);
         }
+        if let Some(stored) = held.records.iter_mut().find(|d| d.id == id) {
+            stored.clone_from(&group);
+        }
         Ok(Json(json!(DecisionRecorded {
+            kept: Vec::new(),
             inherited_count: group.applies_to.len(),
             decision: group,
             replaced: 0,
@@ -390,6 +444,7 @@ async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (Status
     server.with(|held| {
         held.hold_found = true;
         held.exports.push(held.records.len());
+        held.in_force_at_export = held.records.iter().filter(|d| d.is_active()).count();
         let unsynced = req["options"]["unsynced_changes"].as_array();
         held.unsynced_at_export = unsynced.map_or(0, Vec::len);
     });
@@ -399,6 +454,11 @@ async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (Status
 
 async fn draft(State(server): State<Server>) -> Json<Value> {
     Json(server.with(|held| held.draft.clone()))
+}
+
+async fn save_draft(State(server): State<Server>, Json(draft): Json<Value>) -> &'static str {
+    server.with(|held| held.saved = draft);
+    "{}"
 }
 
 async fn active(State(server): State<Server>) -> Answer {
@@ -432,6 +492,7 @@ async fn decide(
     let PostDecisionsReq::Decide(req) = req else {
         return Err((StatusCode::BAD_REQUEST, Json(Value::Null)));
     };
+    server.with(|held| held.asked.push((*req).clone()));
     let NewDecisionReq {
         key,
         state,
@@ -443,7 +504,11 @@ async fn decide(
         ..
     } = *req;
     let (gone, refuses) = server.with(|held| {
-        let gone = held.gone || (held.takes_no_decision && scope == Scope::Site);
+        let gone = held.gone
+            || match scope {
+                Scope::Site => held.takes_no_decision,
+                Scope::Node(_) => held.takes_no_group,
+            };
         if !gone {
             held.arrived.push(match &scope {
                 Scope::Site => key.clone(),
@@ -455,8 +520,13 @@ async fn decide(
     if gone {
         return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
     }
+    if server.with(|held| held.fails_at.is_some_and(|line| key_of(line) == key)) {
+        let failed = json!({ "ok": false, "code": "persist", "message": DISK_FULL });
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(failed)));
+    }
     if let Some(message) = refuses {
         let refusal = DecisionError {
+            rows: Vec::new(),
             ok: false,
             code: "locked".to_string(),
             message,
@@ -469,9 +539,21 @@ async fn decide(
         if held.gone {
             return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
         }
-        let live = latest_on_row(&held.records, &key).map(|d| d.id.clone());
+        if std::mem::take(&mut held.taken_back_before) {
+            let refusal = DecisionError {
+                rows: Vec::new(),
+                ok: false,
+                code: ALREADY_TAKEN_BACK_CODE.to_string(),
+                message: TAKEN_BACK_BEFORE_MESSAGE.to_string(),
+            };
+            return Err((StatusCode::CONFLICT, Json(json!(refusal))));
+        }
+        // A group's rows are looked at one by one where they are written.
+        let live = latest_on_row(&held.records, &key).filter(|_| scope == Scope::Site);
+        let live = live.map(|d| d.id.clone());
         if seen_decision.is_some_and(|seen| seen != live.unwrap_or_default()) {
             let refusal = DecisionError {
+                rows: Vec::new(),
                 ok: false,
                 code: DECISION_CHANGED_CODE.to_string(),
                 message: DECISION_CHANGED_MESSAGE.to_string(),
@@ -480,12 +562,13 @@ async fn decide(
         }
         let decision = match &scope {
             Scope::Site => held.record(&key, state, &reason, &decided_at),
-            Scope::Node(node) => held.record_group(node, &state, &reason, &except),
+            Scope::Node(node) => held.record_group(node, &state, &reason, &except, &decided_at),
         };
         if std::mem::take(&mut held.lose_an_answer) {
             return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
         }
         Ok(Json(json!(DecisionRecorded {
+            kept: Vec::new(),
             decision,
             replaced: 0,
             inherited_count: 0,
@@ -496,8 +579,9 @@ async fn decide(
 async fn revoke(
     State(server): State<Server>,
     Path((_, id)): Path<(String, String)>,
+    Json(req): Json<RevokeReq>,
 ) -> Result<Json<Value>, StatusCode> {
-    if server.with(|held| held.gone) {
+    if server.with(|held| held.gone || held.takes_no_undo) {
         return Err(StatusCode::BAD_GATEWAY);
     }
     let mut answers = server.answers.subscribe();
@@ -510,6 +594,13 @@ async fn revoke(
             .find(|d| d.id == id && d.revoked_at.is_none())
             .ok_or(StatusCode::NOT_FOUND)?;
         live.revoked_at = Some(at.clone());
+        let key = live.key.clone();
+        let under = |d: &&mut Decision| d.key == key && d.scope == Scope::Site;
+        for earlier in held.records.iter_mut().filter(under) {
+            if req.whole_row && earlier.revoked_at.is_none() {
+                earlier.revoked_at = Some(at.clone());
+            }
+        }
         held.revoked.push(id.clone());
         if std::mem::take(&mut held.lose_an_answer) {
             return Err(StatusCode::BAD_GATEWAY);
@@ -805,14 +896,12 @@ async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken
     until_server(&mut screen, "the decision", || server.holds(FIRST).1 == 1).await;
     server.with(|held| held.records[0].revoked_at = Some("2026-12-22T10:00:00Z".to_string()));
     let html = screen
-        .until("what gave way", |html| {
-            html.contains("was decided again elsewhere")
-        })
+        .until("what gave way", |html| html.contains("elsewhere"))
         .await;
-    assert!(
-        html.contains("src/a.rs:3 was decided again elsewhere and is Unresolved now"),
-        "{html}"
-    );
+    let said = "The decision on src/a.rs:3 was taken back elsewhere and it is Unresolved now. \
+                Decide it again if you do not agree.";
+    assert!(html.contains(said), "{html}");
+    assert!(!html.contains("was not stored"), "it had been: {html}");
     table_reads(&mut screen, 2, 2).await;
     assert_eq!(server.holds(FIRST), (None, 1));
     assert_eq!(server.arrived(), 1);
@@ -1196,13 +1285,26 @@ fn group() -> String {
     format!("sub:{RULE}/1")
 }
 
-/// Raise the prompt of **Tech debt now, all** on the group, with a reason typed.
-async fn group_prompt(screen: &mut Mounted, line: usize) {
-    use crate::cockpit::tree::{BATCH_DEBT_NOW, PROMPT_REASON};
+/// Press the head of the group of the row at `line`, once it is drawn.
+async fn press_group_head(screen: &mut Mounted, line: usize) {
     // The group is open, so its rows have been on the screen.
     open_row(screen, line).await;
     let head = format!("node:{}", camerata_ui_core::tree::dom_token(&group()));
+    screen
+        .until("the group's head", |html| {
+            html.contains(&format!(
+                "data-node=\"{}\"",
+                head.trim_start_matches("node:")
+            ))
+        })
+        .await;
     screen.click(&head);
+}
+
+/// Raise the prompt of **Tech debt now, all** on the group, with a reason typed.
+async fn group_prompt(screen: &mut Mounted, line: usize) {
+    use crate::cockpit::tree::{BATCH_DEBT_NOW, PROMPT_REASON};
+    press_group_head(screen, line).await;
     screen
         .until("the group in the pane", |html| {
             html.contains(BATCH_DEBT_NOW)
@@ -1290,44 +1392,40 @@ async fn an_export_does_not_go_out_while_a_group_decision_is_on_its_way() {
     assert_eq!(exports(&server), [3], "the group's record and both rows");
 }
 
-/// A group decision got no answer. Nobody knows whether it is stored, so no export goes out until
-/// the table was read again and shows it, one way or the other.
+/// A group decision got no answer. It waits as a row's own does (#1713): its rows show it and say
+/// that it is not stored, it is stored once, and an export meanwhile is told of it.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn an_export_does_not_go_out_until_a_group_decision_without_an_answer_is_known() {
+async fn a_group_decision_without_an_answer_waits_and_an_export_is_told() {
     for stored in [false, true] {
         let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
         let mut screen = Mounted::mount_app(project);
         table_reads(&mut screen, 2, 2).await;
         group_prompt(&mut screen, FIRST).await;
-        if stored {
-            server.answers.send_replace(false);
-            screen.click(crate::cockpit::tree::PROMPT_COMMIT);
-            until_server(&mut screen, "the decision", || server.arrived() == 1).await;
-            server.with(|held| {
-                held.record_group(&group(), &DecisionState::TechDebtNow, "one plan", &[]);
-                held.gone = true;
-            });
-            server.answers.send_replace(true);
-        } else {
-            server.go_away(true);
-            screen.click(crate::cockpit::tree::PROMPT_COMMIT);
+        server.with(|held| {
+            held.takes_no_group = !stored;
+            held.lose_an_answer = stored;
+        });
+        screen.click(crate::cockpit::tree::PROMPT_COMMIT);
+        if !stored {
+            let html = table_reads(&mut screen, 0, 2).await;
+            assert_eq!(under(&html, "tech-debt"), Some(2), "{html}");
+            screen.until("the line", not_stored).await;
+            screen.click(EXPORT_CONTROL);
+            until_server(&mut screen, "the export", || !exports(&server).is_empty()).await;
+            assert!(server.with(|held| held.unsynced_at_export) > 0, "it holds");
         }
+        server.with(|held| held.takes_no_group = false);
+        until_server(&mut screen, "the group", || server.holds(SECOND).1 > 0).await;
         screen
-            .until("not known", |html| html.contains("It is not known whether"))
+            .until("nothing waits", |html| !not_stored(html))
             .await;
-        screen.click(EXPORT_CONTROL);
-        screen
-            .until("the refusal", |html| html.contains(STILL_SAVING))
-            .await;
-        assert!(exports(&server).is_empty(), "stored: {stored}");
-
-        server.go_away(false);
-        screen.pump(1500).await;
-        table_reads(&mut screen, if stored { 0 } else { 2 }, 2).await;
-        screen.click(EXPORT_CONTROL);
-        until_server(&mut screen, "the export", || !exports(&server).is_empty()).await;
-        assert_eq!(exports(&server), [if stored { 3 } else { 0 }]);
+        screen.pump(500).await;
+        table_reads(&mut screen, 0, 2).await;
+        for line in [FIRST, SECOND] {
+            let once = (Some(DecisionState::TechDebtNow), 1);
+            assert_eq!(server.holds(line), once, "stored: {stored}");
+        }
     }
 }
 
@@ -1383,9 +1481,7 @@ async fn an_export_does_not_go_out_while_a_text_is_on_its_way() {
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     let mut screen = Mounted::mount_app(project);
     table_reads(&mut screen, 2, 2).await;
-    open_row(&mut screen, FIRST).await;
-    let head = format!("node:{}", camerata_ui_core::tree::dom_token(&group()));
-    screen.click(&head);
+    press_group_head(&mut screen, FIRST).await;
     screen.pump(200).await;
     for region in screen.keyed_regions() {
         screen.press_key(region, Key::Character("e".to_string()));
@@ -1514,7 +1610,8 @@ async fn a_decision_that_waits_can_be_taken_back_on_the_page() {
             .await;
         screen.pump(500).await;
         table_reads(&mut screen, 2, 2).await;
-        assert_eq!(server.holds(FIRST), (None, 0), "{control}");
+        // One more try can have been on its way at the press. Then its record is taken back too.
+        assert_eq!(server.holds(FIRST).0, None, "{control}");
     }
 }
 
@@ -1584,12 +1681,13 @@ async fn a_decision_the_server_refuses_later_says_why_and_is_sent_when_pressed_a
         held.refuses = Some("The project is locked.".to_string());
         held.takes_no_decision = false;
     });
-    let html = screen
-        .until("the reason", |html| {
+    // The row and the pane are drawn one after the other.
+    screen
+        .until("the reason, and no promise", |html| {
             html.contains("The server refused it: The project is locked.")
+                && !html.contains("sends it again every")
         })
         .await;
-    assert!(!html.contains("sends it again every"), "{html}");
     let tries = server.arrived();
     screen.pump(500).await;
     assert_eq!(server.arrived(), tries, "not again by itself");

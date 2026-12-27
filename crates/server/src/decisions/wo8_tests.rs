@@ -1106,7 +1106,7 @@ pub(super) fn reviewed_members(state: &AppState, pid: &str, node_id: &str) -> Ve
         .unwrap_or_default()
 }
 
-/// The members of a node with the held flag the screen shows, as the review route reads it
+/// The members of a node with the held flag and the decision the screen shows, as the review route reads it
 /// (#1215): the reviewed tree's members, each held when the gate with the inspection's rules
 /// lists it as awaiting a ruling.
 pub(super) fn reviewed_seen_members(state: &AppState, pid: &str, node_id: &str) -> Vec<SeenMember> {
@@ -1116,6 +1116,9 @@ pub(super) fn reviewed_seen_members(state: &AppState, pid: &str, node_id: &str) 
         crate::routes::review_corpus_with_problem(state, pid, latest.report.run_id.as_deref());
     let held =
         crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_deref()).awaiting_a_ruling;
+    let standings = crate::kept_review::review(state, pid, &latest.id)
+        .expect("the review")
+        .standings();
     reviewed
         .report()
         .tree
@@ -1123,9 +1126,16 @@ pub(super) fn reviewed_seen_members(state: &AppState, pid: &str, node_id: &str) 
         .map(|t| t.batch_members(node_id))
         .unwrap_or_default()
         .into_iter()
-        .map(|key| SeenMember {
-            held: held.contains(&key),
-            key,
+        .map(|key| {
+            let standing = standings.get(&key);
+            let decision = standing.and_then(|s| s.decision.as_ref());
+            let stale = standing.and_then(|s| s.stale.as_ref());
+            SeenMember {
+                held: held.contains(&key),
+                decision: decision.map_or(String::new(), |d| d.decision_id.clone()),
+                stale: stale.map_or(String::new(), |d| d.decision_id.clone()),
+                key,
+            }
         })
         .collect()
 }
@@ -1235,7 +1245,11 @@ async fn a_closing_ruling_that_names_one_rule_closes_only_that_rule() {
         .decisions
         .record_site(
             &pid,
-            &req(&key, DecisionState::Confirmed, "real"),
+            &super::tests::over(
+                &state.decisions,
+                &pid,
+                req(&key, DecisionState::Confirmed, "real"),
+            ),
             ctx(&entry.id),
         )
         .unwrap();

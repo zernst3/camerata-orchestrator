@@ -301,6 +301,17 @@ pub struct MergeReq {
     pub reason: String,
     #[serde(default)]
     pub by: String,
+    /// The live decision the screen showed on the site that is merged away, blank or absent for
+    /// none, as in [`crate::decisions::NewDecisionReq::seen_decision`] (#1713).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_decision: Option<String>,
+    /// The stale decision the screen showed waiting on it, as in
+    /// [`crate::decisions::NewDecisionReq::replaces`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+    /// When the reviewer merged it (RFC3339). Blank means "now".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// `POST /api/projects/:id/decisions/:decision_id/client-ack`: the client accepted an Ignored
@@ -443,10 +454,14 @@ mod tests {
                 target: "b".into(),
                 reason: "same cause".into(),
                 by: "zach".into(),
+                seen_decision: Some("dec-000001".into()),
+                replaces: None,
+                decided_at: "2026-11-05T08:00:00Z".into(),
             })
             .unwrap(),
             serde_json::json!({
-                "key": "a", "target": "b", "reason": "same cause", "by": "zach"
+                "key": "a", "target": "b", "reason": "same cause", "by": "zach",
+                "seen_decision": "dec-000001", "decided_at": "2026-11-05T08:00:00Z"
             })
         );
         assert_eq!(

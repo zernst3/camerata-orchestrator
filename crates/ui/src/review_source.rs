@@ -296,6 +296,11 @@ impl ReviewWrites for FixtureReviewSource {
         self.recorded.revoke_decision(decision_id)
     }
 
+    fn revoke_row<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
+        self.log("revoke_row");
+        self.recorded.revoke_row(decision_id)
+    }
+
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded> {
         self.log("post_edit");
         self.recorded.post_edit(req)

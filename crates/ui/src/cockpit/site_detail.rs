@@ -1966,7 +1966,10 @@ pub(crate) async fn post_ruling(
         None => {
             let decision = camerata_ui_core::tree::batch::decision_state_for(state)
                 .ok_or_else(|| "That is not a ruling.".to_string())?;
-            camerata_ui_core::tree::batch::site_decision_request(key, decision, reason, run_id)
+            // The lane never loaded the row, so it shows none of its decisions: when it has one the
+            // server says so and nothing is written over.
+            let seen = camerata_api_types::decisions::SeenMember::undecided(key, false);
+            camerata_ui_core::tree::batch::site_decision_request(&seen, decision, reason, run_id)
         }
     };
     let done = writes.post_decision(req).await.map_err(|e| e.message)?;
