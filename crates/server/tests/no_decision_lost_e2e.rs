@@ -393,6 +393,27 @@ async fn a_decision_that_was_taken_back_is_not_put_back_by_a_late_request() {
     }
 }
 
+/// The late request of a group decision that was taken back, when the group is gone too: it is told
+/// that it was taken back, not that there is no such group.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_late_group_decision_that_was_taken_back_says_so_when_the_group_is_gone_too() {
+    let mut p = Project::new();
+    let mut sent = p.window().await.decide_all(&p.group, "ignored", "accepted");
+    sent["decided_at"] = json!("2026-11-03T09:00:00Z");
+    let id = p.taken(sent.clone()).await;
+    p.undo(&id, json!({})).await;
+    let mut other = row("src/z.rs", 9, "let z = nine();");
+    other.rule_id = "PLAIN-2".to_string();
+    p.inspect(vec![other], "2026-11-04T10:00:00Z");
+    let (status, said) = p.send(sent.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(said["code"], "already_taken_back", "{said}");
+    // The group is gone indeed: the same decision made anew is refused for that.
+    sent["decided_at"] = json!("2026-11-03T09:00:30Z");
+    assert_eq!(p.send(sent).await.1["code"], "unknown_node");
+}
+
 /// What the server says of a group that is gone and of a decision that is gone is for a reviewer.
 #[tokio::test]
 #[serial_test::serial(process_env)]

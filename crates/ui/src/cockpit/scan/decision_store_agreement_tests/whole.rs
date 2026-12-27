@@ -156,6 +156,8 @@ async fn an_apply_to_kept_rows_waits_too() {
     let asked_at = server.with(|held| held.apply_asked_at.clone());
     let asked_at = asked_at.as_str().expect("when it was pressed");
     assert!(!asked_at.is_empty() && *asked_at < *back_at, "{asked_at}");
+    let seen = server.with(|held| held.apply_seen.clone());
+    assert_eq!(seen[0]["severity"], "medium", "as the row was shown");
     screen
         .until("nothing waits", |html| !not_stored(html))
         .await;
@@ -342,4 +344,103 @@ async fn a_double_press_takes_back_one_line_only() {
     assert_eq!(lines(&html), 1, "nobody has read it yet");
     screen.click(TAKE_BACK_CONTROL);
     screen.until("none", |html| lines(html) == 0).await;
+}
+
+/// What the reviewer took back while it waited, and what is known of it when they press the export.
+#[derive(Clone, Copy, Debug)]
+enum TakenBack {
+    Group,
+    Row,
+    /// Left by an earlier session.
+    Merge,
+}
+
+/// Second look at e9de990d, the must-fix. A decision got no answer and was taken back, and the store
+/// was read and did not have it. Then its request arrives, and the export is pressed. The package
+/// must not hold the decision: it is taken back before the export goes out.
+async fn an_export_after_a_late_arrival(what: TakenBack) {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let merge: NewDecisionReq = serde_json::from_value(json!({
+        "scope": "site", "key": key_of(FIRST), "state": { "merged_into": key_of(SECOND) },
+        "reason": "same cause", "decided_at": "2026-12-22T09:00:00Z", "run_id": "insp-1",
+    }))
+    .expect("a merge");
+    if matches!(what, TakenBack::Merge) {
+        let ask = json!({ "ask": { "Decide": merge }, "taken_back": true, "looked_for": true });
+        server.with(|held| held.draft["waiting_asks"] = json!([ask]));
+    }
+    let mut screen = Mounted::mount_app(project);
+    let sent = match what {
+        TakenBack::Merge => merge,
+        TakenBack::Group | TakenBack::Row => {
+            if matches!(what, TakenBack::Group) {
+                a_waiting_group(&mut screen, &server).await;
+            } else {
+                with_a_decision_that_waits(&mut screen, &server).await;
+            }
+            let reads = server.with(|held| held.store_reads);
+            screen.click(UNDO_CONTROL);
+            until_server(&mut screen, "a read since", || {
+                server.with(|held| held.store_reads) > reads
+            })
+            .await;
+            server.with(|held| held.asked[0].clone())
+        }
+    };
+    table_reads(&mut screen, 2, 2).await;
+    screen
+        .until("nothing waits", |html| !not_stored(html))
+        .await;
+    screen.pump(600).await;
+    server.with(|held| (held.takes_no_group, held.takes_no_decision) = (false, false));
+    let reads = server.with(|held| held.store_reads);
+    server.arrives_late(&sent);
+
+    assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
+    assert!(server.with(|held| held.store_reads) > reads, "{what:?}");
+    let first = server.holds(FIRST);
+    assert_eq!(first, (None, 1), "{what:?}: it arrived and was taken back");
+    if matches!(what, TakenBack::Merge | TakenBack::Row) {
+        assert_eq!(server.with(|held| held.in_force_at_export), 0, "{what:?}");
+    }
+    table_reads(&mut screen, 2, 2).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_never_holds_a_group_decision_that_was_taken_back_and_arrived_late() {
+    an_export_after_a_late_arrival(TakenBack::Group).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_never_holds_a_merge_that_was_taken_back_and_arrived_late() {
+    an_export_after_a_late_arrival(TakenBack::Merge).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_never_holds_a_decision_on_one_row_that_was_taken_back_and_arrived_late() {
+    an_export_after_a_late_arrival(TakenBack::Row).await;
+}
+
+/// The store cannot be read just before an export: nothing goes out on what was read earlier, the
+/// panel says why, and the next press goes through.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_does_not_go_out_when_the_decisions_cannot_be_read() {
+    let why = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    server.go_away(true);
+    screen.click(EXPORT_CONTROL);
+    screen.until("the reason", |html| html.contains(why)).await;
+    screen.pump(300).await;
+    assert!(exports(&server).is_empty());
+    server.go_away(false);
+    assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
+    screen
+        .until("the reason leaves", |html| !html.contains(why))
+        .await;
 }

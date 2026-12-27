@@ -85,6 +85,8 @@ pub struct BatchPlan {
     /// flag (#1215). The request sends it, so the server refuses a decision over a member the
     /// screen never showed or a hold that changed since.
     pub seen: Vec<SeenMember>,
+    /// How severe the screen showed each member, by site key: an apply to kept rows says it.
+    pub severities: BTreeMap<String, String>,
     /// A node decision only: the critical, high and unsure rows it writes, in the group's order.
     /// The prompt names each of them ([`super::unshown`]).
     pub major: Vec<super::unshown::MajorRow>,
@@ -154,7 +156,7 @@ pub fn kept_own_to_offer(
     decision.kept_own.clone()
 }
 
-/// The rows of `offered` with the decision the plan's screen showed on each: what the reviewer
+/// The rows of `offered` with the decision and the severity the plan's screen showed on each: what the reviewer
 /// saw when the action was offered to them. A row that was decided elsewhere while the group
 /// decision was made shows here as it was, so the apply over it is refused until the screen has
 /// shown it (#1713).
@@ -167,6 +169,7 @@ pub fn kept_as_seen(
         .map(|key| camerata_api_types::decisions::KeptRow {
             key: key.clone(),
             decision: seen_in_plan(plan, key).decision,
+            severity: plan.severities.get(key).cloned().unwrap_or_default(),
         })
         .collect()
 }
@@ -306,6 +309,10 @@ pub fn batch_plan(
         major_kept: Vec::new(),
         on_another_list: Vec::new(),
         seen: rows.iter().map(seen_member).collect(),
+        severities: rows
+            .iter()
+            .map(|r| (r.site_key.clone(), r.severity.clone()))
+            .collect(),
         groups: rows
             .iter()
             .map(|r| {

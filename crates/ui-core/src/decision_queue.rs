@@ -657,9 +657,13 @@ impl DecisionQueue {
     }
 
     fn take_back_at(&self, asks: &mut Vec<WaitingAsk>, at: usize) {
-        if asks[at].refused.is_some() {
-            // The server said no, so it has nothing of it.
-            asks.remove(at);
+        if asks[at].refused.take().is_some() {
+            // The server said no to the last time it was sent. A decision was sent before that and
+            // got no answer, so an earlier one may still arrive: it is looked for.
+            match asks[at].ask {
+                Ask::Decide(_) => asks[at].may_still_arrive(),
+                Ask::Undo { .. } | Ask::Apply { .. } => drop(asks.remove(at)),
+            }
             return;
         }
         let records = self.records.borrow();

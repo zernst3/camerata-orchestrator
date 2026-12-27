@@ -531,8 +531,15 @@ fn a_decision_by_name_and_an_apply_say_what_the_screen_showed() {
     let offered = ["key1", "key5"].map(str::to_string);
     let kept: Vec<_> = kept_as_seen(&plan, &offered)
         .into_iter()
-        .map(|row| (row.key, row.decision))
+        .map(|row| (row.key, row.decision, row.severity))
         .collect();
-    let pair = |key: &str, id: &str| (key.to_string(), id.to_string());
-    assert_eq!(kept, [pair("key1", "dec-000009"), pair("key5", "")]);
+    let row = |key: &str, id: &str, severity: &str| {
+        (key.to_string(), id.to_string(), severity.to_string())
+    };
+    let severity = &c.carries[0].severity;
+    assert!(c.carries[0].site_key == "key1" && !severity.is_empty());
+    assert_eq!(
+        kept,
+        [row("key1", "dec-000009", severity), row("key5", "", "")]
+    );
 }

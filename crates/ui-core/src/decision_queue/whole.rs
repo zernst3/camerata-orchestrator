@@ -125,6 +125,7 @@ impl WaitingAsk {
     /// It was taken back while nobody knew what became of it, and the store does not have it: only
     /// what it takes to know its record is kept.
     pub(super) fn may_still_arrive(&mut self) {
+        self.taken_back = true;
         self.looked_for = true;
         self.failed = None;
         self.rows.clear();

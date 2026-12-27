@@ -258,6 +258,54 @@ async fn an_apply_that_waited_does_not_cover_a_row_made_high_meanwhile() {
     }
 }
 
+/// **Apply to them too** pressed on a screen that still shows the row medium, after another window
+/// made it high: nothing is written and the answer says which row and why, whether it waited or not.
+/// Pressed again on the row as it is, it counts.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_apply_from_a_screen_that_shows_the_row_less_severe_is_refused() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 5, "medium"),
+    ]);
+    let key = t.row_at("src/a.rs").await.site_key;
+    t.decide(json!("site"), &key, "ignored", "accepted").await;
+    let group = group_of(&t, "src/b.rs").await;
+    let decided = t
+        .decide(json!({ "node": group }), "", "tech_debt_later", "later")
+        .await;
+    let pressed = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    a_later_second().await;
+    edit_row(&t, "src/a.rs", "rule_id", FLOOR_RULE).await;
+    a_later_second().await;
+    let id = decided["decision"]["id"].as_str().unwrap();
+    let path = format!("/decisions/{id}/apply-to-kept");
+    let mut seen = decided["kept"].clone();
+    seen[0]["severity"] = json!("medium");
+    for body in [
+        json!({ "seen": seen }),
+        json!({ "seen": seen, "decided_at": pressed }),
+    ] {
+        let (status, said) = t.bytes("POST", &path, Some(body)).await;
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{said}");
+        assert_eq!(said["code"], "members_changed", "{said}");
+        let message = said["message"].as_str().unwrap();
+        assert!(
+            message.contains("src/a.rs:4 is high now and was medium"),
+            "{message}"
+        );
+        assert!(camerata_api_types::decisions::is_members_changed(message));
+    }
+    let stands = t.row_at("src/a.rs").await.decision.unwrap();
+    assert_eq!(stands.reason, "accepted", "nothing was written");
+
+    seen[0]["severity"] = json!("high");
+    let done = t.post(&path, json!({ "seen": seen })).await;
+    assert_eq!(done["replaced"], 1, "{done}");
+    assert!(t.gate().await.held.is_empty(), "pressed on a high row");
+}
+
 /// The same for a departure the reviewer calls a defect: the ceiling of departures falls away.
 #[tokio::test]
 #[serial_test::serial(process_env)]

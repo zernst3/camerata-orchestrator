@@ -2800,7 +2800,8 @@ pub(crate) fn TreeHost(
                     Err(e) => {
                         let place = "The rows that kept their own decision";
                         let read_again =
-                            camerata_ui_core::edits::replaces::read_again_after(&e.message);
+                            camerata_ui_core::edits::replaces::read_again_after(&e.message)
+                                || camerata_api_types::decisions::is_members_changed(&e.message);
                         writes.failed_or_unknown(place, &e, &*api.reads).await;
                         if read_again {
                             writes.changed();

@@ -735,6 +735,10 @@ pub struct ApplyKeptReq {
 pub struct KeptRow {
     pub key: String,
     pub decision: String,
+    /// How severe the screen showed the row. One that is critical or high by now and was less
+    /// severe there is refused, as it is for a group decision. Blank: not said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub severity: String,
 }
 
 /// The reply to a revoke: the ids revoked (the record itself, and for a node decision every
@@ -1024,13 +1028,20 @@ mod tests {
             seen: Some(vec![KeptRow {
                 key: "k1".into(),
                 decision: "dec-000001".into(),
+                severity: "medium".into(),
             }]),
             decided_at: String::new(),
         };
         assert_eq!(
             serde_json::to_value(apply).unwrap(),
-            serde_json::json!({ "seen": [{ "key": "k1", "decision": "dec-000001" }] })
+            serde_json::json!({
+                "seen": [{ "key": "k1", "decision": "dec-000001", "severity": "medium" }]
+            })
         );
+        // One a saved draft holds from before says no severity.
+        let before: KeptRow =
+            serde_json::from_value(serde_json::json!({ "key": "k1", "decision": "d" })).unwrap();
+        assert_eq!(before.severity, "");
     }
 
     #[test]

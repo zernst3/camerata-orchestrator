@@ -9905,7 +9905,7 @@ locked write (`crates/server/src/decisions/seen.rs`), so the order of two reques
 | a group, a Fix, a severity batch, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
 | an undo | the ids it takes back. What was decided on their rows since stays, and the answer lists it (`decided_since`) |
 | Move to Unresolved | the decision the row showed, with `whole_row` |
-| Apply to them too | `seen`: each kept row with its decision |
+| Apply to them too | `seen`: each kept row with its decision and the severity the screen showed |
 | a ruling on a rule's standard | `seen_ruling`: the id of the ruling in force, none for none |
 
 A request that does not match is refused as a whole with 409 (`decision_changed`, `replaces_changed`,
@@ -9941,13 +9941,22 @@ and says so (`asks_ended`).
 A decision that waited keeps the time it was made at, and **Apply to them too** says when it was asked
 for (`ApplyKeptReq.decided_at`). The release gate compares that time with the moment a row was raised
 to high or critical (`report_export/overlay/raised.rs`), so a request that arrives after the raise
-does not count for that row. The button that takes a line back asks the same guard as the deciding
+does not count for that row. It also says how severe the screen showed each row (`KeptRow.severity`). A
+row that is high or critical now and was less severe there is refused with 409 `members_changed`,
+as it is for a group decision, and nothing is written. The button that takes a line back asks the same guard as the deciding
 keys (`cockpit/decide_guard.rs`): the next line moves up under it, and a double press must not take
 that one back too.
 
 A request that was taken back while nobody knew what became of it may still arrive. It stays in the
 draft with `looked_for`, shows nowhere, holds nothing, and is looked for at every read of the store.
-If its record appears, that is taken back too.
+If its record appears, that is taken back too. The same goes for a decision whose last try was
+refused before it was taken back: an earlier try of it got no answer.
+
+An export of the package reads the store first (`AuditReportExportPanel` in `cockpit/scan/exports.rs`),
+so a decision that was taken back and arrived since the last read is taken back before the package is
+made. When the store cannot be read, nothing is exported and the panel says so
+(`export_panel::DECISIONS_NOT_READ`). A request that arrives in the moment between that read and the
+package is still in it: the server cannot know that it was taken back.
 
 Known limit: `apply-to-kept` has no body limit of its own, so the server's 2 MB hold for it. A group
 decision with some 10,000 kept rows is over that. The request is refused with no words of the

@@ -1842,9 +1842,12 @@ export.
 seen. If a row was decided, or its decision was taken back, in another window after you looked, that
 stands and yours is not recorded. This goes for a row, a group, a Fix, a merge, an Undo, **Move to
 Unresolved**, **Apply to them too** and a choice in Rule options. The message names the rows and says
-what they are now, and the table shows them. If you do not agree, decide again.
+what they are now, and the table shows them. If you do not agree, decide again. **Apply to them too**
+is also refused when a row became high or critical after you looked: the message names the row and how
+severe it was.
 
-**An export waits for your decisions.** If you press an export while a decision, an Undo, a text, an
+**An export waits for your decisions.** It first reads the stored decisions again. If they cannot be
+read, nothing is exported and the page says so. If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
 five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
 still being saved." A group decision or a text without an answer counts as being saved until the
@@ -6543,6 +6546,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
 | "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. The row says "not stored yet" until then. | Keep the app open until the line leaves. |
 | "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
+| "The stored decisions could not be read just now..." | You pressed an export and the server did not answer when Camerata read your decisions. Nothing was exported. | Export again in a moment. |
+| "How severe a row is changed since you opened it: ..." | You pressed **Apply to them too** on a row that became high or critical after you looked. Nothing was changed. | Look at the row and decide it by itself. |
 | "A decision is still being saved. Nothing was exported..." | You pressed an export while a decision of yours was on its way to the server. | Look in the Queue that the decision is there, then export again. |
 | "not stored" on a row, with "The server refused it" beside the table | The server took no decision on this row, for the reason it gives. It is in no export. | Solve the reason, then decide the row again. |
 | "Your decision Ignored on 12 rows was not stored: ... Take it back here to decide the rows again." | The server took no decision on this group, for the reason it gives, for example because the group is not in the latest inspection. An export waits for it. | Press the button on the line, then decide the rows again. |

@@ -92,6 +92,10 @@ struct Held {
     unsynced_at_export: usize,
     /// Every export that arrived, with the number of records the store held for it.
     exports: Vec<usize>,
+    /// How many of the records the last export found were in force.
+    in_force_at_export: usize,
+    /// Every decision that was asked for, the ones without an answer too.
+    asked: Vec<NewDecisionReq>,
     /// Every record taken back, and the refusal the next decisions get.
     revoked: Vec<String>,
     refuses: Option<String>,
@@ -99,6 +103,8 @@ struct Held {
     taken_back_before: bool,
     /// When the last apply to kept rows says that it was asked for.
     apply_asked_at: Value,
+    /// The rows it names.
+    apply_seen: Value,
     /// Every row is in the Engine Check's sample.
     sampled: bool,
     /// The edits and the Engine Check answers that are stored.
@@ -195,6 +201,15 @@ impl Server {
     /// Another window decides the row.
     fn decide_elsewhere(&self, line: usize, state: DecisionState, reason: &str) {
         self.with(|held| held.record(&key_of(line), state, reason, "2026-12-22T10:00:00Z"));
+    }
+
+    /// A request that got no answer reaches the store after all.
+    fn arrives_late(&self, req: &NewDecisionReq) {
+        let (state, reason, at) = (&req.state, req.reason.trim(), &req.decided_at);
+        self.with(|held| match &req.scope {
+            Scope::Site => held.record(&req.key, state.clone(), reason, at),
+            Scope::Node(node) => held.record_group(node, state, reason, &req.except, at),
+        });
     }
 
     fn arrived(&self) -> usize {
@@ -352,6 +367,7 @@ async fn apply_to_kept(
     server.with(|held| {
         held.arrived.push(format!("apply {id}"));
         held.apply_asked_at = req["decided_at"].clone();
+        held.apply_seen = req["seen"].clone();
     });
     answers(&server)
         .await
@@ -428,6 +444,7 @@ async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (Status
     server.with(|held| {
         held.hold_found = true;
         held.exports.push(held.records.len());
+        held.in_force_at_export = held.records.iter().filter(|d| d.is_active()).count();
         let unsynced = req["options"]["unsynced_changes"].as_array();
         held.unsynced_at_export = unsynced.map_or(0, Vec::len);
     });
@@ -475,6 +492,7 @@ async fn decide(
     let PostDecisionsReq::Decide(req) = req else {
         return Err((StatusCode::BAD_REQUEST, Json(Value::Null)));
     };
+    server.with(|held| held.asked.push((*req).clone()));
     let NewDecisionReq {
         key,
         state,
@@ -1589,7 +1607,8 @@ async fn a_decision_that_waits_can_be_taken_back_on_the_page() {
             .await;
         screen.pump(500).await;
         table_reads(&mut screen, 2, 2).await;
-        assert_eq!(server.holds(FIRST), (None, 0), "{control}");
+        // One more try can have been on its way at the press. Then its record is taken back too.
+        assert_eq!(server.holds(FIRST).0, None, "{control}");
     }
 }
 

@@ -20,9 +20,9 @@ use axum::Json;
 use super::{
     decision_changed_words, disposition_state, rows_now_words, translate_draft, ApplyKeptReq,
     Decision, DecisionCtx, DecisionError, DecisionRecorded, DecisionState, DecisionStoreError,
-    DecisionsResp, DraftDisposition, MigrateDraftReq, MigrationOutcome, Moves, NewDecisionReq,
-    PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope, ALREADY_TAKEN_BACK_START,
-    MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
+    DecisionsResp, DraftDisposition, KeptRow, MigrateDraftReq, MigrationOutcome, Moves,
+    NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope,
+    ALREADY_TAKEN_BACK_START, MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
 };
 use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
@@ -1026,6 +1026,9 @@ pub(crate) async fn apply_to_kept(
             allowed.retain(|k| own.contains(k.as_str()));
         }
     }
+    if let Some(refused) = raised_since_shown(reviewed, seen, &allowed) {
+        return refused;
+    }
     // One that waited was decided when the reviewer asked for it, not when it arrived.
     let when = super::stamp_time(&req.decided_at, &now());
     let ctx = DecisionCtx {
@@ -1047,6 +1050,50 @@ pub(crate) async fn apply_to_kept(
         .into_response(),
         Err(e) => refusal_of(&state, &id, &e),
     }
+}
+
+/// The refusal of an apply over a row that is critical or high now and was less severe on the screen
+/// the reviewer pressed it on ([`KeptRow::severity`]). A group decision is refused there too, because
+/// it names the holds. `allowed` are the rows the apply would change.
+fn raised_since_shown(
+    reviewed: &crate::report_export::ReviewedReport,
+    seen: &[KeptRow],
+    allowed: &std::collections::HashSet<String>,
+) -> Option<Response> {
+    use crate::severity_bounds::settle::{is_major, rank_of};
+    const NAMED: usize = 5;
+    let shown: BTreeMap<&str, &str> = seen
+        .iter()
+        .filter(|s| !s.severity.trim().is_empty() && allowed.contains(&s.key))
+        .map(|s| (s.key.as_str(), s.severity.trim()))
+        .collect();
+    let raised: Vec<String> = reviewed
+        .report()
+        .findings
+        .iter()
+        .filter_map(|f| {
+            let was = *shown.get(f.site_key.as_str())?;
+            let now = f.severity.as_str();
+            (is_major(now) && rank_of(now) < rank_of(was))
+                .then(|| format!("{}:{} is {now} now and was {was}", f.path, f.line))
+        })
+        .collect();
+    if raised.is_empty() {
+        return None;
+    }
+    let more = match raised.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    let named = raised[..raised.len().min(NAMED)].join(", ");
+    Some(refusal(
+        StatusCode::CONFLICT,
+        "members_changed",
+        format!(
+            "How severe a row is {MEMBERS_CHANGED_FRAGMENT}: {named}{more}. Nothing was changed. \
+             Look again and decide."
+        ),
+    ))
 }
 
 /// `POST /api/projects/:id/decisions/:decision_id/needed-me`: set the "Needed me" flag on one

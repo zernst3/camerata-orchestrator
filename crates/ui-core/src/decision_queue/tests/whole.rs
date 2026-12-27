@@ -335,6 +335,7 @@ fn an_apply_to_kept_rows_waits() {
         seen: Some(vec![KeptRow {
             key: "a".into(),
             decision: own,
+            severity: String::new(),
         }]),
         decided_at: NOW.to_string(),
     };

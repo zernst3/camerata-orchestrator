@@ -218,6 +218,7 @@ pub(super) fn kept_rows(decisions: &[Decision], node: &Decision) -> Vec<KeptRow>
         .map(|key| KeptRow {
             decision: live.get(key.as_str()).map_or("", |d| &d.id).to_string(),
             key,
+            severity: String::new(),
         })
         .collect()
 }

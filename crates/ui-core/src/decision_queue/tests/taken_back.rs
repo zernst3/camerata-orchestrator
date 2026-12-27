@@ -41,6 +41,7 @@ fn apply_to_two(store: &Store) -> (String, ApplyKeptReq) {
     let own = ["a", "b"].map(|key| KeptRow {
         key: key.into(),
         decision: store.record(key, DecisionState::Confirmed, ""),
+        severity: String::new(),
     });
     let node = store.take(&group(IGNORED, &[("c", "")])).unwrap().id;
     let req = ApplyKeptReq {
@@ -377,6 +378,36 @@ fn a_refused_request_gives_way_to_the_next_decision_on_the_same_group() {
     next.decided_at = LATER.to_string();
     queue.over_with(&next);
     free(&queue, &store, "a");
+}
+
+/// A decision got no answer, was sent again and refused, and the reviewer took the line back. The
+/// first one arrives after all: it is taken back too, also after a restart.
+#[test]
+fn a_refused_decision_that_was_taken_back_does_not_stay_when_its_first_request_arrives() {
+    let mut merge = decide_on("a", DecisionState::MergedInto("b".into()));
+    merge.reason = "same cause".into();
+    for sent in [group(IGNORED, &[("a", ""), ("b", "")]), merge] {
+        for restart in [false, true] {
+            let (mut queue, store) = (DecisionQueue::default(), Store::default());
+            read(&queue, &store);
+            queue.keep_ask(&sent);
+            store.refuses.set(Some("Not now."));
+            rounds(&queue, &store);
+            press_take_back(&queue);
+            store.refuses.set(None);
+            free(&queue, &store, "a");
+            if restart {
+                let shown = queue.wanted.borrow().clone();
+                queue = opened_again(&store, &queue.draft(&shown));
+            }
+            store.take(&sent).unwrap();
+            assert!(store.holds("a").0.is_some());
+            read(&queue, &store);
+            rounds(&queue, &store);
+            assert_eq!(store.holds("a").0, None, "restart: {restart}");
+            assert!(held(&queue).is_empty() && said(&queue).is_empty());
+        }
+    }
 }
 
 /// A row that the reviewer had decided on the row itself keeps that while a group decision waits.

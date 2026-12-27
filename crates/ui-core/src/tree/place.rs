@@ -173,6 +173,14 @@ pub fn place_plan(
         } else {
             carrier.place_members.clone()
         },
+        severities: std::iter::once((carrier.site_key.clone(), carrier.severity.clone()))
+            .chain(
+                carrier
+                    .carries
+                    .iter()
+                    .map(|c| (c.site_key.clone(), c.severity.clone())),
+            )
+            .collect(),
         // A place is one spot in one file, so every rule it carries is in the carrier's repo.
         groups: std::iter::once((carrier.site_key.clone(), carrier.rule_id.clone()))
             .chain(
