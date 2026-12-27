@@ -99,6 +99,7 @@ impl<'p> Elsewhere<'p> {
         }
         let mut seen: BTreeSet<String> = open.iter().cloned().collect();
         while let Some(name) = open.pop() {
+            crate::ends_stop::look_now();
             if let Some(found) = self.words.get(name.as_str()) {
                 return Some(self.mention(*found));
             }

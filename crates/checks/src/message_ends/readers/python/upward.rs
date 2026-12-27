@@ -52,6 +52,7 @@ impl<'t> Upward<'t> {
     }
 
     pub(super) fn up(&self, node: Node<'t>) -> Option<Node<'t>> {
+        crate::ends_stop::look();
         #[cfg(test)]
         crate::ends_shared::steps::add(1);
         self.up.get(&node.id()).copied()

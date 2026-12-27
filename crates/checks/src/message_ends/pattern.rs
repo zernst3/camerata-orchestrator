@@ -143,6 +143,7 @@ impl Pattern {
 
     /// Whether one text could fit both.
     pub fn overlaps(&self, other: &Pattern) -> bool {
+        crate::ends_stop::look();
         if let (Some(a), Some(b)) = (self.plain(), other.plain()) {
             return a == b;
         }

@@ -508,6 +508,7 @@ fn runs(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let is_in = |c: char| c.is_alphanumeric() || c == '_';
     let mut at = 0;
     std::iter::from_fn(move || {
+        crate::ends_stop::look();
         let start = at + text[at..].find(is_in)?;
         let len = text[start..].find(|c| !is_in(c));
         at = len.map_or(text.len(), |len| start + len);

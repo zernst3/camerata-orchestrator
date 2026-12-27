@@ -44,6 +44,7 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
 /// Two names that differ in one word. Short words differ by one letter and mean two things, as
 /// `APP` and `API` do, and a digit counts something.
 fn of_words(a: &str, b: &str) -> Option<Near> {
+    crate::ends_stop::look();
     if matches!((a, b), ("URL", "URI") | ("URI", "URL")) {
         return Some(Near::Spelling);
     }

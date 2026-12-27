@@ -203,6 +203,7 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
 }
 
 fn fits(app: &App, route: &Route, segments: &[String]) -> bool {
+    crate::ends_stop::look();
     takes(&route.pattern, segments, app.any_case)
 }
 

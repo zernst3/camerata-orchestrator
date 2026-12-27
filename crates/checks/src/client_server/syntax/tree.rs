@@ -118,6 +118,7 @@ impl<'s> Syntax<'s> {
     }
 
     fn raw(&self, id: NodeId) -> &Raw {
+        crate::ends_stop::look();
         #[cfg(test)]
         crate::ends_shared::steps::add(1);
         &self.nodes[id.0 as usize]

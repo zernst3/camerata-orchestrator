@@ -79,6 +79,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let mut elsewhere = BTreeSet::new();
     let mut used = BTreeSet::new();
     for (path, text) in files {
+        crate::ends_stop::look_now();
         // A page tells a person about a setting, and does nothing with it.
         let is_page = [".md", ".mdx", ".txt"].iter().any(|e| path.ends_with(e));
         let is_installed = directory_of(path).split('/').any(|f| f == "node_modules");

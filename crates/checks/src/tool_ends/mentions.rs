@@ -49,6 +49,7 @@ pub(super) fn find(
             });
         }
         for name in &names {
+            crate::ends_stop::look_now();
             if let Some(line) = mention(ends, path, source, name) {
                 let place = Place {
                     file: path.clone(),

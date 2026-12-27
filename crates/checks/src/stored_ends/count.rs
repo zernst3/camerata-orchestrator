@@ -102,6 +102,7 @@ pub fn count(ends: &StoredEnds) -> Count {
         };
         same.is_some_and(is)
             || others.iter().copied().flatten().any(|((s, k), ends)| {
+                crate::ends_stop::look();
                 #[cfg(test)]
                 crate::ends_shared::steps::add(1);
                 *s == store && meets(k, key) && is(ends)
@@ -222,6 +223,7 @@ impl<'a> Written<'a> {
 
 impl Pair {
     fn new(written: &LooseEnd, other: &LooseEnd) -> Self {
+        crate::ends_stop::look();
         #[cfg(test)]
         crate::ends_shared::steps::add(1);
         Pair {

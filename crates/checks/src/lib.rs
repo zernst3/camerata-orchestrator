@@ -88,6 +88,9 @@ pub mod ends_notes;
 /// Which files matter to the comparisons of two ends (#1808) when they could not be read.
 pub mod ends_files;
 
+/// A sign to stop for a comparison of two ends (#1808) that takes too long.
+pub mod ends_stop;
+
 /// What more than one of the comparisons of two ends (#1808) needs.
 mod ends_shared;
 

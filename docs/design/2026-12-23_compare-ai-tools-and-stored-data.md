@@ -266,6 +266,7 @@ The columns show the newest round of each set. No round has a wrong certain diff
 | The code | The field that is read then |
 |---|---|
 | Sets it on every way that leads there | The code's own |
+| Sets it in every branch, or leaves in the others (`if (a) args.user = x; else return;`) | The code's own |
 | Sets it only on some ways (`if (open) args.user = user`) | "Can't tell": the line says that the code sets it only on some ways. If the description has it, all is well |
 | Sets it later, or in another branch | The model's |
 | Sets it from itself (`args.id = args.id.trim()`) | Read before it is set, so the model's |
@@ -274,6 +275,8 @@ The columns show the newest round of each set. No round has a wrong certain diff
 A name that gets several values counts with the fields of each value that can reach the place. A second round of a loop counts as "on some ways", unless the name gets a new value in that loop.
 
 **Whether the code copes without a field.** A conversion to a number or a text is followed to what is done with its result. `||` replaces a number made from nothing, `??` does not, and nothing replaces the text "undefined": these two are "can't tell". A value that is only compared (`>`, `<`) is no need when the code has another way for it. Without one nothing is done, and that is "can't tell". In Python, `all(k in args for k in (...))` before the read and `suppress(KeyError)` are a default. A list of missing keys is "can't tell", unless the code raises an error for it: then the field is needed.
+
+**Another spelling.** Before a default counts, the description is searched for the same name in another spelling that nothing reads (`max_results` for `args.maxResults || 10`). With one, a person decides: the default hides that the model's value never arrives.
 
 **Time.** What gets to a place is worked out once per file. 200 tools in one `switch` or one `elif` chain take about a second in a test build, where 100 took 8 to 14 seconds in a release build before.
 

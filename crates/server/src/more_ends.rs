@@ -18,6 +18,7 @@ use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
 use camerata_checks::ends_files::{is_env_file, may_hold_code, may_name_something};
+use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::{message_ends, schedule_ends, setting_ends, stored_ends, tool_ends};
 use serde::{Deserialize, Serialize};
@@ -312,16 +313,19 @@ const MAX_TIME: Duration = Duration::from_secs(120);
 
 /// The lines of a comparison. One that fails or takes too long says so and holds nothing else up.
 ///
-/// It gets a thread of its own, because nobody can stop it from outside. One that is still at work
-/// is left alone, and unlike a task of the runtime it does not keep the program from ending.
+/// It gets a thread of its own, which unlike a task of the runtime does not keep the program from
+/// ending. Nobody can stop a thread from outside, so the comparison looks at a sign ([`Stop`]). It
+/// is given when the time is up and when nobody waits any more, because the run was ended.
 async fn within(
     limit: Duration,
     compare: impl FnOnce() -> Vec<String> + Send + 'static,
 ) -> Vec<String> {
     let (tell, found) = tokio::sync::oneshot::channel();
     let thread = std::thread::Builder::new().name("compare two ends".to_string());
+    let stop = StopAtTheEnd(Stop::default());
+    let sign = stop.0.clone();
     let started = thread.spawn(move || {
-        let compare = std::panic::AssertUnwindSafe(compare);
+        let compare = std::panic::AssertUnwindSafe(|| sign.over(compare));
         // Nobody listens any more once the time is up.
         let _ = tell.send(std::panic::catch_unwind(compare));
     });
@@ -337,6 +341,15 @@ async fn within(
             )]
         }
         Err(_) => vec!["took too long, not compared.".to_string()],
+    }
+}
+
+/// Gives the sign when it goes, whatever the reason.
+struct StopAtTheEnd(Stop);
+
+impl Drop for StopAtTheEnd {
+    fn drop(&mut self) {
+        self.0.give();
     }
 }
 

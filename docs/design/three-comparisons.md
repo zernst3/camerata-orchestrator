@@ -39,7 +39,7 @@ The text the assistant gets about the comparisons is held the same way (`feature
 | The results go to the operator only: the notes of the run and the error output of the command line | Findings need a rule text the owner has approved, and issue 1808 asks for a measurement on real apps first |
 | Five switches, not three | Settings and schedules are two comparisons that can be right or wrong independently. Stored data is only a count |
 | A run keeps the switches it started with | As with the two older comparisons. The run's record has the field only when one of the five is on |
-| A comparison may take two minutes. After that its line is "took too long, not compared" and the run goes on | So that one odd file never holds up a run. The work can't be stopped from outside, so it runs on in a thread of its own until it is done or the program ends |
+| A comparison may take two minutes. After that its line is "took too long, not compared" and the run goes on | So that one odd file never holds up a run. The work gets a sign to stop that its long loops look at, so its thread ends too, also when the run is stopped (`ends_stop.rs`). Only a single step without a loop of ours, such as reading the tree of one file, is finished first |
 | A link that ends at a file or folder the inspection knows hides nothing, and neither does an unreadable `.env.example` for anything but the settings. A link that leads out of the repository, or nowhere, still counts as not read | What stands at its end is read or named itself |
 | While a file was not read, no comparison says that an end is missing: it says "can't tell" and names the file. The count of stored data names the file beside its lines. A difference between two ends that were both read stays | The other end may stand in that file |
 | Files the inspection leaves out (generated, too long, of an unknown kind) are read for the comparison, on this machine only | Otherwise nearly every repository would end at "can't tell". Files the project excluded are never opened and count as not read |
@@ -105,6 +105,8 @@ The numbers the tests check, which are the same in the old and the new code:
 
 - AI tools: 2,087,322 bytes. Two correct apps of the hard set, one in each language, get one more note: the code reads `day`, which the description does not have, and can do without it. Both apps fill in the day when it is missing (`if (!args.day) args.day = ...`, `args.setdefault("day", ...)`). Before, that counted as the app's own field.
 - Stored data: 12,612 bytes, because each count says how many pairs it does not list. That is 0 in all of them.
+
+**After the second round** (section 11) they were written out again: every result is the same as after the first, and the numbers above did not move.
 
 ## 5. The tests of the branches
 
@@ -273,6 +275,12 @@ On 2026-12-27, after the review and with feat at `8a91e998c` merged in, the test
   - Messages: a new language has to be added inside each library's reader.
   - Schedules: a Hono route mounted with `app.route("/jobs", jobs)` is not followed. Only `vercel.json` gives schedules, and `read` calls it directly, so a second source needs a small change there.
 
+- **From the second look, still open:**
+  - Time: a value that goes through helpers which each use it many times grows with about the fourth power. Twelve helpers in a row, each handing its parameter on 24 times, take over a minute (12 times: a few seconds). The limit ends it. Keeping the answer per parameter in `tool_ends/ecma/needs.rs`, `by_parameter`, would solve it.
+  - AI tools: two names for one object. `const a = args; args.tenant = user.tenant; load(a.order_id, a.tenant.id)` says that the code needs `tenant`.
+  - Links: one that leads into `node_modules` or `vendor` leaves every missing end open, although the folder itself doesn't.
+  - Messages: a queue or channel with a fixed name that stands in another text still means "can't tell" for two names that are not alike. The same goes for a BullMQ queue of which only the start is known (`mail-worker` in a deployment file for `mail-${env}`), and for a Supabase channel in a file of another language, when some such file in the repository does show a sign of sending or receiving.
+
 ## 10. The review of 2026-12-27
 
 An independent review (`claude/review-three-comparisons`, `docs/reviews/three-comparisons.md`) found eight things to fix. Each has a test that fails on the code before. The tests on time count steps, not seconds.
@@ -293,3 +301,24 @@ From its list for later: the limit on time (section 2), the exception for the ch
 **One test expects something else now:** `run_python.rs::a_field_the_code_adds_itself_is_not_read_from_the_model` no longer has the line with `args.setdefault("user_id", ...)`. That call takes what the model gives and only fills a gap, so the field is read with a default. `given.rs` tests it.
 
 **Where a real fault could have been lost,** the tests hold the other side as well: a conversion without a default still needs the field, a wrong name that is tidied up is a fault, another channel hides nothing, and a link out of the repository still leaves a missing end open.
+
+## 11. The second look of 2026-12-27
+
+A second review (`docs/reviews/three-comparisons-2.md` on the same branch) found the eight points solved, and four side effects of the solutions. Each has the review's examples as tests that fail on the code before.
+
+| # | Found | Now | Tests |
+|---|---|---|---|
+| 1 | AI tools: a field with a default was only a note, also when the description has the same name in another spelling that nothing reads (`Number(args.maxResults) \|\| 10` beside `max_results`). What the model asks for is lost then, and nothing said so | The other spelling is looked for first. With one, a person decides, with or without a default | `tool_ends/tests/given.rs` |
+| 2 | Messages: any text with the start of a channel (`room:`) hid a real fault | Two loose ends on one channel with nearly the same name stay for a person, whatever else names the channel. The start of a channel counts only where a text may send or receive | `message_ends/tests/supabase.rs`, `mentions.rs` |
+| 3 | AI tools: "sets it only on some ways" was said where every way sets the field or leaves | The writes of a field are looked at together: `if` and `else`, `elif`, a `switch` with a default, a `match` with a last case for all, `try` with its handlers, and helpers that do the same | `tool_ends/tests/given.rs` |
+| 4 | A comparison worked on after "took too long, not compared" | See section 2, the row on two minutes | `ends_stop/tests.rs`, `more_ends/tests.rs` |
+
+**What counts for the start of a channel** (point 2). No key of a store (`redis.get`, `localStorage.setItem`), no key of a page's queries (`queryKey`), no attribute of a page's own element (`<div id=...>`), and in SQL no access rule and no plain row. A file in another language counts for Supabase only when some such file in the repository shows a sign: `broadcast`, `realtime.send`, or `topic`, `event` and `payload` together. `realtime.send`, `broadcast_changes`, the call over HTTP, a client in another language and a helper of another package hide what they hid before.
+
+**Old and new on the same input:**
+
+| Input | Lines that changed |
+|---|---|
+| 3,000 random programs for messages (Supabase, BullMQ, Socket.IO, Python) | Only those with a text that names the queue or channel. New lines are all "for a person to decide", apart from the ones where the text can't send or receive |
+| 12,000 random programs for AI tools, half TypeScript and half Python, held against an answer worked out way by way | Untrue "only on some ways": 1,164 before and 0 now with simple branches, 855 before and 11 now with branches in branches. No true one was lost, apart from 4 with `try { write } catch {}`, which counts as done, as before |
+| 56 public packages from npm and PyPI, all five comparisons | None. All 464 lines are the same to the letter |

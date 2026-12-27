@@ -350,6 +350,66 @@ async fn a_comparison_that_takes_too_long_says_so_and_holds_nothing_up() {
     assert!(!found[0].contains("client code"));
 }
 
+/// Each comparison over and over, so that it is at work whenever the time is up. The thread holds
+/// `_alive`: once it has ended, nobody can send any more.
+#[tokio::test]
+async fn nothing_works_on_after_the_time_is_up_or_the_run_has_ended() {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let messages: Compare = |view, _| {
+        let source = message_ends::Source {
+            spec: view.spec,
+            files: view.files,
+            not_given: &[],
+        };
+        let lists = message_ends::read(&[source]);
+        message_ends::compare(&lists).lines(&lists)
+    };
+    let each: [(&str, Compare); 5] = [
+        ("settings", settings),
+        ("schedules", schedules),
+        ("AI tools", ai_tools),
+        ("stored data", stored_data),
+        ("messages", messages),
+    ];
+    let has_ended = |told: std::sync::mpsc::Receiver<()>, name: &str| {
+        let ended = told.recv_timeout(Duration::from_secs(100));
+        assert_eq!(ended, Err(RecvTimeoutError::Disconnected), "{name} goes on");
+    };
+    let limit = Duration::from_millis(20);
+    for (name, compare) in each {
+        let endless = |alive: std::sync::mpsc::Sender<()>| {
+            let files: Vec<(String, String)> = SHOP
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()))
+                .collect();
+            let repo = Repo {
+                files,
+                ..Repo::default()
+            };
+            move || -> Vec<String> {
+                let _alive = alive;
+                loop {
+                    let view = RepoView {
+                        spec: "acme/shop",
+                        files: &repo.files,
+                        highlight_budget: HighlightBudget::unhurried(),
+                    };
+                    compare(&view, &repo);
+                }
+            }
+        };
+        let (alive, told) = channel();
+        let found = within(limit, endless(alive)).await;
+        assert_eq!(found, ["took too long, not compared."]);
+        has_ended(told, name);
+        // The run is ended: whoever waited for the comparison is gone long before its limit.
+        let (alive, told) = channel();
+        let run = tokio::time::timeout(limit, within(MAX_TIME, endless(alive)));
+        assert!(run.await.is_err());
+        has_ended(told, name);
+    }
+}
+
 #[test]
 fn a_line_is_one_line_without_a_secret_and_a_long_list_is_cut() {
     let lines = OperatorLines::default();

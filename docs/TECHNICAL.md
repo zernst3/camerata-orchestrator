@@ -8408,8 +8408,9 @@ numbers and what is open: `docs/design/three-comparisons.md`.
   It says "can't tell" and names the file. A difference between two ends that were both read stays.
   A link that ends at a file or folder the inspection knows hides nothing. Any other link counts as not read.
 * **Time.** Each comparison gets two minutes and a thread of its own (`more_ends.rs::within`). After that its
-  line is "took too long, not compared" and the run goes on. The thread can't be stopped, so it works on until
-  it is done or the program ends.
+  line is "took too long, not compared" and the run goes on. A sign tells the comparison to stop
+  (`crates/checks/src/ends_stop.rs`): its long loops look at it, so it ends soon after, also when the run is
+  stopped. A new long loop needs such a look too.
 * **A run keeps the switches it started with** (`RunRecord::more_ends`, `MoreEnds::hold`). The record has
   the field only when one of them is on.
 * **What they share** is in `ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` of `crates/checks/src/`.
