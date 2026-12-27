@@ -25,6 +25,7 @@ use super::earlier::PackageHash;
 use crate::onboard::Finding;
 use crate::release_gate::{read_zip_entries, ReleasedZip};
 use crate::report_export::{finding_key, how_checked, site_id, ReviewedReport};
+use crate::review_tree::{place_subject_of, places_of, PlaceRow};
 
 /// The id the package prints for a row (`site_id` of its site key).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -172,8 +173,9 @@ pub struct DeliveredRow {
     pub also_rules: Vec<String>,
     /// Every place the row stands for, its own first.
     pub places: Vec<DeliveredPlace>,
-    /// The row that heads this row's place, when another one does. The package counts the two as
-    /// one problem.
+    /// The row that heads this row's place in the package's counts, when another one does. The
+    /// package counts the two as one problem, also where it prints no `carried_by`: a row the
+    /// client accepted carries nothing on the page, and its place is still counted once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_by: Option<RowId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,7 +227,7 @@ impl DeliveredRows {
         }
         let heads: std::collections::HashSet<&RowId> = rows.iter().map(|r| &r.id).collect();
         rows.iter()
-            // A row whose head is not a problem itself stands alone, so that it is never lost.
+            // A row whose head is not among them stands alone, so that it is never lost.
             .filter(|r| r.carried_by.as_ref().is_none_or(|h| !heads.contains(h)))
             .map(|r| (*r, carried.remove(&r.id).unwrap_or_default()))
             .collect()
@@ -241,6 +243,14 @@ pub enum FreezeError {
     File { file: &'static str, why: String },
     #[error("row {id} of the released package is not a row of the report")]
     UnknownRow { id: String },
+    #[error("the released package is not the one on record")]
+    OtherPackage,
+    #[error("the released package counts {counted} {what}, and its rows are {kept}")]
+    Counts {
+        what: &'static str,
+        counted: usize,
+        kept: usize,
+    },
 }
 
 /// The rows of `released`, the client package of `reviewed`.
@@ -253,6 +263,9 @@ pub fn freeze(
     package: &crate::inspections::PackageRecord,
     reviewed: &ReviewedReport,
 ) -> Result<DeliveredRows, FreezeError> {
+    if released.package_record().zip_sha256 != package.zip_sha256 {
+        return Err(FreezeError::OtherPackage);
+    }
     let files = read_zip_entries(&released.bytes).map_err(FreezeError::Package)?;
     let of_id: HashMap<String, &Finding> = reviewed
         .report()
@@ -261,25 +274,137 @@ pub fn freeze(
         .map(|f| (site_id(&finding_key(f)), f))
         .collect();
     let mut rows = Vec::new();
+    let mut findings_problems = 0;
     for (file, list) in [
         (INSPECTION_JSON, DeliveredList::Findings),
         (DEPENDENCIES_JSON, DeliveredList::Dependencies),
         (FALSE_POSITIVES_JSON, DeliveredList::RuledOut),
     ] {
-        for row in rows_of(&files, file, list)? {
-            let id = text(&row, "site_id");
+        let printed = rows_of(&files, file, list)?;
+        let mut kept = Vec::with_capacity(printed.len());
+        for row in &printed {
+            let id = text(row, "site_id");
             let finding = of_id
                 .get(&id)
                 .copied()
                 .ok_or(FreezeError::UnknownRow { id: id.clone() })?;
-            rows.push(delivered_row(&row, RowId(id), list, finding, file)?);
+            kept.push(delivered_row(row, RowId(id), list, finding, file)?);
         }
+        let problems = name_heads(&mut kept, &printed);
+        if list == DeliveredList::Findings {
+            findings_problems = problems;
+        }
+        rows.extend(kept);
     }
+    same_counts(&files, rows.len(), findings_problems)?;
     Ok(DeliveredRows {
         package: PackageHash(package.zip_sha256.clone()),
         released_at: package.generated_at.clone(),
         rows,
     })
+}
+
+/// Name on each problem row of one file the row that heads its place, by the rule the package
+/// counts with ([`places_of`]). How many places there are.
+fn name_heads(kept: &mut [DeliveredRow], printed: &[Value]) -> usize {
+    struct Placed<'a> {
+        row: &'a DeliveredRow,
+        place: &'a DeliveredPlace,
+        bucket: &'a str,
+    }
+    impl PlaceRow for Placed<'_> {
+        fn place_repo(&self) -> &str {
+            &self.place.repo
+        }
+        fn place_path(&self) -> &str {
+            &self.place.path
+        }
+        fn place_line(&self) -> usize {
+            self.place.line
+        }
+        fn place_rule_id(&self) -> &str {
+            &self.place.rule_id
+        }
+        fn place_subject(&self) -> &str {
+            place_subject_of(&self.place.rule_id, self.place.line, &self.place.code)
+        }
+        fn place_severity(&self) -> &str {
+            self.row.severity.word()
+        }
+        fn place_bucket(&self) -> &str {
+            self.bucket
+        }
+    }
+    let heads: HashMap<RowId, RowId>;
+    let count;
+    {
+        let placed: Vec<Placed> = kept
+            .iter()
+            .zip(printed)
+            .filter(|(row, _)| row.is_problem())
+            .filter_map(|(row, printed)| {
+                Some(Placed {
+                    row,
+                    place: row.own_place()?,
+                    bucket: printed["bucket"].as_str().unwrap_or_default(),
+                })
+            })
+            .collect();
+        let places = places_of(&placed);
+        count = places.len();
+        heads = places
+            .iter()
+            .flat_map(|place| {
+                let head = &place.head.row.id;
+                place
+                    .members
+                    .iter()
+                    .filter(move |m| m.row.id != *head)
+                    .map(move |m| (m.row.id.clone(), head.clone()))
+            })
+            .collect();
+    }
+    for row in kept {
+        row.carried_by = heads.get(&row.id).cloned();
+    }
+    count
+}
+
+/// Hold the kept rows to the counts the package prints, so that a package with rows missing is
+/// refused and the report after the fixes starts from the client's own number of problems.
+fn same_counts(
+    files: &std::collections::BTreeMap<String, Vec<u8>>,
+    rows: usize,
+    problems: usize,
+) -> Result<(), FreezeError> {
+    let bad = |why: String| FreezeError::File {
+        file: INSPECTION_JSON,
+        why,
+    };
+    let bytes = files.get(INSPECTION_JSON).map_or(&[][..], Vec::as_slice);
+    let json: Value = serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?;
+    let number = |at: &str| {
+        json.pointer(at)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| bad(format!("it has no {at}")))
+    };
+    // A problem beside a ruled-out row has no row of its own, so none can be kept for it.
+    let counted = number("/counts/problems/total")?
+        .saturating_sub(number("/counts/problems/beside_ruled_out")?);
+    for (what, counted, kept) in [
+        ("rows", number("/counts/rows/total")?, rows),
+        ("problems", counted, problems),
+    ] {
+        if counted != kept {
+            return Err(FreezeError::Counts {
+                what,
+                counted,
+                kept,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The rows of one file of the package.
@@ -324,6 +449,20 @@ fn delivered_row(
         file,
         why: format!("row {} has the severity {severity:?}", id.0),
     })?;
+    // An empty value says something, an absent one says that the file is damaged. The dependency
+    // file has no kind, and leaves out a decision nobody made.
+    let needed: &[&str] = match list {
+        DeliveredList::Dependencies => &["carried_by"],
+        DeliveredList::Findings | DeliveredList::RuledOut => {
+            &["carried_by", "kind", "disposition_kind"]
+        }
+    };
+    if let Some(missing) = needed.iter().find(|key| row.get(**key).is_none()) {
+        return Err(FreezeError::File {
+            file,
+            why: format!("row {} has no {missing}", id.0),
+        });
+    }
     // A dependency row names its package and prints the advisory as its text.
     let (code, headline) = if list == DeliveredList::Dependencies {
         (text(row, "package"), text(row, "advisory"))
@@ -368,7 +507,7 @@ fn delivered_row(
         producer: producer(list, &text(row, "provenance")),
         also_rules: finding.also_matches.clone(),
         places,
-        carried_by: some_text(row, "carried_by").map(RowId),
+        carried_by: None,
         decision: decision.filter(|d| d.kind != "Unresolved"),
         engine_status: some_text(row, "status").filter(|s| s != "active"),
     })

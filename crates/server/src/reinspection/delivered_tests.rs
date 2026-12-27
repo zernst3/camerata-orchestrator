@@ -183,17 +183,142 @@ fn rows_of_a_package_the_project_does_not_have_are_not_kept() {
 fn a_package_that_cannot_be_read_back_keeps_nothing() {
     let (report, decisions) = sample();
     let (reviewed, mut zip) = released_zip(report, None, &decisions);
-    let record = zip.package_record();
     // The rows of another report: the package names rows this one does not have.
     let other = inspected(REPO, vec![finding(REPO, "ACME-X-1", "src/x.ts", 1, "low")]);
     let (stranger, _) = released_zip(other, None, &HashMap::new());
     assert!(matches!(
-        freeze(&zip, &record, &stranger),
+        freeze(&zip, &zip.package_record(), &stranger),
         Err(FreezeError::UnknownRow { .. })
     ));
     zip.bytes = b"not a zip".to_vec();
     assert!(matches!(
-        freeze(&zip, &record, &reviewed),
+        freeze(&zip, &zip.package_record(), &reviewed),
         Err(FreezeError::Package(_))
     ));
+}
+
+#[test]
+fn a_place_the_package_counts_once_is_one_problem() {
+    // A critical row the client accepted and an open high one at the same line. The package
+    // prints no `carried_by` for them, and counts the place once.
+    let report = inspected(
+        REPO,
+        vec![
+            finding(REPO, "ACME-OPEN-1", "src/a.ts", 10, "high"),
+            finding(REPO, "ACME-ACC-1", "src/a.ts", 10, "critical"),
+            finding(REPO, "ACME-ONE-1", "src/b.ts", 20, "low"),
+        ],
+    );
+    let key = |rule: &str| {
+        let f = report.findings.iter().find(|f| f.rule_id == rule);
+        f.expect("the row").site_key.clone()
+    };
+    let decisions = HashMap::from([
+        (key("ACME-ACC-1"), decided("Ignored", "Accepted.")),
+        (key("ACME-OPEN-1"), decided("Confirmed", "")),
+    ]);
+    let (reviewed, zip) = released_zip(report, None, &decisions);
+    let files = read_zip_entries(&zip.bytes).expect("the zip reads");
+    let json: Value = serde_json::from_slice(&files[INSPECTION_JSON]).expect("json");
+    let printed = json["findings"].as_array().expect("rows");
+    assert!(printed.iter().all(|r| r["carried_by"] == ""));
+    assert_eq!(json["counts"]["problems"]["total"], 2);
+
+    let kept = freeze(&zip, &zip.package_record(), &reviewed).expect("frozen");
+    let problems = kept.problems();
+    assert_eq!(problems.len(), 2);
+    let (head, carried) = problems
+        .iter()
+        .find(|(head, _)| head.places[0].line == 10)
+        .expect("the place");
+    assert_eq!(head.severity, Severity::Critical);
+    assert_eq!(carried.len(), 1);
+    assert_eq!(carried[0].places[0].rule_id, "ACME-OPEN-1");
+}
+
+/// The released package with one of its files changed, as a whole zip with its own hash.
+fn changed(
+    zip: &crate::release_gate::ReleasedZip,
+    file: &str,
+    change: impl Fn(&mut Value),
+) -> crate::release_gate::ReleasedZip {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, mut bytes) in read_zip_entries(&zip.bytes).expect("the zip reads") {
+        if name == file {
+            let mut json: Value = serde_json::from_slice(&bytes).expect("json");
+            change(&mut json);
+            bytes = json.to_string().into_bytes();
+        }
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .expect("a file");
+        std::io::Write::write_all(&mut writer, &bytes).expect("written");
+    }
+    crate::release_gate::ReleasedZip {
+        stem: zip.stem.clone(),
+        bytes: writer.finish().expect("a zip").into_inner(),
+        report: crate::release_gate::GateReport::default(),
+    }
+}
+
+#[test]
+fn a_damaged_package_is_refused_and_never_kept_in_part() {
+    let (report, decisions) = sample();
+    let (reviewed, zip) = released_zip(report, None, &decisions);
+    let kept = |zip: &crate::release_gate::ReleasedZip| {
+        freeze(zip, &zip.package_record(), &reviewed).map(|_| ())
+    };
+    assert_eq!(kept(&changed(&zip, INSPECTION_JSON, |_| ())), Ok(()));
+
+    // The record of another package.
+    let other = changed(&zip, INSPECTION_JSON, |_| ()).package_record();
+    assert_eq!(
+        freeze(&zip, &other, &reviewed).map(|_| ()),
+        Err(FreezeError::OtherPackage)
+    );
+    // A field that is not there at all, in either list.
+    for field in ["carried_by", "kind", "disposition_kind"] {
+        let without = |row: &mut Value| {
+            row.as_object_mut().expect("a row").remove(field);
+        };
+        let live = changed(&zip, INSPECTION_JSON, |json| {
+            without(&mut json["findings"][1])
+        });
+        let out = changed(&zip, FALSE_POSITIVES_JSON, |json| without(&mut json[0]));
+        for (damaged, file) in [(live, INSPECTION_JSON), (out, FALSE_POSITIVES_JSON)] {
+            match kept(&damaged) {
+                Err(FreezeError::File { file: named, why }) => {
+                    assert_eq!(named, file);
+                    assert!(why.ends_with(&format!("has no {field}")), "{why}");
+                }
+                other => panic!("{field}: {other:?}"),
+            }
+        }
+    }
+    // Rows that are missing, whichever list they are missing from.
+    let drop_row = |rule: &'static str| {
+        move |json: &mut Value| {
+            let rows = json["findings"].as_array_mut().expect("rows");
+            rows.retain(|r| r["rule_id"] != rule);
+        }
+    };
+    let gone = |damaged| match kept(&damaged) {
+        Err(FreezeError::Counts {
+            what,
+            counted,
+            kept,
+        }) => (what, counted, kept),
+        other => panic!("{other:?}"),
+    };
+    let head = changed(&zip, INSPECTION_JSON, drop_row("ACME-LOG-1"));
+    assert_eq!(gone(head), ("rows", 5, 4));
+    let out = changed(&zip, FALSE_POSITIVES_JSON, |json| {
+        *json = Value::Array(vec![])
+    });
+    assert_eq!(gone(out), ("rows", 5, 4));
+    // The right number of rows, and another number of problems than the package counts.
+    let recounted = changed(&zip, INSPECTION_JSON, |json| {
+        json["counts"]["problems"]["total"] = 2.into();
+    });
+    assert_eq!(gone(recounted), ("problems", 2, 3));
 }

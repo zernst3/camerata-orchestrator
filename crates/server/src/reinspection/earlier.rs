@@ -138,6 +138,16 @@ pub enum LinkRefusal {
     RulesNotKept,
 }
 
+/// The kept rows of the package `entry` released last. `None` when that package's rows were not
+/// kept, also when an older package has some: the client holds the newest one.
+fn delivered_last(entry: &InspectionEntry) -> Option<&DeliveredRows> {
+    let package = entry.package.as_ref()?;
+    entry
+        .delivered
+        .iter()
+        .find(|rows| rows.package.0 == package.zip_sha256)
+}
+
 /// The link from a new inspection of `commits` (repository, full commit id) to `earlier`, by the
 /// package it released last.
 ///
@@ -148,10 +158,7 @@ pub fn link(
     commits: &[(String, String)],
     purpose: LinkPurpose,
 ) -> Result<EarlierInspection, LinkRefusal> {
-    let delivered: &DeliveredRows = earlier
-        .delivered
-        .last()
-        .ok_or(LinkRefusal::NothingDelivered)?;
+    let delivered = delivered_last(earlier).ok_or(LinkRefusal::NothingDelivered)?;
     let inspected_at = crate::report_export::scan_instant(&earlier.report.provenance)
         .ok_or(LinkRefusal::NoDate)?
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -211,11 +218,11 @@ pub fn linked_to(entry: &InspectionEntry) -> Option<InspectionId> {
     }
 }
 
-/// The inspection a new one continues from when the owner picks none: the newest with a delivered
-/// package. `entries` are oldest first.
+/// The inspection a new one continues from when the owner picks none: the newest whose last
+/// package has its rows kept. `entries` are oldest first.
 #[must_use]
 pub fn default_earlier(entries: &[InspectionEntry]) -> Option<&InspectionEntry> {
-    entries.iter().rev().find(|e| !e.delivered.is_empty())
+    entries.iter().rev().find(|e| delivered_last(e).is_some())
 }
 
 #[cfg(test)]

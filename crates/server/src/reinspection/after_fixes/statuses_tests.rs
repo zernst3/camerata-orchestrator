@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::fix_record_agreement::RecordClaim;
 use crate::reinspection::after_fixes::evidence::CheckedBy;
-use crate::reinspection::after_fixes::fixture::{place, row, Case, REPO};
+use crate::reinspection::after_fixes::fixture::{decided, place, row, Case, REPO};
 use crate::reinspection::after_fixes::matching::WINDOW;
 use crate::reinspection::delivered::{DeliveredList, DeliveredRow, PlaceRole, Producer};
 use crate::reinspection::diff_map::DiffMap;
@@ -119,6 +119,28 @@ fn a_row_the_problem_carries_counts_too() {
     assert_eq!(why(&case.only()), Why::NotChecked);
     let case = case.answer("p2", 0, Verdict::StillPresent, "db.query(QUERY");
     assert_eq!(case.only().status, FixStatus::StillOpen);
+}
+
+#[test]
+fn a_place_is_agreed_not_to_be_fixed_only_when_every_row_there_is() {
+    let decision = |kind: Option<&str>| {
+        let head = row("p1", Severity::Critical, RULE, ("src/a.ts", 10), SQL);
+        let mut second = row("p2", Severity::High, "ACME-B-1", ("src/a.ts", 10), SQL);
+        if let Some(kind) = kind {
+            second = decided(second, kind, "As decided");
+        }
+        second.carried_by = Some(RowId("p1".to_string()));
+        let accepted = decided(head, "Ignored", "Accepted risk");
+        let mut case = read().row(second);
+        case.delivered.rows[0] = accepted;
+        case.only().decision
+    };
+    assert_eq!(decision(None), None);
+    assert_eq!(decision(Some("Confirmed")).expect("one").kind, "Confirmed");
+    assert_eq!(
+        decision(Some("TechDebtLater")).expect("one").kind,
+        "Ignored"
+    );
 }
 
 // ── A removed file ───────────────────────────────────────────────────────

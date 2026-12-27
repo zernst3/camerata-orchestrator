@@ -1,5 +1,5 @@
 use super::*;
-use crate::inspections::InspectionStore;
+use crate::inspections::{InspectionStore, PackageRecord};
 use crate::onboard::{AuditedRef, ScanReport};
 use crate::reinspection::delivered::DeliveredRows;
 
@@ -21,13 +21,26 @@ fn entry(id: &str, delivered: bool) -> InspectionEntry {
     entry.id = id.to_string();
     entry.rule_digest = Some("sha256:rules".to_string());
     if delivered {
-        entry.delivered = vec![DeliveredRows {
-            package: PackageHash("aa".repeat(32)),
-            released_at: "2026-11-05T12:00:00Z".to_string(),
-            rows: Vec::new(),
-        }];
+        entry.package = Some(package("aa"));
+        entry.delivered = vec![kept("aa", "2026-11-05T12:00:00Z")];
     }
     entry
+}
+
+fn package(hash: &str) -> PackageRecord {
+    PackageRecord {
+        generated_at: "2026-11-05T12:00:00Z".to_string(),
+        zip_sha256: hash.repeat(32),
+        manifest_json: serde_json::Value::Null,
+    }
+}
+
+fn kept(hash: &str, released_at: &str) -> DeliveredRows {
+    DeliveredRows {
+        package: PackageHash(hash.repeat(32)),
+        released_at: released_at.to_string(),
+        rows: Vec::new(),
+    }
 }
 
 fn commits(sha: &str) -> Vec<(String, String)> {
@@ -164,6 +177,23 @@ fn the_default_is_the_newest_inspection_with_a_delivered_package() {
         Some("insp-2")
     );
     assert!(default_earlier(&entries[2..]).is_none());
+}
+
+#[test]
+fn the_link_names_the_package_released_last_or_none() {
+    let mut entry = entry("insp-1", true);
+    // Another package went out, and its rows were not kept.
+    entry.earlier_packages = entry.package.replace(package("bb")).into_iter().collect();
+    let refused = link(&entry, &commits(TO), LinkPurpose::AfterFixes);
+    assert_eq!(refused, Err(LinkRefusal::NothingDelivered));
+    assert!(default_earlier(std::slice::from_ref(&entry)).is_none());
+    // Kept, and then those of the older one again: the order they were kept in says nothing.
+    let older = entry.delivered.remove(0);
+    entry.delivered = vec![kept("bb", "2026-11-09T12:00:00Z"), older];
+    let named = link(&entry, &commits(TO), LinkPurpose::AfterFixes).expect("linked");
+    assert_eq!(named.package, PackageHash("bb".repeat(32)));
+    assert_eq!(named.released_at, "2026-11-09T12:00:00Z");
+    assert!(default_earlier(std::slice::from_ref(&entry)).is_some());
 }
 
 #[test]

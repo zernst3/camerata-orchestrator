@@ -13,7 +13,9 @@ use super::{
     Why,
 };
 use crate::fix_record_agreement::{agrees, held_sentence, RecordClaim};
-use crate::reinspection::delivered::{DeliveredRow, DeliveredRows, Producer, RowId};
+use crate::reinspection::delivered::{
+    DeliveredDecision, DeliveredRow, DeliveredRows, Producer, RowId,
+};
 use crate::reinspection::diff_map::DiffMap;
 use crate::reinspection::earlier::{EarlierInspection, LinkPurpose};
 
@@ -359,7 +361,7 @@ impl Look<'_> {
             headline: head.headline.clone(),
             status,
             places,
-            decision: head.decision.clone(),
+            decision: open_decision(head, carried),
             fix,
             disagrees,
         }
@@ -426,6 +428,21 @@ impl Look<'_> {
             })
             .collect()
     }
+}
+
+/// The client's decision on a problem: not fixing it was agreed only when every row at the place
+/// says so.
+fn open_decision(head: &DeliveredRow, carried: &[&DeliveredRow]) -> Option<DeliveredDecision> {
+    let agreed = |row: &DeliveredRow| {
+        row.decision
+            .as_ref()
+            .is_some_and(DeliveredDecision::agreed_not_to_fix)
+    };
+    let row = std::iter::once(head)
+        .chain(carried.iter().copied())
+        .find(|row| !agreed(row))
+        .unwrap_or(head);
+    row.decision.clone()
 }
 
 /// The status of a problem from its places. See the module docs.
