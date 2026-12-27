@@ -40,6 +40,7 @@
 //! `--ignored` because it takes minutes. Wall time and peak memory are printed, never asserted.
 
 mod rehearsal;
+mod workbook_cells;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -411,15 +412,18 @@ fn parity_differences(
             continue;
         }
         if name.ends_with(".xlsx") {
-            let (ci, ai) = (zip_entries(c), zip_entries(a));
-            for (inner, cb) in &ci {
+            let cells = |bytes: &[u8], volatile: &Volatile| {
+                workbook_cells::with_texts_in_place(
+                    zip_entries(bytes)
+                        .into_iter()
+                        .map(|(inner, b)| (inner, volatile.apply(&String::from_utf8_lossy(&b))))
+                        .collect(),
+                )
+            };
+            let (ci, ai) = (cells(c, cli_volatile), cells(a, app_volatile));
+            for (inner, ct) in &ci {
                 match ai.get(inner) {
-                    Some(ab) => text_diff(
-                        &format!("{name}/{inner}"),
-                        &cli_volatile.apply(&String::from_utf8_lossy(cb)),
-                        &app_volatile.apply(&String::from_utf8_lossy(ab)),
-                        &mut out,
-                    ),
+                    Some(at) => text_diff(&format!("{name}/{inner}"), ct, at, &mut out),
                     None => out.push(format!("{name}/{inner}: in the command line's only")),
                 }
             }

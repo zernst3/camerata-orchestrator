@@ -60,7 +60,7 @@ mod versions;
 pub(crate) const SEVERITY_UNKNOWN_NOTE: &str = ". Severity unknown, held for review: the advisory source published no usable rating, so medium is shown as a placeholder";
 
 use fixed_version::{FixedVersion, AFFECTED_CAPTURE, FIXED_UNKNOWN_CAPTURE, FIXED_VERSION_CAPTURE};
-pub(crate) use manifests::is_dependency_file;
+pub(crate) use manifests::{files_named_in, is_dependency_file};
 
 /// Whether the dependency audit opens a file of this name as a package manifest.
 pub(crate) fn reads_package_manifest(file_name: &str) -> bool {

@@ -1353,9 +1353,10 @@ fn a_failed_clippy_build_is_never_reported_clean() {
     assert!(!tool_invoked_and_failed(&err));
 }
 
-/// #1129: a preview row's detail is client text, and the report calls the work an inspection.
+/// #1129: a preview row's detail is client text. It says the fault; the Source column names the
+/// tool, and whether a check runs in the pipeline is no matter of the client's.
 #[test]
-fn a_preview_row_says_it_was_found_during_this_inspection() {
+fn a_preview_row_says_the_fault_and_nothing_of_the_pipeline() {
     let with_message = super::parsers::preview_finding(
         "me/api",
         ScanTool::Ruff,
@@ -1365,11 +1366,7 @@ fn a_preview_row_says_it_was_found_during_this_inspection() {
         "warning",
         "Possible SQL injection",
     );
-    assert_eq!(
-        with_message.detail,
-        "Possible SQL injection (found by ruff during this inspection; not yet part of the CI \
-         pipeline)."
-    );
+    assert_eq!(with_message.detail, "Possible SQL injection.");
     let bare = super::parsers::preview_finding(
         "me/api",
         ScanTool::Ruff,
@@ -1379,9 +1376,5 @@ fn a_preview_row_says_it_was_found_during_this_inspection() {
         "warning",
         "",
     );
-    assert_eq!(
-        bare.detail,
-        "Found by ruff during this inspection (S608). This check has not yet been added to the CI \
-         pipeline, so it does not block builds on its own yet."
-    );
+    assert_eq!(bare.detail, "Found by ruff during this inspection: S608.");
 }

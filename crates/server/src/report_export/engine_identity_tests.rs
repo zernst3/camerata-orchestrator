@@ -42,12 +42,14 @@ fn the_build_commit_is_recorded_in_a_git_checkout() {
 #[test]
 fn the_engine_version_names_the_build_commit() {
     let version = crate::ManifestProvenance::default().engine_version();
+    // 0.0.0 stands for no release: the commit alone names such a build.
+    let name = match env!("CARGO_PKG_VERSION") {
+        "0.0.0" => "camerata".to_string(),
+        release => format!("camerata {release}"),
+    };
     match crate::ENGINE_COMMIT {
-        Some(commit) => assert_eq!(
-            version,
-            format!("camerata {} (commit {commit})", env!("CARGO_PKG_VERSION"))
-        ),
-        None => assert_eq!(version, format!("camerata {}", env!("CARGO_PKG_VERSION"))),
+        Some(commit) => assert_eq!(version, format!("{name} (commit {commit})")),
+        None => assert_eq!(version, name),
     }
 }
 
