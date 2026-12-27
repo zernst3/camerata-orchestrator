@@ -147,7 +147,7 @@ fn the_system_prompt_is_pinned_to_the_prompt_schema_version() {
             crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
             digest.as_str()
         ),
-        (9, "82875645ddfec1dc"),
+        (10, "82875645ddfec1dc"),
         "the audit system prompt changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );
 }
@@ -191,12 +191,33 @@ fn the_terse_prompts_are_pinned_to_the_prompt_schema_version() {
             hash(crate::ai_audit::detail_regen::detail_regen_system_prompt()).as_str(),
         ),
         (
-            9,
+            10,
             "5bc27c39facb8c9d",
             "fb0d0667d9ea0281",
             "5b442492ac7f9fce"
         ),
         "a terse-output prompt changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
+    );
+}
+
+/// The briefs of the agent finder are its whole question beside the checklist, so they are pinned
+/// the same way: change one, bump the version, update the numbers here.
+#[test]
+fn the_finder_briefs_are_pinned_to_the_prompt_schema_version() {
+    use crate::ai_audit::agent_finder::brief_text::{piece_brief, with_start_day, JOINTS_BRIEF};
+    let day = "2026-03-04".parse().ok();
+    let hash = |brief: &str| {
+        let text = with_start_day(brief, day);
+        format!("{:016x}", crate::suppression::fnv1a(&text))
+    };
+    assert_eq!(
+        (
+            crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
+            hash(&piece_brief(true, true)).as_str(),
+            hash(JOINTS_BRIEF).as_str(),
+        ),
+        (10, "0984d720507bd890", "3ed18b6b3dd4a6a8"),
+        "a brief of the agent finder changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );
 }
 

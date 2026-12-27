@@ -415,3 +415,55 @@ fn the_judge_that_fits_invented_findings_is_told_that_the_rule_is_a_choice() {
         "{items:?}"
     );
 }
+
+/// Whether a rule's text names a fault beside its accepted ways is read from the text alone.
+#[test]
+fn a_text_that_names_a_fault_is_told_from_one_that_only_says_what_is_right() {
+    let with = |directive: &str| {
+        let mut r = rule(Some(RuleKind::Decision), false);
+        r.options[1].directive = directive.into();
+        r
+    };
+    for names in [
+        "Worth a low or medium note is only a large page that is bundled.",
+        "At most a remark is due where a hint plainly contradicts the\ncode.",
+        "The fault is a query that is written twice. It is low.",
+        "One thing is a fault in every style: a call inside a template.",
+    ] {
+        assert!(names_a_fault(&with(names)), "{names}");
+    }
+    for right in [
+        "These are correct and not a fault: a single request.",
+        "This is a habit, and code in the other style isn't a fault.",
+        "Components make their own requests. This is no fault.",
+        "When the code doesn't show it, the answer is \"not determined\" and no fault is asserted.",
+    ] {
+        assert!(!names_a_fault(&with(right)), "{right}");
+    }
+    // A way that is always wrong is a fault as a whole, and other kinds describe no choice.
+    let mut floor = rule(Some(RuleKind::DecisionWithFloor), true);
+    floor.options[2].directive = "The fault is a hotlink.".into();
+    assert!(!names_a_fault(&floor));
+    let mut defect = with("The fault is a query that is written twice.");
+    defect.kind = Some(RuleKind::Defect);
+    assert!(!names_a_fault(&defect));
+}
+
+/// The library's own texts: the four rules whose faults were seen without their rule, and one that
+/// says only what is right.
+#[tokio::test]
+async fn the_library_texts_that_name_a_fault_are_recognized() {
+    let set = library().await;
+    let names = |id: &str| names_a_fault(set.get_by_id(id).unwrap_or_else(|| panic!("{id}")));
+    for id in [
+        "ARCH-MONOLITH-FIRST-1",
+        "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1",
+        "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
+        "PYTHON-TYPE-HINTS-1",
+    ] {
+        assert!(names(id), "{id}");
+    }
+    let choices = set.iter().filter(|r| is_choice(r)).count();
+    let naming = set.iter().filter(|r| names_a_fault(r)).count();
+    assert!(naming > 0 && naming < choices, "{naming} of {choices}");
+}

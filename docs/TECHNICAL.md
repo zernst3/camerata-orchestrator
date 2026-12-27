@@ -7042,8 +7042,13 @@ check of a row and the check of an absorbed site all ask it. It tries, in this o
 2. the whole quote over as many lines as it takes, compared as above: whitespace normalised, against the
    file as it is and as it is redacted;
 3. a quote with parts left out. A line that holds only `...` or `…` stands for code the model skipped.
-   Dots on a line with anything else are code. A file that really has a line of dots, such as the body of
-   a Python stub, is matched by the second form.
+   A file that really has a line of dots, such as the body of a Python stub, is matched by the second
+   form;
+4. a quote shortened inside a line, `save({ ... checkOwner: false })`, or with the dots in a comment of
+   their own, `// ...`. Three dots right in front of a word, a bracket or a quotation mark are code
+   (`...args`), and dots that are in the file are matched by the first two forms. Such a quote has to
+   cover the cited line or start within `EVIDENCE_WINDOW_LINES` of it; it is never looked for in the rest
+   of the file.
 
 | Limit | Value | Why |
 |---|---|---|
@@ -7060,7 +7065,8 @@ line that begins another one; a body in dollar quotes is part of it. Any other s
 the lines indented further than its first line, and over a line at its own indentation that begins with
 a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
 inside another, such as a class and a method, the innermost one that holds the last line before the gap
-counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start with the next
+counts, and an annotation such as `@Public()` belongs only to the line below it. Between two parts on the
+same line nothing may have ended: no semicolon, and no brace that closes what the first part opened. A part may also start with the next
 statement of the same indented block, when it shows that line from its beginning and the two do not
 begin with the same two words. Everything else is held, also where it would be true: a table and a grant
 below it with a gap between, or a function whose body is not indented.
@@ -7075,7 +7081,7 @@ the first line is kept in `finder-start-line`, which `row_range` reads, and the 
 with the line when they do not, so it is never before the line. The named lines do not vouch for a
 quote: they only say where the nearest place is looked for.
 
-A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
+A row moved by the second, third or fourth form keeps the line the model named in `quote-moved-from`, a
 bookkeeping capture that no client file shows. The merges read it: two findings of one function often
 quote all of it, so standing at one line since the move does not make them one finding (section 6l).
 The line is not part of a finding's key (`site_key`), so decisions still find their row.
@@ -8639,9 +8645,28 @@ decision rule with no such option has no convention. The result is the same `Rul
 record the alternatives stage writes, so the existing steps (`apply_alternative_decision`,
 `assign_deviation_kinds`, `conventions_observed_findings`, `no_convention_findings`) run unchanged.
 The listed places of an option that is not the convention become departures, one problem each,
-checked against the file. A place that cannot be checked (no such line, a blank line) becomes a
+checked against the file. No such row is written under a rule of kind `decision` or
+`decision_with_floor` for a place that uses an accepted way when the standard is nothing but the rule's
+default (`StandardSource::RuleDefault`, `only_differs_from_default`): nobody chose the default, and most
+of the code does not follow it. The record keeps every place with its status. A way that is always wrong
+or has a limit, a departure from what most of the code does and a departure from a way that the project
+or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
+convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds
+less than two thirds of the places. When something else is, the sentence about the standard in the
+workbook says how many places do it another way. A place that cannot be checked (no such line, a blank line) becomes a
 problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
+
+**A fault that the rule's text names keeps its rule** (`mark_named_faults`, `run.rs`). Under a rule that
+describes a choice, a problem used to leave the rule whenever its place used an accepted way, also when
+it reported a fault that the rule itself describes ("Worth a note is a component that repeats a
+request"). It now stays when both sides say that it is such a fault: the agent cited the rule and did not
+write `only_another_way`, and the text of an accepted way names a fault (`choice_rules::names_a_fault`,
+which looks for the words in which the library names a fault, a severity or what is worth a note). When
+the text names none, a problem stays only when it carries the rule's id as its label and stands at a
+place that no way lists: code that uses none of the ways. A problem that would end up less severe under
+the rule than without it is not kept there. The kept row carries `finder-named-fault` with the rule's id.
+It stays a fault and never becomes a deviation from the standard, whose severity stops at medium.
 
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
@@ -8663,7 +8688,8 @@ answers it. A problem that belongs under no rule it was cited to is refused when
 accepted way wrong (`choice_verdict`). Neither its label nor its severity shows that, so all of this
 must hold: the agent wrote `only_another_way: true` on it, listed the place under an accepted way,
 gave it the rule's id as its label and rated it medium or low. When only a part of that holds, the
-problem is held for a person (`needs_review`). A place that no way lists is never refused, and each
+problem is held for a person (`needs_review`). A problem that was cited to no rule and carries the same
+mark under a label of its own is held too, when a rule that describes a choice was on the list. A place that no way lists is never refused, and each
 further place of a refused problem is judged alone. A refused problem is marked
 `engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. Nothing is
 refused where the project chose a way itself. The rule by rule finder has no option counts in its answers, so there
@@ -8671,6 +8697,10 @@ the text is the only guard. A test walks the whole library and fails when a choi
 without one of its ways.
 
 ### Rows from problems
+
+The briefs ask for every problem and name one thing that is none: what only becomes a fault after a
+change that nobody has made. They say in the same place that a fault the code has today is one, also when
+it shows only under load, at a certain time or for certain input (`brief_text.rs`).
 
 Each problem becomes a finding (`reply::to_findings`) carrying captures the operator can read (the
 piece, `sure`, effort, the fix text, `unsure_why`, the business and technical reasons, the rules it
@@ -8759,6 +8789,13 @@ timeout. A transient cause (a rate limit, an overload, a network failure, a cred
 spend limit or an outage stop) never splits: the piece runs whole again. **The agent finder is not
 incremental across runs:** these checkpoints serve a resume of one run only, and an app scan with the
 agent finder always reviews every file (section 6d, step 15).
+
+**The day of the inspection.** Each brief ends with the day the inspection started, in UTC
+(`brief_text::with_start_day`), so the finder can judge a rule or a line of code that depends on a day. It
+is the start saved with the run (`inspection_started_at`, read by
+`run_store::inspection_date::start_day_in_scope`), so a resumed run names the day of its first start. The
+day is part of no checkpoint key: stored pieces are replayed whatever the day is. A scan that saves no run
+names the clock's day, and a run whose record states no start names none.
 
 ### The finder in the ledger and the failure report
 

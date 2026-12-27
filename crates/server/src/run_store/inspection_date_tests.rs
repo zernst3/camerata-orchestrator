@@ -123,6 +123,26 @@ fn the_run_record_saves_the_start_and_a_resume_after_midnight_keeps_it() {
     );
 }
 
+/// The finder hears the day of the first start, also in a run resumed after midnight.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_resume_after_midnight_tells_the_finder_the_day_of_the_first_start() {
+    let day_in = |dir: std::path::PathBuf| {
+        let checkpoints = crate::checkpoint::checkpoint_dir_of(&dir);
+        crate::checkpoint::with_run_checkpoints(Some(checkpoints), async { start_day_in_scope() })
+    };
+    let day = |text: &str| Some(text.parse::<chrono::NaiveDate>().unwrap());
+    let (state, record) = record_started_before_midnight_and_reopened_after();
+    let _clock = clock_at(RESUMED);
+    let run = state.path().join("camerata/runs").join(&record.run_id);
+    assert_eq!(day_in(run.clone()).await, day("2026-12-04"));
+    // A scan that saved no run has the clock's day.
+    assert_eq!(start_day_in_scope(), day("2026-12-05"));
+    // A run whose record cannot be read names no day rather than today's.
+    std::fs::write(run.join("run.json"), "not a record").unwrap();
+    assert_eq!(day_in(run).await, None);
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn an_unreadable_test_clock_refuses_the_run_before_anything_is_saved() {

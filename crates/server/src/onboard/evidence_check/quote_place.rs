@@ -1,16 +1,19 @@
 //! Where a quote stands in its file.
 //!
 //! A quote is compared as the evidence check compares it: every run of whitespace is one space,
-//! and the file is read as it is and as it is masked. Three forms are tried in this order:
+//! and the file is read as it is and as it is masked. Four forms are tried in this order:
 //!
 //! 1. the quote on one line, letter for letter;
 //! 2. the whole quote, over as many lines as it takes;
 //! 3. a quote with parts left out: a line that holds only `...` or `…` stands for code the
-//!    reviewer skipped. Dots on a line with anything else are code, and a file that really has a
-//!    line of dots (the body of a Python stub) is matched by the second form.
+//!    reviewer skipped. A file that really has a line of dots (the body of a Python stub) is
+//!    matched by the second form;
+//! 4. a quote shortened inside a line, or with the dots in a comment of their own. Dots right in
+//!    front of a word or a bracket are code (`...args`), and dots that are in the file are matched
+//!    by the first two forms. Such a quote has to stand close to the cited line.
 //!
-//! The parts of the third form have to belong to one statement ([`super::one_statement`]). Of several
-//! places the one nearest to the cited line wins.
+//! The parts of the last two forms have to belong to one statement ([`super::one_statement`]). Of
+//! several places the one nearest to the cited line wins.
 
 use std::ops::Range;
 
@@ -103,7 +106,10 @@ impl FlatText {
         // On one line there is no indentation to go by, only the sign that something ended.
         let ends_on_a_line = parts.windows(2).any(|two| {
             self.line_at(two[0].end - 1) == self.line_at(two[1].start)
-                && self.text[two[0].end..two[1].start].contains([';', '}'])
+                && ends_in_gap(
+                    &self.text[two[0].clone()],
+                    &self.text[two[0].end..two[1].start],
+                )
         });
         let [first, .., last] = parts else {
             return true;
@@ -227,13 +233,30 @@ impl FlatText {
     }
 }
 
+/// Whether what the quoted `part` is in ends inside the `gap` after it on the same line: at a
+/// semicolon, or at a brace that closes something the part opened, or a block after a part that
+/// left nothing open. The brace of a field inside an open call ends nothing.
+fn ends_in_gap(part: &str, gap: &str) -> bool {
+    let step = |c: char| match c {
+        '(' | '[' | '{' => 1_i32,
+        ')' | ']' | '}' => -1,
+        _ => 0,
+    };
+    let quoted = part.chars().fold(0, |open, c| (open + step(c)).max(0));
+    let mut open = quoted;
+    gap.chars().any(|c| {
+        open += step(c);
+        c == ';' || (c == '}' && (quoted == 0 || open < quoted))
+    })
+}
+
 /// Whether `text`, normalised, says enough to be looked for in a whole file.
 fn is_telling(text: &str) -> bool {
     text.chars().count() >= MIN_CONTAINED_SNIPPET
         && text.chars().filter(|c| c.is_alphanumeric()).count() >= MIN_LETTERS
 }
 
-/// The parts of a quote that leaves something out, normalised. `None` when no line of it is a gap
+/// The parts of a quote that leaves whole lines out, normalised. `None` when no line of it is a gap
 /// or a part says too little, so it would match in any file.
 fn parts_of(quote: &str) -> Option<Vec<String>> {
     let is_gap = |line: &&str| matches!(line.trim(), "..." | "\u{2026}");
@@ -241,12 +264,73 @@ fn parts_of(quote: &str) -> Option<Vec<String>> {
         return None;
     }
     let lines: Vec<&str> = quote.lines().collect();
-    let parts: Vec<String> = lines
-        .split(|line| is_gap(line))
-        .map(|part| normalise(&part.join("\n")))
+    telling_parts(lines.split(|line| is_gap(line)).map(|part| part.join("\n")))
+}
+
+/// The parts of a quote that was shortened inside a line, normalised. `None` when it has no such
+/// gap or a part says too little.
+fn parts_of_shortened(quote: &str) -> Option<Vec<String>> {
+    let mut parts = vec![String::new()];
+    for line in quote.lines() {
+        if is_comment_of_dots(line) {
+            parts.push(String::new());
+            continue;
+        }
+        let mut rest = line;
+        while let Some((before, after)) = split_at_gap(rest) {
+            parts.last_mut()?.push_str(before);
+            parts.push(String::new());
+            rest = after;
+        }
+        let part = parts.last_mut()?;
+        part.push_str(rest);
+        part.push('\n');
+    }
+    if parts.len() < 2 {
+        return None;
+    }
+    telling_parts(parts.into_iter())
+}
+
+/// `parts` normalised, without the empty ones. `None` when nothing is left or one says too little.
+fn telling_parts(parts: impl Iterator<Item = String>) -> Option<Vec<String>> {
+    let parts: Vec<String> = parts
+        .map(|part| normalise(&part))
         .filter(|part| !part.is_empty())
         .collect();
     (!parts.is_empty() && parts.iter().all(|part| is_telling(part))).then_some(parts)
+}
+
+/// The text before and after the first ellipsis of `line` that leaves something out. Three dots
+/// right in front of a word or an opening bracket belong to the code (`...args`, `...[a, b]`).
+fn split_at_gap(line: &str) -> Option<(&str, &str)> {
+    let mut from = 0;
+    loop {
+        let (at, sign) = [("...", 3), ("\u{2026}", '\u{2026}'.len_utf8())]
+            .into_iter()
+            .filter_map(|(sign, len)| line[from..].find(sign).map(|at| (from + at, len)))
+            .min()?;
+        let after = line[at + sign..].trim_start_matches(['.', '\u{2026}']);
+        let is_code = line[at..].starts_with('.')
+            && after.starts_with(|c: char| c.is_alphanumeric() || "_$([{\"'`".contains(c));
+        if !is_code {
+            return Some((&line[..at], after));
+        }
+        from = line.len() - after.len();
+    }
+}
+
+/// Whether `line` is a comment that holds nothing but an ellipsis, such as `// ...`.
+fn is_comment_of_dots(line: &str) -> bool {
+    let signs = |c: char| c.is_whitespace() || "/*#-<>!{}".contains(c);
+    matches!(line.trim_matches(signs), "..." | "\u{2026}")
+}
+
+/// Whether the place is close to the 1-based `line`: it covers the line, or it starts within
+/// [`EVIDENCE_WINDOW_LINES`] lines of it.
+fn is_close(place: &QuotePlace, line: usize) -> bool {
+    place.start <= line.saturating_add(EVIDENCE_WINDOW_LINES)
+        && line <= place.end.max(place.start + EVIDENCE_WINDOW_LINES)
 }
 
 /// Where `snippet` stands in `file`, nearest to the 1-based lines `named`, first and last; `None`
@@ -279,21 +363,27 @@ pub(crate) fn locate(
             return found;
         }
     }
-    let parts = parts_of(quote)?;
+    if let Some(parts) = parts_of(quote) {
+        let mut texts = file.flat_texts();
+        let found = texts.find_map(|text| nearest(text.places_of_parts(&parts, text.all()), named));
+        if found.is_some() {
+            return found;
+        }
+    }
+    let parts = parts_of_shortened(quote)?;
     let mut texts = file.flat_texts();
-    texts.find_map(|text| nearest(text.places_of_parts(&parts, text.all()), named))
+    texts.find_map(|text| {
+        let mut places = text.places_of_parts(&parts, text.all());
+        places.retain(|p| is_close(p, named.0) || is_close(p, named.1));
+        nearest(places, named)
+    })
 }
 
 /// Whether `line` is one of the lines that `snippet` covers where it stands in `file`, or is within
 /// [`EVIDENCE_WINDOW_LINES`] lines of the first of them.
 pub(super) fn covers_line(file: &IndexedFile<'_>, snippet: &str, line: usize) -> bool {
     let quote = snippet.trim();
-    let near = |places: Vec<QuotePlace>| {
-        places.iter().any(|p| {
-            p.start <= line.saturating_add(EVIDENCE_WINDOW_LINES)
-                && line <= p.end.max(p.start + EVIDENCE_WINDOW_LINES)
-        })
-    };
+    let near = |places: Vec<QuotePlace>| places.iter().any(|p| is_close(p, line));
     // Every place of a quote of so many lines that can be near is in this much of the file.
     let around = |text: &FlatText, lines: usize| {
         let reach = lines + EVIDENCE_WINDOW_LINES;
@@ -310,10 +400,13 @@ pub(super) fn covers_line(file: &IndexedFile<'_>, snippet: &str, line: usize) ->
     {
         return true;
     }
-    parts_of(quote).is_some_and(|parts| {
-        file.flat_texts()
-            .any(|text| near(text.places_of_parts(&parts, around(text, MAX_LINES_WITH_GAPS))))
-    })
+    [parts_of(quote), parts_of_shortened(quote)]
+        .into_iter()
+        .flatten()
+        .any(|parts| {
+            file.flat_texts()
+                .any(|text| near(text.places_of_parts(&parts, around(text, MAX_LINES_WITH_GAPS))))
+        })
 }
 
 /// The line that holds `quote` letter for letter: one within [`EVIDENCE_WINDOW_LINES`] lines of the

@@ -40,6 +40,7 @@ fn steady_text(text: &str) -> String {
             r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|\+00:00)?",
             "<time>",
         ),
+        (r"started on \d{4}-\d\d-\d\d", "started on <day>"),
         (
             r"\b[0-9a-f]{64}\b|\b[0-9a-f]{40}\b|\b[0-9a-f]{32}\b|\b[0-9a-f]{16}\b",
             "<hash>",

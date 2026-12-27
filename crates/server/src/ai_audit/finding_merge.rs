@@ -960,6 +960,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_START_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE,
+    crate::ai_audit::agent_finder::reply::FINDER_NAMED_FAULT_CAPTURE,
     // The note on a place unfolded from a ruled-out row: it names the host row's key.
     crate::report_export::unfold::UNFOLDED_FROM_CAPTURE,
     // The convention model's departure rows name the option of the place they stand for.

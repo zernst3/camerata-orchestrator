@@ -108,6 +108,53 @@ pub fn is_choice(rule: &Rule) -> bool {
     is_choice_kind(rule.kind()) && rule.options.len() >= 2
 }
 
+/// How the library words a fault inside the text of an accepted way: what is wrong there, how
+/// severe it is or what is worth a note. The sentences that say what is right ("not a fault", "no
+/// fault") hold none of them.
+const FAULT_WORDING: &[&str] = &[
+    "the fault ",
+    "one fault ",
+    "two faults",
+    "same fault",
+    "is a fault",
+    "as a fault",
+    "worth a note",
+    "worth a low",
+    "worth a medium",
+    "remark is due",
+    "note is due",
+    "it is low",
+    "it is medium",
+    "it is high",
+    "it is critical",
+    "that is low",
+    "that is medium",
+    "that is high",
+    "that is critical",
+    "at least high",
+    "low severity",
+    "low-severity",
+    "only a mix",
+    "only a codebase that mixes",
+];
+
+/// Whether the text of `rule`, a rule that describes a choice, names a fault beside its accepted
+/// ways: "Worth a note is a component that repeats a request". Read from the texts of the accepted
+/// ways, which the finder is given; a way that is always wrong is a fault as a whole and doesn't
+/// count here.
+pub fn names_a_fault(rule: &Rule) -> bool {
+    is_choice(rule)
+        && rule
+            .options
+            .iter()
+            .filter(|o| is_accepted(rule.id_str(), &o.id, o.violates))
+            .any(|o| {
+                let words: Vec<&str> = o.directive.split_whitespace().collect();
+                let text = words.join(" ").to_lowercase();
+                FAULT_WORDING.iter().any(|w| text.contains(w))
+            })
+}
+
 /// How much of a rule's summary [`Choice::short_text`] keeps.
 const SHORT_SUMMARY: usize = 110;
 
