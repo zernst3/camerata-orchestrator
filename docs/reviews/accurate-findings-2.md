@@ -10,40 +10,41 @@ are under `crates/server/src/`.
 
 One is left. It is small, and it is not one of the six points: it is a new way into an old join.
 
-### 1. A named fault that covers the line of a second problem falls to medium and loses its title
+### 1. A named fault next to a second problem falls to medium and loses its title
 
-Input: a `decision` rule with an observed standard (`services` at lines 1, 2, 4, 5 and 6, `components`
-at line 3) whose text names a fault, and two problems next to each other:
+Input: a `decision` or `decision_with_floor` rule whose text names a fault, an observed standard
+(`services` at lines 1, 2, 4, 5 and 6, `components` at line 3) and two problems next to each other:
 
-| problem | lines | severity | cited to |
-| --- | --- | --- | --- |
-| A | 5 to 6 | high | the choice rule |
-| B | 6 | medium | the choice rule and `SEC-TWO-1` |
+| problem | lines | severity | title | cited to |
+| --- | --- | --- | --- | --- |
+| A | 5 to 6 | critical | The request returns the orders of every customer | the choice rule |
+| B | 6 | medium | The log shows the address of the customer | the choice rule and `SEC-TWO-1` |
 
-- Base: A is a row of its own, high, a defect, with its own title.
-- Head: A is gone as a row. The report has one row under the choice rule at line 6: medium, a deviation, titled
+- Base: A has a row of its own (`AI-` id of its label), a defect, at the severity of the finder.
+- Head: A has no row of its own. There is one row under the choice rule: medium, a deviation, titled
   `This place uses "services". Most of the code follows "services".` The explanation of A stands behind
   that sentence, its title is nowhere. B is right.
+
+It happens every time: with critical and with high, with the rule's label and with a label of its own,
+with and without a way chosen by the project, and also when line 6 is the place that departs (32 of 32
+cases). With a mix that has no observed standard A stays right (32 of 32).
 
 What happens:
 
 1. B is keyed to `SEC-TWO-1`, so `departure_rows` writes an engine row for the choice rule at the
-   place of B (`departure_row_at_finder`, `conventions.rs:293`). It does so although line 6 uses the
+   place of B (`departure_row_at_finder`, `conventions.rs:293`). It does so also when that place uses the
    standard, hence the sentence that contradicts itself. That is older than the branch.
-2. A now stays under the choice rule, as it should (`mark_named_faults`). On the base it had an `AI-`
-   id of its own.
+2. A now stays under the choice rule, as it should (`mark_named_faults`, `ai_audit/agent_finder/run.rs`).
+   On the base it had an `AI-` id.
 3. `join_checks_and_reviewers` (`review_tree/check_and_reviewer.rs`) takes the engine row for the row
    of a check, because it has the same rule and stands on a line that A covers. The engine row
    survives, and as a deviation it stops at medium.
 
-Three of 15,977 random problems fall this way from high to medium (cases 1833, 2370 and 5725), and eight in
-the run where fewer problems cover several lines lose their title. The random files have six lines, so
-the share says little; with the input above it happens every time.
+In 8,000 random reviews it hits 3 of 15,977 problems when every problem may cover several lines.
 
-Either of these is enough: write no engine row at the place of a finder row when that place uses the
-standard, or leave the engine's own departure rows (`CONVENTION_PLACE_CAPTURE`) out of that join when the
-other row is a named fault. The second also covers a place that really departs. Please add the input
-above as a test.
+Fix: leave the engine's own departure rows (they carry `CONVENTION_PLACE_CAPTURE`) out of that join when the
+other row is a named fault. Not writing an engine row where the place uses the standard is right as
+well, but it doesn't cover the place that departs. Please add the input above as a test.
 
 ## The questions
 
@@ -111,3 +112,46 @@ row waits for a person and is not lost.
 
 None is lost in the 8,000 random reviews. 1,788 problems have a row again that had none on the base, and 586 stand
 higher.
+
+## Not from this branch
+
+- A rule with one right way and exceptions (`default_with_exceptions`, 134 rules) still turns a fault that
+  the finder rates critical or high into a deviation, medium at most unless the rule raises its
+  ceiling (21 rules do). Same input as in point 3, with that kind: medium on the base and on the head. None of
+  the fixes is meant for this kind, but it is the largest group left in which a serious fault can
+  read as medium. Only a security rule or certain words in the text lift it.
+- When an always-wrong way holds two thirds of the places, there is no standard, and its listed places
+  get no row (128 of 4,406 such places in the random reviews, the same on the base).
+- An engine row that says a place uses the standard and departs from it, as above: 512 in 8,000 random
+  reviews.
+
+## Later
+
+- **Two rows for one fault told twice**: see question 2.
+- **Quotes that still pass although they say something else**: a left-out `<>` (SQL), `~=` (Lua) or the words
+  "never" and "cannot" in prose; and flat pairs, where the start of one and the end of another are
+  joined: object keys (`{ visitor: ... deleteEverything }`), match arms, and assignments on one line.
+- **Correct quotes that are held**, worth a look because people and models write them often: `fetch(url, { ... body })`,
+  `.select('*') ... orderId)`, a JSX tag with an attribute at its end (`<div ... onClick={x} />`), a
+  function's head cut before its return type. 7 of my 20 typical quotes were held.
+- **A named fault at a place that uses the standard, cited also to a rule with a lower maximum**, moves there
+  without the comparison of severities that a departing place gets (`if !departs { break; }` in
+  `mark_named_faults`). 192 of 15,977; the base has the same.
+
+## Tests
+
+Does every fix have a test that fails without it? For the six points yes. I switched off 54 single
+conditions of the changed code, one at a time, against the 699 tests nearest to it. 36 make a test
+fail. 18 go unnoticed. In the random reviews none of the 18 loses a problem, and most change nothing at all. Those
+worth a test:
+
+| place | condition | without it |
+| --- | --- | --- |
+| `mark_named_faults`, `f.also_matches.push(rule)` | a moved row still names the choice rule | the name is gone (609 rows) |
+| `mark_named_faults`, `if !departs { break; }` | see "Later" | 219 rows change |
+| `mark_named_faults`, `rank_under(f, rule, of_another_rule, ..)` | the comparison counts the row as a deviation | 33 rows change their rule or kind |
+| `evidence_check/gap.rs:42` | a gap between two tags | no test |
+| `evidence_check/gap.rs:100` and `:104` | `and`/`or` end a negation; a left-out `unless` | no test |
+| `evidence_check/gap.rs:124` | a left-out `!=` | no test |
+| `conventions.rs:597` | the count of places not listed | the number in the workbook is wrong |
+
