@@ -1123,6 +1123,7 @@ fn req_w8_the_floor_never_applies_to_an_informational_kind() {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     assert_eq!(

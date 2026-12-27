@@ -303,9 +303,10 @@ pub(super) fn conventions_from_answers(
         };
         let count = uc.counts.get(&chosen).copied().unwrap_or(0);
         let evidence = first_place(&chosen).map(|(p, l, _)| format!("{p}:{l}"));
+        // A listed place that is not in the file is a question, not a place that was checked.
+        let checked = uc.total - crate::conventions::open_places(&record).min(uc.total);
         let reasoning = format!(
-            "{count} of the {} places checked follow \"{}\".",
-            uc.total,
+            "{count} of the {checked} places checked follow \"{}\".",
             label_of(&chosen)
         );
         result.recommendations.push(RuleRecommendation {
@@ -314,8 +315,8 @@ pub(super) fn conventions_from_answers(
             recommended_option_id: chosen.clone(),
             recommendation_reasoning: reasoning.clone(),
             evidence: evidence.clone(),
-            assessed_sites: Some(uc.total),
-            other_sites: uc.total.saturating_sub(count),
+            assessed_sites: Some(checked),
+            other_sites: checked.saturating_sub(count),
             // Only an affirmative count licenses "the codebase follows it".
             currently_followed: Some(count > 0),
             ..RuleRecommendation::default()
@@ -382,7 +383,7 @@ fn census_place(files: &HashMap<&str, Vec<&str>>, place: &Place) -> CensusPlace 
 /// decision for each such place that could not be checked. `rows` are all rows so far.
 ///
 /// Under a rule that describes a choice, a place that uses an accepted way gets no departure row
-/// when the standard is only the rule's default ([`only_differs_from_default`]). Its count stays in
+/// when nobody chose the standard ([`only_differs_from_default`]). Its count stays in
 /// the record, so what the report says about the ways in use is still true.
 ///
 /// [`only_differs_from_default`]: crate::conventions::only_differs_from_default
@@ -419,9 +420,9 @@ pub(super) fn departure_and_held_rows(
     (departures, held, notes)
 }
 
-/// One recommendation "no convention" for each rule that describes a choice, that has nothing but
-/// its default for a standard and under which `rows` report nothing. The default is the standard
-/// there because no way holds two thirds of the places, and a place that uses another accepted way
+/// One recommendation "no convention" for each rule that describes a choice, whose standard nobody
+/// chose (its default, or with no default the way with the most places) and under which `rows`
+/// report nothing. It is the standard there because no way holds two thirds of the places, and a place that uses another accepted way
 /// has no row of its own. So the report says which ways are in use and how often, and does not call
 /// the default a convention that the code follows.
 pub(super) fn mixes_of_accepted_ways(
@@ -432,7 +433,7 @@ pub(super) fn mixes_of_accepted_ways(
     records
         .iter()
         .filter(|c| {
-            c.standard.source == StandardSource::RuleDefault
+            crate::conventions::nobody_chose(&c.standard)
                 && corpus
                     .get_by_id(&c.rule_id)
                     .is_some_and(crate::choice_rules::is_choice)

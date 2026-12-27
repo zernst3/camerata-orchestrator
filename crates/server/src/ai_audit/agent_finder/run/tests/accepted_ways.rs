@@ -228,3 +228,112 @@ async fn nothing_but_the_low_notes_at_accepted_ways_goes() {
         assert_eq!(row.severity, "low");
     }
 }
+
+/// The same inspection of a rule that has no default at all.
+async fn inspect_without_a_default(seen: Value) -> FinderResult {
+    let mut rule = corpus_of(RuleKind::DecisionWithFloor)
+        .get_by_id(RULE)
+        .expect("the rule")
+        .clone();
+    rule.default_option = None;
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(rule);
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![],
+        vec![],
+        vec![json!({"rule": RULE, "answer": "clean", "places": [at(1)], "options": seen})],
+    ));
+    let rules = [AuditRule::new(RULE, "Check the login on the server.")];
+    run_with(&agent, &repo_files(), &rules, &corpus, &options()).await
+}
+
+/// A rule with no default takes the way with the most places for its standard, also when that is
+/// less than two thirds of them. Nobody chose that way either, so the same line is drawn.
+#[tokio::test]
+async fn the_most_common_way_speaks_against_no_accepted_way() {
+    let r = inspect_without_a_default(a_mix_with_a_fault()).await;
+    assert_eq!(
+        r.5.conventions[0].standard.source,
+        StandardSource::MostCommon
+    );
+    assert_eq!(departing(&r.0), vec![6], "{:?}", r.0);
+
+    let r = inspect_without_a_default(a_mix_of_accepted_ways()).await;
+    assert_eq!(kinds_of(&r.0, RULE), vec!["no_convention"], "{:?}", r.0);
+    let row = r.0.iter().find(|f| f.rule_id == RULE).unwrap();
+    assert!(!row.detail.contains("follows"), "{}", row.detail);
+}
+
+/// A place listed under two ways is right when one of them is the way the code follows. A way that
+/// is always wrong is reported at such a place all the same.
+#[tokio::test]
+async fn a_place_that_the_followed_way_lists_too_is_no_departure_from_it() {
+    for (other, expect) in [("proxy", vec![6]), ("none", vec![2, 6])] {
+        let seen = json!([
+            {"id": "per-route", "count": 5, "places": [at(1), at(2)]},
+            {"id": other, "count": 2, "places": [at(2), at(6)]}
+        ]);
+        let r = inspect(RuleKind::DecisionWithFloor, seen, None).await;
+        assert_eq!(r.5.conventions[0].standard.source, StandardSource::Observed);
+        assert_eq!(departing(&r.0), expect, "{other}: {:?}", r.0);
+    }
+}
+
+/// A listed place that is not in the file is a question. Nobody saw how it does it, so it is not
+/// among the places that do it another way, and nothing says that there is no exception.
+#[tokio::test]
+async fn a_place_kept_as_a_question_is_not_counted_as_done_another_way() {
+    let seen = json!([
+        {"id": "per-route", "count": 5, "places": [at(1), at(2)]},
+        {"id": "proxy", "count": 1, "places": [at(99)]}
+    ]);
+    let r = inspect(RuleKind::DecisionWithFloor, seen, None).await;
+    let questions =
+        r.0.iter()
+            .filter(|f| f.rule_id == crate::ai_audit::OPEN_QUESTION_RULE && f.line == 99);
+    assert_eq!(questions.count(), 1, "{:?}", r.0);
+    let row = r.0.iter().find(|f| f.rule_id == RULE).expect("its row");
+    assert!(!row.detail.contains("another way"), "{}", row.detail);
+    assert!(
+        row.detail
+            .contains("1 place could not be checked and is a question of its own."),
+        "{}",
+        row.detail
+    );
+    assert!(
+        !row.detail.contains("consistently") && !row.detail.contains("Zero violations"),
+        "{}",
+        row.detail
+    );
+    let Some(FindingKind::ConventionObserved(kind)) = &row.kind else {
+        panic!("{row:?}");
+    };
+    assert_eq!(
+        (kind.other_places, kind.open_places, kind.checked_places),
+        (0, 1, Some(5))
+    );
+}
+
+/// The same beside a departure: "N of M places" speaks about the places somebody looked at.
+#[tokio::test]
+async fn the_places_of_a_departure_do_not_count_a_question() {
+    let seen = json!([
+        {"id": "central", "count": 3, "places": [at(1), at(2), at(3)]},
+        {"id": "proxy", "count": 2, "places": [at(6), at(99)]}
+    ]);
+    let r = inspect(RuleKind::DefaultWithExceptions, seen, None).await;
+    assert_eq!(departing(&r.0), vec![6], "{:?}", r.0);
+    let row = r.0.iter().find(|f| f.line == 6).unwrap();
+    let Some(FindingKind::Deviation(kind)) = &row.kind else {
+        panic!("{row:?}");
+    };
+    assert_eq!(
+        (
+            kind.deviating_sites,
+            kind.following_sites,
+            kind.assessed_sites
+        ),
+        (1, Some(3), Some(4))
+    );
+}
