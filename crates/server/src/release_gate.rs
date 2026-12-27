@@ -1438,6 +1438,9 @@ mod other_osv_note_repo_tests;
 // The private-copy note names its repository in a package of several (#992).
 #[cfg(test)]
 mod private_copy_note_repo_tests;
+// A check that did not finish on a file: its rule is nowhere clean, and the package can be released.
+#[cfg(test)]
+mod unfinished_check_tests;
 
 #[cfg(test)]
 mod published_example_tests;

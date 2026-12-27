@@ -1777,7 +1777,11 @@ holds its own mark, because the finder's pieces wait in parallel. The job poll
 and `until_ms` (the poll's wall clock plus that). While it is present the live view
 (`ScanResults`) shows `provider_wait_line` ("Waiting on the provider's rate limit, retrying in
 3m", "Waiting out a provider overload, retrying in 45s") in place of the stall warning; once the
-poll serves none, the stall warning reads `idle_ms` as before. A stage waiting on a batch follows
+poll serves none, the stall warning reads `idle_ms` as before. While the job's deterministic progress has
+Semgrep `running`, `still_reading_line` (`cockpit/scan/banners_panels.rs`) stands in place of the warning
+for up to 20 minutes of silence: Semgrep prints its results only at the end, each check has 30 seconds
+for a file and nothing ends the whole run, so a longer silence reads as a stall again
+(`cockpit/scan/still_reading_tests.rs`). A stage waiting on a batch follows
 the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
 tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
 overload the stage paces like one. A wait for a network that is down, or after another server
@@ -6381,6 +6385,22 @@ its repository reads "In one of the repos in this inspection: ". A one-repo
 package keeps today's words (`every_note_text`). The lines reach the PDF's
 "Not checked in full in this inspection" list and the workbook. Pinned by
 `release_gate/private_copy_note_repo_tests.rs`.
+
+What Semgrep did not finish is a note of its own (`UNFINISHED_CHECK_NOTE_TOOL`,
+`scan_tools/semgrep_gaps.rs`): a check that ran out of time or stopped on a file, and a file it
+could not read whole. Semgrep writes these only as notifications beside the results, and a file
+named there has no row, just as a clean one. Each check and reason is one sentence that names the
+check and up to ten files, for the client as well. On the workbook's Not checked sheet these notes
+have a kind of their own ("Check did not finish on every file"), since the tool did run.
+
+A check that did not finish also marks the ledger entry of its rule in that repository
+(`RuleLedgerEntry::unfinished_check`, written by `note_unfinished_checks` in `routes/scan_jobs.rs`
+after the reconciliation). The rule ran, so the mark is no failed part and does not hold a release.
+But the rule was not checked in full there: it is never `verified_clean`, it is on the Not checked
+sheet with the check and the files as its reason, and no list or number of clean rules has it. A
+file that Semgrep could not read whole marks no rule, since that says nothing of a single one. A
+ledger saved before the mark was kept reads as before. Pinned by
+`release_gate/unfinished_check_tests.rs`.
 
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
 repository on each note too (#894): `CoverageNoteView` carries the note's `repo`

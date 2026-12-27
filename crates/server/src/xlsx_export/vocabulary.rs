@@ -604,6 +604,8 @@ pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
 pub const GAP_RULE_SCOPE: &str = "Rule checked the files in its scope";
 pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
+/// A tool that ran, with a check that did not finish on a file or a file it could not read whole.
+pub const GAP_CHECK_NOT_FINISHED: &str = "Check did not finish on every file";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
 pub const GAP_LEFT_TO_CI: &str = "Rule left out of this inspection";

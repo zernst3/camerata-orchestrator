@@ -49,7 +49,10 @@ fn stage_fixture_as_git_repo(dest: &Path) {
     let fixture_root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/query_grammar_injection_repo");
     copy_dir_recursive(&fixture_root, dest);
+    commit_as_git_repo(dest);
+}
 
+fn commit_as_git_repo(dest: &Path) {
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
             .args(camerata_server::test_git::DETERMINISTIC_GIT)
@@ -364,5 +367,82 @@ async fn grammar_injection_finding_reaches_curated_findings_high_and_not_rls_hed
     assert!(
         pdf_bytes.len() > 1000,
         "a real compiled PDF is not a trivially tiny file"
+    );
+}
+
+/// Where the report of an inspection of `files` names the rule: path, line and grade of each
+/// place, sorted. The whole way, from the files of a repository to the exported report.
+async fn reported_places(files: &[(&str, &str)]) -> Vec<(String, usize, String)> {
+    let repo_spec = "e2e/query-texts".to_string();
+    let dir = tempfile::tempdir().expect("create temp dir for the git repo");
+    for (path, content) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    commit_as_git_repo(dir.path());
+    let report = run_fixture_scan(dir.path(), &repo_spec).await;
+    let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let json = report_export::build_report_json(
+        &report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
+        Some(&corpus),
+        &ReportOptions::default(),
+    );
+    let mut places: Vec<_> = json
+        .curated_findings
+        .iter()
+        .filter(|group| group.rule_id == RULE_QUERY_GRAMMAR_INJECTION)
+        .flat_map(|group| &group.sites)
+        .map(|site| (site.path.clone(), site.line, site.severity.clone()))
+        .collect();
+    places.sort();
+    places
+}
+
+/// #1736: a founder's report names the filter of the database client and not the line that adds
+/// two numbers, though both stand in one file.
+#[tokio::test]
+async fn an_ordinary_filter_never_reaches_the_report() {
+    let cart = "import { supabase } from './client';
+export const dear = (items) => items.filter((x) => x.price + x.tax > 10);
+export const other = (names, label) => names.filter((n) => 'Hello ' + n !== label);
+export async function find(req) {
+  return supabase.from('orders').select().filter('name=eq.' + req.query.name);
+}
+export const each = (req, ids) => ids.filter((id) => supabase.from('t').or(`id.eq.${id},n.eq.${req.query.n}`));
+";
+    assert_eq!(
+        reported_places(&[("src/cart.js", cart)]).await,
+        [
+            ("src/cart.js".to_string(), 5, "high".to_string()),
+            ("src/cart.js".to_string(), 7, "high".to_string()),
+        ]
+    );
+}
+
+/// #1741: the usual ways to write such a filter in Python reach the report, and the client's safe
+/// method, a log line and a fixed text beside them don't.
+#[tokio::test]
+async fn a_python_filter_with_user_input_reaches_the_report() {
+    let orders = "from flask import request
+TEAM = 'support'
+def by_id():
+    return supabase.table('orders').select('*').or_(f\"user_id.eq.{request.args['id']},status.eq.open\")
+def by_name():
+    return supabase.table('orders').select('*').or_('name.eq.{}'.format(request.args['name']))
+def by_state():
+    return supabase.table('orders').select('*').or_('state.eq.%s' % request.args['state'])
+def by_mail():
+    return supabase.table('orders').select('*').or_('mail.eq.' + request.args['mail'])
+def safe(user_id):
+    print(f\"or_ user_id.eq.{user_id}\")
+    supabase.table('orders').select('*').or_(f\"team.eq.{TEAM},public.eq.true\")
+    return supabase.table('orders').select('*').eq('key', f\"user-{user_id}\")
+";
+    let expected =
+        [4, 6, 8, 10].map(|line| ("app/orders.py".to_string(), line, "high".to_string()));
+    assert_eq!(
+        reported_places(&[("app/orders.py", orders)]).await,
+        expected
     );
 }

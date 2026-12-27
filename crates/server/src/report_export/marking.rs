@@ -795,6 +795,17 @@ pub(crate) fn tool_coverage_disclosures_for(
     tool_coverage_disclosures(&tools.notes_not_stated(&backed), report.repos.len())
 }
 
+/// The lines of [`tool_coverage_disclosures`] on what a tool that ran did not finish.
+pub(crate) fn unfinished_check_lines(report: &crate::onboard::ScanReport) -> Vec<String> {
+    let notes: Vec<_> = report
+        .coverage_notes
+        .iter()
+        .filter(|n| n.tool == crate::scan_tools::UNFINISHED_CHECK_NOTE_TOOL)
+        .cloned()
+        .collect();
+    tool_coverage_disclosures(&notes, report.repos.len())
+}
+
 /// One line per tool with a note, in the client's words. `repo_count` is how many repositories
 /// the inspection covers: in a package of several, the private-copy notes name their repository
 /// and stay one line per repository ([`lines_by_repo`], #992).
@@ -815,9 +826,12 @@ pub(crate) fn tool_coverage_disclosures(
                 // repositories: one line per repository, each naming it (#992).
                 return lines_by_repo(notes, tool);
             }
-            if tool == crate::scan_tools::RULE_TEXT_NOTE_TOOL {
-                // Not a tool and not a gap: the places left out because the rule texts call them
-                // correct, counted. Written for the reader already.
+            if tool == crate::scan_tools::RULE_TEXT_NOTE_TOOL
+                || tool == crate::scan_tools::UNFINISHED_CHECK_NOTE_TOOL
+            {
+                // Not tools: the places left out because the rule texts call them correct,
+                // counted, and the files on which a check did not finish. Written for the reader
+                // already.
                 return if repo_count > 1 {
                     lines_by_repo(notes, tool)
                 } else {

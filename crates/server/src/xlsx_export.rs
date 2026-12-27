@@ -2987,6 +2987,9 @@ pub fn build_workbook_with_counts(
         report,
         &report.ledger,
     ));
+    // The tool ran, so these lines have a kind of their own on the sheet.
+    let unfinished_checks = crate::report_export::unfinished_check_lines(report);
+    tool_coverage_notes.retain(|line| !unfinished_checks.contains(line));
     let dep_coverage_notes: Vec<String> = report
         .coverage_notes
         .iter()
@@ -3075,6 +3078,7 @@ pub fn build_workbook_with_counts(
             not_assessed: &not_assessed_rows,
             rules_not_run: reviewed.rule_outcomes().listed(),
             tool_notes: &tool_coverage_notes,
+            unfinished_checks: &unfinished_checks,
             dependency_notes: &dep_coverage_notes,
             excluded_mechanical: &report.excluded_mechanical_rules,
             gaps: &gaps,

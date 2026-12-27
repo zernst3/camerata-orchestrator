@@ -46,7 +46,9 @@ fn around<'a, 's>(scope: &Scope<'a, 's>, node: Node<'a>) -> &'s str {
 
 const COMMAND_OPEN: &str = "the file does not show where the value in the command comes from";
 
-pub(super) fn command(scope: &Scope, line: usize) -> Fit {
+/// `traced`: the row has followed a value from outside to the place. A call with fixed parts only
+/// can't be the one it names, so another call on the line is.
+pub(super) fn command(scope: &Scope, line: usize, traced: bool) -> Fit {
     const RUNNERS: &[&str] = &[
         "exec",
         "execSync",
@@ -61,18 +63,25 @@ pub(super) fn command(scope: &Scope, line: usize) -> Fit {
         "getoutput",
         "getstatusoutput",
         "system",
+        "spawn",
+        "spawnSync",
+        "execFile",
+        "execFileSync",
     ];
     let calls = calls_at(scope, line, &|name| RUNNERS.contains(&last_part(name)));
-    Fit::heaviest(calls.into_iter().map(|call| {
+    Fit::heaviest(calls.into_iter().filter_map(|call| {
         let Some(read) = parts_read(scope, call) else {
-            return Fit::Fault;
+            return Some(Fit::Fault);
         };
+        if traced && read.iter().all(|part| is_written_out(*part)) {
+            return None;
+        }
         let open: Vec<Node> = read
             .iter()
             .flat_map(|c| scope.pieces(*c))
             .filter(|p| !scope.is_safe(*p, DEPTH) && !is_own_place(scope, *p))
             .collect();
-        if open.is_empty() {
+        Some(if open.is_empty() {
             Fit::Correct("every part of the command and its options is fixed or a number")
         } else if open.iter().any(|p| scope.reads_outside(*p, call)) {
             let only_argv = scope.code_around(call).is_none()
@@ -86,9 +95,37 @@ pub(super) fn command(scope: &Scope, line: usize) -> Fit {
             }
         } else {
             Fit::Unclear(COMMAND_OPEN)
-        }
+        })
     }))
     .unwrap_or(Fit::Fault)
+}
+
+/// Whether `node` holds no value at all, only what is written here.
+fn is_written_out(node: Node) -> bool {
+    match node.kind() {
+        "string"
+        | "template_string"
+        | "concatenated_string"
+        | "array"
+        | "list"
+        | "object"
+        | "pair"
+        | "string_start"
+        | "string_fragment"
+        | "string_content"
+        | "string_end"
+        | "escape_sequence"
+        | "property_identifier"
+        | "true"
+        | "false"
+        | "null"
+        | "none"
+        | "number"
+        | "integer"
+        | "float"
+        | "comment" => named_children(node).into_iter().all(is_written_out),
+        _ => false,
+    }
 }
 
 /// Options that change neither what runs nor what it reads.

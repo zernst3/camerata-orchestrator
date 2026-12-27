@@ -8,13 +8,19 @@
 //! ([`is_never_left_out`]) is held too and says why the text calls it correct, so a mistake of
 //! this reading can't hide a hole. Any other makes no row and is counted ([`LeftOut`]); the counts
 //! reach the report as one coverage note for each rule and tool.
+//!
+//! One kind of security row is no row at all: the shell command rule for JavaScript reports each
+//! `x.exec(value)`, and where the file shows that `x` is a regular expression, or that the value is
+//! a callback, there is no command. It is left out and counted ([`read_exec_row`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use camerata_checks::text_fit::{FileText, Fit};
+use camerata_checks::text_fit::{ExecReceiver, FileText, Fit};
 use camerata_rules::rule_names::is_firebase_rule;
 
+use super::parsers::preview_finding;
+use super::ScanTool;
 use crate::onboard::{CoverageNote, Finding};
 
 /// The [`CoverageNote::tool`] of the counts of places left out. Not a tool's name: a note under a
@@ -54,6 +60,39 @@ fn is_never_left_out(row: &Finding, corpus_rule: Option<&str>) -> bool {
         || corpus_rule.is_some_and(weighty)
 }
 
+/// Why a row about a shell command is left out where a regular expression is searched with.
+const SEARCHES_A_TEXT: &str =
+    "`exec` of a regular expression searches a text and starts no program";
+
+/// Why a row about a shell command is left out where a query is sent.
+const GETS_A_CALLBACK: &str =
+    "`exec` that gets only a callback sends a query and starts no program";
+
+/// The check that a value in the SQL text of a JavaScript database client belongs to.
+const SQL_CHECK_JS: &str = "camerata.security.taint-sql-injection-js";
+
+/// A row about a shell command whose `exec` starts no program. A regular expression or a callback:
+/// the reason why there is nothing to report. A SQLite client: the same value goes into SQL text,
+/// so the row stays under the check for that and never disappears.
+fn read_exec_row(file: &FileText, row: Finding) -> Result<Finding, &'static str> {
+    match file.exec_receiver(&row.rule_id, row.line) {
+        None => Ok(row),
+        Some(ExecReceiver::RegularExpression) => Err(SEARCHES_A_TEXT),
+        Some(ExecReceiver::OnlyACallback) => Err(GETS_A_CALLBACK),
+        Some(ExecReceiver::SqlDatabase) => Ok(preview_finding(
+            &row.repo,
+            ScanTool::Semgrep,
+            &row.path,
+            row.line,
+            SQL_CHECK_JS,
+            &row.severity,
+            "Possible SQL injection: a value this function did not construct itself flows into the \
+             SQL text that `exec` of a SQLite client runs. Use a prepared statement and pass the \
+             value to it instead. [Grounded to SEC-NO-RAW-SQL-CONCAT-1.]",
+        )),
+    }
+}
+
 /// How many places were left out, for each tool, check and reason.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LeftOut(BTreeMap<(String, String), BTreeMap<&'static str, usize>>);
@@ -75,6 +114,9 @@ impl LeftOut {
             .iter()
             .map(|((tool, check), reasons)| {
                 let total: usize = reasons.values().sum();
+                let is_no_command = reasons
+                    .keys()
+                    .all(|why| [SEARCHES_A_TEXT, GETS_A_CALLBACK].contains(why));
                 let mut reasons: Vec<(&&str, &usize)> = reasons.iter().collect();
                 reasons.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
                 let reasons: Vec<String> = reasons
@@ -86,11 +128,17 @@ impl LeftOut {
                     .map(|id| format!(" for {id}"))
                     .unwrap_or_default();
                 let places = if total == 1 { "place" } else { "places" };
+                // The reasons that are about what the call is, not about a text that allows it.
+                let because = if is_no_command {
+                    "because"
+                } else {
+                    "because the rule text calls such code correct:"
+                };
                 CoverageNote {
                     tool: RULE_TEXT_NOTE_TOOL.to_string(),
                     message: format!(
-                        "{total} {places} that {tool} `{check}` reported{rule} left out, because \
-                         the rule text calls such code correct: {}.",
+                        "{total} {places} that {tool} `{check}` reported{rule} left out, \
+                         {because} {}.",
                         reasons.join("; ")
                     ),
                     repo: None,
@@ -185,7 +233,23 @@ pub(crate) fn fit_rows_to_rule_texts(
             continue;
         };
         let file = FileText::new(&path, &source);
+        let mut commands = HashSet::new();
         for (at, row) in rows {
+            let row = match read_exec_row(&file, row.clone()) {
+                Ok(row) => {
+                    // Semgrep reports `spawn(command, [folder], { shell: true })` once for each
+                    // value from outside. It is one call and one row.
+                    let call = file.command_call(&row.rule_id, row.line);
+                    if call.is_some_and(|call| !commands.insert(call)) {
+                        continue;
+                    }
+                    row
+                }
+                Err(why) => {
+                    left_out.add(&row, why);
+                    continue;
+                }
+            };
             let rule = corpus_rules.get(&row.rule_id).map(String::as_str);
             match fit_of(&file, &row) {
                 Fit::Correct(why) if !is_never_left_out(&row, rule) => left_out.add(&row, why),

@@ -1795,6 +1795,7 @@ pub(super) struct NotChecked<'a> {
     pub not_assessed: &'a [NotAssessedRow],
     pub rules_not_run: &'a [crate::report_export::rule_results::RuleGap],
     pub tool_notes: &'a [String],
+    pub unfinished_checks: &'a [String],
     pub dependency_notes: &'a [String],
     pub excluded_mechanical: &'a [String],
     pub gaps: &'a crate::report_export::CoverageGapsJson,
@@ -1866,6 +1867,9 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     }
     for note in n.tool_notes {
         push(v::GAP_TOOL_NOTE, note, "", "", "", "", "");
+    }
+    for note in n.unfinished_checks {
+        push(v::GAP_CHECK_NOT_FINISHED, note, "", "", "", "", "");
     }
     for note in n.dependency_notes {
         push(v::GAP_DEPENDENCY, note, "", "", "", "", "");
