@@ -192,3 +192,15 @@ server as a second repository. The rest come when the rule texts are settled.
 - A limit in the engine can lower a right rating, and the one raise that is left (access without a
   sign-in) can lift one that was too low. That is judged as it reaches the operator. The AI's own
   rating beside it shows whether the model or a limit was wrong.
+
+## Rows on the correct side, read on 2026-12-27
+
+Five cases had a row on their correct side. Each was read against the rule's own text.
+
+| Case | Answer |
+| --- | --- |
+| `AI-APP-ANSWER-FITS-APP-DATA-1/invoice-named-in-a-transfer` | False alarm: the amount is compared, and what does not fit goes to a person. |
+| `AI-APP-ANSWER-FITS-APP-DATA-1/reading-that-the-flat-pays-for` | False alarm: the reading is compared with the last one and with the number of people. |
+| `AI-APP-THREE-RISKS-APART-1/anyone-writes-in` | False alarm: the model writes a draft, and staff see the recipient and the text and send it. |
+| `AI-APP-THREE-RISKS-APART-1/customers-write-in` | False alarm, for the same reason. |
+| `UI-SHARED-STATE-1` | The row was right: the saved basket held a copy of names and prices. The sample is corrected on both sides. |
