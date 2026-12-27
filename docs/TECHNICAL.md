@@ -4797,8 +4797,14 @@ the same two tiers:
   word inside one of them is no hit and is not cut out. Files no row is about are in
   `json/inspection.json` too, which is where the check of a finished package reads the names: the
   dependency files that were checked (`dependency_files_checked`), the files that were not read
-  (`coverage.skipped_files`) and the ones a dependency note names (`dep_audit::files_named_in`). A
-  name counts up to the end of a word: `non_github/a` doesn't excuse `non_github/app`. The same word anywhere else still is, but
+  (`coverage.skipped_files`) and the ones a note names, which stand only in its sentence
+  (`files_in_notes::files_named_in`, over `coverage.dependency_gaps` and `summary.failed_passes`): the
+  manifests without a lockfile, the files that could not be copied, a requirements file with an
+  include that was not followed, and the files on which a check did not finish. A new note that names
+  files needs its sentence there. `client_wording::names_of_files` takes the same files from the
+  report, so shortening the name of a repository outside GitHub leaves a client's own folder
+  `non_github` alone. A name counts up to the end of a word: `non_github/a` doesn't excuse
+  `non_github/app`. The same word anywhere else still is, but
   for a problem number inside quotation marks, which quotes a text of the client's.
   `client_text::engine_words` builds the patterns of the check and of the cleaner from the same
   words, with any white space between them, so the check never stops an export for something the
@@ -4818,9 +4824,7 @@ the same two tiers:
   decided after that is asked about again when the next inspection finds it high by itself; so is a
   row that was high and decided, medium in the next inspection and high in the one after. A text
   that names a file no row is about, or one whose only row was ruled out, can lose the number in the
-  file's name or be refused; the reviewer can edit the text. A file that could not be copied for the
-  code tools is named only in the PDF and the workbook, so a name that reads like a word of ours
-  still stops the export there. Rows moved to a group of their own read "Reviewed and edited by the
+  file's name or be refused; the reviewer can edit the text. Rows moved to a group of their own read "Reviewed and edited by the
   reviewer, no decision made", though their text was not changed.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
@@ -6436,7 +6440,9 @@ What Semgrep did not finish is a note of its own (`UNFINISHED_CHECK_NOTE_TOOL`,
 could not read whole. Semgrep writes these only as notifications beside the results, and a file
 named there has no row, just as a clean one. Each check and reason is one sentence that names the
 check and up to ten files, for the client as well. On the workbook's Not checked sheet these notes
-have a kind of their own ("Check did not finish on every file"), since the tool did run.
+have a kind of their own ("Check did not finish on every file", `ToolNoteKind::NotFinished`), since
+the tool did run. In a package of several repositories each line names its repository, as the
+private-copy notes do.
 
 A check that did not finish also marks the ledger entry of its rule in that repository
 (`RuleLedgerEntry::unfinished_check`, written by `note_unfinished_checks` in `routes/scan_jobs.rs`
