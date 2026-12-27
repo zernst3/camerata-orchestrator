@@ -82,9 +82,19 @@ async fn inspect(kind: RuleKind, seen: Value, chosen: Option<&str>) -> FinderRes
 
 /// The lines of the rows that say a place departs.
 fn departing(rows: &[Finding]) -> Vec<usize> {
+    lines_of(rows, |k| matches!(k, FindingKind::Deviation(_)))
+}
+
+/// The lines of the rows that say a place is wrong: the way it uses is always wrong, so it is a
+/// fault and no difference in style.
+fn wrong(rows: &[Finding]) -> Vec<usize> {
+    lines_of(rows, |k| matches!(k, FindingKind::Defect))
+}
+
+fn lines_of(rows: &[Finding], is: fn(&FindingKind) -> bool) -> Vec<usize> {
     let mut lines: Vec<usize> = rows
         .iter()
-        .filter(|f| f.rule_id == RULE && matches!(f.kind, Some(FindingKind::Deviation(_))))
+        .filter(|f| f.rule_id == RULE && f.kind.as_ref().is_some_and(is))
         .map(|f| f.line)
         .collect();
     lines.sort_unstable();
@@ -97,7 +107,8 @@ async fn a_place_with_another_accepted_way_gets_no_note_when_only_the_default_sp
     let c = &r.5.conventions[0];
     assert_eq!(c.standard.source, StandardSource::RuleDefault);
     // The place with no login check stays. It is the security weakness of the rule.
-    assert_eq!(departing(&r.0), vec![6], "{:?}", r.0);
+    assert_eq!(wrong(&r.0), vec![6], "{:?}", r.0);
+    assert!(departing(&r.0).is_empty(), "{:?}", r.0);
     // The record still knows where the other way is used.
     let other = c.options.iter().find(|o| o.option_id == "per-route");
     let other = other.expect("the other way");
@@ -144,7 +155,8 @@ async fn counted_places_follow_the_same_line() {
             {"id": id, "count": 4, "places": []}
         ]);
         let r = inspect(RuleKind::DecisionWithFloor, seen, None).await;
-        assert_eq!(departing(&r.0).len(), expect, "{id}: {:?}", r.0);
+        assert_eq!(wrong(&r.0).len(), expect, "{id}: {:?}", r.0);
+        assert!(departing(&r.0).is_empty(), "{id}: {:?}", r.0);
     }
 }
 
@@ -201,7 +213,8 @@ async fn a_reviewer_who_accepts_the_default_gets_the_departures() {
         revoked_at: None,
     };
     crate::conventions::resolve(&mut rows, &mut records, &[ruling]);
-    assert_eq!(departing(&rows), vec![4, 5, 6], "{rows:?}");
+    assert_eq!(departing(&rows), vec![4, 5], "{rows:?}");
+    assert_eq!(wrong(&rows), vec![6], "{rows:?}");
 }
 
 /// A rule with one right way and exceptions is no choice: its default is what the library says is
@@ -209,7 +222,8 @@ async fn a_reviewer_who_accepts_the_default_gets_the_departures() {
 #[tokio::test]
 async fn a_rule_with_one_right_way_keeps_its_rows() {
     let r = inspect(RuleKind::DefaultWithExceptions, a_mix_with_a_fault(), None).await;
-    assert_eq!(departing(&r.0), vec![4, 5, 6], "{:?}", r.0);
+    assert_eq!(departing(&r.0), vec![4, 5], "{:?}", r.0);
+    assert_eq!(wrong(&r.0), vec![6], "{:?}", r.0);
 }
 
 /// Before and after, side by side: the only rows that go are the low notes at accepted ways.

@@ -12,9 +12,13 @@
 
 use std::collections::BTreeMap;
 
-use camerata_api_types::audit::{DeviationKind, FindingKind};
+use camerata_api_types::audit::{
+    CensusPlace, DeviationKind, FindingKind, OptionCensus, RuleConvention, StandardSource,
+    StandardState,
+};
 use camerata_rules::{Rule, RuleSet};
 
+use crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
 use crate::onboard::Finding;
 
 /// The severities, most serious first.
@@ -99,22 +103,20 @@ fn rated_sentences(text: &str) -> Vec<(usize, String)> {
 
 /// The most serious severity that a sentence names.
 fn highest_in(sentence: &str) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    for (at, severity) in SEVERITIES.iter().enumerate() {
-        for (i, _) in sentence.match_indices(severity) {
-            let j = i + severity.len();
-            let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-            if letter(sentence[..i].chars().next_back()) || letter(sentence[j..].chars().next()) {
-                continue;
-            }
-            let marked = format!("{}[{severity}]{}", &sentence[..i], &sentence[j..]);
-            if NO_RATING.iter().any(|p| marked.contains(p)) {
-                continue;
-            }
-            best = Some(best.map_or(at, |b| b.min(at)));
+    SEVERITIES.iter().position(|s| names(sentence, s))
+}
+
+/// Whether a sentence names `severity` as a rating.
+fn names(sentence: &str, severity: &str) -> bool {
+    sentence.match_indices(severity).any(|(i, _)| {
+        let j = i + severity.len();
+        let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        if letter(sentence[..i].chars().next_back()) || letter(sentence[j..].chars().next()) {
+            return false;
         }
-    }
-    best
+        let marked = format!("{}[{severity}]{}", &sentence[..i], &sentence[j..]);
+        !NO_RATING.iter().any(|p| marked.contains(p))
+    })
 }
 
 /// The highest severity the rule's options name, with the first sentence that names it.
@@ -143,6 +145,62 @@ fn row(rule: &Rule, severity: &str, path: &str, detail: &str) -> Finding {
         kind: Some(FindingKind::Defect),
         ..Finding::default()
     }
+}
+
+/// `f` as a departure from the way that two thirds of the app use. A rule with a lower limit of its
+/// own and a way marked as a fault gets `f` at a place of that way, through the engine's own step:
+/// the limit is for the mere habit, and a marked way is none. Any other rule gets the bare
+/// departure, as for a finding whose way is not known.
+fn departing(rule: &Rule, mut f: Finding) -> Finding {
+    let marked = rule.options.iter().find(|o| o.violates);
+    let usual = rule.options.iter().find(|o| !o.violates);
+    if let (Some(_), Some(marked), Some(usual)) = (&rule.deviation_ceiling, marked, usual) {
+        let way = |id: &str, count: usize, places: Vec<CensusPlace>| OptionCensus {
+            option_id: id.to_string(),
+            violates: id == marked.id,
+            count: Some(count),
+            places,
+            ..OptionCensus::default()
+        };
+        let place = CensusPlace {
+            path: f.path.clone(),
+            line: f.line,
+            checked: true,
+            ..CensusPlace::default()
+        };
+        let mut conventions = [RuleConvention {
+            repo: f.repo.clone(),
+            rule_id: f.rule_id.clone(),
+            judged_option_id: Some(usual.id.clone()),
+            options: vec![
+                way(&usual.id, 8, Vec::new()),
+                way(&marked.id, 1, vec![place]),
+            ],
+            standard: StandardState {
+                option_id: Some(usual.id.clone()),
+                source: StandardSource::Observed,
+                ..StandardState::default()
+            },
+            ..RuleConvention::default()
+        }];
+        f.captures
+            .insert(FINDER_PROBLEM_CAPTURE.to_string(), "1".to_string());
+        let mut rows = [f];
+        crate::conventions::tag(&mut rows, &mut conventions);
+        assert_eq!(conventions[0].standard.departing_places, 1);
+        let [f] = rows;
+        return f;
+    }
+    f.kind = Some(FindingKind::Deviation(DeviationKind {
+        deviating_sites: 1,
+        assessed_sites: Some(9),
+        convention_option_id: None,
+        convention_label: "the usual way".to_string(),
+        standard_source: None,
+        differs_from_default: None,
+        following_sites: None,
+    }));
+    f
 }
 
 /// The severity `f` ends with: the caps in code, then the rule's own fields.
@@ -206,30 +264,14 @@ fn gaps_of(rule: &Rule, corpus: &RuleSet) -> Vec<Gap> {
     // A place that differs from two thirds of the app. A finding whose words name a security fault or
     // lost data stays a fault, but not every finding uses those words, so none are lent here.
     if rule.options.len() >= 2 && !rule.is_defect_kind() && !rule.note_only {
-        let mut f = plain();
-        f.kind = Some(FindingKind::Deviation(DeviationKind {
-            deviating_sites: 1,
-            assessed_sites: Some(9),
-            convention_option_id: None,
-            convention_label: "the usual way".to_string(),
-            standard_source: None,
-            differs_from_default: None,
-            following_sites: None,
-        }));
+        let f = departing(rule, plain());
         let ends = ends_at(f, corpus);
         if ends > whole {
             add(
                 ends,
                 "the row counts as a departure from the app's usual way",
                 "`crates/rules/src/severity_bounds.rs`",
-                // A lower limit in the file is there on purpose: the usual way is a mere habit.
-                if rule.deviation_ceiling.is_some() {
-                    "Leave the limit: it is for the mere habit. Never count a finding of the \
-                     option that is marked as a fault as a departure."
-                        .to_string()
-                } else {
-                    format!("Set `deviation_ceiling = \"{severity}\"` in the rule.")
-                },
+                format!("Set `deviation_ceiling = \"{severity}\"` in the rule."),
             );
         }
     }
@@ -503,6 +545,25 @@ async fn the_cors_rules_that_rate_nothing_are_the_listed_ones() {
         .map(|r| r.id.0.as_str())
         .collect();
     assert_eq!(silent, crate::ai_audit::CORS_RULES_THAT_RATE_NOTHING);
+}
+
+/// The clamp lifts no finding to medium only where the rule's text names a low case, so that list
+/// has to follow the texts too.
+#[tokio::test]
+async fn the_cors_rules_that_name_low_are_the_listed_ones() {
+    let corpus = library().await;
+    let low: Vec<&str> = corpus
+        .iter()
+        .filter(|r| r.id.0.split('-').any(|w| w == "CORS"))
+        .filter(|r| {
+            r.options
+                .iter()
+                .flat_map(|o| rated_sentences(&o.directive))
+                .any(|(_, sentence)| names(&sentence, "low"))
+        })
+        .map(|r| r.id.0.as_str())
+        .collect();
+    assert_eq!(low, crate::ai_audit::CORS_RULES_THAT_NAME_LOW);
 }
 
 #[test]

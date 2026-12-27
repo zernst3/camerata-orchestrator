@@ -784,19 +784,27 @@ fn severity_ceiling_cors_credentials_is_never_low_or_critical() {
 }
 
 /// The rule on CORS says itself that the fault is high when a page of another site can read data
-/// of a signed-in user (owner's decision of December 26, 2026). The clamp gives way to it, still
-/// lifts a finding below medium, and still rates a finding whose rule names no severity.
+/// of a signed-in user, and low when no page can read anything (owner's decisions of December 26,
+/// 2026). The clamp gives way to it, never lifts its finding, and still rates one whose rule
+/// names no severity.
 #[test]
 fn severity_ceiling_cors_gives_way_to_a_rule_that_rates_the_fault() {
     let ends = |rule: &str, start: &str| {
         let f = finding_with_detail(rule, start, CORS_CREDENTIALS_TEXT);
         apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
     };
-    for (start, end) in [("high", "high"), ("medium", "medium"), ("low", "medium")] {
+    for (start, end) in [
+        ("high", "high"),
+        ("medium", "medium"),
+        ("low", "low"),
+        ("info", "info"),
+    ] {
         assert_eq!(ends("SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1", start), end);
     }
     for rule in ["CSHARP-ASPNETCORE-CORS-EXPLICIT-1", "AI-CORS-4"] {
-        assert_eq!(ends(rule, "high"), "medium", "{rule}");
+        for start in ["high", "low"] {
+            assert_eq!(ends(rule, start), "medium", "{rule}");
+        }
     }
 }
 

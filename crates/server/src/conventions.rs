@@ -211,6 +211,35 @@ pub(crate) fn is_named_fault_of(row: &Finding, rule: &str) -> bool {
         .is_some_and(|r| same_rule(r, rule))
 }
 
+/// Whether the place of `row` uses a way that the rule's own file marks as a fault. Such a place is
+/// wrong in every app, so it never counts as a mere difference in style (owner's decision of
+/// December 26, 2026). A row whose way is not known names none.
+fn uses_a_marked_fault(c: &RuleConvention, row: &Finding) -> bool {
+    let is_marked =
+        |o: &OptionCensus| crate::choice_rules::is_fault(&c.rule_id, &o.option_id, o.violates);
+    if let Some((option, _)) = place_capture(row) {
+        return c
+            .options
+            .iter()
+            .any(|o| o.option_id == option && is_marked(o));
+    }
+    let (lo, hi) = row_range(row);
+    let path = plain_path(&row.path);
+    let listed = |o: &&OptionCensus| {
+        o.places
+            .iter()
+            .any(|p| plain_path(&p.path) == path && p.line >= lo && p.line <= hi)
+    };
+    if c.options.iter().filter(listed).any(is_marked) {
+        return true;
+    }
+    let (option, basis) = option_of_row(row, c);
+    basis == OptionBasis::OnlyOther
+        && c.options
+            .iter()
+            .any(|o| option.as_deref() == Some(o.option_id.as_str()) && is_marked(o))
+}
+
 fn label_of<'a>(c: &'a RuleConvention, option: &'a str) -> &'a str {
     c.options
         .iter()
@@ -735,6 +764,11 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
             {
                 continue;
             }
+            if uses_a_marked_fault(c, &rows[i]) {
+                // Also when an earlier version of the engine had called it a difference.
+                rows[i].kind = Some(FindingKind::Defect);
+                continue;
+            }
             rows[i].kind = Some(FindingKind::Deviation(DeviationKind {
                 deviating_sites: deviating,
                 assessed_sites: assessed,
@@ -1148,13 +1182,15 @@ fn open_question_row(c: &RuleConvention) -> Finding {
 }
 
 /// The rules that are split with no standard and no choice yet (A3, which Zach ruled a hard
-/// hold on 2026-11-20). One function, so the export dialog's count, the release gate's hold and
-/// the problem text all read the same set.
+/// hold on 2026-11-20). A rule that only notes which way the app does it is not one of them (owner's
+/// decision of 2026-12-26): it reports no fault, so nothing waits for a choice. One function, so the
+/// export dialog's count, the release gate's hold and the problem text all read the same set.
 pub fn split_rules_without_choice(conventions: &[RuleConvention]) -> Vec<&RuleConvention> {
     conventions
         .iter()
         .filter(|c| {
-            c.standard.option_id.is_none()
+            !c.note_only
+                && c.standard.option_id.is_none()
                 && !c.standard.left_to_client
                 && c.options
                     .iter()
@@ -1435,6 +1471,84 @@ mod tests {
         assert!(rows
             .iter()
             .any(|r| r.path == "a.ts" && matches!(r.kind, Some(FindingKind::Deviation(_)))));
+    }
+
+    /// Most of the code uses "par", and two places use "seq": one with a problem that the reviewer
+    /// wrote under the rule, one without. `marked`: the rule file calls "seq" a fault.
+    fn two_places_beside_the_usual_way(marked: bool) -> (Vec<Finding>, Vec<RuleConvention>) {
+        let mut c = hearth(true);
+        c.options[0].count = Some(8);
+        c.options[1] = opt(
+            "seq",
+            "One after the other",
+            Some(2),
+            &[("a.ts", 5), ("b.ts", 9)],
+        );
+        c.options[1].violates = marked;
+        c.standard.option_id = Some("par".into());
+        let mut written = finder("a.ts", 5, RULE, 1);
+        written.severity = "high".into();
+        (vec![written], vec![c])
+    }
+
+    /// The owner's decision of December 26, 2026: a way that the rule marks as a fault never counts
+    /// as a mere difference in style. It is read from the record, whatever the rule.
+    #[test]
+    fn a_place_of_a_marked_fault_is_a_fault_and_never_a_departure() {
+        // What a scan and `resolve` do: the rows of the places that no problem covers, made anew,
+        // then the kinds.
+        let run = |rows: &mut Vec<Finding>, cs: &mut Vec<RuleConvention>| {
+            rows.retain(|r| !is_engine_departure(r));
+            let more = departure_rows(&cs[0], rows);
+            rows.extend(more);
+            tag(rows, cs);
+        };
+        for marked in [true, false] {
+            let (mut rows, mut cs) = two_places_beside_the_usual_way(marked);
+            // The second run finds rows that an earlier version had tagged as departures.
+            for earlier in [false, true] {
+                if earlier {
+                    let (mut old_rows, mut old) = two_places_beside_the_usual_way(false);
+                    run(&mut old_rows, &mut old);
+                    assert_eq!(departures(&old_rows).len(), 2, "{old_rows:?}");
+                    rows = old_rows;
+                }
+                run(&mut rows, &mut cs);
+                let at = format!("marked: {marked}, from an earlier version: {earlier}");
+                assert_eq!(rows.len(), 2, "{at}: {rows:?}");
+                for row in &rows {
+                    let is_fault = row.kind == Some(FindingKind::Defect);
+                    let is_departure = matches!(row.kind, Some(FindingKind::Deviation(_)));
+                    assert_eq!((is_fault, is_departure), (marked, !marked), "{at}: {row:?}");
+                }
+                // Its own severity stays, and the places are counted as before.
+                assert!(rows
+                    .iter()
+                    .any(|r| r.path == "a.ts" && r.severity == "high"));
+                assert_eq!(cs[0].standard.departing_places, 2, "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_uses_a_marked_fault_only_when_its_way_is_known() {
+        let (_, cs) = two_places_beside_the_usual_way(true);
+        let mut c = cs[0].clone();
+        // Not listed, and "seq" is the only other way in use.
+        let elsewhere = finder("c.ts", 3, RULE, 2);
+        c.judged_option_id = Some("par".into());
+        assert!(uses_a_marked_fault(&c, &elsewhere));
+        // A third way in use: nobody knows which one it is.
+        c.options
+            .push(opt("third", "Third", Some(2), &[("a.ts", 6)]));
+        assert!(!uses_a_marked_fault(&c, &elsewhere));
+        // Listed under the accepted third way, and with the marked place in its lines as well.
+        let mut listed = finder("a.ts", 6, RULE, 3);
+        assert!(!uses_a_marked_fault(&c, &listed));
+        listed
+            .captures
+            .insert(FINDER_START_LINE_CAPTURE.into(), "4".into());
+        assert!(uses_a_marked_fault(&c, &listed));
     }
 
     #[test]
@@ -1837,6 +1951,9 @@ mod tests {
         let mut left = trigger_env();
         left.standard.left_to_client = true;
         assert!(split_rules_without_choice(&[left]).is_empty());
+        let mut noted = trigger_env();
+        noted.note_only = true;
+        assert!(split_rules_without_choice(&[noted]).is_empty());
     }
 
     fn unchecked(mut o: OptionCensus) -> OptionCensus {
