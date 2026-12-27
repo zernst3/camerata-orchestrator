@@ -98,4 +98,8 @@ fn a_row_a_tools_row_replaced_is_saved_and_the_diagnostic_copy_has_none() {
     assert!(saved.contains("cursor.execute"));
     let given_away = serde_json::to_string(&ledger.without_joined_rows()).unwrap();
     assert!(!given_away.contains("cursor.execute"));
+    assert!(
+        !given_away.contains("joined"),
+        "a run without any is saved as before"
+    );
 }

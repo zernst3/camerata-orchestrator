@@ -103,6 +103,11 @@ impl JoinedRows {
         }
     }
 
+    /// Whether no row took in another one. A run without any is saved as it always was.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.reviewers.is_empty() && self.checks.is_empty()
+    }
+
     pub(crate) fn extend(&mut self, more: Self) {
         self.reviewers.extend(more.reviewers);
         self.checks.extend(more.checks);

@@ -829,7 +829,7 @@ pub struct ScanLedger {
     /// #1839: the AI review's rows that a check's row took in, for the next "Rescan changes".
     /// Operator only. Empty for a ledger written before they were kept: the rescan then has the
     /// files with such rows read again.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "JoinedRows::is_empty")]
     joined: JoinedRows,
     /// Waivers and baseline entries an older ledger counted, before the count was kept for each
     /// repository. New ledgers leave it at zero and use `client_suppression_totals`.
