@@ -630,6 +630,7 @@ fn the_names_of_a_package_are_the_paths_in_its_json() {
             {"repo": "orders", "path": "src/hw (problem 3)-old.rs", "detail": "a (problem 9)"},
             {"repo": "orders", "also_locations": [{"file": "non_github/a.rs"}]},
         ],
+        "other": {"client_suppression_places": ["src/ex (problem 6):12"]},
     });
     let bytes = doc.to_string();
     let names = text_style::client_paths(&[bytes.as_bytes(), b"not json"]);

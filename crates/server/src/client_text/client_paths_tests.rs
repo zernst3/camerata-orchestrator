@@ -42,7 +42,12 @@ fn every_form_a_package_prints_of_such_a_name_is_the_clients() {
         ("src/hw (problem 3)/a.rs", &["src/hw (problem 3) (4)"][..]),
         (
             "(problem 3)/a.rs",
-            &["(problem 3)/a.rs", "(problem 3) (4)", "(problem 3)"][..],
+            &[
+                "(problem 3)/a.rs",
+                "(problem 3) (4)",
+                "(problem 3)",
+                "(problem 3) (1)\nsrc (1)",
+            ][..],
         ),
         (
             "non_github/a.rs",

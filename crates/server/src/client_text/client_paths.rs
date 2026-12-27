@@ -103,11 +103,13 @@ impl ClientPaths {
     }
 }
 
-/// Whether the word at `at` is all of `text` but a count: `(problem 3)`, `(problem 3) (4)`. That is
-/// how a folder is printed.
+/// Whether the word at `at` is all of its line but a count: `(problem 3)`, `(problem 3) (4)`. That
+/// is how a folder is printed, one on each line of a cell.
 fn is_a_place(text: &str, at: &Range<usize>) -> bool {
-    let after = text[at.end..].trim();
-    text[..at.start].trim().is_empty()
+    let before = text[..at.start].rsplit('\n').next().unwrap_or_default();
+    let after = text[at.end..].split('\n').next().unwrap_or_default();
+    let after = after.trim();
+    before.trim().is_empty()
         && (after.is_empty()
             || after
                 .strip_prefix('(')

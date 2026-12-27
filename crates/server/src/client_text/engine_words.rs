@@ -151,8 +151,14 @@ fn is_in_a_file_name(text: &str, end: usize) -> bool {
 
 /// Whether the brackets at `at` may belong to a name of the client's that nobody told us:
 /// `src/hw (problem 3)`, `src/hw (problem 3)-old.rs`. A path without a file ending stands before
-/// them, or they are followed by more than a space or the end of a sentence.
+/// them, or they are followed by more than a space or the end of a sentence. The id of a row, which
+/// is longer than any number a person gives a file, is always ours.
 fn may_be_in_a_path(text: &str, at: &Range<usize>) -> bool {
+    const LONGEST_NUMBER: usize = 6;
+    let id = text[at.clone()].trim_end_matches(')').rsplit(' ').next();
+    if id.is_some_and(|id| id.len() > LONGEST_NUMBER) {
+        return false;
+    }
     let before = text[..at.start]
         .trim_end()
         .rsplit(char::is_whitespace)

@@ -510,6 +510,10 @@ pub(super) fn client_paths(documents: &[&[u8]]) -> ClientPaths {
                     match (key.as_str(), item) {
                         ("path" | "file", Value::String(path)) => paths.push(path),
                         ("repo", Value::String(repo)) => repos.push(repo),
+                        // Texts such as `src/a.ts:12`.
+                        ("client_suppression_places", Value::Array(places)) => {
+                            paths.extend(places.iter().filter_map(Value::as_str));
+                        }
                         _ => walk(item, paths, repos),
                     }
                 }
