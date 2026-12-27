@@ -2597,7 +2597,7 @@ mod tests {
         );
         let mut rows = vec![row];
         for load in ["first", "second"] {
-            complete_observed_rows(&mut rows, &[c.clone()]);
+            complete_observed_rows(&mut rows, std::slice::from_ref(&c));
             assert_eq!(
                 rows[0].detail,
                 format!(
