@@ -2576,6 +2576,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
    piece is a failed part. The report then keeps the problems of the attempt that named more of them,
    or of the first when both named as many, and says how many the other one had named.
+   When the second attempt named a path outside its room, only that is said, because nothing of it is
+   used.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
