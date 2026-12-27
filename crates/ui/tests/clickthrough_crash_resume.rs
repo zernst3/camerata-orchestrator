@@ -161,24 +161,15 @@ fn wait_for_the_job_to_end(stack: &Stack) -> usize {
 
 /// Wait for the finished inspection's results: first the server's job the page follows (a screen
 /// that already shows an earlier run's cost would pass a wait on the label alone), then the actual
-/// cost the run's own meter recorded, on the screen that draws this job's report and no longer the
-/// one of the run that was cut short.
+/// cost the run's own meter recorded.
 fn wait_for_results(stack: &Stack) {
-    let findings = wait_for_the_job_to_end(stack);
-    stack.wait_for(
-        "the finished job's own report",
-        &format!("{FINDINGS_ON_SCREEN} === {findings}"),
-    );
+    wait_for_the_job_to_end(stack);
     stack.wait_for(
         "the finished inspection's results",
         "[...document.querySelectorAll('.audit-cost-label')].some(e => \
          e.textContent.trim() === 'Actual cost')",
     );
 }
-
-/// The number in the report's "N findings" line; not a number while there is no such line.
-const FINDINGS_ON_SCREEN: &str = r"parseInt(((document.querySelector('.onboard').innerText
-     .match(/^\s*([\d,]+) findings\s*$/m) || [])[1] || '').replace(/,/g, ''), 10)";
 
 /// How many of the inspection settings' controls are locked (a run is in flight).
 const LOCKED_SETTINGS: &str = "document.querySelectorAll('.onboard-inspection-settings \
@@ -293,21 +284,29 @@ fn on_screen(stack: &Stack) -> OnScreen {
     }
 }
 
-/// Wait until the table holds every row of the report on the screen. After a resume the page draws
-/// the new report beside the table of the run that was cut short, which is whole in itself ("41 of
-/// 41 rows shown") until the new rows are read. The two agree once the numbers on the buttons add
-/// up to the report's findings.
+/// Wait until the table holds every row of the job that has ended. After a resume the page still
+/// shows the table of the run that was cut short, which is whole in itself ("41 of 41 rows shown"),
+/// until the new rows are read. They are in once the numbers on the buttons add up to the findings
+/// of the job's report, and the line above the table counts the same rows.
 fn every_row_read(stack: &Stack) {
+    let findings = wait_for_the_job_to_end(stack);
     stack.wait_for(
-        "every row of the report read into the table",
-        &r#"T.count('.review-shown') === 1
-         && T.count('[data-control="review-feed-progress"]') === 0
-         && T.count('[data-control="review-unread"]') === 0
-         && [...document.querySelectorAll('.kind-tab')]
-              .map(e => e.textContent.trim().match(/^(?:Queue|Conventions|No convention|Not assessed)\s*([\d,]+)$/))
-              .reduce((sum, m) => sum + (m ? parseInt(m[1].replace(/,/g, ''), 10) : 0), 0)
-            === FINDINGS"#
-            .replace("FINDINGS", FINDINGS_ON_SCREEN),
+        "every row of the finished job read into the table",
+        &format!(
+            r#"T.count('.review-shown') === 1
+             && T.count('[data-control="review-feed-progress"]') === 0
+             && T.count('[data-control="review-unread"]') === 0
+             && (() => {{
+               const number = (text) => parseInt((text || '').replace(/,/g, ''), 10);
+               const on = (button) => [...document.querySelectorAll('.kind-tab')]
+                 .map(e => e.textContent.trim().match(/^([A-Za-z ]*[a-z])\s*([\d,]+)$/))
+                 .filter(m => m && m[1] === button).map(m => number(m[2]))[0] || 0;
+               const all = on('Queue') + on('Conventions') + on('No convention') + on('Not assessed');
+               const line = document.querySelector('.onboard').innerText
+                 .match(/^\s*([\d,]+) findings\s*$/m);
+               return all === {findings} && !!line && number(line[1]) === on('Queue');
+             }})()"#
+        ),
     );
 }
 
