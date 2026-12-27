@@ -1,0 +1,199 @@
+use std::collections::HashMap;
+
+use super::*;
+use crate::inspections::{InspectionEntry, InspectionKind, InspectionStore};
+use crate::onboard::{MergedLocation, ScanReport};
+use crate::report_export::DispositionWire;
+use crate::tests::client_package::{finding, inspected, released_zip};
+
+const REPO: &str = "acme/web";
+
+fn decided(state: &str, reason: &str) -> DispositionWire {
+    DispositionWire {
+        state: state.to_string(),
+        reason: reason.to_string(),
+        bucket: String::new(),
+        confirmed_by_client: true,
+    }
+}
+
+/// Five rows: a confirmed critical one with an absorbed place, an accepted high one, two at one
+/// place, and one ruled out. Plus the decisions on them.
+fn sample() -> (ScanReport, HashMap<String, DispositionWire>) {
+    let mut merged = finding(REPO, "ACME-AUTH-1", "src/a.ts", 10, "critical");
+    merged.also_locations = vec![MergedLocation::site(
+        REPO,
+        "src/b.ts",
+        4,
+        "ACME-AUTH-2",
+        "let copied = read();",
+        false,
+    )];
+    let report = inspected(
+        REPO,
+        vec![
+            merged,
+            finding(REPO, "ACME-LOG-1", "src/c.ts", 20, "high"),
+            finding(REPO, "ACME-A-1", "src/d.ts", 30, "medium"),
+            finding(REPO, "ACME-B-1", "src/d.ts", 30, "low"),
+            finding(REPO, "ACME-NOISE-1", "src/e.ts", 40, "medium"),
+        ],
+    );
+    let key = |rule: &str| {
+        let f = report.findings.iter().find(|f| f.rule_id == rule);
+        f.expect("the row").site_key.clone()
+    };
+    let decisions = HashMap::from([
+        (key("ACME-AUTH-1"), decided("Confirmed", "")),
+        (key("ACME-LOG-1"), decided("Ignored", "Internal tool only.")),
+        (
+            key("ACME-NOISE-1"),
+            decided("FalsePositive", "Not reachable."),
+        ),
+    ]);
+    (report, decisions)
+}
+
+fn frozen() -> (DeliveredRows, crate::release_gate::ReleasedZip) {
+    let (report, decisions) = sample();
+    let (reviewed, zip) = released_zip(report, None, &decisions);
+    let rows = freeze(&zip, &zip.package_record(), &reviewed).expect("frozen");
+    (rows, zip)
+}
+
+fn row<'a>(rows: &'a DeliveredRows, rule: &str) -> &'a DeliveredRow {
+    rows.rows
+        .iter()
+        .find(|r| r.places[0].rule_id == rule)
+        .unwrap_or_else(|| panic!("no row of {rule}"))
+}
+
+#[test]
+fn the_frozen_rows_are_the_rows_of_the_package_one_for_one() {
+    let (kept, zip) = frozen();
+    let files = read_zip_entries(&zip.bytes).expect("the zip reads");
+    let json: Value = serde_json::from_slice(&files[INSPECTION_JSON]).expect("json");
+    let printed = json["findings"].as_array().expect("rows");
+    let mine: Vec<&DeliveredRow> = kept
+        .rows
+        .iter()
+        .filter(|r| r.list == DeliveredList::Findings)
+        .collect();
+    assert_eq!(mine.len(), printed.len());
+    for (mine, printed) in mine.iter().zip(printed) {
+        assert_eq!(printed["site_id"], mine.id.0.as_str());
+        assert_eq!(printed["severity"], mine.severity.word());
+        assert_eq!(printed["path"], mine.places[0].path.as_str());
+        assert_eq!(printed["line"], mine.places[0].line);
+        assert_eq!(printed["rule_id"], mine.places[0].rule_id.as_str());
+        assert_eq!(printed["snippet"], mine.places[0].code.as_str());
+        assert_eq!(site_id(&mine.site_key), mine.id.0);
+    }
+    assert_eq!(kept.package.0, zip.package_record().zip_sha256);
+
+    // The problems are the package's own count, severity by severity.
+    let counted = |tier: Severity| {
+        kept.problems()
+            .iter()
+            .filter(|(head, _)| head.severity.counted() == tier)
+            .count()
+    };
+    let by = &json["counts"]["problems"]["by_severity"];
+    assert_eq!(by["critical"], counted(Severity::Critical));
+    assert_eq!(by["high"], counted(Severity::High));
+    assert_eq!(by["medium"], counted(Severity::Medium));
+    assert_eq!(by["low"], counted(Severity::Low));
+    assert_eq!(kept.problems().len(), 3, "two rows at one place are one");
+}
+
+#[test]
+fn a_row_keeps_its_places_its_decision_and_who_found_it() {
+    let (kept, _) = frozen();
+    let merged = row(&kept, "ACME-AUTH-1");
+    let places: Vec<_> = merged
+        .places
+        .iter()
+        .map(|p| (p.role, p.path.as_str(), p.line, p.rule_id.as_str()))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (PlaceRole::Own, "src/a.ts", 10, "ACME-AUTH-1"),
+            (PlaceRole::Absorbed, "src/b.ts", 4, "ACME-AUTH-2"),
+        ]
+    );
+    assert_eq!(merged.producer, Producer::Model);
+    assert_eq!(merged.decision.as_ref().expect("decided").kind, "Confirmed");
+    assert!(!merged
+        .decision
+        .as_ref()
+        .expect("decided")
+        .agreed_not_to_fix());
+
+    let accepted = row(&kept, "ACME-LOG-1").decision.as_ref();
+    assert!(accepted.expect("decided").agreed_not_to_fix());
+
+    let out = row(&kept, "ACME-NOISE-1");
+    assert_eq!(out.list, DeliveredList::RuledOut);
+    assert!(!out.is_problem());
+    assert!(row(&kept, "ACME-B-1").carried_by.is_some());
+}
+
+#[test]
+fn a_later_decision_changes_nothing_and_a_second_export_adds_its_own() {
+    let store = InspectionStore::new();
+    let (report, decisions) = sample();
+    let entry = InspectionEntry::from_report("p", report.clone(), InspectionKind::Full);
+    store.append(entry).expect("saved");
+
+    let release = |decisions: &HashMap<String, DispositionWire>| {
+        let (reviewed, zip) = released_zip(report.clone(), None, decisions);
+        let record = zip.package_record();
+        let rows = freeze(&zip, &record, &reviewed).expect("frozen");
+        store.set_package("p", record).expect("saved");
+        assert!(store.keep_delivered("p", rows.clone()).expect("saved"));
+        // The same package again adds nothing.
+        assert!(store.keep_delivered("p", rows.clone()).expect("saved"));
+        rows
+    };
+    let first = release(&decisions);
+    let mut changed = decisions.clone();
+    changed.retain(|_, d| d.state != "FalsePositive");
+    let second = release(&changed);
+    assert_ne!(first, second);
+    assert_eq!(
+        store.latest("p").expect("the entry").delivered,
+        [first, second]
+    );
+}
+
+#[test]
+fn rows_of_a_package_the_project_does_not_have_are_not_kept() {
+    let store = InspectionStore::new();
+    let (report, _) = sample();
+    let entry = InspectionEntry::from_report("p", report, InspectionKind::Full);
+    store.append(entry).expect("saved");
+    let (rows, _) = frozen();
+    assert!(!store.keep_delivered("p", rows.clone()).expect("no write"));
+    assert!(!store.keep_delivered("other", rows).expect("no write"));
+    assert!(store.latest("p").expect("the entry").delivered.is_empty());
+}
+
+#[test]
+fn a_package_that_cannot_be_read_back_keeps_nothing() {
+    let (report, decisions) = sample();
+    let (reviewed, mut zip) = released_zip(report, None, &decisions);
+    let record = zip.package_record();
+    // The rows of another report: the package names rows this one does not have.
+    let other = inspected(REPO, vec![finding(REPO, "ACME-X-1", "src/x.ts", 1, "low")]);
+    let (stranger, _) = released_zip(other, None, &HashMap::new());
+    assert!(matches!(
+        freeze(&zip, &record, &stranger),
+        Err(FreezeError::UnknownRow { .. })
+    ));
+    zip.bytes = b"not a zip".to_vec();
+    assert!(matches!(
+        freeze(&zip, &record, &reviewed),
+        Err(FreezeError::Package(_))
+    ));
+}

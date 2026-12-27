@@ -26,6 +26,7 @@ fn saved(id: &str, project: &str, origin: RunOrigin, status: RunStatus) -> RunRe
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: project.to_string(),
         repos: Vec::new(),
         models: ModelsRecord {

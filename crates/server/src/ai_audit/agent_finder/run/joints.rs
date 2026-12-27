@@ -198,7 +198,7 @@ pub(super) fn report_of(
     adopted: &HashSet<String>,
 ) -> JointsReport {
     let repo = shared.repo;
-    let all_files: Vec<String> = shared.files.iter().map(|(p, _)| p.clone()).collect();
+    let all_files = super::scope::owed_paths(shared);
     let (outputs, joined_files) = merged_outputs(&runs);
     let mut out = reply::parse_outputs_joined(&outputs, &all_files, &joined_files);
     let mut report = JointsReport {
@@ -390,21 +390,29 @@ pub(super) async fn run_joints(
     input: &JointsInput,
     adopted: &HashSet<String>,
 ) -> Result<Vec<AgentRun>, anyhow::Error> {
-    let all_files: Vec<String> = shared.files.iter().map(|(p, _)| p.clone()).collect();
+    let all_files = super::scope::owed_paths(shared);
     let piece = Piece {
         key: "joints".to_string(),
         unit: shared.repo.to_string(),
         files: all_files.clone(),
     };
-    let built = Room::build(&piece, shared.files, "No checklist applies to this call.\n");
+    let built = Room::build_serving(
+        &piece,
+        shared.files,
+        "No checklist applies to this call.\n",
+        super::scope::serves(shared),
+    );
     let room = built
         .room
         .with_left_out(&shared.options.left_out)
-        .with_extra_files(&[
-            (CARDS_PATH.to_string(), input.cards_md.clone()),
-            (LEADS_PATH.to_string(), input.leads_md.clone()),
-            (PROBLEMS_PATH.to_string(), input.problems_md.clone()),
-        ])
+        .with_extra_files(&super::scope::with_chosen_list(
+            shared,
+            vec![
+                (CARDS_PATH.to_string(), input.cards_md.clone()),
+                (LEADS_PATH.to_string(), input.leads_md.clone()),
+                (PROBLEMS_PATH.to_string(), input.problems_md.clone()),
+            ],
+        ))
         .map_err(|e| anyhow::anyhow!("the joints room could not be built: {e}"))?;
     let limits = PieceLimits::for_piece(all_files.len(), 1.5);
     let numbering = if input.max_problem == 0 {
@@ -423,6 +431,7 @@ pub(super) async fn run_joints(
         brief.push_str("\n\n");
         brief.push_str(NOT_SHOWN);
     }
+    let brief = super::scope::joints_brief(shared, brief);
     let _ = adopted;
     let first = shared
         .run_shown("Finder, joints between the pieces", &room, &brief, &limits)

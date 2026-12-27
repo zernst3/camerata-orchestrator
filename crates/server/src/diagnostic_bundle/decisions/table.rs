@@ -28,6 +28,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("nonce_seed", Drop),
             // A run id, like `run_id`.
             ("restarted_from", Drop),
+            // The delivered inspection it continues from: ids, repository names and commits.
+            ("earlier", Drop),
         ],
     );
     // The build, rule library and clone judge a run started on, and its wall-clock segments.

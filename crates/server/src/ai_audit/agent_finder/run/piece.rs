@@ -41,6 +41,8 @@ pub(super) struct Shared<'a> {
     pub halves: HashSet<String>,
     /// Where each model call shows in Agent activity; `None` shows nothing.
     pub activity: Option<super::FinderActivity>,
+    /// The chosen files, when the run does not owe the whole repository (#264).
+    pub scope: Option<&'a super::scope::Scope>,
 }
 
 impl Shared<'_> {
@@ -1292,15 +1294,7 @@ pub(super) async fn converse(
     let mut runs: Vec<AgentRun> = Vec::new();
     let label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
     let first = shared
-        .run_shown(
-            &label,
-            room,
-            &super::super::brief_text::piece_brief(
-                shared.options.app_server_lists,
-                !shared.options.left_out.is_empty(),
-            ),
-            limits,
-        )
+        .run_shown(&label, room, &super::scope::piece_brief(shared), limits)
         .await?;
     meter_turns(shared, &first);
     runs.push(first);
