@@ -77,6 +77,8 @@ pub fn CockpitShell() -> Element {
     // The data folder of this window, learned at the start from the server it opens on. It stays the
     // same while projects are opened and closed.
     let folder = use_context_provider(AppFolder::default);
+    // Asked as soon as the server is there, so the strip is known before a project is open.
+    let updates = use_context_provider(HeldUpdates::new);
     use_future(move || {
         let folder = folder.clone();
         async move {
@@ -85,6 +87,7 @@ pub fn CockpitShell() -> Element {
             {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
+            updates.ask.call(());
         }
     });
     // The inspections that run belong to their projects and cost money, so they are known here,

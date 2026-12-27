@@ -632,6 +632,17 @@ fn a_button_stays_under_the_pointer_and_the_lines_that_come_in_say_what_they_cou
         "document.querySelector({}).getBoundingClientRect().top",
         js_str(ESCALATED_CHIP)
     );
+    // The line across the top of the window comes with an answer of its own, and what is under it
+    // moves down once. There is one as long as the server knows a pack to name.
+    let packs =
+        &support::get_json(&format!("{}/api/updates/check", stack.server))["corpus_freshness"];
+    let named = |key: &str| packs[key].as_array().is_some_and(|p| !p.is_empty());
+    if named("overdue") || named("due_soon") || packs["never_confirmed_count"] != 0 {
+        stack.wait_for(
+            "the line across the top",
+            "T.count('.corpus-freshness-note, .corpus-freshness-alert') === 1",
+        );
+    }
     // In the middle of the window first, so that the press itself moves nothing.
     stack.js(&format!(
         "document.querySelector({}).scrollIntoView({{ block: 'center' }})",
