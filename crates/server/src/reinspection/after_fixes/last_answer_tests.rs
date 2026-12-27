@@ -317,7 +317,7 @@ fn a_second_answer_with_code_that_is_not_there_is_a_doubt_in_either_order() {
     for at in [0, 1] {
         let mut case = rewritten(Severity::High);
         let mut invented = case.evidence.answers[0].clone();
-        invented.quote = "db.safe(term)".to_string();
+        invented.quote = "a.safe(term)".to_string();
         case.evidence.answers.insert(at, invented.clone());
         assert_eq!(reasons(&case), [Why::QuoteNotFound]);
         // One good answer is enough to say that it is still there.
@@ -332,6 +332,25 @@ fn a_second_answer_with_code_that_is_not_there_is_a_doubt_in_either_order() {
 }
 
 #[test]
+fn a_second_answer_that_quotes_the_old_line_is_a_doubt_in_either_order() {
+    // The old line is there, one below its place, and the first answer quotes the guard above it.
+    let guard = "if (!known(term)) return;";
+    for at in [0, 1] {
+        let text = format!("{}{guard}\n{SQL}\n", "\n".repeat(9));
+        let mut case = Case::new()
+            .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), SQL))
+            .edited("src/a.ts", (6, 0, 7, 1))
+            .file("src/a.ts", FileRead::InFull, &text)
+            .answer("p1", 0, Verdict::NoLongerPresent, guard);
+        assert_eq!(case.only().status, FixStatus::Fixed);
+        let mut second = case.evidence.answers[0].clone();
+        second.quote = SQL.to_string();
+        case.evidence.answers.insert(at, second);
+        assert_eq!(reasons(&case), [Why::CodeUnchanged]);
+    }
+}
+
+#[test]
 fn another_second_answer_asks_the_owner_again() {
     let with = |says: &str| {
         let mut case = beside(Severity::Critical, &[(Severity::Medium, "src/n.ts", 1)]);
@@ -342,6 +361,11 @@ fn another_second_answer_asks_the_owner_again() {
     };
     let events = settled(&with("The value is bound."));
     assert_asks_again(&with("The caller checks it."), &events);
+    // The same two the other way round are the same evidence.
+    let mut turned = with("The value is bound.");
+    turned.evidence.answers.reverse();
+    let now = Reviewed::of(&turned.verify(), &events);
+    assert!(now.waiting().is_empty());
 }
 
 // ── What else the mark has to hold ───────────────────────────────────────

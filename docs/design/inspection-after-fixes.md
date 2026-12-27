@@ -53,16 +53,16 @@ The code is in `crates/server/src/reinspection/`. All records are optional field
 
 The full sentence is: "At commit 2b2b2b2b2b2b, every critical and high problem in the original report is fixed, and the changed code shows no new ones." The first half needs every critical and high problem fixed, and every such dependency advisory, which are counted apart. The second half needs every changed file read in full, every original rule run and completed and no new critical or high problem. Otherwise the text counts what is fixed, open and new.
 
-`gate::release` is the only way to the PDF. It refuses unconfirmed critical or high statuses, unsettled disagreements with the fix record, wrong rows, counts or claims, banned words, an unnamed other rule library, a missing date or name and more than two pages. A confirmation or correction holds for exactly the status and evidence the owner saw. When an import puts another report under the final inspection, review and report are refused until the statuses are found again.
+`gate::release` is the only way to the PDF. It refuses unconfirmed critical or high statuses, unsettled disagreements with the fix record, wrong rows, counts or claims, banned words, an unnamed other rule library, a missing date or name and more than two pages. A confirmation or correction holds for exactly the status and evidence the owner saw. After an import of another report, review and report are refused until the statuses are found again.
 
 ## Open points from the reviews (the first six before the first real run)
 
-1. Before the first real delivery: a report that was handed out isn't remembered. When a doubt comes later, the next report is refused, but nothing says that the last one is out of date.
-2. A damaged value in `delivered` or `after_fixes` makes the project's whole list of inspections unreadable. Drop only the two, with a message.
-3. A frozen row edited in the saved file is noticed only by its severity. Keep a hash of the rows.
+1. Before the first real delivery: a report that was handed out isn't remembered. When a doubt comes later, nothing says that it is out of date.
+2. A damaged value in `delivered` or `after_fixes` makes the project's whole list of inspections unreadable.
+3. A frozen row edited in the saved file is noticed only by its severity.
 4. An older build of the app writes the file back without the new fields.
-5. Advisories of two packages in one lock file are matched by rule and file only. A fixed one can take the other's report and is then not confirmed.
-6. An answer that quotes the fix in another file, or a line with a masked secret, counts as a quote that is not in the file: not confirmed, and the owner can't settle it. `DirectAnswer` needs the path of the quote.
-7. `run_scoped` asks for the switch `inspect_changed_code` for every caller. With `inspection_after_fixes` alone it refuses. Whoever connects the two has to know.
+5. Advisories of two packages in one lock file are matched by rule and file only. A fixed one can be not confirmed because of the other.
+6. An answer that quotes the fix in another file, or a line with a masked secret, counts as a quote that is not in the file, which the owner can't settle. `DirectAnswer` needs its path.
+7. `run_scoped` needs the switch `inspect_changed_code` for every caller and refuses with `inspection_after_fixes` alone.
 8. An old line kept as a comment counts as code that is still there. The owner settles it.
-9. Small: "Direct checks: N" counts discarded answers too, a new finding is listed with its first place only, and the gate does not compare the place, reason, commits, dates and package hash on the page.
+9. Small: "Direct checks: N" counts discarded answers too, a new finding is listed with its first place only, and the gate doesn't compare the page's places, reasons, commits, dates and package hash.
