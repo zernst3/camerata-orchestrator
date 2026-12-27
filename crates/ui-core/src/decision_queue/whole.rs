@@ -48,6 +48,11 @@ pub struct WaitingAsk {
     /// when it was, its record is taken back.
     #[serde(default)]
     pub taken_back: bool,
+    /// Taken back, and the store was read since and did not show it. It waits no longer and is on no
+    /// row, but its request may still arrive: it is looked for at every read, and its record is then
+    /// taken back too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub looked_for: bool,
     /// Why the server did not take it, in its words. It is not sent again by itself.
     #[serde(skip)]
     pub refused: Option<String>,
@@ -73,6 +78,7 @@ impl WaitingAsk {
             ask,
             rows,
             taken_back: false,
+            looked_for: false,
             refused: None,
             failed: None,
             until_read: false,
@@ -87,43 +93,123 @@ impl WaitingAsk {
         }
     }
 
+    /// Whether anything is still to be done about it.
+    pub(super) fn waits(&self) -> bool {
+        !self.looked_for
+    }
+
     /// Whether it is to be sent again by itself.
     pub(super) fn goes_on(&self) -> bool {
-        self.refused.is_none()
+        self.waits() && self.refused.is_none()
+    }
+
+    /// What tells it from the others that wait.
+    pub(super) fn handle(&self) -> String {
+        match &self.ask {
+            Ask::Decide(req) => format!("decide {} {}", req.decided_at, name_of(req)),
+            Ask::Undo { decision_id, .. } => format!("undo {decision_id}"),
+            Ask::Apply { decision_id, .. } => format!("apply {decision_id}"),
+        }
+    }
+
+    /// Whether the reviewer can take it back from the line that reports it. The server has nothing
+    /// of a request it refused. Of one it failed at it may have a decision, which can be looked for;
+    /// an undo or an apply cannot, so those are only sent again.
+    pub(super) fn can_be_taken_back(&self) -> bool {
+        self.refused.is_some() || (matches!(self.ask, Ask::Decide(_)) && !self.taken_back)
+    }
+
+    /// It was taken back while nobody knew what became of it, and the store does not have it: only
+    /// what it takes to know its record is kept.
+    pub(super) fn may_still_arrive(&mut self) {
+        self.looked_for = true;
+        self.failed = None;
+        self.rows.clear();
+        if let Ask::Decide(req) = &mut self.ask {
+            req.seen_members = None;
+            req.except.clear();
+        }
     }
 
     fn is_undo(&self) -> bool {
         self.taken_back || matches!(self.ask, Ask::Undo { .. })
     }
 
-    /// What it is, for a line that says what became of it.
-    pub fn words(&self, site_of: &impl Fn(&str) -> String) -> String {
-        let on = match self.rows.len() {
-            0 => "a row".to_string(),
-            1 => self
-                .rows
-                .keys()
-                .next()
-                .map(|k| site_of(k))
-                .unwrap_or_default(),
-            n => format!("{n} rows"),
-        };
+    /// The rows it is about, in words.
+    fn on(&self, site_of: &impl Fn(&str) -> String) -> String {
+        match (self.rows.len(), self.rows.keys().next()) {
+            (1, Some(only)) => site_of(only),
+            (0, _) | (_, None) => "a row".to_string(),
+            (n, _) => format!("{n} rows"),
+        }
+    }
+
+    /// The state it puts on its rows, in words: blank for an undo.
+    fn state(&self) -> &str {
         match &self.ask {
-            _ if self.is_undo() => format!("Your undo on {on}"),
-            Ask::Decide(req) => format!("Your decision {} on {on}", req.state.label()),
-            Ask::Apply { .. } | Ask::Undo { .. } => {
-                format!("Your group decision for {on} with a decision of their own")
+            _ if self.is_undo() => "",
+            Ask::Decide(req) => req.state.label(),
+            Ask::Undo { .. } | Ask::Apply { .. } => {
+                let mut shown = self.rows.values().flatten();
+                shown.next().map_or("", |d| d.state.label())
             }
         }
     }
 
-    /// The line for one the server did not take. It says that it stays, and what it holds.
-    pub fn refused_text(&self, why: &str, site_of: &impl Fn(&str) -> String) -> String {
-        format!(
-            "{} was not stored: {}. It stays in your saved review and an export waits for it. Take \
-             it back, or decide again.",
-            self.words(site_of),
+    /// What it is, for a line that says what became of it.
+    pub fn words(&self, site_of: &impl Fn(&str) -> String) -> String {
+        let (on, state) = (self.on(site_of), self.state());
+        match &self.ask {
+            _ if self.is_undo() => format!("Your undo on {on}"),
+            Ask::Decide(_) | Ask::Undo { .. } => format!("Your decision {state} on {on}"),
+            Ask::Apply { .. } if self.rows.len() < 2 => {
+                format!("Your group decision {state} for {on}, which has a decision of its own,")
+            }
+            Ask::Apply { .. } => {
+                format!("Your group decision {state} for {on} with decisions of their own")
+            }
+        }
+    }
+
+    /// What the button on that line says.
+    pub(super) fn take_back_label(&self, site_of: &impl Fn(&str) -> String) -> String {
+        let on = self.on(site_of);
+        match self.is_undo() {
+            true => format!("Take back this Undo on {on}"),
+            false => format!("Take back {} on {on}", self.state()),
+        }
+    }
+
+    /// The line for one the server did not take: that it stays, what it holds, and what can be done.
+    pub(super) fn not_taken_text(&self, site_of: &impl Fn(&str) -> String) -> Option<String> {
+        let what = self.words(site_of);
+        if let Some(why) = &self.refused {
+            let rows = match self.rows.len() {
+                0 | 1 => "the row",
+                _ => "the rows",
+            };
+            return Some(format!(
+                "{what} was not stored: {}. It stays in your saved review and an export waits for \
+                 it. Take it back here to decide {rows} again.",
+                why.trim_end_matches('.')
+            ));
+        }
+        let why = self.failed.as_ref()?;
+        Some(format!(
+            "{what} was not stored yet: {}. It is sent again by itself and an export waits for it.",
             why.trim_end_matches('.')
+        ))
+    }
+
+    /// What is said of an apply whose group decision is not in force any more.
+    pub fn ended_text(&self, site_of: &impl Fn(&str) -> String) -> String {
+        let keep = match self.rows.len() {
+            0 | 1 => "The row keeps the decision it had.",
+            _ => "The rows keep the decisions they had.",
+        };
+        format!(
+            "{} was not stored, because that group decision was taken back meanwhile. {keep}",
+            self.words(site_of)
         )
     }
 
@@ -172,6 +258,10 @@ pub(super) enum Found {
     TakenBack,
     /// Nothing is left to do.
     Over,
+    /// The group decision it applies is not in force any more, so it can never be done.
+    Ended,
+    /// It was taken back and the store does not have it. Its request may still arrive.
+    MayArrive,
     /// It is to be sent (again).
     Waits,
 }
@@ -182,7 +272,8 @@ pub(super) fn find(ask: &WaitingAsk, decisions: &[Decision]) -> Found {
         Ask::Decide(_) => match (ask.record_of(decisions), ask.taken_back) {
             (Some(d), _) if d.is_active() => Found::Stored(d.id.clone()),
             (Some(_), false) => Found::TakenBack,
-            (_, true) => Found::Over,
+            (Some(_), true) => Found::Over,
+            (None, true) => Found::MayArrive,
             (None, false) => Found::Waits,
         },
         Ask::Undo { decision_id, .. } => {
@@ -195,7 +286,13 @@ pub(super) fn find(ask: &WaitingAsk, decisions: &[Decision]) -> Found {
             }
         }
         // Applying it twice changes nothing.
-        Ask::Apply { .. } => Found::Waits,
+        Ask::Apply { decision_id, .. } => {
+            let mut there = decisions.iter();
+            match there.any(|d| d.id == *decision_id && d.is_active()) {
+                true => Found::Waits,
+                false => Found::Ended,
+            }
+        }
     }
 }
 
@@ -312,7 +409,7 @@ pub(super) fn rows_applied(
 }
 
 /// A stored record as a row shows it. A row put back after the engine threw it out has none.
-fn view_of(d: &Decision) -> Option<DecisionView> {
+pub(super) fn view_of(d: &Decision) -> Option<DecisionView> {
     (d.state != DecisionState::EngineRestored).then(|| DecisionView {
         id: d.id.clone(),
         state: d.state.clone(),
@@ -335,6 +432,10 @@ pub(super) fn before(key: &str, decisions: &[Decision]) -> Option<DecisionView> 
 /// Said when a decision would go over one that waits for the server.
 pub const STILL_WAITS: &str = "An earlier decision here still waits for the server. Nothing else \
 was saved. Decide again once it is stored, or take it back first.";
+
+/// The same over one the server refused, which nothing but the reviewer ends.
+pub const NOT_TAKEN_BACK: &str = "An earlier decision here was not stored, so nothing else was \
+saved. Take it back in the message that says so, then decide again.";
 
 /// The rows `req` writes as far as its sender can say.
 pub(super) fn written_by(req: &NewDecisionReq) -> Vec<&str> {

@@ -1068,9 +1068,12 @@ pub(super) async fn refusal_of(
         .json::<camerata_api_types::decisions::DecisionError>()
         .await
         .ok();
+    use camerata_api_types::decisions::{ALREADY_TAKEN_BACK_CODE, DECISION_CHANGED_CODE};
+    // Decided elsewhere since, or taken back since: what is there now stands.
+    let changed = [DECISION_CHANGED_CODE, ALREADY_TAKEN_BACK_CODE];
     if body
         .as_ref()
-        .is_some_and(|e| e.code == camerata_api_types::decisions::DECISION_CHANGED_CODE)
+        .is_some_and(|e| changed.contains(&e.code.as_str()))
     {
         return OpError::Changed(body.map(|e| e.message).unwrap_or_default());
     }

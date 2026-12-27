@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use camerata_api_types::decisions::{
-    ApplyKeptReq, Decision, NewDecisionReq, Scope, UnsyncedChange,
+    latest_by_key, latest_on_row, ApplyKeptReq, Decision, NewDecisionReq, Scope, UnsyncedChange,
 };
 use camerata_api_types::review_view::DecisionView;
 use tokio::sync::Mutex;
@@ -34,9 +34,11 @@ use crate::decisions::{
 };
 use crate::triage::Disposition;
 
+mod moments;
 mod whole;
+pub use moments::Moments;
 use whole::{name_of, Found};
-pub use whole::{Ask, WaitingAsk, STILL_WAITS};
+pub use whole::{Ask, WaitingAsk, NOT_TAKEN_BACK, STILL_WAITS};
 
 type Shown = HashMap<String, Disposition>;
 
@@ -77,6 +79,36 @@ pub fn waiting_record(req: &NewDecisionReq) -> Decision {
     }
 }
 
+/// Said on an undo of one row of a group decision that waits.
+const PART_OF_A_GROUP: &str = "This decision belongs to a group decision that is not stored yet. \
+Nothing was undone. Take back the group decision, or undo this row once it is stored.";
+
+/// What to tell the reviewer about `w`, which is in the way of another decision.
+fn why_it_waits(w: &WaitingAsk) -> &'static str {
+    match w.refused.is_some() {
+        true => NOT_TAKEN_BACK,
+        false => STILL_WAITS,
+    }
+}
+
+/// What is said once the reviewer took `what` back on so many `rows`.
+fn taken_back_words(what: &str, rows: usize) -> String {
+    let shows = match rows {
+        0 | 1 => "The row shows",
+        _ => "The rows show",
+    };
+    let what = what.trim_end_matches(',');
+    format!("{what} was taken back. {shows} what is stored.")
+}
+
+/// What a read of the store said about the whole requests.
+#[derive(Default)]
+struct Looked {
+    changed: bool,
+    taken_back: Vec<WaitingAsk>,
+    ended: Vec<WaitingAsk>,
+}
+
 #[derive(Default)]
 pub struct DecisionQueue {
     bridge: RefCell<DecisionBridge>,
@@ -107,6 +139,26 @@ pub struct Read {
     pub settled: bool,
     /// Whole requests that were stored and then taken back elsewhere: that is the newer word.
     pub asks_taken_back: Vec<WaitingAsk>,
+    /// Applies of a group decision that is not in force any more. They are over.
+    pub asks_ended: Vec<WaitingAsk>,
+}
+
+/// A request the server did not take, by which the reviewer takes it back.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Request {
+    /// The change that waits on this row.
+    Row(String),
+    /// One that waits as it was sent.
+    Whole(String),
+}
+
+/// What the screen says of one request the server did not take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotTaken {
+    pub text: String,
+    pub request: Request,
+    /// The words of the button that takes it back; `None` where nothing can be taken back.
+    pub take_back: Option<String>,
 }
 
 impl DecisionQueue {
@@ -156,13 +208,13 @@ impl DecisionQueue {
                 gave_way: Vec::new(),
                 settled: false,
                 asks_taken_back: Vec::new(),
+                asks_ended: Vec::new(),
             };
         }
         let live = availability == Availability::Live;
-        let asks_before = self.asks.borrow().len();
-        let asks_taken_back = match live {
+        let looked = match live {
             true => self.look_for_asks(&loaded.decisions),
-            false => Vec::new(),
+            false => Looked::default(),
         };
         if live {
             *self.records.borrow_mut() = loaded.decisions;
@@ -180,8 +232,7 @@ impl DecisionQueue {
         bridge.carry_own(&self.bridge.borrow(), &loaded.ours);
         bridge.carry_refused(&self.bridge.borrow());
         let mut gave_way = loaded.gave_way;
-        let settled = !(loaded.ours.is_empty() && gave_way.is_empty())
-            || self.asks.borrow().len() != asks_before;
+        let settled = !(loaded.ours.is_empty() && gave_way.is_empty()) || looked.changed;
         gave_way.retain(|key| !made.contains_key(key));
         let shown = overlay_pending(loaded.shown, &made);
         *self.bridge.borrow_mut() = bridge;
@@ -193,27 +244,33 @@ impl DecisionQueue {
             banner: loaded.banner,
             gave_way,
             settled,
-            asks_taken_back,
+            asks_taken_back: looked.taken_back,
+            asks_ended: looked.ended,
         }
     }
 
-    /// What `decisions` says about the whole requests that wait. One the store has is over; one
-    /// that was taken back while it waited becomes the undo of its record. Answers those that were
-    /// taken back elsewhere.
-    fn look_for_asks(&self, decisions: &[Decision]) -> Vec<WaitingAsk> {
-        let mut taken_back = Vec::new();
+    /// What `decisions` says about the whole requests. One the store has is over; one that was taken
+    /// back while it waited becomes the undo of its record, however late that record appears.
+    fn look_for_asks(&self, decisions: &[Decision]) -> Looked {
+        let mut looked = Looked::default();
         self.asks.borrow_mut().retain_mut(|w| {
             if std::mem::take(&mut w.until_read) {
                 w.refused = None;
             }
-            match whole::find(w, decisions) {
+            let found = whole::find(w, decisions);
+            looked.changed |= match found {
+                Found::Waits => false,
+                Found::MayArrive => w.waits(),
+                _ => true,
+            };
+            match found {
                 Found::Stored(id) if w.taken_back => {
-                    w.rows = whole::rows_after_undo(&id, false, decisions);
-                    w.taken_back = false;
-                    w.ask = Ask::Undo {
+                    let rows = whole::rows_after_undo(&id, false, decisions);
+                    let undo = Ask::Undo {
                         decision_id: id,
                         whole_row: false,
                     };
+                    *w = WaitingAsk::new(undo, rows);
                     true
                 }
                 Found::Stored(id) => {
@@ -221,14 +278,22 @@ impl DecisionQueue {
                     false
                 }
                 Found::TakenBack => {
-                    taken_back.push(w.clone());
+                    looked.taken_back.push(w.clone());
                     false
+                }
+                Found::Ended => {
+                    looked.ended.push(w.clone());
+                    false
+                }
+                Found::MayArrive => {
+                    w.may_still_arrive();
+                    true
                 }
                 Found::Over => false,
                 Found::Waits => true,
             }
         });
-        taken_back
+        looked
     }
 
     fn note_became(&self, w: &WaitingAsk, id: String) {
@@ -332,9 +397,16 @@ impl DecisionQueue {
                         });
                     }
                 }
-                Err(OpError::Refused { message, .. }) => {
+                // Taken back while it was on its way, and the server did not take it either.
+                Err(OpError::Refused { .. } | OpError::NoRows(_)) if asks[at].taken_back => {
+                    asks.remove(at);
+                    out.asks_over = true;
+                }
+                Err(OpError::Refused { status, message }) => {
                     asks[at].failed = None;
                     asks[at].refused = Some(message);
+                    // Its group decision may have been taken back: the store is read to know.
+                    out.asks_over |= status == 404 && matches!(ask, Ask::Apply { .. });
                 }
                 Err(OpError::NoRows(message)) => {
                     asks[at].refused = Some(message);
@@ -352,34 +424,40 @@ impl DecisionQueue {
         }
     }
 
-    /// Whether something that waits is in the way of `req`: it would go over a decision the store
-    /// does not have yet, and nobody could say over which one. A group decision leaves out the rows
-    /// that wait with a decision of their own ([`Self::prepare`]).
-    pub fn in_the_way(&self, req: &NewDecisionReq) -> bool {
+    /// What to tell the reviewer when something that waits is in the way of `req`: it would go over
+    /// a decision the store does not have yet, and nobody could say over which one. A group decision
+    /// leaves out the rows that wait with a decision of their own ([`Self::prepare`]).
+    pub fn in_the_way(&self, req: &NewDecisionReq) -> Option<&'static str> {
         let written: std::collections::HashSet<&str> = whole::written_by(req).into_iter().collect();
-        let over_an_ask = self.asks.borrow().iter().any(|w| {
+        let in_the_way = |w: &&WaitingAsk| {
             // One the server did not take is replaced by the next decision on the same thing.
             let replaced = w.refused.is_some() && w.name() == Some(name_of(req));
-            !replaced
+            w.waits()
+                && !replaced
                 && (w.name() == Some(name_of(req)) || w.rows.keys().any(|k| written.contains(&**k)))
-        });
-        if over_an_ask {
-            return true;
+        };
+        if let Some(w) = self.asks.borrow().iter().find(in_the_way) {
+            return Some(why_it_waits(w));
         }
         if asked_for(req).is_some() {
-            return false;
+            return None;
         }
-        self.waiting_alone()
-            .keys()
-            .any(|k| written.contains(k.as_str()))
+        let waits = self.waiting_alone();
+        let mut waits = waits.keys().filter(|k| written.contains(k.as_str()));
+        waits.next().map(|_| STILL_WAITS)
     }
 
     /// `req` as the store can read it: a decision the screen still shows as waiting is named by the
     /// record it became, and a group decision leaves out the rows whose own decision waits.
     pub fn prepare(&self, req: &mut NewDecisionReq) {
+        let records = self.records.borrow();
+        // What is on the rows is worked out once for all of them, and only when a row asks.
+        let live = std::cell::OnceCell::new();
         whole::with_stored_ids(req, |key| {
-            self.stored_on(key)
-                .or_else(|| self.under_a_refused_ask(key))
+            let on_the_row = live.get_or_init(|| latest_by_key(&records)).get(key);
+            let on_the_row = on_the_row.copied();
+            self.stored_as(key, on_the_row)
+                .or_else(|| self.under_a_refused_ask(key, on_the_row))
         });
         if let Scope::Node(_) = &req.scope {
             let members: std::collections::HashSet<&str> = req
@@ -401,11 +479,11 @@ impl DecisionQueue {
     }
 
     /// What the store holds on a row that shows a decision the server refused, blank for nothing.
-    fn under_a_refused_ask(&self, key: &str) -> Option<String> {
+    fn under_a_refused_ask(&self, key: &str, live: Option<&Decision>) -> Option<String> {
         let asks = self.asks.borrow();
         let refused = |w: &WaitingAsk| w.refused.is_some() && w.rows.contains_key(key);
         asks.iter().any(refused).then(|| {
-            let shown = whole::before(key, &self.records.borrow());
+            let shown = live.and_then(whole::view_of);
             shown.map(|d| d.id).unwrap_or_default()
         })
     }
@@ -414,6 +492,14 @@ impl DecisionQueue {
     pub fn over_with(&self, req: &NewDecisionReq) {
         let mut asks = self.asks.borrow_mut();
         asks.retain(|w| w.refused.is_none() || w.name() != Some(name_of(req)));
+    }
+
+    /// The server applied the group decision `decision_id` to its kept rows: an apply of it that it
+    /// had refused is over.
+    pub fn over_with_apply(&self, decision_id: &str) {
+        let is_it = |w: &WaitingAsk| matches!(&w.ask, Ask::Apply { decision_id: id, .. } if id == decision_id);
+        let mut asks = self.asks.borrow_mut();
+        asks.retain(|w| w.refused.is_none() || !is_it(w));
     }
 
     /// The server stored `done` for the table, which reads the rows again but not the store. An undo
@@ -435,15 +521,67 @@ impl DecisionQueue {
         self.waiting_alone().contains_key(key)
     }
 
-    /// Every change the server did not take, in words, until it is stored or taken back.
-    pub fn refusal_texts(&self, site_of: impl Fn(&str) -> String) -> Vec<String> {
-        let rows = self.bridge.borrow().refusals(&self.wanted.borrow());
-        let asks = self.asks.borrow();
-        let asks = asks.iter().filter_map(|w| {
-            let why = w.refused.as_ref().or(w.failed.as_ref())?;
-            Some(w.refused_text(why, &site_of))
+    /// Every change the server did not take, in words, until it is stored or taken back, each with
+    /// the button that takes it back.
+    pub fn not_taken(&self, site_of: impl Fn(&str) -> String) -> Vec<NotTaken> {
+        let wanted = self.wanted.borrow();
+        let rows = self.bridge.borrow().refusals(&wanted);
+        let rows = rows.into_iter().map(|r| {
+            let state = wanted.get(&r.key).filter(|_| !r.undo);
+            NotTaken {
+                text: r.text(),
+                take_back: Some(match state {
+                    Some(d) => format!("Take back {} on {}", d.state.label(), r.site),
+                    None => format!("Take back this Undo on {}", r.site),
+                }),
+                request: Request::Row(r.key),
+            }
         });
-        rows.iter().map(|r| r.text()).chain(asks).collect()
+        let asks = self.asks.borrow();
+        let asks = asks.iter().filter(|w| w.waits()).filter_map(|w| {
+            Some(NotTaken {
+                text: w.not_taken_text(&site_of)?,
+                request: Request::Whole(w.handle()),
+                take_back: w.can_be_taken_back().then(|| w.take_back_label(&site_of)),
+            })
+        });
+        rows.chain(asks).collect()
+    }
+
+    /// The reviewer takes back a request the server did not take. Its rows show what the store holds
+    /// and take a decision again, and nothing of it holds an export. Answers what to say, or `None`
+    /// when it does not wait any more.
+    pub fn take_back(
+        &self,
+        request: &Request,
+        now: &str,
+        site_of: impl Fn(&str) -> String,
+    ) -> Option<String> {
+        match request {
+            Request::Row(key) => {
+                let mut refusals = self.bridge.borrow().refusals(&self.wanted.borrow());
+                let at = refusals.iter().position(|r| r.key == *key)?;
+                let refused = refusals.swap_remove(at);
+                let stored = self.bridge.borrow().snapshot().remove(key);
+                self.before.borrow_mut().remove(key);
+                self.change(key, stored.unwrap_or_default(), now);
+                let what = match refused.undo {
+                    true => "Your undo",
+                    false => "Your decision",
+                };
+                Some(taken_back_words(&format!("{what} on {}", refused.site), 1))
+            }
+            Request::Whole(handle) => {
+                let mut asks = self.asks.borrow_mut();
+                let is_it = |w: &WaitingAsk| w.waits() && w.can_be_taken_back();
+                let at = asks
+                    .iter()
+                    .position(|w| is_it(w) && w.handle() == *handle)?;
+                let said = taken_back_words(&asks[at].words(&site_of), asks[at].rows.len());
+                self.take_back_at(&mut asks, at);
+                Some(said)
+            }
+        }
     }
 
     /// The state on the row as this queue has it, in words; `None` for no decision. A merge shows as
@@ -462,7 +600,8 @@ impl DecisionQueue {
     pub fn keep_ask(&self, req: &NewDecisionReq) {
         let rows = whole::rows_of(req, &self.records.borrow());
         let mut asks = self.asks.borrow_mut();
-        asks.retain(|w| w.name() != Some(name_of(req)));
+        // One of the same name that was taken back may still arrive.
+        asks.retain(|w| !w.waits() || w.name() != Some(name_of(req)));
         asks.push(WaitingAsk::new(Ask::Decide(Box::new(req.clone())), rows));
         self.bridge.borrow_mut().lost_touch();
     }
@@ -497,8 +636,11 @@ impl DecisionQueue {
 
     fn push_ask(&self, ask: Ask, rows: std::collections::BTreeMap<String, Option<DecisionView>>) {
         let mut asks = self.asks.borrow_mut();
-        if !asks.iter().any(|w| w.ask == ask) {
-            asks.push(WaitingAsk::new(ask, rows));
+        let new = WaitingAsk::new(ask, rows);
+        // One the server had refused is asked again.
+        asks.retain(|w| w.refused.is_none() || w.handle() != new.handle());
+        if !asks.iter().any(|w| w.ask == new.ask) {
+            asks.push(new);
         }
         self.bridge.borrow_mut().lost_touch();
     }
@@ -507,26 +649,39 @@ impl DecisionQueue {
     /// showed before it. `None` when none of that name waits.
     pub fn undo_ask(&self, name: &str) -> Option<Vec<String>> {
         let mut asks = self.asks.borrow_mut();
-        let at = asks.iter().position(|w| w.name() == Some(name))?;
+        let named = |w: &WaitingAsk| w.waits() && w.name() == Some(name);
+        let at = asks.iter().position(named)?;
         let keys = asks[at].rows.keys().cloned().collect();
-        if asks[at].refused.is_some() {
-            // The server said no, so it has nothing of it.
-            asks.remove(at);
-            return Some(keys);
-        }
-        let records = self.records.borrow();
-        for (key, shows) in &mut asks[at].rows {
-            *shows = whole::before(key, &records);
-        }
-        asks[at].taken_back = true;
-        // The store is read before anything else is sent, to see whether it has it.
-        self.bridge.borrow_mut().lost_touch();
+        self.take_back_at(&mut asks, at);
         Some(keys)
     }
 
-    /// Whether a whole request that waits writes the row `key`.
-    pub fn in_an_ask(&self, key: &str) -> bool {
-        self.asks.borrow().iter().any(|w| w.rows.contains_key(key))
+    fn take_back_at(&self, asks: &mut Vec<WaitingAsk>, at: usize) {
+        if asks[at].refused.is_some() {
+            // The server said no, so it has nothing of it.
+            asks.remove(at);
+            return;
+        }
+        let records = self.records.borrow();
+        let live = latest_by_key(&records);
+        for (key, shows) in &mut asks[at].rows {
+            *shows = live.get(key.as_str()).copied().and_then(whole::view_of);
+        }
+        asks[at].taken_back = true;
+        asks[at].failed = None;
+        // The store is read before anything else is sent, to see whether it has it.
+        self.bridge.borrow_mut().lost_touch();
+    }
+
+    /// Why the decision that a whole request puts on the row `key` cannot be undone on the row
+    /// alone; `None` when none does.
+    pub fn part_of_an_ask(&self, key: &str) -> Option<&'static str> {
+        let asks = self.asks.borrow();
+        let on_it = asks.iter().find(|w| w.rows.contains_key(key))?;
+        Some(match on_it.refused.is_some() {
+            true => NOT_TAKEN_BACK,
+            false => PART_OF_A_GROUP,
+        })
     }
 
     /// Take over a row decision the table made. `sent` says that it was sent and not answered, so
@@ -587,15 +742,17 @@ impl DecisionQueue {
     ///
     /// `key` can also be the name of a whole request that waited: the group it decided.
     pub fn stored_on(&self, key: &str) -> Option<String> {
+        let records = self.records.borrow();
+        self.stored_as(key, latest_on_row(&records, key))
+    }
+
+    /// [`Self::stored_on`] with the record `live` that is in force on the row.
+    fn stored_as(&self, key: &str, live: Option<&Decision>) -> Option<String> {
         if let Some(own) = self.bridge.borrow().own_live(key) {
             return Some(own);
         }
         let (records, became) = (self.records.borrow(), self.became.borrow());
         let ours = |id: &str| became.values().any(|own| own == id);
-        let live = records
-            .iter()
-            .rev()
-            .find(|d| d.is_active() && !d.is_node_record() && d.key == key);
         if let Some(d) = live {
             return (ours(&d.id) || d.inherited_from.as_deref().is_some_and(ours))
                 .then(|| d.id.clone());
@@ -696,7 +853,9 @@ impl DecisionQueue {
     /// The changes in `shown` the store does not hold, as an export lists them.
     pub fn unsynced(&self, shown: &Shown) -> Vec<UnsyncedChange> {
         let mut out = self.bridge.borrow().unsynced(shown);
-        for change in self.asks.borrow().iter().flat_map(WaitingAsk::unsynced) {
+        let asks = self.asks.borrow();
+        let asks = asks.iter().filter(|w| w.waits());
+        for change in asks.flat_map(WaitingAsk::unsynced) {
             if !out.iter().any(|c| c.key == change.key) {
                 out.push(change);
             }

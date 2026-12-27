@@ -557,3 +557,20 @@ fn a_decision_that_waits_over_a_merge_does_not_point_to_its_target() {
     assert_eq!(crate::tree::decision_cell(&row).label, "Confirmed");
     assert_eq!(crate::edits::merged_into_jump(&row), None);
 }
+
+/// A row that waits with a group's decision is not decided on the row itself, so the next group
+/// decision covers it; one that waits with its own is.
+#[test]
+fn a_row_a_group_decided_is_not_decided_alone() {
+    let (idx, st) = table(StateTab::All, ReviewOrder::default());
+    let first = &sites(&idx, &st)[0];
+    let mut row = st.site(&first.0, &first.1).expect("a row").clone();
+    row.decided_alone = false;
+    let mut waits = view_of(&saved(&row.site_key, DecisionState::Confirmed));
+    waits.inherited_from = Some("waiting:area:auth".to_string());
+    put_waiting(&mut row, &Some(waits.clone()));
+    assert!(!row.decided_alone);
+    waits.inherited_from = None;
+    put_waiting(&mut row, &Some(waits));
+    assert!(row.decided_alone);
+}

@@ -501,3 +501,38 @@ fn this_rule_on_a_held_head_is_unchanged() {
         assert_eq!(req.state, state, "{state:?}");
     }
 }
+
+/// What the screen showed on each row goes with every decision that names rows: the one by name,
+/// the held head's own one, and **Apply to them too** (#1713).
+#[test]
+fn a_decision_by_name_and_an_apply_say_what_the_screen_showed() {
+    use crate::tree::batch::{head_by_name_request, kept_as_seen};
+    let show = |plan: &mut crate::tree::batch::BatchPlan| {
+        plan.seen.clear();
+        for (key, decision) in [("key0", "dec-000007"), ("key1", "dec-000009")] {
+            let mut seen = camerata_api_types::decisions::SeenMember::undecided(key, false);
+            seen.decision = decision.to_string();
+            plan.seen.push(seen);
+        }
+    };
+    let mut c = carrier();
+    c.held = Some(HoldReason::EvidenceUnverified);
+    let (mut plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    show(&mut plan);
+    let head = head_by_name_request(&plan, "a real finding", "run-1").unwrap();
+    let saw = |req: &camerata_api_types::decisions::NewDecisionReq| req.seen_decision.clone();
+    assert_eq!(saw(&head.expect("one")).as_deref(), Some("dec-000007"));
+
+    plan.by_name = Some("key1".to_string());
+    let by_name = decision_request(&plan, "a real finding", "run-1").unwrap();
+    assert_eq!(by_name.key, "key1");
+    assert_eq!(saw(&by_name).as_deref(), Some("dec-000009"));
+
+    let offered = ["key1", "key5"].map(str::to_string);
+    let kept: Vec<_> = kept_as_seen(&plan, &offered)
+        .into_iter()
+        .map(|row| (row.key, row.decision))
+        .collect();
+    let pair = |key: &str, id: &str| (key.to_string(), id.to_string());
+    assert_eq!(kept, [pair("key1", "dec-000009"), pair("key5", "")]);
+}

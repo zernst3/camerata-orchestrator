@@ -4,7 +4,7 @@ use camerata_api_types::decisions::DecisionState;
 use camerata_api_types::review_view::{CorrectionRef, EngineCheckError};
 use camerata_ui::review_io::{RecordingWrites, Written};
 use camerata_ui::review_source::FixtureReviewSource;
-use camerata_ui_core::engine_check::{Correction, CorrectionKind, SEVERITIES};
+use camerata_ui_core::engine_check::{Correction, CorrectionKind, CorrectionRequest, SEVERITIES};
 use camerata_ui_core::test_support::review_fixtures::dataset_base;
 use camerata_ui_core::triage::PaneFocus;
 
@@ -361,4 +361,69 @@ fn a_corrected_card_on_a_row_that_is_still_held_does_not_say_it_ships() {
     let clear = corrected_card_page(None);
     assert!(clear.contains(SHIPS), "{clear}");
     assert!(clear.contains("class=\"engine-state corrected\""));
+}
+
+fn first_decision(writes: &RecordingWrites) -> camerata_api_types::decisions::NewDecisionReq {
+    let mut log = writes.log.borrow_mut();
+    let Written::Decision(d) = log.remove(0) else {
+        panic!("{:?}", log);
+    };
+    log.clear();
+    d
+}
+
+/// Commit failed after the decision was stored, and is pressed again: the decision is the first
+/// one once more, also when the card shows it on the row by now. Another correction is another one.
+/// Taken back since, the next Commit is a decision of its own.
+#[tokio::test]
+async fn a_second_commit_is_the_first_decision_again() {
+    let writes = RecordingWrites::default();
+    let sent = std::cell::RefCell::new(None);
+    let mut c = card();
+    let mut f = Correction::start(EngineCheckError::NotARealIssue, &c);
+    f.reason = "the policy is on a view".to_string();
+    commit_correction(&writes, &f, &c, "insp-1", &sent)
+        .await
+        .unwrap();
+    let first = first_decision(&writes);
+    assert!(!first.decided_at.is_empty());
+
+    // Its moment is a while ago by now.
+    let mut long_ago = first.clone();
+    long_ago.decided_at = "2026-11-04T09:00:00Z".to_string();
+    sent.replace(Some(CorrectionRequest::Decision(long_ago.clone())));
+    c.site.decision = dataset_base().rows.iter().find_map(|r| r.decision.clone());
+    assert!(c.site.decision.is_some());
+    commit_correction(&writes, &f, &c, "insp-1", &sent)
+        .await
+        .unwrap();
+    assert_eq!(first_decision(&writes), long_ago);
+
+    f.reason = "another reason".to_string();
+    commit_correction(&writes, &f, &c, "insp-1", &sent)
+        .await
+        .unwrap();
+    let other = first_decision(&writes);
+    assert_ne!(other.decided_at, long_ago.decided_at);
+    assert_ne!(other.seen_decision, long_ago.seen_decision);
+
+    sent.replace(Some(CorrectionRequest::Decision(long_ago.clone())));
+    f.reason = "the policy is on a view".to_string();
+    for (message, goes_on) in [
+        ("Not now.", false),
+        (
+            camerata_api_types::decisions::TAKEN_BACK_BEFORE_MESSAGE,
+            true,
+        ),
+    ] {
+        writes.refuse.replace(Some(message.to_string()));
+        let said = commit_correction(&writes, &f, &c, "insp-1", &sent).await;
+        assert_eq!(said.unwrap_err(), message);
+        writes.refuse.replace(None);
+        assert_eq!(sent.borrow().is_none(), goes_on, "{message}");
+    }
+    commit_correction(&writes, &f, &c, "insp-1", &sent)
+        .await
+        .unwrap();
+    assert_ne!(first_decision(&writes).decided_at, long_ago.decided_at);
 }

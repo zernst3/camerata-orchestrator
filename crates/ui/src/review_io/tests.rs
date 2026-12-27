@@ -1073,8 +1073,8 @@ impl WaitingDecisions for Queue {
     fn keep_apply(&self, _: &str, _: &camerata_api_types::decisions::ApplyKeptReq) {
         self.kept.set(self.kept.get() + 1);
     }
-    fn in_the_way(&self, _: &NewDecisionReq) -> bool {
-        false
+    fn in_the_way(&self, _: &NewDecisionReq) -> Option<&'static str> {
+        None
     }
     fn prepare(&self, req: &mut NewDecisionReq) {
         let waiting = camerata_ui_core::decision_queue::waiting_id("a");
@@ -1088,8 +1088,8 @@ impl WaitingDecisions for Queue {
     fn undo(&self, _: &str, _: bool) -> bool {
         self.waits
     }
-    fn in_an_ask(&self, _: &str) -> bool {
-        false
+    fn part_of_an_ask(&self, _: &str) -> Option<&'static str> {
+        None
     }
     fn rows(&self) -> camerata_ui_core::tree::after_decision::Waits {
         let mut waits = camerata_ui_core::tree::after_decision::Waits::default();

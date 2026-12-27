@@ -3,6 +3,7 @@
 //! row the server fails at.
 
 use super::*;
+use crate::cockpit::scan::decision_desk::TAKE_BACK_CONTROL;
 use crate::cockpit::site_detail::MOVE_TO_UNRESOLVED;
 use crate::cockpit::tree::{OFFER_APPLY_KEPT_ID, PROMPT_COMMIT, UNDO_CONTROL};
 
@@ -180,4 +181,139 @@ async fn a_decision_the_server_fails_to_write_keeps_no_other_one_back() {
         .until("the reason leaves", |html| !html.contains(DISK_FULL))
         .await;
     assert_eq!((server.holds(FIRST).1, server.holds(SECOND).1), (1, 1));
+}
+
+const LOCKED: &str = "The project is locked.";
+
+/// Press **Take it back** on the only line there is, and wait until it says so and is gone.
+async fn take_it_back(screen: &mut Mounted, label: &str) {
+    let html = screen
+        .until("the line and its button", |html| {
+            html.contains(LOCKED) && html.contains(label)
+        })
+        .await;
+    assert_eq!(html.matches(TAKE_BACK_CONTROL).count(), 1, "{html}");
+    screen.click(TAKE_BACK_CONTROL);
+    screen
+        .until("nothing is left of it", |html| {
+            !html.contains(TAKE_BACK_CONTROL) && !not_stored(html) && rows_that_wait(html) == 0
+        })
+        .await;
+}
+
+/// Review of 976d3c0b, must-fix 2: a group decision that the server refuses for good. The line
+/// that says so takes it back, the rows can be decided again, and an export is told of nothing.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_group_decision_is_taken_back_from_its_line() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    a_waiting_group(&mut screen, &server).await;
+    server.with(|held| {
+        held.refuses = Some(LOCKED.to_string());
+        held.takes_no_group = false;
+    });
+    screen
+        .until("the reason", |html| html.contains(LOCKED))
+        .await;
+    assert!(unsynced_at_an_export(&mut screen, &server).await > 0);
+    take_it_back(&mut screen, "on 2 rows").await;
+    table_reads(&mut screen, 2, 2).await;
+    assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
+    server.with(|held| held.refuses = None);
+    confirm(&mut screen, FIRST).await;
+    until_server(&mut screen, "the next one", || server.holds(FIRST).1 == 1).await;
+    assert_eq!(server.holds(SECOND), (None, 0));
+}
+
+/// The same for a decision on one row: the row shows what the store holds.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_decision_on_one_row_is_taken_back_from_its_line() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    with_a_decision_that_waits(&mut screen, &server).await;
+    server.with(|held| {
+        held.refuses = Some(LOCKED.to_string());
+        held.takes_no_decision = false;
+    });
+    take_it_back(&mut screen, "Take back Confirmed on src/a.rs:3").await;
+    table_reads(&mut screen, 2, 2).await;
+    assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
+    assert_eq!(server.holds(FIRST), (None, 0));
+}
+
+/// Two rows, one with its own decision and one with the group's; **Apply to them too** waits.
+async fn a_waiting_apply(screen: &mut Mounted, server: &Server) {
+    table_reads(screen, 2, 2).await;
+    confirm(screen, FIRST).await;
+    table_reads(screen, 1, 2).await;
+    group_prompt(screen, SECOND).await;
+    screen.click(PROMPT_COMMIT);
+    screen
+        .until("the offer", |html| html.contains("tree-kept-offer"))
+        .await;
+    server.go_away(true);
+    screen.click(OFFER_APPLY_KEPT_ID);
+    screen.until("the line", not_stored).await;
+}
+
+/// Must-fix 1: the group decision of a waiting apply is taken back elsewhere. The apply is over by
+/// itself, with a line that says so, and the row can be decided again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_waiting_apply_ends_when_its_group_decision_is_taken_back() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    a_waiting_apply(&mut screen, &server).await;
+    server.with(|held| {
+        let of_group = |d: &&mut Decision| d.state == DecisionState::TechDebtNow;
+        for d in held.records.iter_mut().filter(of_group) {
+            d.revoked_at = Some("2026-12-22T12:00:00Z".to_string());
+        }
+    });
+    server.go_away(false);
+    let html = screen
+        .until("that it is over", |html| {
+            html.contains("because that group decision was taken back meanwhile")
+        })
+        .await;
+    assert!(html.contains("src/a.rs:3"), "which row: {html}");
+    let html = table_reads(&mut screen, 1, 2).await;
+    assert_eq!(under(&html, "confirmed"), Some(1), "{html}");
+    assert!(!html.contains(TAKE_BACK_CONTROL), "{html}");
+    assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
+    assert_eq!(server.holds(FIRST).0, Some(DecisionState::Confirmed));
+}
+
+/// One the server refuses for any other reason is taken back from its line.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_apply_is_taken_back_from_its_line() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    a_waiting_apply(&mut screen, &server).await;
+    server.with(|held| held.refuses = Some(LOCKED.to_string()));
+    server.go_away(false);
+    take_it_back(&mut screen, "on src/a.rs:3").await;
+    let html = table_reads(&mut screen, 0, 2).await;
+    assert_eq!(under(&html, "confirmed"), Some(1), "{html}");
+    assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
+}
+
+/// Another window took the decision back while it was on its way once more: it gives way with a
+/// line, and is not offered as one the server refused.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_that_was_taken_back_on_its_way_gives_way() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    with_a_decision_that_waits(&mut screen, &server).await;
+    server.with(|held| {
+        held.taken_back_before = true;
+        held.takes_no_decision = false;
+    });
+    let html = table_reads(&mut screen, 2, 2).await;
+    assert!(!html.contains(TAKE_BACK_CONTROL), "{html}");
+    assert_eq!(server.holds(FIRST), (None, 0));
 }

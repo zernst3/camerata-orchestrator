@@ -13,7 +13,8 @@ use axum07::routing::{get, post};
 use axum07::{Json, Router};
 use camerata_api_types::decisions::{
     latest_on_row, Decision, DecisionError, DecisionRecorded, DecisionState, NewDecisionReq,
-    PostDecisionsReq, RevokeReq, Scope, DECISION_CHANGED_CODE, DECISION_CHANGED_MESSAGE,
+    PostDecisionsReq, RevokeReq, Scope, ALREADY_TAKEN_BACK_CODE, DECISION_CHANGED_CODE,
+    DECISION_CHANGED_MESSAGE, TAKEN_BACK_BEFORE_MESSAGE,
 };
 use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
 use serde_json::{json, Value};
@@ -94,6 +95,8 @@ struct Held {
     /// Every record taken back, and the refusal the next decisions get.
     revoked: Vec<String>,
     refuses: Option<String>,
+    /// The next decision was taken back by another window while it was on its way.
+    taken_back_before: bool,
     /// Every row is in the Engine Check's sample.
     sampled: bool,
     /// The edits and the Engine Check answers that are stored.
@@ -342,12 +345,26 @@ async fn answers(server: &Server) -> Result<(), StatusCode> {
 async fn apply_to_kept(
     State(server): State<Server>,
     Path((_, id)): Path<(String, String)>,
-) -> Answer {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     server.with(|held| held.arrived.push(format!("apply {id}")));
-    answers(&server).await?;
+    answers(&server)
+        .await
+        .map_err(|status| (status, Json(Value::Null)))?;
     server.with(|held| {
-        let group = held.records.iter().find(|d| d.id == id).cloned();
-        let mut group = group.ok_or(StatusCode::NOT_FOUND)?;
+        let refuse = |status, message: &str| {
+            let said = json!({ "ok": false, "code": "x", "message": message });
+            Err((status, Json(said)))
+        };
+        let group = held.records.iter().find(|d| d.id == id && d.is_active());
+        let Some(mut group) = group.cloned() else {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "This decision is not there any more.",
+            );
+        };
+        if let Some(message) = &held.refuses {
+            return refuse(StatusCode::UNPROCESSABLE_ENTITY, message);
+        }
         for key in std::mem::take(&mut group.kept_own) {
             let at = "2026-12-22T11:30:00Z";
             held.record(&key, group.state.clone(), &group.reason, at);
@@ -497,6 +514,15 @@ async fn decide(
     server.with(|held| {
         if held.gone {
             return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
+        }
+        if std::mem::take(&mut held.taken_back_before) {
+            let refusal = DecisionError {
+                rows: Vec::new(),
+                ok: false,
+                code: ALREADY_TAKEN_BACK_CODE.to_string(),
+                message: TAKEN_BACK_BEFORE_MESSAGE.to_string(),
+            };
+            return Err((StatusCode::CONFLICT, Json(json!(refusal))));
         }
         // A group's rows are looked at one by one where they are written.
         let live = latest_on_row(&held.records, &key).filter(|_| scope == Scope::Site);

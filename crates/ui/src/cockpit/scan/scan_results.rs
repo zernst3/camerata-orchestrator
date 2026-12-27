@@ -658,7 +658,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let decision_banner = use_signal(|| Option::<&'static str>::None);
     let bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
-    let sync_errors = use_signal(Vec::<String>::new);
+    let sync_errors = use_signal(Vec::new);
     // Decisions the store could not be asked to keep: they are on this screen and nowhere else.
     let unsent = use_signal(|| false);
     // Decisions that gave way to a newer one made elsewhere, in words.
@@ -1331,10 +1331,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         for text in gave_way() {
             div { class: "decisions-error", role: "alert", "{text}" }
         }
-        // Changes the store refused. They stay in the saved review and are not exported.
-        for text in sync_errors() {
-            div { class: "decisions-error", role: "alert", "{text}" }
-        }
+        NotTakenLines { lines: sync_errors, desk }
         // Row-detail modal: hosted here, at the results-subtree root, so it is NOT a
         // sibling of the chorale table (see RuleDetailModal for why).
         RuleDetailModal {}

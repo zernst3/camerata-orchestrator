@@ -13,7 +13,7 @@ use camerata_api_types::decisions::{
     ApplyKeptReq, Decision, DecisionRecorded, KeptRow, NewDecisionReq, RevokeReq, RevokeResp,
 };
 use camerata_api_types::review_view::{QueueView, SiteRow};
-use camerata_ui_core::decision_queue::{waiting_key, waiting_record, STILL_WAITS};
+use camerata_ui_core::decision_queue::{waiting_key, waiting_record, Moments};
 use camerata_ui_core::tree::after_decision::{put_waiting, Waits};
 
 use super::{HttpReviewSource, ReviewSourceError};
@@ -32,22 +32,24 @@ pub trait WaitingDecisions {
     fn keep_undo(&self, decision_id: &str, whole_row: bool);
     /// Take over an apply to kept rows that was sent and not answered.
     fn keep_apply(&self, decision_id: &str, req: &ApplyKeptReq);
-    /// Whether `req` would go over a decision that waits and that the store does not have yet.
-    fn in_the_way(&self, req: &NewDecisionReq) -> bool;
+    /// What to say when `req` would go over a decision that waits and that the store does not have
+    /// yet; `None` when nothing is in its way.
+    fn in_the_way(&self, req: &NewDecisionReq) -> Option<&'static str>;
     /// Name the stored records in what `req` says its screen showed, and leave the rows out of a
     /// group decision whose own decision waits.
     fn prepare(&self, req: &mut NewDecisionReq);
     /// The server took `req` as `done`: one on the same row or group that it had refused is over.
     fn stored(&self, req: &NewDecisionReq, done: &Decision);
-    /// The server answered an apply to kept rows with `done`.
+    /// The server answered an apply to kept rows with `done`: one it had refused is over.
     fn applied(&self, done: &Decision);
     /// The server took the records of `done` back.
     fn taken_back(&self, done: &RevokeResp);
     /// Undo on a waiting decision, by its row or its group: the rows show what they showed before
     /// it, or nothing with `whole_row`. `false` when none of that name waits.
     fn undo(&self, name: &str, whole_row: bool) -> bool;
-    /// Whether a decision that waits as it was sent, a group's for example, writes the row.
-    fn in_an_ask(&self, key: &str) -> bool;
+    /// What to say of an undo on the row alone when a decision that waits as it was sent, a
+    /// group's for example, writes it; `None` when none does.
+    fn part_of_an_ask(&self, key: &str) -> Option<&'static str>;
     fn rows(&self) -> Waits;
     /// Whether the row is decided as far as the queue knows, waiting or stored.
     fn decided(&self, key: &str) -> bool;
@@ -61,10 +63,6 @@ pub trait WaitingDecisions {
     fn read_soon(&self);
 }
 
-/// Said on an undo of one row of a group decision that waits.
-const PART_OF_A_GROUP: &str = "This decision belongs to a group decision that is not stored yet. \
-Nothing was undone. Take back the group decision, or undo this row once it is stored.";
-
 /// How long a write may go without an answer before the server counts as away. An export waits for
 /// every write, so none may hang.
 pub(super) const ANSWER_LIMIT: std::time::Duration =
@@ -73,6 +71,17 @@ pub(super) const ANSWER_LIMIT: std::time::Duration =
 /// The moment a decision is made, as it is sent.
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// The same for `req`, with a second of its own: the server knows a decision by its moment, and
+/// takes the same one made again after its undo for the one that was taken back.
+fn moment_of(req: &NewDecisionReq) -> String {
+    static GIVEN: std::sync::Mutex<Option<Moments>> = std::sync::Mutex::new(None);
+    let now = chrono::Utc::now();
+    let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let at = given.get_or_insert_default().of(req, now.timestamp());
+    let at = chrono::DateTime::from_timestamp(at, 0).unwrap_or(now);
+    at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 impl HttpReviewSource {
@@ -86,14 +95,14 @@ impl HttpReviewSource {
     ) -> Result<DecisionRecorded, ReviewSourceError> {
         // The moment it was made says later whether the store has it already.
         if req.decided_at.is_empty() {
-            req.decided_at = now();
+            req.decided_at = moment_of(&req);
         }
         let Some(waiting) = self.kept() else {
             return self.post_json("decisions", &req).await;
         };
         waiting.prepare(&mut req);
-        if waiting.in_the_way(&req) {
-            return Err(ReviewSourceError::refused(STILL_WAITS));
+        if let Some(why) = waiting.in_the_way(&req) {
+            return Err(ReviewSourceError::refused(why));
         }
         if waiting.rows().rows.contains_key(&req.key) && waiting.keep(&req, false) {
             return Ok(recorded(&req));
@@ -128,8 +137,8 @@ impl HttpReviewSource {
             if waiting.undo(name, whole_row) {
                 return Ok(taken_back(decision_id));
             }
-            if waiting.in_an_ask(name) {
-                return Err(ReviewSourceError::refused(PART_OF_A_GROUP));
+            if let Some(why) = waiting.part_of_an_ask(name) {
+                return Err(ReviewSourceError::refused(why));
             }
             id = waiting.stored_on(name).ok_or_else(gave_way)?;
         }

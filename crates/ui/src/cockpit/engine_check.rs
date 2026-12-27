@@ -714,12 +714,19 @@ pub(crate) async fn commit_correction(
         &camerata_ui::review_io::now(),
     );
     *sent.borrow_mut() = Some(request.clone());
+    // One that was taken back since is not recorded again: the next Commit is a new decision.
+    let refused = |e: camerata_ui::review_source::ReviewSourceError| {
+        if e.message == camerata_api_types::decisions::TAKEN_BACK_BEFORE_MESSAGE {
+            sent.take();
+        }
+        e.message
+    };
     let id = match &request {
         camerata_ui_core::engine_check::CorrectionRequest::Decision(d) => {
             writes
                 .post_decision(d.clone())
                 .await
-                .map_err(|e| e.message)?
+                .map_err(refused)?
                 .decision
                 .id
         }

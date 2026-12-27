@@ -12,12 +12,42 @@ use std::rc::Rc;
 
 use camerata_api_types::decisions::{ApplyKeptReq, Decision, NewDecisionReq, RevokeResp};
 use camerata_ui::review_io::WaitingDecisions;
-use camerata_ui_core::decision_queue::DecisionQueue;
+use camerata_ui_core::decision_queue::{DecisionQueue, NotTaken, Request};
 use camerata_ui_core::decision_sync::SyncOutcome;
 use camerata_ui_core::decisions::{Availability, DraftQueue};
 use camerata_ui_core::tree::after_decision::Waits;
 
 use super::*;
+
+/// The `data-control` mark of the button that takes back a decision the server did not take.
+pub(in crate::cockpit) const TAKE_BACK_CONTROL: &str = "decision-take-back";
+
+/// Every decision the server did not take, each with the button that takes it back.
+#[component]
+pub(super) fn NotTakenLines(
+    lines: Signal<Vec<NotTaken>>,
+    desk: Signal<Option<DecisionDesk>>,
+) -> Element {
+    rsx! {
+        for NotTaken { text, request, take_back } in lines() {
+            div { class: "decisions-error", role: "alert", key: "{request:?}",
+                span { "{text} " }
+                if let Some(label) = take_back {
+                    button {
+                        class: "btn-edit-sm",
+                        "data-control": TAKE_BACK_CONTROL,
+                        onclick: move |_| {
+                            if let Some(desk) = desk.peek().clone() {
+                                desk.take_back(&request);
+                            }
+                        },
+                        "{label}"
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// The desks of the projects opened since the app started.
 #[derive(Clone, Default)]
@@ -46,8 +76,8 @@ pub(super) struct DeskScreen {
     pub(super) banner: Signal<Option<&'static str>>,
     /// A decision waits and the server does not answer.
     pub(super) unsent: Signal<bool>,
-    /// Decisions the store refused, in words, until they are stored.
-    pub(super) refused: Signal<Vec<String>>,
+    /// Decisions the store refused, in words, until they are stored or taken back.
+    pub(super) refused: Signal<Vec<NotTaken>>,
     /// Decisions that gave way to a newer one, in words.
     pub(super) gave_way: Signal<Vec<String>>,
     /// The rows in words (`path:line`).
@@ -158,6 +188,27 @@ impl DecisionDesk {
                 ask.words(&|key: &str| self.in_words(key))
             ));
         }
+        for ask in &read.asks_ended {
+            self.tell_over(ask.ended_text(&|key: &str| self.in_words(key)));
+        }
+        // One of the lines may be over with this read.
+        self.tell_refused();
+    }
+
+    /// The reviewer takes back a request the server did not take, from the line that says so.
+    pub(super) fn take_back(&self, request: &Request) {
+        let now = camerata_ui::review_io::now();
+        let words = |key: &str| self.in_words(key);
+        let Some(said) = self.queue.take_back(request, &now, words) else {
+            return;
+        };
+        if let Some(screen) = self.screen.get() {
+            crate::toast::push_toast(screen.toasts, crate::toast::ToastKind::Info, said);
+        }
+        match request {
+            Request::Row(key) => self.follow(key),
+            Request::Whole(_) => self.follow_ask(),
+        }
     }
 
     /// The project the decisions and the draft belong to. Blank when none is open.
@@ -263,11 +314,12 @@ impl DecisionDesk {
             .queue
             .send(&self.store(), |key| self.in_words(key))
             .await;
-        self.tell(&out);
+        // Read first: a request that was refused can turn out to be over.
         if !out.changed.is_empty() || out.asks_over {
             self.read(&DraftQueue::default()).await;
-            self.tell_gave_way(&out.changed, false);
         }
+        self.tell(&out);
+        self.tell_gave_way(&out.changed, false);
         for text in &out.told {
             self.tell_over(text.clone());
         }
@@ -322,9 +374,9 @@ impl DecisionDesk {
         let Some(mut screen) = self.screen.get() else {
             return;
         };
-        let texts = self.queue.refusal_texts(|key| self.in_words(key));
-        for text in &texts {
-            if !screen.refused.peek().contains(text) {
+        let lines = self.queue.not_taken(|key| self.in_words(key));
+        for NotTaken { text, .. } in &lines {
+            if !screen.refused.peek().iter().any(|line| line.text == *text) {
                 crate::toast::push_toast(
                     screen.toasts,
                     crate::toast::ToastKind::Error,
@@ -332,8 +384,8 @@ impl DecisionDesk {
                 );
             }
         }
-        if *screen.refused.peek() != texts {
-            screen.refused.set(texts);
+        if *screen.refused.peek() != lines {
+            screen.refused.set(lines);
             screen.waiting += 1;
         }
     }
@@ -456,8 +508,8 @@ impl WaitingDecisions for TableDesk {
         }
     }
 
-    fn in_the_way(&self, req: &NewDecisionReq) -> bool {
-        self.desk().is_some_and(|desk| desk.queue.in_the_way(req))
+    fn in_the_way(&self, req: &NewDecisionReq) -> Option<&'static str> {
+        self.desk()?.queue.in_the_way(req)
     }
 
     fn prepare(&self, req: &mut NewDecisionReq) {
@@ -477,6 +529,8 @@ impl WaitingDecisions for TableDesk {
     fn applied(&self, done: &Decision) {
         if let Some(desk) = self.desk() {
             desk.queue.note_stored(done);
+            desk.queue.over_with_apply(&done.id);
+            desk.tell_refused();
         }
     }
 
@@ -508,8 +562,8 @@ impl WaitingDecisions for TableDesk {
         true
     }
 
-    fn in_an_ask(&self, key: &str) -> bool {
-        self.desk().is_some_and(|desk| desk.queue.in_an_ask(key))
+    fn part_of_an_ask(&self, key: &str) -> Option<&'static str> {
+        self.desk()?.queue.part_of_an_ask(key)
     }
 
     fn rows(&self) -> Waits {

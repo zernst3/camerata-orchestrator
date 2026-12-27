@@ -5,10 +5,10 @@ use camerata_api_types::decisions::{KeptRow, SeenMember, UnsyncedKind};
 
 use super::*;
 
-const GROUP: &str = "area:auth";
+pub(super) const GROUP: &str = "area:auth";
 
 /// The table decides the group over what it showed on its rows.
-fn group(state: DecisionState, rows: &[(&str, &str)]) -> NewDecisionReq {
+pub(super) fn group(state: DecisionState, rows: &[(&str, &str)]) -> NewDecisionReq {
     let mut req = decide_on(GROUP, state);
     req.key = String::new();
     req.scope = Scope::Node(GROUP.to_string());
@@ -24,7 +24,7 @@ fn group(state: DecisionState, rows: &[(&str, &str)]) -> NewDecisionReq {
     req
 }
 
-fn decide_on(key: &str, state: DecisionState) -> NewDecisionReq {
+pub(super) fn decide_on(key: &str, state: DecisionState) -> NewDecisionReq {
     let mut req = crate::tree::batch::site_decision_request(
         &SeenMember::undecided(key, false),
         state,
@@ -36,15 +36,21 @@ fn decide_on(key: &str, state: DecisionState) -> NewDecisionReq {
 }
 
 /// The state on the row that waits; `None` when the row does not wait.
-fn waits(queue: &DecisionQueue, key: &str) -> Option<Option<DecisionState>> {
+pub(super) fn waits(queue: &DecisionQueue, key: &str) -> Option<Option<DecisionState>> {
     let rows = queue.waiting_rows();
     rows.get(key).map(|d| d.as_ref().map(|d| d.state.clone()))
 }
 
-fn held(queue: &DecisionQueue) -> Vec<(String, UnsyncedKind)> {
+pub(super) fn held(queue: &DecisionQueue) -> Vec<(String, UnsyncedKind)> {
     let wanted = queue.wanted.borrow().clone();
     let waits = queue.unsynced(&wanted).into_iter();
     waits.map(|c| (c.key, c.change)).collect()
+}
+
+/// What the screen says about the ones the server did not take.
+pub(super) fn said(queue: &DecisionQueue) -> Vec<String> {
+    let lines = queue.not_taken(str::to_string).into_iter();
+    lines.map(|line| line.text).collect()
 }
 
 /// A group decision, a merge and a row put back without an answer each stay on their rows, hold an
@@ -236,7 +242,7 @@ fn one_that_cannot_be_stored_says_why_and_keeps_nothing_back() {
     read(&queue, &store);
     let out = send(&queue, &store);
     assert!(out.failed);
-    assert!(queue.refusal_texts(str::to_string)[0].contains("could not be written to disk"));
+    assert!(said(&queue)[0].contains("could not be written to disk"));
     assert_eq!(queue.refused()["a"], FAILED);
     assert!(store.holds("c").0.is_some());
     assert!(!queue.is_empty());
@@ -250,17 +256,17 @@ fn one_that_cannot_be_stored_says_why_and_keeps_nothing_back() {
     read(&queue, &store);
     send(&queue, &store);
     assert_eq!(
-        queue.refusal_texts(str::to_string),
+        said(&queue),
         [
             "Your decision Ignored on d was not stored: The project is locked. It stays in your \
-          saved review and an export waits for it. Take it back, or decide again."
+             saved review and an export waits for it. Take it back here to decide the row again."
         ]
     );
     assert!(queue.is_empty(), "nothing goes on by itself");
     assert_eq!(held(&queue).len(), 1);
     // Decided again it takes the place of the refused one.
     let again = group(DecisionState::Confirmed, &[("d", "")]);
-    assert!(!queue.in_the_way(&again));
+    assert_eq!(queue.in_the_way(&again), None);
     queue.undo_ask(GROUP);
     assert!(held(&queue).is_empty());
 }
@@ -272,14 +278,18 @@ fn nothing_is_decided_over_what_waits() {
     let (queue, store) = (DecisionQueue::default(), Store::default());
     read(&queue, &store);
     queue.keep_ask(&group(DecisionState::Ignored, &[("a", ""), ("b", "")]));
-    assert!(queue.in_the_way(&decide_on("a", DecisionState::Confirmed)));
-    assert!(queue.in_the_way(&group(DecisionState::Confirmed, &[("a", "")])));
-    assert!(!queue.in_the_way(&decide_on("c", DecisionState::Confirmed)));
-    assert!(queue.in_an_ask("a") && !queue.in_an_ask("c"));
+    let blocks = |req: &NewDecisionReq| queue.in_the_way(req) == Some(STILL_WAITS);
+    assert!(blocks(&decide_on("a", DecisionState::Confirmed)));
+    assert!(blocks(&group(DecisionState::Confirmed, &[("a", "")])));
+    assert!(!blocks(&decide_on("c", DecisionState::Confirmed)));
+    assert!(queue.part_of_an_ask("a").is_some() && queue.part_of_an_ask("c").is_none());
 
     let own = decide_on("c", DecisionState::Confirmed);
     assert!(queue.keep(&own, true));
-    assert!(queue.in_the_way(&decide_on("c", DecisionState::MergedInto("d".into()))));
+    assert!(blocks(&decide_on(
+        "c",
+        DecisionState::MergedInto("d".into())
+    )));
     let mut other = group(
         DecisionState::Ignored,
         &[("c", &waiting_id("c")), ("d", "")],
@@ -287,7 +297,7 @@ fn nothing_is_decided_over_what_waits() {
     other.scope = Scope::Node("area:db".into());
     queue.prepare(&mut other);
     assert_eq!(other.except, ["c"]);
-    assert!(!queue.in_the_way(&other));
+    assert!(!blocks(&other));
 }
 
 /// The screen can still show the id a decision had while it waited.

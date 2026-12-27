@@ -14,6 +14,7 @@ use crate::decision_sync::{OpError, Stored};
 use crate::triage::{TechDebtBucket, TriageState};
 
 mod from_the_table;
+mod taken_back;
 mod whole;
 
 const NOW: &str = "2026-12-22T09:00:00Z";
@@ -243,6 +244,19 @@ impl DecisionTransport for Store {
     async fn apply(&self, id: &str, req: &ApplyKeptReq) -> Result<(), OpError> {
         if self.gone.get() {
             return Err(OpError::Unreachable("gone".into()));
+        }
+        let status = match self
+            .records
+            .borrow()
+            .iter()
+            .any(|d| d.id == id && d.is_active())
+        {
+            false => Some((404, "This decision is not there any more.")),
+            true => self.refuses.get().map(|message| (422, message)),
+        };
+        if let Some((status, message)) = status {
+            let message = message.to_string();
+            return Err(OpError::Refused { status, message });
         }
         self.applied
             .borrow_mut()
