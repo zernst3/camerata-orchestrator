@@ -333,8 +333,8 @@ fn a_second_answer_with_code_that_is_not_there_is_a_doubt_in_either_order() {
 
 #[test]
 fn a_second_answer_that_quotes_the_old_line_is_a_doubt_in_either_order() {
-    // The old line is there, one below its place, and the first answer quotes the guard above it.
-    let guard = "if (!known(term)) return;";
+    // The old line is there, one below its place, and one answer quotes the guard above it.
+    let guard = "assert(known(term));";
     for at in [0, 1] {
         let text = format!("{}{guard}\n{SQL}\n", "\n".repeat(9));
         let mut case = Case::new()
