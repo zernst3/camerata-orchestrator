@@ -45,7 +45,10 @@ impl ExportState {
 
 /// The exports of the app, by project and inspection. The app holds one.
 #[derive(Clone, Default)]
-pub(in crate::cockpit) struct Exports(Rc<RefCell<HashMap<(String, Option<String>), ExportState>>>);
+pub(in crate::cockpit) struct Exports(Rc<RefCell<HashMap<Exported, ExportState>>>);
+
+/// The project and the inspection of an export; no inspection is the latest.
+type Exported = (String, Option<String>);
 
 impl Exports {
     /// What is known of the exports of `inspection`, of the latest one without it.

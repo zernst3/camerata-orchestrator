@@ -108,6 +108,8 @@ fn in_the_pdf_data(p: &mut ProductPackage, text: &str) {
 // ---- the faults --------------------------------------------------------------------------------
 
 type Spoil = Box<dyn Fn(&mut ProductPackage)>;
+/// Puts a text into one place of a package.
+type Plant = fn(&mut ProductPackage, &str);
 type SpoilFiles = fn(&mut std::collections::BTreeMap<String, Vec<u8>>);
 
 const FOLDER: &str = "/srv/operator-box/inspections";
@@ -153,7 +155,7 @@ fn faults() -> Vec<(String, CheckId, Spoil)> {
     ];
     let mut all: Vec<(String, CheckId, Spoil)> = Vec::new();
     for (what, check, text) in texts {
-        let places: [(&str, fn(&mut ProductPackage, &str)); 4] = [
+        let places: [(&str, Plant); 4] = [
             ("a row of json/inspection.json", |p, t| {
                 in_a_row(p, "headline", t);
             }),

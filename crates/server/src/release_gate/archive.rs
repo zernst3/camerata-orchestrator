@@ -51,24 +51,30 @@ pub struct XlsxCell {
 /// pass of the gate asks for the same workbook dozens of times ([`super::reading`]).
 #[derive(Default)]
 pub(super) struct Workbook {
-    parts: OnceLock<Result<Arc<BTreeMap<String, Vec<u8>>>, String>>,
+    parts: OnceLock<Result<Arc<Parts>, String>>,
     sheets: OnceLock<Result<Arc<Vec<String>>, String>>,
     cells: OnceLock<Result<Arc<Vec<XlsxCell>>, String>>,
     strings: OnceLock<Result<Arc<Vec<String>>, String>>,
     header_footers: OnceLock<Result<Arc<Vec<XlsxHeaderFooter>>, String>>,
     extra_texts: OnceLock<Result<Arc<Vec<ExtraText>>, String>>,
-    grids: Mutex<HashMap<String, Arc<OnceLock<Arc<Vec<Vec<String>>>>>>>,
+    grids: Mutex<HashMap<String, Arc<OnceLock<SheetRows>>>>,
 }
+
+/// The files inside a workbook, by name.
+type Parts = BTreeMap<String, Vec<u8>>;
+
+/// The rows of one sheet.
+type SheetRows = Arc<Vec<Vec<String>>>;
 
 /// The text of a workbook part: its name, its text with runs joined and with runs apart.
 type ExtraText = (String, String, String);
 
 /// Every part of the workbook, by name.
-pub(super) fn parts_of(xlsx: &[u8]) -> Result<Arc<BTreeMap<String, Vec<u8>>>, String> {
+pub(super) fn parts_of(xlsx: &[u8]) -> Result<Arc<Parts>, String> {
     parts_in(&workbook_of(xlsx), xlsx)
 }
 
-fn parts_in(kept: &Workbook, xlsx: &[u8]) -> Result<Arc<BTreeMap<String, Vec<u8>>>, String> {
+fn parts_in(kept: &Workbook, xlsx: &[u8]) -> Result<Arc<Parts>, String> {
     kept.parts
         .get_or_init(|| {
             count(Work::WorkbookUnpacked, 1);

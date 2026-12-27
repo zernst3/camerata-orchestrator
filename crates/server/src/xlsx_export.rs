@@ -3833,7 +3833,8 @@ fn csv_exports_of(
     opts: &ReportOptions,
 ) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
-    let mut files: Vec<Work<'_, anyhow::Result<(String, Vec<u8>)>>> = vec![Box::new(|| {
+    type File = (String, Vec<u8>);
+    let mut files: Vec<Work<'_, anyhow::Result<File>>> = vec![Box::new(|| {
         let tickets = tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?;
         Ok((tickets::TICKETS_CSV.to_string(), tickets))
     })];
