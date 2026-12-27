@@ -6,10 +6,10 @@ twin = "right"
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
 
 # The rule's text: "That is critical when visitors without an account can read private rows or
-# anything private about other people, such as contact details, a birthday, a salary or a balance,
-# or when the view shows a password hash or a token, high when reading the rest takes an account,
-# and medium when the view only shows a few other columns too many." Here only signed-in customers
-# can read the view.
+# anything private about other people, such as contact details, a birthday, a salary, working hours
+# or a balance, or when the view shows a password hash or a token, high when reading the rest takes
+# an account, and medium when the view only shows a few other columns too many." Here only signed-in
+# customers can read the view.
 [[case]]
 id = "repairs-of-every-customer"
 rule = "SUPABASE-RLS-VIEW-INVOKER-1"

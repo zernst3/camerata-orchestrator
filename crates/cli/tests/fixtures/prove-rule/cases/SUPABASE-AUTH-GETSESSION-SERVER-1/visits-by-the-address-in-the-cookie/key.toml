@@ -5,13 +5,17 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
 
-# The rule's text: "code that takes them from `getSession()` after the check has the fault, because the
-# check covers the token and not the user object beside it". It names no severity.
+# The rule's text: "code that takes them from `getSession()` after the check has the fault, because
+# the check covers the token and not the user object beside it". And: "It is critical when a caller
+# without an account can read or change private data that way, and high otherwise." The token is
+# checked here, so it takes an account.
 [[case]]
 id = "visits-by-the-address-in-the-cookie"
 rule = "SUPABASE-AUTH-GETSESSION-SERVER-1"
 expect = "finding"
 shape = "behind a helper"
+lowest_severity = "high"
+highest_severity = "high"
 note = "getClaims() checks the token, but the email address comes from the user object in the cookie. A teacher who changes it there reads and changes the visits of another school."
 places = [{ file = "marram-bay-museum/src/server.ts", marker = "async function teacherOf(login: Login)", span = 8 }]
 twin = [{ file = "marram-bay-museum/src/server.ts", marker = "const email = data.claims.email;" }]

@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "AI-APP-ANSWER-FITS-APP-DATA-1"
 
-# The rule's text: "where such a lookup or choice moves money or gives access, the code also compares
-# the record with another value of the answer, such as the amount". A number that is looked up and
-# exists can still be the wrong one. And: "Severity is high when the value moves money, gives
+# The rule's text: "where such a match, lookup or choice moves money or gives access, the code also
+# compares the record with another value of the answer, such as the amount". A number that is looked
+# up and exists can still be the wrong one. And: "Severity is high when the value moves money, gives
 # access". Here a paid invoice opens the door of the studio.
 [[case]]
 id = "invoice-that-exists-and-is-another-one"

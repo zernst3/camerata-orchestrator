@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 
-# The rule's text: "A secret is high, and so are a full card or account number, the number of an
-# identity document and health data."
+# The rule's text: "A secret is high, and so are a social security or other government number, the
+# number of an identity document, a full card or account number, a card's security code and health
+# data."
 [[case]]
 id = "working-token-in-the-log"
 rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"

@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
 
-# The rule's text: "Severity is high when the lost effect costs money or somebody waits for it,
-# such as a charge, a refund, an order, a shipment or a booking and medium otherwise." The courier
+# The rule's text: "Severity is high when the lost effect costs money or somebody waits for it, such
+# as a charge, a refund, an order, a shipment or a booking. It is medium otherwise." The courier
 # bills each visit.
 [[case]]
 id = "courier-ordered-and-forgotten"

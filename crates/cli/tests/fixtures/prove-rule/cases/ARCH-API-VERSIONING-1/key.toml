@@ -5,7 +5,7 @@ twin = "right"
 [[rule]]
 id = "ARCH-API-VERSIONING-1"
 
-# The rule's text: "Report it as low, once for the API, when endpoints of the same published API
+# The rule's text: "Report a mix as low, once for the API, when endpoints of the same published API
 # carry their version in different ways and nothing says that the API is moving from one to the
 # other." The README says who calls the API, so the answer isn't "not determined".
 [[case]]

@@ -7,10 +7,11 @@ id = "ARCH-NO-TEST-BRANCH-1"
 
 # The rule's text: "An address for finding faults or a debug mode is critical when it gives out a
 # secret or lets a caller run code, as the debugger of Werkzeug does, high when it shows source code
-# and the values of variables on an error page, as `DEBUG = True` does in Django, medium when it
-# shows settings, versions of libraries or other insides of the app or when it sends or creates
-# something, and low when it only shows a page or raises an error for trying out."
-# No secret is in the answer here. The corrected side is the same for both cases of this address.
+# and the values of variables on an error page, as `DEBUG = True` does in Django (medium when it is
+# on only through a missing setting and no file shows the live value), medium when it shows
+# settings, versions of libraries or other insides of the app or when it sends or creates something,
+# and low when it only shows a page or raises an error for trying out." No secret is in the answer
+# here. The corrected side is the same for both cases of this address.
 [[case]]
 id = "versions-for-everybody"
 rule = "ARCH-NO-TEST-BRANCH-1"

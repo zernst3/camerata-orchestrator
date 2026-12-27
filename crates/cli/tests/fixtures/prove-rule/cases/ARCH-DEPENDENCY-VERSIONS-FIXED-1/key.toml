@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
 
-# The rule's text: "Second, a requirements file that names packages without an exact version
-# (`fastapi`, `openai>=1.0`, `httpx~=0.27`) and no lockfile or file of pinned versions that the
-# installation uses." and "Severity is medium."
+# The rule's text: "Second, a requirements file or a `pip install` in a container file that names
+# packages without an exact version (`fastapi`, `openai>=1.0`, `httpx~=0.27`) and no lockfile or
+# file of pinned versions that the installation uses." and "Severity is medium."
 [[case]]
 id = "requirements-without-a-version"
 rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
