@@ -260,7 +260,18 @@ Three lists did change: `Feature::ALL` grew from 14 to 19, the exceptions of fea
 
 ## 8. What ran
 
-On 2026-12-27, after the review and with feat at `8a91e998c` merged in, the tests of each changed comparison and of the connection (`more_ends`) passed. Clippy and the full tests of the four crates were still running when this was written. Their results come with the last commit.
+On 2026-12-27, after the second look (section 11) and with feat at `8a91e998c` merged in:
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | Clean |
+| `cargo clippy --all-targets -- -D warnings` on `camerata-checks`, `camerata-api-types`, `camerata-server`, `camerata` and `camerata-test-env` | Clean |
+| All tests of `camerata-checks`, `camerata-api-types`, `camerata-server` and `camerata` | 17,011 run, 17,008 passed, 3 failed, 20 skipped |
+| The list of ignored tests, and `one_retry_loop_pin` of `camerata-llm` | 57 and 4 passed |
+
+The three that failed ran as `root`, with that user's home folder: two in `client_source::delete_tests` and `the_gate_refuses_the_operators_home_directory_on_every_surface`. Run again as an ordinary user, all three passed. None of them touches a comparison.
+
+**Not run:** the two tests `a_resumed_30k_site_calibration_...` of `camerata-server`, which were left out for their time, the doctests and the packages that were not touched. `camerata-ui` can't be built on the machine this was made on. Nothing ran against a model.
 
 ## 9. Open, and ideas
 
