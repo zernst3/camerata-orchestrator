@@ -69,6 +69,8 @@ The second of the three: writing the files 8.0, first zip and first pass 2.8, Ty
 1.9, second pass 0.8. The two packages hold the same 23 files in the same order, and they differ only
 in the commit of the build that `inspection.json` and `manifest.json` name.
 
+With the more accurate findings of PR 1850 joined too, it takes 13.9, 13.0 and 12.8 seconds.
+
 What changed:
 
 - **One reading of each file.** Every check gets the same parsed JSON, the same CSV rows and the same

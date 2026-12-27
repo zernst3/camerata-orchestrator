@@ -566,7 +566,8 @@ fn the_gate_refuses_a_dataset_that_is_not_a_json_array() {
 }
 
 /// The files mark a row unsure that nobody decided: the claim that every unsure row is decided does
-/// not stand, whatever else the row says of itself.
+/// not stand, whatever else the row says of itself. This is the recount's answer alone: the check
+/// compares numbers and no yes or no, and such a row is refused by [`super::needs_decision`].
 #[test]
 fn the_recount_holds_the_claim_that_every_unsure_row_is_decided_against_the_rows() {
     let (mut entries, report) =
@@ -585,7 +586,6 @@ fn the_recount_holds_the_claim_that_every_unsure_row_is_decided_against_the_rows
         rows[0]["needs_review"] = json!(true);
     });
     assert!(!claim(&entries));
-    assert!(!counts_problems(&entries, &report).is_empty());
 }
 
 /// `json/inspection.json` holds only `null`, or another value that is no document: the whole gate

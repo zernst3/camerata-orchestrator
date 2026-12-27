@@ -6912,6 +6912,9 @@ inspection as soon as a new one is saved.
 own. The gate's long work runs in `beside_the_runtime`, so the server answers while it goes on. The
 words of a step are in `crates/ui-core/src/export_progress.rs`.
 
+The export names its inspection once, when it begins, and the package is recorded on that one: another
+can be the latest by the time it ends.
+
 The app and not the panel holds a running export and what the last one said
 (`crates/ui/src/cockpit/scan/running_export.rs`), by the same id: the export goes on when the screen is
 left, a refusal stays under the inspection it was about, and a new inspection starts with an empty
