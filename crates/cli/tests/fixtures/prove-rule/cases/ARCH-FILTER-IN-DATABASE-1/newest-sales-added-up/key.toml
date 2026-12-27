@@ -5,15 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-FILTER-IN-DATABASE-1"
 
-# The rule's text: "One query is one problem, high only when a wrong total decides what someone pays or is
-# paid, medium when a figure or a list can be wrong or a busy request loads the whole table and low
-# otherwise." The payout takes its amount from here.
+# The rule's text: "One query is one problem, high only when a wrong total decides what someone
+# pays or is paid, medium when a figure or a list can be wrong or a page or a request that people
+# wait for loads the whole table and low otherwise." The payout takes its amount from here.
 [[case]]
 id = "payout-from-the-newest-sales"
 rule = "ARCH-FILTER-IN-DATABASE-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The newest 500 sales of the whole shop are read, and only then those of the maker are picked and added up. Older sales are missing from the sum that the maker is paid, and the payout marks them as paid."
 places = [{ file = "thimble-shelf/shelf/views.py", marker = "def owed_to(maker: Maker) -> Decimal:", span = 5 }]
 twin = [{ file = "thimble-shelf/shelf/views.py", marker = "unpaid = Sale.objects.filter(maker=maker, payout=None)", span = 2 }]

@@ -229,10 +229,14 @@ pub fn build_digest(files: &[(String, String)], nonce: &crate::prompt_frame::Fra
 /// 9: the prompt that writes the full detail leaves out the words that sound like a certificate
 /// (`crate::client_wording`).
 ///
-/// 10: the agent finder is told that what only becomes a fault after a change nobody has made is
+/// 10: a rule that only notes which way the app does it (`note_only` in its file) says "Report
+/// nothing under this rule" in place of asking for a report of a mix. An answer from an earlier
+/// version can hold rows under such a rule. (Two branches had each taken 9 for their own change.)
+///
+/// 11: the agent finder is told that what only becomes a fault after a change nobody has made is
 /// no problem, on which day the inspection started, and, when files are left out of its room, where
-/// their names stand.
-pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 10;
+/// their names stand. (This too had taken 10 on its own branch.)
+pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 11;
 
 /// H5: the sampling temperature asked for on every pass that decides WHICH findings exist (the
 /// scan passes, batch or not, the alternatives choice, calibration and the deep security pass).

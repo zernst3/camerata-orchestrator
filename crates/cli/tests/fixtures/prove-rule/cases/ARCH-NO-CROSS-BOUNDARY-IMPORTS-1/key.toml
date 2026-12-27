@@ -7,12 +7,14 @@ id = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
 
 # The rule's text: "The fault is an import that this statement forbids", where the statement may be
 # "the configuration of a tool that checks imports (dependency-cruiser, Import Linter, ArchUnit)".
-# It names no severity. Import Linter 2.18 breaks its contract on one side and keeps it on the other.
+# And: "It is low." Import Linter 2.18 breaks its contract on one side and keeps it on the other.
 [[case]]
 id = "invoices-read-the-inside-of-visits"
 rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
 note = "The contract in pyproject.toml forbids the invoices to import the records of the visits, and invoices.py takes its rows from there instead of from the api module."
 places = [
     { file = "dovecote-vets/dovecote/invoices.py", marker = "from .visits.records import treatments_between" },

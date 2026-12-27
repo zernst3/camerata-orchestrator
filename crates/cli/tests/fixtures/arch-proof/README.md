@@ -20,8 +20,8 @@ only when its planted cases are found in three real runs out of three and its tw
   questions of the comparison (#1776). Written by hand on December 23, 2026, for the same purpose.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
-- `twin-notes.md`: what the walk of each twin with every architecture rule found outside the
-  key's rules, with the reason it stays.
+- `twin-notes.md`: what the walk of each twin with every architecture rule, and since December 27,
+  2026 with every rule of the library, found outside the key's rules, with the reason it stays.
 - `shapes-to-plant.txt`: the shapes each rule still lacks (six shapes of each fault) and the
   planted cases payments, sign in and the app against its server still lack (twelve each). It
   must match the keys exactly and may only shrink.
@@ -38,6 +38,10 @@ together with their planted cases. They cover the 21 rules below and `ARCH-APP-D
 The answers of these 21 rules for `acme-arch-shop` were written by hand on December 22, 2026, together with their
 planted cases. No model was run for them, and none of them has had a real run yet:
 `ARCH-BOUNDED-WORK-1`, `ARCH-CANCEL-ABANDONED-WORK-1`, `ARCH-DESTRUCTIVE-MIGRATION-1`, `ARCH-FAILED-CALL-HANDLED-1`, `ARCH-GENERATED-CODE-1`, `ARCH-GRACEFUL-SHUTDOWN-1`, `ARCH-MAIN-PATH-COMPLETE-1`, `ARCH-MISSING-VALUE-1`, `ARCH-NO-BLOCKING-IN-ASYNC-1`, `ARCH-NO-SURPRISE-MUTATION-1`, `ARCH-NO-TEST-BRANCH-1`, `ARCH-OBSERVABILITY-LOG-LEVELS-1`, `ARCH-OUTBOUND-ADDRESS-CHECKED-1`, `ARCH-PATH-STAYS-IN-FOLDER-1`, `ARCH-PAYMENT-MATCHES-ORDER-1`, `ARCH-PRIVILEGED-FIELD-WRITE-1`, `ARCH-READ-NEEDED-COLUMNS-1`, `ARCH-REQUEST-DATA-ISOLATION-1`, `ARCH-REQUEST-LIMITS-1`, `ARCH-TYPES-SAY-WHAT-1`, `ARCH-WORKFLOW-ONE-PATH-1`.
+
+The answers for `ARCH-DEPENDENCY-VERSIONS-FIXED-1` and `ARCH-MESSAGE-RECIPIENT-FIXED-1` in all four files were
+written by hand on December 27, 2026, together with their planted cases. No model was run for them, and none of
+them has had a real run yet.
 
 No commit or file says that the older answers come from a model either, so count none of the
 answers here as a run.

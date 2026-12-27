@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-COMMAND-INJECTION-1"
 
-# The rule's text: "Whoever controls the value can run their own commands on the server, which is high
-# or critical."
+# The rule's text: "Whoever controls the value can run their own commands on the server, which is
+# critical when anyone can send the value, also after signing up by themselves, and high when only
+# staff or invited people can." The archive invites its volunteers.
 [[case]]
 id = "title-of-a-clip-read-by-the-shell"
 rule = "SEC-NO-COMMAND-INJECTION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The title that a volunteer types stands in double quotes in a command line that a shell reads. A title with $(...) or a quote runs a command of its own."
 places = [{ file = "attic-voices/archive/main.py", marker = "def cut_clip(", span = 24 }]
 twin = [{ file = "attic-voices/archive/main.py", marker = "f\"title={clip.title}\"" }]

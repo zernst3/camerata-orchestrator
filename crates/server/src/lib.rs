@@ -141,6 +141,7 @@ pub mod machine_files;
 pub mod more_ends;
 mod native_units;
 pub mod network_wait;
+pub mod note_only;
 pub mod notify;
 pub mod onboard;
 mod one_speaker;
@@ -159,6 +160,7 @@ pub mod project_inspections;
 /// Delimiting client content for a model with a per-run random token (prompt-injection defense).
 pub mod prompt_frame;
 pub mod provider;
+pub(crate) mod rated_text;
 pub mod reconcile;
 pub mod reinspection;
 /// Inspection findings become units of work (roadmap 2c): the plan and create routes, the
@@ -6591,3 +6593,6 @@ mod body_limit_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod severity_reach_tests;

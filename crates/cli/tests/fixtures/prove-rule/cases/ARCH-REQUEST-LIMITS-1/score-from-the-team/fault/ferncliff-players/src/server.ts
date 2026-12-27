@@ -56,7 +56,10 @@ app.use(helmet());
 const auditionLimit = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: "draft-8" });
 const byId = z.object({ id: z.uuid() });
 
-/** Lets a request pass when it carries the session of somebody on the theatre's team. */
+/**
+ * Lets a request pass when it carries the session of somebody on the theatre's team. The office makes
+ * their accounts.
+ */
 async function teamOnly(req: Request, res: Response, next: NextFunction) {
   const [scheme, token] = (req.get("authorization") ?? "").split(" ");
   if (scheme === "Bearer" && token) {

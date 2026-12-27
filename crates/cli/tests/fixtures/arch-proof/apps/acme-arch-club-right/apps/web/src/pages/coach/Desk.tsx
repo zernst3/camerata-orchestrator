@@ -35,6 +35,7 @@ function CheckIn() {
     setCard("");
   });
   const arrive = useAction(async (person: Visitor, courseId: string) => {
+    setMessage(null);
     const answer = await api.post<{ first: boolean }>("/checkin/arrived", { courseId, memberId: person.id });
     setMessage(answer.first ? `${person.name} is in.` : `${person.name} was here before.`);
     setVisitor(null);

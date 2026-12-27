@@ -160,6 +160,15 @@ pub fn rule_pairs(rules: &[AuditRule]) -> Vec<(String, String)> {
 pub enum Scope {
     /// A recognized single programming language — audit only that language's files.
     Language(&'static str),
+    /// A rule whose id names one language and that the library offers further than that
+    /// ([`LANGUAGE_ROUTES`]): audit the files of each of these languages and the admitted text of
+    /// `kinds`.
+    Languages {
+        /// The languages, the one the id names first.
+        languages: &'static [&'static str],
+        /// The admitted text kinds the rule is judged against as well.
+        kinds: TextKinds,
+    },
     /// The rule declares `applies_to`: audit the files that scope matches. `language` is the
     /// id-prefix language when the rule also has one (both must hold).
     Declared {
@@ -190,6 +199,8 @@ impl TextKinds {
     const BUILD: TextKinds = TextKinds(2);
     const DOCS: TextKinds = TextKinds(4);
     const STYLES: TextKinds = TextKinds(8);
+    const MARKUP_AND_DOCS: TextKinds = TextKinds(1 | 4);
+    const BUILD_AND_DOCS: TextKinds = TextKinds(2 | 4);
     const EVERY: TextKinds = TextKinds(15);
 
     /// Whether `kind` is in the set.
@@ -215,6 +226,10 @@ impl TextKinds {
 ///   every CI/CD rule).
 /// * Markdown: the instruction-to-an-AI-reviewer rule as well, since a README is where one is
 ///   planted. CSS: secrets only.
+/// * Rules that judge what a document, a template or a build runner itself says: the examples in a
+///   README, a privacy notice, a pull request template, a page written as HTML, the test and deploy
+///   commands of a Makefile. Such a rule compares that text with the code, or the text is the thing
+///   it judges.
 const TEXT_ROUTES: &[(&str, TextKinds)] = &[
     ("SEC-NO-HARDCODED-SECRETS-1", TextKinds::EVERY),
     ("SEC-NO-PRIVATE-KEY-1", TextKinds::EVERY),
@@ -238,6 +253,48 @@ const TEXT_ROUTES: &[(&str, TextKinds)] = &[
     ("CICD-PRIVILEGED-DEPLOY-GATE-1", TextKinds::BUILD),
     ("CICD-SECRETS-VIA-SECRETS-STORE-1", TextKinds::BUILD),
     ("CICD-SEMGREP-SECURITY-SCAN-1", TextKinds::BUILD),
+    // Its text names scripts and documents that send people to the console.
+    ("ARCH-IAC-1", TextKinds::BUILD_AND_DOCS),
+    ("ARCH-TRIGGER-ENV-1", TextKinds::BUILD),
+    ("ARCH-TRUNK-SYNC-1", TextKinds::BUILD_AND_DOCS),
+    ("AI-APP-NO-DANGEROUS-SETTINGS-1", TextKinds::BUILD),
+    ("TESTING-FILES-FOUND-1", TextKinds::BUILD),
+    ("TESTING-DOC-EXAMPLES-RUN-1", TextKinds::DOCS),
+    ("PROC-PR-CONCURRENCY-1", TextKinds::DOCS),
+    // The written import rule of a repository often stands in a document.
+    ("ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", TextKinds::DOCS),
+    (
+        "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
+        TextKinds::MARKUP_AND_DOCS,
+    ),
+    // Also its privacy page, which shows whether visitors under an opt-in law come.
+    ("UI-CONSENT-GATED-1", TextKinds::MARKUP_AND_DOCS),
+    ("UI-DOWNLOAD-NEEDED-CODE-1", TextKinds::MARKUP),
+    ("UI-PUBLIC-PAGES-IN-HTML-1", TextKinds::MARKUP),
+    // Angular writes its lists in `.html` templates.
+    ("UI-STABLE-LIST-KEYS-1", TextKinds::MARKUP),
+];
+
+/// The rules whose id names one language and that have to be judged against more than its source
+/// files, with the languages and the text kinds. `extra_domains` offers a rule to an app of another
+/// language; without a line here none of that app's files would be sent to it.
+const LANGUAGE_ROUTES: &[(&str, &[&str], TextKinds)] = &[
+    (
+        "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
+        &["web", "python"],
+        TextKinds::NONE,
+    ),
+    (
+        "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1",
+        &["web", "python"],
+        TextKinds::NONE,
+    ),
+    // An Angular template in a file of its own is HTML.
+    (
+        "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
+        &["web"],
+        TextKinds::MARKUP,
+    ),
 ];
 
 /// The kinds of admitted text `rule_id` is judged against, from [`TEXT_ROUTES`].
@@ -275,6 +332,15 @@ fn file_language(path: &str) -> Option<&'static str> {
 /// process, or unknown) is [`Scope::All`] so it audits every file. Ignores `applies_to`; see
 /// [`scope_of`] for the full classification.
 pub fn rule_scope(rule_id: &str) -> Scope {
+    if let Some((_, languages, kinds)) = LANGUAGE_ROUTES
+        .iter()
+        .find(|(id, _, _)| id.eq_ignore_ascii_case(rule_id))
+    {
+        return Scope::Languages {
+            languages,
+            kinds: *kinds,
+        };
+    }
     if let Some(language) = camerata_rules::rule_names::language_of(rule_id) {
         return Scope::Language(language);
     }
@@ -347,6 +413,11 @@ pub fn file_in_scope(path: &str, content: &str, scope: &Scope) -> bool {
         Scope::All => kind.is_none(),
         Scope::AllWith(kinds) => kind.is_none_or(|k| kinds.contains(k)),
         Scope::Language(lang) => file_language(path).is_some_and(|f| language_covers(lang, f)),
+        Scope::Languages { languages, kinds } => {
+            kind.is_some_and(|k| kinds.contains(k))
+                || file_language(path)
+                    .is_some_and(|f| languages.iter().any(|lang| language_covers(lang, f)))
+        }
         Scope::Declared {
             language,
             applies,
@@ -400,10 +471,18 @@ fn scope_takes_manifest(scope_lang: &str, manifest_lang: &str) -> bool {
         || (manifest_lang == JVM_SCOPE && matches!(scope_lang, "java" | "kotlin"))
 }
 
+/// Whether `scope` goes by language, so that it also takes the manifests of its languages.
+fn takes_manifests(scope: &Scope) -> bool {
+    matches!(scope, Scope::Language(_) | Scope::Languages { .. })
+}
+
 /// Whether `path` is a manifest the language scope `scope` takes.
 fn is_scope_manifest(path: &str, scope: &Scope) -> bool {
     match (scope, manifest_language(path)) {
         (Scope::Language(lang), Some(manifest)) => scope_takes_manifest(lang, manifest),
+        (Scope::Languages { languages, .. }, Some(manifest)) => languages
+            .iter()
+            .any(|lang| scope_takes_manifest(lang, manifest)),
         _ => false,
     }
 }
@@ -420,7 +499,7 @@ pub fn files_in_scope(files: &[(String, String)], scope: &Scope) -> Vec<(String,
         .filter(|(p, c)| file_in_scope(p, c, scope))
         .cloned()
         .collect();
-    if matches!(scope, Scope::Language(_)) && !covered.is_empty() {
+    if takes_manifests(scope) && !covered.is_empty() {
         return files
             .iter()
             .filter(|(p, c)| file_in_scope(p, c, scope) || is_scope_manifest(p, scope))
@@ -438,7 +517,7 @@ pub fn files_for_rule<'a>(
 ) -> Vec<&'a (String, String)> {
     let scope = scope_of(rule, applies_to_routing);
     let language_hit = files.iter().any(|(p, c)| file_in_scope(p, c, &scope));
-    let with_manifests = matches!(scope, Scope::Language(_)) && language_hit;
+    let with_manifests = takes_manifests(&scope) && language_hit;
     files
         .iter()
         .filter(|(p, c)| {
@@ -503,6 +582,9 @@ pub fn plan_routes(
         // for declared scopes, "2" for All (last).
         let key = match &scope {
             Scope::Language(l) => format!("0:{l}"),
+            Scope::Languages { languages, kinds } => {
+                format!("0:{}:{}", languages.join("+"), kinds.0)
+            }
             Scope::Declared {
                 language,
                 applies,

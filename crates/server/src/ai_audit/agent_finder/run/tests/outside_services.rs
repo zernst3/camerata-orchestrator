@@ -92,7 +92,7 @@ async fn the_eleven_rules_together_stay_short_enough_to_send_with_every_part() {
             "{name}: the eleven {ours} of {whole} characters, {} rules",
             armed.len()
         );
-        assert!(ours <= 27_500, "{name}: {ours} characters");
+        assert!(ours <= 28_400, "{name}: {ours} characters");
     }
 }
 

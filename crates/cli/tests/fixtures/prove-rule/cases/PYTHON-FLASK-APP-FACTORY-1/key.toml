@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "PYTHON-FLASK-APP-FACTORY-1"
 
-# The rule's text: "Only a mix in one service is worth a note: `create_app()` builds the app that is
-# served, and a second `Flask(__name__)` object in the same service carries routes of its own." It names
-# no severity, so the key states none.
+# The rule's text: "Only a mix in one service is a fault, and it is medium: `create_app()` builds the app
+# that is served, and a second `Flask(__name__)` object in the same service carries routes of its own."
 [[case]]
 id = "exports-on-a-second-app"
 rule = "PYTHON-FLASK-APP-FACTORY-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The start command serves the app of create_app(). The two tables for the bookkeeper hang on another app object, so their addresses don't exist there."
 places = [
     { file = "copperleaf-roastery/roastery/exports.py", marker = "app = Flask(__name__)", span = 3 },

@@ -158,6 +158,7 @@ app.post("/password", fewTries, async (req, res) => {
   res.json({ status: "changed" });
 });
 
+/** What was recorded at the concerts in the town hall, which are free and open to everyone. */
 app.get("/recordings", async (req, res) => {
   const me = await player(req);
   if (!me) {
@@ -165,15 +166,14 @@ app.get("/recordings", async (req, res) => {
     return;
   }
   const found = await pool.query(
-    `SELECT r.id, p.title, r.rehearsed_on::text, r.minutes
+    `SELECT r.id, p.title, r.played_on::text, r.minutes
        FROM recordings r JOIN pieces p ON p.id = r.piece_id
-      WHERE r.player_id = $1 ORDER BY r.rehearsed_on DESC, r.id LIMIT 100`,
-    [me.id],
+      ORDER BY r.played_on DESC, r.id LIMIT 100`,
   );
   res.json({ recordings: found.rows });
 });
 
-/** A link for a teacher or a friend, who listens to this one recording without an account. */
+/** A link for somebody who missed a concert. It plays this one recording without an account. */
 app.post("/recordings/:id/links", async (req, res) => {
   const me = await player(req);
   const id = uuid.safeParse(req.params.id);
@@ -184,8 +184,8 @@ app.post("/recordings/:id/links", async (req, res) => {
   const link = randomBytes(32).toString("base64url");
   const kept = await pool.query(
     `INSERT INTO listening_links (token_hash, recording_id, expires_at)
-     SELECT $1, id, now() + interval '30 days' FROM recordings WHERE id = $2 AND player_id = $3`,
-    [hashOf(link), id.data, me.id],
+     SELECT $1, id, now() + interval '30 days' FROM recordings WHERE id = $2`,
+    [hashOf(link), id.data],
   );
   if (kept.rowCount === 0) {
     res.status(404).json({ problem: "recording" });

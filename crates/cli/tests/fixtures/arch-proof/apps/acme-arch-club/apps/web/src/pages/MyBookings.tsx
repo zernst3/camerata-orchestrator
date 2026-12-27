@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { BringFriend } from "../components/BringFriend";
 import { NoteForm } from "../components/NoteForm";
 import { Problem } from "../components/Problem";
 import { useAction } from "../lib/useAction";
@@ -102,6 +103,7 @@ function BookingCard({ booking, onChange }: { booking: Booking; onChange: () => 
           Change the note
         </button>
       )}
+      {isAhead && (booking.status === "reserved" || booking.status === "paid") && <BringFriend booking={booking} />}
       <button type="button" className="plain" onClick={() => navigate(`/courses/${booking.course_id}`)}>
         See the course
       </button>

@@ -8,6 +8,7 @@ export type Email = {
   to: string;
   subject: string;
   html: string;
+  replyTo?: string;
 };
 
 async function postbird(path: string, body: unknown, idempotencyKey?: string) {

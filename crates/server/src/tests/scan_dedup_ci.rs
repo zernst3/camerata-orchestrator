@@ -697,13 +697,14 @@ fn w3_taint_rules_ground_to_the_right_corpus_rule() {
     }
 }
 
-/// `is_observability_convention_class` matches ONLY the `ARCH-OBSERVABILITY-` prefix —
-/// the three real corpus ids match, a near-miss (different prefix, or the prefix as a
-/// SUBSTRING rather than a true prefix) does not, and an empty string does not panic.
+/// `is_observability_convention_class` matches ONLY the rules on how an app logs: their real
+/// corpus ids match, a near-miss (different prefix, or the prefix as a SUBSTRING rather than a
+/// true prefix) does not, nor does the rule on dropped errors, whose text goes up to medium, and an
+/// empty string does not panic.
 #[test]
-fn observability_convention_class_matches_only_its_own_prefix() {
+fn observability_convention_class_matches_only_the_rules_on_logging() {
     for id in [
-        "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
+        "ARCH-OBSERVABILITY-LOG-LEVELS-1",
         "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1",
         "ARCH-OBSERVABILITY-CORRELATION-ID-1",
     ] {
@@ -716,6 +717,7 @@ fn observability_convention_class_matches_only_its_own_prefix() {
         "ARCH-NO-PAN-STORAGE-1",
         "SEC-NO-SENSITIVE-DATA-IN-LOGS-1",
         "GO-LOGGING-STRUCTURED-1",
+        "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
         "SOME-ARCH-OBSERVABILITY-LOOKALIKE-1", // prefix as a substring, not a true prefix
         "",
     ] {

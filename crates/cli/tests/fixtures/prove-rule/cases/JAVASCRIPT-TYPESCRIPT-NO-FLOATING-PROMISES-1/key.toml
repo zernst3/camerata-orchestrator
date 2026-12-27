@@ -5,12 +5,16 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1"
 
-# The rule's text names no severity, so the case expects none.
+# The rule's text: "It is high when nobody waits for a save, a payment or a deletion and nothing
+# handles its failure or when the failure of started work can end a server process". Both are true
+# of this save.
 [[case]]
 id = "skipped-week-saved-by-nobody-waiting"
 rule = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The skipped delivery is written with no await. The answer says saved while the write is still under way, and when it fails the process ends."
 places = [{ file = "hedgerow-veg-boxes/src/server.ts", marker = "  skipDay(subscriber.boxId, body.data.day);", span = 2 }]
 twin = [{ file = "hedgerow-veg-boxes/src/server.ts", marker = "await skipDay(subscriber.boxId, body.data.day);" }]

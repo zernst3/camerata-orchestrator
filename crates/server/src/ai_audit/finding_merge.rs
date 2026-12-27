@@ -153,10 +153,13 @@ pub(crate) fn asserted_rank(f: &Finding) -> u8 {
 ///   make different statements (a fact the checker stands behind, and one it only flags for a
 ///   human), and fusing them either hides the asserted defect beneath a held primary or
 ///   launders the held one into an assertion. Firebase review, 2026-10-25 (owner call: an
-///   asserted finding is never fused into, or ranked beneath, a held row);
+///   asserted finding is never fused into, or ranked beneath, a held row). The one exception is the
+///   engine's own row about a place that is always wrong: it only asks because nobody looked at the
+///   place, so it gives way to an asserted row of the same rule on the same line, which stays
+///   asserted ([`crate::conventions::gives_way_to`]);
 /// - two actionable rows (Defect/Deviation/legacy-unspecified) otherwise merge exactly as before.
 pub(crate) fn kinds_merge_compatible(a: &Finding, b: &Finding) -> bool {
-    if is_held_row(a) != is_held_row(b) {
+    if is_held_row(a) != is_held_row(b) && !crate::conventions::gives_way_to(a, b) {
         return false;
     }
     let a_informational = kind_actionability_rank(a) == 0;

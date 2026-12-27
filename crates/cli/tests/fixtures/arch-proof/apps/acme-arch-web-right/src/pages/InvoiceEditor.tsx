@@ -5,10 +5,14 @@ import type { InvoiceLine } from "../types";
 
 const MAX_DISCOUNT = 20;
 
+// A new line has no id until it is saved, so each row gets a key of its own when it is made.
+type EditedLine = InvoiceLine & { key: string };
+const withKey = (line: InvoiceLine): EditedLine => ({ ...line, key: crypto.randomUUID() });
+
 export function InvoiceEditor() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const [lines, setLines] = useState<InvoiceLine[]>([]);
+  const [lines, setLines] = useState<EditedLine[]>([]);
   const [discount, setDiscount] = useState(0);
   const [dueOn, setDueOn] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +27,7 @@ export function InvoiceEditor() {
     getInvoice(id)
       .then(({ invoice }) => {
         if (!current) return;
-        setLines(invoice.lines);
+        setLines(invoice.lines.map(withKey));
         setDiscount(Number(invoice.discount_percent));
         setDueOn(invoice.due_on.slice(0, 10));
         setLoaded(true);
@@ -42,8 +46,9 @@ export function InvoiceEditor() {
     }
     if (saving) return;
     setSaving(true);
+    setError(null);
     try {
-      await saveInvoice(id, { lines, discountPercent: discount, dueOn });
+      await saveInvoice(id, { lines: lines.map(({ key: _key, ...line }) => line), discountPercent: discount, dueOn });
       navigate(`/invoices/${id}`);
     } catch (e) {
       setError((e as Error).message);
@@ -62,7 +67,7 @@ export function InvoiceEditor() {
     <form onSubmit={save}>
       <h1>Edit invoice</h1>
       {lines.map((line, n) => (
-        <div key={line.id ?? n}>
+        <div key={line.key}>
           <input value={line.description} onChange={(e) => setLine(n, { description: e.target.value })} />
           <input
             type="number"
@@ -84,7 +89,10 @@ export function InvoiceEditor() {
           </button>
         </div>
       ))}
-      <button type="button" onClick={() => setLines([...lines, { description: "", quantity: 1, unit_cents: 0 }])}>
+      <button
+        type="button"
+        onClick={() => setLines([...lines, withKey({ description: "", quantity: 1, unit_cents: 0 })])}
+      >
         Add a line
       </button>
       <label>

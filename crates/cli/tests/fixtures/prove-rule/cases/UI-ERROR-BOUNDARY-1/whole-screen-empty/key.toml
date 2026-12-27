@@ -6,15 +6,17 @@ twin = "right"
 id = "UI-ERROR-BOUNDARY-1"
 
 # The rule's text: "medium when the screen goes blank and low when a page that is built into the
-# framework replaces the app, as in Next.js". The same routes as in the other case, but under
-# `<BrowserRouter>`, which catches nothing, so React takes the whole app off the screen.
-# The rule places the finding at the file that starts the app, so the place is that whole file.
+# framework replaces the app, as in Next.js or in a React Router app made with
+# `createBrowserRouter`". The same routes as in the other case, but under `<BrowserRouter>`, which
+# catches nothing, so React takes the whole app off the screen. The rule places the finding at the
+# file that starts the app, so the place is that whole file.
 [[case]]
 id = "app-without-any-boundary"
 rule = "UI-ERROR-BOUNDARY-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "Nothing catches an error while the pages are drawn, so one missing value leaves an empty screen."
 places = [{ file = "quillback-marina/src/main.tsx", marker = "import { StrictMode } from \"react\";", span = 42 }]
 twin = [{ file = "quillback-marina/src/main.tsx", marker = "errorElement={", span = 8 }]

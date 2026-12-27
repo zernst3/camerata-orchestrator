@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { many, one, run } from "../db.js";
+import { passAlong } from "../lib/pass-along.js";
 import { found } from "../lib/refusal.js";
 import { memberOf, requireRole } from "../middleware/session.js";
 
@@ -41,6 +42,16 @@ coachRoutes.get("/:id/portrait", async (req, res) => {
     "There is no picture.",
   );
   res.set("Cache-Control", "private, max-age=3600").type(coach.portrait_type ?? "image/jpeg").send(coach.portrait);
+});
+
+/** The form "Tell a friend" on the page of a coach. */
+coachRoutes.post("/:id/tell", async (req, res) => {
+  const coach = found(
+    await one("select id, name from members where id = $1 and role = 'coach'", [Id.parse(req.params.id)]),
+    "This coach does not exist.",
+  );
+  await passAlong(req.body, { title: coach.name, path: `/coaches/${coach.id}` });
+  res.status(204).end();
 });
 
 coachRoutes.put("/me", requireRole("coach"), async (req, res) => {

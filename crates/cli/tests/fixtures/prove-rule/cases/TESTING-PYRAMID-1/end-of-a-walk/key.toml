@@ -5,14 +5,17 @@ twin = "right"
 [[rule]]
 id = "TESTING-PYRAMID-1"
 
-# The rule's text: "This second fault is medium when the check that no test runs is a login check or a
-# check of rights, and low when it is a check of the input." Here it is the check that only wardens may do this.
+# The rule's text: "This second fault is medium when the check that no test runs is a login check or
+# a check of rights, and low when it is a check of the input." Here it is the check that only
+# wardens may do this. The refused request without a session doesn't test it: "a refused login
+# doesn't test the check of rights behind it".
 [[case]]
 id = "warden-check-that-no-test-runs"
 rule = "TESTING-PYRAMID-1"
 expect = "finding"
 shape = "split over files"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The check of the warden is a dependency of the route. Every test calls the function behind it, so nobody notices when the check is gone."
 places = [
     { file = "highfell-walks/walks/api.py", marker = "def warden(member: SignedIn) -> Member:", span = 4 },

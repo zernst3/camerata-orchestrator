@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-READ-NEEDED-COLUMNS-1"
 
-# The rule's text: "It is medium when the column holds files, pictures or vectors, or whole documents
-# on a page that is opened often, and low otherwise." Here it is a long text on a page for the yearly
-# talk with the insurer.
+# The rule's text: "It is medium when the column holds files, pictures or vectors, or whole
+# documents on a page for customers or on the first page of the app, and low otherwise." Here it is
+# a long text on a page of the staff for the yearly talk with the insurer.
 [[case]]
 id = "insurance-list-with-the-long-texts"
 rule = "ARCH-READ-NEEDED-COLUMNS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The list for the insurer loads what is known about earlier owners, often several pages, with each of 50 rows. The page never shows it."
 places = [

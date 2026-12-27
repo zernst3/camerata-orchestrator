@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-EXACT-DECIMALS-1"
 
-# The rule's text: "A column that holds money that is charged, paid, owed or summed in such a type is
-# high at least." Here the cost of a trip is owed and summed. The text names no other severity.
+# The rule's text: "It is high when a column keeps money that is charged, paid, owed or summed as
+# a floating-point number". Here the cost of a trip is owed and summed.
 [[case]]
 id = "cost-of-a-trip-as-a-float"
 rule = "ARCH-EXACT-DECIMALS-1"
 expect = "finding"
 shape = "split over files"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The cost of a trip is computed and stored as a floating-point number and summed for the month that a member owes. The trips on the page and the sum that is collected can differ by a cent."
 places = [
     { file = "millbrook-wheels/sharing/models.py", marker = "cost = models.FloatField(null=True, blank=True)" },

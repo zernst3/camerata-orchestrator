@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import { isScheduledCall } from "@/lib/cron";
+import { env } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 // Each night: how many units each product sold, kept on the product for sorting. The database
 // works it out for every product in one statement.
 export async function GET(request: Request) {
-  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isScheduledCall(request, env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

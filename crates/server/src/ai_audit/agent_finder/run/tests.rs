@@ -264,6 +264,7 @@ mod named_faults;
 mod named_faults_and_other_rows;
 mod names_left_out;
 mod no_convention;
+mod note_only;
 mod one_piece;
 mod one_row;
 mod outside_services;

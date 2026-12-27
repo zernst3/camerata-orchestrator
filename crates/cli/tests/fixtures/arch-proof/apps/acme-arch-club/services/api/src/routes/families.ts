@@ -80,7 +80,13 @@ familyRoutes.patch("/", async (req, res) => {
 
 /** A payer asks somebody in, as a second payer or as a child. */
 familyRoutes.post("/invitations", async (req, res) => {
-  const wish = z.object({ email: z.string().trim().toLowerCase().email().max(200), part: Part }).parse(req.body);
+  const wish = z
+    .object({
+      email: z.string().trim().toLowerCase().email().max(200),
+      part: Part,
+      words: z.string().trim().max(1_000).default(""),
+    })
+    .parse(req.body);
   const me = memberOf(res);
   const place = await payerPlaceOf(me.id);
   await together(async (tx) => {
@@ -94,7 +100,7 @@ familyRoutes.post("/invitations", async (req, res) => {
       {
         to: wish.email,
         subject: `${me.name} asks you into a family account`,
-        body: "Sign in and open the page My family to say yes or no.",
+        body: `${wish.words}\n\nSign in and open the page My family to say yes or no.`,
       },
       tx,
     );

@@ -332,6 +332,7 @@ fn followed_way(path: &str) -> Finding {
             standard_source: None,
             differs_from_default: None,
             other_places: 0,
+            open_places: 0,
             checked_places: Some(5),
         })),
         ..Finding::default()

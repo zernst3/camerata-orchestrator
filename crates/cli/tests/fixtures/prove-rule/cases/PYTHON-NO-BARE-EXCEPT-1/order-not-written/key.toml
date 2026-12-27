@@ -6,8 +6,9 @@ twin = "right"
 id = "PYTHON-NO-BARE-EXCEPT-1"
 
 # The rule's text, on a broad `except` around a step that the action needs, after which the code goes on
-# as if the step had worked: "This third fault is high when a payment or an order is lost for good that
-# way, medium when the app then does the wrong thing and low otherwise." Here the order is lost.
+# as if the step had worked: "This third fault is high when a payment, an order or what a customer
+# entered is lost for good that way, medium when the app or a person then acts on the wrong answer
+# [...] and low when only the screen is wrong until the next visit." Here the order is lost.
 [[case]]
 id = "bread-order-confirmed-and-lost"
 rule = "PYTHON-NO-BARE-EXCEPT-1"

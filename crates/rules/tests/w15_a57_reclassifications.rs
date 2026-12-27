@@ -32,7 +32,7 @@
 //! out of 19; these two are measured the same way rather than assumed.
 //!
 //! Severity is deliberately NOT asserted here beyond the one ceiling the owner explicitly
-//! capped — see `silent_failure_rule_keeps_its_owner_directed_low_ceiling`.
+//! capped — see `silent_failure_rule_is_limited_to_medium_by_the_owner`.
 //!
 //! The behavioral half of this change (that the rule now REPORTS instead of recording a
 //! convention) is proved end-to-end against the real `audit_repo` in
@@ -130,35 +130,38 @@ async fn req_w15_silent_failure_is_defect_kind_with_the_discard_option_flagged()
     assert_exactly_one_violates_on(r, SILENT_FAILURE_DEGENERATE_OPTION);
 }
 
-/// req_w15: the owner's explicit `max_severity = "low"` ceiling on
-/// `ARCH-OBSERVABILITY-SILENT-FAILURE-1` SURVIVES the reclassification to `defect`.
+/// req_w15: `ARCH-OBSERVABILITY-SILENT-FAILURE-1` is limited to `medium`, by the owner's decision
+/// of December 2026.
 ///
-/// This test exists because the reclassification is exactly the moment someone would "fix" the
-/// ceiling for consistency. They must not. The cap is an owner directive transcribed from the
-/// rule's own prose ("deliberately CAPPED LOW (owner directive)"), and the owner's stated
-/// reasoning for the reclassification was that `low` is the correct VOLUME CONTROL for a fault
-/// this common. Severity and kind are orthogonal (`RuleKind` classifies how a rule's
-/// alternatives relate to its requirement; `max_severity` bounds how loud a finding may be), so
-/// a low-severity defect is coherent and intended, not a contradiction to be resolved.
+/// The limit was `low` before: a fault this common would be too loud above it. The owner raised it
+/// for the one case that costs somebody something, a save, a payment or a deletion that fails
+/// without a trace. The rule's text says which case is medium and that all others are low, so both
+/// are checked here together. Severity and kind are two questions, so a rule for faults may stay
+/// this low.
 ///
-/// `min_severity` and `deviation_ceiling` are asserted alongside it as ABSENT, so that
-/// "preserve the ceiling" cannot be satisfied by adding a compensating floor elsewhere.
+/// `min_severity` and `deviation_ceiling` are asserted alongside it as ABSENT, so that the limit
+/// can't be raised further by a floor elsewhere.
 #[tokio::test]
-async fn req_w15_silent_failure_rule_keeps_its_owner_directed_low_ceiling() {
+async fn req_w15_silent_failure_rule_is_limited_to_medium_by_the_owner() {
     let Some(set) = corpus().await else {
         return;
     };
     let r = rule(&set, SILENT_FAILURE);
     assert_eq!(
         r.max_severity.as_deref(),
-        Some("low"),
-        "{SILENT_FAILURE}'s `max_severity` is an explicit owner directive and must stay `low` \
-         through the `defect` reclassification — a low-severity defect is coherent"
+        Some("medium"),
+        "{SILENT_FAILURE} is limited to medium by the owner's decision"
+    );
+    assert!(
+        r.options.iter().any(|o| o.directive.contains(
+            "It is medium when a save, a payment or a deletion fails that way, and low otherwise."
+        )),
+        "the text of {SILENT_FAILURE} must say what is medium, or the raised limit makes all louder"
     );
     assert_eq!(
         r.min_severity, None,
         "{SILENT_FAILURE} must not gain a severity FLOOR — that would reintroduce through the \
-         back door the volume the `low` ceiling exists to suppress"
+         back door the volume that the ceiling holds down"
     );
     assert_eq!(
         r.deviation_ceiling, None,

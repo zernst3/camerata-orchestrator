@@ -1,5 +1,5 @@
 id = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
-version = 8
+version = 9
 title = "Actions by outside publishers are fixed to one commit, in the workflow or by its lockfile"
 domain = "ci-cd"
 layer = "universal"
@@ -51,6 +51,8 @@ An action or a reusable workflow by an outside publisher is fixed to one commit:
 can put other code behind it, and it runs with the secrets and the token of the job. The harm is
 greatest in a job that deploys, publishes or holds secrets. Several such lines in one repository are one
 problem and not one for each line.
+It is high when the job can read secrets, has a token that can write or builds or deploys what goes
+live, and medium otherwise.
 These are correct and not a fault: a full commit id with no version comment; no tool that proposes
 updates; a tag in a workflow that the lockfile lists; actions of the platform itself (`actions/*`,
 `github/*`) by tag; actions and workflows of the project's own organization; local ones (`./...`); a

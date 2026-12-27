@@ -1,7 +1,11 @@
 //! What one repetition shows. The compare with the key is [`crate::arch_proof::judge::judge_run`]:
 //! this module only gives it the rows of the two inspections as one run over `fault` and `right`.
 
-use camerata_server::ai_audit::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE;
+use std::rc::Rc;
+
+use camerata_server::ai_audit::agent_finder::reply::{
+    FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+};
 use camerata_server::ai_audit::{stage1_of, title_and_explanation};
 use camerata_server::engine_discard::reason_of;
 use camerata_server::junk_finding::JUNK_CONTENT_CAPTURE;
@@ -179,6 +183,10 @@ pub struct Judgement {
     /// The rows of the rule on the planted fault, held ones included.
     #[serde(default)]
     pub found: Vec<Place>,
+    /// Further places in `fault` of a problem that was found on the planted fault. The key does not
+    /// name them, and they are part of what was found.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_at: Vec<Place>,
     /// Rows of the rule where it must report nothing.
     pub wrong: Vec<Place>,
     /// Rows under other rules or under none. They decide nothing for the rule.
@@ -369,6 +377,37 @@ fn rows_of(side: &str, finding: &Finding) -> Vec<Row> {
         .collect()
 }
 
+/// Which problem of an inspection a finding tells of.
+struct Problem {
+    /// The finding's position in its report: the places of one finding are one problem.
+    finding: usize,
+    /// The number the finder gave the problem, with the part of the inspection it counts within.
+    /// Every place of one problem carries both, and grouping reads them for the same purpose.
+    id: Option<(String, String)>,
+    headline: String,
+}
+
+impl Problem {
+    fn of(finding: usize, f: &Finding) -> Self {
+        let kept = |name| f.captures.get(name).cloned();
+        Self {
+            finding,
+            id: kept(FINDER_PIECE_CAPTURE).zip(kept(FINDER_PROBLEM_CAPTURE)),
+            headline: title_and_explanation(f).0.trim().to_lowercase(),
+        }
+    }
+
+    /// Whether both tell of one problem of one report. The headline decides only when a number is
+    /// missing: two problems of the finder can have the same one.
+    fn is(&self, other: &Self) -> bool {
+        self.finding == other.finding
+            || match (&self.id, &other.id) {
+                (Some(own), Some(others)) => own == others,
+                _ => !self.headline.is_empty() && self.headline == other.headline,
+            }
+    }
+}
+
 /// A row that reports the planted fault under the rule.
 struct Hit {
     severity: String,
@@ -429,15 +468,18 @@ pub fn judge(
     };
     let of_the_rule = |r: &Row| r.rules.iter().any(|id| id == rule);
     let mut rows = Vec::new();
-    // The words of each row, in the order of `rows`.
+    // The words and the problem of each row, in the order of `rows`.
     let mut words = Vec::new();
+    let mut problems: Vec<Rc<Problem>> = Vec::new();
+    let mut found_problems: Vec<Rc<Problem>> = Vec::new();
     let mut hits = Vec::new();
     let mut found_at = Vec::new();
     let mut not_assessed_at = Vec::new();
     let mut discarded = Vec::new();
     for (side, report) in &sides {
-        for finding in &report.findings {
+        for (n, finding) in report.findings.iter().enumerate() {
             let of_finding = rows_of(side, finding);
+            let problem = Rc::new(Problem::of(n, finding));
             let filed_by = filed_by(finding, rule, report);
             let said = if of_finding.iter().any(of_the_rule) {
                 all_words(finding, filed_by)
@@ -454,6 +496,7 @@ pub fn judge(
                 .find(|r| r.is_report() && of_the_rule(r) && on(r) == "planted")
             {
                 found_at.push(place(r, rule, said.clone()));
+                found_problems.push(problem.clone());
                 hits.push(Hit {
                     severity: finding.severity.to_ascii_lowercase(),
                     shared_with: shared_with(finding, rule, filed_by),
@@ -463,6 +506,7 @@ pub fn judge(
                 });
             }
             words.extend(std::iter::repeat_n(said, of_finding.len()));
+            problems.extend(std::iter::repeat_n(problem, of_finding.len()));
             rows.extend(of_finding);
         }
         for finding in &report.discarded {
@@ -521,7 +565,7 @@ pub fn judge(
     // The compare names a wrong row by its place. Of several rows at one place each is taken once,
     // in their order, so every one keeps its own words.
     let mut taken = vec![false; input.rows.len()];
-    let mut words_at = |w: &Wrong| -> Option<Words> {
+    let mut row_of = |w: &Wrong| -> Option<usize> {
         let n = input.rows.iter().enumerate().position(|(n, r)| {
             !taken[n]
                 && r.is_report()
@@ -530,8 +574,37 @@ pub fn judge(
                 && r.severity == w.severity
         })?;
         taken[n] = true;
-        Some(words[n].clone())
+        Some(n)
     };
+    // The key names the places the fault is most likely reported at. The finder may name more
+    // places of the same problem, and they are no reports of their own. A look-alike stays wrong
+    // whatever it is reported with, since the key says that this place is right, and so does every
+    // row on `right`.
+    let (mut also_at, mut wrong_at) = (Vec::new(), Vec::new());
+    for w in wrong {
+        let n = row_of(&w);
+        let part_of_the_fault = w.app == FAULT
+            && w.at == WrongAt::Unplanted
+            && n.is_some_and(|n| found_problems.iter().any(|p| p.is(&problems[n])));
+        let place = Place {
+            words: n.map(|n| words[n].clone()),
+            side: w.app,
+            at: format!("{}:{}", w.path, w.line),
+            severity: w.severity,
+            rule: rule.to_string(),
+            on: match w.at {
+                WrongAt::Trap(_) => "look-alike",
+                WrongAt::Twin | WrongAt::Unplanted => "elsewhere",
+            }
+            .to_string(),
+        };
+        if part_of_the_fault {
+            also_at.push(place);
+        } else {
+            wrong_at.push(place);
+        }
+    }
+    let wrong = wrong_at;
     let held = hit.as_ref().and_then(|h| h.held.clone());
     let one_side = right.is_none() && !control;
     let passed = !found.is_empty() && missed.is_empty() && wrong.is_empty();
@@ -588,21 +661,8 @@ pub fn judge(
         filed_by: hit.as_ref().map(|h| h.filed_by),
         held,
         found: found_at,
-        wrong: wrong
-            .into_iter()
-            .map(|w| Place {
-                words: words_at(&w),
-                side: w.app,
-                at: format!("{}:{}", w.path, w.line),
-                severity: w.severity,
-                rule: rule.to_string(),
-                on: match w.at {
-                    WrongAt::Trap(_) => "look-alike",
-                    WrongAt::Twin | WrongAt::Unplanted => "elsewhere",
-                }
-                .to_string(),
-            })
-            .collect(),
+        also_at,
+        wrong,
         others,
         discarded,
         not_assessed: not_assessed_at,

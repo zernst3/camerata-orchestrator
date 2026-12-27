@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is medium when an action fails, is shown as failed after it was saved or a
+# whole page stays empty, and low when only a part of a page does."
 [[case]]
 id = "booking-fails-with-the-team-channel"
 rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The booking is saved and then the route waits for a line in the team's Slack channel. When Slack is down the guest sees an error for places that are taken, and a second try says that the address is already booked."
 places = [
     { file = "quill-lane-pottery/src/server.ts", marker = "await tellTheTeam(", span = 4 },

@@ -34,10 +34,22 @@ router.patch(
       if (req.body.role !== "admin" && admins.every((admin) => admin.id === req.params.id)) {
         return "last admin";
       }
-      return tx.one(
+      const before = await tx.one(
+        "select role from users where id = $1 and account_id = $2 for update",
+        [req.params.id, req.user.account_id],
+      );
+      if (!before) return null;
+      const changed = await tx.one(
         "update users set role = $1 where id = $2 and account_id = $3 returning id, email, name, role",
         [req.body.role, req.params.id, req.user.account_id],
       );
+      if (before.role !== changed.role) {
+        await tx.query(
+          "insert into role_changes (user_id, changed_by, old_role, new_role) values ($1, $2, $3, $4)",
+          [changed.id, req.user.id, before.role, changed.role],
+        );
+      }
+      return changed;
     });
     if (user === "last admin") {
       return res.status(409).json({ error: "An account needs at least one admin." });

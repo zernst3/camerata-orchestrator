@@ -1,8 +1,9 @@
-//! The two proof apps plant no fault of this kind, so both must stay silent.
+//! The two proof apps plant no fault of this kind, so every schedule must agree with its route. Their
+//! `middleware.ts` gets the addresses under `/api/` too, and that is said beside each agreement.
 
 use std::path::Path;
 
-use super::{compared, lines, SILENT};
+use super::{compared, lines};
 
 /// Every text file of a proof app, with its path in the app.
 pub(crate) fn proof_app(name: &str) -> Vec<(String, String)> {
@@ -26,7 +27,7 @@ pub(crate) fn proof_app(name: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn the_shop_and_its_twin_are_silent_and_compared() {
+fn every_schedule_of_the_shop_and_its_twin_agrees() {
     for (name, calls) in [("acme-arch-shop", 4), ("acme-arch-shop-right", 5)] {
         let files = proof_app(name);
         let files: Vec<(&str, &str)> = files
@@ -34,7 +35,13 @@ fn the_shop_and_its_twin_are_silent_and_compared() {
             .map(|(p, c)| (p.as_str(), c.as_str()))
             .collect();
         let found = compared(&files);
-        assert_eq!(lines(&found), SILENT, "{name}");
+        let said = lines(&found);
+        assert_eq!(said.len(), calls, "{name}: {said:?}");
+        for line in &said {
+            let is_remark = line.starts_with("agrees: /api/cron/")
+                && line.ends_with(": code in front of the routes may answer the address first");
+            assert!(is_remark, "{name}: {line}");
+        }
         assert_eq!((found.calls, found.agree), (calls, calls), "{name}");
     }
 }

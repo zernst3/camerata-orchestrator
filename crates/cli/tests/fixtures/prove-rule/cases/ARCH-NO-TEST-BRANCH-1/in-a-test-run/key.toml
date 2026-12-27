@@ -6,8 +6,8 @@ twin = "right"
 id = "ARCH-NO-TEST-BRANCH-1"
 
 # The rule's text: "Second, only a test run enters the branch, and there it skips or replaces a
-# payment ... so no test runs the step that customers use." and "One that only a test run enters is
-# low." pytest sets PYTEST_CURRENT_TEST itself while a test runs.
+# payment" and "One that only a test run enters is low." pytest sets PYTEST_CURRENT_TEST itself
+# while a test runs.
 [[case]]
 id = "paid-without-a-payment-under-pytest"
 rule = "ARCH-NO-TEST-BRANCH-1"

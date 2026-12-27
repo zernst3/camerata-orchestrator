@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
 
-# The rule's text: "that checks nothing, only that somebody is logged in" and "It is critical when private
-# data can be read or changed with no login, and high otherwise." Here a login is asked for.
+# The rule's text: "that checks nothing, only that somebody is logged in" and "It is critical when
+# private data can be read or changed with no login, and high otherwise." Here a login is asked for.
 [[case]]
 id = "health-form-for-every-account"
 rule = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"

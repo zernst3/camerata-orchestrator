@@ -487,7 +487,7 @@ fn is_model_name(value: &str) -> bool {
 
 /// Digits stand between the letters of a run, as in a random text (`WeatherReport2024` is a word
 /// with a number behind it), or all of it is hexadecimal with dashes, as in a UUID.
-fn looks_like_a_key(value: &str) -> bool {
+pub(crate) fn looks_like_a_key(value: &str) -> bool {
     let has = |test: fn(&u8) -> bool| value.as_bytes().iter().any(test);
     let is_hex = value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
     (is_hex && has(u8::is_ascii_alphabetic) && has(u8::is_ascii_digit))
