@@ -1,12 +1,13 @@
 //! The code of one commit: a folder that stands at it, read with the file filter of every
 //! inspection. The choice of the files and the run over them both read it here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::client_source::git;
 use crate::onboard::count::not_read_reasons;
+use crate::onboard::files::{extra_exclude_dirs, is_admissible_text, is_noise_path};
 use crate::onboard::scope::RepoScope;
 use crate::reinspection::earlier::CommitId;
 use crate::repo_path_rule::{enclosing_root, not_root_reason};
@@ -96,35 +97,46 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
         Err(why) => return Err(TreeRefused::Unreadable(why)),
     }
     let (folder, excluded) = (tree.folder.clone(), tree.excluded.clone());
-    let (walk, in_commit, not_committed, missing) = git::blocking_until_dropped(move |stop| {
+    let commit = tree.commit.clone();
+    let (walk, compared, extra_dirs) = git::blocking_until_dropped(move |stop| {
         let walk =
             crate::onboard::read_local_repo_files(&folder, &excluded).map_err(|e| e.to_string())?;
-        let (in_commit, changed) = compared_with_the_commit(&folder, stop)?;
-        // A file that is missing from the folder cannot be told by the walk.
-        let gone = |path: &&String| std::fs::symlink_metadata(folder.join(path)).is_err();
-        let missing: Vec<String> = changed.iter().filter(gone).cloned().collect();
-        Ok::<_, String>((walk, in_commit, changed, missing))
+        let compared = compared_with(&commit, &folder, stop)?;
+        Ok::<_, String>((walk, compared, extra_exclude_dirs()))
     })
     .await
     .unwrap_or_else(|why| Err(format!("reading it stopped ({why})")))
     .map_err(TreeRefused::Unreadable)?;
-    // A changed or new path counts when the inspection would read it, or a file below it.
-    let is_at = |path: &str, at: &str| {
-        path.strip_prefix(at.trim_end_matches('/'))
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    let Comparison {
+        in_commit,
+        submodules,
+        differs,
+    } = compared;
+    // A file that was read is the commit's own when the commit has it and it does not differ. What
+    // git ignores and the walk does not is in no list of differences.
+    let differs_at: HashSet<&str> = differs.iter().map(|at| at.trim_end_matches('/')).collect();
+    let own = |path: &str| {
+        let mut at = std::iter::successors(Some(path), |path| {
+            path.rsplit_once('/').map(|(folder, _)| folder)
+        });
+        in_commit.contains(path) && !at.any(|at| differs_at.contains(at))
     };
-    let mut read: Vec<String> = walk
-        .files
+    let read = walk.files.iter().map(|(path, _)| path);
+    let not_own = read.filter(|path| !own(path));
+    // A file of the commit that differs and was not read: it is gone, or something else stands in
+    // its place. It counts when an inspection would read it by its name, so a lockfile does not.
+    let by_name = |path: &str| {
+        is_admissible_text(path)
+            && !is_noise_path(path, &extra_dirs)
+            && !tree.excluded.excludes(path)
+    };
+    let lost = differs
         .iter()
-        .map(|(path, _)| path)
-        .filter(|path| not_committed.iter().any(|at| is_at(path, at)))
-        .cloned()
-        .chain(missing)
-        .collect();
-    if !read.is_empty() {
-        read.sort();
-        read.dedup();
-        return Err(TreeRefused::NotCommitted(read));
+        .filter(|path| submodules.contains(*path) || (in_commit.contains(*path) && by_name(path)));
+    let not_committed: BTreeSet<&String> = not_own.chain(lost).collect();
+    if !not_committed.is_empty() {
+        let paths = not_committed.into_iter().cloned().collect();
+        return Err(TreeRefused::NotCommitted(paths));
     }
     Ok(ReadTree {
         not_read: not_read_reasons(&walk),
@@ -133,25 +145,45 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
     })
 }
 
-/// Every file of the index, and every path of the working tree that differs from the commit, new
-/// files included. With no difference the index is the commit. A file the index hides from the
-/// status (assume-unchanged, skip-worktree) counts as different, because nothing can vouch for it.
-fn compared_with_the_commit(
+/// The commit, and what differs from it in the folder.
+struct Comparison {
+    /// Every file of the commit.
+    in_commit: HashSet<String>,
+    submodules: HashSet<String>,
+    /// Every path that differs, new files included. A file the index hides from the status
+    /// (assume-unchanged, skip-worktree) counts as different, because nothing can vouch for it.
+    differs: Vec<String>,
+}
+
+fn compared_with(
+    commit: &CommitId,
     folder: &Path,
     stop: &AtomicBool,
-) -> Result<(HashSet<String>, Vec<String>), String> {
+) -> Result<Comparison, String> {
     let failed = |e: &dyn std::fmt::Debug| format!("its changes could not be listed ({e:?})");
     let repo = git::open_trusted(folder)?;
+    // The files come from the commit and not from the index, which can lack a file that both the
+    // commit and the folder have. A name that is not text reads the way the comparison of the
+    // commits writes it.
+    let id = gix::ObjectId::from_hex(commit.as_str().as_bytes()).map_err(|e| failed(&e))?;
+    let found = repo.find_commit(id).map_err(|e| failed(&e))?;
+    let tree = found.tree_id().map_err(|e| failed(&e))?;
+    let committed = repo.index_from_tree(&tree).map_err(|e| failed(&e))?;
+    let (mut in_commit, mut submodules) = (HashSet::new(), HashSet::new());
+    for entry in committed.entries() {
+        let name = String::from_utf8_lossy(entry.path(&committed)).into_owned();
+        if entry.mode.is_submodule() {
+            submodules.insert(name.clone());
+        }
+        in_commit.insert(name);
+    }
     let index = repo.index_or_empty().map_err(|e| failed(&e))?;
-    // A name that is not text reads the way the comparison of the commits writes it.
-    let name = |e: &gix::index::Entry| String::from_utf8_lossy(e.path(&index)).into_owned();
-    let in_commit = index.entries().iter().map(name).collect();
     let hidden = gix::index::entry::Flags::ASSUME_VALID | gix::index::entry::Flags::SKIP_WORKTREE;
-    let mut paths: Vec<String> = index
+    let mut differs: Vec<String> = index
         .entries()
         .iter()
         .filter(|e| e.flags.intersects(hidden))
-        .map(name)
+        .map(|e| String::from_utf8_lossy(e.path(&index)).into_owned())
         .collect();
     let status = repo
         .status(gix::progress::Discard)
@@ -165,9 +197,13 @@ fn compared_with_the_commit(
         if stop.load(Ordering::Relaxed) {
             return Err("reading it stopped".to_string());
         }
-        paths.push(item.map_err(|e| failed(&e))?.location().to_string());
+        differs.push(item.map_err(|e| failed(&e))?.location().to_string());
     }
-    Ok((in_commit, paths))
+    Ok(Comparison {
+        in_commit,
+        submodules,
+        differs,
+    })
 }
 
 #[cfg(test)]
