@@ -27,6 +27,7 @@ use std::path::Path;
 use axum::extract::{Path as AxPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use camerata_api_types::audit::RuleConvention;
 use camerata_api_types::rescan::RescanRules;
 use camerata_rules::rule_names::carries_made_up_mark;
 
@@ -275,6 +276,24 @@ fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
     });
     let rows: Vec<Finding> = own.chain(taken_in).collect();
     judgments_of(ledger, repo, rules, &rows, |f| is_ai_advisory(f, report))
+}
+
+/// The places the inspection counted for each way of a rule in `repo` (#1839). `None` when nobody
+/// recorded them, or when they count a part of the files only: a rescan from before the earlier
+/// counts came along.
+fn earlier_conventions(repo: &str, report: &ScanReport) -> Option<Vec<RuleConvention>> {
+    let carried = report.ledger.incremental();
+    if carried.is_some_and(|c| !c.conventions_carried) {
+        return None;
+    }
+    let records: Vec<RuleConvention> = report
+        .conventions
+        .iter()
+        .filter(|c| c.repo.eq_ignore_ascii_case(repo))
+        .cloned()
+        .collect();
+    let recorded = records.iter().any(|c| c.places_recorded);
+    recorded.then_some(records)
 }
 
 /// Every path that differs between the commit `from` and the working tree at `to`: what `git
@@ -667,6 +686,9 @@ pub async fn rescan_changes_with(
         prior
             .judgments
             .insert(name.clone(), earlier_judgments(&name, &entry.report));
+        if let Some(records) = earlier_conventions(&name, &entry.report) {
+            prior.conventions.insert(name.clone(), records);
+        }
         prior.findings.extend(delta.carried);
         // H11: the carried findings come from this inspection, so the incremental run can say
         // which commit they were last found at. Not when the inspection ran on a dirty tree:

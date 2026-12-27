@@ -227,7 +227,7 @@ fn label_of<'a>(c: &'a RuleConvention, option: &'a str) -> &'a str {
 }
 
 /// The standard's option, when it is a real option that does not describe the rule's own defect.
-fn usable_standard(c: &RuleConvention) -> Option<&OptionCensus> {
+pub(crate) fn usable_standard(c: &RuleConvention) -> Option<&OptionCensus> {
     let id = c.standard.option_id.as_deref()?;
     c.options
         .iter()
@@ -235,7 +235,7 @@ fn usable_standard(c: &RuleConvention) -> Option<&OptionCensus> {
         .filter(|o| !o.violates)
 }
 
-fn standard_sentence(label: &str, source: StandardSource) -> String {
+pub(crate) fn standard_sentence(label: &str, source: StandardSource) -> String {
     match source {
         StandardSource::Reviewer => format!("The convention set by the reviewer is \"{label}\"."),
         StandardSource::RuleDefault => format!("The rule's default is \"{label}\"."),
@@ -529,7 +529,7 @@ pub(crate) fn is_engine_departure(f: &Finding) -> bool {
     f.captures.contains_key(CONVENTION_PLACE_CAPTURE)
 }
 
-fn is_info_kind(f: &Finding) -> bool {
+pub(crate) fn is_info_kind(f: &Finding) -> bool {
     matches!(
         f.kind,
         Some(FindingKind::ConventionObserved(_) | FindingKind::NoConvention(_))
@@ -952,7 +952,7 @@ pub(crate) fn followed_sentence(
 }
 
 /// The places of a rule that follow another option than the convention.
-struct OtherPlaces {
+pub(crate) struct OtherPlaces {
     /// They follow the rule's own default, beside an observed standard (A2: no departure).
     by_default: usize,
     another: usize,
@@ -960,7 +960,7 @@ struct OtherPlaces {
 
 impl OtherPlaces {
     /// Counted, not read off the departures: an option can be counted without a listed place.
-    fn beside(c: &RuleConvention, standard: &OptionCensus) -> Self {
+    pub(crate) fn beside(c: &RuleConvention, standard: &OptionCensus) -> Self {
         let places_of = |by_default: bool| -> usize {
             c.options
                 .iter()
@@ -978,11 +978,11 @@ impl OtherPlaces {
         }
     }
 
-    fn total(&self) -> usize {
+    pub(crate) fn total(&self) -> usize {
         self.by_default + self.another
     }
 
-    fn sentences(&self) -> Vec<String> {
+    pub(crate) fn sentences(&self) -> Vec<String> {
         let mut out = Vec::new();
         match self.by_default {
             0 => {}
@@ -1047,6 +1047,12 @@ pub(crate) fn complete_observed_rows(rows: &mut [Finding], conventions: &[RuleCo
             }
         }
     }
+}
+
+/// [`observed_row`] of the standard of `c`, when a recorded place still follows it.
+pub(crate) fn followed_row(c: &RuleConvention) -> Option<Finding> {
+    let standard = usable_standard(c).filter(|o| o.places.iter().any(|p| p.checked))?;
+    Some(observed_row(c, standard))
 }
 
 /// The one information row of a rule whose standard is followed with no departure.

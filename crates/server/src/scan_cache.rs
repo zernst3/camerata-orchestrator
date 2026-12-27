@@ -23,6 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use camerata_api_types::audit::RuleConvention;
 use serde::{Deserialize, Serialize};
 
 use crate::onboard::Finding;
@@ -200,6 +201,11 @@ pub struct ScanManifest {
     /// judgment, which is never read as clean.
     #[serde(default)]
     pub judgments: BTreeMap<String, RuleJudgments>,
+    /// #1839: `repo` -> the places the AI review counted for each way of a rule, so that the ways
+    /// of the unchanged files and those of the files read again are told as one. A repo that is
+    /// missing has no usable record. `serde(default)` and additive.
+    #[serde(default)]
+    pub conventions: BTreeMap<String, Vec<RuleConvention>>,
 }
 
 /// The judgment of each rule in one repository, by rule id.
@@ -266,6 +272,13 @@ impl ScanManifest {
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(repo))
             .and_then(|(_, rules)| rules.get(rule_id))
+    }
+
+    /// The convention records of `repo` (see [`Self::conventions`]), if there are any.
+    pub(crate) fn conventions_of(&self, repo: &str) -> Option<&[RuleConvention]> {
+        let mut all = self.conventions.iter();
+        all.find(|(key, _)| key.eq_ignore_ascii_case(repo))
+            .map(|(_, records)| records.as_slice())
     }
 
     /// The fingerprint recorded for a file on the last scan, if any.
@@ -449,6 +462,7 @@ impl CarryTally {
             },
             importers_read: 0,
             judgments_carried: true,
+            conventions_carried: true,
         })
     }
 }
@@ -469,6 +483,7 @@ pub struct ManifestBuilder {
     clone_verdicts: crate::onboard::clone_advisory::VerdictCache,
     commits: BTreeMap<String, String>,
     judgments: BTreeMap<String, RuleJudgments>,
+    conventions: BTreeMap<String, Vec<RuleConvention>>,
 }
 
 impl ManifestBuilder {
@@ -558,6 +573,12 @@ impl ManifestBuilder {
         self.judgments.insert(repo.to_string(), judgments);
     }
 
+    /// Record what the AI review counted of each rule's ways in `repo` (see
+    /// [`ScanManifest::conventions`]).
+    pub fn record_conventions(&mut self, repo: &str, records: Vec<RuleConvention>) {
+        self.conventions.insert(repo.to_string(), records);
+    }
+
     /// Finalize into a persistable manifest stamped with the current schema version.
     pub fn finish(self) -> ScanManifest {
         ScanManifest {
@@ -570,6 +591,7 @@ impl ManifestBuilder {
             clone_verdicts: self.clone_verdicts,
             commits: self.commits,
             judgments: self.judgments,
+            conventions: self.conventions,
         }
     }
 }
@@ -1376,6 +1398,7 @@ mod tests {
             clone_verdicts: Default::default(),
             commits: Default::default(),
             judgments: Default::default(),
+            conventions: Default::default(),
         };
 
         let p = partition(Some(&stale), "me/api", &files);

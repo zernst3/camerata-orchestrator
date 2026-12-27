@@ -30,6 +30,7 @@ pub mod finding_context_batch;
 pub mod greenfield;
 pub mod left_out_names;
 mod not_reviewed_rows;
+mod one_way;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
 pub mod propose;
@@ -4028,6 +4029,8 @@ pub async fn audit_repos_with_llm_controlled(
                         ));
                     }
                     let earlier = earlier_rules::EarlierRules::of(effective_prior, spec, &part);
+                    // #1839: what was counted of each rule's ways.
+                    let ways = one_way::EarlierWays::of(effective_prior, spec, &files, &part);
                     if let Some((jstore, jid)) = job {
                         // Carried findings are real results for this run — surface them in the
                         // live preview alongside the floor.
@@ -4048,6 +4051,17 @@ pub async fn audit_repos_with_llm_controlled(
                         // left to default-"clean" via mere selection. #1798: a rule that was not
                         // clean, did not apply or was checked on part of the code stays that.
                         if let Some(earlier) = &earlier {
+                            if let Some(ways) = &ways {
+                                all_conventions.extend(ways.join(
+                                    corpus,
+                                    Vec::new(),
+                                    one_way::Rows {
+                                        fresh: &mut Vec::new(),
+                                        kept: &mut ai_for_repo,
+                                        about_the_repo: &mut about_the_repo,
+                                    },
+                                ));
+                            }
                             ai_for_repo.extend(about_the_repo);
                             earlier.keep(&mut pipeline_ledger, &semantic, &ai_for_repo);
                         } else {
@@ -4154,6 +4168,22 @@ pub async fn audit_repos_with_llm_controlled(
                                 ai_findings = kept;
                                 pipeline_ledger.record_discarded(&thrown_out);
                                 all_discarded.extend(thrown_out);
+                                let mut records = finder_extras
+                                    .as_mut()
+                                    .map(|extras| std::mem::take(&mut extras.conventions))
+                                    .unwrap_or_default();
+                                if let Some(ways) = &ways {
+                                    records = ways.join(
+                                        corpus,
+                                        records,
+                                        one_way::Rows {
+                                            fresh: &mut ai_findings,
+                                            kept: &mut ai_for_repo,
+                                            about_the_repo: &mut about_the_repo,
+                                        },
+                                    );
+                                }
+                                all_conventions.extend(records);
                                 // H12: whoever the rule id belongs to, these came from the model.
                                 for f in &mut ai_findings {
                                     f.captures
@@ -4286,7 +4316,6 @@ pub async fn audit_repos_with_llm_controlled(
                                 // complete (a rule with no answer, a file nobody reviewed): marked
                                 // partial now that their entries exist, so none reads clean.
                                 if let Some(extras) = &finder_extras {
-                                    all_conventions.extend(extras.conventions.iter().cloned());
                                     extras.note_after_rules(&mut pipeline_ledger, spec);
                                     for note in &extras.notes {
                                         meter.record_note(format!("{spec}: {note}"));
@@ -4486,6 +4515,14 @@ pub async fn audit_repos_with_llm_controlled(
                     .last()
                     .filter(|r| !r.dirty)
                     .and_then(|r| r.sha.as_deref());
+                let counted: Vec<_> = all_conventions
+                    .iter()
+                    .filter(|c| c.repo.eq_ignore_ascii_case(spec))
+                    .cloned()
+                    .collect();
+                if counted.iter().any(|c| c.places_recorded) {
+                    manifest_builder.record_conventions(spec, counted);
+                }
                 if let Some(sha) = commit {
                     manifest_builder.record_commit(spec, sha);
                 }

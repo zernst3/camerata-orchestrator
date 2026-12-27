@@ -1219,6 +1219,10 @@ pub struct IncrementalCarry {
     /// more than a guess, and a rescan of it does not carry it on.
     #[serde(default)]
     pub judgments_carried: bool,
+    /// #1839: the places counted for each way of a rule came along too. False on a run saved
+    /// before they did: its records count the files read again only.
+    #[serde(default)]
+    pub conventions_carried: bool,
 }
 
 /// One rule's convention accounting: the finder rows citing it, split into three parts that add
