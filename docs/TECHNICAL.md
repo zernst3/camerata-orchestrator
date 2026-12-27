@@ -9730,10 +9730,10 @@ A moved row shows a decision of its old key as stale (`apply_to` in
 earlier decision was retired silently. The server now writes the link on every decision that lands
 on a row with a stale decision waiting:
 
-- `decide` in `crates/server/src/decisions/routes.rs` works out the pending stale decisions of the
-  latest run (`pending_stale` in `crates/server/src/decisions/stale.rs`: `apply_to` over the
-  reviewed report's tree and records with the moved links, key to the stale record's id) before
-  it records. A site decision stores `replaces: <stale id>`
+- `decide` in `crates/server/src/decisions/routes.rs` asks which rows of the latest run moved from
+  where (`moved_onto` in `crates/server/src/kept_review.rs`, a `Moves`) before it records, and the
+  store asks what waits there under the lock it writes with (`Moves::waiting`, `Moves::check_row` in
+  `decisions/seen.rs`). A site decision stores `replaces: <stale id>`
   (`DecisionStore::record_site` refuses an id that names no live record). A group or Fix decision
   stores it on each per-site record it writes (`record_node_replacing`). The reply's `replaced`
   counts the records that replace one (0 or 1 for a site, up to `inherited_count` for a group).
@@ -9752,14 +9752,14 @@ on a row with a stale decision waiting:
   callback. Without it the row kept its out-of-date stale decision and every later press sent the
   same `replaces` and was refused again. Any other refusal leaves the rows as they are.
 - The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
-  decision with the same link from `pending_stale`, so no route that writes a site decision
+  decision with the same link, asked in the same way, so no route that writes a site decision
   retires a stale one silently.
 - One stale list (#1012). The review screens (the row's `stale_decision` and the shell's counts),
-  the standings of `GET /decisions` and `pending_stale` all read it from
+  the standings of `GET /decisions` and the links of a write all rest on
   `crates/server/src/decisions/stale.rs`: the links from `moved_between` (the runs of the live
   decisions and the live edits, `earlier_runs`; the kept review holds them once and passes the same
   links to the composer), the tree and records from the reviewed report, and `apply_to` over them
-  (`standings_over`). A site decision asks the same rule of its one row (`stale_waiting_on` in
+  (`standings_over`). A site decision asks the same rule of its one row (`moved_onto` in
   `kept_review.rs`, #1103). The routes used to build their links from the decisions' runs alone, so
   a run history where the two differed (a decision with no run of its own and an edit on a run
   that links the move) showed a stale decision on the screen that the route did not know: every
@@ -9823,7 +9823,14 @@ A request that does not match is refused as a whole with 409 (`decision_changed`
 (`decision_changed_words` in `crates/api-types/src/decisions.rs`), the screen reads them again and
 the reviewer can decide again. A row whose hold went away because it was ruled on elsewhere is named
 in the same way. The same decision sent twice (same state, reason and `decided_at`) is answered with
-the record that is there.
+the record that is there. One that was taken back since is not stored again: the answer is 409
+`already_taken_back`. Decided again by the reviewer it has a moment of its own and stands; the app
+gives the same decision made again within one second the next second (`decision_queue::Moments`).
+
+A row that moved between two inspections has an earlier and a later self. The routes work out which
+rows are linked, and the store asks what is on them inside the write. The links depend on the
+inspections that hold a live decision, so a write whose links are older than the decisions is not
+made (`decided_meanwhile`) and the route links again, up to eight times.
 
 **A decision that cannot be saved stays.** All writes of the review go through one queue
 (`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
@@ -9833,8 +9840,25 @@ restart when the server could still save the draft. What the
 server refuses is said with its reason, and so is one that gave way to a newer decision. An undo of
 a decision that still waits takes it out of the queue.
 
+A refused request stays until the reviewer decides, and never for good. Its line
+(`DecisionQueue::not_taken`, `NotTakenLines` in `cockpit/scan/decision_desk.rs`) has a button that
+takes it back (`DecisionQueue::take_back`): the rows show what the store holds, take the next
+decision, and an export is told of nothing. A request the server failed at (500) may be stored all the
+same. A decision is then looked for before it counts as taken back; an undo and an apply have no
+button and are sent again. An apply whose group decision is not in force any more is over by itself
+and says so (`asks_ended`).
+
+A request that was taken back while nobody knew what became of it may still arrive. It stays in the
+draft with `looked_for`, shows nowhere, holds nothing, and is looked for at every read of the store.
+If its record appears, that is taken back too.
+
+Known limit: `apply-to-kept` has no body limit of its own, so the server's 2 MB hold for it. A group
+decision with some 10,000 kept rows is over that. The request is refused with no words of the
+server's own and nothing is applied.
+
 Tests: `crates/server/tests/no_decision_lost_e2e.rs` (the routes, with a restart, a rescan and
 several requests at one moment), `crates/server/src/decisions/seen_tests.rs`,
+`crates/ui-core/src/decision_queue/tests/taken_back.rs`,
 `crates/ui/src/cockpit/scan/decision_store_agreement_tests/whole.rs` (the mounted screen) and the
 click-throughs in `crates/ui/tests/clickthrough/no_decision_lost.rs`.
 
@@ -9877,7 +9901,7 @@ decision. The rule snapshot's bytes are read and compared on every read and deco
 (`rule_snapshot::decode_shared`); a refusal is never kept.
 
 A site decision does not work the reviewed report out (#1103). It asks which stale decision waits
-on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
+on its row (`kept_review::moved_onto`): a row that did not move has none, which the moved links
 alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
 what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
 rulings on a standard and every decision in force that is not Confirmed or Tech debt. Some of these

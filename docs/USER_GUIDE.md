@@ -1817,9 +1817,13 @@ wait. Keep the app open until then: what waits is also kept in your saved review
 written while the server answers. The numbers of the progress line count what is stored. You can take a waiting decision back or change it. Camerata gives the server a minute
 to answer before it says so. Only a text of a group is not kept this way: its prompt stays open and
 says that it is not known whether it was stored, so look at the group before you press Commit again.
-When the server refuses a decision that waited, the row says "not stored" with the reason. Camerata
-does not send that one again by itself: decide the row again to send it again. When the server
-refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
+When the server refuses a decision that waited, a line over the table says so with the reason, and a
+row decided alone says "not stored". Camerata does not send that one again by itself, and an export
+waits for it. The button on the line, for example **Take back Confirmed on 12 rows**, takes it back:
+the rows show what is stored, you can decide them again, and a message says what was taken back. You
+can also decide a row again to send it again. When a group decision was taken back while its **Apply
+to them too** still waited, nothing is applied. The page says so, and the rows keep the decisions
+they had. When the server refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
 export.
 
 **When a row was decided in another window.** Camerata never puts a decision over one you have not
@@ -6504,6 +6508,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
 | "A decision is still being saved. Nothing was exported..." | You pressed an export while a decision of yours was on its way to the server. | Look in the Queue that the decision is there, then export again. |
 | "not stored" on a row, with "The server refused it" beside the table | The server took no decision on this row, for the reason it gives. It is in no export. | Solve the reason, then decide the row again. |
+| "Your decision Ignored on 12 rows was not stored: ... Take it back here to decide the rows again." | The server took no decision on this group, for the reason it gives, for example because the group is not in the latest inspection. An export waits for it. | Press the button on the line, then decide the rows again. |
+| "This decision was taken back before, so it was not recorded again." | The same decision arrived a second time, after it was taken back. | Decide again if you want it. |
 | "The undo was refused: ... The earlier decision still stands, also in an export." | The server did not take your decision back, for the reason it gives. | Solve the reason, then use **Move to Unresolved** or **Take the group decision back**. |
 | "This group is still being saved as..." | You made another decision or changed a text on a group before its last one was saved. The second one was not sent. | Wait a moment and do it again. |
 | "This inspection has no findings to review." | The inspection is there and found nothing. | Nothing to do. |
