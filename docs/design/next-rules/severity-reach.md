@@ -35,17 +35,10 @@
    waits for a choice.
 10. This branch holds `feat/audit-report-export` and the cases of `claude/next-rules-cases` now.
 
-**Which tests are red and why**
+**Which tests are red**
 
-Four tests on length, in `crates/server/src/ai_audit/agent_finder/run/tests/`. The approved texts are longer than
-their limits, and both the texts and the limits are the owner's decision:
-
-- `outside_services::call_limits::the_text_stays_short_enough_to_send_with_every_part`
-- `more_than_one_server::instance_state::the_text_stays_short_enough_to_send_with_every_part`
-- `data_kept_together::the_three_rules_stay_short_enough_to_send_with_every_part`
-- `outside_services::the_eleven_rules_together_stay_short_enough_to_send_with_every_part`
-
-The two tests in `crates/cli/tests/` that waited for the cases of the six new rules have them now.
+None. The four tests on length that were red here pass with the shorter texts, and the planted cases that two tests in
+`crates/cli/tests/` waited for are there.
 
 **What the owner has to decide**
 
