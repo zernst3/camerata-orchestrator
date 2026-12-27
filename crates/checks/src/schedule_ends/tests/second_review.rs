@@ -92,6 +92,7 @@ fn files_that_describe_a_page_are_routes() {
         ("/sitemap.xml", "app/sitemap.ts"),
         ("/robots.txt", "app/robots.ts"),
         ("/manifest.webmanifest", "app/manifest.ts"),
+        ("/manifest.json", "app/manifest.json"),
         ("/favicon.ico", "app/favicon.ico"),
         ("/shop/opengraph-image.png", "app/shop/opengraph-image.png"),
         ("/sitemap.xml", "app/sitemap.xml"),

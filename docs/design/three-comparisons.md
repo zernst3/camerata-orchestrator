@@ -134,7 +134,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 | `schedule_ends/tests/mod.rs` | 0 | 0 | every test kept; uses the shared pieces |
 | `schedule_ends/tests/proof_apps.rs` | 1 | 1 | unchanged |
 | `schedule_ends/tests/review.rs` | 11 | 11 | unchanged |
-| `schedule_ends/tests/second_review.rs` | 6 | 6 | unchanged |
+| `schedule_ends/tests/second_review.rs` | 6 | 6 | every test kept; one also checks `app/manifest.json` |
 | `schedule_ends/tests/third_review.rs` | 7 | 7 | unchanged |
 | `setting_ends/tests/code_shapes.rs` | 5 | 5 | unchanged |
 | `setting_ends/tests/differences.rs` | 8 | 9 | every test kept, 1 added for the lines of the operator; one expects "repo" (section 3) |
