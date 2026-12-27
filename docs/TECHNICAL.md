@@ -6879,13 +6879,12 @@ key values, the client's own names that excuse a claim word), so a file, a folde
 record or a name that changed after the first pass has no answer and is swept. A new sweep whose
 answer depends on anything beside the file has to put it into `against` (`Sweeps::of`). The whole list of problems is kept, a file that could not be read included, so
 the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
-kept. Inside a pass the workbook is parsed once for the checks that read it
-(`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
+kept. The PDF's text is extracted once. The
 secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
 closed up: the second and third search now read only the strings that differ (`only_changed`). The
 judge is a test: `a_bad_package_is_refused_as_before_and_a_claim_is_only_named` holds the gate to the
 old path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
-pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
+pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
 commit they state. The framework claim check and the Framework references column of the Fix plan
@@ -6893,6 +6892,37 @@ came later and took it to 160 s; the check now keeps its answers like the other 
 word up in its lists (`FormsByFirstWord` in `crates/rules/src/frameworks/wording.rs`) in place of
 holding every word to every form, and the Fix plan takes the rows of a Fix from the layout
 (`Layout::rows_of_fix`) in place of searching every row for each Fix: 62 s.
+
+**Each file is read once and the checks run side by side (#1715).** `release_gate/reading.rs` gives
+every check of a pass the one parsed reading of each file (JSON, CSV rows, workbook cells). Inside a
+pass a file is recognised by where its bytes lie in memory; the next pass takes a reading over only
+for bytes with the same SHA-256. Bytes the pass does not know are read on the spot, so a check that is
+handed something else still reads what it was handed. A pass also remembers the texts in which a
+search found nothing, by the whole text, and does not search the same text again in the next file; a
+text with a hit is never remembered. `release_gate/side_by_side.rs` runs the checks on up to eight
+threads and lists their problems in the order the checks were added, whichever ends first. The
+workbook, the findings and the tables of a package are written side by side too. A new check goes in
+with `Checks::add` and reads a file with `json_of`, `csv_of` or the workbook readers of `archive.rs`.
+The numbers are in `docs/EXPORT_SPEED.md`.
+
+**Where an export is.** `export_progress::ExportsRunning` in the app state holds the step of each
+running export, by project and by the saved inspection's own id, never by "the latest": that is another
+inspection as soon as a new one is saved.
+`GET /api/projects/:id/product-export/progress?inspection=<id>` answers
+`{ "inspection": <the id it is about>, "running": <the step, or null when none runs> }`; without
+`inspection` it is about the latest and names its id. The app gives each export a name
+(`export=<name>` on both routes), so that two windows exporting the same inspection each hear of their
+own. The gate's long work runs in `beside_the_runtime`, so the server answers while it goes on. The
+words of a step are in `crates/ui-core/src/export_progress.rs`.
+
+The export names its inspection once, when it begins, and the package is recorded on that one: another
+can be the latest by the time it ends.
+
+The app and not the panel holds a running export and what the last one said
+(`crates/ui/src/cockpit/scan/running_export.rs`), by the same id: the export goes on when the screen is
+left, a refusal stays under the inspection it was about, and a new inspection starts with an empty
+panel. A refusal also makes the panel on the screen read the gate again, whichever panel began the
+export.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised

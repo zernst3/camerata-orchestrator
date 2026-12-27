@@ -1,0 +1,371 @@
+=== no fault
+=== a hash that is not the file's
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [manifest    ] acme-inspection.pdf › sha256
+                 the file's hash does not match the manifest
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a manifest that does not parse
+EXPORT BLOCKED by the release gate for acme-inspection (3 problems)
+  [manifest    ] manifest.json › manifest
+                 manifest.json does not parse
+  [provenance  ] manifest.json › manifest
+                 manifest.json does not parse
+  [provenance  ] manifest.json › inspection.report_version
+                 the report version or its dates on the cover disagree with the manifest
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== an inspection.json that does not parse
+WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+  json/inspection.json › line 20694: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20719: er reads the value from the request and passes it on as it is. Nothing between the two
+  json/inspection.json › line 20847: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20872: er reads the value from the request and passes it on as it is. Nothing between the two
+  json/inspection.json › line 21001: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › (the rest of the file): 111 more forms of "passes" in the same file, 116 in all
+EXPORT BLOCKED by the release gate for acme-inspection (4 problems)
+  [dataset parity] json/inspection.json › dataset parity
+                 json/inspection.json or json/all-findings.json does not parse
+  [severity and kind counts] json/inspection.json › counts
+                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30953 column 304)
+  [decision records behind merged rows] json/inspection.json › merge check
+                 the merge check cannot read json/inspection.json (it does not parse), so it cannot confirm that every merged row has its decision. Rebuild the package
+  [manifest    ] json/inspection.json › sha256
+                 the file's hash does not match the manifest
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a key in a row of json/inspection.json
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [secrets     ] json/inspection.json › findings[427].headline
+                 Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a key in a cell of csv/all-findings.csv
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [secrets     ] csv/all-findings.csv › row 428, column "headline"
+                 Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a key in the workbook
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7806
+                 Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a key in the PDF's data
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [secrets     ] PDF data (data.json) › a_field_added_tomorrow
+                 Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a recorded key value in a row of json/inspection.json
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [secrets     ] json/inspection.json › findings[427].headline
+                 holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a recorded key value in a cell of csv/all-findings.csv
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [secrets     ] csv/all-findings.csv › row 428, column "headline"
+                 holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a recorded key value in the workbook
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7806
+                 holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a recorded key value in the PDF's data
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [secrets     ] PDF data (data.json) › a_field_added_tomorrow
+                 holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a long dash in a row of json/inspection.json
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+  [client text style] json/inspection.json › $.findings[427].headline
+                 an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a long dash in a cell of csv/all-findings.csv
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+  [client text style] csv/all-findings.csv › row 428, column "headline"
+                 an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a long dash in the workbook
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [client text style] acme-inspection-findings.xlsx › shared string #7806
+                 an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a long dash in the PDF's data
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [client text style] PDF data (data.json) › $.a_field_added_tomorrow
+                 an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a claim in a row of json/inspection.json
+WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+  json/inspection.json › $.findings[427].headline: the product is certified
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a claim in a cell of csv/all-findings.csv
+WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+  csv/all-findings.csv › row 428, column "headline": the product is certified
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a claim in the workbook
+WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+  acme-inspection-findings.xlsx › shared string #7806: the product is certified
+=== a claim in the PDF's data
+WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+  PDF data (data.json) › $.a_field_added_tomorrow: the product is certified
+=== an operator-only name in a row of json/inspection.json
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+  [internal notes kept out] json/inspection.json › file text
+                 an operator-only name ("rewrite_advisory") is in a package; the rewrite advisory is internal to the operator and never part of any export: rewrite_advisory
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== an operator-only name in a cell of csv/all-findings.csv
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+  [internal notes kept out] csv/all-findings.csv › file text
+                 an operator-only name ("rewrite_advisory") is in a package; the rewrite advisory is internal to the operator and never part of any export: rewrite_advisory
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== an operator-only name in the workbook
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [internal notes kept out] acme-inspection-findings.xlsx › workbook part xl/sharedStrings.xml
+                 an operator-only name ("rewrite_advisory") is in a package; the rewrite advisory is internal to the operator and never part of any export: rewrite_advisory
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== an operator-only name in the PDF's data
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [internal notes kept out] PDF data (data.json) › data.json
+                 an operator-only name ("rewrite_advisory") is in a package; the rewrite advisory is internal to the operator and never part of any export: rewrite_advisory
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== the operator's folder in a row of json/inspection.json
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+  [operator paths kept out] json/inspection.json › file text
+                 a folder of the operator's own machine is named in a client file: /srv/operator-box/inspections
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== the operator's folder in a cell of csv/all-findings.csv
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+  [operator paths kept out] csv/all-findings.csv › file text
+                 a folder of the operator's own machine is named in a client file: /srv/operator-box/inspections
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== the operator's folder in the workbook
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [operator paths kept out] acme-inspection-findings.xlsx › workbook part xl/sharedStrings.xml
+                 a folder of the operator's own machine is named in a client file: /srv/operator-box/inspections
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== the operator's folder in the PDF's data
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [operator paths kept out] PDF data (data.json) › data.json
+                 a folder of the operator's own machine is named in a client file: /srv/operator-box/inspections
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a dataset left out
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [dataset set ] csv/conventions.csv › dataset set
+                 a promised file is missing
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a CSV cell of its own
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a formula in a CSV cell
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] csv/all-findings.csv › row 428, column "headline"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 428, column 2
+                 a cell opens with a character a spreadsheet runs as a formula, with no apostrophe in front of it
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a row the PDF does not have
+EXPORT BLOCKED by the release gate for acme-inspection (3 problems)
+  [row parity  ] PDF data › AGENTIC-NO-TEST-TAMPER-1 at src/area0/file0.rs:1
+                 a row in json/inspection.json is missing from the PDF
+  [severity and kind counts] PDF data › severity high, kind defect
+                 the PDF data's curated and held groups has 401 rows here and its own matrix has 400
+  [severity and kind counts] PDF data › severity high, kind defect
+                 the PDF has 400 rows here and json/all-findings.json has 401
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a severity of its own in ten rows
+EXPORT BLOCKED by the release gate for acme-inspection (41 problems)
+  [dataset parity] csv/all-findings.csv › row 1, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 2, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 3, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 4, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 5, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 6, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 7, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 8, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 9, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] csv/all-findings.csv › row 10, column "severity"
+                 the cell differs between the CSV and the JSON
+  [dataset parity] json/inspection.json › findings[0]
+                 json/inspection.json disagrees with json/all-findings.json
+  [severity and kind counts] csv/all-findings.csv › severity critical, kind defect
+                 the CSV has 0 rows here and json/all-findings.json has 10
+  [severity and kind counts] csv/all-findings.csv › severity high, kind defect
+                 the CSV has 401 rows here and json/all-findings.json has 391
+  [severity and kind counts] acme-inspection-findings.xlsx › severity critical, kind defect
+                 the All problems sheet has 0 rows here and json/all-findings.json has 10
+  [severity and kind counts] acme-inspection-findings.xlsx › severity high, kind defect
+                 the All problems sheet has 401 rows here and json/all-findings.json has 391
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" scorecard totals, severity critical
+                 Start here counts 0 and json/all-findings.json and the dependencies file have 10
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" scorecard totals, severity high
+                 Start here counts 401 and json/all-findings.json and the dependencies file have 391
+  [severity and kind counts] PDF data › severity critical, kind defect
+                 the PDF has 0 rows here and json/all-findings.json has 10
+  [severity and kind counts] PDF data › severity high, kind defect
+                 the PDF has 401 rows here and json/all-findings.json has 391
+  [severity and kind counts] PDF data › priority_grid.critical
+                 the severity by effort matrix counts 0 problems here (1 more are left out of it) and the problems count 10
+  [severity and kind counts] PDF data › priority_grid.high
+                 the severity by effort matrix counts 379 problems here (21 more are left out of it) and the problems count 391
+  [severity and kind counts] json/inspection.json › counts.problems.by_severity.critical
+                 json/inspection.json states 0 and the files in the package give 10
+  [severity and kind counts] json/inspection.json › counts.problems.by_severity.high
+                 json/inspection.json states 401 and the files in the package give 391
+  [severity and kind counts] json/inspection.json › counts.fixes.by_severity.critical
+                 json/inspection.json states 0 and the files in the package give 4
+  [severity and kind counts] json/inspection.json › counts.fixes.by_severity.high
+                 json/inspection.json states 146 and the files in the package give 142
+  [severity and kind counts] json/inspection.json › counts.tasks.by_severity.critical
+                 json/inspection.json states 0 and the files in the package give 2
+  [severity and kind counts] json/inspection.json › counts.tasks.by_severity.high
+                 json/inspection.json states 4 and the files in the package give 2
+  [severity and kind counts] PDF data › cover.stats.critical
+                 the cover states 0 and the counts give 2
+  [severity and kind counts] PDF data › cover.stats.high
+                 the cover states 4 and the counts give 2
+  [severity and kind counts] PDF data › cover.strip
+                 the PDF data reads "16 Tasks: 0 critical · 4 high · 8 medium · 4 low · 26 Fixes with nothing left to do · 0 dependency advisories" and the counts give "16 Tasks: 2 critical · 2 high · 8 medium · 4 low · 26 Fixes with nothing left to do · 0 dependency advisories"
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" scorecard Total
+                 the scorecard Total states [0, 401, 312, 142, 855] and the counts give [10, 391, 312, 142, 855]
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" Tasks by severity
+                 the Tasks row states [0, 4, 8, 4, 16] and the counts give [2, 2, 8, 4, 16]
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" Fixes by severity
+                 the Fixes row states [0, 146, 282, 131, 559] and the counts give [4, 142, 282, 131, 559]
+  [severity and kind counts] csv/tickets.csv › ticket 12de180960e5
+                 the ticket's Priority is "High" and its Fixes give "Highest"
+  [severity and kind counts] csv/tickets.csv › ticket 379dc44fb267
+                 the ticket's Priority is "High" and its Fixes give "Highest"
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Tasks", 12de180960e5
+                 the row's Severity is "High" and its Fixes give "critical"
+  [severity and kind counts] acme-inspection-findings.xlsx › sheet "Tasks", 379dc44fb267
+                 the row's Severity is "High" and its Fixes give "critical"
+  [severity and kind counts] PDF data › tasks.groups
+                 the section lists 0 critical Tasks and the counts give 2 (the most serious are cut last)
+  [severity and kind counts] PDF data › tasks, 12de180960e5
+                 the line is "High" and its Fixes give "critical"; only critical and high are listed
+  [severity and kind counts] PDF data › tasks, 379dc44fb267
+                 the line is "High" and its Fixes give "critical"; only critical and high are listed
+  [severity and kind counts] PDF data › executive_summary.narrative
+                 the narrative reads "The engine analyzed 0 files and found 855 problems. 810 are for action (336 First, 0 Next, 474 Later), 0 need a reviewer's decision, 0 are information only and 45 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (4 high, 8 medium and 4 low), covering 559 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Not counted above: 26 Fixes whose problems are all accepted as risk or covered by a waiver or a baseline record. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet." and the counts give "The engine analyzed 0 files and found 855 problems. 810 are for action (336 First, 0 Next, 474 Later), 0 need a reviewer's decision, 0 are information only and 45 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (2 critical, 2 high, 8 medium and 4 low), covering 559 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Not counted above: 26 Fixes whose problems are all accepted as risk or covered by a waiver or a baseline record. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet."
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== another confidentiality line
+EXPORT BLOCKED by the release gate for acme-inspection (16 problems)
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Start here" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Glossary" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Tasks" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Fix plan" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "All problems" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Needs a decision" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Your conventions" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Departures" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Dependencies" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Rules checked" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Patterns across services" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Ruled out" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Not checked" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "All source rows" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "Reviewer decisions" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+  [confidentiality marking] acme-inspection-findings.xlsx › sheet "How problems were grouped" footer
+                 the sheet footer's confidentiality line differs from the PDF's
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a provenance line in the README
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [provenance  ] README.txt › line 84
+                 a client README carries no provenance line, and this one opens with "Engine version:": the models, the corpus, the engine commit and the release checks are in manifest.json
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== another date on the cover
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [provenance  ] manifest.json › inspection.report_version
+                 the report version or its dates on the cover disagree with the manifest
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a row with another Fix
+EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+  [one fix per row] json/inspection.json › findings[427]
+                 the row names the Fix Fix 99999, which is not in the fixes list
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== framework references on one row of a dataset
+EXPORT BLOCKED by the release gate for acme-inspection (3 problems)
+  [dataset parity] csv/all-findings.csv › header
+                 the CSV columns are not exactly the union of the JSON row keys
+  [dataset parity] json/inspection.json › findings[427]
+                 json/inspection.json disagrees with json/all-findings.json
+  [framework reference parity] json/all-findings.json › row 428 (Row id 2e7c755608527d91)
+                 the finding carries framework_references and json/inspection.json shows none
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== a severity a rule would move
+EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
+  [severity as reviewed] json/inspection.json › src/area0/file0.rs line 1
+                 the review table shows this finding at medium severity and its rule would make the package say high. Close the project and open it again, check the finding, then export: FLOOR-1
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
+=== rows that wait for the reviewer
+EXPORT BLOCKED by the release gate for acme-inspection (9 problems)
+  [finding content] json/inspection.json › src/area11/file402.rs line 115
+                 this finding is junk (its text is a model refusal or chat reply, not a finding) and no reviewer decision is recorded for it. Open it, then confirm it, correct it or mark it a false positive: ORCH-CLEAR-WINNER-1
+  [reviewer decision on unverified evidence] json/inspection.json › src/area10/file401.rs line 108
+                 the quoted evidence for this finding was not found in the file near the cited line (not in the file), and no reviewer decision is recorded for it. Open it, then confirm it, correct it or mark it a false positive: ORCH-CLEAR-WINNER-1
+  [decision records behind merged rows] json/inspection.json › src/area15/file406.rs line 143
+                 this finding exports as "Merged into src/db.rs:12" but json/decisions.json holds no merge decision with a reason for it. Merge it again, with the reason: ORCH-CLEAR-WINNER-1
+  [reviewer decision on restored findings] json/inspection.json › src/area12/file403.rs line 122
+                 the engine threw this finding out and the reviewer put it back, and no reviewer decision is recorded for it since. Open it, then confirm it, correct it or mark it a false positive: ORCH-CLEAR-WINNER-1
+  [reviewer decision on split-out problems] json/inspection.json › src/area13/file404.rs line 129
+                 this problem was grouped with one the reviewer ruled out, so it was split out into a problem of its own, and no reviewer decision is recorded for it. Open it, then confirm it, correct it or mark it a false positive: ORCH-CLEAR-WINNER-1
+  [reviewer correction on flagged findings] engine-check/acme.json › Engine Check file
+                 the Engine Check file engine-check/acme.json cannot be read or parsed, so the gate cannot tell which findings the Engine Check said No to. Restore the file (a damaged one is kept beside it with a .corrupt ending), then export again
+  [reviewer decision on major and unsure findings] json/inspection.json › src/area14/file405.rs line 136
+                 this finding is shown at high severity, and no reviewer decision is recorded for it. Open it, then confirm it, mark it a false positive or set its severity, or decide it together with the other rows of its Fix: ORCH-CLEAR-WINNER-1
+  [unsynced reviewer changes] reviewer decisions › src/area7/file7.rs line 50
+                 an undo made on this site has not reached the decision store, which would still export the decision that was taken back. Wait for it to be stored, then export again
+  [reviewer decision on split rules] json/all-findings.json › acme/service-01 ARCH-TRIGGER-ENV-1
+                 the rule ARCH-TRIGGER-ENV-1 is split between options and has no decision. Accept an option for it, or leave it to the client, then export again: ARCH-TRIGGER-ENV-1
+Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.

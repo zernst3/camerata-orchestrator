@@ -20,7 +20,8 @@ use camerata_secrets::KeyValueSet;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::archive::{xlsx_cells, xlsx_extra_texts, xlsx_header_footers, xlsx_strings};
+use super::archive::{cells_of, extra_texts_of, header_footers_of, strings_of};
+use super::reading::{csv_of, json_of};
 use super::report::Problem;
 use super::sweeps::{Member, Sweep, Sweeps};
 use super::text_style::{self, PdfText};
@@ -48,13 +49,18 @@ impl<'a> FileProblems<'a> {
     }
 
     /// Every hit in `text` at `location` (with its line when `text` has more than one).
-    fn read(&mut self, location: &str, text: &str) {
+    fn read(&mut self, location: &dyn std::fmt::Display, text: &str) {
+        let hits = self.set.find_in(text);
+        if hits.is_empty() {
+            return;
+        }
+        let location = location.to_string();
         let several_lines = text.contains('\n');
-        for hit in self.set.find_in(text) {
+        for hit in hits {
             let at = match (location.is_empty(), several_lines) {
                 (true, _) => format!("line {}", hit.line),
                 (false, true) => format!("{location}, line {}", hit.line),
-                (false, false) => location.to_string(),
+                (false, false) => location.clone(),
             };
             let origin = format!("{} at {}", hit.origin.kind, hit.origin.source);
             if self.seen.insert((at.clone(), origin.clone())) {
@@ -140,11 +146,23 @@ fn json_strings(fp: &FileProblems<'_>, value: &Value, path: &str, out: &mut Vec<
     }
 }
 
+/// Whether no string and no object key of a JSON tree holds a found value.
+fn holds_none(set: &KeyValueSet, value: &Value) -> bool {
+    match value {
+        Value::String(text) => set.find_in(text).is_empty(),
+        Value::Array(items) => items.iter().all(|item| holds_none(set, item)),
+        Value::Object(map) => map
+            .iter()
+            .all(|(key, item)| set.find_in(key).is_empty() && holds_none(set, item)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => true,
+    }
+}
+
 /// A JSON file: each string by its path, then the file whole with its escapes decoded (numbers
 /// included, and a value split across strings). One that does not parse is read as text.
 fn json_file(fp: &mut FileProblems<'_>, bytes: &[u8]) {
     let raw = String::from_utf8_lossy(bytes);
-    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+    if let Some(value) = json_of(bytes).ok().filter(|v| !holds_none(fp.set, v)) {
         let mut strings = Vec::new();
         json_strings(fp, &value, "$", &mut strings);
         for (path, text) in &strings {
@@ -157,17 +175,16 @@ fn json_file(fp: &mut FileProblems<'_>, bytes: &[u8]) {
 
 /// A CSV file: each header and cell by row and column, then the file whole.
 fn csv_file(fp: &mut FileProblems<'_>, bytes: &[u8]) {
-    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
-    if let Ok(headers) = reader.headers().cloned() {
+    let csv = csv_of(bytes);
+    if let Some(headers) = &csv.headers {
         for (c, header) in headers.iter().enumerate() {
-            fp.read(&format!("header, column {}", c + 1), header);
+            fp.read(&format_args!("header, column {}", c + 1), header);
         }
         let headers: Vec<String> = headers.iter().map(|h| fp.label(h)).collect();
-        for (i, record) in reader.records().enumerate() {
-            let Ok(record) = record else { break };
+        for (i, record) in csv.rows.iter().enumerate() {
             for (c, cell) in record.iter().enumerate() {
                 let column = headers.get(c).map_or("?", String::as_str);
-                fp.read(&format!("row {}, column {column:?}", i + 1), cell);
+                fp.read(&format_args!("row {}, column {column:?}", i + 1), cell);
             }
         }
     }
@@ -177,49 +194,56 @@ fn csv_file(fp: &mut FileProblems<'_>, bytes: &[u8]) {
 /// A workbook: every cell, header, footer, extra part and shared string, then every string of it
 /// joined, in that order. A part that cannot be read is a problem.
 fn xlsx_file(fp: &mut FileProblems<'_>, bytes: &[u8]) {
-    let mut all: Vec<String> = Vec::new();
-    match xlsx_cells(bytes) {
+    let mut all = String::new();
+    let mut add = |text: &str| {
+        all.push_str(text);
+        all.push('\n');
+    };
+    match cells_of(bytes) {
         Ok(cells) => {
-            for cell in cells {
+            for cell in cells.iter() {
                 let at = format!("sheet {:?} cell {}", fp.label(&cell.sheet), cell.reference);
                 fp.read(&at, &cell.text);
-                all.push(cell.text);
+                add(&cell.text);
             }
         }
         Err(e) => fp.unreadable("workbook cells", &e),
     }
-    match xlsx_header_footers(bytes) {
+    match header_footers_of(bytes) {
         Ok(parts) => {
-            for hf in parts {
+            for hf in parts.iter() {
                 for text in hf.sections() {
                     let at = format!("sheet {:?} {}", fp.label(&hf.sheet), hf.part);
                     fp.read(&at, text);
-                    all.push(text.to_string());
+                    add(text);
                 }
             }
         }
         Err(e) => fp.unreadable("workbook headers and footers", &e),
     }
-    match xlsx_extra_texts(bytes) {
+    match extra_texts_of(bytes) {
         Ok(parts) => {
-            for (part, joined, apart) in parts {
-                let at = format!("workbook part {}", fp.label(&part));
-                fp.read(&at, &joined);
-                fp.read(&at, &apart);
-                all.push(apart);
+            for (part, joined, apart) in parts.iter() {
+                let at = format!("workbook part {}", fp.label(part));
+                fp.read(&at, joined);
+                fp.read(&at, apart);
+                add(apart);
             }
         }
         Err(e) => fp.unreadable("workbook parts", &e),
     }
-    match xlsx_strings(bytes) {
+    match strings_of(bytes) {
         Ok(strings) => {
             for (i, text) in strings.iter().enumerate() {
-                fp.read(&format!("shared string #{i}"), text);
+                fp.read(&format_args!("shared string #{i}"), text);
             }
         }
         Err(e) => fp.unreadable("workbook shared strings", &e),
     }
-    fp.read_whole("workbook text in sheet order", &all.join("\n"));
+    fp.read_whole(
+        "workbook text in sheet order",
+        all.strip_suffix('\n').unwrap_or(&all),
+    );
 }
 
 /// The compiled PDF: each page's text, then every page joined. A real PDF whose text cannot be
@@ -229,7 +253,7 @@ fn pdf_file(fp: &mut FileProblems<'_>, read: &PdfText) {
     match read {
         PdfText::Pages(pages) => {
             for (i, page) in pages.iter().enumerate() {
-                fp.read(&format!("page {}", i + 1), page);
+                fp.read(&format_args!("page {}", i + 1), page);
             }
             fp.read_whole("all pages", &pages.join("\n"));
         }
@@ -282,7 +306,7 @@ fn member_problems(
     pdf_pages: &BTreeMap<String, PdfText>,
 ) -> Vec<Problem> {
     let mut names = FileProblems::new(set, "(archive member name)");
-    names.read("the name of a member", name);
+    names.read(&"the name of a member", name);
     let mut fp = FileProblems::new(set, &names.label(name));
     if name.ends_with(".xlsx") {
         xlsx_file(&mut fp, bytes);
@@ -296,7 +320,7 @@ fn member_problems(
             None => pdf_file(&mut fp, &text_style::pdf_text(bytes)),
         }
     } else {
-        fp.read("", &String::from_utf8_lossy(bytes));
+        fp.read(&"", &String::from_utf8_lossy(bytes));
     }
     let mut problems = names.problems;
     problems.extend(fp.problems);
@@ -322,7 +346,7 @@ pub(super) fn package_problems_reading_every_file(
     problems.extend(data.problems);
     for (name, bytes) in entries {
         let mut names = FileProblems::new(set, "(archive member name)");
-        names.read("the name of a member", name);
+        names.read(&"the name of a member", name);
         let shown = names.label(name);
         problems.extend(names.problems);
         let mut fp = FileProblems::new(set, &shown);
@@ -335,7 +359,7 @@ pub(super) fn package_problems_reading_every_file(
         } else if name.ends_with(".pdf") {
             pdf_file(&mut fp, &text_style::pdf_text(bytes));
         } else {
-            fp.read("", &String::from_utf8_lossy(bytes));
+            fp.read(&"", &String::from_utf8_lossy(bytes));
         }
         problems.extend(fp.problems);
     }

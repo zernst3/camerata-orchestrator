@@ -17,6 +17,7 @@ use camerata_rules::{FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER};
 use serde_json::Value;
 
 use super::framework_refs_check::{json_rows, row_refs, text};
+use super::reading::json_of;
 use super::report::Problem;
 use super::text_style::PdfText;
 use crate::framework_items::{self as items, FrameworkItem, FIELD};
@@ -57,7 +58,7 @@ fn expected_items(entries: &Entries) -> Option<Vec<FrameworkItem>> {
     let rows = json_rows(entries.get(INSPECTION_JSON)?, true)?;
     let stem = super::consistency::package_stem(entries)?;
     let xlsx = entries.get(&camerata_api_types::package_paths::workbook_name(&stem))?;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::ALL_PROBLEMS).ok()?;
+    let grid = super::archive::sheet_grid(xlsx, v::ALL_PROBLEMS).ok()?;
     let id_at = grid.first()?.iter().position(|h| h == v::H_ROW_ID)?;
     // The rows All problems lists: problem kinds that are not ruled out, grouped by place.
     let listed: Vec<&Value> = rows
@@ -187,10 +188,7 @@ pub fn archive_problems(
 
 /// `json/inspection.json`'s `framework_items`: absent with no item, else exactly the items.
 fn json_problems(entries: &Entries, want: &[FrameworkItem]) -> Vec<Problem> {
-    let Some(doc) = entries
-        .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-    else {
+    let Some(doc) = entries.get(INSPECTION_JSON).and_then(|b| json_of(b).ok()) else {
         return Vec::new();
     };
     match (doc.get(FIELD), want.is_empty()) {
@@ -234,7 +232,7 @@ fn sheet_problems(entries: &Entries, want: &[FrameworkItem]) -> Vec<Problem> {
         return problems;
     };
     let sheet = format!("{workbook} sheet \"{}\"", v::FRAMEWORK_ITEMS);
-    let has_sheet = super::archive::xlsx_sheet_names(xlsx)
+    let has_sheet = super::archive::sheet_names_of(xlsx)
         .is_ok_and(|names| names.iter().any(|n| n == v::FRAMEWORK_ITEMS));
     match (has_sheet, want.is_empty()) {
         (false, true) => return problems,
@@ -259,7 +257,7 @@ fn sheet_problems(entries: &Entries, want: &[FrameworkItem]) -> Vec<Problem> {
         }
         (true, false) => {}
     }
-    let Ok(raw) = super::archive::xlsx_sheet_grid_with_notes(xlsx, v::FRAMEWORK_ITEMS) else {
+    let Ok(raw) = super::archive::sheet_grid_with_notes(xlsx, v::FRAMEWORK_ITEMS) else {
         return problems;
     };
     let notes: Vec<&str> = raw
@@ -420,7 +418,7 @@ pub fn pdf_data_problems(entries: &Entries, data_json: &str) -> Vec<Problem> {
     let Some(want) = expected_items(entries) else {
         return Vec::new();
     };
-    let Ok(data) = serde_json::from_str::<Value>(data_json) else {
+    let Ok(data) = json_of(data_json.as_bytes()) else {
         return Vec::new();
     };
     let want_paragraph = crate::report_export::FrameworkItemsPdfJson::of(&want)

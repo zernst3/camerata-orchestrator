@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::archive::{read_zip_entries, xlsx_cells, xlsx_strings};
+use super::archive::{cells_of, parts_of, strings_of};
 use super::report::Problem;
 use super::sweeps::{Member, Sweep, Sweeps};
 use super::text_style::PdfText;
@@ -122,8 +122,8 @@ pub fn text_problems(file: &str, location: &str, text: &str, roots: &[String]) -
 /// A workbook: every part as text, then its cells and strings.
 pub(super) fn xlsx_problems(file: &str, bytes: &[u8], roots: &[String]) -> Vec<Problem> {
     let mut problems = Vec::new();
-    if let Ok(parts) = read_zip_entries(bytes) {
-        for (part, part_bytes) in &parts {
+    if let Ok(parts) = parts_of(bytes) {
+        for (part, part_bytes) in parts.iter() {
             problems.extend(text_problems(
                 file,
                 &format!("workbook part {part}"),
@@ -132,26 +132,13 @@ pub(super) fn xlsx_problems(file: &str, bytes: &[u8], roots: &[String]) -> Vec<P
             ));
         }
     }
-    let mut texts: Vec<(String, String)> = Vec::new();
-    if let Ok(cells) = xlsx_cells(bytes) {
-        texts.extend(
-            cells
-                .into_iter()
-                .map(|c| (format!("sheet {:?} cell {}", c.sheet, c.reference), c.text)),
-        );
-    }
-    if let Ok(strings) = xlsx_strings(bytes) {
-        texts.extend(
-            strings
-                .into_iter()
-                .enumerate()
-                .map(|(i, text)| (format!("shared string #{i}"), text)),
-        );
-    }
     let mut seen: std::collections::BTreeSet<String> =
         problems.iter().filter_map(|p| p.evidence.clone()).collect();
-    for (location, text) in texts {
-        for problem in text_problems(file, &location, &text, roots) {
+    let mut read = |location: &dyn std::fmt::Display, text: &str| {
+        if !roots.iter().any(|root| names_path(text, root)) {
+            return;
+        }
+        for problem in text_problems(file, &location.to_string(), text, roots) {
             if problem
                 .evidence
                 .as_ref()
@@ -160,6 +147,13 @@ pub(super) fn xlsx_problems(file: &str, bytes: &[u8], roots: &[String]) -> Vec<P
                 problems.push(problem);
             }
         }
+    };
+    for c in cells_of(bytes).iter().flat_map(|cells| cells.iter()) {
+        let at = format_args!("sheet {:?} cell {}", c.sheet, c.reference);
+        read(&at, &c.text);
+    }
+    for (i, text) in strings_of(bytes).iter().flat_map(|s| s.iter()).enumerate() {
+        read(&format_args!("shared string #{i}"), text);
     }
     problems
 }
