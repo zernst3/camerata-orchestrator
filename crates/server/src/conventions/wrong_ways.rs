@@ -9,11 +9,11 @@
 //! - the engine only counts the ways, so its own row starts at the highest severity that the rule's
 //!   text names and waits for a person ([`make_wrong`]);
 //! - a row that already reports the place takes the place of the engine's: a problem of the agent
-//!   under another rule ([`give_way`]) or a row of a check ([`gives_way_to`]). The higher severity and
-//!   the assertion win.
+//!   under another rule ([`give_way`]) or a row of a check ([`gives_way_to`]). That row stays as it is,
+//!   its severity too: somebody rated the place there.
 //!
 //! One case has no row for each place: when the wrong way is what the app does, one row says so for
-//! the whole app ([`is_reported_for_the_app`]).
+//! the whole app ([`is_reported_for_the_app`], [`row_for_the_app`]).
 
 use super::*;
 
@@ -116,19 +116,14 @@ pub(super) fn is_reported_at_a_place(c: &RuleConvention, rows: &[Finding]) -> bo
         .any(|o| (o.places.iter()).any(|p| rows.iter().any(|row| reports_place(c, o, p, row))))
 }
 
-/// Give the rows that already report a place of a wrong way what the engine's own row there would
-/// have said: the severity it starts at, when that is higher, and the name of the rule. So the place
-/// has one row and not two. A problem that the agent filed under the rule itself keeps its own
-/// severity: the agent rated it by the rule's text.
-///
-/// The severity bounds of the rule that a row is filed under apply later. When they would take the
-/// higher severity away again, the row moves to this rule, which allows it. A rule that is only this
-/// library's own policy never takes a row from another one (#1642).
+/// Name the rule on the problems that already report a place of a wrong way under another rule, so the
+/// place has one row and not two: the engine's own row gives way. The problem keeps its severity and
+/// the rule that it is filed under. The agent looked at the place and rated it by the rules' texts,
+/// this one among them, and the engine only knows the highest severity that the text can mean.
 ///
 /// Runs once, at the scan, before [`departure_rows`]: a ruling of the reviewer changes no row that
 /// somebody else wrote.
-pub(crate) fn give_way(rows: &mut [Finding], c: &RuleConvention, corpus: &camerata_rules::RuleSet) {
-    use crate::ai_audit::severity_rank;
+pub(crate) fn give_way(rows: &mut [Finding], c: &RuleConvention) {
     let ways: Vec<&OptionCensus> = c
         .options
         .iter()
@@ -138,8 +133,6 @@ pub(crate) fn give_way(rows: &mut [Finding], c: &RuleConvention, corpus: &camera
                     || stands_alone(c, rows, o))
         })
         .collect();
-    let is_policy = (corpus.get_by_id(&c.rule_id))
-        .is_some_and(|r| r.verification() == camerata_rules::Verification::Policy);
     for row in rows.iter_mut() {
         let is_about = is_finder_row(row)
             && row.repo == c.repo
@@ -147,30 +140,56 @@ pub(crate) fn give_way(rows: &mut [Finding], c: &RuleConvention, corpus: &camera
             && !same_rule(&row.rule_id, &c.rule_id)
             && !crate::engine_discard::is_discarded(row)
             && ways.iter().any(|o| tells_of(c, row, o));
-        if !is_about {
-            continue;
-        }
-        if !row.also_matches.iter().any(|r| same_rule(r, &c.rule_id)) {
+        if is_about && !row.also_matches.iter().any(|r| same_rule(r, &c.rule_id)) {
             row.also_matches.push(c.rule_id.clone());
         }
-        let Some(start) = &c.wrong_way_severity else {
-            continue;
-        };
-        if severity_rank(start) > severity_rank(&row.severity) {
-            let from = std::mem::replace(&mut row.severity, start.clone());
-            let why = format!(
-                "the place also uses a way that {} calls always wrong, which can be this severe",
-                c.rule_id
-            );
-            crate::ai_audit::record_severity_adjustment(row, &from, start, &why);
-            let bounded = crate::severity_bounds::bounded_severity(row, Some(corpus));
-            if severity_rank(&bounded) < severity_rank(start) && !is_policy {
-                row.also_matches.retain(|r| !same_rule(r, &c.rule_id));
-                let before = std::mem::replace(&mut row.rule_id, c.rule_id.clone());
-                row.also_matches.push(before);
-            }
-        }
     }
+}
+
+/// The engine's `row` that speaks for the whole app because most of the code takes a wrong way, or
+/// `None` when the problems of the agent say it already. One that is filed under the rule does. The
+/// ones under other rules do only when they report every place of the way: otherwise the row stays and
+/// names a place that none of them reports.
+pub(crate) fn row_for_the_app(
+    mut row: Finding,
+    c: &RuleConvention,
+    rows: &[Finding],
+) -> Option<Finding> {
+    let citing: Vec<&Finding> = rows
+        .iter()
+        .filter(|r| {
+            is_finder_row(r)
+                && r.repo == c.repo
+                && cites_rule(r, &c.rule_id)
+                && !crate::engine_discard::is_discarded(r)
+        })
+        .collect();
+    if citing.is_empty() {
+        return Some(row);
+    }
+    if c.note_only || citing.iter().any(|r| same_rule(&r.rule_id, &c.rule_id)) {
+        return None;
+    }
+    let way = (c.options.iter()).find(|o| row.evaluated_option_id.as_ref() == Some(&o.option_id));
+    let Some(o) = way else {
+        return Some(row);
+    };
+    let is_told = |p: &CensusPlace| citing.iter().any(|r| reports_place(c, o, p, r));
+    let told = o.places.iter().filter(|p| is_told(p)).count();
+    let told_beyond_the_list = citing
+        .iter()
+        .filter(|r| tells_of(c, r, o) && !o.places.iter().any(|p| reports_place(c, o, p, r)))
+        .count();
+    if o.count.unwrap_or(o.places.len()) <= told + told_beyond_the_list {
+        return None;
+    }
+    if let Some(p) = o.places.iter().find(|p| p.checked && !is_told(p)) {
+        row.path.clone_from(&p.path);
+        row.line = p.line;
+        row.snippet = format!("{}:{}", p.path, p.line);
+        row.located = true;
+    }
+    Some(row)
 }
 
 /// Whether `f` is the engine's own row about a place that is always wrong.
@@ -180,8 +199,8 @@ pub(crate) fn is_wrong_way_row(f: &Finding) -> bool {
 
 /// Whether one of the two rows is the engine's held row at a place of a wrong way and the other one
 /// an asserted row of the same rule on the same line. The engine asks there only because nobody
-/// looked at the place, so the two are one fault. A fault that the rule's text names stays a row of
-/// its own.
+/// looked at the place, so the two are one fault, as severe as the asserted row says. A fault that the
+/// rule's text names stays a row of its own.
 pub(crate) fn gives_way_to(a: &Finding, b: &Finding) -> bool {
     let yields = |note: &Finding, other: &Finding| {
         is_wrong_way_row(note)

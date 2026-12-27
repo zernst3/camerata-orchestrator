@@ -267,11 +267,10 @@ async fn a_place_that_is_always_wrong_has_a_row_without_a_standard_and_under_eve
 }
 
 /// A problem that the agent filed under another rule and cited to this one stands at the place that
-/// is always wrong. It is the one row there, asserted, with the severity that the text names for
-/// the way when that is higher.
+/// is always wrong. It is the one row there, asserted, as severe as the agent rated it by the texts.
 #[tokio::test]
 async fn a_problem_of_another_rule_at_a_wrong_place_is_the_only_row_there() {
-    for (rated, expect) in [("low", "high"), ("critical", "critical")] {
+    for rated in ["low", "medium", "critical"] {
         let mut corpus = camerata_rules::RuleSet::default();
         for mut rule in corpus_of(RuleKind::DecisionWithFloor).iter().cloned() {
             rule.options[1].directive = "Check it. It is high for a payment, low otherwise.".into();
@@ -301,10 +300,85 @@ async fn a_problem_of_another_rule_at_a_wrong_place_is_the_only_row_there() {
         let there: Vec<_> = rows.iter().filter(|f| f.line == 6).collect();
         assert_eq!(there.len(), 1, "{rated}: {there:?}");
         assert_eq!(there[0].rule_id, "SEC-TWO-1", "{rated}: {there:?}");
-        assert_eq!(there[0].severity, expect, "{rated}: {there:?}");
+        assert_eq!(there[0].severity, rated, "{rated}: {there:?}");
         assert!(!there[0].needs_review, "{rated}: {there:?}");
         assert!(there[0].detail.contains("Anyone can cancel an order"));
         assert!(there[0].also_matches.contains(&RULE.to_string()));
+    }
+}
+
+/// Most of the code takes the way that is always wrong, and the one problem of the agent is filed under
+/// another rule. The report still says that the way is used at the other places.
+#[tokio::test]
+async fn a_problem_of_another_rule_does_not_hide_that_the_whole_app_is_wrong() {
+    // The wrong places of the app, and the line of the row that speaks for all of them.
+    for (places, expect) in [(vec![3, 4, 5, 6], vec![4]), (vec![3], vec![])] {
+        let listed: Vec<Value> = places.iter().map(|line| at(*line)).collect();
+        let seen = json!([{"id": "none", "count": places.len(), "places": listed}]);
+        let mut corpus = corpus_of(RuleKind::DecisionWithFloor);
+        // The other rule makes the problem more severe, so it is filed there.
+        let mut second = camerata_rules::bare_rule("SEC-TWO-1", "universal");
+        second.min_severity = Some("high".into());
+        corpus.push(second);
+        let mut p = problem(1, "src/a.rs", 3, "medium", "fn item_3() { run(3); }");
+        p["title"] = json!("Anyone can cancel an order");
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![p],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "problems", "problems": [1],
+                       "options": seen}),
+                json!({"rule": "SEC-TWO-1", "answer": "problems", "problems": [1]}),
+            ],
+        ));
+        let rules = [
+            AuditRule::new(RULE, "Check the login the central way."),
+            AuditRule::new("SEC-TWO-1", "Check the caller."),
+        ];
+        let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+            .await
+            .0;
+        assert_eq!(rows.iter().filter(|f| f.line == 3).count(), 1, "{rows:?}");
+        assert_eq!(wrong(&rows), expect, "{rows:?}");
+    }
+}
+
+/// The agent says that the place only uses another way, and it cites the problem to the rule on the
+/// choice and to one that names a fault. The two contradict each other, so a person decides.
+#[tokio::test]
+async fn a_mere_other_way_is_no_asserted_fault_under_a_second_rule() {
+    for (says_so, held) in [(true, true), (false, false)] {
+        for cited_first in [RULE, "SEC-TWO-1"] {
+            let mut corpus = corpus_of(RuleKind::Decision);
+            let mut second = camerata_rules::bare_rule("SEC-TWO-1", "universal");
+            second.min_severity = Some("medium".into());
+            corpus.push(second);
+            let mut p = problem(1, "src/a.rs", 4, "low", "fn item_4() { run(4); }");
+            p["label"] = json!(cited_first);
+            p["title"] = json!("The route checks the login itself");
+            p["only_another_way"] = json!(says_so);
+            let agent = ScriptedAgent::new(full_script(
+                &[("src/a.rs", 6), ("src/b.rs", 4)],
+                vec![p],
+                vec![],
+                vec![
+                    json!({"rule": RULE, "answer": "problems", "problems": [1],
+                           "options": a_mix_of_accepted_ways()}),
+                    json!({"rule": "SEC-TWO-1", "answer": "problems", "problems": [1]}),
+                ],
+            ));
+            let rules = [
+                AuditRule::new(RULE, "Check the login the central way."),
+                AuditRule::new("SEC-TWO-1", "Check the caller."),
+            ];
+            let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+                .await
+                .0;
+            let row = rows.iter().find(|f| f.rule_id == "SEC-TWO-1");
+            let row = row.unwrap_or_else(|| panic!("{cited_first}: {rows:?}"));
+            assert_eq!(row.needs_review, held, "{cited_first}: {row:?}");
+        }
     }
 }
 

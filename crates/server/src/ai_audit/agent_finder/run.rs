@@ -890,12 +890,18 @@ fn rekey_non_departing(
         f.also_matches
             .retain(|r| !crate::note_only::holds(note_only, r));
         let rule = f.rule_id.to_ascii_uppercase();
+        // The agent said that the place only uses another way and cited it to a rule beside the one on
+        // the choice too. Both can't be right, so it is no asserted fault of the other rule either.
+        let contradicts_itself = p.only_another_way
+            && cited_rules(f)
+                .iter()
+                .any(|r| open_choices.contains(r) || crate::note_only::holds(note_only, r));
         if !leaves_rule(f, &rule, records, open_choices, note_only) {
             // The agent said that the place only uses another way, and the places it listed do not
             // say so. A problem under a name of its own was cited to no rule, so nothing can say so.
             let is_choice = open_choices.contains(&rule)
                 || (crate::rule_fit::names_no_library_rule(&rule) && !open_choices.is_empty());
-            if p.only_another_way && is_choice {
+            if contradicts_itself || (p.only_another_way && is_choice) {
                 hold_choice(f);
             }
             continue;
@@ -911,6 +917,9 @@ fn rekey_non_departing(
             Some(rule) => {
                 f.also_matches.retain(|r| *r != rule);
                 f.rule_id = rule;
+                if contradicts_itself {
+                    hold_choice(f);
+                }
             }
             None => {
                 match choice_verdict(f, p, records, open_choices, note_only) {
@@ -996,7 +1005,7 @@ fn under_accepted_way(f: &Finding, rule: &str, records: &[RuleConvention]) -> bo
 
 /// What the operator reads on a problem held by [`ChoiceVerdict::Hold`].
 const HELD_CHOICE: &str =
-    "Its rule accepts more than one way. Decide whether this names a harm at \
+    "A rule it was cited to accepts more than one way. Decide whether this names a harm at \
                            this place or only the use of another accepted way.";
 
 /// Hold `f` for a person's decision.
@@ -1428,20 +1437,6 @@ pub async fn find_repo(
         .iter()
         .map(|&i| reports[i].effective.clone())
         .collect();
-    // The problems that have a row: only those can carry the places of a rule's answer.
-    let problem_rows: HashSet<(usize, u32)> = answered
-        .iter()
-        .enumerate()
-        .flat_map(|(at, &i)| {
-            reports[i]
-                .findings
-                .iter()
-                // A problem the engine threw out (a placeholder) is no report of the rule.
-                .filter(|f| !crate::engine_discard::is_discarded(f))
-                .filter_map(|f| f.captures.get(FINDER_PROBLEM_CAPTURE)?.parse().ok())
-                .map(move |n: u32| (at, n))
-        })
-        .collect();
     // The census and the further places quote a client's lines: cut them from a set redacted as
     // a whole even when the operator switched model redaction off (#856 story 3).
     let shown_files = crate::onboard::redact::model_files_for_display(&model_files);
@@ -1452,7 +1447,6 @@ pub async fn find_repo(
         &shown_files,
         &selected,
         corpus,
-        &problem_rows,
     );
     extras.notes.extend(conv.notes.iter().cloned());
     if let Some(note) = agent.trace_note() {
@@ -1555,7 +1549,7 @@ pub async fn find_repo(
     });
     let mut rows = kept;
     for c in &conv.records {
-        crate::conventions::give_way(&mut rows, c, corpus);
+        crate::conventions::give_way(&mut rows, c);
     }
     let (departures, held_places, place_notes) =
         conventions::departure_and_held_rows(&conv.records, &rows, corpus);
@@ -1681,9 +1675,17 @@ pub async fn find_repo(
             model: None,
         });
     }
-    if !conv.violates.is_empty() {
+    let for_the_app: Vec<Finding> = conv
+        .violates
+        .into_iter()
+        .filter_map(|f| match record_of(&f.rule_id, &conv.records) {
+            Some(c) => crate::conventions::row_for_the_app(f, c, &verified),
+            None => Some(f),
+        })
+        .collect();
+    if !for_the_app.is_empty() {
         let rows_in = verified.len();
-        verified.extend(conv.violates);
+        verified.extend(for_the_app);
         let mut acc = StageAccounting::default();
         acc.push_added("violates_option_emitted", verified.len() - rows_in);
         stage_samples.push(StageSample {

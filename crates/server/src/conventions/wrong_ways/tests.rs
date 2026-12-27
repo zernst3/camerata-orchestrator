@@ -213,33 +213,20 @@ fn the_row_says_what_is_wrong_and_not_how_most_of_the_code_does_it() {
     }
 }
 
-fn library(max_of_other: Option<&str>, is_policy: bool) -> camerata_rules::RuleSet {
-    let mut set = camerata_rules::RuleSet::default();
-    let mut own = camerata_rules::bare_rule(RULE, "universal");
-    if is_policy {
-        own.verification = camerata_rules::Verification::Policy;
-    }
-    set.push(own);
-    let mut other = camerata_rules::bare_rule("ACME-MAIL-1", "universal");
-    other.max_severity = max_of_other.map(str::to_string);
-    set.push(other);
-    set
-}
-
 /// A problem of the agent under another rule reports the place already: there is one row, it stays
-/// asserted, keeps its title and takes the higher severity.
+/// asserted and keeps its title, its rule and its severity. The agent rated it by the texts.
 #[test]
 fn a_problem_under_another_rule_takes_the_place_of_the_engines_row() {
-    for (rated, expect) in [("medium", "high"), ("critical", "critical")] {
+    for rated in ["low", "medium", "critical"] {
         let mut rows = vec![finder(9, "ACME-MAIL-1", rated)];
-        give_way(&mut rows, &split(), &library(None, false));
-        assert_eq!(rows[0].severity, expect);
+        give_way(&mut rows, &split());
+        assert_eq!(rows[0].severity, rated);
         assert_eq!(rows[0].rule_id, "ACME-MAIL-1");
         assert_eq!(rows[0].also_matches, vec![RULE.to_string()]);
         assert_eq!(rows[0].detail, "The mail is never sent");
         assert!(!rows[0].needs_review);
         let notes = crate::severity_bounds::recorded_adjustments(&rows[0]);
-        assert_eq!(notes.len(), usize::from(rated != expect), "{notes:?}");
+        assert!(notes.is_empty(), "{notes:?}");
         // The remainder stays, the listed place has no second row, under any ruling.
         assert_eq!(wrong(&departure_rows(&split(), &rows)), BOTH[..1]);
         resolve(&mut rows, &mut [split()], &accept("par"));
@@ -247,17 +234,62 @@ fn a_problem_under_another_rule_takes_the_place_of_the_engines_row() {
     }
 }
 
-/// The other rule allows no more than medium, so the problem moves to the rule that allows high. Not
-/// when that rule is only this library's own policy.
+/// The problem stays with its own rule, also when that one allows less than this rule's text names,
+/// and the rule is named once.
 #[test]
-fn a_problem_moves_when_its_own_rule_would_take_the_severity_away() {
-    for (is_policy, rule) in [(false, RULE), (true, "ACME-MAIL-1")] {
-        let mut rows = vec![finder(9, "ACME-MAIL-1", "medium")];
-        give_way(&mut rows, &split(), &library(Some("medium"), is_policy));
-        assert_eq!(rows[0].rule_id, rule);
-        assert_eq!(rows[0].also_matches.len(), 1);
-        assert_eq!(wrong(&departure_rows(&split(), &rows)), BOTH[..1]);
-    }
+fn a_problem_stays_under_its_own_rule_when_the_engines_row_gives_way() {
+    let mut rows = vec![finder(9, "ACME-MAIL-1", "medium")];
+    give_way(&mut rows, &split());
+    give_way(&mut rows, &split());
+    assert_eq!(rows[0].rule_id, "ACME-MAIL-1");
+    assert_eq!(rows[0].severity, "medium");
+    assert_eq!(rows[0].also_matches, vec![RULE.to_string()]);
+    assert_eq!(wrong(&departure_rows(&split(), &rows)), BOTH[..1]);
+}
+
+/// The wrong way is what the app does. Its one row stays beside a problem under another rule as long
+/// as places are left that no problem reports, and it names one of those.
+#[test]
+fn the_row_for_the_app_stays_while_a_place_is_left_that_nobody_reports() {
+    let app = Finding {
+        repo: REPO.into(),
+        rule_id: RULE.into(),
+        path: "b.ts".into(),
+        line: 9,
+        snippet: "b.ts:9".into(),
+        evaluated_option_id: Some("lost".into()),
+        located: true,
+        ..Finding::default()
+    };
+    let mut c = split();
+    c.observed_option_id = Some("lost".into());
+    c.standard.option_id = Some("lost".into());
+    c.options[2] = way("lost", 3, &[("b.ts", 9), ("b.ts", 20), ("b.ts", 30)]);
+    let left = |rows: &[Finding]| row_for_the_app(app.clone(), &c, rows).map(|f| f.line);
+    let of = |line: usize, rule: &str| finder(line, rule, "medium");
+    assert_eq!(left(&[]), Some(9));
+    assert_eq!(left(&[of(9, "ACME-MAIL-1")]), Some(20));
+    assert_eq!(left(&[of(20, "ACME-MAIL-1")]), Some(9));
+    let mut all = vec![of(9, "ACME-MAIL-1"), of(20, "ACME-MAIL-1")];
+    assert_eq!(left(&all), Some(30));
+    all.push(of(30, "ACME-MAIL-1"));
+    assert_eq!(left(&all), None, "every place is reported");
+    assert_eq!(left(&[of(9, RULE)]), None, "the rule's own problem says it");
+    let mut uncited = of(9, "ACME-MAIL-1");
+    uncited.captures.remove(FINDER_RULES_CAPTURE);
+    assert_eq!(
+        left(&[uncited]),
+        Some(9),
+        "that problem is about another thing"
+    );
+    // Counted places that are not listed are places too.
+    let mut counted = c.clone();
+    counted.options[2] = way("lost", 3, &[("b.ts", 9)]);
+    let row = row_for_the_app(app.clone(), &counted, &[of(9, "ACME-MAIL-1")]);
+    assert_eq!(row.map(|f| f.line), Some(9));
+    let mut noting = c.clone();
+    noting.note_only = true;
+    assert!(row_for_the_app(app.clone(), &noting, &[of(9, "ACME-MAIL-1")]).is_none());
 }
 
 /// Two rows stay where the two say different things: a problem that doesn't cite the rule, one that
@@ -270,18 +302,18 @@ fn a_problem_that_says_something_else_changes_nothing() {
     at_another_way.path = "a.ts".into();
     let mut rows = vec![elsewhere, at_another_way];
     let before = rows.clone();
-    give_way(&mut rows, &split(), &library(None, false));
+    give_way(&mut rows, &split());
     assert_eq!(rows, before);
     assert_eq!(wrong(&departure_rows(&split(), &rows)), BOTH);
 
     let mut own = vec![finder(9, RULE, "medium")];
-    give_way(&mut own, &split(), &library(None, false));
+    give_way(&mut own, &split());
     assert_eq!(own[0].severity, "medium");
     assert_eq!(wrong(&departure_rows(&split(), &own)), BOTH[..1]);
 }
 
 /// The row of a check under the rule on the same line and the engine's row are one fault. The row
-/// that is left is the check's, asserted, with the higher severity.
+/// that is left is the check's, asserted, with the check's own severity.
 #[test]
 fn a_checks_row_on_the_line_takes_the_place_of_the_engines_row() {
     let engines = departure_rows(&split(), &[]).pop().unwrap();
@@ -304,7 +336,7 @@ fn a_checks_row_on_the_line_takes_the_place_of_the_engines_row() {
     };
     let rows = collapse(check.clone());
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].severity, "high");
+    assert_eq!(rows[0].severity, "medium");
     assert!(!rows[0].needs_review, "{:?}", rows[0]);
     assert!(rows[0].detail.starts_with("The promise is dropped."));
     assert!(!rows[0].captures.contains_key(FINDER_UNSURE_WHY_CAPTURE));

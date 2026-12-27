@@ -25,7 +25,9 @@ use crate::ai_audit::agent_finder::reply::{
 use crate::onboard::Finding;
 
 mod wrong_ways;
-pub(crate) use wrong_ways::{give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way_row};
+pub(crate) use wrong_ways::{
+    give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way_row, row_for_the_app,
+};
 
 /// The capture an engine departure row carries: the option id of the place it stands for. A
 /// remainder row (places that were counted but not listed) carries `option~K`. A bookkeeping key
