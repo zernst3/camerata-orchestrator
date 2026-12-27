@@ -481,20 +481,20 @@ fn a_text_that_names_a_fault_is_told_from_one_that_only_says_what_is_right() {
     assert!(!names_a_fault(&defect));
 }
 
-/// The library's own texts: the four rules whose faults were seen without their rule, and one that
-/// says only what is right.
+/// The library's own texts: three rules whose faults were seen without their rule, and one that
+/// names none since it only notes the app's way.
 #[tokio::test]
 async fn the_library_texts_that_name_a_fault_are_recognized() {
     let set = library().await;
     let names = |id: &str| names_a_fault(set.get_by_id(id).unwrap_or_else(|| panic!("{id}")));
     for id in [
-        "ARCH-MONOLITH-FIRST-1",
         "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1",
         "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
         "PYTHON-TYPE-HINTS-1",
     ] {
         assert!(names(id), "{id}");
     }
+    assert!(!names("ARCH-MONOLITH-FIRST-1"));
     let choices = set.iter().filter(|r| is_choice(r)).count();
     let naming = set.iter().filter(|r| names_a_fault(r)).count();
     assert!(naming > 0 && naming < choices, "{naming} of {choices}");

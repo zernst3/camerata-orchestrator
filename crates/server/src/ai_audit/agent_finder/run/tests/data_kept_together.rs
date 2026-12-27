@@ -148,6 +148,13 @@ pub(super) fn block_of(list: &Checklist, rule: &str) -> String {
     rest[..end].to_string()
 }
 
+/// [`block_of`] on one line: a long directive is wrapped, so the words of a sentence may stand on
+/// two lines.
+pub(super) fn words_of(list: &Checklist, rule: &str) -> String {
+    let block = block_of(list, rule);
+    block.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The rules named, with the directive of the default option (the first one when a rule leaves the
 /// choice open).
 pub(super) fn rules_named(corpus: &camerata_rules::RuleSet, ids: &[&str]) -> Vec<AuditRule> {
@@ -256,10 +263,8 @@ async fn the_finder_is_sent_the_words_that_settle_each_case_by_default() {
                 for files in &sides {
                     let armed = armed_by_default(&corpus, files);
                     let list = checklist::build(&armed, &corpus, files, true);
-                    let block = block_of(&list, s.rule);
-                    // A long directive is wrapped, so the words may stand on two lines.
-                    let flat = block.split_whitespace().collect::<Vec<_>>().join(" ");
-                    assert!(flat.contains(words), "{case}: missing: {words}\n{block}");
+                    let block = words_of(&list, s.rule);
+                    assert!(block.contains(words), "{case}: missing: {words}\n{block}");
                     assert!(
                         block.contains("the answer is \"not determined\""),
                         "{case}: what to do when the code does not settle it\n{block}"
@@ -384,7 +389,7 @@ async fn where_an_older_rule_covers_the_place_only_the_older_rule_reports() {
     for (older, newer, words, path, text) in OVERLAPS {
         let files: Files = vec![(path.to_string(), text.to_string())];
         let rules = rules_named(&corpus, &[older, newer]);
-        let block = block_of(&checklist::build(&rules, &corpus, &files, true), newer);
+        let block = words_of(&checklist::build(&rules, &corpus, &files, true), newer);
         assert!(
             block.contains(words),
             "{newer} leaves {older} its places\n{block}"
