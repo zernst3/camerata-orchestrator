@@ -1,0 +1,92 @@
+# "Rescan changes" tells one story (#1839)
+
+"Rescan changes" and the ordinary incremental inspection read the files that changed and keep what
+the earlier inspection said of the others. The reviewer triages the result and sends it to a client,
+so no two rows may contradict each other and nothing may read as clean that was not looked at.
+
+This page holds the rules for the join and the choices behind them. Where a choice was open, the one
+that shows more to the person was taken.
+
+## The way a repository does it
+
+An inspection counts the places of every way of a rule. The counts are saved
+(`ScanReport.conventions`) and now go into a rescan (`ScanManifest.conventions`). The places in files
+that changed or are gone are taken off, the places of the files read again are added, and the rows
+are made from the sum (`onboard/one_way.rs`).
+
+| Earlier inspection | Files read again | After the rescan |
+|---|---|---|
+| No single way | anything | No single way, one row. A place in the files read again stays a row and says "The code has no single way for this." |
+| Way A | Way A | One row for A with all places counted |
+| Way A | Way B, or no single way, and A still has two thirds of all places | A stays. The places of B depart from A |
+| Way A | so much of B that A has less than two thirds | No single way, with the counts of both |
+| Way A, every place of it changed or gone | Way B | No single way |
+| Nothing recorded | Way B | Way B, said of "the code read again" |
+
+Choices:
+
+1. **A rescan never makes a new way the way of the repository.** It can only keep the earlier one or
+   take it away. Counted places that no row lists cannot be tied to a file, so the sum can be too
+   high where a file changed. A full inspection decides.
+2. **A place keeps its row under "no single way".** A full inspection has no such rows: it lists the
+   counts only. A rescan keeps them, because the reviewer may have decided on them and because it
+   shows more. They are not marked as departures, since there is nothing to depart from.
+3. **No "consistently" or "zero violations" beside a row of the same rule.** As in a full inspection,
+   the row about the way goes when a place shows the rule. The rows of the places name the way.
+4. **A standard that is the rule's default or the project's own choice does not depend on counts**,
+   so it stays.
+5. **Counts of an older rescan are not used.** They count the changed files only
+   (`IncrementalCarry.conventions_carried` is false). The rows are then the only source.
+
+What only a full inspection takes away: "no single way", "3 more places follow X" and a fixed problem
+that names no file. The user guide names all three.
+
+## Which problem a number means
+
+The AI review numbers its problems anew in every run, and a part of the inspection can have the same
+name in two runs (the part that looks at the joints between folders always has). So "problem 9" of a
+kept row and "problem 9" of a new one could be taken for one problem: they became one Fix, a decision
+on it counted for both, and a text that names "problem 9" could get the wrong place. A kept row now
+has the commit in the name of its part (`scan_cache::mark_carried`), and the lookup of a number also
+takes the repository into account.
+
+## The severity of a kept row
+
+The code settles the severity after the AI review: wording floors, wording ceilings, then the bounds
+of the rule. The key that decides whether a file must be read again (`AiScanKey`) does not know that
+code. A kept row is therefore settled again without a model call (`ai_audit/carried_severity.rs`): the
+steps of the code are taken back with the help of the row's own notes, then today's steps run.
+
+- What a reviewer stage, a merge or a person did stays, and so does a note that cannot be read.
+- Rows of the Engine finder: their text is written again after the severity is settled, so the words
+  prove nothing any more. Only what does not depend on the words is settled again: a row that asks a
+  question is not raised, and a rule about tests is not lowered in a test file.
+- The bounds of the rules run on every row of every scan, kept ones included. A bound that a later
+  rule file relaxed is settled where a run is loaded, not here.
+
+If a severity rule changes in the code, nothing else is needed: the next rescan uses it.
+
+## A problem of a check and of the reviewer at one place
+
+The two are shown as one row. The row of the reviewer inside it is saved with the inspection
+(`scan_ledger/joined.rs`), so a rescan carries it on and needs not read the file again. A file is
+still read again when an older inspection did not save the row. The note says "because a check's
+finding there took in another one, which may be the AI review's", since the other row can also be one
+of the same check. When nothing is reused, there is no note.
+
+## The same problem of the repository, rated twice
+
+A problem that names no file can be found again with the same words. The earlier row stays, with the
+higher of the two severities and a note.
+
+## Not checked, and not counted as clean
+
+- A repository without a file that can be read says "not checked" for every rule of the AI review.
+- "Nothing to report, not counted as clean" has its reason on the line below, also with one
+  repository, and an entry in the Glossary.
+
+## Two groups with one name
+
+Moving a place to a group by a name that another group of the rule prints puts it into that group
+(`report_export/overlay/splits.rs`). A name whose own group already has a live decision keeps that
+group, so no decision moves.

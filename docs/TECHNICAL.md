@@ -13999,7 +13999,7 @@ read as clean.
   clean of the two counts: "did not apply" holds only when both say it.
 - **Rows about the repository.** A row without a file, such as "no single way", was made from every
   file. The review of a few files takes none away: a note that a rule had no file to read is no
-  answer, and a way seen in the changed files does not replace the row. It stands until a full
+  answer, and "no single way" is not replaced by a way seen in the changed files. It stands until a full
   inspection. A problem found in the changed files is always added.
 - **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
   file, and the rule is clean when nothing else was found, since the other files were looked at. A
@@ -14015,6 +14015,25 @@ read as clean.
   recorded".
 - **Old files.** `MANIFEST_VERSION` is 4: an older cache is dropped and the next inspection reads
   every file once. Saved inspections open as before.
+
+### Rows of a rescan that must agree with the rows it kept (#1839)
+
+`docs/design/rescan-one-story.md` has the rules and the choices behind them.
+
+- **Ways of a rule** (`onboard/one_way.rs`). `ScanManifest.conventions` holds the counts of the
+  earlier inspection. The counts of the unchanged files and those of the files read again are added,
+  and the rows about the way and its departures are made to fit the sum. The result is in
+  `ScanReport.conventions`, so the next rescan and the reviewer's rulings rest on the whole
+  repository. `IncrementalCarry.conventions_carried` is false on a rescan saved before this, and its
+  counts are not used.
+- **Severity** (`ai_audit/carried_severity.rs`). `settle_kept_rows` takes back what the wording floors,
+  the wording ceilings and the bounds did to a kept row and lets today's code do it again.
+- **Problem numbers.** `scan_cache::mark_carried` puts the commit into the part name of a kept row, so
+  a number never means a kept and a new problem at once.
+- **A row inside another one** (`scan_ledger/joined.rs`). The ledger saves the rows of the AI review
+  that a row of a check took in, and a rescan carries them on. The diagnostic bundle leaves them out.
+- **A repository with no readable file** records every rule of the AI review as not run
+  (`scan_ledger::NO_READABLE_FILE_REASON`).
 
 ### Re-inspection: where lines and files went between two commits (#427)
 

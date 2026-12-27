@@ -414,7 +414,7 @@ pub struct CensusPlace {
     pub status: PlaceStatus,
 }
 
-/// One option of a rule with its honest total and up to ten recorded places.
+/// One option of a rule with its honest total and its recorded places.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OptionCensus {
     pub option_id: String,
@@ -424,7 +424,8 @@ pub struct OptionCensus {
     /// The honest total, which may exceed the places listed.
     #[serde(default)]
     pub count: Option<usize>,
-    /// At most ten.
+    /// At most ten from one inspection. After a rescan, those of the unchanged files and those of
+    /// the files read again.
     #[serde(default)]
     pub places: Vec<CensusPlace>,
 }
