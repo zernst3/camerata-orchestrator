@@ -87,6 +87,22 @@ index and SQLite has them.
 7. **TypeORM counts as tables**, although it has a driver for MongoDB. An app with TypeORM on
    MongoDB lists `mongodb` too and gets both groups.
 
+## What proves it
+
+The tests are in `crates/server/src/onboard/propose/`, in `db_library_tests.rs` and
+`db_library_inspection_tests.rs`. Each of these points was taken out once to see its test fail.
+
+| Point | Test that fails without it |
+|---|---|
+| Prisma 8, `mysql` and `@sequelize/core` are seen | `each_library_in_the_package_file_brings_its_rules`, `a_schema_of_prisma_8_sets_the_label_of_its_package` |
+| A package file and a schema in a test folder bring nothing | `a_library_that_is_only_named_brings_nothing`, `an_app_that_only_names_a_library_is_asked_no_database_rule` |
+| No line for a project that left one rule out | `a_saved_project_without_the_new_rules_gets_a_line_and_one_that_left_a_rule_out_none` |
+| Correct tables on MySQL and SQLite: the rules say why they are correct | `correct_tables_on_mysql_and_sqlite_have_no_finding_and_the_rules_say_why` |
+| An inspection reads `.prisma` files | `a_prisma_app_is_asked_the_database_rules_and_its_float_price_is_a_finding`, `a_secret_in_a_prisma_schema_is_found` and four more |
+
+The reviewer in these tests is scripted. They show that the right rules and the whole schema reach
+it and that its finding stays. How well a real model judges a schema is not proven.
+
 ## Open questions
 
 1. **One line for the app about dates without a zone.** The product owner asked for it on
