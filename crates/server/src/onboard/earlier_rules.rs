@@ -49,6 +49,22 @@ fn same_about_the_repo(a: &Finding, b: &Finding) -> bool {
     a.path == b.path && a.rule_id == b.rule_id && a.snippet == b.snippet && a.detail == b.detail
 }
 
+/// Give `kept` the severity of `fresh`, which says the same, where that one is higher.
+fn keep_the_higher_severity(kept: &mut Finding, fresh: &Finding) {
+    use crate::ai_audit::severity_rank;
+    if severity_rank(&fresh.severity) <= severity_rank(&kept.severity) {
+        return;
+    }
+    let before = std::mem::replace(&mut kept.severity, fresh.severity.clone());
+    crate::ai_audit::record_severity_adjustment(
+        kept,
+        &before,
+        &fresh.severity,
+        "the files read again show the same problem, rated higher",
+    );
+    kept.needs_review |= fresh.needs_review;
+}
+
 /// Whether row `f` stands for a problem of `rule` that its own rule id does not name: the rule was
 /// cited second, or its row was merged into this one.
 fn carries(f: &Finding, rule: &str) -> bool {
@@ -131,13 +147,17 @@ impl<'a> EarlierRules<'a> {
         kept: &mut Vec<Finding>,
         about_the_repo: Vec<Finding>,
     ) {
-        let whole: Vec<Finding> = about_the_repo
+        let mut whole: Vec<Finding> = about_the_repo
             .into_iter()
             .filter(|f| !is_not_assessed(f))
             .collect();
         // The ledger counted these when they came in.
         let mut dropped: HashMap<String, usize> = HashMap::new();
         fresh.retain(|f| {
+            // One text, rated twice: the higher severity counts.
+            if let Some(same) = whole.iter_mut().find(|w| same_about_the_repo(w, f)) {
+                keep_the_higher_severity(same, f);
+            }
             let said = whole
                 .iter()
                 .any(|w| answers_for(w, f) || same_about_the_repo(w, f));
