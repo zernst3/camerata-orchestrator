@@ -75,11 +75,26 @@
         "review": {
           "reviewed_in_person": 5,
           "review_budget": 20,
-          "every_major_and_unsure_decided": true
+          "every_major_and_unsure_decided": true,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 1,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 398,
-      "sha256": "8bd25f0c4f6a859bdd4cd048fc206d7becdc34690c707adafe10c3a3771d2d0a"
+      "entries": 405,
+      "sha256": "96b7c077af1403b368b538232e1ffed00f1457687726c4485f534a45ea76b2fc"
     },
     "inspection": {
       "counts": {
@@ -156,16 +171,31 @@
         "review": {
           "reviewed_in_person": 5,
           "review_budget": 20,
-          "every_major_and_unsure_decided": true
+          "every_major_and_unsure_decided": true,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 1,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 376,
-      "sha256": "aee242e0bbb04fd0eba094690946ad591b2302e1aa466595c7772157e49a018f"
+      "entries": 383,
+      "sha256": "464d63b469bdcd6aba63c4ebab66a51f0a06df14ef87bd1613ddf04bc5e86948"
     },
     "workbook": {
       "counts": null,
       "entries": 633,
-      "sha256": "27112853e5276cb319a1d95b6eb4e57fbf5fd7ce8b0030d46f328c9c994ae7b9"
+      "sha256": "d9d7c42dbec10e5409513331f2c059e962105916324dc1a7a20bc3bec7a6482f"
     }
   },
   "rehearsal_full": {
@@ -244,11 +274,26 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 200,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 82,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 1062,
-      "sha256": "7490608500a966319ff4b8141576237ae5b867cc1fe601a6e3ff62235dcb35c1"
+      "entries": 1070,
+      "sha256": "46ceb02bfdf0878e7f88c7dd71cb55f57c6006e226be79ba56bb630b6d0422bd"
     },
     "inspection": {
       "counts": {
@@ -325,16 +370,31 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 200,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 82,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 3318,
-      "sha256": "8e5089cc989bc966c94a4e0281b266408ced81c6ac7a0abc2090f23e909fe937"
+      "entries": 3288,
+      "sha256": "b4ba756d340225c23a616c894142d318fec063938793cfe196b591afa8b04cd9"
     },
     "workbook": {
       "counts": null,
-      "entries": 3565,
-      "sha256": "866f1e5703702666eca5f9eba5d22a51471d337f2e5bc2f84e6cb3c9467343c4"
+      "entries": 3508,
+      "sha256": "c258a00b68d6519f9e7153d474b01a79b997a99249bfa14b7da58830250192bc"
     }
   },
   "saved_older_run": {
@@ -413,11 +473,26 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 144,
-      "sha256": "143f4ec2a3f0cdb0627bae5b0ca9431208de756a11b7f57e58eaff5d2e985339"
+      "entries": 152,
+      "sha256": "7607dbc53566901165c5ffa549841b3392a9ba80314b26798220b3e05b02b8aa"
     },
     "inspection": {
       "counts": {
@@ -494,16 +569,31 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 115,
-      "sha256": "8bca1a098cd26df4957dcb31dd5b4b7948f77f5c1d5f52c48c8625a86823a2ef"
+      "entries": 123,
+      "sha256": "3f10283d2ba602d86b5be3d0485f3e336e50b046d585bd04ac0cf740aebc35da"
     },
     "workbook": {
       "counts": null,
-      "entries": 124,
-      "sha256": "8c5813c80ff8dc935f3da75eeb7cee4e4833d7e54d66ad3fcfba8f865fc7ba82"
+      "entries": 126,
+      "sha256": "ae0f940d4c941dd3a9b2d80ed25756b865264e0edf92b1577a50e59f1658186c"
     }
   },
   "saved_recorded_run": {
@@ -582,11 +672,26 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 147,
-      "sha256": "148e1e439ded9a4f454575b52496e7788b4d95bf8d39e38d9802de668f18ca62"
+      "entries": 155,
+      "sha256": "030a7c68e1e557cdee3cb49a7685cc755701adcbcfee2fa65b27b68d272fd917"
     },
     "inspection": {
       "counts": {
@@ -663,16 +768,31 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_major_and_unsure_decided": false
+          "every_major_and_unsure_decided": false,
+          "waiting_for_a_decision": 0,
+          "not_individually_reviewed": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reported by the inspection, not individually reviewed",
+            "meaning": "The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way."
+          },
+          "edited_not_decided": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Reviewed and edited by the reviewer, no decision made",
+            "meaning": "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way."
+          }
         }
       },
-      "entries": 118,
-      "sha256": "d96efb5c7680d9ef8f4b127eca6f26d2a0eea8a28028f941633799b07d028e1c"
+      "entries": 126,
+      "sha256": "95d760572eac52e3290c251a3608e0312ab634cdd1a2d0ef0d96d56c130981f8"
     },
     "workbook": {
       "counts": null,
-      "entries": 125,
-      "sha256": "ff8338b4e98f607282be830bb53fbabaae2c213a8c2ff4030db129c582163c83"
+      "entries": 127,
+      "sha256": "555e90749f2b6323537b5964ba23fa41104149cf8c08080abfd2c6458ea4e035"
     }
   }
 }

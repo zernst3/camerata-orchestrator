@@ -1,0 +1,190 @@
+//! What a compose file, `fly.toml` and a `Dockerfile` say about the programs they start. Only the
+//! names of settings are taken, and only when a value stands there: `A: ${A}` hands on what
+//! somebody else has to set. What follows for a package is in [`super::programs`].
+
+/// A name and the line it stands on, from zero.
+pub(super) type Named<'t> = (&'t str, usize);
+
+/// Whether `value` is one, and not only what comes from outside. `${A:-x}` has its own.
+fn is_value(value: &str) -> bool {
+    let value = value.split(" #").next().unwrap_or_default().trim();
+    let value = value.trim_matches(['"', '\'']);
+    let has_own = value
+        .split_once(":-")
+        .is_some_and(|(_, own)| !own.starts_with('}') && !own.starts_with('$'));
+    !value.is_empty() && !value.starts_with('#') && (!value.contains('$') || has_own)
+}
+
+#[derive(Default)]
+pub(super) struct Service<'t> {
+    pub(super) name: &'t str,
+    /// The image it starts, or gives its own build as a name.
+    pub(super) image: Option<&'t str>,
+    pub(super) context: Option<&'t str>,
+    pub(super) dockerfile: Option<&'t str>,
+    pub(super) target: Option<&'t str>,
+    /// Folders of the repository that it sees while it runs.
+    pub(super) mounts: Vec<&'t str>,
+    pub(super) names: Vec<Named<'t>>,
+}
+
+/// The services of a compose file, and whether what each one builds could be read. Read by lines:
+/// what stands in braces or is taken from another place is not.
+pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
+    let mut services: Vec<Service<'_>> = Vec::new();
+    let mut all_read = true;
+    // The keys around the line, each with its depth.
+    let mut around: Vec<(usize, &str)> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let inner = line.trim();
+        if inner.is_empty() || inner.starts_with('#') {
+            continue;
+        }
+        let depth = line.len() - line.trim_start().len();
+        let entry = inner.strip_prefix("- ").map(str::trim);
+        // A list may stand as deep as its key.
+        around.retain(|(d, _)| *d < depth || (entry.is_some() && *d == depth));
+        let keys: Vec<&str> = around.iter().map(|(_, key)| *key).collect();
+        if let Some(entry) = entry {
+            let entry = entry.split(" #").next().unwrap_or(entry).trim();
+            let entry = entry.trim_matches(['"', '\'']);
+            match (keys.as_slice(), services.last_mut()) {
+                (["services", _, "environment"], Some(service)) => {
+                    let pair = entry.split_once('=');
+                    if let Some((name, _)) = pair.filter(|(_, value)| is_value(value)) {
+                        service.names.push((name, i));
+                    }
+                }
+                (["services", _, "volumes"], Some(service)) if entry.starts_with('.') => {
+                    service.mounts.extend(entry.split(':').next());
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let Some((key, value)) = inner.split_once(':') else {
+            continue;
+        };
+        let value = value.split(" #").next().unwrap_or_default().trim();
+        let key = key.trim_matches(['"', '\'']);
+        let written = value.trim_matches(['"', '\'']);
+        let is_elsewhere = written.contains(['$', '{', '*']);
+        match (keys.as_slice(), services.last_mut()) {
+            (["services"], _) => {
+                all_read &= value.is_empty() || value.starts_with('&');
+                services.push(Service {
+                    name: key,
+                    ..Service::default()
+                });
+            }
+            (["services", _], _) if matches!(key, "<<" | "extends") => all_read = false,
+            (["services", _], _) if key == "build" && is_elsewhere => all_read = false,
+            (["services", _, "build"], _) if is_elsewhere || key == "<<" => all_read = false,
+            (["services", _], Some(service)) if key == "build" && !value.is_empty() => {
+                service.context = Some(written);
+            }
+            (["services", _], Some(service)) if key == "image" => service.image = Some(written),
+            (["services", _, "build"], Some(service)) => match key {
+                "context" => service.context = Some(written),
+                "dockerfile" => service.dockerfile = Some(written),
+                "target" => service.target = Some(written),
+                _ => {}
+            },
+            (["services", _, "environment"], Some(service)) if is_value(value) => {
+                service.names.push((key, i));
+            }
+            _ => {}
+        }
+        around.push((depth, key));
+    }
+    (services, all_read)
+}
+
+#[derive(Default)]
+pub(super) struct Fly<'t> {
+    /// The names under `[env]`.
+    pub(super) names: Vec<Named<'t>>,
+    pub(super) dockerfile: Option<&'t str>,
+    /// It takes a finished image, one stage or another tool.
+    pub(super) builds_otherwise: bool,
+}
+
+pub(super) fn fly(text: &str) -> Fly<'_> {
+    let mut found = Fly::default();
+    let mut section = "";
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.split('#').next().unwrap_or(line).trim();
+        } else if let Some((name, value)) = line.split_once('=') {
+            let name = name.trim().trim_matches(['"', '\'']);
+            match (section, name) {
+                ("[env]", _) if is_value(value) => found.names.push((name, i)),
+                ("[build]", "dockerfile") => {
+                    let value = value.split(" #").next().unwrap_or_default().trim();
+                    found.dockerfile = Some(value.trim_matches(['"', '\'']));
+                }
+                ("[build]", _) => found.builds_otherwise = true,
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// The names that `ENV` gives the last stage, also through the stages it starts from, and the
+/// image under all of them.
+pub(super) fn docker(text: &str) -> (Vec<Named<'_>>, &str) {
+    struct Stage<'t> {
+        name: &'t str,
+        from: &'t str,
+        names: Vec<Named<'t>>,
+    }
+    let mut stages: Vec<Stage<'_>> = Vec::new();
+    let mut goes_on = false;
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let is_env = goes_on || first.eq_ignore_ascii_case("ENV");
+        if !goes_on && first.eq_ignore_ascii_case("FROM") {
+            let words: Vec<&str> = rest
+                .split_whitespace()
+                .filter(|w| !w.starts_with("--"))
+                .collect();
+            stages.push(Stage {
+                name: words.get(2).copied().unwrap_or_default(),
+                from: words.first().copied().unwrap_or_default(),
+                names: Vec::new(),
+            });
+        } else if let (true, Some(stage)) = (is_env, stages.last_mut()) {
+            let pairs = if goes_on { line } else { rest.trim() };
+            let pairs = pairs.trim_end_matches('\\').trim();
+            match pairs.split_once(char::is_whitespace) {
+                // The older form: `ENV NAME value`.
+                Some((name, value)) if !name.contains('=') => {
+                    if is_value(value) {
+                        stage.names.push((name, i));
+                    }
+                }
+                _ => stage.names.extend(
+                    pairs
+                        .split_whitespace()
+                        .filter_map(|pair| pair.split_once('='))
+                        .filter(|(_, value)| is_value(value))
+                        .map(|(name, _)| (name, i)),
+                ),
+            }
+        }
+        goes_on = is_env && line.ends_with('\\');
+    }
+    let (mut found, mut image) = (Vec::new(), "");
+    let mut wanted = stages.len().checked_sub(1);
+    while let Some(at) = wanted {
+        found.extend(stages[at].names.iter().copied());
+        image = stages[at].from;
+        wanted = stages[..at]
+            .iter()
+            .rposition(|s| !s.name.is_empty() && s.name.eq_ignore_ascii_case(image));
+    }
+    (found, image)
+}

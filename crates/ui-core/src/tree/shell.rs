@@ -144,6 +144,11 @@ pub fn held_text(c: &ReviewCounts) -> Option<String> {
     (c.held > 0).then(|| format!("Held {}", thousands(c.held)))
 }
 
+/// The rows the engine threw out itself: the table has them, and the strip's other counts do not.
+pub fn thrown_out_text(rows: usize) -> Option<String> {
+    (rows > 0).then(|| format!("{} more thrown out by the engine", thousands(rows)))
+}
+
 /// The word for the unit of work the client package counts at its top level (#690), and its
 /// plural. Written once here for the app; the report writes the same word in its vocabulary.
 pub const TASK: &str = "Task";

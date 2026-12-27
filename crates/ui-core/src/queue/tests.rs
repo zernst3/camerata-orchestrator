@@ -265,6 +265,17 @@ fn the_sentences_above_the_table_read_like_the_spec() {
         )
     );
     assert!(budget_line(&v).contains("per 1,000 (floor 20)"));
+    let places = places_line(&v);
+    assert!(
+        places.starts_with(&format!(
+            "{} places escalated",
+            thousands(v.escalated.len())
+        )) && places.ends_with(&format!(
+            "{} places below the line",
+            thousands(v.below_total)
+        )),
+        "{places}"
+    );
     let counts = counts_line(&v);
     assert!(
         counts.starts_with(&format!("Escalated {}", thousands(v.escalated.len()))),
@@ -278,6 +289,14 @@ fn the_sentences_above_the_table_read_like_the_spec() {
         percent: 86,
     };
     assert_eq!(needed_me_line(&n), "Needed me: 120 of 140 decided (86%)");
+    assert_eq!(
+        needed_places_line(&n),
+        "You ticked \"Needed me\" at 120 of the 140 escalated places decided so far (86%)"
+    );
+    assert_eq!(
+        needed_places_line(&NeededMeSummary::default()),
+        "None of the escalated places is decided yet"
+    );
     assert_eq!(
         needed_me_line(&NeededMeSummary::default()),
         "Needed me: nothing decided yet"

@@ -25,6 +25,8 @@
 //! commit before #479, and again on 2026-12-22 for version 1 of the rule library, whose rules have
 //! new sources (227 of 473 rules could still be compared); with the library of the day before, the
 //! engine still matched the old snapshot, and no mapping is in the new one's citations.
+//! On 2026-12-26 it was written once more: the backticks around code in a citation are gone from
+//! the plain text files and cells. Without its backticks, every old entry equals the new one.
 //!
 //! A rule whose `[[sources]]` changed since the snapshot is skipped and named in the output,
 //! because a new source is meant to change its citation; mappings never touch sources (that is

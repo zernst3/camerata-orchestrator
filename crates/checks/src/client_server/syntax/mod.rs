@@ -967,14 +967,20 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R 
         .map(std::num::NonZero::get)
         .unwrap_or(1)
         .clamp(1, 8);
+    let read = |item: &T| {
+        crate::ends_stop::look_now();
+        read(item)
+    };
     if workers == 1 || items.len() < 2 {
         return items.iter().map(read).collect();
     }
+    // A comparison that is told to stop stops on all its threads.
+    let sign = crate::ends_stop::sign();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut found: Vec<(usize, R)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
-                scope.spawn(|| {
+                let work = || {
                     let mut mine = Vec::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -983,7 +989,9 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R 
                         };
                         mine.push((i, read(item)));
                     }
-                })
+                };
+                let sign = sign.clone();
+                scope.spawn(move || crate::ends_stop::under(sign, work))
             })
             .collect();
         handles

@@ -1422,7 +1422,9 @@ html, body {
   border: 1px solid var(--line); border-left: 3px solid #d4a017;
 }
 .queue-reason-input { width: 100%; min-width: 220px; resize: vertical; font-family: inherit; }
-.queue-prompt-actions { display: flex; gap: 6px; }
+.queue-prompt-actions { display: flex; align-items: center; gap: 6px; }
+/* The primary's margin below is for a button on its own: in a row it lifts it over the one beside it. */
+.queue-prompt-actions .btn-run, .engine-answers .btn-run { margin-bottom: 0; }
 .pane-actions {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
   margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line);
@@ -1439,7 +1441,7 @@ html, body {
    "armed" the button moved between the press and the release, and the decision was lost. In
    Review's tree lane the detail is under the line in a narrow window. */
 .finding-pane .pane-keys, .tree-lane .pane-keys { min-height: 3em; line-height: 1.5; }
-.pane-keys.armed { color: #2e7d32; font-weight: 700; }
+.pane-keys.armed { color: var(--good); font-weight: 700; }
 .pane-keys.off { color: var(--ink-faint); }
 .pane-dispose { flex: none; }
 .pane-empty { color: var(--ink-faint); margin: 0; }
@@ -3158,9 +3160,11 @@ html, body {
 .rule-modal { width: 100%; max-width: 640px; max-height: 84vh; overflow-y: auto; background: #16130f; color: var(--ink); border-radius: var(--r-md); box-shadow: var(--shadow-pop); padding: 22px 24px; }
 .rule-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 /* The heading and its close button stay in sight while the text under them scrolls: the heading
-   covers the padding of the box it sits in, on the same background. */
+   covers the padding of the box it sits in, on the same background. `top` takes the padding off
+   too: a browser measures it from inside the padding, so with 0 the heading stood 22px too low,
+   over the first line of the text. */
 .rule-modal > .rule-modal-head {
-  position: sticky; top: 0; z-index: 2; background: inherit;
+  position: sticky; top: -22px; z-index: 2; background: inherit;
   margin: -22px -24px 0; padding: 22px 24px 8px;
 }
 .rule-modal-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: var(--accent-ink); }
@@ -7247,7 +7251,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* A carried row is a pointer to the row that decides it: dimmed, still readable and clickable. */
 .site-row.row-carried td { opacity: .65; }
 .site-row.row-carried td.col-markers, .site-row.row-carried td.col-dec { opacity: 1; }
-.carried-pointer { color: var(--ink-soft); text-decoration: underline dotted; cursor: pointer; }
+.carried-pointer { color: var(--ink-soft); }
 .dec-carried-note { display: block; font-size: 10px; color: var(--ink-faint); }
 .site-detail-carries { margin: 6px 0 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .site-detail-carried-rule { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 3px 0; font-size: 12px; }
@@ -7278,7 +7282,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 
 .tree-undo-dock { position: sticky; top: 0; z-index: 5; background: var(--paper); }
-.tree-undo-dock .pane-undo { margin: 0 0 8px; }
+.tree-undo-dock .pane-undo { margin: 0 0 8px; font-size: 12.5px; }
 /* One row, one bar high, always (#799): the offer a group decision leaves sits beside the bar. */
 .tree-undo-dock { display: flex; gap: 8px; }
 .tree-undo-dock > .pane-undo { flex: 1 1 0; min-width: 0; }
@@ -7300,7 +7304,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .tree-lane.narrow { flex-direction: column; }
 .tree-lane.narrow .tree-left, .tree-lane.narrow .tree-right { flex: 1 1 auto; width: 100%; }
 .tree-lane.narrow .tree-right { position: static; max-height: none; }
-.tree-region { outline: none; }
+.tree-region { outline: none; scroll-margin-top: 48px; }
 .tree-region:focus, .tree-region:focus-within { outline: 2px solid #4a90e2; outline-offset: 2px; border-radius: 3px; }
 .tree-node {
   display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 5px 8px;
@@ -7389,15 +7393,16 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table .col-markers .mark-cell > span, .review-table .col-kind .kind-chip, .review-table .col-sev .tree-badge {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
-/* The two questions a badge asks are read whole where the column has the room for their words
-   (#1624): up to three lines, broken between words. In a narrower column they are one line like
-   the rest. */
+/* The two questions a badge asks, an outlier's reason and the day a new row came are read whole
+   where the column has the room for their words (#1624): up to three lines, broken between words.
+   In a narrower column they are one line like the rest. */
 .review-table .col-markers { container-type: inline-size; }
-.review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
-  padding: 1px 3px; letter-spacing: 0; line-height: 1.15;
+.review-table .col-markers .mark-cell > :is(.mark-dup, .mark-fp, .mark-outlier, .mark-new) {
+  padding: 1px 3px; letter-spacing: 0; line-height: 1.15; text-align: center;
 }
+.review-table .col-markers .mark-cell > .mark-new { text-align: left; }
 @container (min-width: 74px) {
-  .review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
+  .review-table .col-markers .mark-cell > :is(.mark-dup, .mark-fp, .mark-outlier, .mark-new) {
     white-space: normal;
   }
 }
@@ -7482,6 +7487,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .node-outliers-label { color: var(--ink-soft); font-weight: 700; }
 .node-outliers-more { color: var(--ink-faint); }
 .merged-pointer { text-decoration: underline; cursor: pointer; }
+.review-order, .review-unread { font-size: 12px; color: var(--ink-soft); }
 .review-shown { font-size: 12px; color: var(--ink-faint); white-space: nowrap; }
 .chorale-group-header-content .tree-node { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
 .chorale-group-header-content .tree-node .tree-counts { margin-left: auto; }

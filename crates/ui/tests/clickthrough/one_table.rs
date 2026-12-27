@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::queue_replaced::latest_inspection;
 use super::review_queue_parity::{pick_order, wait_flat};
-use super::support::{self, js_str, Seed, SeededProject, Stack};
+use super::support::{self, js_str, Seed, SeededProject, Stack, ESCALATED_CHIP};
 use super::{node_path_of, open_subgroup, token};
 
 /// A rule of the base seed with several rows, and one undecided medium row of it.
@@ -159,10 +159,13 @@ pub(super) fn reach(stack: &Stack) {
     every_row_read(stack);
 }
 
+/// Every row of the results is read. Before the first read begins there is a table and no progress
+/// line either; the line says "0 of 0 rows shown" then.
 pub(super) fn every_row_read(stack: &Stack) {
     stack.wait_for(
         "every row read",
         "T.count('.review-table') === 1 && T.count('.review-shown') === 1 \
+         && !T.text('.review-shown').startsWith('0 of 0 ') \
          && T.count('[data-control=\"review-feed-progress\"]') === 0",
     );
 }
@@ -590,5 +593,92 @@ fn a_split_rule_is_decided_from_its_button_and_the_gate_lets_it_go() {
         || split() == 1,
         || "it is not held".to_string(),
     );
+    stack.assert_no_model_calls();
+}
+
+/// One number for one thing (tester, points 4 and 5).
+#[test]
+fn a_button_stays_under_the_pointer_and_the_lines_that_come_in_say_what_they_count() {
+    // With a convention and two more rows that are under other buttons: nobody has to decide those.
+    let stack = open();
+    stack.set_window(1280, 900);
+    reach(&stack);
+    // One number for one thing: the strip counts the rows of the table.
+    let number = |sel: &str| {
+        let text = stack.js_string(&format!(
+            "document.querySelector({}).textContent.replace(/[^0-9]/g, '')",
+            js_str(sel)
+        ));
+        text.parse::<usize>()
+            .unwrap_or_else(|_| panic!("{sel}: {text:?}"))
+    };
+    stack.wait_for(
+        "the strip in the numbers of the table",
+        "(() => { const n = (s) => Number((document.querySelector(s)?.textContent || '').replace(/[^0-9]/g, '')); \
+           const strip = document.querySelector('.review-strip .progress-counts').textContent; \
+           const [, open, all] = strip.match(/Undecided ([0-9,]+) of ([0-9,]+)/) || []; \
+           const out = n('.strip-thrown-out'); \
+           return Number(all) + out === n('[data-tab=\"all\"]') \
+             && n('.scan-stat:nth-of-type(2) .scan-stat-n') === n('[data-tab=\"all\"]') \
+             && Number(open) + out === n('[data-tab=\"unresolved\"]'); })()",
+    );
+    let everywhere = support::get_json(&format!("{}/review", stack.api));
+    let everywhere = everywhere["counts"]["total"].as_u64().expect("a total") as usize;
+    assert!(
+        number("[data-tab='all']") < everywhere,
+        "the conventions are not among them"
+    );
+
+    let top = format!(
+        "document.querySelector({}).getBoundingClientRect().top",
+        js_str(ESCALATED_CHIP)
+    );
+    // In the middle of the window first, so that the press itself moves nothing.
+    stack.js(&format!(
+        "document.querySelector({}).scrollIntoView({{ block: 'center' }})",
+        js_str(ESCALATED_CHIP)
+    ));
+    stack.wait_frames(20);
+    let px = || stack.js(&top).as_f64().expect("px");
+    let before = px();
+    stack.click(ESCALATED_CHIP, "");
+    stack.wait_for(
+        "the lines about the escalated rows",
+        "T.has('[data-control=\"escalation-bar\"]', 'places escalated')",
+    );
+    stack.wait_frames(20);
+    let after = px();
+    assert!(
+        (after - before).abs() <= 2.0,
+        "the button went from {before} to {after}"
+    );
+    assert!(
+        stack
+            .text("[data-control='escalation-bar']")
+            .contains("The buttons count rows"),
+        "and why the numbers are not the same"
+    );
+    stack.assert_no_model_calls();
+}
+
+/// The tester's point 39: the page opened at the model settings, seven pages above the table.
+#[test]
+fn continue_opens_a_finished_inspection_at_the_table() {
+    let stack = open();
+    stack.set_window(1280, 800);
+    reach(&stack);
+    stack.wait_for(
+        "the table's buttons at the top of the window, and the keys at the table",
+        "(() => { const at = document.getElementById('camerata-tree-region') \
+           .getBoundingClientRect(); return at.top >= -5 && at.top < 200; })() \
+         && T.has('.pane-keys.armed', '')",
+    );
+    // It stays there: what is above the table has been read by now.
+    stack.wait_frames(240);
+    let top = stack
+        .js("document.getElementById('camerata-tree-region').getBoundingClientRect().top")
+        .as_f64()
+        .expect("px");
+    assert!((-5.0..200.0).contains(&top), "the table is at {top}");
     stack.assert_no_model_calls();
 }

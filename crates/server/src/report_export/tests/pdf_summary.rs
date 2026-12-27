@@ -281,8 +281,8 @@ fn the_most_serious_problems_are_at_most_eight_narrative_entries_with_an_overflo
         "the overflow line names the {} places left: {more:?}",
         ESCALATED - 8
     );
-    // Two sentences of what to do, never a third.
-    assert!(!b.flat.contains("A third sentence"));
+    // What to do about a critical or high problem is printed to its end.
+    assert_eq!(b.flat.matches("A third sentence").count(), 8);
     assert!(b.flat.contains("Rules: SYN-RULE-"));
 }
 

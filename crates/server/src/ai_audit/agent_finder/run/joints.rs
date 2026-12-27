@@ -12,7 +12,7 @@ use super::super::brief_text::{with_start_day, JOINTS_BRIEF, NOT_SHOWN};
 use super::super::reply::{self, Lead, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
-use super::piece::{merged_outputs, meter_turns, PieceReport, Shared};
+use super::piece::{merged_outputs, meter_turns, PieceReport, Shared, SECOND_ATTEMPT};
 use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass};
 use crate::onboard::{Finding, ProposedRule};
 use crate::stage_telemetry::Stage;
@@ -384,11 +384,12 @@ pub(super) fn report_of(
     report
 }
 
-/// Run the joints call for a repository with two or more pieces.
+/// Run the joints call for a repository with two or more pieces. `second` is true for the attempt
+/// after a discarded one.
 pub(super) async fn run_joints(
     shared: &Shared<'_>,
     input: &JointsInput,
-    adopted: &HashSet<String>,
+    second: bool,
 ) -> Result<Vec<AgentRun>, anyhow::Error> {
     let all_files: Vec<String> = shared.files.iter().map(|(p, _)| p.clone()).collect();
     let piece = Piece {
@@ -424,10 +425,11 @@ pub(super) async fn run_joints(
         brief.push_str(NOT_SHOWN);
     }
     let brief = with_start_day(&brief, shared.options.start_day);
-    let _ = adopted;
-    let first = shared
-        .run_shown("Finder, joints between the pieces", &room, &brief, &limits)
-        .await?;
+    let stage = format!(
+        "Finder, joints between the pieces{}",
+        if second { SECOND_ATTEMPT } else { "" }
+    );
+    let first = shared.run_shown(&stage, &room, &brief, &limits).await?;
     meter_turns(shared, &first);
     let mut runs = vec![first];
     // One repair turn for an output that could not be used, as the parts get; a second failure
@@ -438,7 +440,7 @@ pub(super) async fn run_joints(
         let prior = runs[0].clone();
         match shared
             .follow_up_shown(
-                "Finder, joints between the pieces, repair turn",
+                &format!("{stage}, repair turn"),
                 &room,
                 &prior,
                 &turn,

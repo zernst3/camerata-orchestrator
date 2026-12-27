@@ -609,9 +609,10 @@ fn a_bound_note_is_not_printed_beside_a_severity_the_reviewer_set() {
     let reviewed = apply_overlay(&sealed_with_note.seal(), &[], &[e], &[]);
     let edited = at(reviewed.report(), "src/a.rs");
     assert_eq!(edited.severity, "critical");
-    assert!(
-        crate::severity_bounds::severity_adjustment_lines(&edited, None).is_empty(),
-        "no bound note beside the reviewer's severity"
+    assert_eq!(
+        crate::severity_bounds::severity_adjustment_lines(&edited, None),
+        ["reviewed by hand"],
+        "the reviewer's reason, and no bound note beside their severity"
     );
 }
 
@@ -900,6 +901,44 @@ mod standards {
             .finder_rows
             .iter()
             .all(|r| r.status != PlaceStatus::Departs));
+    }
+
+    /// A ruling calls a high problem a departure, which shows it as medium. When the ruling is
+    /// withdrawn the row is high again since that moment, so a decision its group got in between
+    /// was not made on a high row.
+    #[test]
+    fn a_row_that_is_high_again_when_a_ruling_is_withdrawn_is_marked_with_that_moment() {
+        use crate::severity_bounds::settle::{raised_after, RAISED_ON_LOAD_CAPTURE};
+        let mut rule = camerata_rules::bare_rule(RULE, "test-fixture");
+        rule.min_severity = Some("high".into());
+        let mut rules = camerata_rules::RuleSet::default();
+        rules.push(rule);
+
+        let mut report = hearth_sealed().as_scan_report().clone();
+        report.findings[0].rule_id = RULE.into();
+        report.findings[0].severity = "high".into();
+        report.findings[0].kind = Some(FindingKind::Defect);
+        let sealed = report.seal();
+        let shown = |rulings: &[StandardRuling]| {
+            let reviewed = apply_overlay_under_rules(&sealed, &[], &[], &[], rulings, Some(&rules));
+            let mut rows = reviewed.report().findings.iter();
+            rows.find(|f| f.path == "app/a.tsx" && f.snippet == "problem 1" && f.rule_id == RULE)
+                .cloned()
+                .unwrap()
+        };
+
+        let untouched = shown(&[]);
+        assert_eq!(untouched.severity, "high");
+        assert!(!untouched.captures.contains_key(RAISED_ON_LOAD_CAPTURE));
+
+        let mut ruling = accept("par");
+        assert_eq!(shown(&[ruling.clone()]).severity, "medium");
+
+        ruling.revoked_at = Some("2026-11-06T09:00:00Z".into());
+        let again = shown(&[ruling]);
+        assert_eq!(again.severity, "high");
+        assert!(raised_after(&again, "2026-11-05T09:00:00Z"));
+        assert!(!raised_after(&again, "2026-11-07T09:00:00Z"));
     }
 
     /// Test 11: a decision made on a departure row survives a second overlay call; after the

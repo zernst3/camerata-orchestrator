@@ -82,6 +82,17 @@ pub(super) fn build_standard() -> DecisionTable {
             ("compare_app_and_database", Bool),
         ],
     );
+    // #1808: which of the other comparisons of two ends ran.
+    t.leaves(
+        "run.more_ends",
+        &[
+            ("messages", Bool),
+            ("settings", Bool),
+            ("schedules", Bool),
+            ("ai_tools", Bool),
+            ("stored_data", Bool),
+        ],
+    );
     // (open) `models.*` is ModelId in the design, but the exclusion list holds the client's
     // own glob patterns, and a bare folder name can pass the model id pattern: dropped.
     t.insert("run.models.scan_exclusions[]", Node::Leaf(Drop));

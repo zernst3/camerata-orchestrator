@@ -114,13 +114,14 @@ fn the_toolbar_has_the_order_select_and_export_csv() {
     );
 }
 
-/// The toolbar has a button for every area of the inspection with how many of its findings are open,
-/// and the picked one shows its own rows alone (#1789).
+/// The toolbar has a button for every area of the inspection with the rows it shows, and the picked
+/// one shows its own rows alone (#1789; tester, 26 December, point 1).
 #[test]
-fn the_toolbar_has_every_area_with_its_open_findings_and_filters_by_the_picked_one() {
+fn the_toolbar_has_every_area_with_its_rows_and_filters_by_the_picked_one() {
+    use camerata_ui_core::tree::facets::facets;
     use camerata_ui_core::tree::views::{area_choices, ViewState};
     let (index, mut state) = read();
-    let choices = area_choices(&index);
+    let choices = area_choices(&index, &facets(&state));
     assert!(choices.len() > 1);
     let html = render(index.clone(), state.clone());
     for c in &choices {
@@ -129,11 +130,11 @@ fn the_toolbar_has_every_area_with_its_open_findings_and_filters_by_the_picked_o
             .find(|b| b.contains(&format!("data-area=\"{}\"", c.node)))
             .unwrap_or_else(|| panic!("no button for {}", c.label));
         assert!(button.contains("aria-pressed=\"false\""), "{button}");
-        let open = camerata_ui_core::tree::thousands(c.open);
-        assert!(button.contains(&format!(">{open}</span>")), "{button}");
+        let rows = camerata_ui_core::tree::thousands(c.rows);
+        assert!(button.contains(&format!(">{rows}</span>")), "{button}");
     }
 
-    let picked = choices.iter().find(|c| c.sites > 0).expect("an area");
+    let picked = choices.iter().find(|c| c.rows > 0).expect("an area");
     let before = mounted(index.clone(), state.clone()).1;
     state.set_view(ViewState {
         area: Some(picked.node.clone()),
@@ -141,6 +142,7 @@ fn the_toolbar_has_every_area_with_its_open_findings_and_filters_by_the_picked_o
     });
     let (_, shown, _, html) = mounted(index, state);
     assert!(shown > 0 && shown < before, "{shown} of {before}");
+    assert_eq!(shown, picked.rows, "the number on the button");
     let button = html
         .split("<button")
         .find(|b| b.contains(&format!("data-area=\"{}\"", picked.node)))

@@ -759,10 +759,7 @@ fn the_fix_package_stops_the_walk_until_its_issue_decides_it() {
 /// status tab **Confirmed 3** comes before the pane's button **Confirmed**.
 fn open_a_row_of_the_sealed_results(stack: &Stack) {
     open_the_sealed_results(stack);
-    stack.js(
-        "(() => { const s = document.querySelector('[data-control=\"review-order\"]'); \
-         s.value = 'flat'; s.dispatchEvent(new Event('change', { bubbles: true })); })()",
-    );
+    stack.pick_order("flat");
     stack.wait_for(
         "the flat table",
         "T.count('.review-table tr.chorale-group-header') === 0 && T.count('.review-table .site-row') > 0",

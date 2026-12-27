@@ -25,6 +25,7 @@
 # Baseline re-approval
 crates/ui/tests/visual.rs::visual_approve  # baseline re-approval: rewrites the visual baselines, run through scripts/visual-approve.sh
 crates/server/tests/generate_sample_report.rs::regenerate_sample_report  # baseline re-approval: rewrites the sample report fixtures on demand
+crates/checks/src/tool_ends/tests/trial.rs::write_the_questions  # baseline re-approval: writes the questions for a new round of stored trial answers
 
 # Perf
 crates/ui/tests/visual.rs::visual_measure_noise  # perf: prints the render noise of each image against the baselines

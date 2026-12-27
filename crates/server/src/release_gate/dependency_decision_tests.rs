@@ -164,9 +164,10 @@ fn every_list_of_advisories_says_the_decision() {
         dependency(&rows, "minimist")["disposition_kind"],
         "TechDebtLater"
     );
-    assert!(
-        dependency(&rows, "qs").get("disposition_kind").is_none(),
-        "an open advisory has the shape it had"
+    assert_eq!(
+        dependency(&rows, "qs")["disposition_kind"],
+        v::NOT_INDIVIDUALLY_REVIEWED,
+        "an advisory nobody decided says so"
     );
     let grid = sheet(&entries, v::DEPENDENCIES);
     let packages = column(&grid, v::H_PACKAGE);
@@ -174,7 +175,10 @@ fn every_list_of_advisories_says_the_decision() {
     for (package, decision) in packages.iter().zip(&decisions) {
         let says = match package.as_str() {
             p if p.starts_with("qs") => {
-                assert_eq!(decision, "");
+                assert!(
+                    decision.starts_with(v::NOT_INDIVIDUALLY_REVIEWED),
+                    "{decision}"
+                );
                 continue;
             }
             p if p.starts_with("minimist") => "resolve later",
