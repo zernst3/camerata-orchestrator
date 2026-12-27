@@ -301,6 +301,9 @@ fn one_line_of_three_that_moved_is_not_fixed() {
         "db.query(`SELECT ${term}`);",
     );
     assert_eq!(why(&other.only()), one_line_in("src/n.ts", 1));
+    // A bracket is in every file.
+    let bracket = rewritten("if (raw) {\n  run(raw);\n}", &at_line(40, "}"));
+    assert_eq!(bracket.only().status, FixStatus::Fixed);
     // Its file is gone: one line can be a common one, so the owner may settle it.
     let removed = Case::new()
         .row(row("p1", Severity::High, RULE, ("src/a.ts", 10), THREE))
