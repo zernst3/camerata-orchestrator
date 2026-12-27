@@ -34,7 +34,7 @@ I tried the first three locally. My cases became "Not confirmed". Of the other t
 
 ### 2. Code that nobody touched is called fixed
 
-`statuses/verify.rs:222`. No file changed between the two commits. The direct check answers "gone" and quotes the old faulty line, which is still at its place. Result: "Fixed", the full sentence, and no refusal from the gate after the owner's confirmation. The same happens when the later inspection reports that very line under another rule: the page then shows the problem as fixed and lists a new one at the same line.
+`statuses/verify.rs:222`. No file changed between the two commits. The direct check answers "gone" and quotes the old faulty line, which is still at its place. Result: "Fixed" with the full sentence and no refusal from the gate after the owner's confirmation. The same happens when the later inspection reports that very line under another rule: the page then shows the problem as fixed and lists a new one at the same line.
 
 The engine knows it: `code_unchanged` is `true` at line 242. But the status doesn't use it, and the page doesn't show it. Only the raw answer of the `GET` route has it.
 
@@ -82,7 +82,7 @@ They are points 2, 1 and 3 of `docs/reviews/inspect-changed-code.md`. The code i
 
 ## The six questions
 
-1. **Is anything called fixed that isn't?** Yes, see points 1 to 3. These came out right: a renamed file, a followed line, a file read in part or not at all, an answer for another commit, two answers that differ, a report against the answer, and a finding with another headline. The headline is never used for matching.
+1. **Is anything called fixed that isn't?** Yes, see points 1 to 3. These came out right: a renamed file, a followed line, a file read in part or not at all, an answer for another commit, two answers that differ, a report against the answer and a finding with another headline. The headline is never used for matching.
 2. **Does anything vanish, and do the counts meet?** Every row that `problems()` returns gets a status, and the page lists every critical and high one once. The totals don't meet the client's package in the case of point 6. Point 3 loses the rows of failed rules.
 3. **Can the frozen record change?** Not through the app: a later decision, a second export, a replaced report and a rescan leave it as it was. For damaged records see point 8 and later points 4 to 6. An older record without rows is refused with a clear message. An older link names an older package, see point 7.
 4. **Is everything as before with the switch off?** Yes for what I compared: the saved inspection and the files of a client package and of an internal one, built from the same made-up rows on both commits. The only differences were the build's commit and the hashes that follow from it. The author's test of the export route agrees. The three new addresses answer 403, and the list of switches has one more entry. There is no screen.
