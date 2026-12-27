@@ -125,13 +125,15 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
     package never says a client is compliant or certified with a framework: the release gate's
     `framework_claim_words` check holds every client file to the framework wording contract (#487).
 
+The sections follow each other on the page. Only the cover, the contents and the key terms start a page of their own, so no page stands almost empty. A table and the small print under it stay together on one page unless the table is taller than most of a page; then it runs on, with its header row printed again.
+
 A report that no human reviewer has reviewed yet carries a draft banner on every page.
 
 The PDF closes with a block that names the preparer (#1107). A reviewed report reads "Prepared and reviewed by: <name>", with the date this report version was sealed on the line below. An unreviewed draft reads "Prepared by: <name> (unreviewed draft)" with no date. The block never says "signed off": the report is not an attestation that the code is secure, and the preparer's act is a review.
 
 The closing block prints the date this report version was sealed, the same date as the cover's "dated" line, on every version.
 
-The last page, after the closing block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
+The last page, after the closing block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence. A build without a version number is named by its reference alone, never as "0.0.0".
 
 ### When a tool did not run
 
