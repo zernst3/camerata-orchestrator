@@ -6778,6 +6778,16 @@ release gate all read it, so "secret-shaped" has one definition. Tests build eve
 at runtime (`camerata_secrets::fixtures`); the crate asserts it holds no secret-shaped literal.
 Real Stripe test-mode keys are redacted like live ones (owner decision, 2026-10-23).
 
+**A placeholder is rated low, a value that may be real is not** (`finding_merge::is_placeholder_secret_row`).
+The row of a secret rule goes to `low`, with the reason recorded, when it cites no real value and one of
+these holds: the file is named like an example (`.env.example`), the value is a bare template (`${KEY}`),
+or it is the check's own row about one line of a document that gives a key a placeholder and holds nothing else
+(`document_placeholder.rs`: `HARBOUR_API_KEY=your_harbour_api_key` in a README). For the third way the key has to be one that
+somebody else hands out (`..._API_KEY`, `..._CLIENT_SECRET`), and the value has to start with `your` or `replace-with-your` and
+hold no word that isn't in the name. A second line of any kind, more text on the line, a secret that the owner of
+the app makes up (`ADMIN_PASSWORD`, `JWT_SECRET`), `changeme-...`, `example-...` and a row that a reviewer wrote keep
+the severity, and so does a placeholder word in any file that the app may load.
+
 **Construction-time redaction** (`server/src/onboard/redact.rs`). Every producer calls
 `redact_finding` the moment a row is complete: the floor (a snippet is trimmed, REDACTED, then
 capped, so a cap cannot cut a key in half), the architectural checkers, the scan-tool previews,
