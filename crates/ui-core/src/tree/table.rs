@@ -7,7 +7,7 @@
 //! rows, the group a row sits in, which sub-groups still need their first page, and how the two
 //! open sets are brought together when one of them changes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{SiteRow, SITES_PAGE_SIZE};
@@ -196,44 +196,36 @@ pub struct OpenSync {
     pub to_state: Vec<(String, bool)>,
     /// Nodes the tree opened or closed (a key, a jump): the table follows. `(node, open)`.
     pub to_table: Vec<(String, bool)>,
-    /// The open set both now agree on, for the next call.
-    pub agreed: BTreeSet<String>,
+    /// What both now say of every node, for the next call.
+    pub agreed: BTreeMap<String, bool>,
 }
 
-/// Compare the tree's open set, the table's and the set both last agreed on. A change on the
-/// table wins (it was the reviewer's hand); otherwise a change in the tree is pushed to the
-/// table. Nothing changed, nothing to do.
+/// Compare what the tree and the table say of each of `nodes` with what both last agreed on, one
+/// node at a time. A node whose state changed on the table goes to the tree (it was the
+/// reviewer's hand); of any other node the tree is right, and a node both never agreed on (its
+/// first rows were just read) is one of those. Each node for itself: the rows of one group can
+/// come in, or a key can open it, in the same moment as a click opens another, and neither may
+/// take the other back.
 pub fn open_sync(
+    nodes: &BTreeSet<String>,
     tree: &BTreeSet<String>,
     table: &BTreeSet<String>,
-    agreed: &BTreeSet<String>,
+    agreed: &BTreeMap<String, bool>,
 ) -> OpenSync {
-    if table != agreed {
-        let to_state = tree
-            .symmetric_difference(table)
-            .map(|n| (n.clone(), table.contains(n)))
-            .collect();
-        return OpenSync {
-            to_state,
-            to_table: Vec::new(),
-            agreed: table.clone(),
-        };
+    let mut sync = OpenSync::default();
+    for node in nodes {
+        let (in_tree, in_table) = (tree.contains(node), table.contains(node));
+        let clicked = agreed.get(node).is_some_and(|was| *was != in_table);
+        let open = if clicked { in_table } else { in_tree };
+        if in_tree != open {
+            sync.to_state.push((node.clone(), open));
+        }
+        if in_table != open {
+            sync.to_table.push((node.clone(), open));
+        }
+        sync.agreed.insert(node.clone(), open);
     }
-    if tree != agreed {
-        let to_table = tree
-            .symmetric_difference(table)
-            .map(|n| (n.clone(), tree.contains(n)))
-            .collect();
-        return OpenSync {
-            to_state: Vec::new(),
-            to_table,
-            agreed: tree.clone(),
-        };
-    }
-    OpenSync {
-        agreed: agreed.clone(),
-        ..OpenSync::default()
-    }
+    sync
 }
 
 #[cfg(test)]
@@ -400,28 +392,62 @@ mod tests {
         assert_eq!(again[0].node, failed);
     }
 
+    /// [`open_sync`] over the nodes `a` and `b`, which both last agreed on as `agreed` says.
+    fn sync(tree: &[&str], table: &[&str], agreed: &[&str]) -> OpenSync {
+        let nodes = set(&["a", "b"]);
+        let agreed = nodes
+            .iter()
+            .map(|n| (n.clone(), agreed.contains(&n.as_str())))
+            .collect();
+        open_sync(&nodes, &set(tree), &set(table), &agreed)
+    }
+
+    fn one(node: &str, open: bool) -> Vec<(String, bool)> {
+        vec![(node.to_string(), open)]
+    }
+
     #[test]
     fn a_click_on_the_table_is_followed_by_the_tree() {
-        let sync = open_sync(&set(&[]), &set(&["r1"]), &set(&[]));
-        assert_eq!(sync.to_state, vec![("r1".to_string(), true)]);
+        let sync = sync(&[], &["a"], &[]);
+        assert_eq!(sync.to_state, one("a", true));
         assert!(sync.to_table.is_empty());
-        assert_eq!(sync.agreed, set(&["r1"]));
+        assert!(sync.agreed["a"] && !sync.agreed["b"]);
     }
 
     #[test]
     fn a_key_in_the_tree_is_followed_by_the_table() {
-        let sync = open_sync(&set(&["r1", "s1"]), &set(&["r1"]), &set(&["r1"]));
-        assert_eq!(sync.to_table, vec![("s1".to_string(), true)]);
-        assert!(sync.to_state.is_empty());
-        let closed = open_sync(&set(&[]), &set(&["r1"]), &set(&["r1"]));
-        assert_eq!(closed.to_table, vec![("r1".to_string(), false)]);
+        let opened = sync(&["a", "b"], &["a"], &["a"]);
+        assert_eq!(opened.to_table, one("b", true));
+        assert!(opened.to_state.is_empty());
+        let closed = sync(&[], &["a"], &["a"]);
+        assert_eq!(closed.to_table, one("a", false));
     }
 
     #[test]
     fn nothing_changed_means_nothing_to_do() {
-        let sync = open_sync(&set(&["a"]), &set(&["a"]), &set(&["a"]));
+        let sync = sync(&["a"], &["a"], &["a"]);
         assert!(sync.to_state.is_empty() && sync.to_table.is_empty());
     }
+
+    /// A key opens one group while a click opens another: both stay open.
+    #[test]
+    fn a_click_takes_back_nothing_a_key_did_in_the_same_moment() {
+        let sync = sync(&["a"], &["b"], &[]);
+        assert_eq!(sync.to_state, one("b", true));
+        assert_eq!(sync.to_table, one("a", true));
+        assert!(sync.agreed["a"] && sync.agreed["b"]);
+    }
+
+    /// A node with its first rows is open in a new table and shut in the tree: it is shut, and a
+    /// click on another group in the same moment stays.
+    #[test]
+    fn a_node_that_was_not_there_follows_the_tree_and_leaves_a_click_alone() {
+        let (nodes, agreed) = (set(&["a", "new"]), [("a".to_string(), false)].into());
+        let sync = open_sync(&nodes, &set(&[]), &set(&["a", "new"]), &agreed);
+        assert_eq!(sync.to_state, one("a", true));
+        assert_eq!(sync.to_table, one("new", false));
+    }
+
     /// #1137 round 3: a decision marks stale only the closed sub-groups whose node the write
     /// changed, so it does not put every sub-group of the lane back in line (about 2,300 reads
     /// after one press on the 30k set).

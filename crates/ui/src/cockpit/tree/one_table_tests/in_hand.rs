@@ -261,7 +261,7 @@ async fn a_jump_marks_the_row_it_goes_to() {
         &row.rule_id,
         &row.group_path[2],
     );
-    on.page.pump(400).await;
+    on.page.pump(400 + HANDED_OVER_MS).await;
     assert!(matches!(on.in_hand(), Some(TreeRef::Site { key, .. }) if key == row.site_key));
     on.agrees("the jump");
     on.key("c").await;
@@ -305,7 +305,7 @@ async fn after_a_decision_the_next_row_is_in_hand_and_a_quick_second_press_decid
     on.page.pump(10).await;
     assert_eq!(on.in_hand(), Some(next.clone()), "no row is stepped over");
     // After a look at it the same key decides it, with no Down in between.
-    on.page.pump(400).await;
+    on.page.pump(HANDED_OVER_MS + 50).await;
     on.agrees("the first decision");
     on.key("c").await;
     let written = on.written();
@@ -365,7 +365,7 @@ async fn a_press_with_the_mouse_right_after_the_next_row_came_up_decides_nothing
             on.toasts()
         );
         // After a look at the row the same button is for it.
-        on.page.pump(400).await;
+        on.page.pump(HANDED_OVER_MS + 50).await;
         on.page.click(second_press);
         on.page.pump(100).await;
         assert_eq!(on.written().len(), 2, "{tab}, {second_press}");

@@ -74,6 +74,11 @@ fn workspace_root() -> PathBuf {
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long Chrome may leave one evaluation without an answer. A page that is busy answers in
+/// seconds; one that is gone never does, and its call would wait for as long as Chrome serves the
+/// run ([`SharedChrome::start`]).
+const ANSWER_LIMIT: Duration = Duration::from_secs(120);
+
 /// How often a wait looks at its condition.
 const POLL: Duration = Duration::from_millis(40);
 
@@ -720,13 +725,13 @@ impl Drop for Context {
 
 // ── Small helpers ─────────────────────────────────────────────────────────────────────────
 
-/// A free port on 127.0.0.1 (found by binding and letting go; the window for a race is tiny).
-pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+/// A port on 127.0.0.1 that is this test program's until it ends, also while no server listens on
+/// it: before the first one starts, and between a quit of the app and its next start.
+pub fn own_port() -> u16 {
+    let own = camerata_test_env::net::OwnAddress::take();
+    let port = own.addr().port();
+    std::mem::forget(own);
+    port
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -2511,9 +2516,25 @@ impl Stack {
     /// `Null`: a script that has to have done something says so itself, and the test checks that
     /// ([`Self::pick_order`]).
     pub fn js(&self, expr: &str) -> Value {
-        let obj = self
-            .tab
-            .evaluate(expr, true)
+        self.js_within(expr, ANSWER_LIMIT)
+    }
+
+    /// [`Self::js`], failing when the page has not answered within `limit`.
+    pub fn js_within(&self, expr: &str, limit: Duration) -> Value {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let (tab, asked) = (self.tab.clone(), expr.to_string());
+        std::thread::spawn(move || {
+            let _ = answer.send(tab.evaluate(&asked, true));
+        });
+        let obj = answered
+            .recv_timeout(limit)
+            .unwrap_or_else(|_| {
+                let chrome = self._context.chrome.alive();
+                panic!(
+                    "the page never answered within {}s (Chrome itself: {chrome:?}):\n{expr}",
+                    limit.as_secs()
+                )
+            })
             .unwrap_or_else(|e| panic!("JS failed: {e}\n{expr}"));
         obj.value.unwrap_or(Value::Null)
     }
@@ -3236,7 +3257,7 @@ fn start_server_process(
         .join()
         .expect("the tooling folder is seeded");
     }
-    let server_port = free_port();
+    let server_port = own_port();
     let server_log = File::create(logs.path().join("server.log")).expect("a log file");
     let server_child = Command::new(server_bin)
         .env("CAMERATA_OFFLINE", "1")
@@ -3528,11 +3549,17 @@ window.T = {
   verdict: () => window.T.pressed ? 'landed'
     : window.T.blocked ? 'blocked:' + window.T.blocked
     : (window.T.lastVerdict || 'none'),
+  // Scroll to `e` as a person does. The app keeps an opened review at its table until the person
+  // does something: a scroll by script alone is taken back, under the press that follows it.
+  bring: (e) => {
+    e.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    e.scrollIntoView({ block: 'center' });
+  },
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     // A reviewer's press lands in a region that already has focus (they tabbed in or clicked
     // before). Give the region focus first, so the page does not re-draw between the press and
@@ -3549,7 +3576,7 @@ window.T = {
     const e = [...document.querySelectorAll(sel)].find(
       (x) => (x.textContent || '').trim() === text);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     return true;
   },
@@ -3559,7 +3586,7 @@ window.T = {
     const r = window.T.find(row, text);
     const e = r && r.querySelector(inner);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     const region = e.closest('[tabindex]');
     if (region && document.activeElement !== region) region.focus();

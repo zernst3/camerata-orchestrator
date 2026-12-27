@@ -81,6 +81,20 @@ impl Listener {
         self.file_name().as_deref() == Some(SERVER_BIN_NAME)
     }
 
+    /// Whether the system tells its program. It does not for a process that is ending.
+    pub fn has_a_name(&self) -> bool {
+        self.program.is_some()
+    }
+
+    /// As the system tells it while the process ends.
+    #[cfg(test)]
+    pub fn ending(self) -> Self {
+        Self {
+            program: None,
+            ..self
+        }
+    }
+
     /// What the screen calls it.
     pub fn name(&self) -> String {
         match self.file_name() {

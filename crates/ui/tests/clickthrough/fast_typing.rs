@@ -105,30 +105,51 @@ fn the_app_can_still_change_and_empty_a_field_that_was_typed_into() {
     assert_ne!(stack.js("1"), Value::Null, "the page still answers");
 }
 
+/// A field of its own: `keys` typed into it (`\u{8}` is Backspace), the script `between`, and then a
+/// redraw that writes `text` through an interpreter of its own, all before one frame. What the
+/// field shows after it.
+fn after_a_redraw(stack: &Stack, keys: &str, between: &str, text: &str) -> String {
+    stack.js_string(&format!(
+        "(() => {{ const page = window.interpreter; \
+         const f = document.body.appendChild(document.createElement('input')); f.focus(); \
+         const type = (keys) => {{ for (const k of keys) {{ \
+         if (k === '\\b') document.execCommand('delete'); \
+         else document.execCommand('insertText', false, k); }} }}; \
+         type({keys}); {between} \
+         window.interpreter = {{ run_from_bytes() {{ if (f.value !== {text}) f.value = {text}; }} }}; \
+         window.interpreter.run_from_bytes(); \
+         const shown = f.value; f.remove(); window.interpreter = page; return shown; }})()",
+        keys = js_str(keys),
+        text = js_str(text),
+    ))
+}
+
+const PRESS: &str = "f.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));";
+const ENTER: &str =
+    "f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));";
+
 /// A field can be reused for another row, and the text the app writes then can be one the person typed
 /// a moment ago. While they are still in the field it is an old redraw, also after a press.
 #[test]
 fn a_text_the_app_writes_in_a_field_that_was_left_always_shows() {
     let stack = Stack::open_app(Seed::Inspect);
     stack.wait_text(".pg-card-name", "Acme Portal");
-    for (between, shown) in [
-        ("", "123"),
-        ("f.blur();", "12"),
-        (
-            "f.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));",
-            "123",
-        ),
-    ] {
-        // A field of its own, redrawn through an interpreter of its own, all before one frame.
-        let value = stack.js_string(&format!(
-            "(() => {{ const page = window.interpreter; \
-             const f = document.body.appendChild(document.createElement('input')); f.focus(); \
-             for (const k of '123') document.execCommand('insertText', false, k); \
-             {between} \
-             window.interpreter = {{ run_from_bytes() {{ if (f.value !== '12') f.value = '12'; }} }}; \
-             window.interpreter.run_from_bytes(); \
-             const shown = f.value; f.remove(); window.interpreter = page; return shown; }})()"
-        ));
+    for (between, shown) in [("", "123"), ("f.blur();", "12"), (PRESS, "123")] {
+        let value = after_a_redraw(&stack, "123", between, "12");
+        assert_eq!(value, shown, "after {between:?}");
+    }
+}
+
+/// The app empties a field when its text was sent, with Enter or a press on a button. The empty text
+/// can be one the person has typed past (they had deleted all of it once): before the text is sent
+/// it is an old redraw, and after it the field is empty. A letter typed after that is a new text.
+#[test]
+fn a_field_the_app_empties_after_enter_or_a_press_is_empty() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.wait_text(".pg-card-name", "Acme Portal");
+    let one_more = format!("{ENTER} type('c');");
+    for (between, shown) in [("", "b"), (ENTER, ""), (PRESS, ""), (&one_more, "bc")] {
+        let value = after_a_redraw(&stack, "a\u{8}b", between, "");
         assert_eq!(value, shown, "after {between:?}");
     }
 }

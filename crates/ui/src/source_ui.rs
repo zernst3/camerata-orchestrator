@@ -2199,11 +2199,8 @@ mod tests {
     }
 
     async fn pump_marks(vdom: &mut VirtualDom, marks: &mut Marked, ms: u64) {
-        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
-        while tokio::time::Instant::now() < until {
-            let _ =
-                tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work())
-                    .await;
+        let mut turns = crate::click_harness::PageTurns::over(std::time::Duration::from_millis(ms));
+        while turns.next(vdom).await {
             marks.take(&vdom.render_immediate_to_vec());
         }
     }

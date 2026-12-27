@@ -55,7 +55,7 @@ fn ai_only_offline_with_no_typst() -> Fixture {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let env = vec![
+    let mut env = vec![
         EnvGuard::set("CAMERATA_STATE_DIR", root.path().join("state")),
         // The dependency audit stays on: an AI-only run must not provision osv-scanner (it
         // would be refused on it first, since it sorts before Typst).
@@ -70,10 +70,9 @@ fn ai_only_offline_with_no_typst() -> Fixture {
                 std::env::var("PATH").unwrap_or_default()
             ),
         ),
-        // Any network call a regression made would fail at once, offline.
-        EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
-        EnvGuard::set("HTTP_PROXY", "http://127.0.0.1:9"),
     ];
+    // Any network call a regression made would fail at once, offline.
+    env.extend(camerata_test_env::net::no_way_out());
 
     let fakes = crate::pinned_tools::fixtures::FakeTools::quiet();
     let tooling = root.path().join("tooling");

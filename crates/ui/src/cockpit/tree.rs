@@ -257,7 +257,7 @@ pub(crate) fn TreeScreen(
     #[props(default)]
     on_key: Callback<(String, KeyMods)>,
     #[props(default)] on_focus: Callback<PaneFocus>,
-    #[props(default)] on_toggle: Callback<String>,
+    #[props(default)] on_open: Callback<(String, bool)>,
     #[props(default)] on_focus_node: Callback<String>,
     #[props(default)] on_focus_site: Callback<(String, String)>,
     #[props(default)] on_tick: Callback<String>,
@@ -469,7 +469,7 @@ pub(crate) fn TreeScreen(
                             state: state.clone(),
                             on_order,
                             on_export,
-                            on_toggle,
+                            on_open,
                             on_focus_node,
                             on_focus_site,
                             on_tick,
@@ -1707,6 +1707,20 @@ pub(crate) fn TreeHost(
             }
         }
     });
+    // A jump asks the server for its row first, so it can land late. A reviewer who has done
+    // something else by then (a step, a click, an arrow of a group, a filter, a decision) stays
+    // where they are: pulled back to the row, the next key would decide it.
+    let mut jumping = use_signal(|| None::<dioxus::core::Task>);
+    let drop_the_jump = use_callback(move |()| {
+        let late = jumping.write().take();
+        if let Some(late) = late {
+            late.cancel();
+            jump_origin.set(None);
+            if let Some(mut door) = door {
+                door.0.set(None);
+            }
+        }
+    });
     // The row that came into hand by itself: a press at once was meant for the one before. Every
     // key and button of the table and its pane that decides asks here, and gets the `MayDecide`
     // that the writes below want.
@@ -1715,7 +1729,11 @@ pub(crate) fn TreeHost(
         let in_hand = state.peek().in_hand(&drawn.peek()).cloned();
         // Whether the row's own last decision is still out is asked where it is written
         // (`Saving`), which can say what is being saved.
-        guard.may_decide(in_hand.as_ref(), false)
+        let yes = guard.may_decide(in_hand.as_ref(), false);
+        if yes.is_some() {
+            drop_the_jump.call(());
+        }
+        yes
     });
     // The rows changed: a decision, a page read again. The mark goes along with its row, and on to
     // the next one when its row has left the view.
@@ -1815,8 +1833,12 @@ pub(crate) fn TreeHost(
             }
             let api = api.clone();
             let mut door_slot = door.0;
+            if let Some(older) = jumping.write().take() {
+                older.cancel();
+            }
             table_scroll::come_to_table(from_pane.take());
-            spawn(async move {
+            let left = state.peek().in_hand(&drawn.peek()).cloned();
+            let jump = spawn(async move {
                 let idx = index.peek().clone();
                 match wanted {
                     Door::Node { id } => {
@@ -1865,12 +1887,20 @@ pub(crate) fn TreeHost(
                                 );
                             }
                         } else {
+                            // It can land just as a key goes down that was meant for the row
+                            // before it.
+                            let now = state.peek().in_hand(&drawn.peek()).cloned();
+                            if now != left {
+                                guard.came_up(now);
+                            }
                             show_mark.call(());
                         }
                     }
                 }
                 door_slot.set(None);
+                jumping.set(None);
             });
+            jumping.set(Some(jump));
         }
     });
 
@@ -1924,6 +1954,7 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |(_, node, key, st, reason): (MayDecide, String, String, TriageState, String)| {
+            drop_the_jump.call(());
             if refuses.call((node.clone(), key.clone(), st)) {
                 return;
             }
@@ -1993,6 +2024,7 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
+            drop_the_jump.call(());
             // A row whose last decision is still being saved is not sent again.
             let mut why_not = None;
             let with_rows: Vec<(Option<SiteRow>, String)> = rows
@@ -2059,6 +2091,7 @@ pub(crate) fn TreeHost(
     // Take a row in hand from outside the table: its groups open, or no mark would show it. One
     // the filters hide hands over to the next row, as after a decision.
     let focus_row = use_callback(move |(node, key): (String, String)| {
+        drop_the_jump.call(());
         let idx = drawn.peek().clone();
         let requests = {
             let mut st = state.write();
@@ -2324,6 +2357,7 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |()| {
+            drop_the_jump.call(());
             let current = prompt.peek().clone();
             match current {
                 Some(TreePrompt::Batch {
@@ -2574,6 +2608,16 @@ pub(crate) fn TreeHost(
     // THE COMMANDS of the table, one function for a key and for the palette's line of it.
     let run_command = use_callback(move |cmd: TreeCommand| {
         let idx = drawn.peek().clone();
+        if matches!(
+            cmd,
+            TreeCommand::Move(_)
+                | TreeCommand::Open
+                | TreeCommand::Close
+                | TreeCommand::Enter
+                | TreeCommand::CollapseAll
+        ) {
+            drop_the_jump.call(());
+        }
         // Any other step is the reviewer's own, and a Down to the row that has just come up by
         // itself is made already.
         if !cmd.decides() {
@@ -2675,11 +2719,15 @@ pub(crate) fn TreeHost(
         }
     });
 
-    let on_toggle = use_callback({
+    let on_open = use_callback({
         let review = review.clone();
-        move |id: String| {
+        move |(id, open): (String, bool)| {
             let idx = drawn.peek().clone();
-            if state.peek().is_open(&id) {
+            if state.peek().is_open(&id) == open {
+                return;
+            }
+            drop_the_jump.call(());
+            if !open {
                 state.write().close_node(&idx, &id);
             } else {
                 let requests = state.write().open_node(&idx, &id);
@@ -2694,6 +2742,7 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         let page_writes = page_writes.clone();
         move |()| {
+            drop_the_jump.call(());
             let Some(entry) = undo.peek().clone() else {
                 return;
             };
@@ -2900,6 +2949,7 @@ pub(crate) fn TreeHost(
 
     // ── What the page's filters add (#1592) ──
     let toggle_engine = use_callback(move |()| {
+        drop_the_jump.call(());
         let view = state.peek().view.clone();
         let engine_check = if view.engine_check.is_some() {
             None
@@ -2981,6 +3031,7 @@ pub(crate) fn TreeHost(
             .find(|(_, r)| r.site_key == key)
             .map(|(node, _)| node.clone());
         if let Some(node) = place {
+            drop_the_jump.call(());
             let idx = drawn.peek().clone();
             let requests = state.write().open_path(&idx, &node);
             led_by.set(Some(key.clone()));
@@ -3264,13 +3315,15 @@ pub(crate) fn TreeHost(
                     focus.set(next);
                 }
             },
-            on_toggle,
+            on_open,
             // A press on a line is the reviewer's own choice of it: the next key is for that one.
             on_focus_node: move |id: String| {
+                drop_the_jump.call(());
                 guard.chosen();
                 state.write().focus_node(&id);
             },
             on_focus_site: move |(node, key): (String, String)| {
+                drop_the_jump.call(());
                 guard.chosen();
                 state.write().focus_site(&node, &key);
             },
@@ -3291,6 +3344,7 @@ pub(crate) fn TreeHost(
                 }
             },
             on_view: move |view: camerata_ui_core::tree::views::ViewState| {
+                drop_the_jump.call(());
                 state.write().set_view(view);
             },
             on_more: move |node: String| {
@@ -3826,7 +3880,7 @@ mod page;
 mod reader;
 mod review_table;
 #[cfg(test)]
-pub(crate) use review_table::{go_to_row, NOT_STORED};
+pub(crate) use review_table::{go_to_row, press_arrow, NOT_STORED};
 mod table_extras;
 mod table_scroll;
 pub(crate) use table_scroll::OPEN_AT_TABLE;

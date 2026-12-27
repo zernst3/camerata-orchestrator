@@ -12,8 +12,13 @@
 # a CPU (default: this machine's) as shell assignments, downloads nothing and ignores the test
 # overrides. Other scripts read the pins through it (scripts/ci-clean-container-inspection.sh),
 # never by grepping this file, whose layout is free to change.
-# CI_TYPST_ARCH, CI_TYPST_SHA256, CI_TYPST_BIN_DIR are for the shell test
-# (scripts/test-ci-install-typst.sh), which stubs curl.
+# The download is tried four times. Each try has a time limit of its own, so a connection that
+# stands still is given up, and every kind of failure is tried again: `--retry` alone gives up on a
+# runner that could not connect for a moment ("curl: (7) Failed to connect to github.com port 443
+# after 22 ms"), which cost a whole round of the gate.
+#
+# CI_TYPST_ARCH, CI_TYPST_SHA256, CI_TYPST_BIN_DIR, CI_TYPST_TRY_SECS and CI_TYPST_RETRY_WAIT_SECS
+# are for the shell test (scripts/test-ci-install-typst.sh), which stands in for curl.
 
 set -euo pipefail
 
@@ -58,7 +63,9 @@ sha_of() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-curl -fsSL --retry 3 -o "${work}/${TYPST_ARCHIVE}" \
+# At most four tries of a minute and three waits: under the time limit of the workflow's step.
+curl -fsSL --retry 3 --retry-all-errors --retry-delay "${CI_TYPST_RETRY_WAIT_SECS:-5}" \
+  --connect-timeout 15 --max-time "${CI_TYPST_TRY_SECS:-60}" -o "${work}/${TYPST_ARCHIVE}" \
   "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/${TYPST_ARCHIVE}"
 got="$(sha_of "${work}/${TYPST_ARCHIVE}")"
 if [ "$got" != "$TYPST_SHA256" ]; then

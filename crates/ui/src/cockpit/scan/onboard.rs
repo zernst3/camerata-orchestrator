@@ -312,6 +312,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // The project the list is of: "Import into a project" on a run's row imports into it (#906).
     let saved_project = saved_body.project_id;
     let mut saved_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
+    use_context_provider(|| ResumePlanShown(saved_plan));
     let mut saved_busy = use_signal(|| false);
     let mut saved_error = use_signal(|| Option::<String>::None);
     // Why proposing the rules failed after Run what remains (#1188): the repositories asked for and
@@ -349,14 +350,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let on_saved_plan = EventHandler::new(move |run_id: String| {
         saved_error.set(None);
         spawn(async move {
-            let plan = match resume_plan(&run_id).await {
-                Ok(plan) => plan,
-                Err(why) => ResumePlanView {
-                    text: String::new(),
-                    refusal: Some(why),
-                    ..ResumePlanView::default()
-                },
-            };
+            let plan = resume_plan_or_why(&run_id).await;
             saved_plan.set(Some((run_id, plan)));
         });
     });

@@ -1212,6 +1212,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "camerata-rules",
+ "camerata-test-env",
  "futures",
  "reqwest 0.12.28",
  "serde",

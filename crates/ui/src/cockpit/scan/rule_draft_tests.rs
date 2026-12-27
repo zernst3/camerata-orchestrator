@@ -357,6 +357,43 @@ async fn an_adopted_convention_is_ticked_with_its_option_in_the_draft() {
     assert_eq!(ids(&last["repo_selection"][ONE]), ["R-1", "R-2"]);
 }
 
+/// A rule is ticked in the moment the answer to **Save** comes in. The table is drawn anew for the
+/// adopted rule, and the tick is kept with it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_tick_made_in_the_moment_a_convention_is_adopted_is_kept() {
+    let server = server(inspected()).await;
+    Mock::given(method("POST"))
+        .and(path(RULESET))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(1_000))
+                .set_body_json(json!({ "ok": true })),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(one_repo);
+    list_the_rules(&mut screen).await;
+    press_save(&mut screen).await;
+    while requests_to(&server, RULESET).await.is_empty() {
+        screen.pump(5).await;
+    }
+    // The answer comes in while the page does nothing, so that both are there at its next turn.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    screen.click_row_box("R-3");
+    saved_draft(&mut screen, &server, "the adoption", |d| {
+        ids(&d["repo_selection"][ONE]).contains(&"R-2")
+    })
+    .await;
+    screen.pump(300).await;
+    let last = requests_to(&server, DRAFT).await.pop().expect("a draft");
+    let mut kept = ids(&last["repo_selection"][ONE]);
+    kept.sort_unstable();
+    assert_eq!(kept, ["R-1", "R-2", "R-3"]);
+}
+
 /// The project has R-2 with another option for a repository this scan does not cover. The dialog
 /// says "for me/api", so the option of the other one is not changed without asking.
 #[tokio::test(flavor = "current_thread")]
@@ -640,6 +677,15 @@ async fn complete_asks_which_option_to_keep_and_puts_the_choice_in_the_draft() {
     .await;
 }
 
+/// Let the page work until it has read the saved draft: it saves its own state then.
+async fn until_the_draft_is_in(screen: &mut Screen, server: &MockServer) {
+    let start = Instant::now();
+    while requests_to(server, DRAFT).await.is_empty() {
+        assert!(start.elapsed() < PATIENCE, "the draft is never read");
+        screen.pump(20).await;
+    }
+}
+
 /// The server completes the draft it has, so the last change has to reach it first.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
@@ -668,6 +714,8 @@ async fn complete_waits_until_the_last_change_is_saved() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
     list_the_rules(&mut screen).await;
+    // The saved ticks win over any made before they are read, and the page saves only after that.
+    until_the_draft_is_in(&mut screen, &server).await;
     for rule in ["R-2", "R-3"] {
         screen.click_row_box(rule);
         screen.pump(50).await;

@@ -262,7 +262,7 @@ fn an_export_on_another_build_leaves_the_finding_rows_byte_identical_and_calls_n
         std::env::var("PATH").unwrap_or_default()
     );
     let _path = camerata_test_env::EnvGuard::set("PATH", &path);
-    let _proxy = camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9");
+    let _proxy = camerata_test_env::net::no_way_out();
 
     let on_scanning_build = package_of(&report_scanned_with(Some(this_build())), &client_options());
     let on_another_build = package_of(
