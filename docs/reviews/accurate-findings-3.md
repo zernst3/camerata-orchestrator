@@ -19,7 +19,7 @@ an inspection, with the bookkeeping held aside and put back.
 | `DecisionWithFloor` | 32 | the same | the same as above |
 | `DefaultWithExceptions` | 32 | medium without its title | medium, 16 with their title (see "Later" 1) |
 
-Random reviews: 8,000 with 15,977 problems, run in five settings (one line; several lines; several lines
+Random reviews: 8,000 with 15,977 problems (15,993 in the last setting), run in five settings (one line; several lines; several lines
 with the whole quote; the same and merged again; the same with lines listed under two ways). Each was
 also taken through a reviewer's ruling for two ways.
 
@@ -30,8 +30,8 @@ also taken through a reviewer's ruling for two ways.
 
 Against the base 1,788 to 1,806 problems have a row that had none. In two settings one problem that the
 base showed is set aside: low, and the finder itself said that it is only another way. That is what the
-branch wants. 414 to 432 problems are lower than on the base; all of them have the severity that the
-finder gave.
+branch wants. 414 to 432 problems are lower than on the base; none of them is below the severity
+that the finder gave.
 
 ## 2. Can a "No convention" row or a way's row disappear that somebody needs?
 
@@ -39,7 +39,7 @@ No.
 
 - The rows "No convention" and "follows" are the same in all 40,000 pairs of reviews, before and after a
   ruling: none gone, none new, no other text.
-- An always wrong place that had a row still has one, in every setting.
+- An always wrong place that had a row at 7cee07d59 still has one, in every setting.
 - Rows of the engine that are gone are of two sorts. The first says "uses A, most of the code follows A".
   The second (12 to 43 for each setting) made room for the problem itself, which now stands at that place
   with its title. No row went for another reason.
@@ -82,3 +82,13 @@ and `env`, `a.b` and `ab`, and titles that differ in one word after a dash or a 
    and `FINDER_NAMED_FAULT_CAPTURE` being carried onto a check's row (`carry_words`). Switched off, they
    also change nothing in 8,000 random reviews. The first can't matter, because `with_reviewer` already
    stops a second reviewer's row there.
+
+## Tests
+
+- 13 of the 15 new conditions, switched off one at a time, make a test of the repository fail (see "Later"
+  3 for the other two).
+- `camerata-server`, unit tests: 10,412 pass, 6 are ignored, 4 fail. The same four fail in this container
+  on every head, the base included (sandbox, links and home directory of the container).
+- `camerata`, unit tests: 561 pass.
+- All 182 integration programs of the two crates pass.
+- `cargo fmt --check` and `cargo clippy -p camerata-server --all-targets -- -D warnings` are clean.
