@@ -5,6 +5,7 @@ use super::choice_rules::{
     corpus_of, is_plain_problem, labeled, only_a_way, place, review, split, wrong_at, RULE,
 };
 use super::*;
+use crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
 use camerata_rules::{EnforcementKind, RuleKind};
 
 /// The rule of the choice tests, with or without the mark.
@@ -164,6 +165,65 @@ async fn a_fault_that_its_text_names_leaves_it_too() {
                 "{at}: it carries the mark of the rule it left"
             );
             assert_eq!(notes(&kept).len(), 1, "{at}: the note went: {kept:?}");
+        }
+    }
+}
+
+/// A problem that names a fault of a choice rule moves to the next rule it was cited to when it fits
+/// there. A rule that only notes the way is never that rule: the fault stays where it is named, and
+/// where the place departs from the standard too.
+#[tokio::test]
+async fn a_named_fault_never_moves_to_a_rule_that_only_notes_the_way() {
+    use super::named_faults::{corpus_of, place, NAMES_A_FAULT, RULE as NAMING};
+    const NOTES: &str = "ACME-STYLE-1";
+    let with_a_note = |note_only: bool| {
+        let mut set = corpus_of(NAMES_A_FAULT, None);
+        let mut r = corpus_naming_a_fault(note_only)
+            .get_by_id(RULE)
+            .expect("the rule of these tests")
+            .clone();
+        r.id = camerata_rules::bare_rule(NOTES, "universal").id;
+        set.push(r);
+        set
+    };
+    for (name, seen, departs) in [
+        ("a mix", [3, 3], false),
+        ("mostly the default", [5, 1], true),
+    ] {
+        for note_only in [true, false] {
+            let at = format!("{name}, only notes: {note_only}");
+            let corpus = with_a_note(note_only);
+            let p = labeled(wrong_at(2, "high"), "repeated request");
+            let answers = vec![
+                json!({"rule": NAMING, "answer": "problems", "problems": [1], "options": [
+                    {"id": "services", "count": seen[0], "places": [place(3)]},
+                    {"id": "components", "count": seen[1], "places": [place(2)]}]}),
+                // No way was counted here, so the rule has no record, and a problem cited to a rule
+                // with no record fits there.
+                json!({"rule": NOTES, "answer": "problems", "problems": [1]}),
+            ];
+            let agent = ScriptedAgent::new(full_script(
+                &[("src/a.rs", 6), ("src/b.rs", 4)],
+                vec![p],
+                vec![],
+                answers,
+            ));
+            let rules = [
+                AuditRule::new(NAMING, "Requests stand in services."),
+                AuditRule::new(NOTES, "Images use the primitive."),
+            ];
+            let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+                .await
+                .0;
+            // The control keeps the engine's own row at the departing place as well.
+            let faults: Vec<_> = rows
+                .iter()
+                .filter(|f| f.captures.contains_key(FINDER_PROBLEM_CAPTURE))
+                .collect();
+            let under: Vec<&str> = faults.iter().map(|f| f.rule_id.as_str()).collect();
+            let expect = if note_only { NAMING } else { NOTES };
+            assert_eq!(under, vec![expect], "{at} (departs: {departs}): {rows:?}");
+            assert_eq!(faults[0].severity, "high", "{at}");
         }
     }
 }

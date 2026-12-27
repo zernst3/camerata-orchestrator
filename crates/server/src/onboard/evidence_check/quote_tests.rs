@@ -597,6 +597,196 @@ fn a_shortened_quote_of_one_line_stays_inside_what_it_opened() {
     assert_eq!(checked(list, 1, joined), (1, true));
 }
 
+/// Two calls, two items or two tags on one line. The bracket that closes what the quote opened, or
+/// the end of the tag, ends the quote as well.
+#[test]
+fn a_shortened_quote_never_joins_two_calls_on_one_line() {
+    let two_inputs = "<input name=\"email-address\" type=\"text\"> <input name=\"secret\" type=\"password\" autocomplete=\"off\">\n";
+    let mut passed = Vec::new();
+    for (code, quote) in [
+        (
+            "app.route(\"/public/items\", get(list_items)).route(\"/admin/purge\", post(purge_everything))\n",
+            "app.route(\"/public/items\", ... post(purge_everything))",
+        ),
+        (
+            "[allow(\"visitor\", \"read-own-orders\"), allow(\"admin\", \"delete-every-order\")]\n",
+            "allow(\"visitor\", ... \"delete-every-order\")",
+        ),
+        (
+            "[(\"visitor-role\", \"read own\"), (\"admin-role\", \"delete everything\")]\n",
+            "(\"visitor-role\", ... \"delete everything\")",
+        ),
+        (
+            "[[\"visitor-role\", \"read own\"], [\"admin-role\", \"delete everything\"]]\n",
+            "[\"visitor-role\", ... \"delete everything\"]",
+        ),
+        (
+            two_inputs,
+            "<input name=\"email-address\" ... type=\"password\" autocomplete=\"off\">",
+        ),
+        // Without the blank between the tags, and with words there.
+        (
+            "<input name=\"email-address\"><input name=\"secret\" type=\"password\" autocomplete=\"off\">\n",
+            "<input name=\"email-address\" ... type=\"password\" autocomplete=\"off\">",
+        ),
+        (
+            "<a href=\"/orders\" class=\"own\">Orders</a> or <a href=\"/admin\" onclick=\"deleteEverything()\">\n",
+            "<a href=\"/orders\" ... onclick=\"deleteEverything()\">",
+        ),
+    ] {
+        if !checked(code, 1, quote).1 {
+            passed.push(quote);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+/// The look-alikes: what the quote opened is still open after the gap.
+#[test]
+fn a_shortened_quote_inside_one_call_or_tag_is_found() {
+    for (code, quote) in [
+        (
+            "app.route(\"/public/items\", guard(signed_in(user)), post(purge_everything))\n",
+            "app.route(\"/public/items\", ... post(purge_everything))",
+        ),
+        (
+            "allow(\"visitor\", [\"read-own-orders\", \"x\"], \"delete-every-order\")\n",
+            "allow(\"visitor\", ... \"delete-every-order\")",
+        ),
+        (
+            "<input name=\"secret\" onchange=\"e => save(e)\" type=\"password\" autocomplete=\"off\">\n",
+            "<input name=\"secret\" ... type=\"password\" autocomplete=\"off\">",
+        ),
+        (
+            "function show(a: Array<string>, b: Map<string, number>, everyOrder: Order[]) {\n",
+            "function show(a: ... everyOrder: Order[]) {",
+        ),
+        (
+            "if (size > limit && other < 3 && deleteEverything(user)) {\n",
+            "if (size > limit && ... deleteEverything(user)) {",
+        ),
+    ] {
+        assert_eq!(checked(code, 1, quote), (1, false), "{quote}");
+    }
+}
+
+/// The gap leaves out the word that turns the meaning of what follows it.
+#[test]
+fn a_shortened_quote_that_leaves_out_a_negation_is_held() {
+    let mut passed = Vec::new();
+    for (code, quote) in [
+        (
+            "if (request.user && !request.user.isAdmin) throw new Forbidden();\n",
+            "if (request.user && ... request.user.isAdmin) throw new Forbidden();",
+        ),
+        (
+            "if (request.user.role !== \"administrator\") throw new Forbidden();\n",
+            "if (request.user.role ... \"administrator\") throw new Forbidden();",
+        ),
+        (
+            "if (request.user && !(request.ok && request.user.isAdmin)) throw new Forbidden();\n",
+            "if (request.user && ... request.user.isAdmin)) throw new Forbidden();",
+        ),
+        (
+            "return request.user and not request.user.is_admin\n",
+            "return request.user and ... request.user.is_admin",
+        ),
+        // On a line of its own, with the dots at the end of the line before.
+        (
+            "if (\n  request.user.name &&\n  !request.user.isAdmin\n) {\n",
+            "  request.user.name && ...\n  request.user.isAdmin",
+        ),
+        (
+            "if (request.user.name &&\n    !request.user.isAdmin) {\n  refuse();\n}\n",
+            "if (request.user.name && ...\n    request.user.isAdmin) {",
+        ),
+    ] {
+        if !checked(code, 1, quote).1 {
+            passed.push(quote);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+#[test]
+fn a_shortened_quote_that_leaves_out_the_other_branch_is_held() {
+    let mut passed = Vec::new();
+    for (code, quote) in [
+        (
+            "return isOwner(user, order) ? showOrder(order) : denyAccess(user);\n",
+            "return isOwner(user, order) ? ... denyAccess(user);",
+        ),
+        (
+            "return isOwner(user, order) ? showOrder(order) : denyAccess(user);\n",
+            "return isOwner(user, order) ... denyAccess(user);",
+        ),
+        (
+            "return show_order(order) if is_owner(user) else deny_access(user)\n",
+            "return show_order(order) ... deny_access(user)",
+        ),
+    ] {
+        if !checked(code, 1, quote).1 {
+            passed.push(quote);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+/// The look-alikes: a negation or a branch that ends inside the gap, and signs that are neither.
+#[test]
+fn a_negation_that_ends_in_the_gap_changes_nothing() {
+    for (code, quote) in [
+        (
+            "sendOrder(customer, !isTest, isUrgent ? fast : slow, deleteEverything());\n",
+            "sendOrder(customer, ... deleteEverything());",
+        ),
+        (
+            "if (request.user && !request.isTest && request.user.isAdmin) return everyOrder();\n",
+            "if (request.user && ... request.user.isAdmin) return everyOrder();",
+        ),
+        (
+            "return isOwner(user, order) ? showOrder(order, user, true) : denyAccess(user);\n",
+            "return isOwner(user, order) ? showOrder(order, ... true) : denyAccess(user);",
+        ),
+        (
+            "sendOrder(customer!, orders!.first, deleteEverything());\n",
+            "sendOrder(customer!, ... deleteEverything());",
+        ),
+        (
+            "create table if not exists public.orders (id uuid not null references public.users);\n",
+            "create table ... public.orders (id uuid ... references public.users);",
+        ),
+        (
+            "let orders = every_order(&pool)?.iter().map(Order::from).collect::<Vec<Order>>();\n",
+            "let orders = every_order(&pool)? ... collect::<Vec<Order>>();",
+        ),
+    ] {
+        assert_eq!(checked(code, 1, quote), (1, false), "{quote}");
+    }
+}
+
+/// Dots right before a name are the spread sign of the code. The quote says that the call takes
+/// everything out of `input`, and the file says that it takes `input` as one field.
+#[test]
+fn a_spread_sign_in_a_quote_leaves_nothing_out() {
+    let code = "createOrder(customer, { where: 1, input, approvedByAdmin: true });\n";
+    let quote = "createOrder(customer, { ...input, approvedByAdmin: true });";
+    assert_eq!(checked(code, 1, quote), (1, true));
+}
+
+/// A finding names a first and a last line. A shortened quote close to the last one is found.
+#[test]
+fn a_shortened_quote_close_to_the_last_named_line_is_found() {
+    let text = at_line(40, ROUTE);
+    let quote = "await orders.destroy({ ... force: true, hooks: false });";
+    let file = IndexedFile::new(text.as_str().into());
+    let at = |named| quote_place::locate(&file, quote, named).map(|p| p.start);
+    assert_eq!(at((10, 43)), Some(43));
+    assert_eq!(at((43, 80)), Some(43));
+    assert_eq!(at((10, 20)), None);
+    assert_eq!(at((60, 80)), None);
+}
+
 /// The same pairs of statements as above, with the dots at the end of a line in place of a line
 /// of their own.
 #[test]

@@ -203,41 +203,42 @@ pub fn row_status(c: &RuleConvention, s: &StandardState, row: &Finding) -> Place
     finder_status(c, s, option.as_deref())
 }
 
+/// Whether the place of `row` uses a way that the rule calls always wrong. Such a place is wrong in
+/// every app, so a row there is a fault and never a mere difference in style (owner's decision of
+/// December 26, 2026). This is the one place that decides it: the finder asks here whether a problem
+/// stays under the rule, and [`tag`] which kind a row gets.
+///
+/// The engine's own row names its way. For any other row it is each way with a place inside the
+/// row's lines or, when no way lists one, the only other way in use ([`option_of_row`]). A row whose
+/// way is not known names none.
+pub(crate) fn is_at_a_wrong_way(row: &Finding, c: &RuleConvention) -> bool {
+    let is_wrong =
+        |o: &OptionCensus| crate::choice_rules::is_fault(&c.rule_id, &o.option_id, o.violates);
+    let names_wrong = |id: &str| c.options.iter().any(|o| o.option_id == id && is_wrong(o));
+    if let Some((option, _)) = place_capture(row) {
+        return names_wrong(option);
+    }
+    let (lo, hi) = row_range(row);
+    let path = plain_path(&row.path);
+    let is_listed = c
+        .options
+        .iter()
+        .filter(|o| is_wrong(o))
+        .flat_map(|o| &o.places)
+        .any(|p| plain_path(&p.path) == path && (lo..=hi).contains(&p.line));
+    is_listed
+        || match option_of_row(row, c) {
+            (Some(option), OptionBasis::OnlyOther) => names_wrong(&option),
+            _ => false,
+        }
+}
+
 /// Whether the row reports a fault that the text of `rule` names itself, and stays under it for
 /// that reason ([`FINDER_NAMED_FAULT_CAPTURE`]).
 pub(crate) fn is_named_fault_of(row: &Finding, rule: &str) -> bool {
     row.captures
         .get(FINDER_NAMED_FAULT_CAPTURE)
         .is_some_and(|r| same_rule(r, rule))
-}
-
-/// Whether the place of `row` uses a way that the rule's own file marks as a fault. Such a place is
-/// wrong in every app, so it never counts as a mere difference in style (owner's decision of
-/// December 26, 2026). A row whose way is not known names none.
-fn uses_a_marked_fault(c: &RuleConvention, row: &Finding) -> bool {
-    let is_marked =
-        |o: &OptionCensus| crate::choice_rules::is_fault(&c.rule_id, &o.option_id, o.violates);
-    if let Some((option, _)) = place_capture(row) {
-        return c
-            .options
-            .iter()
-            .any(|o| o.option_id == option && is_marked(o));
-    }
-    let (lo, hi) = row_range(row);
-    let path = plain_path(&row.path);
-    let listed = |o: &&OptionCensus| {
-        o.places
-            .iter()
-            .any(|p| plain_path(&p.path) == path && p.line >= lo && p.line <= hi)
-    };
-    if c.options.iter().filter(listed).any(is_marked) {
-        return true;
-    }
-    let (option, basis) = option_of_row(row, c);
-    basis == OptionBasis::OnlyOther
-        && c.options
-            .iter()
-            .any(|o| option.as_deref() == Some(o.option_id.as_str()) && is_marked(o))
 }
 
 fn label_of<'a>(c: &'a RuleConvention, option: &'a str) -> &'a str {
@@ -248,7 +249,7 @@ fn label_of<'a>(c: &'a RuleConvention, option: &'a str) -> &'a str {
 }
 
 /// The standard's option, when it is a real option that does not describe the rule's own defect.
-fn usable_standard(c: &RuleConvention) -> Option<&OptionCensus> {
+pub(crate) fn usable_standard(c: &RuleConvention) -> Option<&OptionCensus> {
     let id = c.standard.option_id.as_deref()?;
     c.options
         .iter()
@@ -569,11 +570,56 @@ fn is_info_kind(f: &Finding) -> bool {
 pub(crate) fn only_differs_from_default(c: &RuleConvention, f: &Finding) -> bool {
     c.standard.source == StandardSource::RuleDefault
         && place_capture(f).is_some_and(|(option, _)| {
-            c.options.iter().any(|o| {
-                o.option_id == option
-                    && crate::choice_rules::is_accepted(&c.rule_id, option, o.violates)
-            })
+            c.options
+                .iter()
+                .any(|o| o.option_id == option && is_accepted_way(c, o))
         })
+}
+
+fn is_accepted_way(c: &RuleConvention, o: &OptionCensus) -> bool {
+    crate::choice_rules::is_accepted(&c.rule_id, &o.option_id, o.violates)
+}
+
+/// How many places use another way than the standard, a way that the rule accepts, and have no row
+/// among `rows` that says so. A place that could not be checked says nothing about the code, and a
+/// place that is always wrong is no other way of doing it. A row that a reviewer ruled out still
+/// says that its place had one.
+pub(crate) fn places_done_another_way(c: &RuleConvention, rows: &[Finding]) -> usize {
+    let s = &c.standard;
+    let departures: Vec<&Finding> = rows
+        .iter()
+        .filter(|f| f.repo == c.repo && same_rule(&f.rule_id, &c.rule_id))
+        .filter(|f| is_engine_departure(f) || matches!(f.kind, Some(FindingKind::Deviation(_))))
+        .collect();
+    let stands_at = |f: &Finding, p: &CensusPlace| {
+        let (lo, hi) = row_range(f);
+        plain_path(&f.path) == plain_path(&p.path) && (lo..=hi).contains(&p.line)
+    };
+    (c.options.iter())
+        .filter(|o| option_status(c, s, &o.option_id) == PlaceStatus::Departs)
+        .filter(|o| is_accepted_way(c, o))
+        .map(|o| {
+            let is_accounted_for =
+                |p: &&CensusPlace| !p.checked || departures.iter().any(|f| stands_at(f, p));
+            let listed = o.places.iter().filter(is_accounted_for).count();
+            // The rows about places that the record does not list.
+            let not_listed: usize = (departures.iter())
+                .filter(|f| !o.places.iter().any(|p| stands_at(f, p)))
+                .filter(|f| option_of_departure(f, c).as_deref() == Some(&o.option_id))
+                .map(|f| stands_for(f))
+                .sum();
+            let all = o.count.unwrap_or(o.places.len()).max(o.places.len());
+            all.saturating_sub(listed + not_listed)
+        })
+        .sum()
+}
+
+/// The way that a row of a departure is about.
+fn option_of_departure(f: &Finding, c: &RuleConvention) -> Option<String> {
+    match place_capture(f) {
+        Some((option, _)) => Some(option.to_string()),
+        None => option_for_standard(f, c, &c.standard).0,
+    }
 }
 
 /// The departure rows the standard of `c` asks for, given the rows now in the report
@@ -632,13 +678,19 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
                 continue;
             }
             // Only a finder row that itself departs covers a departing place: a conforming row
-            // that happens to span it must not hide it.
+            // that happens to span it must not hide it. Nor does a row about another way of the
+            // rule cover a place that is no accepted way, when all it says under the rule is that
+            // other way: that row may go again ([`only_differs_from_default`]).
+            let is_accepted = is_accepted_way(c, o);
             let covered = citing.iter().any(|r| {
                 let (lo, hi) = row_range(r);
                 plain_path(&r.path) == plain_path(&p.path)
                     && p.line >= lo
                     && p.line <= hi
                     && row_status(c, s, r) == PlaceStatus::Departs
+                    && (is_accepted
+                        || same_rule(&r.rule_id, &c.rule_id)
+                        || option_for_standard(r, c, s).0.as_deref() == Some(&o.option_id))
             });
             if covered {
                 continue;
@@ -764,7 +816,7 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
             {
                 continue;
             }
-            if uses_a_marked_fault(c, &rows[i]) {
+            if is_at_a_wrong_way(&rows[i], c) {
                 // Also when an earlier version of the engine had called it a difference.
                 rows[i].kind = Some(FindingKind::Defect);
                 continue;
@@ -1405,6 +1457,44 @@ mod tests {
         })
     }
 
+    /// A row that reports a fault which the rule's text names is no deviation, wherever it stands. At
+    /// a listed place its way is still known; at any other it says nothing about a way, also when the
+    /// rule was judged against the standard itself.
+    #[test]
+    fn a_named_fault_is_no_deviation_and_says_nothing_about_a_way_nobody_listed() {
+        for (marked, line, status) in [
+            (true, 4, PlaceStatus::Departs),
+            (true, 9, PlaceStatus::NoStandard),
+            (false, 4, PlaceStatus::Departs),
+            (false, 9, PlaceStatus::Departs),
+        ] {
+            let mut c = hearth(true);
+            c.options[1] = opt("seq", "Sequential awaits", Some(1), &[("app/a.ts", 4)]);
+            c.standard = StandardState {
+                option_id: Some("par".into()),
+                source: StandardSource::EarlierChoice,
+                ..StandardState::default()
+            };
+            let mut row = finder("app/a.ts", line, RULE, 1);
+            row.severity = "critical".into();
+            if marked {
+                row.captures
+                    .insert(FINDER_NAMED_FAULT_CAPTURE.into(), RULE.into());
+            }
+            let (mut rows, mut records) = (vec![row], vec![c]);
+            tag(&mut rows, &mut records);
+            let at = format!("marked {marked}, line {line}");
+            let is_deviation = matches!(rows[0].kind, Some(FindingKind::Deviation(_)));
+            assert_eq!(is_deviation, !marked, "{at}");
+            assert_eq!(records[0].finder_rows[0].status, status, "{at}");
+            assert_eq!(
+                records[0].standard.departing_places,
+                usize::from(status == PlaceStatus::Departs),
+                "{at}"
+            );
+        }
+    }
+
     fn departures(rows: &[Finding]) -> Vec<&Finding> {
         rows.iter()
             .filter(|f| f.rule_id == RULE && matches!(f.kind, Some(FindingKind::Deviation(_))))
@@ -1531,24 +1621,24 @@ mod tests {
     }
 
     #[test]
-    fn a_row_uses_a_marked_fault_only_when_its_way_is_known() {
+    fn a_row_is_at_a_wrong_way_only_when_its_way_is_known() {
         let (_, cs) = two_places_beside_the_usual_way(true);
         let mut c = cs[0].clone();
         // Not listed, and "seq" is the only other way in use.
         let elsewhere = finder("c.ts", 3, RULE, 2);
         c.judged_option_id = Some("par".into());
-        assert!(uses_a_marked_fault(&c, &elsewhere));
+        assert!(is_at_a_wrong_way(&elsewhere, &c));
         // A third way in use: nobody knows which one it is.
         c.options
             .push(opt("third", "Third", Some(2), &[("a.ts", 6)]));
-        assert!(!uses_a_marked_fault(&c, &elsewhere));
+        assert!(!is_at_a_wrong_way(&elsewhere, &c));
         // Listed under the accepted third way, and with the marked place in its lines as well.
         let mut listed = finder("a.ts", 6, RULE, 3);
-        assert!(!uses_a_marked_fault(&c, &listed));
+        assert!(!is_at_a_wrong_way(&listed, &c));
         listed
             .captures
             .insert(FINDER_START_LINE_CAPTURE.into(), "4".into());
-        assert!(uses_a_marked_fault(&c, &listed));
+        assert!(is_at_a_wrong_way(&listed, &c));
     }
 
     #[test]

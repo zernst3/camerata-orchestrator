@@ -242,3 +242,126 @@ async fn nothing_but_the_low_notes_at_accepted_ways_goes() {
         assert_eq!(row.severity, "low");
     }
 }
+
+/// A problem of another rule covers accepted places and one that is always wrong. The row for the
+/// accepted ones goes, the always wrong place keeps one, at its own line.
+#[tokio::test]
+async fn a_place_that_is_always_wrong_keeps_its_row_beside_accepted_ones() {
+    let mut long = problem(1, "src/a.rs", 4, "medium", "fn item_4() { run(4); }");
+    long["end_line"] = json!(6);
+    long["title"] = json!("The routes are long");
+    for (chosen, expect) in [(None, vec![]), (Some("proxy"), vec![1, 2, 3, 4])] {
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![long.clone()],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "problems", "problems": [1],
+                       "options": a_mix_with_a_fault()}),
+                json!({"rule": "SEC-TWO-1", "answer": "problems", "problems": [1]}),
+            ],
+        ));
+        let mut opts = options();
+        if let Some(way) = chosen {
+            opts.chosen_options.insert(RULE.into(), way.into());
+        }
+        let rules = [
+            AuditRule::new(
+                RULE,
+                format!("Check the login the {} way.", chosen.unwrap_or("central")),
+            ),
+            AuditRule::new("SEC-TWO-1", "Check the caller."),
+        ];
+        // The plain rule is the stricter one, so the problem stands under it.
+        let mut corpus = camerata_rules::RuleSet::default();
+        for mut rule in corpus_of(RuleKind::DecisionWithFloor).iter().cloned() {
+            rule.max_severity = Some("medium".into());
+            corpus.push(rule);
+        }
+        corpus.push(camerata_rules::bare_rule("SEC-TWO-1", "universal"));
+        let rows = run_with(&agent, &repo_files(), &rules, &corpus, &opts)
+            .await
+            .0;
+        assert!(
+            rows.iter().any(|f| f.rule_id == "SEC-TWO-1" && f.line == 4),
+            "{rows:?}"
+        );
+        assert_eq!(departing(&rows), expect, "{chosen:?}: {rows:?}");
+        assert_eq!(wrong(&rows), vec![6], "{chosen:?}: {rows:?}");
+        let wrong = rows.iter().find(|f| f.rule_id == RULE && f.line == 6);
+        let wrong = wrong.expect("the always wrong place");
+        assert_eq!(wrong.snippet, "fn item_6() { run(6); }");
+        assert!(wrong.detail.contains("way none"), "{}", wrong.detail);
+    }
+}
+
+/// A way with a limit is not right wherever it is used, so its places keep their rows under a rule's
+/// default as well.
+#[test]
+fn a_way_with_a_limit_keeps_its_row_under_a_default() {
+    const POOL: &str = "RUST-SQLX-CONNECTION-POOL-SIZED-1";
+    const LIMITED: &str = "create-connection-per-query";
+    let option = |id: &str, line: usize| camerata_api_types::audit::OptionCensus {
+        option_id: id.into(),
+        label: format!("way {id}"),
+        violates: false,
+        count: Some(1),
+        places: vec![camerata_api_types::audit::CensusPlace {
+            path: "src/a.rs".into(),
+            line,
+            text: format!("fn item_{line}() {{ run({line}); }}"),
+            checked: true,
+            ..Default::default()
+        }],
+    };
+    let c = camerata_api_types::audit::RuleConvention {
+        repo: REPO.into(),
+        rule_id: POOL.into(),
+        options: vec![
+            option("pool", 1),
+            option("one-shared", 2),
+            option(LIMITED, 3),
+        ],
+        standard: camerata_api_types::audit::StandardState {
+            source: StandardSource::RuleDefault,
+            option_id: Some("pool".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let kept: Vec<usize> = crate::conventions::departure_rows(&c, &[])
+        .iter()
+        .filter(|f| !crate::conventions::only_differs_from_default(&c, f))
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(kept, vec![3]);
+}
+
+/// The row that names the ways in use says that the rule found nothing else. With a problem under
+/// the rule there is no such row.
+#[tokio::test]
+async fn a_mix_with_a_problem_of_the_rule_is_not_called_undecided() {
+    let mut p = problem(1, "src/b.rs", 2, "high", "fn item_2() { run(2); }");
+    p["label"] = json!(RULE);
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![p],
+        vec![],
+        vec![json!({"rule": RULE, "answer": "problems", "problems": [1],
+                    "options": a_mix_of_accepted_ways()})],
+    ));
+    let rules = [AuditRule::new(RULE, "Check the login the central way.")];
+    let corpus = corpus_of(RuleKind::DecisionWithFloor);
+    let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+        .await
+        .0;
+    assert!(
+        rows.iter()
+            .any(|f| f.rule_id == RULE && f.path == "src/b.rs"),
+        "{rows:?}"
+    );
+    assert!(
+        !kinds_of(&rows, RULE).contains(&"no_convention"),
+        "{rows:?}"
+    );
+}

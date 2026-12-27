@@ -7065,11 +7065,24 @@ line that begins another one; a body in dollar quotes is part of it. Any other s
 the lines indented further than its first line, and over a line at its own indentation that begins with
 a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
 inside another, such as a class and a method, the innermost one that holds the last line before the gap
-counts, and an annotation such as `@Public()` belongs only to the line below it. Between two parts on the
-same line nothing may have ended: no semicolon, and no brace that closes what the first part opened. A part may also start with the next
-statement of the same indented block, when it shows that line from its beginning and the two do not
-begin with the same two words. Everything else is held, also where it would be true: a table and a grant
+counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start
+with the next statement of the same indented block, when it shows that line from its beginning and the
+two do not begin with the same two words. Everything else is held, also where it would be true: a table and a grant
 below it with a gap between, or a function whose body is not indented.
+
+Between two parts on the same line there is no indentation to go by, so the signs in the gap are read
+(`onboard/evidence_check/gap.rs`). The quote is held when the gap holds one of these:
+
+- a semicolon, or a bracket that closes what the first part opened or stands in. Then the second part
+  belongs to another call or another item: `route("/public", ... post(purge))` over
+  `route("/public", get(list)).route("/admin", post(purge))`;
+- the end of one tag and the start of another one;
+- a negation that still applies to the second part (`!`, `!=`, `not`, `unless`), or the start of the
+  other branch (the `:` after a question, `else`). `if (user && ... user.isAdmin)` says the opposite of
+  `if (user && !user.isAdmin)`. One whose reach ends inside the gap, as in `f(a, !b, c)`, changes
+  nothing. When the parts stand on two lines, what the second line begins with is read for this.
+
+A sign in a string counts like any other. That can hold a correct quote, and a person decides.
 
 Of several places the nearest to the cited lines wins, counted from the lines the quote covers, so a
 place inside the range the finder named comes before a copy just above it. A row whose line is one of
@@ -7087,7 +7100,7 @@ quote all of it, so standing at one line since the move does not make them one f
 The line is not part of a finding's key (`site_key`), so decisions still find their row.
 
 The check says that the quoted words stand in the file, in one place. It does not read what the finding
-says about them, and it cannot know whether a line that was left out changes their meaning.
+says about them, and it cannot know whether a whole line that was left out changes their meaning.
 
 A saved inspection keeps the lines and marks its own scan gave it. Opening or exporting it again looks for
 nothing new in the whole file, so a row held then for a quote that would be found now still needs its
@@ -8653,8 +8666,11 @@ or has a limit, a departure from what most of the code does and a departure from
 or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
 convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds
 less than two thirds of the places. When something else is, the sentence about the standard in the
-workbook says how many places do it another way. A place that cannot be checked (no such line, a blank line) becomes a
-problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
+workbook says how many places do it another way: those of an accepted way that were checked and have no
+row (`places_done_another_way`). A problem of another rule that is cited to this one and covers several
+places gets one row here, for the first of these ways. A place in its lines that uses no accepted way has
+a row of its own beside it, so it is named also when that one goes. A place that cannot be checked (no
+such line, a blank line) becomes a problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
 
 **A fault that the rule's text names keeps its rule** (`mark_named_faults`, `run.rs`). Under a rule that
@@ -8666,7 +8682,22 @@ which looks for the words in which the library names a fault, a severity or what
 the text names none, a problem stays only when it carries the rule's id as its label and stands at a
 place that no way lists: code that uses none of the ways. A problem that would end up less severe under
 the rule than without it is not kept there. The kept row carries `finder-named-fault` with the rule's id.
-It stays a fault and never becomes a deviation from the standard, whose severity stops at medium.
+A place under a way that is always wrong counts like a named fault, because the rule calls that way a
+fault as a whole.
+
+Whether the place departs from the standard is another question and does not decide this. A marked row
+stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
+ceiling. So a critical fault stays critical whatever the rest of the code does, up to the rule's own
+maximum.
+
+The mark is for problems that would otherwise get a made-up name or be capped as a deviation. A problem
+that was also cited to another rule, and that is no departure there, belongs under that rule: many texts
+of the library say that a fault is reported by another rule "and not again here". It leaves this rule as
+any other problem does. At a departing place it is moved there, unless it would be less severe there
+than under this rule.
+
+Two problems on one line under one rule stay two rows when the finder wrote them as two, with a number and
+a title each (`are_two_problems`, section 6l).
 
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
@@ -11081,7 +11112,9 @@ model at one line. Two rows collapse only when all of these hold:
    start of a quote of several lines (`quote-moved-from`, "The evidence check") is one with another row
    of the model only when the model named the same line for both or gave both the same title, so no
    finding is lost with its text. With the row of a check, the line the model named has to be the same
-   place too. `dedup_findings_keep_max_severity` keeps to the same.
+   place too. Two problems that the finder wrote under two numbers and two titles are never one row
+   (`are_two_problems`), also when a third row at the place could join each of them.
+   `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
    same credential (`same_credential`), because a collapse lets one decision dispose of both. Standing on

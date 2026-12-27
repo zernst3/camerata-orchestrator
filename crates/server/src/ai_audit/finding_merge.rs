@@ -494,9 +494,11 @@ pub(super) fn dedup_findings_keep_max_severity(findings: &mut Vec<Finding>) {
         let key = (f.path.clone(), f.line, f.rule_id.clone());
         let snip = dedup_snippet_key(&f.snippet);
         let entry = by_key.entry(key).or_default();
-        let same = entry
-            .iter()
-            .find(|(s, at)| same_snippet(s, &snip) && told_alike(&kept[*at], &f));
+        let same = entry.iter().find(|(s, at)| {
+            same_snippet(s, &snip)
+                && told_alike(&kept[*at], &f)
+                && !are_two_problems(&kept[*at], &f)
+        });
         match same {
             Some(&(_, at)) => {
                 super::note_sure_twin(&mut kept[at], &f);
@@ -591,6 +593,17 @@ pub(crate) fn told_line(f: &Finding) -> usize {
 pub(crate) fn told_alike(a: &Finding, b: &Finding) -> bool {
     let title = |f: &Finding| finding_headline(f).to_lowercase();
     told_line(a) == told_line(b) || (!title(a).is_empty() && title(a) == title(b))
+}
+
+/// Whether the finder itself wrote `a` and `b` as two problems: each has its own number and its own
+/// title. Then the line, the rule and the quote they share make them no repeat of one another, and
+/// one row in place of both would lose what the other says. The same title is the same problem.
+pub(crate) fn are_two_problems(a: &Finding, b: &Finding) -> bool {
+    use super::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+    let of = |f: &Finding, key: &str| f.captures.get(key).cloned();
+    let number = |f: &Finding| Some((of(f, FINDER_PIECE_CAPTURE), of(f, FINDER_PROBLEM_CAPTURE)?));
+    let title = |f: &Finding| finding_headline(f).trim().to_lowercase();
+    matches!((number(a), number(b)), (Some(a), Some(b)) if a != b) && title(a) != title(b)
 }
 
 /// Minimum snippet length for a finding to be considered co-located with others. Below this a

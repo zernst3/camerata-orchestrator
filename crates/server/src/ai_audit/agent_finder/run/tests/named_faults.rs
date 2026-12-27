@@ -8,18 +8,20 @@ use crate::onboard::Finding;
 use camerata_rules::severity_bounds::severity_rank;
 use camerata_rules::{RuleKind, RuleOption};
 
-const RULE: &str = "ACME-REQUESTS-1";
+pub(super) const RULE: &str = "ACME-REQUESTS-1";
 const OWN_LABEL: &str = "repeated request";
 const OWN_ID: &str = "AI-REPEATED-REQUEST";
 
 /// The same choice twice: a text that names a fault beside the ways, and one that names none.
-const NAMES_A_FAULT: &str = "Requests stand in services. This is a matter of upkeep. Worth a note \
+pub(super) const NAMES_A_FAULT: &str =
+    "Requests stand in services. This is a matter of upkeep. Worth a note \
      is a component that repeats a request the app already has in a service. These are correct and \
      not a fault: a single request in the one component that needs it.";
-const NAMES_NONE: &str = "Requests stand in services. This is a matter of upkeep and no fault. \
+pub(super) const NAMES_NONE: &str =
+    "Requests stand in services. This is a matter of upkeep and no fault. \
      These are correct and not a fault: a single request in the one component that needs it.";
 
-fn way(id: &str, directive: &str, violates: bool) -> RuleOption {
+pub(super) fn way(id: &str, directive: &str, violates: bool) -> RuleOption {
     RuleOption {
         id: id.into(),
         label: format!("way {id}"),
@@ -34,7 +36,7 @@ fn way(id: &str, directive: &str, violates: bool) -> RuleOption {
     }
 }
 
-fn corpus_of(text: &str, max: Option<&str>) -> camerata_rules::RuleSet {
+pub(super) fn corpus_of(text: &str, max: Option<&str>) -> camerata_rules::RuleSet {
     let mut set = camerata_rules::RuleSet::default();
     let mut r = camerata_rules::bare_rule(RULE, "universal");
     r.options = vec![
@@ -49,7 +51,7 @@ fn corpus_of(text: &str, max: Option<&str>) -> camerata_rules::RuleSet {
     set
 }
 
-fn place(line: usize) -> Value {
+pub(super) fn place(line: usize) -> Value {
     json!({"path": "src/a.rs", "line": line})
 }
 
@@ -87,7 +89,7 @@ fn at_line_2(severity: &str, label: &str) -> Value {
     p
 }
 
-fn only_a_way(mut p: Value) -> Value {
+pub(super) fn only_a_way(mut p: Value) -> Value {
     p["only_another_way"] = json!(true);
     p
 }

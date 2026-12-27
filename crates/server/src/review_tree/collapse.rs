@@ -27,7 +27,8 @@
 //! Everything else that looks similar is NOT collapsed here: it is linked by the grouping pass.
 //! A row held for review is never collapsed into an asserted one and an informational row is
 //! never collapsed into a defect ([`crate::ai_audit::kinds_merge_compatible`]); two secrets are
-//! one only when they are the same credential.
+//! one only when they are the same credential; and two problems that the finder wrote under two
+//! titles stay two rows ([`crate::ai_audit::are_two_problems`]).
 
 use std::collections::HashMap;
 
@@ -35,13 +36,13 @@ use super::check_and_reviewer::join_checks_and_reviewers;
 use super::mapping::{family_of, is_external_tool_row, ToolMap};
 use super::types::FlaggedBy;
 use crate::ai_audit::{
-    asserted_rank, cap_placeholder_severity, class_rank, confidence_rank, dedup_snippet_key,
-    finding_class, finding_origin, inherit_fix, is_placeholder_secret_row, is_secret_rule,
-    kind_actionability_rank, kinds_merge_compatible, record_severity_adjustment, same_credential,
-    same_snippet, severity_rank, shared_captured_object, told_alike, told_line, Origin,
-    MIN_MERGE_SNIPPET, OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
+    are_two_problems, asserted_rank, cap_placeholder_severity, class_rank, confidence_rank,
+    dedup_snippet_key, finding_class, finding_origin, inherit_fix, is_placeholder_secret_row,
+    is_secret_rule, kind_actionability_rank, kinds_merge_compatible, record_severity_adjustment,
+    same_credential, same_snippet, severity_rank, shared_captured_object, told_alike, told_line,
+    Origin, MIN_MERGE_SNIPPET, OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
-use crate::conventions::row_range;
+use crate::conventions::{is_finder_row, row_range};
 use crate::onboard::evidence_check::{
     is_marked_model_written, EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
@@ -347,6 +348,12 @@ fn collapse(
     // Which rules of a group each component holds, kept at its root.
     let mut held: Vec<u8> = findings.iter().map(group_bit).collect();
     let mut alone: Vec<bool> = vec![true; n];
+    // The problems of the finder in each component, kept at its root. Two of them never become one
+    // row, also not through a third row at the place.
+    let mut problems: Vec<Vec<usize>> = (findings.iter().enumerate())
+        .map(|(i, f)| Vec::from_iter(is_finder_row(f).then_some(i)))
+        .collect();
+    let two_rows = |p: usize, q: usize| are_two_problems(&findings[p], &findings[q]);
     for members in buckets.values_mut() {
         if members.len() < 2 {
             continue;
@@ -371,11 +378,19 @@ fn collapse(
                 let overlap = (held[root_a] & held[root_b] == 0
                     || (alone[root_a] && alone[root_b]))
                     && group_rules_overlap(&findings[a], &findings[b]);
-                if (near && identical(&findings[a], &findings[b])) || overlap {
+                let joins = (near && identical(&findings[a], &findings[b])) || overlap;
+                let holds_two = || {
+                    (problems[root_a].iter())
+                        .any(|&p| (problems[root_b].iter()).any(|&q| two_rows(p, q)))
+                };
+                if joins && !holds_two() {
                     let both = held[root_a] | held[root_b];
                     uf.union(a, b);
-                    held[root_a.min(root_b)] = both;
-                    alone[root_a.min(root_b)] = false;
+                    let (root, folded) = (root_a.min(root_b), root_a.max(root_b));
+                    let moved = std::mem::take(&mut problems[folded]);
+                    problems[root].extend(moved);
+                    held[root] = both;
+                    alone[root] = false;
                 }
             }
         }

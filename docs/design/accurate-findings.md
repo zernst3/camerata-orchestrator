@@ -26,6 +26,13 @@ nobody chose one.
   the code follows the default with some exceptions.
 - **A reviewer who accepts the default chose it.** The places that do it another way come back as
   departures.
+- **A place that is always wrong keeps a row of its own.** One problem can cover accepted places and one
+  that is always wrong. It used to get one row for all of them, named after the first way, so the row
+  went with the accepted one. Now the wrong place has its own row at its own line, also when the other
+  one stays.
+- **"N more places do it another way" counts places, not a difference.** It counts the checked places of
+  an accepted way that have no row. A place whose row a reviewer ruled out and one that could not be
+  checked are not among them.
 
 ## 2. A fault that the rule's text names stays under the rule
 
@@ -51,7 +58,23 @@ Decisions:
 - **`only_another_way` under a name of its own is held** like the others, when at least one rule that
   describes a choice was on the finder's list. It is never thrown out there, because no rule can show
   that the way is accepted.
-- **A rule for which the project chose a way** and rules of other kinds behave as before.
+- **Rules of other kinds behave as before.**
+- **A named fault is one wherever it stands.** Whether its place departs from the standard decides
+  nothing about it. Before, a problem at a departing place shipped as a deviation, at medium at most, so
+  a critical fault of `ARCH-EXPAND-CONTRACT-1` was critical or medium depending on what the rest of the
+  code did. This also holds where the project chose a way. The rule's own maximum stays. Such a problem is
+  listed with the problems and no longer among the departures. A place that only uses another way has the
+  finder's `only_another_way`, or a rule that names no fault, and stays a deviation.
+- **A way that the rule calls always wrong is a fault as a whole.** A problem there is not capped at
+  medium either. In doubt a rating is rather too high than too low.
+- **Another cited rule comes first.** Texts of the library say that a fault is reported by another rule
+  "and not again here". When the finder cited that rule too, the fault stands under it. At a departing
+  place, where it used to stay here as a deviation, it is moved there, unless it would be less severe
+  there than here.
+- **Two problems on one line are two rows** when the finder wrote them as two, with a number and a title
+  each. This also covers rules with one accepted way, where the merge used to drop the second text. Two
+  problems with the same title stay one row. *Accepted:* when the pass over the joints tells a problem of
+  a part again under another title, both are shown. That is better than a lost text.
 - **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
   takes only findings whose name the finder made up. A finding that stands under a library rule is not
   in it, whoever put it there. It never was: a cited finding that lost its rule went to rule fit under
@@ -74,6 +97,11 @@ word for word, in order, in one statement, within 60 lines and close to the cite
   stays refused.
 - **A name cut in the middle stays held**, also in front of the dots. It is another name.
 - **Dots right in front of a name are code** (`...args`), and an altered quote with such dots stays held.
+- **A gap never leads into another call, item or tag of the same line.** Any bracket that closes what the
+  quote opened ends it, and so does the end of a tag before another one.
+- **A gap that leaves out a negation or the start of the other branch is held.** The quote would say the
+  opposite of the code. The signs of the usual languages are read, not the grammar of one, so a correct
+  quote can be held as well. Nothing is lost by that.
 - An existing test expected such quotes to be refused. It now holds quotes with an invented part, and the
   correct ones moved to the tests of what is found.
 
@@ -98,6 +126,35 @@ briefs now ends with the day the inspection started.
 - **It is part of no stored key.** A stored piece is found by its files, so stored replies stay valid.
 - **A run whose record can't be read names no day.** No day is better than a wrong one.
 - The day is in UTC, like the date of the report.
+
+## Where the review's points are tested
+
+The paths are under `crates/server/src/`. Each guard was switched off alone, and a test failed.
+
+| Point | Tests |
+|---|---|
+| Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |
+| A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
+| A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |
+| A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
+| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs` |
+| The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
+
+## Open after the review
+
+An independent review went over the three fixes. What it found is fixed above. These points are left:
+
+- **A field in the rule in place of the list of phrases.** `names_a_fault` looks for words the library
+  uses. 60 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
+  not whether it names this one, so another problem cited to such a rule stays there as well.
+  `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match, and "it is low" also
+  matches in "it is lower". A field that says which fault a rule reports would settle all three. It needs
+  a change of the rule files.
+- **Decisions on old rows.** A fault that keeps its rule now had an `AI-` name in an older inspection. A
+  decision that a person made on the old row does not carry over to the new one.
+- **Short parts in Chinese and Japanese.** Each part of a shortened quote needs 12 characters with 8
+  letters or digits. These languages say much in few characters, so correct quotes are held there more
+  often. Nothing is lost.
 
 ## Seen, not changed: ratings that words push up
 
