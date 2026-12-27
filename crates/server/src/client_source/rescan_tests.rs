@@ -5,6 +5,7 @@
 //! canned result, so the tests can assert exactly which file bodies reached it.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use camerata_test_env::EnvGuard;
@@ -399,6 +400,15 @@ async fn rescan_changes_nothing_changed_returns_without_a_job() {
         .jobs
         .has_running_for_project(&rig.fx.project_id);
     assert!(!jobs_before);
+    // Another window may show the rescan's job: it must not read as an inspection that was lost.
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let hook = {
+        let said = said.clone();
+        Arc::new(move |_: &str, job: &crate::jobs::JobState| {
+            said.lock().unwrap().push(job.message.clone());
+        })
+    };
+    let _hook = rig.fx.state.jobs.on_end_for_tests(hook);
 
     let outcome = rescan_changes(&rig.fx.state, &rig.fx.project_id, REPO)
         .await
@@ -413,6 +423,8 @@ async fn rescan_changes_nothing_changed_returns_without_a_job() {
         1,
         "no new entry"
     );
+    let nothing_changed = camerata_api_types::rescan::NOTHING_CHANGED;
+    assert_eq!(*said.lock().unwrap(), [Some(nothing_changed.to_string())]);
 }
 
 #[tokio::test]

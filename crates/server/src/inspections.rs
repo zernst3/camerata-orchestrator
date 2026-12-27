@@ -333,15 +333,34 @@ impl InspectionStore {
     /// Append a new entry for `entry.project_id`, assigning its unique id and stamping when it was
     /// recorded. Returns the stored entry. A persistence failure is returned as `Err` AFTER the
     /// in-memory copy is updated, so the running app keeps working; the caller logs it.
-    pub fn append(&self, mut entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
+    pub fn append(&self, entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
+        self.insert(entry, |_| false)
+    }
+
+    /// Store `entry`, as the latest one unless the latest one there is `stays`.
+    fn insert(
+        &self,
+        mut entry: InspectionEntry,
+        stays: impl Fn(&InspectionEntry) -> bool,
+    ) -> Result<InspectionEntry, std::io::Error> {
         entry.report.normalize_loaded();
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
         entry.id = unique_id(&entry, list);
-        // Whole seconds, as the decisions and edits it is compared with are stamped.
-        entry.recorded_at =
-            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
-        list.push(entry.clone());
+        match list.pop() {
+            Some(latest) if stays(&latest) => {
+                // It never was the latest, so it was replaced at the moment the latest came.
+                entry.recorded_at = latest.recorded_at.clone();
+                list.extend([entry.clone(), latest]);
+            }
+            before => {
+                // Whole seconds, as the decisions and edits it is compared with are stamped.
+                entry.recorded_at =
+                    Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                list.extend(before);
+                list.push(entry.clone());
+            }
+        }
         let result = self.persist_locked(&entry.project_id, list);
         result.map(|()| entry)
     }
@@ -659,6 +678,12 @@ impl InspectionStore {
     }
 }
 
+/// Whether every step of the inspection was done. Rules the finder named itself that nobody judged
+/// yet are a later question, not a step that is missing.
+fn is_finished(report: &ScanReport) -> bool {
+    report.incomplete_reasons_besides_rule_fit().is_empty()
+}
+
 /// Borrowing twin of [`ProjectFile`] for writing without cloning the list.
 #[derive(Serialize)]
 struct ProjectFileRef<'a> {
@@ -711,6 +736,7 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
 }
 
 mod rule_snapshots;
+mod stopped;
 
 #[cfg(test)]
 mod state_tests;

@@ -290,7 +290,7 @@ impl Rig {
     }
 
     /// Start an inspection from the app, as the scan button does; the job's final state.
-    async fn start(&self, max_cost_usd: Option<f64>) -> crate::jobs::JobState {
+    pub(crate) async fn start(&self, max_cost_usd: Option<f64>) -> crate::jobs::JobState {
         let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
             self.agent(),
             start_audit_job(
@@ -340,7 +340,7 @@ impl Rig {
         body_json(resp).await
     }
 
-    fn last_scan(&self) -> crate::onboard::ScanReport {
+    pub(crate) fn last_scan(&self) -> crate::onboard::ScanReport {
         self.state
             .get_last_scan(&self.project_id)
             .expect("the inspection is the project's last scan")
