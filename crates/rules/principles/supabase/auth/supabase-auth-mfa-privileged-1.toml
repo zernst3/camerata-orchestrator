@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
-version = 8
+version = 9
 title = "Where the app offers a second factor, admin and payment actions ask for it"
 domain = "supabase:auth"
 layer = "platform"
@@ -7,7 +7,10 @@ enforcement = "prose"
 kind = "defect"
 security = true
 inspectable = true
+# Always high, never critical (owner's decision of December 25, 2026): the fault needs a stolen
+# password first.
 min_severity = "high"
+max_severity = "high"
 default = true
 verification = "grounded"
 qualifies = "Applies to apps that use the second factor (MFA) of Supabase. The fault is an admin or payment action that a session with only the password can reach, although the app lets people set up a second factor. Not a fault: a check of `aal2` in a restrictive policy or on the server, a check only for users who have set up a factor, and an app that offers no second factor. When admins sign in through a company login, or the check isn't visible, the answer is \"not determined\". Coverage is by review of the code."
@@ -32,7 +35,7 @@ why = "A second factor, such as a code from a phone, protects an account whose p
 [[option]]
 id = "require-aal2-on-privileged-actions"
 label = "Admin and payment actions refuse a session that hasn't passed the second step"
-directive = "When an app lets people set up a second factor in Supabase (`mfa.enroll()`, a page for it), actions with much power check that the session has passed it. The fault is an action such as giving out roles, managing other users, changing payments or deleting an organization that a session with only the password (`aal1`) can carry out, because neither a policy nor the server looks at `aal`. The finding names the action. A check in the browser alone doesn't count, and neither does `getAuthenticatorAssuranceLevel()` without a token on the server, because it reads the cookie without checking it. `nextLevel` only says that a factor is set up; `currentLevel` counts. These are correct and not a fault: a restrictive policy with `(select auth.jwt()->>'aal') = 'aal2'`; a check on the server of the `aal` claim from `getClaims()` or from `getAuthenticatorAssuranceLevel(jwt)` with the request's token; a check that asks for `aal2` only from users who have set up a factor, which Supabase describes as one of three ways; a check of `auth.jwt()->>'aal'` inside the database function that does the action; one check in a middleware that all these actions pass; ordinary actions of users on their own data with no such check, but not a change of where money is paid to, of the sign-in address, of the second factor itself, of a key or of the user's own role; a handler that only a machine can call, when it checks a signature or a secret that no person types; an app that offers no second factor at all, which is a choice of the product. When admins sign in through Google or a company login, their second step happens there and the token still says `aal1`. Then, and when the check could be in code that isn't there, the answer is \"not determined\" and no fault is asserted."
+directive = "When an app lets people set up a second factor in Supabase (`mfa.enroll()`, a page for it), actions with much power check that the session has passed it. The fault is an action such as giving out roles, managing other users, changing payments or deleting an organization that a session with only the password (`aal1`) can carry out, because neither a policy nor the server looks at `aal`. The finding names the action. It is high, and the finding names what the privileged person can do. A check in the browser alone doesn't count, and neither does `getAuthenticatorAssuranceLevel()` without a token on the server, because it reads the cookie without checking it. `nextLevel` only says that a factor is set up; `currentLevel` counts. These are correct and not a fault: a restrictive policy with `(select auth.jwt()->>'aal') = 'aal2'`; a check on the server of the `aal` claim from `getClaims()` or from `getAuthenticatorAssuranceLevel(jwt)` with the request's token; a check that asks for `aal2` only from users who have set up a factor, which Supabase describes as one of three ways; a check of `auth.jwt()->>'aal'` inside the database function that does the action; one check in a middleware that all these actions pass; ordinary actions of users on their own data with no such check, but not a change of where money is paid to, of the sign-in address, of the second factor itself, of a key or of the user's own role; a handler that only a machine can call, when it checks a signature or a secret that no person types; an app that offers no second factor at all, which is a choice of the product. When admins sign in through Google or a company login, their second step happens there and the token still says `aal1`. Then, and when the check could be in code that isn't there, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Decide first for whom `<action>` needs the second factor: for all admins, or for everyone who has
 set one up. Then check that each admin who will be asked for it has a second factor and a

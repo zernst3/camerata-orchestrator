@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-ACCESS-LOGGING-1"
-version = 2
+version = 3
 title = "Internet facing Application and Classic load balancers and buckets with customer data have access logging turned on"
 domain = "iac:terraform"
 layer = "platform"
@@ -94,7 +94,7 @@ repository, whose policy and expiry can't be seen here; a log bucket without an 
 Network and Gateway load balancers; internal load balancers (`internal = true`); the log bucket
 itself; a bucket for build files, Terraform state or public assets; anything the configuration
 marks as development, test or preview.
-When the configuration doesn't state its environment, the finding is low and says so. When it
+It is medium for a stated production environment. When the configuration doesn't state its environment, the finding is low and says so. When it
 doesn't show what a bucket holds, or logging is set through a module or a variable whose value
 isn't visible, the answer is "not determined" and no fault is asserted. This covers AWS only.
 """

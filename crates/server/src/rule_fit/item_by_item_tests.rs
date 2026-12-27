@@ -638,7 +638,8 @@ async fn a_reply_that_answers_nothing_is_asked_again_whole_and_once() {
 
 /// An answer for an item nobody asked about is ignored and noted. Two equal answers for one item
 /// count as one; two different ones are asked about again at once, in the one second call that
-/// also holds the open items, and stay not judged when that call says no more.
+/// also holds the open items. When that call says no more, the item is asked about alone, and stays
+/// not judged when that says no more either.
 #[tokio::test(start_paused = true)]
 #[serial_test::serial(process_env)]
 async fn an_unasked_answer_is_noted_and_two_different_answers_are_asked_again() {
@@ -675,11 +676,11 @@ async fn an_unasked_answer_is_noted_and_two_different_answers_are_asked_again() 
                 }
             }));
             let (report, _) = run.attempt(&judge).await;
-            assert_eq!(
-                judge.asked(),
-                [run.names.clone(), vec![run.name(2), run.name(4)]],
-                "{way:?} {cured}"
-            );
+            let mut asked = vec![run.names.clone(), vec![run.name(2), run.name(4)]];
+            if !cured {
+                asked.push(vec![run.name(2)]);
+            }
+            assert_eq!(judge.asked(), asked, "{way:?} {cured}");
             assert!(report.findings.iter().all(|f| fitted_rule(f).is_none()));
             assert!(
                 report
@@ -704,7 +705,7 @@ async fn an_unasked_answer_is_noted_and_two_different_answers_are_asked_again() 
 }
 
 /// The same unlisted rule named in both calls means that no listed rule fits, and the run notes
-/// the id and the rule. A resume reads both replies back and asks nothing. Two different unlisted
+/// the id and the rule. A resume reads both replies back and asks nothing. Three different unlisted
 /// rules say nothing: that id stays not judged.
 #[tokio::test(start_paused = true)]
 #[serial_test::serial(process_env)]
@@ -765,8 +766,162 @@ async fn an_unlisted_rule_named_twice_means_that_no_listed_rule_fits() {
             )
         }));
         let (report, _) = run.attempt(&judge).await;
-        assert_eq!(judge.asked().len(), 2, "{way:?}");
+        assert_eq!(judge.asked().len(), 3, "{way:?}");
         assert_eq!(not_judged_names(&report), [run.name(1)], "{way:?}");
+    }
+}
+
+/// How an item is answered, but not usably.
+#[derive(Debug, Clone, Copy)]
+enum NoUse {
+    /// Two answers that do not agree.
+    Twice,
+    /// An unlisted rule, another one with each call.
+    Unlisted,
+}
+
+/// A reply that answers the items named in `bad` in a way of no use, and the others soundly.
+fn no_use(before: usize, items: &[(usize, String)], bad: &[String], how: NoUse) -> String {
+    let mut all = Vec::new();
+    for (n, name) in items {
+        if !bad.contains(name) {
+            all.push(no_fit(*n));
+            continue;
+        }
+        match how {
+            NoUse::Twice => {
+                all.push(no_fit(*n));
+                all.push(names_rule(*n, "ARCH-UNBOUNDED-QUERY-1"));
+            }
+            NoUse::Unlisted => all.push(names_rule(*n, &format!("ACME-NOT-SHOWN-{before}"))),
+        }
+    }
+    list(&all)
+}
+
+const NO_USE: [NoUse; 2] = [NoUse::Twice, NoUse::Unlisted];
+
+/// Two names whose second answer was no use either are each asked about a third time, alone, and the
+/// run is whole. Every call is counted, and a resume reads them all back and pays for none.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_name_without_a_usable_answer_is_asked_about_a_third_time_alone() {
+    for way in WAYS {
+        for how in NO_USE {
+            let run = Run::new(way, 5);
+            let bad = [run.name(2), run.name(4)];
+            let judge = Arc::new(Judge::new({
+                let bad = bad.clone();
+                move |before, items| {
+                    let bad = if before < 2 { &bad[..] } else { &[] };
+                    no_use(before, items, bad, how)
+                }
+            }));
+            let (report, summary) = run.attempt(&judge).await;
+            let mut asked = judge.asked();
+            asked[2..].sort();
+            let [two, four] = bad.clone();
+            assert_eq!(
+                asked,
+                [run.names.clone(), bad.to_vec(), vec![two], vec![four]],
+                "{way:?} {how:?}"
+            );
+            assert_eq!(report.ledger.rule_fit().tally(), (0, 5, 0), "{way:?}");
+            assert!(failed_part(&report).is_none(), "{way:?} {how:?}");
+            assert!(report.incomplete_reasons().is_empty(), "{way:?} {how:?}");
+            assert_eq!((summary.calls, summary.not_judged_ids), (4, 0), "{way:?}");
+            assert!((spent(&report) - 4.0 * CALL_USD).abs() < 1e-9, "{way:?}");
+
+            let silent = Arc::new(Judge::new(|_, _| panic!("nothing is left to ask")));
+            let (report, summary) = run.attempt(&silent).await;
+            assert_eq!(report.ledger.rule_fit().tally(), (0, 5, 0), "{way:?}");
+            assert_eq!(summary.calls, 0, "{way:?} {how:?}");
+        }
+    }
+}
+
+/// A question about the same name as one before it is really asked, never answered with the reply
+/// that is stored for the earlier one: here the first reply says nothing and the second names an
+/// unlisted rule. A resume reads the replies as they came.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_question_is_not_answered_with_the_reply_to_an_earlier_one() {
+    for way in WAYS {
+        for third_names_a_listed_rule in [true, false] {
+            let run = Run::new(way, 1);
+            let judge = Arc::new(Judge::new(move |before, items| match before {
+                0 => "I cannot sort these.".to_string(),
+                2 if third_names_a_listed_rule => {
+                    list(&[names_rule(items[0].0, "ARCH-UNBOUNDED-QUERY-1")])
+                }
+                _ => list(&[names_rule(items[0].0, "ACME-NOT-SHOWN-1")]),
+            }));
+            let (report, _) = run.attempt(&judge).await;
+            assert_eq!(judge.asked().len(), 3, "{way:?}");
+            let tally = if third_names_a_listed_rule {
+                (1, 0, 0)
+            } else {
+                (0, 1, 0)
+            };
+            assert_eq!(report.ledger.rule_fit().tally(), tally, "{way:?}");
+            let silent = Arc::new(
+                Judge::new(|_, _| panic!("nothing is left to ask"))
+                    .checking(|_, _| panic!("nothing is left to check")),
+            );
+            let (report, _) = run.attempt(&silent).await;
+            assert_eq!(report.ledger.rule_fit().tally(), tally, "{way:?}");
+        }
+    }
+}
+
+/// The rule the third answer names is checked against its text like any other.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_rule_named_by_the_third_answer_is_checked_and_filed() {
+    for way in WAYS {
+        let run = Run::new(way, 2);
+        let bad = [run.name(1)];
+        let judge = Arc::new(Judge::new(move |before, items| {
+            if before < 2 {
+                no_use(before, items, &bad, NoUse::Twice)
+            } else {
+                list(&[names_rule(items[0].0, "ARCH-UNBOUNDED-QUERY-1")])
+            }
+        }));
+        let (report, _) = run.attempt(&judge).await;
+        assert_eq!(judge.checked(), [vec![run.name(1)]], "{way:?}");
+        assert_eq!(report.ledger.rule_fit().tally(), (1, 1, 0), "{way:?}");
+    }
+}
+
+/// After the third answer nothing more is asked, and the name is held as before. A resume may ask
+/// again and ends with the same names, whatever the judge answers in between.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_third_answer_of_no_use_is_the_last_and_a_resume_can_still_settle_it() {
+    for way in WAYS {
+        for how in NO_USE {
+            let run = Run::new(way, 3);
+            let calls = Arc::new(AtomicUsize::new(0));
+            for round in 0..3 {
+                let (bad, calls) = ([run.name(2)], calls.clone());
+                let judge = Arc::new(Judge::new(move |_, items| {
+                    // Two rules by turns, neither listed.
+                    let n = calls.fetch_add(1, Ordering::SeqCst) % 2;
+                    no_use(n, items, &bad, how)
+                }));
+                let (report, _) = run.attempt(&judge).await;
+                assert_eq!(judge.asked().len(), 3, "{way:?} {how:?} {round}");
+                assert_eq!(judge.asked()[2], [run.name(2)], "{way:?} {how:?}");
+                assert_eq!(not_judged_names(&report), [run.name(2)], "{way:?}");
+                let part = failed_part(&report).expect("a failed part");
+                assert_eq!(part.class, FailureClass::Content, "{way:?} {how:?}");
+            }
+            let judge = Arc::new(Judge::sound());
+            let (report, _) = run.attempt(&judge).await;
+            assert_eq!(judge.asked(), [vec![run.name(2)]], "{way:?} {how:?}");
+            assert_eq!(report.ledger.rule_fit().tally(), (0, 3, 0), "{way:?}");
+        }
     }
 }
 
@@ -794,6 +949,49 @@ async fn the_spend_limit_holds_between_the_two_calls() {
             Some(FailureClass::SpendLimit),
             "{way:?}"
         );
+    }
+}
+
+/// The limit is reached by the second call, or Stop is pressed while it is answered: the third is
+/// not sent, and the resume asks that one question.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn the_spend_limit_and_stop_hold_before_the_third_call() {
+    for way in WAYS {
+        for how in NO_USE {
+            for stop in [false, true] {
+                let run = Run::new(way, 4);
+                let jobs = crate::jobs::JobStore::new();
+                let job = jobs.create("inspection", None);
+                let judge = Arc::new({
+                    let (jobs, job, bad) = (jobs.clone(), job.clone(), [run.name(2)]);
+                    Judge::new(move |before, items| {
+                        if stop && before == 1 {
+                            jobs.request_cancel(&job);
+                        }
+                        no_use(before, items, &bad, how)
+                    })
+                });
+                let controls = RunControls {
+                    max_cost_usd: (!stop).then_some(2.0 * CALL_USD),
+                    ..RunControls::default()
+                };
+                let (report, _) = run
+                    .attempt_with(&judge, controls, stop.then_some((&jobs, job.as_str())))
+                    .await;
+                assert_eq!(judge.asked().len(), 2, "{way:?} {how:?} stop: {stop}");
+                assert_eq!(not_judged_names(&report), [run.name(2)], "{way:?}");
+                if !stop {
+                    let class = failed_part(&report).map(|p| p.class);
+                    assert_eq!(class, Some(FailureClass::SpendLimit), "{way:?} {how:?}");
+                }
+
+                let judge = Arc::new(Judge::sound());
+                let (report, _) = run.attempt(&judge).await;
+                assert_eq!(judge.asked(), [vec![run.name(2)]], "{way:?} {how:?}");
+                assert_eq!(report.ledger.rule_fit().tally(), (0, 4, 0), "{way:?}");
+            }
+        }
     }
 }
 
@@ -901,7 +1099,7 @@ async fn a_resume_asks_again_about_an_item_with_two_answers() {
             list(&all)
         }));
         run.attempt(&judge).await;
-        assert_eq!(judge.asked().len(), 2, "{way:?}");
+        assert_eq!(judge.asked().len(), 3, "{way:?}");
         let judge = Arc::new(Judge::sound());
         let (report, _) = run.attempt(&judge).await;
         assert_eq!(judge.asked(), [vec![run.name(2)]], "{way:?}");
@@ -1015,6 +1213,36 @@ async fn a_rerun_reads_both_replies_and_asks_nothing() {
                 "{way:?} {cured}"
             );
             assert_eq!(summary.calls, 0);
+        }
+    }
+}
+
+/// The same for a name asked about three times: what the third answer settled stays settled, and
+/// what it left open stays open.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_rerun_reads_the_third_reply_too() {
+    for way in [Way::Cli, Way::Api] {
+        for how in NO_USE {
+            for cured in [true, false] {
+                let mut run = Run::new(way, 4);
+                let bad = [run.name(2)];
+                let judge = Arc::new(Judge::new(move |before, items| {
+                    let bad = if before < 2 || !cured { &bad[..] } else { &[] };
+                    no_use(before, items, bad, how)
+                }));
+                let (saved, _) = run.attempt(&judge).await;
+                assert_eq!(judge.asked().len(), 3, "{way:?} {how:?} {cured}");
+                run.rerun = true;
+                let silent = Arc::new(Judge::new(|_, _| panic!("a rerun never asks a model")));
+                let (again, summary) = run.attempt(&silent).await;
+                assert_eq!(
+                    again.ledger.rule_fit().decisions,
+                    saved.ledger.rule_fit().decisions,
+                    "{way:?} {how:?} {cured}"
+                );
+                assert_eq!(summary.calls, 0);
+            }
         }
     }
 }

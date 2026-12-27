@@ -636,6 +636,21 @@ fn two_places() -> ProductPackage {
     package
 }
 
+/// The PDF marks code in a heading and the files do not. It is the same heading.
+#[test]
+fn a_heading_with_code_in_it_is_the_heading_of_its_row() {
+    let heading = "Orders are read with `raw_query`";
+    let fix = Some("Wrap the order query in safe_read.");
+    let row = problem(OWN_RULE, "src/a.ts", 3, "medium", heading, fix);
+    let (package, _) = built(report_of(vec![row]), None);
+    let listed = &package.report_json.escalations.items[0].headline;
+    assert!(listed.contains("`raw_query`"), "anti-vacuity: {listed}");
+    let rows: Value = serde_json::from_slice(&package.findings_json).unwrap();
+    let kept = rows["findings"][0]["headline"].as_str().unwrap();
+    assert!(kept.contains("raw_query") && !kept.contains('`'), "{kept}");
+    assert_eq!(gate_messages(package), "");
+}
+
 /// The PDF's list with the texts of the two places swapped: each stands under the other's
 /// heading. The gate reads the rows of the package itself, so it is refused.
 #[test]

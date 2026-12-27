@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-RULES-AUTH-ONLY-1"
 
-# The rule's text: "It is high when anyone with an account can read private data or change what others
-# wrote, and medium otherwise."
+# The rule's text: "high when they can read private data or change what others wrote, and medium
+# otherwise".
 [[case]]
 id = "every-account-reads-the-diaries"
 rule = "FIREBASE-RULES-AUTH-ONLY-1"

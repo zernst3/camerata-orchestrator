@@ -5,10 +5,10 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
 
-# The rule's text: "The screen then stays old until something else happens, for example a spinner that
-# never ends. It is medium when a user meets it and low otherwise." The clock is a signal of the same
-# template and moves four times a second, so the list appears at once and nobody meets the fault. The
-# clock is the only difference from the other case, and the fixed code is the same for both.
+# The rule's text: "It is medium when a user meets it and low otherwise, such as a value that
+# something else on the same screen redraws within a second." The clock is a signal of the same
+# template and moves four times a second, so the list appears at once. The clock is the only
+# difference from the other case, and the fixed code is the same for both.
 [[case]]
 id = "list-arrives-and-the-clock-draws-it"
 rule = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"

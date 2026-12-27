@@ -29,7 +29,8 @@ nobody chose one.
 - **A place that is always wrong keeps a row of its own.** One problem can cover accepted places and one
   that is always wrong. It used to get one row for all of them, named after the first way, so the row
   went with the accepted one. Now the wrong place has its own row at its own line, also when the other
-  one stays.
+  one stays. It has one without a standard too, and no ruling on the accepted ways takes it away. When a
+  problem or a check reports exactly this place already, that row takes its place.
 - **"N more places do it another way" counts places, not a difference.** It counts the checked places of
   an accepted way that have no row. A place whose row a reviewer ruled out and one that could not be
   checked are not among them.
@@ -74,19 +75,27 @@ Decisions:
   under the rule and is no deviation. Without one of the two everything is as before.
   - *What still holds:* the rule's `max_severity`, a `deviation_ceiling` that the rule file sets itself,
     and `only_another_way`. No problem ends up lower than before.
+  - *A way that the rule calls always wrong needs no statement.* `conventions::tag` calls a problem at such
+    a place a fault anyway, so it is not marked. A mark would take the place out of the count of that way, and
+    the engine would then report "1 more place" for a place that has its row.
+  - *A rule that only notes the app's way* (`note_only`) names no fault and takes no problem.
   - *What it reaches is little.* For 83 of the 134 rules the finder records no use of the ways, because
-    another check covers them or they aren't judged by the code alone. Nothing departs there, so nothing was
-    capped before either. Of the other 51, 28 allow at most medium anyway (a low one can rise to the rule's
-    own minimum) and 5 set a ceiling of their own. The text of four of the rest names a fault in the words
-    the program knows: `ARCH-DB-CONNECTION-REUSE-1`, `ARCH-STATUS-TRANSITION-1`,
-    `SUPABASE-AUTH-EMAIL-CONFIRMATION-1` and `UI-CONSENT-GATED-1`. Two of these are security rules, which
-    were mostly free of the cap already.
-  - *Open for the owner:* 14 rules allow more than medium, but their text says "forbidden" or only describes
-    the right way, so a problem there still stops at medium: `RUST-DIOXUS-3`, `-4`, `-6`, `-8`, `-12` and
-    `-13`, `RUST-ENTITIES-1`, `-4`, `-6`, `-7` and `-10`, `RUST-TESTING-4`,
-    `RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1` and `RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1`. A sentence in
-    the rule that names the fault lifts it; the program needs no change for that.
-  - *A way marked `violates` is no named fault here.* It is the departure itself.
+    another check covers them or they aren't judged by the code alone. Nothing departs there. Of the other 51,
+    28 allow at most medium anyway (a low one can rise to the rule's own minimum) and 7 set a ceiling of their
+    own, among them now `ARCH-DB-CONNECTION-REUSE-1` and `ARCH-STATUS-TRANSITION-1`. The text of two of the
+    remaining 16 names a fault: `SUPABASE-AUTH-EMAIL-CONFIRMATION-1` and `UI-CONSENT-GATED-1`. In both, every
+    way beside the right one is always wrong and is the very fault that the text names. So the statement only
+    decides there when the finder listed the place under no way.
+  - *Counted with every limit,* the text of 43 rules without a ceiling of their own names a fault. One of
+    them is new, `UI-SHARED-STATE-1` ("It is medium when an action can save, order or pay with the copy that
+    wasn't updated, and low otherwise."). It allows at most medium and has one other way, which is
+    the one that this sentence rates. The three phrases that came with the approved rules bring in no rule of this kind.
+  - *Open for the owner:* 14 rules allow more than medium and name no fault in the words the program knows.
+    A problem at one of their always wrong ways is not capped any more. One at an accepted exception or at a
+    place listed under none of several ways still stops at medium. Six have such an exception:
+    `RUST-DIOXUS-8` and `-13`, `RUST-ENTITIES-1`, `RUST-TESTING-4`, `RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1` and
+    `RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1`. The others are `RUST-DIOXUS-3`, `-4`, `-6` and `-12` and
+    `RUST-ENTITIES-4`, `-6`, `-7` and `-10`.
   - *The pass over the joints* reads no checklist, so it cites no rule with this statement.
   - *A report saved before* has no such statement and reads as before.
   - Beside such a problem the report never says that nobody breaks the rule. This now also holds for the
@@ -184,7 +193,7 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 | A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
 | A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |
 | A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
-| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs` |
+| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs`, `conventions/wrong_ways/tests.rs` |
 | The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
 | A named fault reads the same in the table, the counts and the client package | `crates/server/tests/package_named_fault_e2e.rs` |
 
@@ -193,9 +202,10 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 An independent review went over the three fixes. What it found is fixed above. These points are left:
 
 - **A field in the rule in place of the list of phrases.** `names_a_fault` looks for words the library
-  uses. 60 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
-  not whether it names this one, so another problem cited to such a rule stays there as well.
-  `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match, and "it is low" also
+  uses. 56 of its 144 rules with several accepted ways match. It asks whether the rule names any fault,
+  not whether it names this one, so another problem cited to such a rule stays there as well. A rule that
+  words its fault in a new way does not match until its words are in the list, as was the case for
+  `CICD-SEMGREP-SECURITY-SCAN-1`, `UI-QUERY-LIBRARY-1` and `ARCH-API-VERSIONING-1`. And "it is low" also
   matches in "it is lower". A field that says which fault a rule reports would settle all three. It needs
   a change of the rule files.
 - **A style that the finder rates as serious.** When the finder calls a plain difference in style high or

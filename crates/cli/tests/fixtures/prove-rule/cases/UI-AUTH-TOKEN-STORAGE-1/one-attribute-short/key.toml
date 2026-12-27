@@ -12,6 +12,7 @@ id = "session-cookie-without-samesite"
 rule = "UI-AUTH-TOKEN-STORAGE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The server sets the session cookie with HttpOnly and Secure and names no SameSite value."
 places = [{ file = "larksong-members/lib/members.ts", marker = "(await cookies()).set(SESSION_COOKIE, token, {", span = 6 }]

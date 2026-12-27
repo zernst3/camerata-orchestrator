@@ -1,7 +1,9 @@
 //! The release gate holds a client package while a rule is split between options with no
 //! convention and no ruling (Zach's ruling on amendment A3, 2026-11-20). The reviewer decides it
 //! either way: accept an option (the convention is then set by the reviewer) or choose "Leave to
-//! the client" (the report lists the options as an open question). The set of rules comes from
+//! the client" (the report lists the options as an open question). A rule that only notes which way
+//! the app does it holds nothing (his ruling of 2026-12-26, for the rules marked `note_only` in
+//! their file; every other rule with a choice still holds the package). The set of rules comes from
 //! [`crate::conventions::split_rules_without_choice`], the one function the export dialog's count
 //! reads too.
 

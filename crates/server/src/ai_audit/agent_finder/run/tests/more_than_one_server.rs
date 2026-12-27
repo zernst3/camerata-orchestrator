@@ -13,7 +13,7 @@ use camerata_rules::RuleKind;
 use super::super::super::checklist;
 use super::data_kept_together::{
     answer_problem, armed_by_default, block_of, cases, checked_by_code, review, rules_named,
-    shipped, with_an_entry, Files,
+    shipped, with_an_entry, words_of, Files,
 };
 use super::*;
 
@@ -125,7 +125,7 @@ impl Spec {
                 let (_, words) = self.settled_by.iter().find(|(c, _)| *c == case).unwrap();
                 for files in &sides {
                     let armed = armed_by_default(&corpus, files);
-                    let block = block_of(&checklist::build(&armed, &corpus, files, true), self.id);
+                    let block = words_of(&checklist::build(&armed, &corpus, files, true), self.id);
                     assert!(block.contains(words), "{case}: missing: {words}\n{block}");
                 }
             }

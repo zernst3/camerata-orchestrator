@@ -36,6 +36,9 @@ pub struct ChecklistRule {
     /// (`verification = "policy"`). A problem cited to it and to any other rule is filed under the
     /// other one, whatever severity bounds the two have (#1642).
     pub policy: bool,
+    /// The rule never reports a fault, it only notes which way the app does it. Never written into
+    /// the checklist: its text says so, and the engine takes no severity or place from it.
+    pub note_only: bool,
     /// Empty for a rule with no options.
     pub options: Vec<ChecklistOption>,
     /// When the rule applies: the corpus rule's `qualifies` text, on one line. `None` when the
@@ -277,6 +280,7 @@ pub fn build(
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
             policy: corpus_rule
                 .is_some_and(|r| r.verification() == camerata_rules::Verification::Policy),
+            note_only: corpus_rule.is_some_and(|r| r.note_only),
             options,
             applies_when,
             stacks: corpus_rule.map(stacks_of).unwrap_or_default(),

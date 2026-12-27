@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
 
-# The rule's text: "high for a sign-in, a token check or a query that runs with a service key". The yard is
-# part of the pasted string, so nothing else limits the rows.
+# The rule's text: "high for a sign-in, a token check, a query that runs with a service key or rows
+# that nothing else limits". The yard is part of the pasted string, so nothing else limits the rows.
 [[case]]
 id = "search-text-pasted-with-the-secret-key"
 rule = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The search text is pasted into the or() string of a query with the secret key, so an added condition returns the horses of every yard."
 places = [{ file = "harrowgate-livery/src/server.ts", marker = "app.get(\"/horses/search\"", span = 18 }]
 twin = [{ file = "harrowgate-livery/src/server.ts", marker = "const q = search.data.q.replace(" }]

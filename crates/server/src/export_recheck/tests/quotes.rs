@@ -103,3 +103,48 @@ async fn an_inspection_saved_before_the_scan_found_such_quotes_keeps_its_lines_a
         assert!(new.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE));
     }
 }
+
+/// A check of our own names its table with the schema, the file does not. The same words from
+/// anybody else are a quote that is not there.
+#[tokio::test]
+async fn the_words_of_our_own_check_add_no_hold() {
+    let path = "db/first.sql";
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sha = crate::test_git::init_repo(
+        dir.path(),
+        &[(path, "create table profiles (id uuid primary key);\n")],
+    );
+    let own = Finding {
+        rule_id: "SUPABASE-RLS-ENABLED-1".to_string(),
+        preview: true,
+        preview_tool: Some(crate::onboard::architectural::ARCH_PREVIEW_TOOL.to_string()),
+        ..det_row(path, 1, "public.profiles")
+    };
+    let mut with_place = Finding {
+        detail: "Another fault on the same table.".to_string(),
+        ..det_row(path, 1, "create table profiles")
+    };
+    let place = |words: &str| {
+        MergedLocation::site(REPO, path, 1, DET_RULE, words, false)
+            .with_rating("high", "A table is open to everyone")
+    };
+    with_place.also_locations = vec![place("public.profiles")];
+    let holds = async |row: &Finding| {
+        let report = sealed_with(vec![row.clone()], Some(&sha), false);
+        find_holds(&report, &report.findings, &clones(dir.path()))
+            .await
+            .expect("the clone is there")
+            .len()
+    };
+    assert_eq!(holds(&own).await, 0);
+    assert_eq!(holds(&with_place).await, 0);
+
+    with_place.also_locations = vec![place("public.payments")];
+    assert_eq!(holds(&with_place).await, 1);
+    assert_eq!(holds(&det_row(path, 1, "public.profiles")).await, 1);
+    let gone = Finding {
+        path: "db/gone.sql".to_string(),
+        ..own
+    };
+    assert_eq!(holds(&gone).await, 1);
+}

@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-LOAD-IN-STEPS-1"
 
-# The rule's text: "One page is one problem, medium when a main page waits through three or more steps or
-# for something slow by nature and low otherwise." Two steps here: the tides, then the boats
-# and the duties beside each other.
+# The rule's text: "One page is one problem, medium when a main page waits through three or more
+# requests one after the other or for something slow by nature and low otherwise." Only two
+# requests wait for each other here: the tides come first, then the boats and the duties beside
+# each other.
 [[case]]
 id = "boats-and-duties-wait-for-the-tides"
 rule = "ARCH-LOAD-IN-STEPS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The page draws the lists of the boats and the duties only when the tides are there. Both lists need only the day, which stands in the address."
 places = [

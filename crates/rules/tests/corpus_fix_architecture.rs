@@ -324,7 +324,7 @@ async fn full_loader_is_not_called_safe() {
         correct_code: &["`yaml.safe_load()` and `yaml.load()` with one of these four loaders"],
         still_a_fault: &[
             "PyYAML's `yaml.load()` with any loader but `SafeLoader`, `CSafeLoader`, `BaseLoader` or `CBaseLoader`",
-            "a lower one from PyYAML 5.4 on",
+            "as grave as the others before PyYAML 5.4 and medium from 5.4 on",
             "FullLoader on data from outside, also where PyYAML 5 takes it because no loader is named, is a fault too",
             "`yaml.unsafe_load()`",
             "`pickle.load()` or `pickle.loads()` or a library that uses pickle underneath",
@@ -366,7 +366,7 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
                 "a repository method that opens a transaction for its own writes",
             ],
             still_a_fault: &[
-                "and so do separate commits",
+                "such as several Supabase client calls in a row or separate commits",
                 "A call on the pool or the base client while the others use the transaction runs outside it",
             ],
             gone: &["is forbidden", "is not used"],

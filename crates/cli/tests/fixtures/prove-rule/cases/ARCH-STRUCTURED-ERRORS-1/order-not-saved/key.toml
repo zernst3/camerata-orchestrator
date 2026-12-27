@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-STRUCTURED-ERRORS-1"
 
-# The rule's text: "It is high when a payment or an order is lost for good that way."
+# The rule's text: "It is high when a payment, an order or what a customer entered is lost for good
+# that way."
 [[case]]
 id = "lost-order-answered-as-a-success"
 rule = "ARCH-STRUCTURED-ERRORS-1"
 expect = "finding"
 shape = "across parts"
 lowest_severity = "high"
+highest_severity = "high"
 note = "When the order can't be saved the server answers 200 with a field that nobody reads. The page looks only at answer.ok and thanks the guest, so the order is lost."
 places = [
     { file = "crumb-street-bakery/server/app.ts", marker = "log.error({ kind: (error as Error).name, day: form.day }", span = 2 },

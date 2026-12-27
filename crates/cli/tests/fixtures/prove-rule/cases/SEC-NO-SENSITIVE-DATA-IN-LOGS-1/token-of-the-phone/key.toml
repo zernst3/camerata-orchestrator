@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 
-# The rule's text: "A secret is high, a sensitive personal value medium."
+# The rule's text: "A secret is high, and so are a social security or other government number, the
+# number of an identity document, a full card or account number, a card's security code and health
+# data."
 [[case]]
 id = "working-token-in-the-log"
 rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The token that keeps the phone signed in is written to the log in full."
 places = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up with token %s\"" }]
 twin = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up at office %s\", worker, invitation[\"office_id\"])" }]

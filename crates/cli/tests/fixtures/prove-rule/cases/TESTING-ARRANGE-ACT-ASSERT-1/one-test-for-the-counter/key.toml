@@ -5,13 +5,14 @@ twin = "right"
 [[rule]]
 id = "TESTING-ARRANGE-ACT-ASSERT-1"
 
-# The rule's text: "This third form is medium at most, the other two are low." This is the first form,
-# a unit test that "runs several behaviors that have nothing to do with each other".
+# The rule's text: "This third form is medium, the other two are low." This is the first form, a
+# unit test that "runs several behaviors that have nothing to do with each other".
 [[case]]
 id = "three-behaviours-of-the-counter-in-one"
 rule = "TESTING-ARRANGE-ACT-ASSERT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "One test checks the number of a receipt, the day the studio is closed and the stamps of a card. The first check that fails hides the others."
 places = [{ file = "saltmarsh-pottery/tests/test_firing.py", marker = "def test_receipt_number_closing_day_and_stamps():", span = 9 }]

@@ -20,9 +20,9 @@ checkpoints/finder_acme_acme-parcels.jsonl: "acme/acme-parcels#1:c28d019a"
 checkpoints/fix_acme_acme-parcels.jsonl: "r0:0365f43e39ef5f25b1557111"
 checkpoints/group-review.jsonl: "rule:JAVASCRIPT-REACT-EFFECT-CLEANUP-1#0@c908899ff473776b1450d5df"
 checkpoints/group-review.jsonl: "rule:SUPABASE-AUTH-SESSION-LIFETIME-1#0@3264f94c58fd7fff2d6cbaaa"
-checkpoints/group-review.jsonl: "rule:SUPABASE-EXPOSURE-SCHEMAS-1#0@77ae50e739cc5ae5df620100"
-checkpoints/group-review.jsonl: "rule:SUPABASE-RLS-NO-POLICY-1#0@ebf74264bfbac9626ea3b7b6"
-checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361bf5b2e"
+checkpoints/group-review.jsonl: "rule:SUPABASE-EXPOSURE-SCHEMAS-1#0@d6ec1bdda6c45d17bdbd7b4f"
+checkpoints/group-review.jsonl: "rule:SUPABASE-RLS-NO-POLICY-1#0@a31a90ec13f96c801653dc58"
+checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@abcc6037e1607bfa735a86d7"
 --- record
 {
   "schema": 1,
@@ -65,7 +65,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361
   "ai_scan_key": {
     "audit_model": "<model>",
     "calibration_model": "",
-    "prompt_schema_version": 11,
+    "prompt_schema_version": 12,
     "directives_fingerprint": "<hash>",
     "terse_output": false,
     "applies_to_routing": false
@@ -278,14 +278,13 @@ run.json
 run_spend.json
 --- keys
 checkpoints/finder_acme_acme-arch-api.jsonl: "acme/acme-arch-api#1:ff9c6366"
-checkpoints/finder_acme_acme-arch-web.jsonl: "acme/acme-arch-web#1:4ff5e155"
+checkpoints/finder_acme_acme-arch-web.jsonl: "acme/acme-arch-web#1:67c4d15a"
 checkpoints/fix_acme_acme-arch-api.jsonl: "r0:2f6d8de1870e77226cd237c3"
-checkpoints/fix_acme_acme-arch-web.jsonl: "r0:8b05cee319607fc55960b688"
-checkpoints/group-review.jsonl: "rule:ARCH-SHARED-CONSTANT-1#0@a201fcc4ed3119531178ce55"
-checkpoints/group-review.jsonl: "rule:SEC-NO-HARDCODED-SECRETS-1#0@f4f55d22a25aa46c0f128b42"
-checkpoints/group-review.jsonl: "rule:SEC-NO-RAW-SQL-CONCAT-1#0@22746fecd6016f01afa6bfce"
-checkpoints/group-review.jsonl: "rule:SEC-NO-WEAK-TOKEN-RANDOMNESS-1#0@03d597d0509ef7d9c5c7ec68"
-checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e6204db"
+checkpoints/fix_acme_acme-arch-web.jsonl: "r0:b3cc76f1b4b5083b61014a3e"
+checkpoints/group-review.jsonl: "rule:ARCH-SHARED-CONSTANT-1#0@84284900a3a128f859adca45"
+checkpoints/group-review.jsonl: "rule:SEC-NO-HARDCODED-SECRETS-1#0@95b4b3831b5d3ab0967d677b"
+checkpoints/group-review.jsonl: "rule:SEC-NO-RAW-SQL-CONCAT-1#0@1cbfeef940f5834a10c3a2b6"
+checkpoints/group-review.jsonl: "rule:SEC-NO-WEAK-TOKEN-RANDOMNESS-1#0@db83f57bd63a9cdff42d207b"
 --- record
 {
   "schema": 1,
@@ -337,7 +336,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
   "ai_scan_key": {
     "audit_model": "<model>",
     "calibration_model": "",
-    "prompt_schema_version": 11,
+    "prompt_schema_version": 12,
     "directives_fingerprint": "<hash>",
     "terse_output": false,
     "applies_to_routing": false
@@ -382,7 +381,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
     },
     "exclude": []
   },
-  "estimate_usd": 11.219785534399998,
+  "estimate_usd": 11.601985864,
   "plan": [
     {
       "id": "acme/acme-arch-web:tools",
@@ -550,22 +549,22 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
 --- estimate
 {
   "pieces": 2,
-  "per_piece_usd": 2.5906527672,
+  "per_piece_usd": 2.627262932,
   "joints_usd": 0.0,
-  "later_stages_usd": 6.03668,
-  "assumed_problems": 143,
+  "later_stages_usd": 6.<hash>,
+  "assumed_problems": 151,
   "later_stages": [
     {
       "kind": "group_review",
       "repo": "",
       "model": "<model>",
-      "usd": 4.61058
+      "usd": 4.82556
     },
     {
       "kind": "fix",
       "repo": "acme/acme-arch-web",
       "model": "<model>",
-      "usd": 0.0609
+      "usd": 0.0665
     },
     {
       "kind": "fix",
@@ -578,12 +577,12 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
     {
       "check": "rule_fit",
       "model": "<model>",
-      "usd": 1.<hash>
+      "usd": 1.2432
     },
     {
       "check": "duplicate_check",
       "model": "<model>",
-      "usd": 0.16049999999999998
+      "usd": 0.1712
     },
     {
       "check": "clone_judge",

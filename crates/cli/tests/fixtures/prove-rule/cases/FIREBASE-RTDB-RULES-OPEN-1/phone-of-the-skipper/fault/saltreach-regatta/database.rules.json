@@ -1,0 +1,54 @@
+{
+  "rules": {
+    "boats": {
+      "$regatta": {
+        ".read": true,
+        "$boat": {
+          ".write": "auth != null && auth.uid === $boat && root.child('regattas').child($regatta).child('state').val() !== 'finished'",
+          ".validate": "newData.hasChildren(['name', 'sail'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 40"
+          },
+          "sail": {
+            ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{3} [0-9]{1,5}$/)"
+          },
+          "position": {
+            ".validate": "newData.hasChildren(['lat', 'lng', 'at'])",
+            "lat": {
+              ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+            },
+            "lng": {
+              ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+            },
+            "at": { ".validate": "newData.val() === now" },
+            "$other": { ".validate": false }
+          },
+          "contact": {
+            ".read": "auth != null && (auth.uid === $boat || auth.token.committee === true)",
+            ".validate": "newData.hasChildren(['skipper', 'phone', 'ashore'])",
+            "skipper": { ".validate": "newData.isString() && newData.val().length <= 80" },
+            "phone": { ".validate": "newData.val().matches(/^[+][0-9]{8,15}$/)" },
+            "ashore": { ".validate": "newData.isString() && newData.val().length <= 120" },
+            "$other": { ".validate": false }
+          },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "protests": {
+      "$regatta": {
+        ".read": "auth != null && auth.token.committee === true",
+        "$boat": {
+          ".read": "auth != null && auth.uid === $boat",
+          ".write": "auth != null && auth.uid === $boat && !data.exists() && root.child('regattas').child($regatta).child('state').val() === 'finished'",
+          ".validate": "newData.isString() && newData.val().length >= 10 && newData.val().length <= 1500"
+        }
+      }
+    },
+    "regattas": {
+      ".read": true,
+      ".indexOn": ["startsAt"],
+      ".write": "auth != null && auth.token.committee === true"
+    }
+  }
+}

@@ -39,6 +39,11 @@ fn corpus_with(rule: Rule) -> RuleSet {
     set
 }
 
+/// The two ways a place can take beside the right one: always wrong, and an exception that is fine. At a
+/// place of the first one every problem is a fault, with or without the finder's statement
+/// ([`crate::conventions::is_at_a_wrong_way`]).
+const OTHER_WAYS: [&str; 2] = ["components", "one-off"];
+
 /// What the finder saw of the rule's ways: every place, or none, listed for the problem on line 2.
 fn situations(default: &str, other: &str) -> Vec<(&'static str, Value)> {
     let ways = |here: &[usize], there: &[usize]| {
@@ -150,7 +155,10 @@ fn the_rule() -> AuditRule {
 #[tokio::test]
 async fn a_fault_that_the_finder_and_the_text_name_keeps_its_severity() {
     let corpus = corpus_with(rule_of(NAMES));
-    for (name, seen) in situations("services", "components") {
+    let seen = OTHER_WAYS
+        .iter()
+        .flat_map(|way| situations("services", way));
+    for (name, seen) in seen {
         for severity in ["critical", "high", "medium", "low"] {
             for said in [json!(true), json!("yes")] {
                 let c = cites(RULE, severity, Some(said));
@@ -184,7 +192,12 @@ async fn what_one_side_alone_names_stays_as_it_was() {
         deviation_ceiling: Some("high".into()),
         ..rule_of(NAMES)
     });
-    for (name, seen) in situations("services", "components") {
+    let seen = (OTHER_WAYS.iter()).flat_map(|way| {
+        situations("services", way)
+            .into_iter()
+            .map(move |s| (*way, s))
+    });
+    for (way, (name, seen)) in seen {
         for (corpus, said, only_way) in [
             (&names, Some(json!(false)), false),
             (&names, Some(json!("perhaps")), false),
@@ -200,7 +213,7 @@ async fn what_one_side_alone_names_stays_as_it_was() {
             let (was, _) = review(corpus, &the_rule(), &seen, p(), with(None)).await;
             let (now, _) = review(corpus, &the_rule(), &seen, p(), with(said.clone())).await;
             assert_eq!(now, was, "{name}, {said:?}");
-            if name == "most of the code follows the rule" {
+            if name == "most of the code follows the rule" && way == "one-off" {
                 let own = std::ptr::eq(corpus, &its_own_ceiling);
                 let ceiling = if own { "high" } else { "medium" };
                 assert_eq!(shipped(&now, corpus), is(RULE, ceiling, true), "{name}");
@@ -212,7 +225,7 @@ async fn what_one_side_alone_names_stays_as_it_was() {
 /// The statement counts for the rule it stands at, and the rule's own maximum still holds.
 #[tokio::test]
 async fn the_mark_counts_for_its_own_rule_and_under_the_rules_maximum() {
-    let (_, seen) = situations("services", "components").remove(0);
+    let (_, seen) = situations("services", "one-off").remove(0);
     let corpus = corpus_with(rule_of(NAMES));
     let elsewhere = vec![
         cites(RULE, "critical", None),
@@ -235,7 +248,7 @@ async fn the_mark_counts_for_its_own_rule_and_under_the_rules_maximum() {
 /// comes first, also when its label is the id of the other one.
 #[tokio::test]
 async fn a_fault_stands_under_the_cited_rule_that_names_it() {
-    let (_, seen) = situations("services", "components").remove(0);
+    let (_, seen) = situations("services", "one-off").remove(0);
     for first in ["ACME-AAA-1", "ACME-ZZZ-1"] {
         let mut set = corpus_with(rule_of(NAMES));
         let mut other = rule_of(NAMES);
@@ -279,11 +292,21 @@ async fn under_two_rules(
     plain: bool,
     citations: Vec<Value>,
 ) -> (String, String, bool) {
+    at_a_way_under_two_rules("one-off", first, second, plain, citations).await
+}
+
+async fn at_a_way_under_two_rules(
+    way: &str,
+    first: Rule,
+    second: Rule,
+    plain: bool,
+    citations: Vec<Value>,
+) -> (String, String, bool) {
     let id = second.id_str().to_string();
     let mut set = corpus_with(first);
     set.push(second);
     let list = [the_rule(), AuditRule::new(&id, "The second rule.")];
-    let (_, seen) = situations("services", "components").remove(0);
+    let (_, seen) = situations("services", way).remove(0);
     let mut answer = json!({"rule": id, "answer": "problems", "problems": [1]});
     if !plain {
         answer["options"] = seen.clone();
@@ -395,7 +418,7 @@ async fn the_label_of_a_rule_that_the_problem_leaves_takes_nothing_from_the_one_
             vec![
                 json!({"rule": RULE, "answer": "problems", "problems": [1], "options": [
                     {"id": "services", "count": 4, "places": [place(1), place(3), place(4), place(5)]},
-                    {"id": "components", "count": 1, "places": [place(2)]}
+                    {"id": "one-off", "count": 1, "places": [place(2)]}
                 ]}),
                 json!({"rule": choice, "answer": "problems", "problems": [1], "options": [
                     {"id": "one", "count": 1, "places": [place(1)]},
@@ -407,6 +430,83 @@ async fn the_label_of_a_rule_that_the_problem_leaves_takes_nothing_from_the_one_
             .await
             .0;
         assert_eq!(shipped(&rows, &set), expect);
+    }
+}
+
+/// A rule that only notes which way the app does it takes no problem, whatever its text and the finder
+/// say. Without that mark in the rule file it would.
+#[tokio::test]
+async fn a_rule_that_only_notes_the_way_names_no_fault() {
+    for (note_only, expect) in [
+        (false, is("ACME-ZZZ-1", "critical", false)),
+        (true, is(RULE, "medium", true)),
+    ] {
+        let mut second = rule_of(NAMES);
+        second.id = camerata_rules::bare_rule("ACME-ZZZ-1", "universal").id;
+        second.note_only = note_only;
+        let citations = vec![
+            cites(RULE, "critical", None),
+            cites("ACME-ZZZ-1", "critical", Some(json!(true))),
+        ];
+        let got = under_two_rules(rule_of(NAMES), second, false, citations).await;
+        assert_eq!(got, expect, "note only: {note_only}");
+    }
+}
+
+/// At a place of a way that is always wrong the problem is a fault under the rule it stands at. It moves
+/// to no other rule that makes it no more severe, also when the finder named it for that one.
+#[tokio::test]
+async fn a_problem_at_a_way_that_is_always_wrong_stays_where_it_is() {
+    let mut second = rule_of(NAMES);
+    second.id = camerata_rules::bare_rule("ACME-ZZZ-1", "universal").id;
+    let citations = vec![
+        cites(RULE, "critical", None),
+        cites("ACME-ZZZ-1", "critical", Some(json!(true))),
+    ];
+    let first = rule_of(NAMES);
+    let got = at_a_way_under_two_rules("components", first, second, false, citations).await;
+    assert_eq!(got, is(RULE, "critical", false));
+}
+
+/// At a place of a way that is always wrong the statement changes nothing: the problem is a fault there
+/// anyway. The place stays in the count of that way, so the engine asks for no place a second time.
+#[tokio::test]
+async fn at_a_way_that_is_always_wrong_the_statement_adds_no_row() {
+    let corpus = corpus_with(rule_of(NAMES));
+    for places in [vec![], vec![place(2)], vec![place(4)]] {
+        for (right, count) in [(9, 1), (9, 2), (9, 3), (2, 9)] {
+            let seen = json!([
+                {"id": "services", "count": right, "places": [place(1), place(3)]},
+                {"id": "components", "count": count, "places": places}
+            ]);
+            let of = |said| vec![cites(RULE, "critical", said)];
+            let rule = the_rule();
+            let was = review(&corpus, &rule, &seen, told("critical"), of(None)).await;
+            let now = review(
+                &corpus,
+                &rule,
+                &seen,
+                told("critical"),
+                of(Some(json!(true))),
+            )
+            .await;
+            assert_eq!(shipped(&now.0, &corpus), is(RULE, "critical", false));
+            let texts = |rows: &[Finding]| {
+                let mut all: Vec<_> = rows.iter().map(|f| (f.line, f.detail.clone())).collect();
+                all.sort();
+                all
+            };
+            assert_eq!(texts(&now.0), texts(&was.0), "{places:?}, {count} counted");
+            for option in ["services", "one-off"] {
+                let now = after_ruling(&now.0, &now.1, option);
+                let was = after_ruling(&was.0, &was.1, option);
+                assert_eq!(
+                    texts(&now),
+                    texts(&was),
+                    "{places:?}, {count}, {option} ruled"
+                );
+            }
+        }
     }
 }
 

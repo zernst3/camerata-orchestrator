@@ -810,6 +810,8 @@ mod standards {
                 ..StandardState::default()
             },
             finder_rows: vec![],
+            note_only: false,
+            wrong_way_severity: None,
         }];
         report.provenance.started_at = "2026-11-02T10:00:00Z".into();
         report.provenance.finished_at = "2026-11-02T10:00:00Z".into();

@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-PASSWORD-POLICY-1"
+
+# The rule's text: "The settings stand in `supabase/config.toml` or, with the same names nested as
+# objects, in `supabase/config.jsonc`, and all that is said here holds for both." The value reaches a
+# live project, because "a `[remotes.<name>]` entry in the file names the live project" and "a script
+# or a workflow runs `supabase config push`". The text names no severity.
+[[case]]
+id = "seven-characters-for-the-families"
+rule = "SUPABASE-AUTH-PASSWORD-POLICY-1"
+expect = "finding"
+shape = "plain"
+note = "The entry of the live project in the settings asks for 7 characters, and a script pushes it there."
+places = [{ file = "gorsefield-apple-press/supabase/config.jsonc", marker = "\"minimum_password_length\": 7," }]
+twin = [{ file = "gorsefield-apple-press/supabase/config.jsonc", marker = "\"minimum_password_length\": 10," }]
+
+[[case]]
+id = "six-characters-on-the-own-machine"
+rule = "SUPABASE-AUTH-PASSWORD-POLICY-1"
+expect = "no finding"
+note = "The value for the local stack, as the CLI writes it. The entry of the live project has its own."
+places = [{ file = "gorsefield-apple-press/supabase/config.jsonc", marker = "\"minimum_password_length\": 6," }]

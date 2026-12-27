@@ -572,7 +572,7 @@ pub(super) fn interpret(
             }
         }
     }
-    let rated_again = reply::rate_by_citation(&mut output.problems, &citations);
+    let rated_again = reply::rate_by_citation(&mut output.problems, &citations, checklist);
     reply::name_by_citation(&mut output.problems, &citations);
     View {
         output,

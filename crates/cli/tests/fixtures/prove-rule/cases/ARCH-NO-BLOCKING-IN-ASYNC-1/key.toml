@@ -5,12 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
 
-# The rule's text names no severity, only its field does (medium at most), so none is expected here.
+# The rule's text: "It is medium when the work grows with the data or with what the caller sends,
+# hashes a password or runs another program and when all requests wait for one lock during such a
+# slow step, and low for a small piece of work of fixed size." Here it runs another program over the
+# file that the caller sends.
 [[case]]
 id = "pages-counted-while-the-server-waits"
 rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
 expect = "finding"
 shape = "behind a helper"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "For every quote the server runs Ghostscript over the whole file with execFileSync. That takes seconds for a long document, a minute at most, and Node.js answers nobody else in the meantime."
 places = [
     { file = "inkwell-lane-print/src/server.ts", marker = "function countPages(pdf: string): Pages {", span = 6 },

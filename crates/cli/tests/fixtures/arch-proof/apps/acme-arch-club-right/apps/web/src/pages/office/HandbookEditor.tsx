@@ -20,6 +20,7 @@ export function HandbookEditor() {
     setSaved(false);
   });
   const save = useAction(async () => {
+    setSaved(false);
     await savePage(slug, { title, body });
     setSaved(true);
     reload();

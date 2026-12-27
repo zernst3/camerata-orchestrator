@@ -28,6 +28,7 @@ crates/server/tests/generate_sample_report.rs::regenerate_sample_report  # basel
 crates/checks/src/tool_ends/tests/trial.rs::write_the_questions  # baseline re-approval: writes the questions for a new round of stored trial answers
 
 # Perf
+crates/server/src/release_gate/export_speed_tests.rs::how_long_an_export_takes  # perf: prints the seconds of each step of a large export, for a release build with the PDF compiler
 crates/ui/tests/visual.rs::visual_measure_noise  # perf: prints the render noise of each image against the baselines
 crates/checks/src/extract/clone/tests/perf.rs::perf_twenty_thousand_file_repo  # perf: clone detection on a generated large repository, release mode
 crates/checks/src/extract/clone/tests/perf.rs::perf_real_corpus  # perf: clone detection over the folders in CLONE_PERF_ROOTS

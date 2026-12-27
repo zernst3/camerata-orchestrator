@@ -5,9 +5,10 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
 
-# The rule's text: "The finding is medium when a user meets the error and low otherwise." Here the
+# The rule's text: "The finding is medium when the page fails or a text, a value or a control that
+# people read or use can then be wrong, and low when only its look is, such as a class." Here the
 # code by hand asks for the same condition as the binding and right after the data changed, so the
-# class is always the one the binding gives. Nobody meets a wrong screen.
+# class is always the one the binding gives. No text on the screen can be wrong.
 [[case]]
 id = "class-set-twice-to-the-same-value"
 rule = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"

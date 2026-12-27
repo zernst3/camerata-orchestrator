@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-UTC-TIMESTAMPS-1"
 
-# The only severity in the rule's text is the low one of a fault that shows only on a server that
-# isn't set to UTC. This one shows on every server, so the key says none.
+# The rule's text: "It is high when money, access or a deadline depends on the time, and medium
+# otherwise." The time is the deadline for paying, and with the wrong one a guest can't buy the seat.
 [[case]]
 id = "end-of-the-hold-sent-without-a-zone"
 rule = "ARCH-UTC-TIMESTAMPS-1"
 expect = "finding"
 shape = "across parts"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The end of a hold is UTC without a zone, and the answer carries it without Z. The page reads it as the guest's local time, so in Vienna a new hold is over at once."
 places = [
     { file = "velvet-row-tickets/api/main.py", marker = "held_until = datetime.utcnow() + HOLD_TIME" },

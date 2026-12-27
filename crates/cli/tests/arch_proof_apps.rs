@@ -50,9 +50,12 @@ fn read(app: &str, file: &str) -> Option<String> {
     std::fs::read_to_string(apps_root().join(app).join(file)).ok()
 }
 
+/// The files of `app` that an inspection reads, with their texts. It reads no lock file, only
+/// that there is one.
 fn app_files(app: &str) -> Vec<(String, String)> {
     arch_proof_kit::app_files(&apps_root())[app]
         .iter()
+        .filter(|rel| !rel.ends_with("package-lock.json"))
         .map(|rel| (rel.clone(), read(app, rel).unwrap()))
         .collect()
 }

@@ -23,6 +23,7 @@ pub mod designs;
 pub mod edits;
 pub mod engine_check;
 pub mod export_panel;
+pub mod export_progress;
 pub mod framework_refs;
 pub mod git;
 pub mod govdev;

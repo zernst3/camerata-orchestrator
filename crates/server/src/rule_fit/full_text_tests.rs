@@ -189,7 +189,7 @@ fn a_check_names_every_finding_of_the_id() {
         },
     }]);
     let nonce = crate::prompt_frame::FrameNonce::generate_avoiding(&[]);
-    let prompt = asked.request("m", &nonce, 100, 0).prompt;
+    let prompt = asked.request("m", &nonce, 100, 0, None).prompt;
     for n in 1..=judge::FULL_PLACES + 2 {
         let named = prompt.contains(&format!("Finding {n}: Query {n} has no limit"));
         assert!(named, "{prompt}");
@@ -332,6 +332,36 @@ async fn a_damaged_check_is_asked_again_once_and_a_resume_pays_for_nothing_else(
         );
         let (report, _) = run.attempt(&silent).await;
         assert_eq!(report.ledger.rule_fit().tally(), (4, 0, 0), "{way:?}");
+    }
+}
+
+/// A check answered twice with verdicts that do not agree is asked a third time, alone.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial(process_env)]
+async fn a_check_with_two_verdicts_is_asked_a_third_time_alone() {
+    for way in WAYS {
+        let run = run(way, 3);
+        let bad = run.name(2);
+        let judge = Arc::new(proposing().checking(move |before, items| {
+            let mut all = Vec::new();
+            for (n, name) in items {
+                all.push(verdict_of(*n, "covered", ""));
+                if *name == bad && before < 2 {
+                    all.push(verdict_of(*n, "not_covered", ""));
+                }
+            }
+            list(&all)
+        }));
+        let (report, summary) = run.attempt(&judge).await;
+        let alone = vec![run.name(2)];
+        assert_eq!(
+            judge.checked(),
+            [run.names.clone(), alone.clone(), alone],
+            "{way:?}"
+        );
+        assert_eq!((judge.asked().len(), summary.calls), (1, 4), "{way:?}");
+        assert_eq!(report.ledger.rule_fit().tally(), (3, 0, 0), "{way:?}");
+        assert!(report.incomplete_reasons().is_empty(), "{way:?}");
     }
 }
 

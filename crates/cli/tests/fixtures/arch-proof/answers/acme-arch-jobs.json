@@ -250,5 +250,29 @@
     "why": "A few large uploads can use up the memory.",
     "business": "The site stops for all customers.",
     "fix": "Check photo.size before the file is read."
+  },
+  {
+    "app": "acme-arch-jobs",
+    "path": "pyproject.toml",
+    "code": "\"fastapi>=0.115\",",
+    "label": "ARCH-DEPENDENCY-VERSIONS-FIXED-1",
+    "severity": "medium",
+    "title": "The images install whatever versions are newest",
+    "what": "pyproject.toml gives only lower bounds such as fastapi>=0.115, and the images run pip install on it. There is no file of fixed versions.",
+    "why": "Two images of the same commit can hold different packages.",
+    "business": "The desk can fail after a rebuild although nobody changed the code.",
+    "fix": "Keep a requirements file with exact versions and install from it."
+  },
+  {
+    "app": "acme-arch-jobs",
+    "path": "workshop/routes/tips.py",
+    "code": "db.add(Letter(receiver=slip.whom, subject=slip.heading, body=slip.lines))",
+    "label": "ARCH-MESSAGE-RECIPIENT-FIXED-1",
+    "severity": "high",
+    "title": "Anybody can send a letter with any text from the workshop",
+    "what": "The route is open and stores a letter whose receiver, subject and text all come from the request. The night program sends it.",
+    "why": "A stranger can send spam or fraud from the workshop's address.",
+    "business": "Customers are cheated, and the mails with sign-in codes stop arriving.",
+    "fix": "Let the visitor choose one of the tips and keep their text on the server."
   }
 ]

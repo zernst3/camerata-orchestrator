@@ -93,6 +93,7 @@ export function Courts() {
 function SlotCard({ slot, isToday, onChange }: { slot: Slot; isToday: boolean; onChange: () => void }) {
   const [message, setMessage] = useState<string | null>(null);
   const open = useAction(async () => {
+    setMessage(null);
     const answer = await api.post<{ message: string }>(`/courts/slots/${slot.id}/door`);
     setMessage(answer.message);
   });

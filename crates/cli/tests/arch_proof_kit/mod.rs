@@ -65,8 +65,9 @@ const GIVEAWAYS: [&str; 26] = [
     "intentionally",
 ];
 
-/// Ordinary calls that hold such a word: Django's database transaction.
-const NO_GIVEAWAYS: [&str; 1] = ["transaction.atomic"];
+/// Ordinary calls that hold such a word: Django's database transaction and JavaScript's own way to
+/// take the first of several promises.
+const NO_GIVEAWAYS: [&str; 2] = ["transaction.atomic", "Promise.race"];
 
 /// Where `text` holds such a word, as `line: word`.
 pub fn giveaways_in(text: &str) -> Vec<String> {

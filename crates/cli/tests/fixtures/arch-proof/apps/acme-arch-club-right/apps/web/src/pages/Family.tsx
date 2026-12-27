@@ -133,6 +133,7 @@ function InviteForm() {
   const [part, setPart] = useState<Part>("child");
   const [asked, setAsked] = useState<string | null>(null);
   const invite = useAction(async () => {
+    setAsked(null);
     await api.post("/family/invitations", { email, part });
     setAsked(email);
     setEmail("");

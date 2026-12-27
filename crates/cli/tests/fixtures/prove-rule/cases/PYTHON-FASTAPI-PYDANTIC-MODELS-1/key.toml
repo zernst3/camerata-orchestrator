@@ -5,16 +5,17 @@ twin = "right"
 [[rule]]
 id = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
 
-# The rule's text: "It is high or critical when the answer gives the caller a password hash, a token,
-# another secret or private data they must not see". It names no severity for the other faults, so there
-# is one case. The text leaves such an answer to ARCH-RESPONSE-FIELD-PROJECTION-1 "where that rule is in
-# your list". This rule is proven alone, so it is reported here.
+# The rule's text: "It is critical when the answer gives anyone without a login a password hash, a
+# token, another secret or private data of others, high when that takes a login". Only the staff of
+# the desk get this answer. The text leaves such an answer to ARCH-RESPONSE-FIELD-PROJECTION-1
+# "where that rule is in your list". This rule is proven alone, so it is reported here.
 [[case]]
 id = "whole-member-with-the-password-hash"
 rule = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The return type is the table's own class, so the desk's tablet gets the member's password hash with each card."
 places = [{ file = "overhang-climbing/overhang/main.py", marker = "@app.get(\"/desk/members/{member_id}\")", span = 6 }]
 twin = [{ file = "overhang-climbing/overhang/main.py", marker = "def open_member(member_id: UUID, session: Db, staff: Staff) -> MemberCard:" }]

@@ -785,12 +785,20 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
     serde_json::json!({ "findings": findings }).to_string()
 }
 
-/// Which of a problem's cited rules comes first: a rule with a source before one that is only this
+/// Which of a problem's cited rules comes first: a rule that reports faults before one that only
+/// notes which way the app does it (nothing may stand under that one), a rule with a source before one that is only this
 /// library's own policy (#1642: an opinion never takes a place from another rule, whatever its
-/// bounds), then by how strict the severity range is (the higher maximum first, where no maximum is
-/// the highest, then the higher minimum). A rule that is not on the checklist sorts after every
-/// listed one.
-fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
+/// bounds), then the rule under which the problem ends up most severe: the problem's `severity`
+/// held to the rule's minimum and maximum. So a rule whose text says that its problems are high
+/// keeps one that was rated medium, also beside a rule that would allow critical, and gives way
+/// when the problem is critical. Then by how strict the severity range is (the higher maximum
+/// first, where no maximum is the highest, then the higher minimum). A rule that is not on the
+/// checklist sorts after every listed one.
+fn strictness_key(
+    rule: &str,
+    checklist: &Checklist,
+    severity: Option<&str>,
+) -> (u8, u8, u8, u8, u8, u8) {
     let rank_of = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
@@ -805,14 +813,23 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
     {
         Some(r) => (
             0,
+            u8::from(r.note_only),
             u8::from(r.policy),
+            severity.map_or(0, |s| {
+                let max = r
+                    .max_severity
+                    .as_ref()
+                    .map_or(4, |_| rank_of(&r.max_severity));
+                let rated = rank_of(&Some(s.to_string()));
+                4 - rated.max(rank_of(&r.min_severity)).min(max)
+            }),
             // No maximum allows everything, as a maximum of critical does.
             r.max_severity
                 .as_ref()
                 .map_or(0, |_| 4 - rank_of(&r.max_severity)),
             5 - rank_of(&r.min_severity),
         ),
-        None => (1, 0, 0, 0),
+        None => (1, 0, 0, 0, 0, 0),
     }
 }
 
@@ -845,8 +862,8 @@ fn rule_of_title(tied: &[String], checklist: &Checklist, problem: &Problem) -> O
 /// The citations of a checked piece as `scan_reply` wants them: for each problem the rule ids it
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
-/// Strictest is: a rule with a source before our own policy, then the higher maximum (no maximum is
-/// the highest), then the higher minimum. Among rules that are equally strict the one the agent
+/// Strictest is: a rule with a source before our own policy, then the one under which the problem ends
+/// up most severe, then the higher maximum (no maximum is the highest), then the higher minimum. Among rules that are equally strict the one the agent
 /// wrote as the label is first, then the one the problem's title was clearly written for
 /// ([`rule_of_title`]), then the id: the finding keeps that title, and its fix is written for its
 /// rule, so the two must be about one fault (#1772). Between rules that report the same place the
@@ -866,7 +883,13 @@ pub fn citation_map(
     }
     for (n, list) in &mut map {
         let problem = problems.iter().find(|p| p.n == *n);
-        let key = |r: &String| (strictness_key(r, checklist), is_not_the_label(r, problem));
+        let severity = problem.map(|p| p.severity.as_str());
+        let key = |r: &String| {
+            (
+                strictness_key(r, checklist, severity),
+                is_not_the_label(r, problem),
+            )
+        };
         list.sort_by_cached_key(|r| (key(r), r.clone()));
         // Only the first rule is the finding's own, so only its place is worth settling.
         let tied = list
@@ -884,16 +907,27 @@ pub fn citation_map(
 /// Give each problem the severity its citations carry: the agent rates a problem before it has
 /// seen the rules, and again when it cites one. A problem cited to several rules gets the highest
 /// of their severities, where a citation without one stands for the first rating (that rule left
-/// the severity open). Returns one sentence for each problem whose severity changed, for the
-/// operator's notes.
-pub fn rate_by_citation(problems: &mut [Problem], citations: &[Citation]) -> Vec<String> {
+/// the severity open). A rule that only notes which way the app does it rates nothing: a harm that
+/// was cited to it keeps the severity it had. Returns one sentence for each problem whose severity
+/// changed, for the operator's notes.
+pub fn rate_by_citation(
+    problems: &mut [Problem],
+    citations: &[Citation],
+    checklist: &Checklist,
+) -> Vec<String> {
     use camerata_rules::severity_bounds::severity_rank;
+    let only_notes = |rule: &str| {
+        checklist
+            .rules
+            .iter()
+            .any(|r| r.note_only && r.id.eq_ignore_ascii_case(rule.trim()))
+    };
     let mut changes = Vec::new();
     for p in problems {
         // `severity_rank` counts down: the lowest rank is the most severe.
         let strictest = citations
             .iter()
-            .filter(|c| c.problem == p.n)
+            .filter(|c| c.problem == p.n && !only_notes(&c.rule))
             .map(|c| (c.severity.as_ref().unwrap_or(&p.severity), &c.rule))
             .min_by_key(|(s, _)| severity_rank(s));
         if let Some((severity, rule)) = strictest {

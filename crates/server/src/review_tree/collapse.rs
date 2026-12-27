@@ -446,7 +446,14 @@ fn collapse(
                 .chain(
                     sources
                         .iter()
-                        .filter_map(|&s| sources_taken[s].as_ref().map(|f| f.severity.clone())),
+                        .filter_map(|&s| sources_taken[s].as_ref())
+                        // The engine's own row at a place that is always wrong starts at the highest
+                        // severity the rule can mean. An asserted row on the line rated the place.
+                        .filter(|f| {
+                            !(crate::conventions::is_wrong_way_row(f)
+                                && crate::conventions::gives_way_to(&row, f))
+                        })
+                        .map(|f| f.severity.clone()),
                 )
                 .max_by_key(|s| severity_rank(s))
                 .unwrap_or_else(|| row.severity.clone());

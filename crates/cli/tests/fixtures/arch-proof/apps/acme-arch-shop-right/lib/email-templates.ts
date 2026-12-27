@@ -16,6 +16,18 @@ export function shippingEmail(to: string, orderId: string, trackingNumber: strin
   };
 }
 
+export function sharedProductEmail(to: string, productName: string): Email {
+  return {
+    to,
+    subject: "A friend found something at Acme Shop",
+    html: `<p>Have a look at ${escapeHtml(productName)} in our shop.</p>`,
+  };
+}
+
+export function questionEmail(to: string, from: string, question: string): Email {
+  return { to, replyTo: from, subject: "Question from the shop", html: `<p>${escapeHtml(question)}</p>` };
+}
+
 export function cartReminderEmail(to: string, name: string | null): Email {
   return {
     to,
