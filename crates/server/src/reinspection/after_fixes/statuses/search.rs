@@ -138,7 +138,8 @@ impl<'a> ChangedTexts<'a> {
     }
 
     /// Every place in the changed files that has `code` (as [`dense`] gives it) on lines other
-    /// than `known`. `only`: look in this one file.
+    /// than `known`. `only`: look in this one file. A place can come twice: a file with a secret
+    /// is searched twice, and a line can have the code twice.
     pub(super) fn with_code(
         &self,
         code: &str,
@@ -165,11 +166,7 @@ impl<'a> ChangedTexts<'a> {
                     last,
                 };
                 let is_known = known.iter().any(|l| (first..=last).contains(l));
-                // A file with a secret is searched twice, and a line can have the code twice.
-                let is_listed = out
-                    .iter()
-                    .any(|c| std::ptr::eq(c.file, text.file) && c.first == first);
-                if !is_known && !is_listed {
+                if !is_known {
                     out.push(copy);
                 }
             }

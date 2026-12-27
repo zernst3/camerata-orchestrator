@@ -158,6 +158,13 @@ fn a_correction_the_evidence_no_longer_carries_ends() {
     review.verification = other.verify();
     assert_eq!(review.problem("p1").status, FixStatus::NotConfirmed);
     assert!(!review.problem("p1").corrected);
+    // The refusal names the gap, and not the contradiction the owner could settle.
+    assert_eq!(
+        review.correct("p1", FixStatus::Fixed),
+        Err(ReviewRefusal::NotProven(
+            "Only a part of the file was read at the final commit.".to_string()
+        ))
+    );
 }
 
 #[test]
