@@ -127,6 +127,19 @@ briefs now ends with the day the inspection started.
 - **A run whose record can't be read names no day.** No day is better than a wrong one.
 - The day is in UTC, like the date of the report.
 
+## Where the review's points are tested
+
+The paths are under `crates/server/src/`. Each guard was switched off alone, and a test failed.
+
+| Point | Tests |
+|---|---|
+| Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |
+| A fault stays under the other rule it was cited to | `named_faults_and_other_rows.rs` |
+| A named fault is no deviation, also under rules of the library | `named_faults_and_other_rows.rs`, `conventions.rs` |
+| A gap leads into no other call and hides no negation | `onboard/evidence_check/quote_tests.rs` |
+| A place that is always wrong keeps its row | `ai_audit/agent_finder/run/tests/accepted_ways.rs` |
+| The count of places that do it another way | `xlsx_export/tests/places_departing.rs` |
+
 ## Open after the review
 
 An independent review went over the three fixes. What it found is fixed above. These points are left:
