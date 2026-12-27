@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::own_files::{ClaudeFolders, ScratchNotes, Written};
+use super::own_files::{ClaudeFolders, ScratchNotes};
 use super::room::{CHECKLIST_PATH, CODE_DIR, MAX_GREP_HITS, NOTES_PATH, OUT_DIR, RESERVED_DIR};
 use super::{
     AgentRun, AgentStop, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room, ToolEvent,
@@ -47,11 +47,12 @@ const PROGRESS_TICK: Duration = Duration::from_secs(15);
 /// What the agent is told about the layout, after the brief or the follow-up message.
 const LAYOUT_NOTE: &str = "The files of this part are in the folder `code/`. Every path in these instructions (in `_camerata/context/tree.txt`, `neighbours.md` and `context-files.txt`, and the `path` of a problem, a lead and `unread.json`) is relative to `code/`, so the file `src/a.rs` is `code/src/a.rs` on disk. The `_camerata/` folder is beside `code/`, not inside it.";
 
-/// [`LAYOUT_NOTE`] and, with the full paths of this call's room at `dir`, where the checklist is and
-/// where notes go. Agents have named a checklist one folder too high, and have kept their notes in
-/// the scratch folder Claude Code offers, and each time the whole part was lost. The paths are new
-/// for every call, so this text is no part of what a stored answer is keyed by.
-fn layout_note(dir: &Path, has_checklist: bool) -> String {
+/// What a call on the room at `dir` is asked: the rule on paths and notes, `prompt`, then
+/// [`LAYOUT_NOTE`]. Agents have named a checklist one folder too high, and with a large part they
+/// keep notes nearly every time, in the scratch folder Claude Code advises them to use. Each time the
+/// whole part was lost, so the rule comes first and says that the advice does not hold here. The
+/// paths are new for every call: this text is no part of the brief or of a stored answer's key.
+fn asked(prompt: &str, dir: &Path, has_checklist: bool) -> String {
     let dir = dir.display();
     let checklist = if has_checklist {
         format!(" The checklist is `{dir}/{CHECKLIST_PATH}`.")
@@ -59,11 +60,14 @@ fn layout_note(dir: &Path, has_checklist: bool) -> String {
         String::new()
     };
     format!(
-        "{LAYOUT_NOTE}\n\nYour folder is `{dir}`.{checklist} Keep notes of your own only in \
-         `{dir}/{NOTES_PATH}`. Nobody reads them, so what you are asked to write still belongs in \
-         its own file. Never read, search or write anything outside your folder, a temporary or \
-         scratch folder you are offered included. One path outside it, even a mistyped one, makes \
-         this whole part worthless and all its work is thrown away."
+        "Before you start, one rule on files. Your folder is `{dir}`.{checklist} Read, search and \
+         write only inside your folder. One path outside it, even a mistyped one, makes this whole \
+         part worthless and all its work is thrown away. If you want to keep notes or track your \
+         progress, the only place for it is `{dir}/{NOTES_PATH}`. You may also have been told of a \
+         scratchpad directory or another folder for temporary files: that advice does not hold for \
+         this task, so never use that folder. Nobody reads your notes, so what you are asked to \
+         write still belongs in its own file.\n\n{prompt}\n\n{LAYOUT_NOTE} Notes of your own go to \
+         `{NOTES_PATH}` and nowhere else."
     )
 }
 
@@ -302,14 +306,12 @@ impl CliPieceAgent {
         if let Some(ActivityClock(meter)) = &self.clock {
             llm = llm.with_turn_progress(meter.turn_progress());
         }
-        let request = LlmRequest::new(format!(
-            "{prompt}\n\n{}",
-            layout_note(&resolved, room.paths().iter().any(|p| p == CHECKLIST_PATH))
-        ))
-        .with_model(self.model.clone())
-        .with_repo_read(&resolved)
-        .with_room_output(&resolved, self.program.clone())
-        .with_room_max_turns(limits.max_turns);
+        let has_checklist = room.paths().iter().any(|p| p == CHECKLIST_PATH);
+        let request = LlmRequest::new(asked(&prompt, &resolved, has_checklist))
+            .with_model(self.model.clone())
+            .with_repo_read(&resolved)
+            .with_room_output(&resolved, self.program.clone())
+            .with_room_max_turns(limits.max_turns);
         let bound = self.wall_clock.unwrap_or_else(|| limits.wall_clock());
         // The child is killed when the future is dropped (`kill_on_drop`), so a call that passes
         // the bound is stopped, not left running. Production uses `tokio::time::timeout`, whose
@@ -862,8 +864,8 @@ pub(crate) fn parse_session_in(
     let mut assistant_records = 0usize;
     // Files Claude Code saved for a large result of this call's own tools.
     let mut saved: Vec<String> = Vec::new();
-    // The session id Claude Code gave its records, and the Write calls it says made a new file.
-    let mut session: Option<String> = None;
+    // The first record of the call, and the Write calls Claude Code says made a new file.
+    let mut init = Value::Null;
     let mut created: HashSet<String> = HashSet::new();
     for line in text.lines() {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
@@ -875,7 +877,7 @@ pub(crate) fn parse_session_in(
             .unwrap_or_default();
         match record["type"].as_str() {
             Some("system") if record["subtype"].as_str() == Some("init") => {
-                session = record["session_id"].as_str().map(str::to_string);
+                init = record.clone();
             }
             Some("system") if record["subtype"].as_str() == Some("compact_boundary") => {
                 compacted_at = uses.len();
@@ -974,7 +976,7 @@ pub(crate) fn parse_session_in(
     }
     let mut trace = Vec::new();
     let mut outside: Vec<String> = Vec::new();
-    let mut notes = ScratchNotes::new(folders, session.as_deref(), &saved);
+    let mut notes = ScratchNotes::new(folders, &init, &saved);
     for (index, (id, u)) in uses.iter().enumerate() {
         let (failed, returned) = results.get(id).copied().unwrap_or((false, 0));
         let text_of = |key: &str| u.input[key].as_str().unwrap_or("").to_string();
@@ -1087,14 +1089,12 @@ pub(crate) fn parse_session_in(
             "Write" => {
                 let raw = text_of("file_path");
                 let went_through = !failed;
-                let how = if failed {
-                    Written::Refused
-                } else if created.contains(id) {
-                    Written::Created
+                let own_note = if failed {
+                    notes.is_refused_note(&raw)
                 } else {
-                    Written::Unclear
+                    notes.write(&raw, created.contains(id))
                 };
-                if notes.write(&raw, how) {
+                if own_note {
                     continue;
                 }
                 if let Some(path) = place(raw.clone(), false) {
@@ -1115,7 +1115,8 @@ pub(crate) fn parse_session_in(
                     "file_path"
                 };
                 let raw = text_of(key);
-                if u.name == "Edit" && notes.is_own_note(&raw) {
+                let own_note = notes.is_own_note(&raw) || (failed && notes.is_refused_note(&raw));
+                if u.name == "Edit" && own_note {
                     continue;
                 }
                 if place(raw.clone(), false).is_some() && !failed && !in_out_folder(&raw, roots) {

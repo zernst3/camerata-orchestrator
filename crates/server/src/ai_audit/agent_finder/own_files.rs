@@ -9,6 +9,8 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::Value;
+
 /// Where Claude Code keeps files of its own for a call in one room.
 pub(crate) struct ClaudeFolders {
     /// The room, as the call knows it (its resolved path and the path as given).
@@ -66,35 +68,22 @@ impl ClaudeFolders {
         saved.iter().any(|s| s == path) && self.saved_result_session(path).is_some()
     }
 
-    /// Whether `path` is a file in the scratch folder of this very session:
+    /// The session whose scratch folder in this room's project folder holds `path`:
     /// `<temp>/claude-<user id>/<this room's project folder>/<session>/scratchpad/<file>`, written
     /// without `.`, `..` or a doubled slash, and with no symbolic link on the way.
-    fn in_own_scratch(&self, path: &str, sessions: &HashSet<String>) -> bool {
-        self.temp.iter().any(|temp| {
-            let Some(tail) = plain_parts(path, temp) else {
-                return false;
-            };
+    fn scratch_session(&self, path: &str) -> Option<String> {
+        self.temp.iter().find_map(|temp| {
+            let tail = plain_parts(path, temp)?;
             let [project, session, folder, _, ..] = tail[..] else {
-                return false;
+                return None;
             };
-            folder == "scratchpad"
+            (folder == "scratchpad"
                 && self.is_project_of_room(project)
-                && sessions.contains(session)
                 && !temp.is_symlink()
-                && !has_link(temp, &tail)
+                && !has_link(temp, &tail))
+            .then(|| session.to_string())
         })
     }
-}
-
-/// How a Write ended, as far as the scratch folder is concerned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Written {
-    /// Refused: nothing was written.
-    Refused,
-    /// Claude Code says it made a new file.
-    Created,
-    /// Anything else: the file was there before, or the records do not say.
-    Unclear,
 }
 
 /// The notes the agent of one call keeps in its session's scratch folder. It starts empty, and a
@@ -103,48 +92,63 @@ pub(crate) enum Written {
 pub(crate) struct ScratchNotes<'a> {
     folders: &'a ClaudeFolders,
     /// The session ids Claude Code uses for this call. Its records carry one, and its own folders
-    /// can carry another (seen with `--no-session-persistence`), which a saved result shows.
+    /// can carry another (seen with `--no-session-persistence`). Its first record may name the
+    /// scratch folder itself, and a saved result shows the id too.
     sessions: HashSet<String>,
     made: HashSet<String>,
 }
 
 impl<'a> ScratchNotes<'a> {
-    pub(crate) fn new(
-        folders: &'a ClaudeFolders,
-        stream_session: Option<&str>,
-        saved: &[String],
-    ) -> Self {
+    /// `init` is the first record Claude Code printed for the call.
+    pub(crate) fn new(folders: &'a ClaudeFolders, init: &Value, saved: &[String]) -> Self {
         let announced = saved.iter().filter_map(|s| folders.saved_result_session(s));
+        // Not a documented field, so it is known by its value: the path of a scratch folder.
+        let named = init.as_object().into_iter().flat_map(|o| o.values());
+        let named = named
+            .filter_map(Value::as_str)
+            .filter_map(|v| folders.scratch_session(&format!("{}/x", v.trim_end_matches('/'))));
+        let stream = init["session_id"].as_str().map(str::to_string);
         Self {
             folders,
-            sessions: stream_session
-                .map(str::to_string)
+            sessions: stream
                 .into_iter()
                 .chain(announced)
+                .chain(named)
                 .filter(|s| !s.is_empty())
                 .collect(),
             made: HashSet::new(),
         }
     }
 
-    /// Whether a Write to `path` is one of the agent's own notes. A refused one left nothing.
-    pub(crate) fn write(&mut self, path: &str, how: Written) -> bool {
-        if !self.folders.in_own_scratch(path, &self.sessions) {
+    fn in_own_scratch(&self, path: &str) -> bool {
+        self.folders
+            .scratch_session(path)
+            .is_some_and(|s| self.sessions.contains(&s))
+    }
+
+    /// Whether a Write or an Edit that Claude Code refused was aimed at a scratch folder of this
+    /// call's own room. It wrote nothing and showed nothing, and the room's random name belongs to
+    /// this call alone, so the session id does not matter here. This is how a call ends that keeps
+    /// to Claude Code's advice: the deny rule for that folder refuses the write.
+    pub(crate) fn is_refused_note(&self, path: &str) -> bool {
+        self.folders.scratch_session(path).is_some()
+    }
+
+    /// Whether a Write to `path` that went through is one of the agent's own notes. `new_file` is
+    /// whether Claude Code says it made a file that was not there before.
+    pub(crate) fn write(&mut self, path: &str, new_file: bool) -> bool {
+        if !self.in_own_scratch(path) {
             return false;
         }
-        match how {
-            Written::Refused => true,
-            Written::Created => {
-                self.made.insert(path.to_string());
-                true
-            }
-            Written::Unclear => self.made.contains(path),
+        if new_file {
+            self.made.insert(path.to_string());
         }
+        self.made.contains(path)
     }
 
     /// Whether a Read, a Grep or an Edit of `path` stays in a note this call made before it.
     pub(crate) fn is_own_note(&self, path: &str) -> bool {
-        self.made.contains(path) && self.folders.in_own_scratch(path, &self.sessions)
+        self.made.contains(path) && self.in_own_scratch(path)
     }
 }
 

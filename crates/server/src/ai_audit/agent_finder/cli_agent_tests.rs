@@ -1159,6 +1159,14 @@ async fn notes_in_the_scratch_folder_of_the_call_do_not_cost_the_part() {
     let init = json!({"type": "system", "subtype": "init", "session_id": "@SID@"}).to_string();
     for (lines, counts) in [
         (vec![init, call("s1", "Write", note()), made.clone()], true),
+        // Claude Code refused it (the deny rule for that folder).
+        (
+            vec![
+                call("s1", "Write", note()),
+                answer("s1", "File is in a directory that is denied", None, true),
+            ],
+            true,
+        ),
         // Without the session id nothing shows whose folder it is.
         (vec![call("s1", "Write", note()), made], false),
     ] {
@@ -1184,11 +1192,16 @@ async fn the_agent_is_told_its_folder_its_checklist_and_its_place_for_notes() {
     for part in [
         format!("Your folder is `{dir}`."),
         format!("The checklist is `{dir}/_camerata/checklist.md`."),
-        format!("notes of your own only in `{dir}/_camerata/out/notes.md`."),
+        format!("the only place for it is `{dir}/_camerata/out/notes.md`."),
         "makes this whole part worthless".to_string(),
+        "that advice does not hold for this task".to_string(),
     ] {
-        assert!(asked.contains(&part), "{part} is not in {asked}");
+        let at = asked
+            .find(&part)
+            .unwrap_or_else(|| panic!("{part} is not in {asked}"));
+        assert!(at < asked.find("THE BRIEF").unwrap(), "{part} comes first");
     }
+    assert!(asked.contains("Notes of your own go to `_camerata/out/notes.md` and nowhere else."));
 }
 
 #[tokio::test]

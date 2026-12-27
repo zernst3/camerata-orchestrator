@@ -7841,16 +7841,20 @@ never loaded. How that holds depends on the transport.
     itself is in the trace.
   * the second exception (`own_files.rs`): a note the agent made itself in the scratch folder of its
     own session, `<temp>/claude-<user id>/<the room's project folder>/<session>/scratchpad/<file>`.
-    A Write there passes when it was refused or when Claude Code's record says it made a new file; a
-    Read, a Grep and an Edit pass only for a file this attempt made before. The session must be the
-    one of the stream's first record or the one a saved tool result named. A file that was there
+    A Write that went through passes when Claude Code's record says it made a new file; a Read, a
+    Grep and an Edit pass only for a file this attempt made before. The session must be the one of
+    the stream's first record, the one of a scratch folder that record names or the one a saved tool
+    result named. A Write or an Edit that was refused passes for any session below this room's own
+    project folder: it wrote and showed nothing. With the deny rule above, that is what happens to
+    an agent that follows Claude Code's advice to keep its notes there. A file that was there
     before, another session, room or user, a symbolic link on the way, `..`, the folder itself, a
     Glob and an LS still fail the piece. Such a call leaves no event in the trace.
-  * what the agent is told (`layout_note`, added to every message of this transport): the full path
-    of its folder and of its checklist, that its own notes go to `_camerata/out/notes.md` and
-    nowhere else, and that one path outside the folder makes the part worthless. The text holds the
-    call's own folder, so it is no part of the brief or of any key of a stored answer. `reply.rs`
-    passes over `notes.md`.
+  * what the agent is told (`asked`, around every message of this transport): first of all the full
+    path of its folder and of its checklist, that one path outside the folder makes the part
+    worthless, that notes of its own go to `_camerata/out/notes.md` only and that any advice to use
+    a scratchpad directory does not hold here; the place for notes again at the end. The text holds
+    the call's own folder, so it is no part of the brief or of any key of a stored answer.
+    `reply.rs` passes over `notes.md`.
   * the second attempt (`run/second_attempt.rs`): a piece, the joints call or a comparison whose call
     named a path outside its room is started again once, in a fresh room, with nothing of the first
     attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts

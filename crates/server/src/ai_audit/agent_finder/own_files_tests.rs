@@ -99,6 +99,11 @@ fn notes_the_agent_made_in_its_own_scratch_folder_are_not_outside() {
 fn a_note_that_claude_code_refused_to_write_left_nothing_and_is_not_outside() {
     let parsed = parse(&[write(1, &notes(), None)]);
     assert!(parsed.outside.is_empty(), "{:?}", parsed.outside);
+    // The folder of a refused call may carry an id its records do not show.
+    let inner = scratch(TEMP, PROJECT, "8ccdfb64-9a03", "notes.md");
+    let refused_edit = json!({"file_path": inner, "old_string": "x", "new_string": "y"});
+    let parsed = parse(&[write(1, &inner, None), step(2, "Edit", refused_edit, None)]);
+    assert!(parsed.outside.is_empty(), "{:?}", parsed.outside);
     // It made no file, so a read of it is not a read of the agent's own note.
     let parsed = parse(&[write(1, &notes(), None), read(2, &notes())]);
     assert_eq!(parsed.outside, [notes()]);
@@ -128,14 +133,21 @@ fn a_file_in_the_scratch_folder_that_this_call_did_not_make_is_outside() {
 
 #[test]
 fn every_other_place_under_the_temp_folder_is_outside() {
+    // Another session: nothing there is written, read or searched.
+    let other = scratch(TEMP, PROJECT, "11111111-2222-3333", "notes.md");
+    for steps in [
+        vec![write(1, &other, Some("create"))],
+        vec![read(1, &other)],
+        vec![grep(1, &other)],
+    ] {
+        assert_eq!(
+            parse(&steps).outside,
+            std::slice::from_ref(&other),
+            "{steps:?}"
+        );
+    }
     let cases = [
-        // Another session, another room, another user.
-        scratch(
-            TEMP,
-            PROJECT,
-            "11111111-2222-3333-4444-555555555555",
-            "notes.md",
-        ),
+        // Another room, another user.
         scratch(
             TEMP,
             "-Users-auditor-state-finder-rooms-room-OTHER",
@@ -207,7 +219,21 @@ fn the_session_a_saved_result_names_is_this_call_too() {
     let parsed = parse(&[write(1, &at, Some("create")), saved(PROJECT)]);
     assert!(parsed.outside.is_empty(), "{:?}", parsed.outside);
     let parsed = parse(&[write(1, &at, Some("create")), saved("-Users-auditor-else")]);
-    assert_eq!(parsed.outside, [at]);
+    assert_eq!(parsed.outside, std::slice::from_ref(&at));
+
+    // Claude Code's first record can name the scratch folder itself.
+    let folders = ClaudeFolders {
+        roots: vec![PathBuf::from(ROOM)],
+        state: PathBuf::from("/Users/auditor/.claude"),
+        temp: vec![PathBuf::from(TEMP)],
+    };
+    for (named, outside) in [(inner, 0), ("22222222-3333", 1)] {
+        let mut first: Value = serde_json::from_str(&init()).unwrap();
+        first["any_name"] = json!(format!("{TEMP}/{PROJECT}/{named}/scratchpad"));
+        let stream = format!("{first}\n{}", write(1, &at, Some("create")));
+        let parsed = parse_session_in(&stream, &BTreeMap::new(), &folders);
+        assert_eq!(parsed.outside.len(), outside, "{named}");
+    }
 }
 
 #[cfg(unix)]
