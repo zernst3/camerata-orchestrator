@@ -1,7 +1,8 @@
 id = "ARCH-MONOLITH-FIRST-1"
-version = 7
+version = 8
 title = "How the app is split for deployment: one service, a message broker between its parts or independent services"
 domain = "fullstack"
+extra_domains = ["api-layer"]
 layer = "universal"
 enforcement = "structured"
 kind = "decision"

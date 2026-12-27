@@ -25,6 +25,17 @@ It is started by hand only. No CI job calls it, because a real run costs money.
   planted case, one trap). A place names its repository first: `acme-orders/src/refunds.ts`.
 
 One code file has 150 to 300 lines. A fault that shows only between files has two to four code files.
+Components (`.vue`, `.svelte`, `.astro`) and workflows (`.yml`, `.yaml`) count as code too. They hold
+less each, so a case with some of them may have up to seven files.
+
+Both sides hold the same files, and the correct side changes at most eight lines of a file. Two
+exceptions stand in the key, and the free check notices everything else:
+
+- A file that is on one side only (moved, missing) is a place of the planted case on that side: in
+  `places` when only `fault` has it, in `twin` when only `right` has it.
+- `changed_on_purpose = "..."` on the planted case says in words why the correct side changes more
+  than eight lines.
+
 There is one folder for each repository from the start, so an app and its server are one case with
 two folders. The agent finder reads one repository at a time, so a fault that shows only when two
 repositories are read together cannot be found today. Such a case plants its fault between two files

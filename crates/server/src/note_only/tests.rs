@@ -89,6 +89,7 @@ fn the_note_asks_for_no_decision_and_announces_no_departures() {
             standard_source: None,
             differs_from_default: None,
             other_places: others,
+            open_places: 0,
             checked_places: checked,
         }));
         f

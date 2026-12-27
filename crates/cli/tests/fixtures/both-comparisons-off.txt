@@ -54,7 +54,6 @@
       "category": "rls-policy",
       "located": true,
       "captures": {
-        "evidence_unverified": "the quoted snippet was not found within 3 lines of line 15",
         "table": "couriers"
       },
       "evaluated_option_id": null,
@@ -70,11 +69,7 @@
         "sub:SUPABASE-RLS-NO-POLICY-1/1"
       ],
       "review": {
-        "escalation_reason": "evidence_unverified",
-        "escalation_why": "The quoted evidence was not found in the scanned file, so the release gate needs a decision on this site.",
-        "stage2_rank": 0,
-        "global_rank": 2,
-        "escalation_state": "escalated",
+        "escalation_state": "not_a_candidate",
         "subgroup_label": "All",
         "subgroup_cause": "one shared cause"
       }
@@ -98,7 +93,6 @@
       "category": "rls-policy",
       "located": true,
       "captures": {
-        "evidence_unverified": "the quoted snippet was not found within 3 lines of line 16",
         "table": "parcels"
       },
       "evaluated_option_id": null,
@@ -115,11 +109,7 @@
       ],
       "group_role": "member",
       "review": {
-        "escalation_reason": "evidence_unverified",
-        "escalation_why": "The quoted evidence was not found in the scanned file, so the release gate needs a decision on this site.",
-        "stage2_rank": 0,
-        "global_rank": 1,
-        "escalation_state": "escalated",
+        "escalation_state": "not_a_candidate",
         "subgroup_label": "All",
         "subgroup_cause": "one shared cause"
       }
@@ -597,20 +587,7 @@
           "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u00008c9d93d007df2507\u00000",
           "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u0000248cb5be8f83c6ef\u00000"
         ],
-        "outliers": [
-          {
-            "key": "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u00008c9d93d007df2507\u00000",
-            "reason": "evidence_unverified",
-            "by": "engine",
-            "why": ""
-          },
-          {
-            "key": "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u0000248cb5be8f83c6ef\u00000",
-            "reason": "evidence_unverified",
-            "by": "engine",
-            "why": ""
-          }
-        ],
+        "outliers": [],
         "summary": "These sites share one cause.",
         "summary_source": "model"
       },
@@ -637,40 +614,11 @@
       "floor": 20,
       "counted_lines": 87,
       "budget": 20,
-      "escalated": 2,
+      "escalated": 0,
       "over_budget": 0,
-      "candidates": 2
+      "candidates": 0
     },
-    "candidates": [
-      {
-        "key": "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u0000248cb5be8f83c6ef\u00000",
-        "node_id": "rule:SUPABASE-RLS-NO-POLICY-1",
-        "reason": "evidence_unverified",
-        "severity": "medium",
-        "stage2_rank": 0,
-        "global_rank": 1,
-        "slot": 1,
-        "escalated": true,
-        "over_budget_reason": null,
-        "why": "The quoted evidence was not found in the scanned file, so the release gate needs a decision on this site.",
-        "held": true,
-        "lane": "doubt"
-      },
-      {
-        "key": "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u00008c9d93d007df2507\u00000",
-        "node_id": "rule:SUPABASE-RLS-NO-POLICY-1",
-        "reason": "evidence_unverified",
-        "severity": "medium",
-        "stage2_rank": 0,
-        "global_rank": 2,
-        "slot": 2,
-        "escalated": true,
-        "over_budget_reason": null,
-        "why": "The quoted evidence was not found in the scanned file, so the release gate needs a decision on this site.",
-        "held": true,
-        "lane": "doubt"
-      }
-    ],
+    "candidates": [],
     "group_reviewed": true,
     "fixes": [
       {
@@ -994,10 +942,10 @@
       "offending_rows": 0
     },
     "evidence": {
-      "checked": 2,
+      "checked": 0,
       "verified": 0,
-      "unverified": 2,
-      "exempt": 4,
+      "unverified": 0,
+      "exempt": 6,
       "site_checked": 0,
       "site_exempt": 0,
       "site_verified": 0,
@@ -1017,16 +965,14 @@
       "floor": 20,
       "counted_lines": 87,
       "budget": 20,
-      "candidates": 2,
-      "escalated": 2,
-      "candidate_rows": 2,
-      "escalated_rows": 2,
+      "candidates": 0,
+      "escalated": 0,
+      "candidate_rows": 0,
+      "escalated_rows": 0,
       "over_budget": 0,
       "total_sites": 6,
-      "share_escalated": 0.<hash>,
-      "by_reason": {
-        "evidence_unverified": 2
-      },
+      "share_escalated": 0.0,
+      "by_reason": {},
       "over_budget_by_reason": {},
       "over_budget_reasons": [
         "unauthenticated_reach",
@@ -1837,7 +1783,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
     {
       "repo": "acme/acme-arch-api",
       "path": "src/auth.js",
-      "line": 47,
+      "line": 41,
       "rule_id": "SEC-NO-WEAK-TOKEN-RANDOMNESS-1",
       "severity": "medium",
       "snippet": "readSession",
@@ -2342,7 +2288,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
           {
             "repo": "acme/acme-arch-api",
             "path": "src/auth.js",
-            "line": 47
+            "line": 41
           }
         ],
         "rules": [
@@ -2631,8 +2577,8 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "offending_rows": 0
     },
     "evidence": {
-      "checked": 6,
-      "verified": 6,
+      "checked": 5,
+      "verified": 5,
       "unverified": 0,
       "exempt": 0,
       "site_checked": 0,
