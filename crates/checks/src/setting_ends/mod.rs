@@ -1,0 +1,76 @@
+//! The settings the code reads and those the example file names (#1808, slice 2): two spellings of
+//! one name.
+//!
+//! The design is `docs/design/2026-12-23_compare-settings-and-schedules.md`. Readers turn files
+//! into one form ([`form`]) that knows no framework; the comparison ([`compare`]) sees only that.
+//!
+//! | Reader | What it reads |
+//! |---|---|
+//! | [`example_file`] | the names in `.env.example` and files like it |
+//! | [`code`] | `process.env`, `import.meta.env`, `Bun.env` and `Deno.env` in JavaScript and TypeScript: what reads a setting |
+//! | [`writes`] | the same code where it sets one, for itself or for a program it starts |
+//! | [`schema`] | the fields of a zod schema that the whole environment is handed to |
+//! | [`unread_forms`] | which files read settings in a form no reader knows yet |
+//! | [`mentions`] | names that stand as a word in any other file |
+//! | [`programs`] | which programs may run the code of a package, and what each is given |
+//! | [`names`] | when two names are nearly one |
+//!
+//! # Never a value
+//!
+//! The form has no field for the value of a setting, a reason is a fixed text, and a name has to
+//! look like one ([`form::SettingName`]). So no value can be stored, logged or shown.
+//!
+//! # The rule when in doubt
+//!
+//! Hosts keep settings outside the files, so "nothing sets it" is never a fault, and is only said
+//! beside a file that would name it. Whatever is not read may use or set any name, and leaves every
+//! other spelling open. A package may read a setting by itself, so every difference waits for a
+//! person. Every name of a package is counted once: names = agree + given + not needed + other
+//! names + not compared + not stated.
+//!
+//! # The switch
+//!
+//! `CAMERATA_FEATURE_COMPARE_SETTINGS`, off by default. An inspection hands the operator
+//! [`form::Comparison::lines`], and nothing becomes a finding yet: that needs the shared second look.
+
+mod code;
+pub mod compare;
+mod deployment;
+mod example_file;
+pub mod form;
+mod lines;
+mod mentions;
+mod names;
+mod programs;
+mod schema;
+mod tools;
+mod unread_forms;
+mod without;
+mod writes;
+
+#[cfg(test)]
+mod tests;
+
+use self::form::{Comparison, Ends};
+use crate::arch_checker::RepoView;
+use crate::client_server::server::packages::Packages;
+
+/// Compare the settings of a repository, or do nothing while the switch is off. `files_whole` is
+/// false when the list of files was cut off: then nothing is called a fault.
+pub fn in_repo(repo: &RepoView<'_>, files_whole: bool, on: bool) -> Option<Comparison> {
+    on.then(|| compare::compare(&read(repo), files_whole))
+}
+
+/// Read both ends of a repository.
+pub fn read(repo: &RepoView<'_>) -> Ends {
+    let packages = Packages::read(repo.files);
+    let mut ends = Ends::default();
+    let programs = programs::Programs::read(repo.files, &packages);
+    let tools = tools::Tools::read(repo.files, &packages, &programs);
+    code::read(repo.files, &packages, &tools, &mut ends);
+    unread_forms::read(repo.files, &mut ends);
+    example_file::read(repo.files, &packages, &mut ends);
+    programs.set(&mut ends);
+    mentions::read(repo.files, &packages, &mut ends);
+    ends
+}

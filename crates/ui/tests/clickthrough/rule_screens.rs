@@ -139,15 +139,13 @@ fn the_cross_that_closes_a_rules_details_stays_in_sight() {
         ),
         "the details are longer than the window"
     );
-    stack.wait_frames(3);
-    assert!(
-        stack.js_bool(
-            "(() => { const b = document.querySelector('.rule-modal-close'); \
-             const r = b.getBoundingClientRect(); \
-             return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; \
-             })()"
-        ),
-        "the cross is in sight at the end of the text"
+    // The message about the added folder can lie over the cross for its ten seconds.
+    stack.wait_for(
+        "the cross in sight at the end of the text",
+        "(() => { const b = document.querySelector('.rule-modal-close'); \
+         const r = b.getBoundingClientRect(); \
+         return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; \
+         })()",
     );
     stack.click(".rule-modal-close", "");
     stack.wait_for(

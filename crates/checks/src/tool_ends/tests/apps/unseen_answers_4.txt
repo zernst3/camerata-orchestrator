@@ -1,0 +1,519 @@
+##### GOOD U01 0
+TOOL open_ticket
+PICKED AT server/handlers.js:8
+CALLED AT server/chat.js:44
+NOT CONVERTED
+READS subject needed AT server/handlers.js:8
+READS urgent optional AT server/handlers.js:8
+
+TOOL track_parcel
+PICKED AT server/handlers.js:4
+CALLED AT server/chat.js:44
+NOT CONVERTED
+READS tracking_code needed AT server/handlers.js:4
+
+##### GOOD U01 1
+TOOL track_parcel
+SENT AS track_parcel AT server/tools.js:5
+TOLD tracking_code required AT server/tools.js:7
+PICKED AT server/handlers.js:4
+CALLED AT server/chat.js:44
+NOT CONVERTED
+READS tracking_code needed AT server/handlers.js:4
+TOOL open_ticket
+SENT AS open_ticket AT server/tools.js:13
+TOLD subject required AT server/tools.js:17
+TOLD urgent optional AT server/tools.js:17
+PICKED AT server/handlers.js:8
+CALLED AT server/chat.js:44
+NOT CONVERTED
+READS subject needed AT server/handlers.js:8
+READS urgent optional AT server/handlers.js:8
+
+##### BAD U02 0
+TOOL check_stock
+PICKED AT src/run.js:7
+CALLED AT src/run.js:8
+NOT CONVERTED
+READS sku needed AT src/run.js:8
+READS size optional AT src/run.js:9
+TOOL search_products
+PICKED AT src/run.js:5
+CALLED AT src/run.js:6
+NOT CONVERTED
+READS query needed AT src/run.js:6
+READS max_price optional AT src/run.js:6
+
+##### GOOD U03 0
+TOOL book_slot
+PICKED AT src/tools/appointments.ts:9
+CALLED AT src/registry.ts:18
+NOT CONVERTED
+READS slot_id needed AT src/tools/appointments.ts:10
+READS phone needed AT src/tools/appointments.ts:10
+
+TOOL free_slots
+PICKED AT src/tools/appointments.ts:5
+CALLED AT src/registry.ts:18
+NOT CONVERTED
+READS day needed AT src/tools/appointments.ts:5
+READS service optional AT src/tools/appointments.ts:5
+
+##### BAD U04 0
+TOOL find_guest
+PICKED AT src/handlers/index.ts:5
+CALLED AT src/desk.ts:20
+NOT CONVERTED
+READS last_name needed AT src/handlers/index.ts:5
+
+TOOL list_rooms
+PICKED AT src/handlers/index.ts:6
+CALLED AT src/desk.ts:20
+NOT CONVERTED
+READS floor optional AT src/handlers/index.ts:6
+
+TOOL move_guest
+NOTHING RUNS IT
+
+##### GOOD U05 0
+TOOL add_item
+PICKED AT assistant/pantry.py:10
+CALLED AT assistant/registry.py:16
+NOT CONVERTED
+READS label needed AT assistant/pantry.py:11
+READS amount needed AT assistant/pantry.py:11
+READS unit optional AT assistant/pantry.py:11
+
+TOOL list_pantry
+PICKED AT assistant/pantry.py:4
+CALLED AT assistant/registry.py:16
+NOT CONVERTED
+READS category optional AT assistant/pantry.py:5
+
+##### BAD U06 0
+TOOL order_status
+PICKED AT bot/tools/orders.py:5
+CALLED AT bot/main.py:35
+NOT CONVERTED
+READS order_no needed AT bot/tools/orders.py:6
+
+TOOL start_return
+NOTHING RUNS IT
+
+##### GOOD U07 0
+TOOL find_car
+PICKED AT agent.py:51
+CALLED AT agent.py:48
+NOT CONVERTED
+READS plate needed AT agent.py:52
+
+TOOL plan_service
+PICKED AT agent.py:54
+CALLED AT agent.py:48
+NOT CONVERTED
+READS plate needed AT agent.py:55
+READS week needed AT agent.py:55
+READS notes optional AT agent.py:55
+
+##### BAD U08 0
+TOOL find_pet
+SENT AS find_pet AT vet/assistant.py:20
+TOLD pet_name required AT vet/assistant.py:22
+PICKED AT vet/assistant.py:52
+CALLED AT vet/assistant.py:45
+NOT CONVERTED
+READS pet_name needed AT vet/assistant.py:53
+TOOL reschedule_visit
+SENT AS reschedule_visit AT vet/assistant.py:28
+TOLD visit_id required AT vet/assistant.py:32
+TOLD day required AT vet/assistant.py:32
+NOTHING RUNS IT
+
+##### BAD U08 1
+TOOL find_pet
+SENT AS find_pet AT vet/assistant.py:20
+TOLD pet_name required AT vet/assistant.py:22
+PICKED AT vet/assistant.py:52
+CALLED AT vet/assistant.py:45
+NOT CONVERTED
+READS pet_name needed AT vet/assistant.py:53
+TOOL reschedule_visit
+SENT AS reschedule_visit AT vet/assistant.py:28
+TOLD visit_id required AT vet/assistant.py:32
+TOLD day required AT vet/assistant.py:32
+NOTHING RUNS IT
+
+##### GOOD U09 0
+TOOL create_invoice
+PICKED AT lib/actions.ts:4
+CALLED AT app/api/assistant/route.ts:16
+CONVERTED AT app/api/assistant/route.ts:16 FROM customer_id TO customerId
+CONVERTED AT app/api/assistant/route.ts:16 FROM amount_cents TO amountCents
+CONVERTED AT app/api/assistant/route.ts:16 FROM due_date TO dueDate
+READS customerId needed AT lib/actions.ts:6
+READS amountCents needed AT lib/actions.ts:6
+READS dueDate optional AT lib/actions.ts:6
+TOOL list_unpaid
+PICKED AT lib/actions.ts:9
+CALLED AT app/api/assistant/route.ts:16
+CONVERTED AT app/api/assistant/route.ts:16 FROM older_than_days TO olderThanDays
+READS olderThanDays needed AT lib/actions.ts:9
+
+##### GOOD U09 1
+TOOL create_invoice
+SENT AS create_invoice AT lib/tools.ts:4
+TOLD customer_id required AT lib/tools.ts:9
+TOLD amount_cents required AT lib/tools.ts:9
+TOLD due_date optional AT lib/tools.ts:9
+PICKED AT lib/actions.ts:4
+CALLED AT app/api/assistant/route.ts:16
+CONVERTED AT app/api/assistant/route.ts:16 FROM customer_id TO customerId
+CONVERTED AT app/api/assistant/route.ts:16 FROM amount_cents TO amountCents
+CONVERTED AT app/api/assistant/route.ts:16 FROM due_date TO dueDate
+READS customerId needed AT lib/actions.ts:6
+READS amountCents needed AT lib/actions.ts:6
+READS dueDate optional AT lib/actions.ts:6
+
+TOOL list_unpaid
+SENT AS list_unpaid AT lib/tools.ts:15
+TOLD older_than_days required AT lib/tools.ts:18
+PICKED AT lib/actions.ts:9
+CALLED AT app/api/assistant/route.ts:16
+CONVERTED AT app/api/assistant/route.ts:16 FROM older_than_days TO olderThanDays
+READS olderThanDays needed AT lib/actions.ts:9
+
+##### BAD U10 0
+TOOL find_member
+PICKED AT src/run.ts:6
+CALLED AT src/run.ts:6
+CONVERTED AT src/run.ts:5 FROM card_number TO cardNumber
+READS cardNumber needed AT src/run.ts:6
+
+TOOL pause_membership
+PICKED AT src/run.ts:7
+CALLED AT src/run.ts:7
+CONVERTED AT src/run.ts:5 FROM member_id TO memberId
+READS member_id needed AT src/run.ts:7
+READS weeks needed AT src/run.ts:7
+
+##### GOOD U11 0
+TOOL search_books
+SENT AS search_books AT library/tools.py:15
+TOLD text required AT library/tools.py:15
+TOLD author optional AT library/tools.py:15
+PICKED AT library/chat.py:12
+CALLED AT library/chat.py:13
+NOT CONVERTED
+READS text needed AT library/chat.py:13
+READS author optional AT library/chat.py:13
+
+TOOL renew_loan
+SENT AS renew_loan AT library/tools.py:16
+TOLD loan_id required AT library/tools.py:16
+PICKED AT library/chat.py:14
+CALLED AT library/chat.py:15
+NOT CONVERTED
+READS loan_id needed AT library/chat.py:15
+
+##### BAD U12 0
+TOOL find_trains
+SENT AS find_trains AT trips/tools.py:14
+TOLD start required AT trips/tools.py:14
+TOLD end required AT trips/tools.py:14
+TOLD day required AT trips/tools.py:14
+PICKED AT trips/agent.py:11
+CALLED AT trips/agent.py:12
+NOT CONVERTED
+READS start needed AT trips/agent.py:12
+READS end needed AT trips/agent.py:12
+READS day needed AT trips/agent.py:12
+
+TOOL reserve_seat
+SENT AS reserve_seat AT trips/tools.py:15
+TOLD train_id required AT trips/tools.py:15
+TOLD window optional AT trips/tools.py:15
+PICKED AT trips/agent.py:13
+CALLED AT trips/agent.py:14
+NOT CONVERTED
+READS train_id needed AT trips/agent.py:14
+READS passenger needed AT trips/agent.py:14
+READS window optional AT trips/agent.py:14
+
+##### GOOD U13 0
+TOOL set_light
+PICKED AT src/listeners/lights.js:4
+CALLED AT src/bus.js:6
+NOT CONVERTED
+READS room needed AT src/listeners/lights.js:4
+READS level needed AT src/listeners/lights.js:4
+
+TOOL read_sensor
+PICKED AT src/listeners/lights.js:9
+CALLED AT src/bus.js:6
+NOT CONVERTED
+READS sensor needed AT src/listeners/lights.js:10
+
+##### BAD U14 0
+TOOL play_song
+PICKED AT src/music.js:4
+CALLED AT src/index.js:26
+NOT CONVERTED
+READS title needed AT src/music.js:5
+READS artist optional AT src/music.js:5
+
+TOOL set_volume
+PICKED AT src/music.js:10
+CALLED AT src/index.js:26
+NOT CONVERTED
+READS percent needed AT src/music.js:11
+
+##### GOOD U15 0
+TOOL find_contact
+SENT AS find_contact AT api/actions.py:29
+TOLD email required AT api/actions.py:9
+PICKED AT api/actions.py:29
+CALLED AT api/llm.py:26
+NOT CONVERTED
+READS email needed AT api/actions.py:21
+TOOL add_note
+SENT AS add_note AT api/actions.py:30
+TOLD contact_id required AT api/actions.py:15
+TOLD text required AT api/actions.py:16
+TOLD pinned optional AT api/actions.py:17
+PICKED AT api/actions.py:30
+CALLED AT api/llm.py:26
+NOT CONVERTED
+READS contact_id needed AT api/actions.py:25
+READS text needed AT api/actions.py:25
+READS pinned optional AT api/actions.py:25
+
+##### BAD U16 0
+TOOL reserve_table
+SENT AS reserve_table AT api/tools.json:3
+TOLD guests required AT api/tools.json:7
+TOLD date required AT api/tools.json:7
+TOLD time optional AT api/tools.json:7
+PICKED AT api/agent.py:19
+CALLED AT api/agent.py:20
+NOT CONVERTED
+READS guests needed AT api/agent.py:20
+READS day needed AT api/agent.py:20
+READS time optional AT api/agent.py:20
+
+TOOL cancel_table
+SENT AS cancel_table AT api/tools.json:12
+TOLD code required AT api/tools.json:14
+PICKED AT api/agent.py:23
+CALLED AT api/agent.py:24
+NOT CONVERTED
+READS code needed AT api/agent.py:24
+
+##### GOOD U17 0
+TOOL get_menu
+PICKED AT src/tools/get_menu.ts:2
+CALLED AT src/chat.ts:10
+NOT CONVERTED
+READS day needed AT src/tools/get_menu.ts:3
+
+TOOL place_order
+PICKED AT src/tools/place_order.ts:3
+CALLED AT src/chat.ts:10
+NOT CONVERTED
+READS dish_id needed AT src/tools/place_order.ts:3
+READS amount needed AT src/tools/place_order.ts:3
+READS comment optional AT src/tools/place_order.ts:3
+
+##### BAD U18 0
+TOOL suggest_walk
+NOTHING RUNS IT
+
+TOOL weather_today
+PICKED AT src/tools/weather_today.js:1
+CALLED AT src/bot.js:9
+NOT CONVERTED
+READS town needed AT src/tools/weather_today.js:1
+
+##### GOOD U19 0
+TOOL mail_report
+PICKED AT worker.py:10
+CALLED AT worker.py:11
+NOT CONVERTED
+READS report_id needed AT worker.py:11
+READS to needed AT worker.py:11
+
+TOOL monthly_report
+PICKED AT worker.py:8
+CALLED AT worker.py:9
+NOT CONVERTED
+READS month needed AT worker.py:9
+READS currency optional AT worker.py:9
+
+##### BAD U20 0
+TOOL list_tasks
+PICKED AT app/jobs.py:8
+CALLED AT app/jobs.py:18
+NOT CONVERTED
+READS project needed AT app/jobs.py:8
+
+TOOL create_task
+PICKED AT app/jobs.py:9
+CALLED AT app/jobs.py:18
+NOT CONVERTED
+READS project needed AT app/jobs.py:9
+READS title needed AT app/jobs.py:9
+
+TOOL archive_task
+NOTHING RUNS IT
+
+##### GOOD U21 0
+TOOL transfer_money
+PICKED AT src/run.js:5
+CALLED AT src/run.js:5
+NOT CONVERTED
+READS from needed AT src/run.js:5
+READS to needed AT src/run.js:5
+READS amount needed AT src/run.js:5
+
+##### BAD U22 0
+TOOL close_account
+NOTHING RUNS IT
+TOOL send_refund
+PICKED AT src/routes/confirm.js:10
+CALLED AT src/routes/confirm.js:11
+NOT CONVERTED
+READS order_id needed AT src/routes/confirm.js:11
+READS amount needed AT src/routes/confirm.js:11
+
+##### GOOD U23 0
+TOOL next_word
+PICKED AT src/tools/vocabulary.ts:6
+CALLED AT src/tools/index.ts:11
+NOT CONVERTED
+READS topic optional AT src/tools/vocabulary.ts:11
+
+TOOL rate_word
+PICKED AT src/tools/vocabulary.ts:17
+CALLED AT src/tools/index.ts:11
+NOT CONVERTED
+READS word_id needed AT src/tools/vocabulary.ts:21
+READS score needed AT src/tools/vocabulary.ts:21
+
+##### GOOD U23 1
+TOOL next_word
+SENT AS next_word AT src/tools/vocabulary.ts:6
+TOLD topic optional AT src/tools/vocabulary.ts:8
+PICKED AT src/tools/vocabulary.ts:6
+CALLED AT src/tools/index.ts:11
+NOT CONVERTED
+READS topic optional AT src/tools/vocabulary.ts:11
+
+TOOL rate_word
+SENT AS rate_word AT src/tools/vocabulary.ts:17
+TOLD word_id required AT src/tools/vocabulary.ts:19
+TOLD score required AT src/tools/vocabulary.ts:19
+PICKED AT src/tools/vocabulary.ts:17
+CALLED AT src/tools/index.ts:11
+NOT CONVERTED
+READS word_id needed AT src/tools/vocabulary.ts:21
+READS score needed AT src/tools/vocabulary.ts:21
+
+##### BAD U24 0
+TOOL put_in_cart
+PICKED AT src/tools/cart.ts:6
+CALLED AT src/shop.ts:18
+NOT CONVERTED
+READS qty needed AT src/tools/cart.ts:11
+READS product needed AT src/tools/cart.ts:12
+
+TOOL show_cart
+PICKED AT src/tools/cart.ts:16
+CALLED AT src/shop.ts:18
+NOT CONVERTED
+
+##### GOOD U27 0
+TOOL find_address
+SENT AS find_address AT config/tools.json:4
+TOLD street required AT config/tools.json:6
+TOLD zip required AT config/tools.json:6
+PICKED AT src/handlers/addresses.js:2
+CALLED AT src/assistant.js:16
+NOT CONVERTED
+READS street needed AT src/handlers/addresses.js:2
+READS zip needed AT src/handlers/addresses.js:2
+
+TOOL estimate_price
+SENT AS estimate_price AT config/tools.json:10
+TOLD rooms required AT config/tools.json:12
+TOLD distance_km required AT config/tools.json:12
+TOLD piano optional AT config/tools.json:12
+PICKED AT src/handlers/prices.js:3
+CALLED AT src/assistant.js:16
+NOT CONVERTED
+READS rooms needed AT src/handlers/prices.js:4
+READS distance_km needed AT src/handlers/prices.js:4
+READS piano optional AT src/handlers/prices.js:5
+
+##### BAD U28 0
+TOOL nearest_station
+SENT AS nearest_station AT config/tools.json:3
+TOLD zip required AT config/tools.json:5
+TOLD plug optional AT config/tools.json:5
+PICKED AT src/handlers/stations.js:3
+CALLED AT src/chat.js:13
+NOT CONVERTED
+READS postcode needed AT src/handlers/stations.js:4
+READS plug optional AT src/handlers/stations.js:5
+
+TOOL charging_cost
+SENT AS charging_cost AT config/tools.json:8
+TOLD kwh required AT config/tools.json:10
+PICKED AT src/handlers/costs.js:2
+CALLED AT src/chat.js:13
+NOT CONVERTED
+READS kwh needed AT src/handlers/costs.js:2
+
+##### GOOD U29 0
+TOOL door_log
+SENT AS door_log AT src/tools.ts:5
+TOLD door required AT src/tools.ts:5
+TOLD hours optional AT src/tools.ts:5
+TOLD reason required AT src/tools.ts:12
+PICKED AT src/run.ts:6
+CALLED AT src/run.ts:13
+NOT CONVERTED
+READS reason needed AT src/run.ts:10
+READS door needed AT src/run.ts:6
+READS hours optional AT src/run.ts:6
+
+TOOL lock_door
+SENT AS lock_door AT src/tools.ts:4
+TOLD door required AT src/tools.ts:4
+TOLD reason required AT src/tools.ts:12
+PICKED AT src/run.ts:5
+CALLED AT src/run.ts:13
+NOT CONVERTED
+READS reason needed AT src/run.ts:10
+READS door needed AT src/run.ts:5
+
+##### BAD U30 0
+TOOL bed_status
+SENT AS bed_status AT app/tools.py:13
+TOLD bed required AT app/tools.py:15
+TOLD explanation required AT app/tools.py:22
+PICKED AT app/run.py:8
+CALLED AT app/run.py:15
+NOT CONVERTED
+READS reason needed AT app/run.py:13
+READS bed needed AT app/garden.py:10
+TOOL water_plants
+SENT AS water_plants AT app/tools.py:5
+TOLD bed required AT app/tools.py:7
+TOLD litres required AT app/tools.py:7
+TOLD explanation required AT app/tools.py:22
+PICKED AT app/run.py:8
+CALLED AT app/run.py:15
+NOT CONVERTED
+READS reason needed AT app/run.py:13
+READS bed needed AT app/garden.py:6
+READS litres needed AT app/garden.py:6
+

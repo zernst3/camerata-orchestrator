@@ -172,6 +172,29 @@ impl ViewCounts {
         }
     }
 
+    /// The Queue's number: the rows its table is over.
+    ///
+    /// The table also has the rows the engine threw out itself, among them those a reviewer
+    /// restored and still has to decide, and the rows a reviewer added. `findings`, the report's
+    /// list, has none of them. So the table's own number counts once it has `read` every row, and
+    /// until then the number of rows `in_tree`, less those the report puts under another button.
+    /// The report's own number stands only until the tree is there.
+    pub fn with_table(
+        mut self,
+        findings: &[FindingView],
+        read: Option<usize>,
+        in_tree: Option<usize>,
+    ) -> Self {
+        let elsewhere = || {
+            let reported = Self::of_surfaces(&surface_counts(findings)).queue;
+            findings.len() - reported
+        };
+        if let Some(rows) = read.or_else(|| in_tree.map(|all| all.saturating_sub(elsewhere()))) {
+            self.queue = rows;
+        }
+        self
+    }
+
     /// The counts of the four kinds of findings, as `surface_counts` returns them.
     pub fn of_surfaces(counts: &[(KindSurface, usize)]) -> Self {
         let of = |s: KindSurface| {
@@ -325,6 +348,12 @@ mod tests {
             "R-3, and R-2 with its two exceptions"
         );
         assert_eq!(counts.not_assessed, 0);
+
+        // Two rows more in the tree than in the report: the Queue's, said before a row is read.
+        assert_eq!(counts.with_table(&findings, None, None).queue, 3);
+        let in_tree = Some(findings.len() + 2);
+        assert_eq!(counts.with_table(&findings, None, in_tree).queue, 5);
+        assert_eq!(counts.with_table(&findings, Some(6), in_tree).queue, 6);
     }
 
     #[test]

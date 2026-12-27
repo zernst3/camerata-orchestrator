@@ -73,9 +73,13 @@ pub(in crate::cockpit) fn StackView(
                     // Swallow only the presses the stack claims, so Tab still tabs and Cmd-C
                     // still copies a snippet. The claim test is `stack_command` itself, the
                     // call the host makes.
-                    if stack_command(focus, &key, mods).is_some() {
+                    let command = stack_command(focus, &key, mods);
+                    if command.is_some() {
                         e.prevent_default();
                         e.stop_propagation();
+                    }
+                    if is_held_to_decide(&e, command.is_some_and(|c| c.decides())) {
+                        return;
                     }
                     on_key.call((key, mods));
                 },

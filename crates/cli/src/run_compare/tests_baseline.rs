@@ -86,6 +86,11 @@ fn two_runs_with_other_settings_are_no_baseline() {
     ] {
         refused(&other(key, value), &[named, "runs 1 and 2"]);
     }
+    let more_ends = json!({ "messages": true, "ai_tools": true });
+    refused(
+        &second(|r| r.record["more_ends"] = more_ends.clone()),
+        &["other comparisons (none and AI tools, messages)"],
+    );
     for (key, named) in [
         ("clone_judge_model", "clone judge model"),
         ("rule_fit_model", "rule fit model"),

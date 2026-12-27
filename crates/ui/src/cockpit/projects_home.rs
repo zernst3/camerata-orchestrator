@@ -501,9 +501,12 @@ pub(super) fn ProjectsHome() -> Element {
                 let continue_mark = "continue-onboarding";
                 let start_over_mark = "start-over";
                 let folder = folder.clone();
-                let dialog = DraftDialog::of(
-                    inspections.read().as_ref().and_then(|all| all.as_ref().ok()?.get(&project)),
-                );
+                let (dialog, finished) = {
+                    let all = inspections.read();
+                    let of = all.as_ref().and_then(|all| all.as_ref().ok()?.get(&project));
+                    let stand = of.and_then(InspectionStand::of);
+                    (DraftDialog::of(of), stand == Some(InspectionStand::Complete))
+                };
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -542,6 +545,7 @@ pub(super) fn ProjectsHome() -> Element {
                             onclick: move |_| {
                                 // Keep the draft; OnboardView restores it when opened.
                                 resume_prompt.set(None);
+                                *super::tree::OPEN_AT_TABLE.write() = finished;
                                 screen.set(CockpitScreen::InProject);
                             },
                             "Continue where you left off"
