@@ -1532,6 +1532,9 @@ mod private_copy_note_repo_tests;
 // A check that did not finish on a file: its rule is nowhere clean, and the package can be released.
 #[cfg(test)]
 mod unfinished_check_tests;
+// What Semgrep leaves out by itself: found now, or named, and no rule of it is clean.
+#[cfg(test)]
+mod semgrep_skips_tests;
 
 #[cfg(test)]
 mod published_example_tests;

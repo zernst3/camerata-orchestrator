@@ -1,5 +1,6 @@
 use super::tests_routing::{lookup_over, rule_with, selected, HOOKS_LINT_RULE, HOOKS_OWNERS};
 use super::*;
+use crate::onboard::files::MAX_FILE_BYTES;
 use camerata_rules::EnforcementKind;
 
 /// D1 (docs/design/2026-10-24_delete-and-refetch-client-source.md, section 11): ruff keeps a
@@ -25,7 +26,7 @@ fn ruff_args_pass_no_cache() {
 /// vendor from a client engagement. `--metrics=off` is passed on every run.
 #[test]
 fn semgrep_args_disable_metrics() {
-    let args = semgrep_args("/rules");
+    let args = semgrep_args("/rules", Path::new("/record.json"), MAX_FILE_BYTES as u64);
     assert!(args.iter().any(|a| a == "--metrics=off"), "{args:?}");
     assert!(args.windows(2).any(|w| w == ["--config", "/rules"]));
     assert!(args.iter().any(|a| a == "--sarif"));
@@ -36,7 +37,7 @@ fn semgrep_args_disable_metrics() {
 /// other check for a file on which three ran out of time.
 #[test]
 fn semgrep_args_give_every_check_its_time() {
-    let args = semgrep_args("/rules");
+    let args = semgrep_args("/rules", Path::new("/record.json"), MAX_FILE_BYTES as u64);
     assert!(
         args.windows(2).any(|w| w == ["--timeout", "30"]),
         "{args:?}"
@@ -494,7 +495,11 @@ fn scan_tool_command_carries_the_semgrep_version_check_off_env() {
 /// The semgrep scan keeps metrics off and takes rules only from the given local directory.
 #[test]
 fn semgrep_args_are_offline_only() {
-    let args = semgrep_args("/local/rules");
+    let args = semgrep_args(
+        "/local/rules",
+        Path::new("/record.json"),
+        MAX_FILE_BYTES as u64,
+    );
     assert!(args.iter().any(|a| a == "--metrics=off"));
     let at = args.iter().position(|a| a == "--config").unwrap();
     assert_eq!(args[at + 1], "/local/rules");
@@ -510,38 +515,21 @@ fn semgrep_args_are_offline_only() {
 //
 // 1. SYNTHETIC tool-output fixtures (immediately below) — no semgrep binary required,
 //    always runs, exercises the SAME ingestion path (`parse_sarif`) the live pass uses.
-// 2. A LIVE end-to-end run against the real `semgrep` binary and the bundled YAML,
-//    gated on binary presence (mirrors `report_export.rs`'s `which_typst()` gate for the
-//    PDF tests) — skips with a message rather than failing when semgrep isn't on PATH.
-
-/// Best-effort `semgrep` presence check for the live-run test's skip gate. Mirrors
-/// `report_export.rs`'s `which_typst()`: a synchronous, side-effect-free PATH probe.
-fn which_semgrep() -> Option<()> {
-    std::process::Command::new("semgrep")
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|_| ())
-}
+// 2. A LIVE end-to-end run against the real `semgrep` binary and the bundled YAML. Where there
+//    is none it says so, and fails under CI (`live_semgrep`).
 
 /// LIVE end-to-end run: the REAL `semgrep` binary against the bundled
 /// `taint-security.yml`, over a small shape-variant SQLi corpus written to a temp dir
-/// (synthetic fixtures — never reads from the repo's own test corpus). Skips gracefully
-/// when semgrep is not on PATH, per [`which_semgrep`].
+/// (synthetic fixtures — never reads from the repo's own test corpus).
 #[tokio::test]
 async fn live_semgrep_detects_shape_variant_sqli_and_spares_safe_twins() {
-    if which_semgrep().is_none() {
-        eprintln!(
-            "skipping live_semgrep_detects_shape_variant_sqli_and_spares_safe_twins: \
-                 semgrep not on PATH"
-        );
+    let test = "live_semgrep_detects_shape_variant_sqli_and_spares_safe_twins";
+    let Some(semgrep) = live_semgrep::program(test) else {
         return;
-    }
+    };
 
     let dir = tempfile::TempDir::new().expect("tempdir");
-    let src = r#"
-def get_user_dquote(user_id):
+    let src = r#"def get_user_dquote(user_id):
     cursor.execute("SELECT * FROM users WHERE id = " + user_id)
 
 def get_user_squote(user_id):
@@ -580,7 +568,7 @@ def get_user_safe_constant():
 
     let (stdout, _ok, _stderr) = run_capture_stdout(
         dir.path(),
-        "semgrep",
+        &semgrep.to_string_lossy(),
         &[
             "--sarif",
             "--config",
@@ -625,12 +613,12 @@ struct LiveTools {
 
 /// Whether a Camerata-managed eslint workspace, with `eslint-plugin-react-hooks`
 /// already installed inside it, is cached on THIS machine from a prior real
-/// provisioning run. Mirrors `which_semgrep`'s role above: gates the live test on
+/// provisioning run. Gates the live test on
 /// tool presence WITHOUT triggering a network `npm install` at test time (which would
 /// make this test flaky/slow/offline-hostile — `ensure_eslint_with`'s probe-first design
 /// means this check and the live test below never provision anything new). A bare
-/// `eslint` binary on PATH is not enough here (unlike `which_semgrep`, which only
-/// needs semgrep itself): the assertion below needs `eslint-plugin-react-hooks`
+/// `eslint` binary on PATH is not enough here (unlike for a live semgrep test,
+/// which only needs semgrep itself): the assertion below needs `eslint-plugin-react-hooks`
 /// registered, which only Camerata's OWN managed workspace + bundled config provide.
 ///
 /// READ-ONLY by construction: it asks the full health probe
@@ -1008,7 +996,10 @@ async fn cached_eslint_workspace() -> Option<std::path::PathBuf> {
 fn every_tool_runs_in_the_given_directory_and_targets_it() {
     let mirror = Path::new("/state/scan-mirrors/scan-1/mirror/acme_web");
     for (program, args) in [
-        ("semgrep", semgrep_args("/rules")),
+        (
+            "semgrep",
+            semgrep_args("/rules", Path::new("/record.json"), MAX_FILE_BYTES as u64),
+        ),
         ("ruff", ruff_args("E501")),
         ("eslint", eslint_args("/cfg/c.mjs", &["eqeqeq".to_string()])),
     ] {
@@ -1059,9 +1050,11 @@ fn mirror_runs_pin_the_git_ceiling_and_the_no_gitignore_flags() {
         .as_std()
         .get_envs()
         .all(|(k, _)| k != "GIT_CEILING_DIRECTORIES"));
-    assert!(semgrep_args("/rules")
-        .iter()
-        .any(|a| a == "--no-git-ignore"));
+    assert!(
+        semgrep_args("/rules", Path::new("/record.json"), MAX_FILE_BYTES as u64)
+            .iter()
+            .any(|a| a == "--no-git-ignore")
+    );
     assert!(ruff_args("E501")
         .iter()
         .any(|a| a == "--no-respect-gitignore"));
@@ -1084,7 +1077,10 @@ fn clippy_args_cap_lints_at_warn_after_the_separator() {
 fn no_tool_obeys_a_comment_in_the_client_s_code() {
     let has = |args: Vec<String>, flag: &str| args.iter().filter(|a| *a == flag).count() == 1;
     assert!(has(ruff_args("F401"), "--ignore-noqa"));
-    assert!(has(semgrep_args("/rules"), "--disable-nosem"));
+    assert!(has(
+        semgrep_args("/rules", Path::new("/record.json"), MAX_FILE_BYTES as u64),
+        "--disable-nosem"
+    ));
     assert!(has(
         eslint_args("/cfg/c.mjs", &["eqeqeq".to_string()]),
         "--no-inline-config"
@@ -1490,18 +1486,14 @@ async fn live_eslint_never_opens_a_file_a_link_points_to_outside_the_repo() {
 }
 
 /// Real semgrep over the same kind of fixture: it must not report a file reached through a
-/// link. Local rules only, no network. Skips when semgrep is not cached on this machine.
+/// link. Local rules only, no network.
 #[cfg(unix)]
 #[tokio::test]
 async fn live_semgrep_does_not_follow_links_out_of_the_repo() {
-    let Some(tooling) = tool_provisioning::tooling_dir() else {
+    let Some(bin) = live_semgrep::program("live_semgrep_does_not_follow_links_out_of_the_repo")
+    else {
         return;
     };
-    let bin = crate::pinned_tools::semgrep_bin(&tooling);
-    if !bin.exists() {
-        eprintln!("skipping: no cached Camerata semgrep on this machine");
-        return;
-    }
     let (_outside, repo) = repo_with_outside_links();
     let rules = tempfile::TempDir::new().unwrap();
     std::fs::write(
@@ -1510,7 +1502,12 @@ async fn live_semgrep_does_not_follow_links_out_of_the_repo() {
              message: loose equality\n  pattern: $A == $B\n",
     )
     .unwrap();
-    let args = semgrep_args(&rules.path().to_string_lossy());
+    let record = rules.path().join("record.json");
+    let args = semgrep_args(
+        &rules.path().to_string_lossy(),
+        &record,
+        MAX_FILE_BYTES as u64,
+    );
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let (stdout, _ok, stderr) =
         run_capture_stdout(repo.path(), &bin.to_string_lossy(), &refs, None)

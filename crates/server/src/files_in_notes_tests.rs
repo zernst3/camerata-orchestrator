@@ -76,3 +76,35 @@ fn a_list_ends_at_its_own_full_stop() {
     let two = format!("In acme/api: {} {}", not_copied(&a), not_copied(&b));
     assert_eq!(files_named_in(&two), ["x (problem 3)/a.lock", "b/b.lock"]);
 }
+
+/// The notes on what Semgrep did not check, for one check and for several.
+#[test]
+fn every_note_on_semgrep_gives_back_the_files_it_names() {
+    const ODD: [&str; 4] = [
+        "homework (problem 3) solution/a.vue",
+        "non_github/a.vue",
+        "src/a on b.js",
+        "week 3. A/run.mts",
+    ];
+    for note in crate::scan_tools::semgrep_notes_for_test(&ODD) {
+        assert_eq!(files_named_in(&note), ODD, "{note}");
+    }
+}
+
+/// Two of them in one text, in each order: a list ends at the first ending after it, also when that
+/// is the ending of the other kind.
+#[test]
+fn a_list_of_semgrep_ends_where_the_next_note_starts() {
+    let first = crate::scan_tools::semgrep_notes_for_test(&["non_github/a.vue"]);
+    let second =
+        crate::scan_tools::semgrep_notes_for_test(&["homework (problem 3) solution/a.vue"]);
+    for a in &first {
+        for b in &second {
+            let text = format!("{a} {b}");
+            let mut named = files_named_in(&text);
+            named.sort_unstable();
+            let both = ["homework (problem 3) solution/a.vue", "non_github/a.vue"];
+            assert_eq!(named, both, "{text}");
+        }
+    }
+}

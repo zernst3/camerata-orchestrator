@@ -9,18 +9,20 @@
 
 use crate::dep_audit::{MANIFESTS_LIST_END, MANIFESTS_LIST_LEAD, OUTSIDE_LIST_LEAD};
 use crate::scan_mirror::NOT_COPIED_LIST_LEAD;
-use crate::scan_tools::UNFINISHED_FILE_LISTS;
+use crate::scan_tools::{UNFINISHED_FILE_LISTS, UNFINISHED_FILE_LIST_ENDS};
 
 /// Every file the sentences in `text` name, in their order for each kind of sentence. `text` may
 /// hold several notes. A path with a comma in it comes back in pieces, and the files a note only
 /// counts ("and 3 more") are not in it.
 pub(crate) fn files_named_in(text: &str) -> Vec<&str> {
-    let of_unfinished = UNFINISHED_FILE_LISTS.into_iter().flat_map(|(lead, next)| {
-        after_each(text, lead).filter_map(move |rest| {
-            let (list, _) = rest.split_once(next)?;
-            list.strip_suffix('.')
-        })
-    });
+    let of_unfinished = UNFINISHED_FILE_LISTS
+        .into_iter()
+        .flat_map(|lead| after_each(text, lead))
+        .filter_map(|rest| {
+            let ends = UNFINISHED_FILE_LIST_ENDS.iter();
+            let end = ends.filter_map(|end| rest.find(end)).min()?;
+            rest[..end].strip_suffix('.')
+        });
     let of_manifests = after_each(text, MANIFESTS_LIST_LEAD)
         .filter_map(|rest| Some(rest.split_once(MANIFESTS_LIST_END)?.0));
     let of_the_others = [NOT_COPIED_LIST_LEAD, OUTSIDE_LIST_LEAD]

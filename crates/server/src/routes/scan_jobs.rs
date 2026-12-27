@@ -1556,34 +1556,47 @@ fn reconcile_tool_ledger_after(
 }
 
 /// Mark the rule of every Semgrep check that did not finish on a file
-/// ([`crate::scan_tools::unfinished_check_of`]). The tool did run, so the rows above read "ran,
+/// ([`crate::scan_tools::unfinished_checks_of`]). The tool did run, so the rows above read "ran,
 /// nothing found" for it, and a file with no answer is not a clean one. Last, as the correction
 /// above writes the rows anew. A check with no rule in the library keeps its note only.
 fn note_unfinished_checks(report: &mut crate::onboard::ScanReport) {
-    let mut open: std::collections::BTreeMap<(&'static str, String), Vec<String>> =
-        std::collections::BTreeMap::new();
+    use crate::scan_tools::{id_of_bundled, unfinished_checks_of, unfinished_reason};
+    use std::collections::BTreeMap;
+    // For each rule and repository what happened, each with the checks it happened to: a rule with
+    // several checks names the files once.
+    type Reasons<'n> = Vec<(&'n str, Vec<&'n str>)>;
+    let mut open: BTreeMap<(&'static str, &str), Reasons<'_>> = BTreeMap::new();
     for note in &report.coverage_notes {
-        let Some((check, why)) = crate::scan_tools::unfinished_check_of(note) else {
-            continue;
-        };
-        let Some(rule) = semgrep_floor_category(&check) else {
-            continue;
-        };
         let repos = match &note.repo {
-            Some(repo) => vec![repo.clone()],
-            None => report.repos.clone(),
+            Some(repo) => std::slice::from_ref(repo),
+            None => report.repos.as_slice(),
         };
-        for repo in repos {
-            let reasons = open.entry((rule, repo)).or_default();
-            if !reasons.contains(&why) {
-                reasons.push(why.clone());
+        let Some((checks, what)) = unfinished_checks_of(note) else {
+            continue;
+        };
+        for check in checks {
+            let Some(rule) = semgrep_floor_category(&id_of_bundled(check)) else {
+                continue;
+            };
+            for repo in repos {
+                let reasons = open.entry((rule, repo)).or_default();
+                match reasons.iter_mut().find(|(known, _)| *known == what) {
+                    None => reasons.push((what, vec![check])),
+                    Some((_, of)) if of.contains(&check) => {}
+                    Some((_, of)) => of.push(check),
+                }
             }
         }
     }
-    for ((rule, repo), reasons) in open {
-        report
-            .ledger
-            .note_unfinished_check(rule, &repo, reasons.join("; "));
+    let told: Vec<_> = open
+        .into_iter()
+        .map(|((rule, repo), reasons)| {
+            let each = reasons.iter().map(|(what, of)| unfinished_reason(of, what));
+            (rule, repo.to_string(), each.collect::<Vec<_>>().join("; "))
+        })
+        .collect();
+    for (rule, repo, why) in told {
+        report.ledger.note_unfinished_check(rule, &repo, why);
     }
 }
 
