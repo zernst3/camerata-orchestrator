@@ -955,6 +955,9 @@ async fn exports_regenerate_from_the_stored_report_after_source_deletion_e2e() {
         if let Some(map) = value.as_object_mut() {
             map.remove("generated_at");
         }
+        if let Some(provenance) = value["provenance"].as_object_mut() {
+            provenance.remove("package_made_on");
+        }
         value
     };
     assert_eq!(

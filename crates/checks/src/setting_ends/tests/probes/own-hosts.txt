@@ -1,0 +1,167 @@
+Correct apps that run in more than one place, for the limit of two lines (#1808). Written by the author of the comparison, all made up.
+
+=== GOOD U01 shop on Vercel with a compose file for the own computer and an example
+--- package.json
+{"name":"a","dependencies":{"next":"16"}}
+--- .env.example
+DATABASE_URL=
+MAIL_KEY=
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- docker-compose.yml
+services:
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgres://db/a
+  db:
+    image: postgres:16
+--- app/api/clean/route.ts
+export async function GET() { await clean(process.env.DATABASE_URL!, process.env.MAIL_KEY!, process.env.VERCEL_URL!); return new Response("ok"); }
+=== GOOD U02 the same without an example, the names stand at the host
+--- package.json
+{"name":"a","dependencies":{"next":"16"}}
+--- vercel.json
+{}
+--- docker-compose.yml
+services:
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgres://db/a
+      MAIL_KEY: test
+  db:
+    image: postgres:16
+--- lib/a.ts
+export const d = connect(process.env.DATABASE_URL!, process.env.MAIL_KEY!);
+=== GOOD U03 API on Render with a job from the same image
+--- package.json
+{"name":"a","scripts":{"start":"node src/a.js"}}
+--- render.yaml
+services:
+  - type: web
+    name: a
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: MAIL_KEY
+        sync: false
+--- compose.yaml
+services:
+  web:
+    build: .
+    image: shop
+    environment:
+      DATABASE_URL: postgres://db/a
+      MAIL_KEY: test
+  migrate:
+    image: shop
+    command: npm run migrate
+    environment:
+      DATABASE_URL: postgres://db/a
+  db:
+    image: postgres:16
+--- src/a.ts
+export const d = connect(process.env.DATABASE_URL!, process.env.MAIL_KEY!, process.env.PORT ?? "3000");
+=== GOOD U04 two services from one image, both with the setting
+--- package.json
+{"name":"a"}
+--- compose.yaml
+services:
+  web:
+    build: .
+    image: shop
+    environment:
+      QUEUE_URL: redis://q
+  worker:
+    image: shop
+    command: node src/worker.js
+    environment:
+      QUEUE_URL: redis://q
+  q:
+    image: redis:7-alpine
+--- src/a.ts
+export const q = open(process.env.QUEUE_URL!);
+=== GOOD U05 repository with two apps on two hosts
+--- package.json
+{"name":"all","workspaces":["apps/*"]}
+--- render.yaml
+services:
+  - type: web
+    rootDir: apps/api
+--- compose.yaml
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://db/a
+--- apps/api/package.json
+{"name":"api"}
+--- apps/api/Dockerfile
+FROM node:22
+ENV REGION=eu
+--- apps/api/a.ts
+export const d = connect(process.env.DATABASE_URL!, process.env.REGION!, process.env.API_KEY!);
+--- apps/web/package.json
+{"name":"web","dependencies":{"next":"16"}}
+--- apps/web/vercel.json
+{}
+--- apps/web/.env.example
+API_URL=
+--- apps/web/lib/a.ts
+export const u = load(process.env.API_URL!, process.env.VERCEL_URL!);
+=== GOOD U06 a workflow makes the release, the app runs on Fly
+--- package.json
+{"name":"a","scripts":{"start":"node src/a.js","tag":"node scripts/tag.mjs"}}
+--- .env.example
+DATABASE_URL=
+--- .github/workflows/release.yml
+jobs:
+  tag:
+    steps:
+      - run: npm run tag
+--- fly.toml
+app = "a"
+[env]
+  REGION = "eu"
+--- Dockerfile
+FROM node:22
+CMD ["npm", "start"]
+--- scripts/tag.mjs
+tag(process.env.GITHUB_SHA);
+--- src/a.ts
+export const d = connect(process.env.DATABASE_URL!, process.env.REGION!);
+=== GOOD U07 worker on Kubernetes that says a yes or no by a setting
+--- package.json
+{"name":"a"}
+--- .env.example
+QUEUE_URL=
+--- deploy/worker.yaml
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - env:
+            - name: QUEUE_URL
+              value: redis://q
+--- Dockerfile
+FROM node:22
+ENV REGION=eu
+--- src/a.ts
+export const q = open(process.env.QUEUE_URL!, { quiet: !process.env.CI, region: process.env.REGION! });
+=== GOOD U08 Nuxt club site whose helper logs the way of a request
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- server/utils/key.ts
+export function needKey(event) { if (getHeader(event, "authorization") !== "Bearer " + useRuntimeConfig().key) throw createError({ statusCode: 401 }); }
+--- server/utils/mail.ts
+export const mail = (body) => $fetch("https://mail.example/send", { method: "POST", body });
+--- server/api/clean.ts
+export default defineEventHandler(async (event) => { needKey(event); await clean(); return "ok"; });

@@ -1205,6 +1205,22 @@ pub enum EngineCommand {
     Merge,
 }
 
+impl EngineCommand {
+    /// Whether the command answers the card, or opens or sends a form for it: it asks
+    /// [`crate::decide_now`] first, and a key held down never does that twice.
+    pub fn decides(&self) -> bool {
+        matches!(
+            self,
+            Self::Yes
+                | Self::No
+                | Self::Pick(_)
+                | Self::PickHighlighted
+                | Self::Commit
+                | Self::Merge
+        )
+    }
+}
+
 /// The Engine Check lane's key map as a pure function. Same scoping as every lane: the keys fire
 /// only while the lane's region holds focus, never in a text field, never with Ctrl, Alt or Cmd.
 pub fn engine_command(

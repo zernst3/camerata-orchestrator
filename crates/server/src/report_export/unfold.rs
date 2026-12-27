@@ -266,7 +266,7 @@ fn unfold_host(
         }
         let key = unfolded_key(&host_key, &c.rule_id, &own_key, c.line, keys);
         placed.insert(place);
-        added.push(row_for(host, &host_key, c, key));
+        added.push(row_for(host, c, key));
     }
 }
 
@@ -350,13 +350,8 @@ fn promote_next(
         rule.to_ascii_uppercase(),
     ));
     let mut note = format!(
-        "Promoted from {} at {}:{} in {} (problem {}): that rule was ruled out, the problem is \
-         still open.",
-        host.rule_id,
-        host.path,
-        host.line,
-        host.repo,
-        super::site_id(host_key)
+        "Promoted from {} at {}:{} in {}: that rule was ruled out, the problem is still open.",
+        host.rule_id, host.path, host.line, host.repo
     );
     if host.snippet.is_empty() {
         note.push_str(" The host held no snippet for this place.");
@@ -397,7 +392,7 @@ fn captures_of(note: String, preview_tool: Option<&str>, code: &str) -> BTreeMap
     captures
 }
 
-fn row_for(host: &Finding, host_key: &str, c: Carried, key: String) -> Finding {
+fn row_for(host: &Finding, c: Carried, key: String) -> Finding {
     let detail = if c.headline.trim().is_empty() {
         UNFOLD_CLIENT_NOTE.to_string()
     } else {
@@ -408,12 +403,8 @@ fn row_for(host: &Finding, host_key: &str, c: Carried, key: String) -> Finding {
         )
     };
     let mut note = format!(
-        "Grouped with {} at {}:{} in {} (problem {}), which was ruled out.",
-        host.rule_id,
-        host.path,
-        host.line,
-        host.repo,
-        super::site_id(host_key)
+        "Grouped with {} at {}:{} in {}, which was ruled out.",
+        host.rule_id, host.path, host.line, host.repo
     );
     if c.snippet.is_empty() {
         note.push_str(" The host held no snippet for this place.");

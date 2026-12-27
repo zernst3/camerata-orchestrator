@@ -108,12 +108,7 @@ fn closes_line(rule: &str, citation: &str) -> String {
 
 /// The ticket of a Task of one Fix: the Fix's own ticket.
 fn ticket_row(g: &FixFacts) -> [String; 9] {
-    let title_tail = if g.cause.is_empty() {
-        g.label.clone()
-    } else {
-        g.cause.clone()
-    };
-    let title = format!("{}: {title_tail}", g.rule_title);
+    let title = super::tasks::one_fix_title(g);
     let mut description = Vec::new();
     // A Fix that waits for a decision is on the plan, and its ticket says so first, so it does not
     // import into a tracker as ordinary work (#626).

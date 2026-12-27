@@ -55,8 +55,8 @@ fn sites(idx: &TreeIndex, st: &TreeState) -> Vec<(String, String)> {
         .collect()
 }
 
-fn press(st: &TreeState, key: &str) -> Option<TreeCommand> {
-    tree_command(PaneFocus::Cursor, key, KeyMods::none(), st.cursor_kind())
+fn press(idx: &TreeIndex, st: &TreeState, key: &str) -> Option<TreeCommand> {
+    tree_command(PaneFocus::Cursor, key, KeyMods::none(), st.cursor_kind(idx))
 }
 
 #[test]
@@ -78,16 +78,20 @@ fn a_decision_key_after_the_row_left_decides_nothing_under_each_tab_in_both_orde
             tabs_with_rows += 1;
             st.focus_site(&node, &key);
             assert!(!st.cursor_row_left());
-            assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+            assert!(matches!(press(&idx, &st, "t"), Some(TreeCommand::Site(_))));
 
             st.row_decided(&key, &saved(&key, to));
             assert!(st.cursor_row_left(), "{tab:?}: the row has left");
             assert_eq!(st.why_no_key(), ROW_LEFT);
             for k in ["c", "i", "f", "t", "C", "e", "m", "a", "u"] {
-                assert_eq!(press(&st, k), Some(TreeCommand::RowLeft), "{tab:?}: {k}");
+                assert_eq!(
+                    press(&idx, &st, k),
+                    Some(TreeCommand::RowLeft),
+                    "{tab:?}: {k}"
+                );
             }
             for k in [" ", "o", "b", "Enter"] {
-                assert_eq!(press(&st, k), None, "{tab:?}: {k}");
+                assert_eq!(press(&idx, &st, k), None, "{tab:?}: {k}");
             }
             // Down goes to the next row, and a key decides that one.
             if let Some((next_node, next)) = shown.get(1) {
@@ -97,7 +101,7 @@ fn a_decision_key_after_the_row_left_decides_nothing_under_each_tab_in_both_orde
                 }
                 assert!(!st.cursor_row_left());
                 assert_ne!(st.cursor_site().map(|r| r.site_key.clone()), Some(key));
-                assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+                assert!(matches!(press(&idx, &st, "t"), Some(TreeCommand::Site(_))));
             }
         }
         assert!(tabs_with_rows >= 2, "{order:?}: {tabs_with_rows} tabs");
@@ -119,7 +123,7 @@ fn under_all_a_decided_row_can_be_decided_again() {
         Some(DecisionState::Confirmed),
         "the row says so before the next page lands"
     );
-    assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+    assert!(matches!(press(&idx, &st, "t"), Some(TreeCommand::Site(_))));
 }
 
 /// Whether a decision releases a held row, or takes a mark off a row, is the server's to say: the
@@ -134,11 +138,15 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
             ..ViewState::default()
         });
         let (node, key) = sites(&idx, &st).first().expect("a row").clone();
-        let decidable = |st: &TreeState| matches!(press(st, "t"), Some(TreeCommand::Site(_)));
+        let decidable = |st: &TreeState| matches!(press(&idx, st, "t"), Some(TreeCommand::Site(_)));
         st.focus_site(&node, &key);
         assert!(decidable(&st));
         st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
-        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "held {held}");
+        assert_eq!(
+            press(&idx, &st, "t"),
+            Some(TreeCommand::RowLeft),
+            "held {held}"
+        );
         assert_eq!(st.why_no_key(), ROW_SAVED);
 
         // Another group's page says nothing about the row; its own page does, whatever it says.
@@ -147,7 +155,7 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
             .find(|(n, _)| *n != node)
             .expect("another group");
         st.apply_page(&data().sites_page(&other, None, 500).expect("a page"));
-        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
+        assert_eq!(press(&idx, &st, "t"), Some(TreeCommand::RowLeft));
         let mut read_failed = st.clone();
         st.apply_page(&data().sites_page(&node, None, 500).expect("a page"));
         assert!(decidable(&st), "held {held}: read again and still here");
@@ -183,7 +191,7 @@ fn a_ticked_outlier_a_decision_hides_is_unticked_and_one_still_shown_keeps_its_t
 fn a_cursor_on_nothing_or_on_a_group_has_not_left() {
     let mut st = TreeState::default();
     assert!(!st.cursor_row_left());
-    assert_eq!(st.cursor_kind(), CursorKind::None);
+    assert_eq!(st.cursor_kind(&TreeIndex::default()), CursorKind::None);
     let key = dataset_base().rows[0].site_key.clone();
     st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
     let (idx, mut st) = table(StateTab::Unresolved, ReviewOrder::default());
@@ -333,7 +341,7 @@ fn a_page_read_before_the_second_decision_does_not_take_it_off_the_screen() {
     let decided = |st: &TreeState, key: &str| st.site(&group, key).unwrap().decision.is_some();
     assert!(decided(&st, &b), "the row keeps its saved decision");
     assert!(!sites(&idx2, &st).iter().any(|(_, k)| *k == b), "not back");
-    assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
+    assert_eq!(press(&idx2, &st, "t"), Some(TreeCommand::RowLeft));
     assert!(st.rereading(), "the lane asks for what is still to be read");
 
     // The group is read once more, and that page is the whole truth.

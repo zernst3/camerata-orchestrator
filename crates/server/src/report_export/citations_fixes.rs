@@ -207,7 +207,7 @@ pub(crate) fn resolve_citation(
         // `xlsx_export::provenance` computation this label feeds.
         return CitationJson {
             kind: "preview".to_string(),
-            label: format!("Preview check by {tool} ({rule_id}); not yet part of the CI pipeline"),
+            label: format!("Check by {tool}"),
             sources: Vec::new(),
         };
     }
@@ -802,15 +802,16 @@ pub(crate) fn has_any_fix_with(
 // corpus (`RuleOption::finding_headline` / `finding_detail`), instantiated from the SAME
 // `<path>`/`<file>`/capture placeholders `resolve_fix` already substitutes, so a rule author
 // writes ONE specific, plain-language pair per rule and every finding of that rule gets a
-// repo-specific rendering for free. `is_ai_tier` findings never reach this function in
-// practice (they invent their own rule id, which the corpus never resolves) but nothing here
-// assumes that — it degrades to `None` for any rule id the corpus doesn't know, same as
-// `resolve_fix`.
+// repo-specific rendering for free. A row the agent finder or the reviewer wrote carries a title
+// and an explanation of its own, which the reviewer read in the table: the rule's template never
+// stands in for them. For a rule id the corpus doesn't know the function degrades to `None`, same
+// as `resolve_fix`.
 
 /// Resolve the authored, client-facing (headline, detail) pair for a DETERMINISTIC FLOOR
 /// finding (P4), instantiating `<path>`/`<file>`/capture placeholders exactly as
 /// [`resolve_fix`] does for `remediation`. Returns `None` — the caller then falls back to the
 /// pre-P4 `defect_headline(&finding.detail, …)` / `finding.detail.clone()` behavior — when: the
+/// row was written by the agent finder or added by the reviewer (its text is not the gate's), the
 /// corpus is absent, the rule id has no corpus entry, the rule has no resolvable option, or
 /// either `finding_headline` or `finding_detail` is absent/blank on that option (authored as a
 /// PAIR; never render one half authored and the other the gate's raw text). This is the ONLY
@@ -822,6 +823,11 @@ pub(crate) fn resolve_floor_finding_text(
     finding: &Finding,
     chosen_option: Option<&str>,
 ) -> Option<(String, String)> {
+    if overlay::is_added_by_reviewer(finding)
+        || crate::possible_false_positive::is_agent_row(finding)
+    {
+        return None;
+    }
     let rule = corpus.and_then(|c| c.get_by_id(rule_id))?;
     let evaluated = finding.evaluated_option_id.as_deref().or(chosen_option);
     let option = rule.resolved_option(evaluated)?;
@@ -871,7 +877,10 @@ pub(crate) fn client_headline_and_detail(
     (
         crate::client_text::without_hedge_label(&crate::report_export::client_prose(&headline))
             .into_owned(),
-        crate::report_export::client_prose(&detail),
+        // No file sets the code of a detail apart, so its backticks would print as they are. A
+        // headline keeps them: the PDF sets that code in mono.
+        crate::client_text::without_code_marks(&crate::report_export::client_prose(&detail))
+            .into_owned(),
     )
 }
 

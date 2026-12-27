@@ -17,14 +17,23 @@ use camerata_ui_core::tree::state::{TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
 use dioxus::prelude::*;
 
-use super::super::one_table::{KeptTable, ReviewPage, ViewControl, ENGINE_CHIP, HELD_SWITCH};
+use super::super::one_table::{
+    KeptTable, ReviewPage, RuleHubDoor, ViewControl, ENGINE_CHIP, HELD_SWITCH,
+};
 use super::super::review_shell::ShownInspection;
 use super::{
-    DoorRequest, ShellRefresh, TreeHost, WritesOut, BATCH_DEBT_NOW, GROUP_UNRESOLVED, PROMPT_ABOUT,
-    PROMPT_COMMIT, PROMPT_REASON,
+    DoorRequest, ShellRefresh, TableBridge, TableLink, TreeHost, WritesOut, BATCH_DEBT_NOW,
+    GROUP_UNRESOLVED, PROMPT_ABOUT, PROMPT_COMMIT, PROMPT_REASON,
 };
 use crate::click_harness::Mounted;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
+use crate::cockpit::stack::StackSlot;
+
+mod around;
+mod cards;
+mod in_hand;
+mod palette;
+mod scroll;
 
 type Toasts = Signal<Vec<crate::toast::Toast>>;
 /// What a test reads of the page: its buttons, the kept table, the toasts and whether the
@@ -37,11 +46,16 @@ thread_local! {
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static DATA: RefCell<Option<ReviewDataSet>> = const { RefCell::new(None) };
     static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
+    /// The table's own doors for the palette, and the rules the Rule Hub was asked for.
+    static LINK: RefCell<Option<Signal<Option<TableLink>>>> = const { RefCell::new(None) };
+    static HUB_ASKED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     /// The sample card on screen, and the one the table asks for.
     static CARDS: RefCell<Option<Cards>> = const { RefCell::new(None) };
     /// Every row the cursor was on, in order.
     static VISITED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static WRITES_OUT: RefCell<Option<WritesOut>> = const { RefCell::new(None) };
+    /// What the table offers the stacked view.
+    static STACK: RefCell<Option<StackSlot>> = const { RefCell::new(None) };
     /// What the page still has to open: `None` once the way of a door has ended.
     static DOOR_SLOT: RefCell<Option<Signal<Option<Door>>>> = const { RefCell::new(None) };
 }
@@ -73,6 +87,8 @@ fn app() -> Element {
         view,
         counts,
         queue_rows,
+        tree_rows: Signal::new(None),
+        totals: Signal::new(None),
     });
     let kept = use_context_provider(KeptTable::new);
     use_effect(move || {
@@ -94,6 +110,16 @@ fn app() -> Element {
     use_context_provider(|| camerata_ui::review_io::ReviewProject(PROJECT.to_string()));
     let out = use_context_provider(WritesOut::default);
     WRITES_OUT.with(|w| *w.borrow_mut() = Some(out));
+    use_context_provider(|| {
+        RuleHubDoor(Callback::new(|r: crate::cockpit::scan::RuleHubRequest| {
+            HUB_ASKED.with(|h| h.borrow_mut().push((r.repo, r.rule_id)));
+        }))
+    });
+    let link = use_signal(|| None);
+    use_context_provider(|| TableBridge(link));
+    let stack = use_context_provider(|| StackSlot(Signal::new(None)));
+    STACK.with(|s| *s.borrow_mut() = Some(stack));
+    LINK.with(|l| *l.borrow_mut() = Some(link));
     let mut on = use_signal(|| true);
     PAGE.with(|p| *p.borrow_mut() = Some((control, kept, toasts, settings_open)));
     let switch = "table-on";
@@ -368,15 +394,23 @@ async fn the_table_tells_the_page_how_many_rows_it_is_over() {
         .vdom
         .in_scope(ScopeId::APP, || *control.queue_rows.peek());
     assert_eq!(told, Some(over));
+    // The rows of the whole inspection, as its tree counts them.
+    let all = on
+        .page
+        .vdom
+        .in_scope(ScopeId::APP, || *control.tree_rows.peek());
+    assert_eq!(all, Some(dataset_base().rows.len()));
 }
 
 /// Another button and back: the search, the filters, the open groups and the cursor stay.
 #[tokio::test(flavor = "current_thread")]
 async fn a_look_at_another_button_and_back_keeps_the_filters_and_the_place() {
+    // An escalated row: the filter that is pressed below keeps it on the table.
+    let escalated = camerata_api_types::review_view::Marker::Escalated;
     let row = dataset_base()
         .rows
         .iter()
-        .find(|r| r.group_path.len() == 3 && r.decision.is_none())
+        .find(|r| r.group_path.len() == 3 && r.decision.is_none() && r.markers.contains(&escalated))
         .expect("a row")
         .clone();
     let mut on = Page::on(Some(door_to(&row))).await;
@@ -674,9 +708,10 @@ async fn with_a_group_prompt() -> (Page, String) {
 }
 
 /// Review of PR 1846, must-fix 3: in Flat and in Critical first a group was decided at the first
-/// press, with its rows somewhere in the list. The press goes to the table's groups and opens it.
+/// press, with its rows somewhere in the list. Such a list shows no group, so none is in hand and
+/// its pane has no button to press (tester, 26 December, points 7 and 12).
 #[tokio::test(flavor = "current_thread")]
-async fn in_an_order_without_groups_a_group_is_shown_before_it_can_be_decided() {
+async fn in_an_order_without_groups_no_group_can_be_decided() {
     for order in [ReviewOrder::Flat, ReviewOrder::CriticalFirst] {
         let (data, node, _) = group_with_major_rows();
         let mut on = Page::over(data, Some(Door::Node { id: node.clone() })).await;
@@ -687,22 +722,15 @@ async fn in_an_order_without_groups_a_group_is_shown_before_it_can_be_decided() 
             s.cursor = Some(TreeRef::Node(node.clone()));
         });
         on.page.pump(200).await;
-        on.page.click(BATCH_DEBT_NOW);
-        on.page.pump(400).await;
-        assert!(!on.html().contains("batch-sentence"), "{order:?}");
-        assert!(
-            on.toasts().contains("Nothing is decided yet."),
-            "{order:?}: {}",
-            on.toasts()
-        );
-        assert!(
-            on.state(|s| s.order.grouped() && s.is_open(&node)),
-            "{order:?}: the group is on the table"
-        );
-        on.page.click(BATCH_DEBT_NOW);
-        on.page
-            .until("the prompt", |h| h.contains("batch-sentence"))
-            .await;
+        assert!(!on.html().contains(BATCH_DEBT_NOW), "{order:?}");
+        let table = *on.page.keyed_regions().first().expect("the table");
+        for key in ["c", "t", "i", "f"] {
+            on.page.press_key(table, Key::Character(key.to_string()));
+            on.page.pump(200).await;
+            assert!(!on.html().contains("batch-sentence"), "{order:?} {key}");
+        }
+        assert!(on.written().is_empty());
+        assert!(on.state(|s| s.order == order), "the order stays");
     }
 }
 
@@ -1240,28 +1268,37 @@ async fn another_inspection_starts_with_no_filter_and_no_prompt_of_the_one_befor
     on.page.vdom.in_scope(ScopeId::APP, || {
         let mut state = kept.state;
         state.write().view.query = "secret".to_string();
+        let (mut left_open, mut last_look) = (kept.left_open, kept.last_look);
+        left_open.set(Some(camerata_ui_core::tree::left_open::LeftOpen {
+            node: "sub:A/0".to_string(),
+            key: "a".to_string(),
+            rule_id: "A-1".to_string(),
+            place: "a.ts:1".to_string(),
+            count: 1,
+        }));
+        last_look.set(Some(Default::default()));
         kept.take_up("p1\0another", None);
     });
     assert!(on.kept(|k| k.prompt.peek().is_none() && k.undo.peek().is_none()));
+    assert!(on.kept(|k| k.left_open.peek().is_none() && k.last_look.peek().is_none()));
     assert!(on.state(|s| s.view.is_default() && s.open.is_empty()));
 }
 
-/// Every group's row: the table opens with its groups shut, so a table without one holds no row.
-/// (The bare class name is also in the page's stylesheet.)
-const GROUP_ROW: &str = "class=\"chorale-group-header\"";
-
 /// The words of the empty table with `narrow` on.
-async fn empty_words(data: ReviewDataSet, narrow: impl FnOnce(&mut ViewState)) -> String {
+async fn empty_words(
+    data: ReviewDataSet,
+    words: &str,
+    narrow: impl FnOnce(&mut ViewState),
+) -> String {
     let mut on = Page::over(data, None).await;
-    assert!(on.html().contains(GROUP_ROW), "the table has rows first");
     let mut state = on.kept(|k| k.state);
     on.page.vdom.in_scope(ScopeId::APP, || {
         narrow(&mut state.write().view);
     });
     // The number changes first and the table one draw later, so it is the table that is waited for.
     on.page
-        .until("a table without a row", |h| {
-            h.contains("review-shown") && rows_shown(h).0 == 0 && !h.contains(GROUP_ROW)
+        .until("no row", |h| {
+            h.contains("review-shown") && rows_shown(h).0 == 0 && h.contains(words)
         })
         .await
 }
@@ -1273,7 +1310,7 @@ async fn a_filter_that_lets_no_row_through_says_so() {
     let no_match = "No rows match the current filter.";
     let not_yet = "Nothing to show here yet.";
 
-    let html = empty_words(dataset_base(), |v| v.query = "zzqqxx".to_string()).await;
+    let html = empty_words(dataset_base(), no_match, |v| v.query = "zzqqxx".to_string()).await;
     assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
 
     let mut decided = dataset_base();
@@ -1289,7 +1326,7 @@ async fn a_filter_that_lets_no_row_through_says_so() {
     for row in &mut decided.rows {
         row.decision = Some(decision.clone());
     }
-    let html = empty_words(decided, |v| v.tab = StateTab::Unresolved).await;
+    let html = empty_words(decided, no_match, |v| v.tab = StateTab::Unresolved).await;
     assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
 }
 
@@ -1360,4 +1397,30 @@ async fn a_group_opened_by_a_key_in_the_moment_of_a_click_stays_open() {
     })
     .await;
     assert_eq!(open_in_both(&on, &areas), [(true, true); 2]);
+}
+
+/// The checked cards of the stacked view, decided twice while the first decision is being saved.
+#[tokio::test(flavor = "current_thread")]
+async fn the_stacked_views_decision_is_sent_once_however_often_it_is_pressed() {
+    use camerata_ui_core::triage::TriageState;
+    let row = open_row(&dataset_base());
+    let mut on = Page::on(None).await;
+    let link = STACK.with(|s| s.borrow().expect("the page"));
+    let link = on
+        .page
+        .vdom
+        .in_scope(ScopeId::APP, || link.0.peek().clone())
+        .expect("the table's rows for the stacked view");
+    let rows = vec![camerata_ui_core::edits::bridge::finding_view_of(&row)];
+    on.writes.held_back.set(true);
+    for _ in 0..2 {
+        let press = (rows.clone(), TriageState::Confirmed, String::new());
+        on.page
+            .vdom
+            .in_scope(ScopeId::APP, || link.on_dispose.call(press));
+        on.page.pump(50).await;
+    }
+    on.writes.held_back.set(false);
+    on.page.pump(200).await;
+    assert_eq!(on.written().len(), 1, "{:?}", on.written());
 }

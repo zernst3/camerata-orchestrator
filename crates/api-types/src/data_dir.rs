@@ -55,6 +55,11 @@ fn data_dir_from(
     }
 }
 
+/// The person's Documents folder, for a file they save themselves. Nothing is kept there.
+pub fn documents_dir() -> Option<PathBuf> {
+    dirs::document_dir()
+}
+
 /// `<data_dir>/camerata`, the root every store shares.
 pub fn camerata_dir() -> Option<PathBuf> {
     data_dir().map(|d| d.join("camerata"))

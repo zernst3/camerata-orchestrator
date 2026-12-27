@@ -28,6 +28,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use camerata_api_types::decisions::DecisionState;
+use camerata_api_types::review_view::SiteRow;
+use camerata_ui_core::tree::views::surface_of_row;
+use camerata_ui_core::triage::KindSurface;
 use headless_chrome::browser::tab::ModifierKey;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Target::CreateTarget;
@@ -1504,12 +1508,22 @@ impl Stack {
     /// Close every open undo window: the undo clock jumps past the five seconds. Until a test calls
     /// this, no window closes, however slow the machine is.
     pub fn close_undo_windows(&self) {
+        self.move_undo_clock(10_000);
+    }
+
+    /// The time it takes to look at the row that has come up by itself: a decision key is for that
+    /// row now. The undo windows stay open.
+    pub fn look_at_the_next_row(&self) {
+        self.move_undo_clock(400);
+    }
+
+    fn move_undo_clock(&self, ms: u64) {
         let file = self._logs.path().join("undo-clock");
         let now: u64 = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0);
-        std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
+        std::fs::write(&file, (now + ms).to_string()).expect("the undo clock file");
     }
 
     /// Move the review timer's clocks forward by `ms` (#1544): to the timer, `ms` of time pass at
@@ -2080,6 +2094,28 @@ impl Stack {
         self.wait_reads("the Engine Check filter", &pressed, on);
     }
 
+    /// Pick `slug` in the **Order** select over the table. It is drawn with the table, after the
+    /// rest of the results, so it is waited for: a pick before that is a pick of nothing, which a
+    /// person cannot make.
+    #[allow(dead_code)]
+    pub fn pick_order(&self, slug: &str) {
+        const SELECT: &str = "[data-control=\"review-order\"]";
+        self.wait_for(
+            "the Order select",
+            &format!("T.count({}) === 1", js_str(SELECT)),
+        );
+        let picked = self.js_bool(&format!(
+            "(() => {{ const s = document.querySelector({}); s.value = {}; \
+             s.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()",
+            js_str(SELECT),
+            js_str(slug)
+        ));
+        assert!(
+            picked,
+            "the Order select went away before {slug} was picked"
+        );
+    }
+
     /// Open the review settings with the gear and wait for their fields.
     #[allow(dead_code)]
     pub fn open_review_settings(&self) {
@@ -2476,6 +2512,9 @@ impl Stack {
         );
     }
 
+    /// What `expr` comes to in the page. An error it throws there is not reported and reads as
+    /// `Null`: a script that has to have done something says so itself, and the test checks that
+    /// ([`Self::pick_order`]).
     pub fn js(&self, expr: &str) -> Value {
         self.js_within(expr, ANSWER_LIMIT)
     }
@@ -2881,12 +2920,61 @@ impl Stack {
             );
         }
         // And the server agrees with the screen: the strip is the server's counts, not a copy
-        // of a stale read.
-        let truth = Strip::of_server(&get_json(&format!("{}/review", self.api)));
+        // of a stale read. Over the one table it counts the table's rows, so what the server has
+        // under the other buttons (a convention) comes off.
+        let mut truth = Strip::of_server(&get_json(&format!("{}/review", self.api)));
+        if self.js_bool("T.count('.kind-switch') > 0") {
+            for state in self.states_under_other_buttons() {
+                truth.total -= 1;
+                *truth.bucket(&state) -= 1;
+            }
+        }
         assert_eq!(
             &truth, expected,
             "the server's counts disagree with the strip"
         );
+    }
+
+    /// The decision ("" for none) of every row the server has that is not under **Queue**.
+    fn states_under_other_buttons(&self) -> Vec<String> {
+        let tree = get_json(&format!("{}/review/tree", self.api));
+        let nodes = tree["nodes"].as_array().expect("the tree");
+        let areas = nodes.iter().filter_map(|n| n["id"].as_str());
+        let mut out = Vec::new();
+        for area in areas.filter(|id| id.starts_with("cat:")) {
+            let mut after = String::new();
+            let mut next = Some(String::new());
+            while next.is_some() {
+                let page = get_json(&format!(
+                    "{}/review/sites?node={area}&limit=500{after}",
+                    self.api
+                ));
+                next = page["next_cursor"].as_str().map(str::to_string);
+                if let Some(cursor) = &next {
+                    let hex: String = cursor.bytes().map(|b| format!("%{b:02X}")).collect();
+                    after = format!("&cursor={hex}");
+                }
+                let rows: Vec<SiteRow> =
+                    serde_json::from_value(page["rows"].clone()).expect("the area's rows");
+                out.extend(
+                    rows.iter()
+                        .filter(|r| r.thrown_out_reason.is_none())
+                        .filter(|r| surface_of_row(r) != KindSurface::Queue)
+                        .map(|r| match r.decision.as_ref().map(|d| &d.state) {
+                            None | Some(DecisionState::EngineRestored) => "",
+                            Some(DecisionState::Confirmed) => "confirmed",
+                            Some(DecisionState::Ignored) => "ignored",
+                            Some(DecisionState::FalsePositive) => "false_positive",
+                            Some(DecisionState::TechDebtNow | DecisionState::TechDebtLater) => {
+                                "tech_debt_later"
+                            }
+                            Some(DecisionState::MergedInto(_)) => "merged",
+                        })
+                        .map(str::to_string),
+                );
+            }
+        }
+        out
     }
 
     /// Take the server away from the app, or bring it back. The test's own reads still reach it.

@@ -387,6 +387,7 @@ fn every_export_carries_reviewer_edited_and_the_edit_ids() {
 
 #[test]
 fn an_edit_never_reaches_client_output_as_internal_text() {
+    const SEVERITY_REASON: &str = "Only staff can reach this page";
     // Four more kinds of reviewer text a reviewed run carries (review F8, wave 6): the client's
     // acknowledgement of an Ignored row, a finding the reviewer added with its reason, and the
     // reason a thrown-out finding was put back.
@@ -458,6 +459,10 @@ fn an_edit_never_reaches_client_output_as_internal_text() {
         "Helper builds SQL by hand",
     );
     split.reason = "SECRET-SPLIT-REASON".to_string();
+    // Why the reviewer changed a severity is for the client: it stands in "Why the severity
+    // changed". The reasons of every other edit stay internal.
+    let mut severity = edit_of(2, &edited, EditField::Severity, "high", "medium");
+    severity.reason = SEVERITY_REASON.to_string();
     let edits = vec![
         edit_of(
             1,
@@ -466,7 +471,7 @@ fn an_edit_never_reaches_client_output_as_internal_text() {
             "Raw SQL",
             "Query built from input",
         ),
-        edit_of(2, &edited, EditField::Severity, "high", "medium"),
+        severity,
         split,
     ];
     let merge = decision(
@@ -496,6 +501,8 @@ fn an_edit_never_reaches_client_output_as_internal_text() {
     let mut outputs: Vec<(String, String)> = text_entries(&zip);
     outputs.push(("PDF data".to_string(), data_json));
     outputs.push(("workbook".to_string(), xlsx_text(&zip).join("\n")));
+    let (_, workbook) = outputs.last().expect("the workbook");
+    assert!(workbook.contains(SEVERITY_REASON), "the client reads why");
     for (name, text) in &outputs {
         for secret in secrets {
             assert!(!text.contains(secret), "{name} carries {secret}");

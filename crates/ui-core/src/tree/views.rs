@@ -13,8 +13,9 @@ use camerata_api_types::review_view::{Marker, SiteRow};
 
 use crate::triage::{surface_of_kind, KindSurface};
 
+use super::facets::Facets;
 use super::kind_tag_of;
-use super::state::{TreeIndex, TreeState};
+use super::state::TreeIndex;
 
 /// One tab: a decision state, or every row. Held is not one of them: it is a filter of its own
 /// ([`ViewState::held`]), so "held and unresolved" can be asked for.
@@ -194,6 +195,18 @@ impl ViewState {
         }
     }
 
+    /// Whether `other` has the same filters on. The rows the Engine Check draws change after a
+    /// ruling (a second look is added), and that is no change the reviewer made.
+    pub fn same_filters(&self, other: &Self) -> bool {
+        let sampled = |v: &Self| v.engine_check.is_some();
+        sampled(self) == sampled(other)
+            && *self
+                == Self {
+                    engine_check: self.engine_check.clone(),
+                    ..other.clone()
+                }
+    }
+
     /// Whether `row` is of the kind the table is over.
     pub fn is_over(&self, row: &SiteRow) -> bool {
         self.surface.is_none_or(|s| surface_of_row(row) == s)
@@ -217,15 +230,13 @@ pub struct AreaChoice {
     /// The area's node id, what [`ViewState::area`] holds.
     pub node: String,
     pub label: String,
-    /// The findings that still need a decision. A row the engine ruled out is not one of them,
-    /// though the Unresolved tab lists it.
-    pub open: usize,
-    pub sites: usize,
+    /// The rows the table shows when this area is picked, under the other filters that are on.
+    pub rows: usize,
 }
 
-/// The areas of the tree in the order of the one list, each with how many findings are open. The
-/// counts are the server's for the whole inspection, also while rows are still being read.
-pub fn area_choices(index: &TreeIndex) -> Vec<AreaChoice> {
+/// The areas of the tree in the order of the one list, each with the rows it would show. The
+/// numbers are [`Facets`]', counted like those of every other button.
+pub fn area_choices(index: &TreeIndex, facets: &Facets) -> Vec<AreaChoice> {
     let mut nodes: Vec<_> = index.roots().collect();
     nodes.sort_by_key(|n| areas::rank_of_node_id(&n.id));
     nodes
@@ -233,33 +244,9 @@ pub fn area_choices(index: &TreeIndex) -> Vec<AreaChoice> {
         .map(|n| AreaChoice {
             node: n.id.clone(),
             label: n.label.clone(),
-            open: n.counts.open,
-            sites: n.counts.sites,
+            rows: facets.area(&n.id),
         })
         .collect()
-}
-
-/// [`area_choices`] over the rows of the button that is on: the rows read that belong under
-/// another button are taken out of the server's counts, so an area's number is the number of open
-/// rows the table has for it.
-pub fn area_choices_in(index: &TreeIndex, state: &TreeState) -> Vec<AreaChoice> {
-    let mut choices = area_choices(index);
-    if state.view.surface.is_none() {
-        return choices;
-    }
-    for row in state.loaded.values().flat_map(|l| l.rows.iter()) {
-        if state.view.is_over(row) {
-            continue;
-        }
-        let area = row.group_path.first();
-        if let Some(choice) = choices.iter_mut().find(|c| Some(&c.node) == area) {
-            choice.sites = choice.sites.saturating_sub(1);
-            choice.open = choice
-                .open
-                .saturating_sub(usize::from(row.decision.is_none()));
-        }
-    }
-    choices
 }
 
 /// Whether `row` is in the area with the node id `area`.
@@ -600,24 +587,16 @@ mod tests {
         assert!(in_view(&search).len() <= narrowed.len());
     }
 
-    /// The number on each area is the number of rows the Unresolved tab shows in it.
+    /// Every area of the tree has its button, also one with no row under the filters. (The numbers
+    /// are checked under every pair of filters in `in_hand::tests`.)
     #[test]
-    fn every_area_says_how_many_findings_are_open_in_it() {
-        let data = dataset_base();
-        let index = TreeIndex::new(&data.tree);
-        let choices = area_choices(&index);
+    fn every_area_of_the_tree_is_a_choice() {
+        let index = TreeIndex::new(&dataset_base().tree);
+        let choices = area_choices(&index, &Facets::default());
         let roots: BTreeSet<&str> = index.roots().map(|n| n.id.as_str()).collect();
-        assert_eq!(choices.len(), roots.len());
-        for choice in &choices {
-            let view = ViewState {
-                tab: StateTab::Unresolved,
-                area: Some(choice.node.clone()),
-                ..ViewState::default()
-            };
-            let shown = data.rows.iter().filter(|r| visible_in(&view, r)).count();
-            assert_eq!(choice.open, shown, "{}", choice.label);
-        }
-        assert!(choices.iter().any(|c| c.open > 0 && c.open < c.sites));
+        let listed: BTreeSet<&str> = choices.iter().map(|c| c.node.as_str()).collect();
+        assert_eq!(listed, roots);
+        assert_eq!(choices.len(), roots.len(), "each once");
     }
 
     #[test]

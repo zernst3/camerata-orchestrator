@@ -111,6 +111,7 @@ impl InspectionStore {
             .filter(|e| e.report.run_id.as_deref() == Some(run_id))
         {
             e.rule_digest = Some(digest.to_string());
+            self.settle(e, None);
             changed = true;
         }
         if !changed {
@@ -131,7 +132,8 @@ impl InspectionStore {
         let (digest, bytes) = rule_snapshot::encode(rules);
         self.keep_rule_snapshot(&digest, &bytes)?;
         self.update_latest(project_id, |e: &mut InspectionEntry| {
-            e.rule_digest = Some(digest)
+            e.rule_digest = Some(digest);
+            self.settle(e, None);
         })
     }
 
