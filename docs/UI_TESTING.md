@@ -821,6 +821,38 @@ Mac. If a test is ever excluded there, it must be named here with its reason.
 
 ---
 
+## A test that fails once in a while
+
+Find out which of the two it is: the app has a race a person can meet (fix the app), or the test
+waits for the wrong sign (fix the test). A longer limit or a retry hides both. To see it again, run
+the test many times beside other work, set `CAMERATA_CLICK_CPU_SLOWDOWN=6` for a click-through, or
+delay the answer it depends on. What the ones found so far had in common:
+
+- **A port that was let go.** The system gives a free port to whoever asks next. Take one with
+  `camerata_test_env::net::OwnAddress`, which holds it as long as the test runs.
+- **Proxy variables of the whole test program.** Tests beside this one ask their own server on this
+  machine. `camerata_test_env::net::no_way_out` sets them and leaves this machine out.
+- **A clock that is read before the page's first turn.** On a busy machine the time is over before
+  the page did anything. Let the page work with `click_harness::PageTurns` or `Mounted::pump`.
+- **A sign that is there already, or comes a step early.** The place of a row is also in the table,
+  not only in the pane, and a count can change one redraw before the rows do. Wait for the thing
+  the test goes on with.
+- **A scroll by script is not a person's.** After "Continue where you left off" the app keeps the
+  page at the table until the wheel, a key or the pointer is used, and takes a scroll by script
+  back. `T.bring(element)` scrolls as a person does; every press uses it.
+- **An old screen that is whole in itself.** After a resume the page still shows the last report and
+  its table, all rows read. Wait until the screen agrees with what the server has now.
+- **A gap between two changes of the server.** The app asks again at once after an unanswered
+  write. `Stack::lose_answer` takes the server away in the same moment.
+- **A page that is frozen.** A page script must not call `dioxus.recv()`: in the liveview build a
+  message that comes more than 50 ms after the call freezes the page for good. Write what the
+  script needs into it. A frozen page shows as a renderer at 100 % CPU, and as "the page never
+  answered" in the test.
+- **A wall time.** Count the work, or compare with a smaller size measured in the same run.
+
+As root, or with `GIT_CONFIG_COUNT` set, the tests of a write or a removal that is refused and of a
+clean git environment fail every time: root is refused nothing. Run them as an ordinary user.
+
 ## What to test, in ROI order
 
 1. Extract + unit-test pure logic (the default; most bugs live here).
