@@ -832,7 +832,10 @@ fn waiting(saved: &Saved) -> BTreeMap<String, String> {
     let latest = saved.state.inspections.latest(&saved.project_id);
     let kept = super::review(&saved.state, &saved.project_id, &latest.expect("saved").id)
         .expect("a review");
-    crate::decisions::stale::pending_stale(kept.standings())
+    let sites = kept.standings().sites.into_iter();
+    sites
+        .filter_map(|s| s.stale.map(|d| (s.key, d.decision_id)))
+        .collect()
 }
 
 /// `body` from a screen that shows no decision on the row, and `earlier` as the one that waits. Said

@@ -784,6 +784,14 @@ pub fn decision_changed_words(rows: &[RowNow]) -> String {
     )
 }
 
+/// Error code of the refusal of a decision that the store has as taken back: a request that arrives
+/// late, or a second time, must not put back what the reviewer took back.
+pub const ALREADY_TAKEN_BACK_CODE: &str = "already_taken_back";
+
+/// The words of that refusal.
+pub const TAKEN_BACK_BEFORE_MESSAGE: &str =
+    "This decision was taken back before, so it was not recorded again. Decide again if you want it.";
+
 /// How a refused undo of a decision that was taken back before starts.
 pub const ALREADY_TAKEN_BACK_START: &str = "This was already taken back elsewhere: ";
 

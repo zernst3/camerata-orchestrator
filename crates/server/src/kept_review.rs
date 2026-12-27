@@ -32,7 +32,7 @@
 //! # What a decision asks
 //!
 //! A site decision asks one thing of the review: which stale decision waits on its row
-//! ([`stale_waiting_on`]). A row that did not move has none, and the links alone say so. For a
+//! ([`moved_onto`]). A row that did not move has none, and the links alone say so. For a
 //! moved row it also takes which rows the reviewed tree holds, kept under what can move a row
 //! ([`MembersKey`]), so Confirm all works the reviewed report out once and not once a row (#1103).
 //!
@@ -43,15 +43,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use camerata_api_types::decisions::{
-    effective_by_key, Decision, DecisionState, RulingScope, StandardRuling,
-};
+use camerata_api_types::decisions::{effective_by_key, DecisionState, RulingScope, StandardRuling};
 use camerata_api_types::edits::Edit;
 use camerata_api_types::project::{ReviewSettings, StepModels};
 use camerata_api_types::review_view::{EngineCheckVerdict, MovedFromView};
 use camerata_rules::RuleSet;
 
-use crate::decisions::{made_last, AppliedDecisions};
+use crate::decisions::{AppliedDecisions, Moves};
 use crate::engine_check::FileNow;
 use crate::engine_discard::RestoredKeys;
 use crate::onboard::SealedReport;
@@ -278,48 +276,50 @@ pub(crate) fn review(state: &AppState, id: &str, inspection: &str) -> Option<Arc
     review_in(state, id, inspection, &mut held)
 }
 
-/// The stale decision waiting on the row `key` of `inspection` (its record's id): what
-/// [`crate::decisions::stale::pending_stale`] says of the review's standings for that one row, with
-/// the reviewed report worked out only when the answer needs it. `None` when nothing waits.
+/// The moved rows of `inspection`, or only the row `key`, each with its keys in earlier inspections
+/// that are no row of this one any more. A decision on one of those waits on the row; which one is
+/// asked in the write ([`Moves::waiting`]).
+///
+/// The reviewed report is worked out only when a row moved.
+pub(crate) fn moved_onto(state: &AppState, id: &str, inspection: &str, key: Option<&str>) -> Moves {
+    let slot = state.kept_reviews.slot(id, inspection);
+    let mut held = locked(&slot.held);
+    let moved = moved_links(state, id, inspection, state.inspections.stamp(), &mut held);
+    let links: Vec<&KeyLink> = moved
+        .0
+        .iter()
+        .filter(|l| l.how == LinkHow::Moved && key.is_none_or(|key| l.new_key == key))
+        .collect();
+    let runs = held.moved.iter().flat_map(|(_, runs, _)| runs.clone());
+    let mut moves = Moves {
+        linked: Some(runs.chain([inspection.to_string()]).collect()),
+        ..Moves::default()
+    };
+    if links.is_empty() {
+        return moves;
+    }
+    let Some(members) = members(state, id, inspection, &mut held) else {
+        return moves;
+    };
+    for link in links {
+        if members.contains(&link.new_key) && !members.contains(&link.old_key) {
+            let earlier = moves.from.entry(link.new_key.clone()).or_default();
+            earlier.push(link.old_key.clone());
+        }
+    }
+    moves
+}
+
+/// The stale decision waiting on the row `key` of `inspection` (its record's id) as the store
+/// stands now. `None` when nothing waits.
 pub(crate) fn stale_waiting_on(
     state: &AppState,
     id: &str,
     inspection: &str,
     key: &str,
 ) -> Option<String> {
-    let slot = state.kept_reviews.slot(id, inspection);
-    let mut held = locked(&slot.held);
-    let moved = moved_links(state, id, inspection, state.inspections.stamp(), &mut held);
-    let from: Vec<&KeyLink> = moved
-        .0
-        .iter()
-        .filter(|l| l.how == LinkHow::Moved && l.new_key == key)
-        .collect();
-    if from.is_empty() {
-        return None;
-    }
-    let active = state.decisions.active(id);
-    let in_force = effective_by_key(&active);
-    if in_force.contains_key(key) {
-        return None;
-    }
-    // The same three conditions as `apply_to`, asked of one row.
-    let mut waiting: Vec<(&str, &Decision)> = from
-        .into_iter()
-        .filter_map(|link| {
-            let old = link.old_key.as_str();
-            Some((old, *in_force.get(old)?))
-        })
-        .collect();
-    if waiting.is_empty() {
-        return None;
-    }
-    let members = members(state, id, inspection, &mut held)?;
-    if !members.contains(key) {
-        return None;
-    }
-    waiting.retain(|(old, _)| !members.contains(*old));
-    made_last(waiting, &active).map(|(_, decision)| decision.id.clone())
+    let moves = moved_onto(state, id, inspection, Some(key));
+    moves.waiting(&state.decisions.list(id)).remove(key)
 }
 
 /// The site keys the reviewed tree of `inspection` holds, kept or worked out.

@@ -4,7 +4,7 @@
 //! there. The store compares that with the row inside the same write, so no decision is ever put
 //! over one its sender has not seen, whatever the order in which two requests arrive.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     kept_own_applicable, latest_on_row, stamp_time, Decision, DecisionState, DecisionStoreError,
@@ -28,6 +28,93 @@ pub(super) fn is_this_decision(d: &Decision, req: &NewDecisionReq) -> bool {
         && d.reason == req.reason.trim()
         && !req.decided_at.trim().is_empty()
         && d.decided_at == stamp_time(&req.decided_at, "")
+}
+
+/// Whether the store has `req` itself as a decision that was taken back. A request can arrive after
+/// its sender gave up on it and took the decision back, or a second time after an undo elsewhere:
+/// it must not put the decision back.
+pub(super) fn was_taken_back(decisions: &[Decision], req: &NewDecisionReq) -> bool {
+    decisions.iter().rev().any(|d| {
+        !d.is_active()
+            && match &req.scope {
+                Scope::Node(_) => d.scope == req.scope,
+                Scope::Site => !d.is_node_record() && d.key == req.key.trim(),
+            }
+            && is_this_decision(d, req)
+    })
+}
+
+/// Rows that were other rows in earlier inspections, or are other rows now. The links are worked out
+/// before the write, from the earlier inspections a decision was made on; what is decided on them is
+/// asked inside it, so a decision that lands on the other row at the same moment is seen.
+#[derive(Debug, Clone, Default)]
+pub struct Moves {
+    /// For a row of the latest inspection, its keys in earlier ones that are no row of it any more.
+    pub from: BTreeMap<String, Vec<String>>,
+    /// The row that a row of an earlier inspection became, for a decision made on that one.
+    pub to: Option<String>,
+    /// The inspections that were linked, the latest included. `None` when nobody linked any.
+    pub linked: Option<BTreeSet<String>>,
+}
+
+impl Moves {
+    /// Refuse a write whose links are out of date: a decision landed meanwhile that was made on an
+    /// inspection nobody had linked, so the row it waits on is not known yet.
+    pub(super) fn check_linked(&self, decisions: &[Decision]) -> Result<(), DecisionStoreError> {
+        let Some(linked) = &self.linked else {
+            return Ok(());
+        };
+        let known = |d: &Decision| d.run_id.is_empty() || linked.contains(&d.run_id);
+        match decisions.iter().all(|d| !d.is_active() || known(d)) {
+            true => Ok(()),
+            false => Err(DecisionStoreError::DecidedMeanwhile),
+        }
+    }
+
+    /// The earlier decision that waits on each moved row that has none of its own: the rule of
+    /// [`super::apply_to`].
+    pub fn waiting(&self, decisions: &[Decision]) -> BTreeMap<String, String> {
+        if self.from.is_empty() {
+            return BTreeMap::new();
+        }
+        let in_force = super::effective_by_key(decisions);
+        let waits = |(key, from): (&String, &Vec<String>)| {
+            if in_force.contains_key(key.as_str()) {
+                return None;
+            }
+            let earlier = from
+                .iter()
+                .filter_map(|old| Some((old.as_str(), *in_force.get(old.as_str())?)))
+                .collect();
+            let (_, last) = super::made_last(earlier, decisions)?;
+            Some((key.clone(), last.id.clone()))
+        };
+        self.from.iter().filter_map(waits).collect()
+    }
+
+    /// Refuse a decision on the row `key` when another earlier decision waits there than the one it
+    /// `names`, or when the row that this one became is decided: it would then lie where no screen
+    /// shows it.
+    pub(super) fn check_row(
+        &self,
+        decisions: &[Decision],
+        key: &str,
+        names: Option<&str>,
+    ) -> Result<(), DecisionStoreError> {
+        self.check_linked(decisions)?;
+        if self.waiting(decisions).get(key).map(String::as_str) != names {
+            return Err(DecisionStoreError::StaleChanged(vec![row_now(
+                decisions, key,
+            )]));
+        }
+        let decided = |to: &&String| super::effective_by_key(decisions).contains_key(to.as_str());
+        match self.to.as_ref().filter(decided) {
+            Some(to) => Err(DecisionStoreError::DecisionChanged(vec![row_now(
+                decisions, to,
+            )])),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The row `key` with what stands on it. The place is the route's to fill in: the store does not

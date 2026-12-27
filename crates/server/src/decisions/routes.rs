@@ -20,10 +20,9 @@ use axum::Json;
 use super::{
     decision_changed_words, disposition_state, rows_now_words, translate_draft, ApplyKeptReq,
     Decision, DecisionCtx, DecisionError, DecisionRecorded, DecisionState, DecisionStoreError,
-    DecisionsResp, DraftDisposition, MigrateDraftReq, MigrationOutcome, NewDecisionReq,
+    DecisionsResp, DraftDisposition, MigrateDraftReq, MigrationOutcome, Moves, NewDecisionReq,
     PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope, ALREADY_TAKEN_BACK_START,
-    MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY, REPLACES_CHANGED_CODE,
-    REPLACES_CHANGED_MESSAGE,
+    MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
 };
 use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
@@ -143,10 +142,12 @@ fn store_refusal(e: &DecisionStoreError) -> Response {
             StatusCode::NOT_FOUND
         }
         DecisionStoreError::EmptyNode(_)
+        | DecisionStoreError::DecidedMeanwhile
         | DecisionStoreError::AlreadyRevoked(_)
         | DecisionStoreError::DecisionChanged(_)
         | DecisionStoreError::StaleChanged(_)
         | DecisionStoreError::RulingChanged
+        | DecisionStoreError::TakenBackBefore
         | DecisionStoreError::AlreadyTakenBack(_)
         | DecisionStoreError::AckNeedsIgnored(_)
         | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
@@ -243,7 +244,8 @@ pub(crate) async fn post_decisions(
 ///
 /// The request says what its screen showed on the row, and is refused when something else is there
 /// now (#1713): another decision, a stale decision it did not name (#798), or, for a decision made
-/// on an earlier inspection whose row moved, a decision on the row it became.
+/// on an earlier inspection whose row moved, a decision on the row it became. The store asks all of
+/// it in the write itself. Here only the rows are linked, which no decision changes.
 #[allow(clippy::result_large_err)]
 pub(crate) fn write_site(
     state: &AppState,
@@ -253,40 +255,23 @@ pub(crate) fn write_site(
 ) -> Result<DecisionRecorded, Response> {
     let key = req.key.trim();
     let when = now();
-    // The stale decision waiting on a moved row of the latest run (#798), by the rule the screens
-    // read (#1012). A new decision on such a row replaces the stale one and says so in its record.
-    let pending = crate::kept_review::stale_waiting_on(state, id, latest, key);
-    let named = req.replaces.as_deref().map(str::trim);
-    let named = named.filter(|r| !r.is_empty());
-    // Said again because its answer was lost, the row may have nothing waiting any more: the
-    // store knows its own record.
-    let changed = pending.as_deref() != named;
-    if changed && !state.decisions.has_this(id, req) {
-        return Err(refusal(
-            StatusCode::CONFLICT,
-            REPLACES_CHANGED_CODE,
-            REPLACES_CHANGED_MESSAGE,
-        ));
-    }
     let run = req.run_id.trim();
-    if !run.is_empty() && run != latest {
-        if let Some(now) = decided_where_it_moved(state, id, latest, run, key) {
-            let e = DecisionStoreError::DecisionChanged(vec![now]);
-            return Err(refusal_of(state, id, &e));
-        }
-    }
-    let with_link = NewDecisionReq {
-        replaces: pending,
-        ..req.clone()
-    };
+    let to = (!run.is_empty() && run != latest)
+        .then(|| became(state, id, latest, run, key))
+        .flatten();
     let ctx = DecisionCtx {
         run_id: latest,
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    state
-        .decisions
-        .record_site(id, &with_link, ctx)
+    let moved_onto = || Moves {
+        to: to.clone(),
+        ..crate::kept_review::moved_onto(state, id, latest, Some(key))
+    };
+    let written = linked_as_written(moved_onto, |moves| {
+        state.decisions.record_site_moved(id, req, Some(moves), ctx)
+    });
+    written
         .map(|decision| DecisionRecorded {
             replaced: usize::from(decision.replaces.is_some()),
             decision,
@@ -296,32 +281,31 @@ pub(crate) fn write_site(
         .map_err(|e| refusal_of(state, id, &e))
 }
 
-/// The row that the site `key` of the inspection `run` became in `latest`, when that row has a
-/// decision of its own: a decision on the old key would then be stored where no screen shows it.
-fn decided_where_it_moved(
-    state: &AppState,
-    id: &str,
-    latest: &str,
-    run: &str,
-    key: &str,
-) -> Option<RowNow> {
+/// `write` with the rows linked as they are when it is made: linked again when a decision landed
+/// meanwhile on an inspection that was not. Each turn needs another such decision, so a few do.
+fn linked_as_written<T>(
+    link: impl Fn() -> Moves,
+    write: impl Fn(&Moves) -> Result<T, DecisionStoreError>,
+) -> Result<T, DecisionStoreError> {
+    for _ in 0..8 {
+        match write(&link()) {
+            Err(DecisionStoreError::DecidedMeanwhile) => {}
+            done => return done,
+        }
+    }
+    Err(DecisionStoreError::DecidedMeanwhile)
+}
+
+/// The row that the site `key` of the inspection `run` became in `latest`; `None` when it is there
+/// still, or gone.
+fn became(state: &AppState, id: &str, latest: &str, run: &str, key: &str) -> Option<String> {
     let there = state.inspections.get(id, latest)?;
     if there.report.findings.iter().any(|f| f.site_key == key) {
         return None;
     }
     let (links, _) = super::stale::moved_between(state, id, latest, &[run.to_string()]);
     let link = links.into_iter().find(|l| l.old_key == key)?;
-    let active = state.decisions.active(id);
-    let decision = super::effective_by_key(&active)
-        .get(link.new_key.as_str())
-        .copied()
-        .cloned()?;
-    Some(RowNow {
-        key: link.new_key,
-        place: String::new(),
-        decision: decision.id,
-        state: Some(decision.state),
-    })
+    Some(link.new_key)
 }
 
 async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
@@ -396,13 +380,15 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             if let Some(there) = state.decisions.node_written_before(id, node_id, req) {
                 return Json(recorded(state, id, there)).into_response();
             }
+            if state.decisions.was_taken_back(id, req) {
+                return store_refusal(&DecisionStoreError::TakenBackBefore);
+            }
             // The reviewed report the screens show: the group's rows, its holds and the stale
             // decisions its rows replace are all read from it.
             let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
                 return no_inspection();
             };
             let reviewed = review.reviewed();
-            let stale = super::stale::pending_stale(review.standings());
             // The tree the screens show: the reviewed report's, which holds the rows the reviewer
             // added and the splits made. The sealed tree lacks both, so a place with an added
             // finding had no member to write (#1215).
@@ -634,10 +620,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             {
                 return refused;
             }
-            match state
-                .decisions
-                .record_node_replacing(id, node_id, &members, &kept_own, &stale, &with_held, ctx)
-            {
+            let moved_onto = || crate::kept_review::moved_onto(state, id, &latest.id, None);
+            let written = linked_as_written(moved_onto, |moves| {
+                state
+                    .decisions
+                    .record_node_replacing(id, node_id, &members, &kept_own, moves, &with_held, ctx)
+            });
+            match written {
                 Ok(done) => recorded(state, id, done),
                 Err(e) => return group_refusal(state, id, what, &e),
             }

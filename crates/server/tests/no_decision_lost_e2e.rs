@@ -332,7 +332,8 @@ async fn of_several_group_decisions_at_the_same_moment_one_is_stored() {
 }
 
 /// The answer to a group decision was lost, so the window sends it again: it is the decision that
-/// is there, and it is written once. After it was taken back elsewhere it is not put back.
+/// is there, and it is written once. What happens after it was taken back is in
+/// [`a_decision_that_was_taken_back_is_not_put_back_by_a_late_request`].
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_group_decision_sent_again_after_a_lost_answer_is_stored_once() {
@@ -349,6 +350,64 @@ async fn a_group_decision_sent_again_after_a_lost_answer_is_stored_once() {
     assert_eq!(first["decision"]["decided_at"], "2026-11-03T09:00:00Z");
     let (_, all) = p.call("GET", "decisions", None).await;
     assert_eq!(all["decisions"].as_array().unwrap().len(), 4, "{all}");
+}
+
+/// The reviewer gave up on a request and took the decision back, and then the request arrives: it
+/// puts nothing back, whatever it decides and also after a restart. Decided again it stands.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_decision_that_was_taken_back_is_not_put_back_by_a_late_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::on(AppState::from_data_dir(dir.path()));
+    let w = p.window().await;
+    let merged = json!({ "merged_into": w.key("src/b.rs") });
+    let mut merge = w.decide("src/a.rs", "confirmed", "same cause");
+    merge["state"] = merged;
+    for (n, mut sent) in [
+        w.decide_all(&p.group, "ignored", "accepted"),
+        w.decide_all(&p.fix, "ignored", "accepted"),
+        merge,
+        w.decide("src/a.rs", "confirmed", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sent["decided_at"] = json!(format!("2026-11-03T09:0{n}:00Z"));
+        let id = p.taken(sent.clone()).await;
+        p.undo(&id, json!({})).await;
+        p = p.restarted(dir.path());
+        let (_, before) = p.call("GET", "decisions", None).await;
+        let (status, said) = p.send(sent.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{said}");
+        assert_eq!(said["code"], "already_taken_back", "{said}");
+        let message = said["message"].as_str().unwrap();
+        assert!(message.contains("taken back before"), "{message}");
+        let (_, after) = p.call("GET", "decisions", None).await;
+        assert_eq!(before["decisions"], after["decisions"]);
+        assert_eq!(p.stands().await, [Value::Null, Value::Null, Value::Null]);
+
+        sent["decided_at"] = json!(format!("2026-11-03T09:0{n}:30Z"));
+        let again = p.taken(sent).await;
+        assert!(!p.stands().await[0].is_null(), "decided again it stands");
+        p.undo(&again, json!({})).await;
+    }
+}
+
+/// What the server says of a group that is gone and of a decision that is gone is for a reviewer.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refusal_names_no_part_of_the_program() {
+    let p = Project::new();
+    let (_, group) = p
+        .send(p.window().await.decide_all("sub:X/0", "confirmed", "all"))
+        .await;
+    let apply = "decisions/dec-000002/apply-to-kept";
+    let (_, apply) = p.call("POST", apply, Some(json!({ "seen": [] }))).await;
+    assert_eq!(
+        group["message"],
+        "This group is not in the latest inspection."
+    );
+    assert_eq!(apply["message"], "This decision is not there any more.");
 }
 
 /// The server restarts between two requests: what a window saw is still compared with what is
@@ -571,6 +630,41 @@ async fn a_late_decision_on_a_row_that_moved_is_never_dropped_without_a_word() {
         let mut named = blind;
         named["replaces"] = row["stale_decision"]["id"].clone();
         p.taken(named).await;
+    }
+}
+
+/// The late decision and one on the row it moved to arrive at the same moment. Whichever is first,
+/// the other one is refused or names it: never do both stand with one of them on no screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(process_env)]
+async fn a_late_decision_and_one_on_the_row_it_moved_to_never_pass_each_other() {
+    for turn in 0..40 {
+        let mut p = Project::new();
+        let run = p.state.inspections().latest(&p.id).unwrap().id;
+        let mut late = p.window().await.decide("src/a.rs", "confirmed", "");
+        late["run_id"] = json!(run);
+        p.inspect(moved_rows(), "2026-11-03T10:00:00Z");
+        let now = p.window().await;
+        let new = match turn % 2 {
+            0 => now.decide("src/a.rs", "ignored", "accepted"),
+            _ => now.decide_all(&p.group, "ignored", "accepted"),
+        };
+        let send = |body: Value| {
+            let (app, id) = (p.app.clone(), p.id.clone());
+            tokio::spawn(async move {
+                let req = Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/projects/{id}/decisions"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                app.oneshot(req).await.unwrap().status()
+            })
+        };
+        let (late, new) = (send(late), send(new));
+        let answers = [late.await.unwrap(), new.await.unwrap()];
+        let taken = answers.iter().filter(|s| **s == StatusCode::OK).count();
+        assert_eq!(taken, 1, "turn {turn}: {answers:?}");
     }
 }
 
