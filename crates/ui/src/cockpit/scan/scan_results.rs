@@ -169,17 +169,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let loading_count = use_context::<crate::loading::LoadingCount>();
     // "Run what remains": the plan is fetched first and shown with its estimate; confirming
     // starts the resume job and polls it with the Bombe held for the whole run.
-    let mut resume_plan_shown = use_signal(|| Option::<ResumePlanView>::None);
+    // The screen above holds the plan, which its own button may have asked for.
+    let own_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
+    let mut resume_plan_shown = try_use_context::<ResumePlanShown>().map_or(own_plan, |p| p.0);
     let on_plan = EventHandler::new(move |run_id: String| {
         spawn(async move {
-            match resume_plan(&run_id).await {
-                Ok(plan) => resume_plan_shown.set(Some(plan)),
-                Err(why) => resume_plan_shown.set(Some(ResumePlanView {
-                    text: String::new(),
-                    refusal: Some(why),
-                    ..ResumePlanView::default()
-                })),
-            }
+            let plan = resume_plan_or_why(&run_id).await;
+            resume_plan_shown.set(Some((run_id, plan)));
         });
     });
     // The cost panel: the run's checkpoint from the polled job, and where the operator stands on
@@ -2382,7 +2378,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     failed_passes: audited.as_ref().map(|a| a.failed_passes.clone()).unwrap_or_default(),
                     compact: false,
                     run_id: audited.as_ref().and_then(|a| a.run_id.clone()),
-                    plan: resume_plan_shown(),
+                    plan: resume_plan_shown()
+                        .filter(|(id, _)| audited.as_ref().is_some_and(|a| a.run_id.as_ref() == Some(id)))
+                        .map(|(_, plan)| plan),
                     busy: is_running(),
                     on_plan: Some(on_plan),
                     on_resume: Some(on_resume),
