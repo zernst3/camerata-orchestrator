@@ -3549,11 +3549,17 @@ window.T = {
   verdict: () => window.T.pressed ? 'landed'
     : window.T.blocked ? 'blocked:' + window.T.blocked
     : (window.T.lastVerdict || 'none'),
+  // Scroll to `e` as a person does. The app keeps an opened review at its table until the person
+  // does something: a scroll by script alone is taken back, under the press that follows it.
+  bring: (e) => {
+    e.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    e.scrollIntoView({ block: 'center' });
+  },
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     // A reviewer's press lands in a region that already has focus (they tabbed in or clicked
     // before). Give the region focus first, so the page does not re-draw between the press and
@@ -3570,7 +3576,7 @@ window.T = {
     const e = [...document.querySelectorAll(sel)].find(
       (x) => (x.textContent || '').trim() === text);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     return true;
   },
@@ -3580,7 +3586,7 @@ window.T = {
     const r = window.T.find(row, text);
     const e = r && r.querySelector(inner);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     const region = e.closest('[tabindex]');
     if (region && document.activeElement !== region) region.focus();

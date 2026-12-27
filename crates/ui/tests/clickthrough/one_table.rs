@@ -645,7 +645,7 @@ fn a_button_stays_under_the_pointer_and_the_lines_that_come_in_say_what_they_cou
     }
     // In the middle of the window first, so that the press itself moves nothing.
     stack.js(&format!(
-        "document.querySelector({}).scrollIntoView({{ block: 'center' }})",
+        "T.bring(document.querySelector({}))",
         js_str(ESCALATED_CHIP)
     ));
     stack.wait_frames(20);
