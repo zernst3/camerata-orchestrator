@@ -37,7 +37,13 @@ their limits, and both the texts and the limits are the owner's decision:
 - `data_kept_together::the_three_rules_stay_short_enough_to_send_with_every_part`
 - `outside_services::the_eleven_rules_together_stay_short_enough_to_send_with_every_part`
 
-The two tests in `crates/cli/tests/` that waited for the cases of the six new rules have them now.
+A fifth test, `every_architecture_rule_of_the_library_is_proven_or_on_the_frozen_list` in
+`crates/cli/tests/arch_proof_apps.rs`, wants a planted case in a proof app for ARCH-DEPENDENCY-VERSIONS-FIXED-1 and
+ARCH-MESSAGE-RECIPIENT-FIXED-1, and nobody has written one. The cases under `prove-rule` don't count there. The list of
+rules without a case and the list of missing shapes are both at their highest allowed length, so it takes six cases for
+each of the two rules, or the owner allows a longer list.
+
+`crates/cli/tests/prove_rule_cases.rs`, which also waited for cases of the six new rules, has them now.
 
 **What the owner has to decide**
 
@@ -52,6 +58,7 @@ The two tests in `crates/cli/tests/` that waited for the cases of the six new ru
 3. ARCH-OBSERVABILITY-SILENT-FAILURE-1 stands among the work to do now, and so do its low findings, in the last tier.
    If only the medium ones should, that needs one more condition.
 4. The cuts and limits in [length-proposals.md](length-proposals.md).
+5. The two new architecture rules without a planted case in a proof app: write twelve cases or allow a longer list.
 
 ## How it is measured
 
