@@ -1,4 +1,65 @@
 Cloud review (room paths)
+Head: d7f13aea7ce0257a0ecf9a92bef74c111177c3fe
+VERDICT: APPROVE
+
+This is the second look, only at the one commit after `80740666f`. The must-fix is solved, and an inspection can run with it. The first review follows below, unchanged.
+
+# Second look
+
+## 1. Can an escalation or a disagreement still go missing?
+
+**Not in any form of the must-fix.** The reason with `outliers`, with `rank`, and the lists inside a rule group now turn the reply down. The rule gets its last try and is then a failed part with an incomplete run.
+
+I also put an escalation 200,000 times in a random spelling (`Reason`, `type`, `Data Loss`, `"rank": "1"` or null, as an object, a text, a list, one level deeper) at a random place of a reply. In the lists of a reply (`outliers`, `subgroups`, `members`, `disagreements`, a new field of a group) not one was lost, except for 42 in which a second random fault had also wiped the reason itself. What is left:
+
+| Form | Result | Told? |
+|---|---|---|
+| misspelled so that `escalat` is not in it (`escelations`, `must_see`, `priority`), holding only `[4]` or `{index, why}` | left out | flag at the rule, note |
+| the same names, holding a whole escalation | turned down | |
+| an outlier whose reason only resembles one: `auth_bypass`, `unauthenticated`, `secret_leak`, `hardcoded_secret`, `false_alarm`, `more_code` | left out | flag at the rule, note names the reason |
+| an escalation as JSON text inside `why`, or a list of plain texts there | whole: stays as prose. Unreadable: left out | flag, note |
+| any object or list as `why_business` or `why_technical` | the reply counts as whole and the field as empty | **no**, but that was so before this branch |
+| `escalation` as a top field, a text in `escalations`, an escalation among the disagreements | turned down | |
+
+An escalation or a disagreement about a site **whose group was left out** keeps its place in the queue: tried with both.
+
+These need two slips in one item, the wrong place and the wrong name, and the reviewer is now told at the rule. So none is a must-fix. See "Later" 1 for a cheap way to cover them all.
+
+## 2. Does it turn down too much?
+
+**Of the 15,907 replies, 1,765 (11%) are now turned down.** All of them hold the text `data_loss`, which my generator writes into fields at random. With a neutral text in its place it is **0 of 15,673**. No reply is newly read, and those read in both give the same. The fault seen in a real inspection, a group without `members`, is read in part as before. So are a missing `label`, `cause` or `summary`, members as texts or as `path:line`, and extra fields such as `id`, `count` or `effort`.
+
+**One kind is turned down for nothing.** A name of the list counts anywhere in a text that is not in a known prose field, and `injection` is an ordinary word. Read in part before, turned down now:
+
+- a group with `title`, `name`, `description` or `reason` in place of `label`, `cause` or `summary`, when the text says "SQL injection through string-built queries". The same fault with "Queries built from strings" is still read;
+- an extra field `note`, `fix` or `impact` with such words ("no data loss", "Secret exposure");
+- a member or `path` such as `src/injection.ts:4`;
+- the outlier reasons `no_injection` and `uses dependency injection`.
+
+A group with a `severity` or `real` of its own is turned down too, which the code does on purpose.
+
+It is the safe side: it costs a third call, and only if that reply has the same slip does the run count as incomplete, as it did before this branch. But it falls on the rules about injection, which most apps have. "Later" 2.
+
+## 3. The sentence in the app and the workbook
+
+**It stays out of the client package.** I put the flag on a rule and the note in the ledger, and built both packages. Neither the sentence, nor the internal name, nor the note is in the client's data, workbook or other files. (I did not read the PDF itself, only the data it is made from.) The internal package and the review screen show it in words. Reviewed again, the rule has the flag once, and none after a whole reply. "Some of its remarks on single places are missing" and "3 places stay as they were grouped before" are clear to a reviewer.
+
+## 4. No deny rule for a room below Claude Code's temp folder
+
+**Nothing is opened.** The rule only ever denied. Without it Claude Code allows its own scratch folder, and there `own_files.rs` judges as strictly as before: only a file this call made itself passes. The one effect is that such notes stay on the disk for a room in that place, which is not where the rooms of a normal run are. All other rooms keep both rules.
+
+## Tests
+
+11 deliberate breaks, the five that nobody noticed last time among them: all are noticed now. The tests of these files: 696 pass, and the one that wants a work folder outside `/tmp` fails here as before. `camerata-llm` and `camerata-api-types` pass, `cargo fmt --check` is clean. Not run: a real call of Claude Code, a Mac, clippy, the other crates, the tests with 30,000 sites.
+
+## Later
+
+1. **Name the site in the flag or the note.** When an outlier that is left out has a readable `index`, say which place it was about. That covers every spelling nobody thought of, and the list of names need not grow.
+2. **Let `injection` and the others count only in a text that looks like a name**, for example one without blanks, and treat `title`, `name`, `description`, `reason`, `note`, `fix` and `impact` of a *group* as prose. A real escalation there still has `rank`, or a reason that is the name alone.
+3. `why_business` and `why_technical` that hold no text could count as a field that can't be read. Older than this branch.
+
+# First review
+
 Head: 80740666fc6f5750d0c4c86e3312d48b217bafee
 VERDICT: CHANGES
 
