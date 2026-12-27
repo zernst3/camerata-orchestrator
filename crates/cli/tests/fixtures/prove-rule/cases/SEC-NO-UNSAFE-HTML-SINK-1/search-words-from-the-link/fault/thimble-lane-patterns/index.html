@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Find a pattern | Thimble Lane</title>
+  </head>
+  <body>
+    <h1>Thimble Lane pattern library</h1>
+    <nav id="shelves" aria-label="Shelves"></nav>
+    <p id="shelf-hint"></p>
+    <form id="search" role="search">
+      <label>Look for <input name="q" type="search" maxlength="120" /></label>
+      <button>Find</button>
+    </form>
+    <h2 id="headline" aria-live="polite"></h2>
+    <ul id="patterns"></ul>
+    <button id="more" hidden>Show more</button>
+    <p id="message" role="status"></p>
+    <script type="module" src="/web/search.ts"></script>
+  </body>
+</html>

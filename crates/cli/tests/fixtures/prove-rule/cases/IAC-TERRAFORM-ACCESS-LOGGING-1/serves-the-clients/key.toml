@@ -5,15 +5,15 @@ twin = "right"
 [[rule]]
 id = "IAC-TERRAFORM-ACCESS-LOGGING-1"
 
-# The rule's text calls the finding low only "When the configuration doesn't state its environment",
-# and its highest severity is medium. This one states production, so medium is what is left (see the
-# questions file of batch 07).
+# The rule's text: "It is medium for a stated production environment." The default tags and the key
+# of the state name production.
 [[case]]
 id = "production-requests-not-kept"
 rule = "IAC-TERRAFORM-ACCESS-LOGGING-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The application load balancer in front of the production portal faces the internet and has no access logs."
 places = [{ file = "juniper-client-portal/infra/main.tf", marker = "resource \"aws_lb\" \"portal\"", span = 8 }]
 twin = [{ file = "juniper-client-portal/infra/main.tf", marker = "  access_logs {", span = 5 }]

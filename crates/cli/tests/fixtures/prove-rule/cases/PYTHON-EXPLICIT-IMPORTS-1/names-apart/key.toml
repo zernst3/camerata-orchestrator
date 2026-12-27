@@ -5,15 +5,14 @@ twin = "right"
 [[rule]]
 id = "PYTHON-EXPLICIT-IMPORTS-1"
 
-# The rule's text: "It is a small fault of upkeep. It weighs more only where the code shows that an
-# imported name replaces another one that the file uses". The severities are named beside the limit in
-# the rule's file: "Medium is for the case that the code shows: an imported name replaces another one
-# that the file uses." No name is replaced here.
+# The rule's text: "It is low, and medium only where the code shows that an imported name replaces another
+# one that the file uses". No name is replaced here.
 [[case]]
 id = "freight-names-out-of-nowhere"
 rule = "PYTHON-EXPLICIT-IMPORTS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "An ordinary module takes everything from the freight module and uses four of the names. None of them hides another one."
 places = [{ file = "halyard-flags/flagquotes/quotes.py", marker = "from .freight import *" }]

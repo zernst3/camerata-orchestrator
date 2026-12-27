@@ -290,7 +290,13 @@ pub(super) fn carry_words(row: &mut Finding, source: &Finding) {
         };
         row.detail = format!("{}{between}{explanation}", row.detail.trim_end());
     }
+    // The engine's own row at a place that is always wrong waits because nobody looked at the place.
+    // The check did, so that is no reason for the row that is left.
+    let was_only_counted = crate::conventions::is_wrong_way_row(source);
     for key in REVIEWER_WORDS_CAPTURES {
+        if was_only_counted && *key == FINDER_UNSURE_WHY_CAPTURE {
+            continue;
+        }
         if let Some(said) = source.captures.get(*key) {
             row.captures
                 .entry((*key).to_string())

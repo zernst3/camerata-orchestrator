@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isScheduledCall } from "@/lib/cron";
 import { env } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/email";
@@ -10,7 +11,7 @@ type OutboxMessage = { id: number; kind: string; payload: Record<string, string>
 const MAX_ATTEMPTS = 5;
 
 export async function GET(request: Request) {
-  if (request.headers.get("authorization") !== `Bearer ${env.CRON_SECRET}`) {
+  if (!isScheduledCall(request, env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

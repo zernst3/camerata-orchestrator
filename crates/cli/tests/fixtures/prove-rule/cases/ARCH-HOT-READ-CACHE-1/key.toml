@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-HOT-READ-CACHE-1"
 
-# The rule's text names a severity only for the page that shows an old state for minutes after a save. For
-# an entry that nothing ever renews it names none, so none is expected here
-# (docs/design/rule-case-questions-batch-11.md).
+# The rule's text: "It is low when a person sees their own change only after some minutes because
+# nothing clears the entry, medium when an old answer stays for good, and high when a right that was
+# taken away goes on working." Nothing ever renews this entry.
 [[case]]
 id = "price-list-kept-for-good"
 rule = "ARCH-HOT-READ-CACHE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The price list has no expiry, and the route that changes a price doesn't clear it. Customers see the old price until someone empties Redis."
 places = [
     { file = "hollin-timber-yard/src/app.ts", marker = "async function priceList(): Promise<string> {", span = 12 },

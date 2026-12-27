@@ -3,7 +3,7 @@
 //! reader, so one fact has one owner (G7).
 
 use super::{firestore, of, rows, run};
-use crate::arch_checker::{ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM};
+use crate::arch_checker::{ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH, SEVERITY_MEDIUM};
 use crate::firebase::RULE_AUTH_ONLY;
 
 #[test]
@@ -132,4 +132,17 @@ fn auth_only_create_alone_is_not_a_finding() {
         "    match /posts/{p} { allow create: if request.auth != null; }",
     ));
     assert!(of(&all, RULE_AUTH_ONLY).is_empty(), "{all:#?}");
+}
+
+/// Anyone can create an account, so a collection that gives rights is as good as open.
+#[test]
+fn auth_only_write_on_a_collection_that_gives_rights_is_critical() {
+    for path in ["/administrators/{uid}", "/orgs/{org}/permissions/{uid}"] {
+        let all = run(&firestore(&format!(
+            "    match {path} {{ allow write: if request.auth != null; }}"
+        )));
+        let f = of(&all, RULE_AUTH_ONLY);
+        assert_eq!(f.len(), 1, "{path}: {f:#?}");
+        assert_eq!(f[0].severity, SEVERITY_CRITICAL, "{path}");
+    }
 }

@@ -6,8 +6,9 @@ twin = "right"
 id = "UI-AUTH-TOKEN-STORAGE-1"
 
 # The rule's text: every session identifier "goes to the browser only through a Set-Cookie response
-# header with HttpOnly (so that no script on the page can read the value)", and "Breaking this is high
-# severity, because any script that gets into the page can then use the login or the key elsewhere."
+# header with HttpOnly (so that no script on the page can read the value)", and "Breaking this is
+# high severity, and critical for a secret key that opens all data or moves money". Here it is the
+# login of one member.
 [[case]]
 id = "session-cookie-without-httponly"
 rule = "UI-AUTH-TOKEN-STORAGE-1"

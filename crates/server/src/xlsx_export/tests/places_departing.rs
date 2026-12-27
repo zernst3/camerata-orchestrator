@@ -92,8 +92,8 @@ fn the_places_a_row_names_beyond_its_own_are_added() {
 
 /// A place that uses another way the rule accepts has no row when only the rule's default speaks
 /// against it. The sentence on the convention still says that it is there, and counts nothing else:
-/// not a place whose row a reviewer ruled out, and not one that could not be checked or is always
-/// wrong.
+/// not a place whose row a reviewer ruled out, not one that could not be checked or is always wrong,
+/// and not one that is listed under the default too.
 #[test]
 fn the_note_on_a_default_counts_the_places_that_use_another_accepted_way() {
     use camerata_api_types::audit::{
@@ -117,16 +117,16 @@ fn the_note_on_a_default_counts_the_places_that_use_another_accepted_way() {
         rule_id: RULE.into(),
         options: vec![
             way("default", false, 3, vec![place(1, true)]),
-            // One of the listed places could not be checked and has a row that says so, and one
-            // has a row of its own.
+            // One of the listed places could not be checked and has a row that says so, one has a
+            // row of its own, and one is listed under the default as well.
             way(
                 "other",
                 false,
-                others + 2,
+                others + 3,
                 (others > 0)
                     .then(|| place(2, true))
                     .into_iter()
-                    .chain([place(3, false), place(9, true)])
+                    .chain([place(3, false), place(9, true), place(1, true)])
                     .collect(),
             ),
             // One place that is always wrong has its row, the other could not be checked.

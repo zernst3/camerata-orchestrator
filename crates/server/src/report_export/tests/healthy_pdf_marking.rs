@@ -1727,18 +1727,18 @@ fn r2_medium_cors_finding_lands_in_plan_not_do_now() {
 // by the owner's own framing, so it must be capped structurally — a finding from this
 // class must NEVER occupy an action bucket (do_now/do_next/plan) on its own, regardless of
 // what severity is PROPOSED for it (by a model, by the D5 floor, by anything). The two
-// tests below are the bidirectional pin the task calls for: the gate fires for every
-// ARCH-OBSERVABILITY-* id at every proposed severity (including critical), and a genuine,
+// tests below are the bidirectional pin the task calls for: the gate fires for every rule on how
+// an app logs at every proposed severity (including critical), and a genuine,
 // non-observability rule id at the SAME proposed severities reaches its normal action
 // bucket unchanged — proving this is a rule-IDENTITY gate, not a global neutering of high/
 // critical severities.
 
-/// Every `ARCH-OBSERVABILITY-*` rule, at every severity band a model could possibly
+/// Every rule on how an app logs, at every severity band a model could possibly
 /// propose (including critical), routes to `"informational"` — never an action bucket.
 #[test]
 fn observability_convention_class_never_reaches_an_action_bucket_at_any_proposed_severity() {
     for rule_id in [
-        "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
+        "ARCH-OBSERVABILITY-LOG-LEVELS-1",
         "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1",
         "ARCH-OBSERVABILITY-CORRELATION-ID-1",
     ] {
@@ -1766,6 +1766,37 @@ fn observability_convention_class_never_reaches_an_action_bucket_at_any_proposed
                      action bucket, got {bucket}"
             );
         }
+    }
+}
+
+/// A dropped error is no matter of logging habits: a lost save, payment or deletion is medium by the
+/// rule's text and stands with the work to do, and so does every other fault of the rule, at low
+/// (owner's decision of December 25, 2026). A higher proposal ends at the rule's own limit.
+#[tokio::test]
+async fn a_silent_failure_keeps_medium_and_stands_with_the_work_to_do() {
+    const RULE: &str = "ARCH-OBSERVABILITY-SILENT-FAILURE-1";
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    for (proposed, expected) in [
+        ("critical", "medium"),
+        ("high", "medium"),
+        ("medium", "medium"),
+        ("low", "low"),
+    ] {
+        let row = finding(RULE, "a.rs", 1, proposed);
+        let row = crate::ai_audit::apply_severity_ceiling_rules(vec![row]).remove(0);
+        let severity = crate::severity_bounds::bounded_severity(&row, Some(&corpus));
+        assert_eq!(severity, expected, "proposed {proposed}");
+        let bucket = effective_bucket(
+            &row,
+            Disposition::Unresolved,
+            &severity,
+            Some(&corpus),
+            100,
+            None,
+        );
+        assert_eq!(bucket, "plan", "proposed {proposed}");
     }
 }
 
@@ -1812,14 +1843,14 @@ fn non_observability_rule_still_reaches_its_action_bucket_at_matching_proposed_s
 }
 
 /// End-to-end at the `ai_audit` calibration-pipeline level: `apply_severity_ceiling_rules`
-/// (D8) forces an ARCH-OBSERVABILITY-* finding's severity to exactly `"low"` regardless of
+/// (D8) forces the severity of a finding about how an app logs to exactly `"low"` regardless of
 /// whatever severity it carried going in — including a model proposing critical — never
 /// raising OR lowering any OTHER rule's severity in the same pass.
 #[test]
 fn d8_ceiling_forces_observability_findings_to_low_regardless_of_input_severity() {
     for input_severity in ["critical", "high", "medium", "info"] {
         let f = finding(
-            "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
+            "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1",
             "a.rs",
             1,
             input_severity,

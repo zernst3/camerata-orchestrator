@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-STRUCTURED-ERRORS-1"
 
-# The rule's text: "It is high when a payment or an order is lost for good that way. It is medium when
-# the app then does the wrong thing and low when only a text on the screen is wrong." Here nothing is
+# The rule's text: "It is medium when the app then does the wrong thing or a wrong text leads a
+# person to pay or order twice, and low when only a text on the screen is wrong." Here nothing is
 # saved and the page says so, only with the wrong advice.
 [[case]]
 id = "sold-out-reported-as-a-server-failure"
 rule = "ARCH-STRUCTURED-ERRORS-1"
 expect = "finding"
 shape = "across parts"
+lowest_severity = "low"
 highest_severity = "low"
 note = "A day without enough loaves is answered with 500. The page goes by the status and asks the guest to try again later in place of choosing another day or another loaf."
 places = [

@@ -83,8 +83,8 @@ use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
 use crate::ai_app::inventory::Runtime;
 use crate::arch_checker::{
-    matches_any_glob, ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH,
-    SEVERITY_INFO,
+    matches_any_glob, ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL,
+    SEVERITY_HIGH, SEVERITY_INFO,
 };
 use crate::extract::paths::is_test_path;
 
@@ -845,6 +845,9 @@ fn not_assessed(path: &str, line: usize, message: String) -> ArchViolation {
     }
 }
 
+/// An asserted row: the key ships to whoever loads the page. That is critical, because anyone can
+/// load a public site, also its pages behind a login when anyone can create an account. The files
+/// seldom show that the team creates the accounts itself, the one case the rule rates high.
 fn violation(path: &str, line: usize, message: String) -> ArchViolation {
     ArchViolation {
         grade: ViolationGrade::Defect,
@@ -853,14 +856,16 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
         line,
         object: None,
         message,
-        severity: SEVERITY_HIGH,
+        severity: SEVERITY_CRITICAL,
     }
 }
 
-/// A row held for a person.
+/// A row held for a person. It stays at high, the rule's lowest: whose key it is, or whether it is
+/// one at all, isn't shown.
 fn held(path: &str, line: usize, message: String) -> ArchViolation {
     ArchViolation {
         grade: ViolationGrade::Review,
+        severity: SEVERITY_HIGH,
         ..violation(path, line, message)
     }
 }

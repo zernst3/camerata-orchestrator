@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
 
-# The rule's text names no severity.
+# The rule's text: "A computed property that changes something is medium, a costly method is low." This is
+# the costly method.
 [[case]]
 id = "all-members-sorted-on-every-key"
 rule = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
 note = "The template calls a method without arguments that filters and sorts all members of the club. It runs again on each key in the note and in the number of people on board."
 places = [
     { file = "halyard-regatta/src/EntryDesk.vue", marker = "function matching(): Member[] {", span = 7 },

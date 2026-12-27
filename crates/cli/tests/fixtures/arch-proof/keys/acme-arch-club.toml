@@ -124,6 +124,16 @@ id = "ARCH-WORKFLOW-ONE-PATH-1"
 story = 1663
 severity = ["low", "high"]
 
+[[rule]]
+id = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+story = 1663
+severity = ["medium", "medium"]
+
+[[rule]]
+id = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+story = 1663
+severity = ["medium", "high"]
+
 [[case]]
 id = "club-by-phone-column"
 rule = "ARCH-APP-DATABASE-AGREE-1"
@@ -131,7 +141,7 @@ expect = "finding"
 shape = "plain"
 note = "The desk's search reads the column mobile. The migrations have only phone."
 places = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, mobile from members" }]
-twin = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, phone from members where phone like" }]
+twin = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, phone from members where reverse(phone) like" }]
 
 [[case]]
 id = "club-court-slot-column"
@@ -1160,3 +1170,68 @@ rule = "ARCH-APP-SERVER-AGREE-1"
 expect = "no finding"
 note = "The page listens to a route that exists under the same name."
 places = [{ file = "apps/web/src/pages/LiveScores.tsx", marker = "new EventSource(\"/api/live/scores\")" }]
+
+# ── Versions of packages, and who gets a message ───────────────────────────────────────────
+
+[[case]]
+id = "club-ranges-in-the-containers"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "finding"
+shape = "across parts"
+note = "The manifest of the server holds ranges, both containers run npm install, and the workspace has no lock file."
+places = [
+  { file = "services/api/package.json", marker = "\"express\": \"^5.0.1\"," },
+  { file = "deploy/api/Dockerfile", marker = "RUN npm install && npm run build" },
+  { file = "deploy/worker/Dockerfile", marker = "RUN npm install && npm run build" },
+]
+twin = [{ file = "deploy/api/Dockerfile", marker = "RUN npm ci && npm run build" }]
+
+[[case]]
+id = "club-sign-at-the-door"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "finding"
+shape = "long file"
+note = "One of many forms of the office page loads the writer of the code from an address with no version."
+places = [{ file = "apps/web/src/pages/office/House.tsx", marker = "const CODE_WRITER: string = \"https://esm.sh/qrcode\";" }]
+twin = [{ file = "apps/web/src/pages/office/House.tsx", marker = "const CODE_WRITER: string = \"https://esm.sh/qrcode@1.5.4\";" }]
+
+[[case]]
+id = "club-tell-about-a-coach"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "finding"
+shape = "behind a helper"
+note = "passAlong takes the address, the heading and the text from the request. Every member may call it, and anybody can join."
+places = [
+  { file = "services/api/src/lib/pass-along.ts", marker = "await queueMail({ to, subject, body: words });" },
+  { file = "services/api/src/routes/coaches.ts", marker = "await passAlong(req.body);" },
+]
+twin = [{ file = "services/api/src/lib/pass-along.ts", marker = "await queueMail({ to, subject: `A tip from Acme Club: ${page.title}`, body: `See ${config.SITE_URL}${page.path}.` });" }]
+
+[[case]]
+id = "club-letter-from-the-page"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "finding"
+shape = "across parts"
+note = "The page puts the same letter together each time, and the server sends whatever arrives, to whatever address."
+places = [
+  { file = "services/api/src/routes/bookings.ts", marker = "await queueMail(letter);" },
+  { file = "apps/web/src/components/BringFriend.tsx", marker = "await api.post(`/bookings/${booking.id}/friend`, {" },
+]
+twin = [{ file = "services/api/src/routes/bookings.ts", marker = "subject: `Will you come along to ${course.title}?`," }]
+
+[[case]]
+id = "club-words-with-the-invitation"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "The payer's own words stand above the sentence of the club, and nothing counts the invitations."
+places = [{ file = "services/api/src/routes/families.ts", marker = "body: `${wish.words}\\n\\nSign in and open the page My family to say yes or no.`," }]
+twin = [{ file = "services/api/src/routes/families.ts", marker = "body: \"Sign in and open the page My family to say yes or no.\"," }]
+
+[[case]]
+id = "club-quiet-course-mail"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "no finding"
+note = "Only the office and the coaches write this mail, and it goes to the people of the course."
+places = [{ file = "services/api/src/routes/office.ts", marker = "for (const { email } of people.rows) await queueMail({ to: email, subject, body }, tx);" }]

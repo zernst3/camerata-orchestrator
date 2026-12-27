@@ -1,0 +1,42 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // The stack on your own machine: `npm run stack` starts it. What is different on the live project
+  // stands under "remotes" and gets there with `npm run settings:push`.
+  "project_id": "gorsefield-apple-press",
+  "api": {
+    "enabled": true,
+    "port": 54321,
+    "schemas": ["public"],
+    "max_rows": 200
+  },
+  "db": {
+    "port": 54322,
+    "major_version": 17
+  },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://127.0.0.1:5173",
+    "additional_redirect_urls": ["http://127.0.0.1:5173/new-password"],
+    "jwt_expiry": 3600,
+    "enable_signup": true,
+    "minimum_password_length": 6,
+    "password_requirements": "",
+    "email": {
+      "enable_signup": true,
+      "enable_confirmations": true,
+      "double_confirm_changes": true,
+      "otp_expiry": 3600
+    }
+  },
+  "remotes": {
+    "production": {
+      "project_id": "wqkzrmhtyxvbnplcaeju",
+      "auth": {
+        "site_url": "https://press.gorsefield.example",
+        "additional_redirect_urls": ["https://press.gorsefield.example/new-password"],
+        "minimum_password_length": 7,
+        "password_requirements": "letters_digits"
+      }
+    }
+  }
+}

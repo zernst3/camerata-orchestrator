@@ -1,6 +1,6 @@
 "use strict";
 
-const { checkIn, daysLeft, refundCents, sellPass } = require("../src/passes");
+const { countVisit, daysLeft, refundCents, sellPass } = require("../src/passes");
 
 function passWith(changes) {
   return {
@@ -38,29 +38,29 @@ describe("sellPass", () => {
   });
 });
 
-describe("checkIn", () => {
+describe("countVisit", () => {
   test("takes one entry off the pass", () => {
     const pass = passWith({ entries: 7 });
 
-    const visit = checkIn(pass);
+    const visit = countVisit(pass);
 
-    expect(visit).toEqual({ open: true, pass: { ...pass, entries: 6 } });
+    expect(visit).toEqual({ covered: true, pass: { ...pass, entries: 6 } });
   });
 
   test("refuses a pass from the moment it runs out", () => {
     jest.useFakeTimers({ now: new Date("2028-09-29T16:20:00Z") });
 
-    const visit = checkIn(passWith({ entries: 3 }));
+    const visit = countVisit(passWith({ entries: 3 }));
 
-    expect(visit).toEqual({ open: false, reason: "run out" });
+    expect(visit).toEqual({ covered: false, reason: "run out" });
   });
 
   test("refuses a pass whose entries are used up", () => {
     jest.useFakeTimers({ now: new Date("2027-12-01T10:00:00Z") });
 
-    const visit = checkIn(passWith({ entries: 0 }));
+    const visit = countVisit(passWith({ entries: 0 }));
 
-    expect(visit).toEqual({ open: false, reason: "no entries left" });
+    expect(visit).toEqual({ covered: false, reason: "no entries left" });
   });
 });
 

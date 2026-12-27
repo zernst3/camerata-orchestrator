@@ -5,11 +5,16 @@ twin = "right"
 [[rule]]
 id = "UI-UTC-DATES-1"
 
+# The rule's text: "A plain date is moved by a time zone: `new
+# Date('2000-05-01').toLocaleDateString()` shows April 30 to everyone west of Greenwich." and "These
+# three faults are medium."
 [[case]]
 id = "due-day-read-on-the-local-clock"
 rule = "UI-UTC-DATES-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The day a vaccination is due is a plain date. It is read as midnight UTC and shown on the clock of the browser, so a clinic in the United States sees the day before."
 places = [{ file = "foxglove-vets-desk/src/PatientPage.tsx", marker = "{new Date(shot.dueOn).toLocaleDateString(", span = 3 }]
 twin = [{ file = "foxglove-vets-desk/src/PatientPage.tsx", marker = "timeZone: \"UTC\"," }]

@@ -1,5 +1,6 @@
 /** A database connection inside a transaction. */
 export interface Tx {
+  // `any` as in pg: only the text of a query says which columns come back.
   query(sql: string, params?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
 }
 

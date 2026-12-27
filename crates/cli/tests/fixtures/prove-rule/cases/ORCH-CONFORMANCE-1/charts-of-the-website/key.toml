@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ORCH-CONFORMANCE-1"
+
+# The rule's text: "The fault is a workflow or a script in the repository that lets an agent change
+# the code and then pushes to the main branch or merges by itself, with none of these in between". A
+# job with neither a check nor a person belongs to ORCH-PREREVIEW-1 alone "where that rule is in
+# your list". This rule is proven alone, so it is reported here. It is low when the agent "can
+# change only what never goes live" and "medium otherwise". The charts are on the website, which is
+# built from the main branch.
+[[case]]
+id = "nightly-edit-pushed-unseen"
+rule = "ORCH-CONFORMANCE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Every night an agent rewrites one file, and the job pushes the result to the main branch with no type check, no test and nobody to read it."
+places = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "  older-charts:", span = 32 }]
+twin = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "          npm run check", span = 2 }]
+
+[[case]]
+id = "new-chart-read-by-ottilie"
+rule = "ORCH-CONFORMANCE-1"
+expect = "no finding"
+note = "The same agent writes a new file here, but the job opens a pull request for a person to read."
+places = [{ file = "wickerby-weather/.github/workflows/night.yml", marker = "git switch --create", span = 6 }]

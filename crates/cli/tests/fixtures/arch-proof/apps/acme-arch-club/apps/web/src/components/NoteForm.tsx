@@ -7,6 +7,7 @@ export function NoteForm({ bookingId, note, onClose }: { bookingId: string; note
   const [text, setText] = useState(note);
   const [saved, setSaved] = useState(false);
   const save = useAction(async () => {
+    setSaved(false);
     await fetch(`/api/bookings/${bookingId}/note`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

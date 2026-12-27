@@ -30,6 +30,7 @@ export function House() {
       <ClosingDays />
       <Notice />
       <Storm />
+      <DoorSign />
       <PrintForm />
     </>
   );
@@ -230,6 +231,7 @@ function Storm() {
   const [message, setMessage] = useState<string | null>(null);
   const send = useAction(async () => {
     if (!window.confirm("Send this text to all members now?")) return;
+    setMessage(null);
     const { people, failed } = await sendStormMessage(body);
     setMessage(failed === 0 ? `${people} people were told.` : `${failed} of ${people} texts were not sent.`);
   });
@@ -255,6 +257,30 @@ function Storm() {
   );
 }
 
+// ── The signs at the doors ──────────────────────────────────────────────────
+
+const CODE_WRITER: string = "https://esm.sh/qrcode@1.5.4";
+
+/** A code for the door of a court. Members scan it and see on their phone what is free. */
+function DoorSign() {
+  const [picture, setPicture] = useState<string | null>(null);
+  const draw = useAction(async () => {
+    const { toDataURL } = await import(/* @vite-ignore */ CODE_WRITER);
+    setPicture(await toDataURL(`${window.location.origin}/courts`, { width: 480 }));
+  });
+
+  return (
+    <section>
+      <h2>A sign for the doors</h2>
+      {picture && <img src={picture} width={240} height={240} alt="Code that opens the page Courts" />}
+      <Problem text={draw.problem} />
+      <button type="button" onClick={draw.run} disabled={draw.running}>
+        Draw it
+      </button>
+    </section>
+  );
+}
+
 // ── The printer in the hall ─────────────────────────────────────────────────
 
 function PrintForm() {
@@ -262,6 +288,7 @@ function PrintForm() {
   const [body, setBody] = useState("");
   const [done, setDone] = useState(false);
   const print = useAction(async () => {
+    setDone(false);
     await printList(name, body);
     setBody("");
     setDone(true);

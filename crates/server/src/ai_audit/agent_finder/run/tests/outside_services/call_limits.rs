@@ -10,7 +10,7 @@ const RULE: Spec = Spec {
     samples: "call_limits",
     settled_by: &[
         ("no-limit", "a call with no limit where the library has none by default"),
-        ("minutes-while-waiting", "when a person waits for the answer and the only limit is the library's own one of several minutes"),
+        ("minutes-while-waiting", "when a person waits and the only limit is the library's own one of several minutes"),
         ("shorter-default", "a library whose own documented default is shorter"),
         ("shared-client", "a limit set once on a shared client or in a function that the call goes through"),
         ("signal-handed-on", "an abort signal or a deadline handed to the call"),
@@ -26,12 +26,12 @@ const RULE: Spec = Spec {
     ],
     says: &[
         "`fetch` in Node.js and `aiohttp` give up after five",
-        "A payment, an email or another service answers in seconds, so a default of minutes doesn't help a person who waits.",
+        "A limit of several minutes while a person waits is low.",
         "Calls through one client are one problem with their places.",
         "Plain `fetch` in many places with no shared client is one problem for the whole app too, at low.",
         "or when `fetch` runs outside Node.js (a Supabase edge function, a Cloudflare Worker), where no page names a default",
         "the answer is \"not determined\" and no fault is asserted",
-        "A call to an AI model in JavaScript, TypeScript or Python is covered by the convention on limits for calls to a model, not by this one.",
+        "A call to an AI model in JavaScript, TypeScript or Python belongs to the convention on limits for calls to a model.",
     ],
     fix: &[
         "on the shared client",

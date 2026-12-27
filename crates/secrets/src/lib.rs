@@ -23,6 +23,7 @@ mod own_name;
 pub mod published;
 mod redact;
 mod shapes;
+mod state_path;
 mod twins;
 
 pub use detect::{

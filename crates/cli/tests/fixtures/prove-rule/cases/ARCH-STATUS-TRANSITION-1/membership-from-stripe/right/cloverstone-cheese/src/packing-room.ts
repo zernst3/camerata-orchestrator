@@ -60,7 +60,7 @@ app.use(secureHeaders());
 app.use(bodyLimit({ maxSize: 1024 * 1024 }));
 app.get("/healthz", (c) => c.json({ status: "ok" }));
 
-/** The club's box goes to every member whose subscription is active on the first of the month. */
+/** The word beside a member's name. The website makes the order for a club box from each paid invoice. */
 async function saveMembership(subscription: Stripe.Subscription) {
   await pool.query("UPDATE club_members SET status = $2, status_at = now() WHERE subscription = $1", [
     subscription.id,
@@ -104,12 +104,12 @@ app.post("/hooks/stripe", async (c) => {
 const team = new Hono<Team>();
 team.use(signedIn);
 
-/** Who gets this month's box. */
-team.get("/club/box-list", async (c) => {
+/** Who is in the club and what they like, for the talk at the counter. */
+team.get("/club/members", async (c) => {
   const after = z.uuid().optional().parse(c.req.query("after"));
-  const members = await pool.query<{ id: string; name: string; address: string; likes: string }>(
-    `SELECT id, name, address, likes FROM club_members
-      WHERE status = 'active' AND ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT 200`,
+  const members = await pool.query<{ id: string; name: string; likes: string; status: string }>(
+    `SELECT id, name, likes, status FROM club_members
+      WHERE $1::uuid IS NULL OR id > $1 ORDER BY id LIMIT 200`,
     [after ?? null],
   );
   return c.json({ members: members.rows, next: members.rows.at(-1)?.id ?? null });

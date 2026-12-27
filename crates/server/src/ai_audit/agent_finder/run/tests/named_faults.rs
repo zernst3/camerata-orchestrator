@@ -304,3 +304,70 @@ async fn a_kept_fault_is_in_the_full_text_check_no_more_than_any_cited_finding()
         }
     }
 }
+
+/// A problem filed under the library's own rule `id`, at a place that uses an accepted way beside
+/// the usual one, and what comes out of it.
+async fn filed_under(id: &str) -> Vec<Finding> {
+    let library = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("the library loads");
+    let rule = library.get_by_id(id).expect("the rule is in the library");
+    let mut accepted = rule
+        .options
+        .iter()
+        .filter(|o| crate::choice_rules::is_accepted(id, &o.id, o.violates));
+    let usual = accepted.next().expect("a way");
+    let other = accepted.next().expect("another way");
+    let seen = json!([
+        {"id": usual.id, "count": 3, "places": [place(3)]},
+        {"id": other.id, "count": 3, "places": [place(2)]}
+    ]);
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![at_line_2("low", OWN_LABEL)],
+        vec![],
+        vec![
+            json!({"rule": id, "answer": "problems", "problems": [1], "options": seen}),
+            answer_clean("SEC-TWO-1", "src/a.rs", 1),
+        ],
+    ));
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(rule.clone());
+    corpus.push(camerata_rules::bare_rule("SEC-TWO-1", "universal"));
+    let rules = [
+        AuditRule::new(
+            id,
+            crate::onboard::selection::library_default_directive(rule),
+        ),
+        AuditRule::new("SEC-TWO-1", "Check the caller."),
+    ];
+    run_with(&agent, &repo_files(), &rules, &corpus, &options())
+        .await
+        .0
+}
+
+async fn keeps_its_rule(id: &str) {
+    let rows = filed_under(id).await;
+    let row = the_problem(&rows).expect("the problem ships");
+    assert_eq!(row.rule_id, id, "{row:?}");
+    assert_eq!(row.severity, "low", "{row:?}");
+    assert!(row.captures.contains_key(FINDER_NAMED_FAULT_CAPTURE));
+}
+
+/// Its text says "Both are low" of a repeated load and of a failed load that looks like an empty list.
+#[tokio::test]
+async fn a_failed_load_that_looks_like_an_empty_list_keeps_its_rule() {
+    keeps_its_rule("UI-QUERY-LIBRARY-1").await;
+}
+
+/// Its text says "Report a mix as low".
+#[tokio::test]
+async fn a_mix_of_version_styles_keeps_its_rule() {
+    keeps_its_rule("ARCH-API-VERSIONING-1").await;
+}
+
+/// Its text says "The gap is low".
+#[tokio::test]
+async fn a_repository_with_no_security_scan_keeps_its_rule() {
+    keeps_its_rule("CICD-SEMGREP-SECURITY-SCAN-1").await;
+}

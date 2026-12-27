@@ -2277,18 +2277,18 @@ fn standard_note(
     } else {
         format!("{departing} places depart.")
     };
+    // Under a standard that nobody chose, a place that uses another way the rule accepts has no row
+    // of its own, so it is not among the departures: say that it is there.
+    let others = match others {
+        0 => String::new(),
+        1 => " 1 more place does it another way.".to_string(),
+        n => format!(" {n} more places do it another way."),
+    };
     match source {
         Some(StandardSource::Reviewer) => {
             format!("Convention set by the reviewer: {label}. {departs}")
         }
         Some(StandardSource::RuleDefault) => {
-            // A place that uses another way the rule accepts has no row of its own, so it is not
-            // among the departures: say that it is there.
-            let others = match others {
-                0 => String::new(),
-                1 => " 1 more place does it another way.".to_string(),
-                n => format!(" {n} more places do it another way."),
-            };
             format!("Convention taken from the rule's default: {label}. {departs}{others}")
         }
         Some(StandardSource::EarlierChoice) => {
@@ -2297,7 +2297,9 @@ fn standard_note(
             )
         }
         Some(StandardSource::MostCommon) => {
-            format!("Convention taken from the option most places follow: {label}. {departs}")
+            format!(
+                "Convention taken from the option most places follow: {label}. {departs}{others}"
+            )
         }
         _ => {
             // "N of M" counts the places of the standard's own option: a place of a third option,
@@ -2536,7 +2538,7 @@ fn build_convention_rows(
             let (rank, status, convention_label, patterns_in_use) = match &row.kind.0 {
                 Some(FindingKind::ConventionObserved(c)) => (
                     0u8,
-                    if c.other_places > 0 {
+                    if c.other_places + c.open_places > 0 {
                         CONVENTION_STATUS_FOLLOWED_MOSTLY.to_string()
                     } else if c.standard_source
                         == Some(camerata_api_types::audit::StandardSource::Reviewer)
@@ -5218,6 +5220,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             })),
             Some(FindingKind::NoConvention(NoConventionKind {
@@ -5285,6 +5288,7 @@ mod tests {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 0,
+                    open_places: 0,
                     checked_places: None,
                 }),
             ),
@@ -7476,6 +7480,7 @@ mod tests {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 0,
+                    open_places: 0,
                     checked_places: None,
                 }),
             ),
@@ -8522,6 +8527,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             }),
         );

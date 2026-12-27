@@ -5,15 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-READ-NEEDED-COLUMNS-1"
 
-# The rule's text: "It is medium when the column holds files, pictures or vectors, or whole documents
-# on a page that is opened often, and low otherwise." The same list as in the other case, with the
-# picture in place of the text.
+# The rule's text: "It is medium when the column holds files, pictures or vectors, or whole
+# documents on a page for customers or on the first page of the app, and low otherwise." The same
+# list as in the other case, with the picture in place of the text.
 [[case]]
 id = "insurance-list-with-the-pictures"
 rule = "ARCH-READ-NEEDED-COLUMNS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The list for the insurer loads the catalogue scan of 2 to 6 MB with each of 50 rows. The page never shows it."
 places = [
     { file = "tidewater-museum/collection/app.py", marker = "SELECT o.id, o.inventory_no, o.title", span = 12 },

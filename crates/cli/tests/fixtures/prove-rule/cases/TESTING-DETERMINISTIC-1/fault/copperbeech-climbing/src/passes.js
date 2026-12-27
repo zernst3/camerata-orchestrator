@@ -37,20 +37,20 @@ function daysLeft(pass, day) {
 }
 
 /**
- * Lets a member in at the door, or says why not. A pass with a number of entries comes back with
- * one entry less.
+ * Counts a visit, or says why the pass doesn't cover it. A pass with a number of entries comes back
+ * with one entry less. The desk lets people in either way and talks about the pass with them.
  */
-function checkIn(pass) {
+function countVisit(pass) {
   if (Date.parse(pass.validUntil) <= Date.now()) {
-    return { open: false, reason: "run out" };
+    return { covered: false, reason: "run out" };
   }
   if (pass.entries === null) {
-    return { open: true, pass };
+    return { covered: true, pass };
   }
   if (pass.entries < 1) {
-    return { open: false, reason: "no entries left" };
+    return { covered: false, reason: "no entries left" };
   }
-  return { open: true, pass: { ...pass, entries: pass.entries - 1 } };
+  return { covered: true, pass: { ...pass, entries: pass.entries - 1 } };
 }
 
 /**
@@ -65,4 +65,4 @@ function refundCents(pass, day) {
   return Math.max(0, Math.min(byDays, byEntries) - 500);
 }
 
-module.exports = { checkIn, daysLeft, refundCents, sellPass };
+module.exports = { countVisit, daysLeft, refundCents, sellPass };

@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-CURRENCY-CONSISTENCY-1"
 
-# The rule names one severity, its lowest one: `min_severity = "medium"`. It has no highest one and
-# doesn't say when it is more.
+# The rule's text: "It is high when the wrong sum is or will be charged, refunded, paid out or
+# stored as the amount that somebody owes or owns, and medium otherwise, such as when it is only
+# shown." Here Stripe charges it.
 [[case]]
 id = "yen-charged-a-hundred-times"
 rule = "ARCH-CURRENCY-CONSISTENCY-1"
 expect = "finding"
 shape = "behind a helper"
-lowest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "Price and shipping are multiplied by 100 whatever the currency is. The gallery in Kyoto sells in yen, so a print for 7,800 yen is charged as 780,000."
 places = [
     { file = "kestrel-and-reed/app/api/checkout/route.ts", marker = "/** Stripe takes whole numbers,", span = 4 },

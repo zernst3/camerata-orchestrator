@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
 
-# The rule's text: "It is critical when private data can be read or changed, or an administrator's work can
-# be done, without a login." The text names no other severity, so there is one case.
+# The rule's text: "It is critical when private data can be read or changed, or an administrator's
+# work can be done, without a login, and high otherwise, such as for a route that costs money for
+# each call."
 [[case]]
 id = "call-list-without-the-staff-guard"
 rule = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"

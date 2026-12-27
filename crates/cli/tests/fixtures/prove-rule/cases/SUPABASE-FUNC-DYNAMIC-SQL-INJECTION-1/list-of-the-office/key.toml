@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
 
-# The rule's text: "The fault is critical when visitors without an account can reach it, high or
-# critical when any signed-in user can, and medium when only the server can."
+# The rule's text: "The fault is critical when visitors without an account can reach it or when any
+# signed-in user can reach it in a SECURITY DEFINER function, high when any signed-in user can reach
+# it in another function, and medium when only the server can."
 [[case]]
 id = "town-of-the-office-joined-into-the-list"
 rule = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"

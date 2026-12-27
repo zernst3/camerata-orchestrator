@@ -1,7 +1,8 @@
 id = "AI-APP-NO-DANGEROUS-SETTINGS-1"
-version = 4
+version = 5
 title = "Settings for AI agents and models in the repository don't switch off protection or run code nobody checked"
 domain = "ai-app"
+extra_domains = ["agent-settings"]
 layer = "universal"
 enforcement = "structured"
 kind = "defect"

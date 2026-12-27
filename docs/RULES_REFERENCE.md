@@ -1230,7 +1230,7 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
 ### 3.25 `security`
 
 - **Type / default.** Boolean, absent -> `false`; anything but `true` or `false` stops the load.
-  139 of 494 rules on 2026-12-23. Write it only when it is true.
+  141 of 500 rules on 2026-12-26. Write it only when it is true.
 - **What it says.** The rule is about security: its fault lets somebody read, change or start what
   they must not.
 - **What the engine does with it.** A finding of a security rule leads when two rules report one
@@ -1594,7 +1594,7 @@ marked points.
      `req_w8_q4_contains_phrase_as_word_unit_contract` (`ai_audit.rs:10285`, table at
      `:10287-10299`), with a must-STILL-match table for the inflections at `:10301-10316`.
 4. D6/D7/D8 ceiling rules (`apply_severity_ceiling_rules`, `ai_audit.rs:1692, 1795`):
-   self-hedged confirmations capped low + held; CORS clamped to exactly medium
+   self-hedged confirmations capped low + held; CORS clamped to exactly medium unless the finding's own rule rates it
    (bidirectional); `ARCH-OBSERVABILITY-*` forced to exactly low BY RULE ID (gotcha 7).
 5. The violates-option splice enters here with its anchored `"high"`
    (`ai_audit.rs:6312, 7160-7178`).

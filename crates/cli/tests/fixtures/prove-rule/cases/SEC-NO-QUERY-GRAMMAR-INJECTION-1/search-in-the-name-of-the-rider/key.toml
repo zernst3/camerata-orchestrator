@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
 
-# The rule's text: "low when the other filters and Row Level Security already limit the rows to those the
-# user may see". The policy on the horses allows a rider exactly the rows that this search is for.
+# The rule's text: "low when it changes only the user's own result, because the other filters and
+# Row Level Security already limit the rows". The policy on the horses allows a rider exactly the
+# rows that this search is for.
 [[case]]
 id = "search-text-pasted-with-policies-behind-it"
 rule = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The search text is pasted into the or() string and can add a condition. The client works in the name of the rider, and the policies of the table limit the rows."
 places = [{ file = "harrowgate-livery/src/server.ts", marker = "app.get(\"/horses/search\"", span = 18 }]
