@@ -1006,6 +1006,8 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
         "A `javascript:` value makes it cross-site scripting as well.",
         "A `javascript:` address passes too and runs in the page.",
         "`javascript:alert(1)` passes too and runs in the page.",
+        "A link with `javascript:fetch('/me')` passes too.",
+        "JavaScript:location=1 passes too.",
         "The same parameter reaches the query, which is an SQL injection.",
         "The target can also hold code, so the page executes JavaScript of a stranger.",
     ] {

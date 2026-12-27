@@ -742,8 +742,6 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
     "execute javascript",
     "executes arbitrary",
     "execute arbitrary",
-    "javascript:",
-    "javascript:alert",
     "sql injection",
     "command injection",
     "code injection",
@@ -760,9 +758,11 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
 
 /// Whether `text` names an effect beside an open redirect that is worse than the redirect.
 pub(super) fn mentions_worse_effect_than_a_redirect(text: &str) -> bool {
-    WORSE_THAN_A_REDIRECT_PHRASES
-        .iter()
-        .any(|p| contains_phrase_as_word(text, p))
+    // Code follows the colon with no space, so this one is no word of its own.
+    text.contains("javascript:")
+        || WORSE_THAN_A_REDIRECT_PHRASES
+            .iter()
+            .any(|p| contains_phrase_as_word(text, p))
 }
 
 pub(super) fn mentions_open_redirect(text: &str) -> bool {

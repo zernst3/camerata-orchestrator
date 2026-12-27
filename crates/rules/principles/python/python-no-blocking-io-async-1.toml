@@ -1,5 +1,5 @@
 id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
-version = 8
+version = 9
 title = "An async function that serves requests doesn't block the event loop"
 domain = "python"
 layer = "language"
@@ -8,7 +8,9 @@ kind = "default_with_exceptions"
 inspectable = true
 # The text says high when one call or calculation can hold up the event loop for two seconds or more.
 # ARCH-NO-BLOCKING-IN-ASYNC-1, which covers the same problem in other languages and leaves Python to
-# this rule, ends at medium. Without the second limit a departure stops at medium here too.
+# this rule, ends at medium. Without `deviation_ceiling` a departure stops at medium here too. The text
+# names nothing below medium.
+min_severity = "medium"
 max_severity = "high"
 deviation_ceiling = "high"
 default = true

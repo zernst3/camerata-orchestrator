@@ -44,10 +44,15 @@
 12. A problem that was cited to several rules is filed under the one that makes it most severe, within the minimum and
     maximum of each. So a medium problem stays high under SUPABASE-AUTH-MFA-PRIVILEGED-1, whose minimum and maximum
     are both high, also when it was cited to a rule without limits.
-13. The owner's decisions 23-1 to 23-4 of December 27, 2026: ARCH-REQUEST-LIMITS-1 and PYTHON-NO-BLOCKING-IO-ASYNC-1
+13. The row that speaks for the whole app, because most of the code takes a way marked as a fault, is held for a person
+    when the rule's text names more than one severity. Nobody looked at how serious the places are. It stays in the
+    table and keeps its severity. Under a rule that names one severity or none it is as before.
+14. The owner's decisions 23-1 to 23-4 of December 27, 2026: ARCH-REQUEST-LIMITS-1 and PYTHON-NO-BLOCKING-IO-ASYNC-1
     can be high, SUPABASE-STORAGE-OBJECT-POLICY-1 can be critical, and SEC-NO-OPEN-REDIRECT-1 names medium and high.
     The fixed limit on open redirects (medium, or high with a token or a password) holds only for a finding with an id
     the AI made up. It lowers none that names a worse effect beside the redirect, such as cross-site scripting.
+    `javascript:` counts as one, also with code right behind the colon. PYTHON-NO-BLOCKING-IO-ASYNC-1 can't end below
+    medium any more, because its text names nothing lower.
 
 **Which tests are red**
 
@@ -70,7 +75,36 @@ None. The four tests on length that were red here pass with the shorter texts, a
 3. The proof apps hold about 760 KB of new lock files. A dependency scanner may report packages in them, such as
    `next` 15.1.3.
 4. When most of the code takes a way marked as a fault, the one row for the whole app is high, also under a rule whose
-   text names critical (`apply_alternative_decision` in `crates/server/src/ai_audit/routing.rs`).
+   text names critical (`apply_alternative_decision` in `crates/server/src/ai_audit/routing.rs`). A person sees it before
+   the client does, because every such rule but PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1 names other severities too.
+
+**Kept for the owner or the next round of rules**
+
+They come from the review of the four sentences (December 27, 2026). Nothing of this is changed yet. Where the reviewer
+proposed words, they stand here.
+
+1. **A maximum for SEC-SIGNIN-RETURN-ADDRESS-EXACT-1.** The rule has none, and its text names nothing above high. A plain
+   redirect filed there as critical stays critical. Proposal: `max_severity = "high"`.
+2. **"Without authentication" lifts an open redirect.** When the text of a redirect says so, the minimum for access
+   without a sign-in makes it high, although the rule says "An open redirect is medium". The same happens to fault four of
+   SUPABASE-STORAGE-OBJECT-POLICY-1. The minimum is an older decision of the owner. The question is which one holds.
+3. **Two severities for one case in PYTHON-NO-BLOCKING-IO-ASYNC-1.** The synchronous Supabase client stands under database
+   calls (medium) and is also a call to an outside service (high without a shorter timeout). Proposal: "a call through
+   the Supabase client to the app's own database counts as a database query".
+4. **Two severities for one case in SUPABASE-STORAGE-OBJECT-POLICY-1.** A SELECT policy over a whole public bucket is
+   fault four, medium. When invoices of single users lie in it, the new sentence says critical. Proposal, at the end of
+   fault four: "When the files are sensitive, the severity of fault two holds."
+5. **Reading by people without an account in SUPABASE-STORAGE-OBJECT-POLICY-1.** Fault one names INSERT, UPDATE, DELETE and
+   ALL only. Proposal, after "overwrite or delete it. High." in fault one: "When such a policy covers SELECT or ALL on a
+   private bucket whose files belong to single users or teams, people without an account can read them, which is high, or
+   critical when the files are sensitive as described under fault two."
+6. **Files that the code shows and that aren't sensitive.** Reading them has no severity in the same rule. The reviewer
+   would call it high, as before.
+7. **Account takeover beside a redirect.** Under an id the AI made up, a redirect that also says "Anybody can set a new
+   password for any member" ends at high, and one that says "A stranger takes over the account of any user" ends at
+   medium. Proposal: "account takeover", "takes over the account" and "set a new password" join the list of worse effects.
+8. **Rules of the customer's own under the limit on redirects.** Such a rule has a text that rates the fault too.
+   Proposal: leave it out of the limit, like a rule of the library.
 
 ## How it is measured
 

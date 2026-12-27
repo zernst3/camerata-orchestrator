@@ -20,6 +20,7 @@ logger = logging.getLogger("darkroom")
 
 LOCK_SECRET = os.environ["LOCK_SECRET"].encode()
 LOCK_MESSAGE_AGE = timedelta(minutes=5)
+LOCK_MESSAGE_BYTES = 1024
 FIRST_HOUR, LAST_HOUR = 9, 21
 BOOKING_DAYS = 28
 
@@ -158,8 +159,12 @@ def write_down_visit(message: DoorMessage) -> dict[str, Any] | None:
 
 @app.post("/door")
 async def door_opened(
-    request: Request, x_lock_signature: Annotated[str, Header()] = ""
+    request: Request,
+    content_length: Annotated[int | None, Header()] = None,
+    x_lock_signature: Annotated[str, Header()] = "",
 ) -> Response:
+    if content_length is None or content_length > LOCK_MESSAGE_BYTES:
+        raise HTTPException(413, "Longer than any message of the lock")
     body = await request.body()
     if not signed_by_the_lock(body, x_lock_signature):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed by the lock")

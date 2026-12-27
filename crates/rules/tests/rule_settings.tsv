@@ -316,7 +316,7 @@ PYTHON-FLASK-APP-FACTORY-1	decision	-	yes	-	-	-	*app-factory-plus-blueprints glo
 PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1	defect	yes	yes	medium	-	-	*decorator-or-before-request-hook !manual-check-in-route-body !no-auth-assumed-from-frontend
 PYTHON-FLASK-ERROR-HANDLERS-1	defect	-	yes	-	-	-	*registered-error-handlers !try-except-per-route !flask-default-error-pages
 PYTHON-NO-BARE-EXCEPT-1	default_with_exceptions	-	yes	-	-	high	*catch-specific !allow-broad-catch
-PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	-	high	high	*async-or-offload !blocking-in-async
+PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	medium	high	high	*async-or-offload !blocking-in-async
 PYTHON-TESTING-FILE-NAMING-1	decision_with_floor	-	yes	-	medium	-	*test-prefix-convention custom-naming !tests-that-are-never-collected
 PYTHON-TESTING-FIXTURES-CONFTEST-1	decision_with_floor	-	yes	-	medium	-	*fixtures-in-conftest setup-teardown-methods !module-globals
 PYTHON-TESTING-MOCK-BOUNDARIES-1	decision_with_floor	-	yes	-	medium	-	*patch-at-usage-namespace !patch-at-definition-site mock-internals
