@@ -1963,6 +1963,7 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         let kind = match note.kind {
             ToolNoteKind::DidNotRun => v::GAP_TOOL_NOTE,
             ToolNoteKind::LeftPlacesOut => v::GAP_PLACES_LEFT_OUT,
+            ToolNoteKind::NotFinished => v::GAP_CHECK_NOT_FINISHED,
             ToolNoteKind::Coverage => v::GAP_TOOL_COVERAGE,
         };
         push(kind, &note.text, "", "", "", "", "");
