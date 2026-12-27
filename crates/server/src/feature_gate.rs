@@ -56,20 +56,13 @@ pub fn part_of(path: &str) -> Option<Part> {
 }
 
 /// What the chat assistant is told about the parts that are off, or `None` when all are on. The
-/// comparisons of an app with its server and its database (#1776) are steps of an inspection and
+/// comparisons of two ends of an app (#1776, #1808) are steps of an inspection and
 /// nothing a user opens, so the assistant is told nothing about them and its text stays as it was.
 pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     let off: Vec<String> = Feature::ALL
         .into_iter()
         // Not parts of the app. The languages have a sentence of their own, below.
-        .filter(|f| {
-            !matches!(
-                f,
-                Feature::CompareAppAndServer
-                    | Feature::CompareAppAndDatabase
-                    | Feature::ParkedLanguages
-            )
-        })
+        .filter(|f| !f.is_step_of_an_inspection())
         .filter(|f| !flags.is_on(*f))
         .map(|f| f.name().replace('_', " "))
         .collect();

@@ -293,6 +293,7 @@ pub fn merge_places_where(
                 super::work_count::tick(super::work_count::Site::TreeAssembly);
                 std::cmp::Reverse(primary_rank(&findings[i], n, i))
             });
+            lead_beside_added(&mut rows, findings);
             let rules: BTreeSet<String> = rows
                 .iter()
                 .map(|&i| {
@@ -338,6 +339,36 @@ pub fn merge_places_where(
             }
         })
         .collect()
+}
+
+/// Which row heads a place where the reviewer added a finding under the rule of the leading row:
+/// the more severe one, then the one the inspection found and the reviewer may have edited, and
+/// only then the added one. The rank that orders the engine's own rows does not know a row a person
+/// wrote, and would put it in front of a row they renamed. The table and the package read the same
+/// head, and the package names the other rows of the place in full.
+fn lead_beside_added(rows: &mut Vec<usize>, findings: &[Finding]) {
+    use crate::report_export::overlay::is_added_by_reviewer;
+    let Some(&first) = rows.first() else { return };
+    let same_rule = |i: &usize| findings[*i].rule_id == findings[first].rule_id;
+    if !rows
+        .iter()
+        .any(|i| same_rule(i) && is_added_by_reviewer(&findings[*i]))
+    {
+        return;
+    }
+    let lead = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| same_rule(i))
+        .min_by_key(|(at, i)| {
+            let f = &findings[**i];
+            (severity_order(&f.severity), is_added_by_reviewer(f), *at)
+        })
+        .map(|(at, _)| at);
+    if let Some(at) = lead {
+        let row = rows.remove(at);
+        rows.insert(0, row);
+    }
 }
 
 impl ReviewTree {

@@ -71,6 +71,9 @@ pub const FINDER_END_LINE_CAPTURE: &str = "finder-end-line";
 pub const FINDER_START_LINE_CAPTURE: &str = "finder-start-line";
 /// Every checklist rule id the problem was cited to, comma separated, strictest first.
 pub const FINDER_RULES_CAPTURE: &str = "finder-rules";
+/// The rule with several accepted ways whose own text names the fault of this problem, so the
+/// problem stays under it whichever way its place uses.
+pub const FINDER_NAMED_FAULT_CAPTURE: &str = "finder-named-fault";
 
 /// A problem the agent saw in a file outside its piece (a lead). Numbered within the piece's
 /// output, from 1, in the order found: the problems moved from a problems file first, then

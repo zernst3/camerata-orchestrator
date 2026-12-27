@@ -65,6 +65,11 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `ci_gate_setup` | Setting up checks in a repository's CI |
 | `compare_app_and_server` | Comparing the calls an app makes with the addresses its server answers, also when they are two repositories. A difference is reported only after the code at both places was read again. What could not be compared is counted, and the rule then never reads as clean |
 | `compare_app_and_database` | Comparing the queries an app makes with supabase-js with the tables, columns and functions its SQL files make. Reading both sides calls no model. With the AI review on, a reviewer reads each difference again (at least one more paid call when there are differences), and what it confirms is a finding. What could not be compared is in the notes of the run |
+| `compare_messages` | Comparing the messages an app sends (queues, web sockets) with the code that receives them, across all repositories of the project. This and the next four call no model and write only notes of the run for you: no finding, and nothing in the client package |
+| `compare_settings` | Comparing the settings the code reads with the example files |
+| `compare_schedules` | Comparing schedules that call an address with the routes of the app |
+| `compare_ai_tools` | Comparing the tools an app describes to an AI model with the code that runs them |
+| `count_stored_data` | Counting stored data that is only written or only read |
 | `parked_languages` | The rules written for .NET, Go, Java, Ruby and Rust, in inspections (see below) |
 
 **Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
@@ -457,6 +462,7 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   saved findings.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
+  When the project's inspection is complete, Continue opens the page at the review table.
   Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
   saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
   your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
@@ -1565,17 +1571,23 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    it as the operator goes: every word the operator types must appear in a line, in any order and either case and the
    keys shown at the right (`C`, `Down`) are matched too. **Up** and **Down** move the highlight,
    **Enter** runs the highlighted line (clicking a line runs it too), and **Esc** closes the
-   palette and puts the keyboard back where it was (on the detail pane if it was nowhere useful,
+   palette and puts the keyboard back where it was (in the table if it was nowhere useful,
    including when the operator opened it with the Commands button), so the decision keys work again without
    a click. Pressing **Ctrl+K** again closes it the same way. **Tab** and **Shift+Tab** stay in the
    palette. A letter typed in the palette's field is text; it is never read as `C` / `I` / `T` /
    `F`.
 
-   The palette adds no action of its own. Each line runs exactly what its button or key runs: a line
-   for each button over the table, the **Order** choices (the one the operator is in is not listed),
-   **Export CSV of the rows shown**, the review settings and the first escalated row that needs a
-   decision. Deciding a row, Undo, the code viewer and the stacked view have their keys and buttons
-   in the table and the pane, and no line in the palette. The palette does not open over a dialog.
+   The palette adds no action of its own. Each line runs exactly what its button or key runs. First
+   come the lines for the row the table's cursor is on: the decisions (on a group they say "this
+   group" and all ask for a reason), the merge, **Next row** and **Previous row**, the code viewer,
+   the stacked view, the Rule Hub and **Undo the last decision** while its bar is up. A line that
+   would do nothing there is not listed. Then a line for each button over the table, the first
+   escalated row that needs a decision, the review settings, the **Order** choices (the one the
+   operator is in is not listed), **Export CSV of the rows shown**, the review timer (**Pause** or
+   **Resume**), the review time and the walkthrough. The palette does not open over a half written
+   reason or form, the code viewer, the stacked view or a dialog: a message says what to close. If
+   the review changed while it was open (the cursor is on another row, the Undo ran out), the line
+   does nothing and a message says so.
 
    **Scan-time deterministic preview.** For each **mechanical** rule the operator selected that maps to a tool
    Camerata can drive (clippy, ruff, eslint or semgrep), the deterministic scan **runs that tool
@@ -1642,6 +1654,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    is off on every screen until the inspection ends. When another window started one, or a rescan runs, a
    start here is refused with "An inspection of this project is already running", and the screen shows that
    inspection with its **Stop inspection**. Another project can be inspected at the same time.
+
+   **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
+   take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its
+   results at the end: nothing new for 3m" in place of the warning below. After 20 minutes without
+   anything new the warning shows here as well. **■ Stop inspection** works throughout.
 
    **When an inspection makes no progress.** If the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
@@ -1852,8 +1869,8 @@ the groups by shared cause, the outliers and the escalation picks (§3b has what
 do). The screen shows both, side by side, and never lets one overwrite the other.
 
 **The filters that were lanes (#1592).** **Escalated** shows the rows above the escalation line and
-**Below the line** the candidates the budget did not reach. With either on, a line over the table
-states the budget and what "needed me" says so far. **Engine Check** shows the rows drawn for the
+**Below the line** the candidates the budget did not reach. With either on, the lines under the
+buttons state the budget and what "needed me" says so far. **Engine Check** shows the rows drawn for the
 sample, with a card beside the table for the row the cursor is on. A reason that a key of the table
 asks for is above the card. The keys that open a form of the row (`E`, `M`, `A`, `U`) need the row's
 pane and say so while the filter is on. There is no button for it when the sample size is 0. There are no lane tabs and there is no separate Flat view: pick **Flat** in
@@ -1864,7 +1881,10 @@ the **Order** select.
 
 **The progress strip.** Under the buttons one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
-`FP` is false positive. `Merged N` appears once a row is merged.
+`FP` is false positive. `Merged N` appears once a row is merged. The strip counts the rows of the
+table: a convention needs no decision, so it is not in it and Undecided comes to 0 when the review is
+done. The rows the engine threw out are the only ones the table has on top, and the strip says so
+(`1 more thrown out by the engine`).
 After the counts the strip states the work in Tasks, as the client package does, for example
 `2 Tasks to do: 1 critical and 1 high, covering 3 Fixes`. A Task is one thing a developer needs to
 do; it covers one or more Fixes and counts once, at its highest severity. The line is left out when
@@ -1930,10 +1950,15 @@ of whatever the cursor is on (a group or a place).
   group or on a place also covers its findings that the filter hides, and the prompt says how many. The
   package holds all findings whatever the filter shows: a line above **Export product** says so while a
   filter is on.
+- **Where the package goes.** The save dialog opens in the folder you saved the last package in, else in
+  Documents. When you choose a folder inside a repository, of the project or any other, nothing is
+  written yet: the panel names the folder and the repository and asks (**Choose another folder** or
+  **Save it here**), so that a client's package does not end up among a client's code by accident. If
+  you cancel the dialog for another folder, the question stays and the package is not lost.
 - **Words that would sound like a certificate.** The client's files should never sound as if the client
   were certified. When a text holds a word like "compliance", **Export product** shows a warning first.
   **Review the texts** opens a window with each text, where it stands and the word marked: **Edit** it and
-  save, **Accept** it as it is, or **Accept all**. Your answer holds wherever the same text stands and is
+  save, **Accept** it as it is, or **Accept all** (a double click accepts one text, not the next one too). Your answer holds wherever the same text stands and is
   remembered for later exports. It is no decision about the finding. **Export anyway** exports without
   changing anything; the places are then listed under the button. This warning never stops an export.
   Everything else that stops one still does, and its answer stays under the button until the next export.
@@ -1949,7 +1974,11 @@ of whatever the cursor is on (a group or a place).
   are. The search box takes
   words and shows the rows that contain every one of them in their rule, file and line, headline or
   detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
-  filters** brings every row back. The keys skip a row the view hides. The statuses, the areas, the filters and the
+  filters** brings every row back. The number on a status, an area, a filter and **Engine Check** is
+  the rows that come up when you press it, with the other filters that are on. The keys skip a row the view hides.
+  **What is marked is what the keys, the buttons beside the table and the palette act on.** When a
+  filter takes the marked row off the table, nothing is marked, the pane beside it is empty and a
+  decision key decides nothing until **Down** or a click marks a row. The statuses, the areas, the filters and the
   search see only the sites that have been read: a group reads its first 500 sites and the rest on
   **Show next**. Whenever some are not read, a line under the tabs says so ("2,112 sites are not
   read yet and are not searched") with **Read them**, which reads every page that is left. While
@@ -1958,7 +1987,7 @@ of whatever the cursor is on (a group or a place).
   covers every site of the group, including the ones the view hides, and its prompt says "including
   N the view hides". **A group decision never decides a critical, high or unsure row you were not
   shown:** when one of them is in a closed group or behind a filter, the first press puts those rows
-  on the table and decides nothing. The next press asks for the reason and names each of them. An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on; when your decision takes that row out of the tab, press Down for the next one first: until then the letters decide nothing and the app says so, and a second letter pressed while a row is still being saved is not saved). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
+  on the table and decides nothing. The next press asks for the reason and names each of them. An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on; when your decision takes that row out of the tab, the next row is marked by itself, or the one before it at the end of the list. A letter, or a press on a decision button beside the table, in the first third of a second after that decides nothing and the app says so, because it may be meant for the row that left; a **Down** in that time does not skip the row; a key held down decides one row only. A second letter pressed while a row is still being saved is not saved). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them. Another filter starts the list at its first row, or at the marked row when the filter still shows it; a decision leaves the list where it was.
 - **Order, Export CSV and the palette (#1588).** The **Order** select above the table has three
   orders. **Area first** (the default) shows the rows under their area, rule and group rows.
   **Flat** shows every row that has been read in one list with no group rows, in the same order,
@@ -1992,6 +2021,10 @@ of whatever the cursor is on (a group or a place).
   you always land on it. A **Back to RULE at file:line** button then appears above the detail and
   returns you to the row you left (and puts the view back the way that row needs). It is one step:
   after you use it the button goes.
+- **What a ruling leaves open.** A finding can have other rules' findings grouped with it. Ignore it or
+  call it a false positive and those become rows of their own, held from the export until you decide
+  them. The app says so beside the undo bar ("Another finding was grouped with one you ruled out and
+  still needs a decision: RULE at file:line. It holds up the export.") with **Go to it** and **Later**.
 - **Change your mind at any time.** A decided row has **Move to Unresolved** in its detail, also
   long after the undo bar has gone and after a reload. It takes back every decision that still
   stands on the row and keeps them all in the record. A decided group has **Take the group decision
@@ -2035,9 +2068,8 @@ of whatever the cursor is on (a group or a place).
 all** and **Tech debt all** decide every place in the group that the batch covers, in one act. They
 are disabled when the group has no sites or holds rows the engine threw out (the tooltip says why;
 put such a row back from the Engine Check instead). A group is decided only with its critical, high
-and unsure rows on the screen. If one is not, or the order is **Flat** or **Critical first**, which
-show no groups, the first press decides nothing: it switches to **Area first**, opens the group and
-says so. Pressing one first reads the sites ("Reading the
+and unsure rows on the screen. If one is not, the first press decides nothing: it opens the group and says so. **Flat** and
+**Critical first** show no groups, so a group is decided in the order **Area first** only. Pressing one first reads the sites ("Reading the
 sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) and asks for a
 **reason**. A group decision always needs a reason, Confirm included ("A group decision needs a
 reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
@@ -2100,7 +2132,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
 - **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The offer names each critical, high and unsure row whose decision it would replace. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
-- **Rows carried by another row** are decided at their carrier.
+- **Rows carried by another row** are decided at their carrier. A press on such a row opens the row
+  itself; **Go to carrier** in its detail leads to the other one.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
 
@@ -2277,8 +2310,8 @@ Changing a row's severity yourself (in Review, or as an Engine Check correction)
 the row is released whichever way the severity moved. The workbook's Decision so far column reads
 "Severity set by the reviewer" for it, and the Reviewer decisions sheet records it. Editing its
 wording or location is not a decision. When the gate refuses an export, the export area shows one
-line ("Export blocked: N held rows need a decision.") with **Show them** and **Open Review**, and under
-it the button **Held work by Fix (N)**. Press it to open everything that holds the export as ONE tree:
+line ("Export blocked: N held rows need a decision.") with **Show them** and **Open Review** (which goes to
+the first of them in the table and marks it), and under it the button **Held work by Fix (N)**. Press it to open everything that holds the export as ONE tree:
 Area, then Fix, then Rule group, then place and its rows, each level with how many held rows are under
 it ("3 held"). Each level opens with its own arrow button, so a large run shows only what you open.
 A Fix appears once, under the Area of its first place, with every one of its held rows in its count;
@@ -2361,11 +2394,13 @@ itself.
 
 ### The escalation line
 
-The **Escalated** filter holds the places that most need a person's eyes. With it on, a line over
-the table shows the budget line `Budget 300 of 300,000 lines at 1.0 per 1,000 (floor 20)` with a
-**Change** button (opens the settings; key **S**), the counts line
-`Escalated 347 · 47 over budget (all unauthenticated reach or secret exposure at critical or high) · 1,212 candidates below the line`
-and `Needed me: 120 of 140 decided (86%)` (or "Needed me: nothing decided yet").
+The **Escalated** filter holds the places that most need a person's eyes. With it on, three
+lines come in under the buttons: `Budget 300 of 300,000 lines at 1.0 per 1,000 (floor 20)` with a
+**Change** button (opens the settings; key **S**), the places
+`347 places escalated · 47 over budget (all unauthenticated reach or secret exposure at critical or high) · 1,212 places below the line`
+and `You ticked "Needed me" at 120 of the 140 escalated places decided so far (86%)`. The budget counts
+places and the buttons count rows: a place has one row for each rule it breaks, so the button can say
+more.
 
 - **The line.** A budget decides how many rows are above the line. A row past it for a reason that
   may exceed the budget is marked `ESC over`. The rows below the line are **candidates**: the group
@@ -2411,7 +2446,10 @@ the engine, internal only, never in a client export".
 - **A card** shows two panels: "As the client would see it" (rule, severity, kind, place, headline,
   detail, fix, snippet) and "What the engine did" (Stage 1, Placed, Escalation, Collapsed from,
   Duplicate link, Outlier and Review flags; a thrown-out row adds "Thrown out" with the reason).
-  Buttons: **Prev**, **Next**, **Yes (Y)**, **No (N)**.
+  Buttons: **Prev**, **Next**, **Yes (Y)**, **No (N)**. A Yes goes on to the next card. While an
+  answer is being saved no other press is taken, and an answer in the first third of a second after
+  the next card came up is not taken either (the app says so): it may be meant for the card before. A
+  key held down answers one card only.
 - **A No** on a kept row opens "What was wrong?" with the closed list, picked by digit **1** to **8**
   or Up, Down and Enter: Not a real issue; Wrong severity; Duplicate of another row; Should have
   been escalated; Should not have been escalated; Wrong grouping; Wording or fix wrong; Group summary
@@ -6241,7 +6279,7 @@ Rules that hold everywhere:
 | Results screen | `1` to `6` | Press a button over the table: Queue, Conventions, No convention, Not assessed, Rule options, Patterns across services (not while typing) |
 | Results screen | `1` | Also puts the keyboard in the table, so the arrow keys work at once |
 | Results screen | `S` | Open the settings from the table |
-| Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette |
+| Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette: decide the row in hand, Undo, next and previous, code viewer, stacked view, Rule Hub, timer, walkthrough and the page's buttons |
 | Command palette | `Up` `Down`, `Enter`, `Esc` | Move, run the highlighted line, close and give the keyboard back |
 | Command palette | `Tab` `Shift+Tab` | Stay inside the palette |
 | Code viewer | see the table in §3 | `C T I F`, `]` `[`, `}` `{`, `.`, `G`, `/`, `S`, `Y`, `Space`, `H`, `Backspace` / `Alt+Left`, `PgUp` `PgDn` `Home` `End`, `?`, `Esc` |
@@ -6338,6 +6376,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Enforcement**: **Enforced**, **Preview**, **Baseline debt**, **Waived**, **Self-referential**.
   The line above the results counts them: **enforced (new)**, **preview (not enforced yet)** when there
   is any and **suppressed (debt/waived)**, which counts only baseline debt, waivers and self-references.
+  **Findings** is the number of rows in the table. The rows the review has that the inspection did not
+  report (your own findings, rows a ruling set apart) are named as **added in the review**.
 - **Self-referential**: a row on Camerata's own rule text in a governance file; suppressed and not
   counted.
 
@@ -6387,7 +6427,9 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Stack** (the stacked view): every row of a rule group as cards with
   code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
-- **Rule Hub**: everything a scan knows about one rule (opened from a rule id).
+- **Rule Hub**: everything an inspection knows about one rule, in one repository. The rule id at the
+  head of the pane beside the table opens it, and so do `H` in the code viewer and the palette. A
+  rule the inspection recorded nothing under (its row was moved to it) says so instead.
 - **Conventions** panel: conventions the audit derived from the code. **Adopt** writes one into that
   repository's `AGENTS.md`. **Recommend** does the same for a rule where the codebase is split.
 
@@ -6498,6 +6540,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "No progress for 2m ...: the inspection may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop inspection**. |
+| "Semgrep is still reading large files. ..." | No progress for two minutes while Semgrep runs. It shows its results at the end. | Wait. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
@@ -6666,14 +6709,14 @@ above. A control not listed has its own heading in the section named for its scr
 | Scan screen | Conventions panel: **Open**, **Adopt** or **Skip**, **Write N into <repo>...** dialog | 3, 20 |
 | Code viewer | all keys, popover, search, references, permalink | 3, 19 |
 | Stacked view | cards, keys, pages | 3, 19 |
-| Command palette | Ctrl+K or Cmd+K, **Commands** | 3, 19 |
+| Command palette | Ctrl+K or Cmd+K, **Commands**: the row in hand (decide, Undo, next, previous, viewer, stacked, Rule Hub), the page's buttons, the order, the export, the timer, the review time, the walkthrough | 3, 19 |
 | Queue | Progress strip, **Pause** or **Resume**, **Review time**, **Commands**, the gear, `1` to `6` and `S` | 3a |
 | Queue | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
 | Queue | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
 | Queue | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
 | Queue | Statuses (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged), **Held**, the chips, **Severity** and **Kind**, all with their numbers, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
 | Queue | **Back to** (row), **Move to Unresolved**, **Resolve now** and **Resolve later**, **Tech debt now, all**, **Take the group decision back** | 3a |
-| Queue | **All areas** and a button for each area, with its open findings; **Order** (Area first, Flat, Critical first), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
+| Queue | **All areas** and a button for each area, with the rows that come up under it; **Order** (Area first, Flat, Critical first), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
 | Site detail | **Possible duplicate of**, **merge into** and **Go to it**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier**, the outlier links of a group | 3a |
 | Site detail | **Possible false positive** | 3a, 20 |

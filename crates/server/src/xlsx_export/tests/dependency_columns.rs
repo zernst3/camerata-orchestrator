@@ -171,7 +171,7 @@ fn only_a_lowered_row_has_a_reason() {
 }
 
 #[test]
-fn reviewer_edits_keep_scope_and_only_a_set_severity_clears_the_reason() {
+fn reviewer_edits_keep_scope_and_only_a_set_severity_gives_the_reviewers_reason() {
     let rows = vec![
         dep("set@1.0.0", "medium", Some("development"), Some("high")),
         dep(
@@ -224,7 +224,8 @@ fn reviewer_edits_keep_scope_and_only_a_set_severity_clears_the_reason() {
     );
     assert_eq!(
         cell(&rows["set@1.0.0"], header, "Why the severity changed"),
-        ""
+        "reviewed",
+        "the reviewer's reason, not the engine's"
     );
     assert_eq!(
         cell(&rows["reworded@1.0.0"], header, "Dependency scope"),
@@ -258,6 +259,14 @@ const OLD_COLUMNS: [&str; 19] = [
     "action",
 ];
 
+/// The columns added since, in the order they came.
+const NEW_COLUMNS: [&str; 4] = [
+    "scope",
+    "severity_adjustments",
+    "disposition_kind",
+    "disposition_label",
+];
+
 fn dependencies_csv_header(rows: Vec<Finding>) -> Vec<String> {
     let sealed = report_with(rows, vec![]).seal();
     let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
@@ -277,13 +286,13 @@ fn dependencies_csv_header(rows: Vec<Finding>) -> Vec<String> {
 }
 
 #[test]
-fn the_dependencies_csv_keeps_old_columns_and_puts_the_two_new_ones_last() {
+fn the_dependencies_csv_keeps_old_columns_and_puts_the_new_ones_last() {
     let active_a = dep("a@1.0.0", "high", Some("production"), None);
     let active_b = dep("b@1.0.0", "high", Some("development"), None);
     let carried_a = carried(dep("a@1.0.0", "high", Some("production"), None));
 
     let mut want_active: Vec<String> = OLD_COLUMNS.iter().map(|s| s.to_string()).collect();
-    want_active.extend(["scope", "severity_adjustments"].map(String::from));
+    want_active.extend(NEW_COLUMNS.map(String::from));
     assert_eq!(
         dependencies_csv_header(vec![active_a.clone(), active_b.clone()]),
         want_active,
@@ -296,7 +305,7 @@ fn the_dependencies_csv_keeps_old_columns_and_puts_the_two_new_ones_last() {
         .position(|c| c == "action")
         .expect("an action column");
     want_mixed.insert(action_at + 1, "status".to_string());
-    want_mixed.extend(["scope", "severity_adjustments"].map(String::from));
+    want_mixed.extend(NEW_COLUMNS.map(String::from));
     assert_eq!(
         dependencies_csv_header(vec![active_a, carried_a.clone()]),
         want_mixed,
@@ -351,6 +360,6 @@ fn an_empty_dependencies_csv_gets_the_full_header_with_the_new_columns_last() {
         .map(str::to_string)
         .collect();
     let mut want: Vec<String> = OLD_COLUMNS.iter().map(|s| s.to_string()).collect();
-    want.extend(["scope", "severity_adjustments"].map(String::from));
+    want.extend(NEW_COLUMNS.map(String::from));
     assert_eq!(headers, want);
 }

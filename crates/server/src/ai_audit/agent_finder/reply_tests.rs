@@ -335,7 +335,7 @@ fn a_secret_in_the_models_quote_is_redacted_by_the_parser() {
         .contains(secret));
 }
 
-const ALL_FINDER_KEYS: [&str; 12] = [
+const ALL_FINDER_KEYS: [&str; 13] = [
     FINDER_UNSURE_WHY_CAPTURE,
     FINDER_BUSINESS_CAPTURE,
     FINDER_WHY_CAPTURE,
@@ -348,6 +348,7 @@ const ALL_FINDER_KEYS: [&str; 12] = [
     FINDER_END_LINE_CAPTURE,
     super::reply::FINDER_START_LINE_CAPTURE,
     FINDER_RULES_CAPTURE,
+    super::reply::FINDER_NAMED_FAULT_CAPTURE,
 ];
 
 #[test]
@@ -365,6 +366,7 @@ fn every_finder_capture_key_is_named_once_and_listed_as_bookkeeping() {
         "finder-end-line",
         "finder-start-line",
         "finder-rules",
+        "finder-named-fault",
     ];
     assert_eq!(ALL_FINDER_KEYS, names);
     for key in ALL_FINDER_KEYS {

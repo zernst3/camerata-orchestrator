@@ -121,7 +121,10 @@ fn row_of(d: &Decision) -> DecisionRowJson {
         inherited_from: d.inherited_from.clone().unwrap_or_default(),
         has_reason: !d.reason.trim().is_empty(),
         reason: if shown && d.is_active() {
-            crate::report_export::client_prose(d.reason.trim())
+            crate::client_text::without_code_marks(&crate::report_export::client_prose(
+                d.reason.trim(),
+            ))
+            .into_owned()
         } else {
             String::new()
         },

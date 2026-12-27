@@ -63,8 +63,64 @@ pub struct ReviewCounts {
     /// `every_critical_and_unsure_decided` when the highs came in; the old key is still read. The
     /// release gate refuses a package where this is false, so a client package states what a person
     /// read only when it is true ([`crate::release_gate::needs_decision`]).
+    ///
+    /// Worked out from the rows the package prints: it is also false while any row the package
+    /// calls unsure (`needs_review`, or on Needs a decision) has no decision, whatever
+    /// made it unsure.
     #[serde(alias = "every_critical_and_unsure_decided")]
     pub every_major_and_unsure_decided: bool,
+    /// Places (problems) that wait for a reviewer's decision: the rows of the Needs a decision
+    /// sheet.
+    #[serde(default)]
+    pub waiting_for_a_decision: usize,
+    /// What nobody decided or edited, by what it is.
+    #[serde(default)]
+    pub not_individually_reviewed: UndecidedCounts,
+    /// What the reviewer edited and did not decide, by what it is. Nothing is in both counts.
+    #[serde(default)]
+    pub edited_not_decided: UndecidedCounts,
+}
+
+/// What of the package is in one undecided state: each stands in every file in the words of
+/// `state`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndecidedCounts {
+    /// Places with a problem where at least one rule is undecided. Where the reviewer edited one
+    /// of them and not another, the place counts as not individually reviewed.
+    pub problems: usize,
+    /// Dependency advisories.
+    pub dependencies: usize,
+    /// Conventions, followed or missing.
+    pub conventions: usize,
+    /// What the state is called in every file, and what it means: for a reader of the JSON alone.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub meaning: String,
+}
+
+impl UndecidedCounts {
+    /// The counts of what nobody decided or edited, with the words that explain them.
+    pub fn of(problems: usize, dependencies: usize, conventions: usize) -> Self {
+        use crate::xlsx_export::vocabulary as v;
+        Self {
+            problems,
+            dependencies,
+            conventions,
+            state: v::NOT_INDIVIDUALLY_REVIEWED.to_string(),
+            meaning: v::NOT_INDIVIDUALLY_REVIEWED_MEANING.to_string(),
+        }
+    }
+
+    /// The counts of what the reviewer edited and did not decide, with the words that explain them.
+    pub fn edited(problems: usize, dependencies: usize, conventions: usize) -> Self {
+        use crate::xlsx_export::vocabulary as v;
+        Self {
+            state: v::EDITED_NOT_DECIDED.to_string(),
+            meaning: v::EDITED_NOT_DECIDED_MEANING.to_string(),
+            ..Self::of(problems, dependencies, conventions)
+        }
+    }
 }
 
 /// Rows: for the reconciliation line and the tool files only, never a client headline.
@@ -343,7 +399,11 @@ pub fn report_counts(
     counts.review.every_major_and_unsure_decided =
         crate::release_gate::needs_decision::undecided(&report.findings, reviewed)
             .next()
-            .is_none();
+            .is_none()
+            && !view
+                .rows
+                .iter()
+                .any(|r| !r.ruled_out && r.unsure && r.undecided);
     counts
 }
 
@@ -386,6 +446,27 @@ pub(crate) fn counts_of(
         total: places.len(),
         ..ProblemCounts::default()
     };
+    let undecided = UndecidedCounts::of(
+        places
+            .iter()
+            .filter(|p| p.members.iter().any(|m| m.undecided && !m.edited))
+            .count(),
+        view.dependencies_undecided,
+        live()
+            .filter(|r| r.kind == CountKind::Convention && r.undecided && !r.edited)
+            .count(),
+    );
+    let edited_not_decided = UndecidedCounts::edited(
+        places
+            .iter()
+            .filter(|p| p.members.iter().any(|m| m.undecided))
+            .filter(|p| p.members.iter().all(|m| m.edited || !m.undecided))
+            .count(),
+        view.dependencies_edited,
+        live()
+            .filter(|r| r.kind == CountKind::Convention && r.undecided && r.edited)
+            .count(),
+    );
     let reviewed_in_person = places
         .iter()
         .filter(|place| place.members.iter().any(|m| m.reviewed_in_person))
@@ -451,6 +532,8 @@ pub(crate) fn counts_of(
         problem_rows.iter().map(|r| r.counted_rule_id()).collect();
     other.rules_with_problems = distinct_rules.len();
 
+    let waiting_for_a_decision = p.needs_decision - p.beside_ruled_out;
+
     let mut fixes = fixes;
     for rank in &view.fix_severities_to_do {
         fixes.by_severity.add_rank(*rank);
@@ -474,6 +557,9 @@ pub(crate) fn counts_of(
         other,
         review: ReviewCounts {
             reviewed_in_person,
+            waiting_for_a_decision,
+            not_individually_reviewed: undecided,
+            edited_not_decided,
             ..ReviewCounts::default()
         },
     };

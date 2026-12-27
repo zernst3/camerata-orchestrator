@@ -88,7 +88,9 @@ fn two_lines(from: usize) -> String {
 
 #[test]
 fn a_reviewers_row_on_the_checks_line_is_one_row_with_it_however_it_quotes() {
-    for quote in [two_lines(14), line_text(14)] {
+    // The last one leaves the line between two lines out.
+    let shortened = format!("{} ... {}", line_text(14), line_text(16));
+    for quote in [two_lines(14), line_text(14), shortened] {
         let out = collapsed(vec![check(SQL, 14)], vec![reviewer(SQL, 14, 16, &quote)]);
         assert_eq!(out.rows.len(), 1, "{quote}");
         assert_eq!(out.collapsed.len(), 1, "{quote}");
@@ -101,8 +103,8 @@ fn a_reviewers_row_on_the_checks_line_is_one_row_with_it_however_it_quotes() {
 fn a_reviewers_row_whose_quote_is_not_in_the_file_stays_a_row_and_is_held() {
     let invented = [
         "db.run(sql + city)\ndb.close()".to_string(),
-        // Parts of it are there, the whole is not.
-        format!("{} ... {}", line_text(14), line_text(16)),
+        // One part of it is there, the other is not.
+        format!("{} ... db.close(sql + city)", line_text(14)),
         // It is in the file, but not where the row stands.
         two_lines(2),
         String::new(),

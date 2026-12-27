@@ -49,6 +49,7 @@ pub(crate) use camerata_ui_core::run::{
 };
 
 pub(crate) mod ask;
+mod decide_guard;
 mod decision_cards;
 pub(crate) mod engine_check;
 pub(crate) mod export_gate;

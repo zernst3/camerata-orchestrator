@@ -335,6 +335,8 @@ fn meter_with(config: EfficiencyConfig) -> UsageMeter {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     })
 }
 
@@ -795,6 +797,8 @@ async fn the_spend_limit_stopping_the_step_leaves_every_finding_marked() {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (findings, failed) = audit(&llm, &meter).await;
     assert_eq!(findings.len(), 1);
@@ -875,6 +879,8 @@ async fn a_billed_refusal_in_regeneration_counts_toward_the_cap_and_is_named_in_
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
         &llm,
@@ -1618,6 +1624,8 @@ async fn the_third_round_is_still_bounded_by_the_spend_limit() {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
         &llm,
@@ -3182,6 +3190,8 @@ mod batch_route {
             batch_highlight_budget: Default::default(),
             compare_app_and_server: false,
             compare_app_and_database: false,
+            more_ends: Default::default(),
+            operator_lines: Default::default(),
         })
     }
 

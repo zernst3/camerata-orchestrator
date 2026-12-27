@@ -212,11 +212,22 @@ fn send(vdom: &VirtualDom, name: &str, id: dioxus::dioxus_core::ElementId, data:
 }
 
 fn keydown(vdom: &VirtualDom, id: dioxus::dioxus_core::ElementId, key: &str, mods: Modifiers) {
+    press(vdom, id, key, mods, false);
+}
+
+/// `repeats`: the press the keyboard sends by itself while the key is held down.
+fn press(
+    vdom: &VirtualDom,
+    id: dioxus::dioxus_core::ElementId,
+    key: &str,
+    mods: Modifiers,
+    repeats: bool,
+) {
     let data = SerializedKeyboardData::new(
         named_key(key),
         Code::Unidentified,
         Location::Standard,
-        false,
+        repeats,
         mods,
         false,
     );
@@ -1220,4 +1231,56 @@ fn band_lines(page: &str) -> Vec<usize> {
         }
     }
     out
+}
+
+/// The viewer decides and goes on to the next finding of the file by itself. Neither a key held
+/// down nor a second press in the same breath decides that one too.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_key_held_down_or_pressed_twice_decides_one_finding() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let server = serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    for held in [true, false] {
+        let mut vdom = VirtualDom::new(app);
+        let mut seen = Listeners::default();
+        seen.take(&vdom.rebuild_to_vec());
+        settle(&mut vdom, &mut seen).await;
+        let probe = PROBE.with(|p| p.borrow().expect("probe"));
+        let first = data_key(&html(&vdom));
+        keydown(&vdom, seen.last("keydown"), "c", Modifiers::empty());
+        for _ in 0..200 {
+            seen.take(&vdom.render_immediate_to_vec());
+            if data_key(&html(&vdom)) != first {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let next = data_key(&html(&vdom));
+        assert_ne!(next, first, "the next finding is on screen");
+        assert_eq!(*probe.decisions.peek(), 1);
+        if held {
+            // Longer than the time in which a press is still taken for the finding before.
+            for _ in 0..4 {
+                press(&vdom, seen.last("keydown"), "c", Modifiers::empty(), true);
+                settle(&mut vdom, &mut seen).await;
+            }
+        } else {
+            for key in ["c", "f"] {
+                keydown(&vdom, seen.last("keydown"), key, Modifiers::empty());
+                seen.take(&vdom.render_immediate_to_vec());
+            }
+            let page = html(&vdom);
+            assert!(page.contains("only just come up"), "{page}");
+            assert!(!page.contains("Reason for"), "no form opens either");
+        }
+        assert_eq!(*probe.decisions.peek(), 1, "held {held}");
+        // After a look at it a press is for the finding on screen.
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        settle(&mut vdom, &mut seen).await;
+        assert_eq!(data_key(&html(&vdom)), next);
+        keydown(&vdom, seen.last("keydown"), "c", Modifiers::empty());
+        settle(&mut vdom, &mut seen).await;
+        assert_eq!(*probe.decisions.peek(), 2, "held {held}");
+    }
 }

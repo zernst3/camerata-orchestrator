@@ -34,6 +34,7 @@ pub mod highlight_budget;
 pub mod nesting;
 pub mod paths;
 pub mod python;
+pub(crate) mod python_program;
 pub mod resolver;
 pub mod rust_syn;
 

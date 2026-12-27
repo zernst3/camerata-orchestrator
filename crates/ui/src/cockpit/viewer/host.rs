@@ -20,12 +20,48 @@ pub(in crate::cockpit) fn focus_element(id: &str) {
     ));
 }
 
+/// [`focus_element`] on `id`, or on `other` when the page has no `id`.
+fn focus_first_of(id: &str, other: &str) {
+    #[cfg(test)]
+    FOCUS_LOG.with(|l| l.borrow_mut().push(id.to_string()));
+    dioxus::document::eval(&format!(
+        "var el=document.getElementById('{id}')||document.getElementById('{other}');if(el)el.focus();"
+    ));
+}
+
 /// [`focus_element`] that leaves the page where it is scrolled.
 pub(in crate::cockpit) fn focus_element_in_place(id: &str) {
     #[cfg(test)]
     FOCUS_LOG.with(|l| l.borrow_mut().push(id.to_string()));
     dioxus::document::eval(&format!(
         "var el=document.getElementById('{id}');if(el)el.focus({{preventScroll:true}});"
+    ));
+}
+
+/// [`focus_element_in_place`], unless the reviewer has gone on to another field meanwhile: a form
+/// that closes after a slow answer does not take the keyboard from what is typed now.
+pub(in crate::cockpit) fn focus_unless_typing(id: &str) {
+    #[cfg(test)]
+    FOCUS_LOG.with(|l| l.borrow_mut().push(id.to_string()));
+    dioxus::document::eval(&format!(
+        "var el=document.getElementById('{id}'),a=document.activeElement;\
+         if(el&&!(a&&a.matches('input,textarea,select')&&!a.closest('.tree-right')))\
+         el.focus({{preventScroll:true}});"
+    ));
+}
+
+/// The attribute of a button that takes the first click of a double click and not the second. A
+/// decision changes what is under the pointer: the second click would decide the row, or accept
+/// the text, that has just come up there.
+pub(in crate::cockpit) const TAKES_ONE_CLICK: &str = "[data-one-click]";
+
+/// Install, once per page, what [`TAKES_ONE_CLICK`] says.
+pub(in crate::cockpit) fn stop_second_clicks() {
+    dioxus::document::eval(&format!(
+        "if(!window.__camerataOneClick){{window.__camerataOneClick=true;\
+         window.addEventListener('click',(e)=>{{\
+         if(e.detail>1&&e.target.closest&&e.target.closest('{TAKES_ONE_CLICK}'))\
+         {{e.stopImmediatePropagation();e.preventDefault();}}}},true);}}"
     ));
 }
 
@@ -49,7 +85,10 @@ pub(in crate::cockpit) fn use_hub_focus_return(
             let viewer_open =
                 slot.is_some_and(|s| s.0.peek().as_ref().is_some_and(|l| *l.open.peek()));
             if hub_close_focus(viewer_open) == FocusReturn::Pane {
-                focus_element(super::super::scan::DETAIL_PANE_ID);
+                focus_first_of(
+                    super::super::scan::DETAIL_PANE_ID,
+                    super::super::tree::TREE_REGION_ID,
+                );
             }
         }
         was_open.set(now);
@@ -305,6 +344,9 @@ pub(in crate::cockpit) fn ViewerRoot() -> Element {
     let mut help = use_signal(|| false);
     // The last answer the LRU would not keep, for as long as this viewer stays open.
     let mut session = use_signal(SessionCopy::new);
+    // The finding that came up by itself after a decision, by its key. It is kept here because the
+    // host below is a new one for every finding.
+    let guard = use_decide_guard::<String>(NEXT_FINDING_JUST_CAME);
 
     let Some(link) = slot.and_then(|s| s.0.read().clone()) else {
         return rsx! {};
@@ -357,6 +399,7 @@ pub(in crate::cockpit) fn ViewerRoot() -> Element {
                 status,
                 help,
                 hub,
+                guard,
                 on_close,
             }
         }
@@ -412,6 +455,7 @@ pub(in crate::cockpit) fn CodeViewerHost(
     status: Signal<Option<String>>,
     help: Signal<bool>,
     #[props(default)] hub: Option<ViewerHubOpen>,
+    guard: DecideGuard<String>,
     on_close: Callback<()>,
 ) -> Element {
     let ViewerLink {
@@ -723,7 +767,7 @@ pub(in crate::cockpit) fn CodeViewerHost(
         let key = key.clone();
         let all_findings = all_findings.clone();
         let finding = finding.clone();
-        move |(state, reason): (TriageState, String)| {
+        move |(_, state, reason): (MayDecide, TriageState, String)| {
             let nav = navigable_keys(&ordered_rows(handle));
             let before = file_findings(
                 &all_findings,
@@ -743,7 +787,9 @@ pub(in crate::cockpit) fn CodeViewerHost(
             prompt.set(None);
             prompt_reason.set(String::new());
             if let Some(t) = outcome.goto {
-                goto_finding.call(t);
+                if goto_finding.call(t.clone()) {
+                    guard.came_up(Some(t));
+                }
             }
             focus_viewer();
         }
@@ -1008,6 +1054,19 @@ pub(in crate::cockpit) fn CodeViewerHost(
             if clears_search(cmd) {
                 search.set(None);
             }
+            // The status line says it: a toast would be under the viewer.
+            let yes = if cmd.decides() {
+                match guard.ask(Some(&key), false) {
+                    Ok(yes) => Some(yes),
+                    Err(why) => {
+                        status.set(why.map(str::to_string));
+                        return;
+                    }
+                }
+            } else {
+                guard.stepped(Some(&key));
+                None
+            };
             match cmd {
                 ViewerCommand::Close => {
                     let help_open = *help.peek();
@@ -1016,7 +1075,11 @@ pub(in crate::cockpit) fn CodeViewerHost(
                         CloseTarget::Viewer => on_close.call(()),
                     }
                 }
-                ViewerCommand::Dispose(state) => dispose.call((state, String::new())),
+                ViewerCommand::Dispose(state) => {
+                    if let Some(yes) = yes {
+                        dispose.call((yes, state, String::new()));
+                    }
+                }
                 ViewerCommand::PromptFor(state) => {
                     // Decision memory (B.5): the prompt opens holding the reason this draft
                     // already gave for the same shape, if it has one. The reviewer still presses
@@ -1405,11 +1468,16 @@ pub(in crate::cockpit) fn CodeViewerHost(
             on_prompt_reason: Callback::new(move |v: String| prompt_reason.set(v)),
             on_prompt_commit: Callback::new(move |()| {
                 if let Some(state) = *prompt.peek() {
-                    dispose.call((state, prompt_reason.peek().clone()));
+                    dispose.call((
+                        MayDecide::by_its_form(),
+                        state,
+                        prompt_reason.peek().clone(),
+                    ));
                 }
             }),
             on_prompt_cancel: cancel_prompt,
             on_mark: Callback::new(move |t: String| {
+                guard.chosen();
                 goto_finding.call(t);
             }),
             on_line: Callback::new(move |n: usize| line_cursor.set(Some(n))),

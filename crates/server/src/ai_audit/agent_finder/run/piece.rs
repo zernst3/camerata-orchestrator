@@ -1355,17 +1355,12 @@ pub(super) async fn converse(
     if second {
         label.push_str(SECOND_ATTEMPT);
     }
-    let first = shared
-        .run_shown(
-            &label,
-            room,
-            &super::super::brief_text::piece_brief(
-                shared.options.app_server_lists,
-                !shared.options.left_out.is_empty(),
-            ),
-            limits,
-        )
-        .await?;
+    let brief = super::super::brief_text::piece_brief(
+        shared.options.app_server_lists,
+        !shared.options.left_out.is_empty(),
+    );
+    let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
+    let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);
     runs.push(first);
     let (mut repaired, mut sent, mut asked) = (false, false, false);

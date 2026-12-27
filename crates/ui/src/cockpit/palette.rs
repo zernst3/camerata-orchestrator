@@ -25,6 +25,7 @@ use camerata_ui_core::triage::{FocusMove, KeyMods};
 use dioxus::prelude::*;
 
 use super::scan::DETAIL_PANE_ID;
+use super::tree::TREE_REGION_ID;
 use super::viewer::follow_selected;
 
 /// The DOM id of the palette's field.
@@ -47,7 +48,7 @@ pub(super) fn option_id(index: usize) -> String {
 const REMEMBER_FOCUS_JS: &str = "window.__camerataPaletteReturn = document.activeElement;";
 
 /// Put the keyboard back on the element remembered when the palette opened, or on `fallback` when
-/// there was none worth returning to: nothing focused, the page body, an element the table has
+/// there was none worth returning to (the one table where there is no `fallback`): nothing focused, the page body, an element the table has
 /// since replaced, or the toolbar's own Commands button (focus there would leave the pane's
 /// decision keys dead, which is the opposite of what Esc promises). The remembered element is
 /// forgotten either way.
@@ -55,7 +56,8 @@ fn restore_focus_js(fallback: &str) -> String {
     format!(
         "var el = window.__camerataPaletteReturn; window.__camerataPaletteReturn = null;\
 if (!(el && el !== document.body && el.id !== '{PALETTE_BUTTON_ID}' && el.isConnected \
-&& typeof el.focus === 'function')) {{ el = document.getElementById('{fallback}'); }}\
+&& typeof el.focus === 'function')) {{ el = document.getElementById('{fallback}') \
+|| document.getElementById('{TREE_REGION_ID}'); }}\
 if (el) el.focus();"
     )
 }

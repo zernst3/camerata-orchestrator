@@ -60,7 +60,8 @@ mod versions;
 pub(crate) const SEVERITY_UNKNOWN_NOTE: &str = ". Severity unknown, held for review: the advisory source published no usable rating, so medium is shown as a placeholder";
 
 use fixed_version::{FixedVersion, AFFECTED_CAPTURE, FIXED_UNKNOWN_CAPTURE, FIXED_VERSION_CAPTURE};
-pub(crate) use manifests::is_dependency_file;
+pub(crate) use manifests::{is_dependency_file, MANIFESTS_LIST_END, MANIFESTS_LIST_LEAD};
+pub(crate) use outside_includes::OUTSIDE_LIST_LEAD;
 
 /// Whether the dependency audit opens a file of this name as a package manifest.
 pub(crate) fn reads_package_manifest(file_name: &str) -> bool {
@@ -1210,6 +1211,16 @@ fn with_copy_failures(
         None => Some(extra),
     };
     (note, files)
+}
+
+/// The two sentences that name files, for another module's test.
+#[cfg(test)]
+pub(crate) fn manifests_sentence_for_test(files: &[String]) -> Option<String> {
+    manifests::manifests_sentence(files)
+}
+#[cfg(test)]
+pub(crate) fn outside_sentence_for_test(files: &[String]) -> Option<String> {
+    outside_includes::sentence(files)
 }
 
 /// [`given_to_osv`] for another module's test.

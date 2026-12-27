@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
-use super::super::brief_text::{JOINTS_BRIEF, NOT_SHOWN};
+use super::super::brief_text::{with_start_day, JOINTS_BRIEF, NOT_SHOWN};
 use super::super::reply::{self, Lead, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
@@ -451,6 +451,7 @@ pub(super) async fn run_joints(
         brief.push_str("\n\n");
         brief.push_str(NOT_SHOWN);
     }
+    let brief = with_start_day(&brief, shared.options.start_day);
     let stage = format!(
         "Finder, joints between the pieces{}",
         if second { SECOND_ATTEMPT } else { "" }

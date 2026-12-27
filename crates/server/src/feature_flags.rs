@@ -5,7 +5,8 @@
 //! **Parts that are off by default** (one per [`Feature`]): `governed_development`,
 //! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
 //! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates`,
-//! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database` and
+//! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database`, `compare_messages`,
+//! `compare_settings`, `compare_schedules`, `compare_ai_tools`, `count_stored_data` and
 //! `parked_languages`. Each is switched on by
 //! `CAMERATA_FEATURE_<NAME>=true` in the environment and
 //! by nothing else: the config file is read from the folder the app was started in, which can be
@@ -147,6 +148,21 @@ pub struct FeatureFlags {
     /// [`Feature::CompareAppAndDatabase`].
     #[serde(default, skip_deserializing)]
     pub compare_app_and_database: bool,
+    /// [`Feature::CompareMessages`].
+    #[serde(default, skip_deserializing)]
+    pub compare_messages: bool,
+    /// [`Feature::CompareSettings`].
+    #[serde(default, skip_deserializing)]
+    pub compare_settings: bool,
+    /// [`Feature::CompareSchedules`].
+    #[serde(default, skip_deserializing)]
+    pub compare_schedules: bool,
+    /// [`Feature::CompareAiTools`].
+    #[serde(default, skip_deserializing)]
+    pub compare_ai_tools: bool,
+    /// [`Feature::CountStoredData`].
+    #[serde(default, skip_deserializing)]
+    pub count_stored_data: bool,
     /// [`Feature::ParkedLanguages`].
     #[serde(default, skip_deserializing)]
     pub parked_languages: bool,
@@ -175,6 +191,11 @@ impl Default for FeatureFlags {
             ci_gate_setup: false,
             compare_app_and_server: false,
             compare_app_and_database: false,
+            compare_messages: false,
+            compare_settings: false,
+            compare_schedules: false,
+            compare_ai_tools: false,
+            count_stored_data: false,
             parked_languages: false,
             rule_languages_on: Vec::new(),
         }
@@ -207,6 +228,11 @@ impl FeatureFlags {
             Feature::CiGateSetup => self.ci_gate_setup,
             Feature::CompareAppAndServer => self.compare_app_and_server,
             Feature::CompareAppAndDatabase => self.compare_app_and_database,
+            Feature::CompareMessages => self.compare_messages,
+            Feature::CompareSettings => self.compare_settings,
+            Feature::CompareSchedules => self.compare_schedules,
+            Feature::CompareAiTools => self.compare_ai_tools,
+            Feature::CountStoredData => self.count_stored_data,
             Feature::ParkedLanguages => self.parked_languages,
         }
     }
@@ -236,6 +262,11 @@ impl FeatureFlags {
             Feature::CiGateSetup => self.ci_gate_setup = on,
             Feature::CompareAppAndServer => self.compare_app_and_server = on,
             Feature::CompareAppAndDatabase => self.compare_app_and_database = on,
+            Feature::CompareMessages => self.compare_messages = on,
+            Feature::CompareSettings => self.compare_settings = on,
+            Feature::CompareSchedules => self.compare_schedules = on,
+            Feature::CompareAiTools => self.compare_ai_tools = on,
+            Feature::CountStoredData => self.count_stored_data = on,
             Feature::ParkedLanguages => self.parked_languages = on,
         }
     }

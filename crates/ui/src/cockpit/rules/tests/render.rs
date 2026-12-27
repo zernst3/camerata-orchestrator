@@ -1090,7 +1090,9 @@ fn the_head_of_a_rules_details_stays_in_sight() {
         .and_then(|(_, rest)| rest.split_once('}'))
         .map(|(rule, _)| rule)
         .expect("the head has its own rule");
-    for part in ["position: sticky", "top: 0", "background: inherit"] {
+    // The top of the window: the browser measures from inside the window's padding of 22px, so
+    // `top: 0` stood 22px too low, over the first line of the text (tester, point 26).
+    for part in ["position: sticky", "top: -22px", "background: inherit"] {
         assert!(head.contains(part), "{part:?} is not in {head}");
     }
 }

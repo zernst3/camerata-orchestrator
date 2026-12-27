@@ -239,6 +239,7 @@ impl PieceAgent for ByPiece {
     }
 }
 
+mod accepted_ways;
 mod activity;
 mod app_server_lists;
 mod checklist_outcomes;
@@ -251,6 +252,7 @@ mod counted_basis;
 mod coverage;
 mod data_kept_together;
 mod downstream;
+mod faults_of_today;
 mod injection_backstop;
 mod join_follow_ups;
 mod joints;
@@ -258,6 +260,8 @@ mod ledger;
 mod metering;
 mod missing_file;
 mod more_than_one_server;
+mod named_faults;
+mod named_faults_and_other_rows;
 mod names_left_out;
 mod no_convention;
 mod one_piece;
@@ -268,6 +272,7 @@ mod rule_index;
 mod second_attempt;
 mod setup;
 mod severity;
+mod start_day;
 mod switch;
 mod vocabulary;
 mod waiting_rules;

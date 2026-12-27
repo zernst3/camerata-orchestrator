@@ -16,6 +16,8 @@ struct Attempts {
     now: Mutex<Option<ScriptedAgent>>,
     runs: AtomicUsize,
     written_before: Mutex<Vec<usize>>,
+    /// The brief of each attempt.
+    briefs: Mutex<Vec<String>>,
     /// Stopped by the operator while an attempt runs.
     stops: Option<Arc<RunControl>>,
     /// The attempt, counted from 1, that cannot even start.
@@ -29,6 +31,7 @@ impl Attempts {
             now: Mutex::default(),
             runs: AtomicUsize::new(0),
             written_before: Mutex::default(),
+            briefs: Mutex::default(),
             stops: None,
             does_not_start: None,
         }
@@ -55,6 +58,7 @@ impl PieceAgent for Attempts {
             .lock()
             .unwrap()
             .push(room.outputs().len());
+        self.briefs.lock().unwrap().push(brief.to_string());
         let agent = self
             .waiting
             .lock()
@@ -675,7 +679,7 @@ async fn a_file_the_room_cannot_serve_does_not_stop_the_second_attempt_from_coun
     );
 }
 
-fn two_parts() -> FinderOptions {
+fn two_part_options() -> FinderOptions {
     let mut two = options();
     two.force_pieces = Some(2);
     two.pieces_in_flight = 1;
@@ -712,7 +716,7 @@ async fn joints_after(
 ) -> (Attempts, FinderResult) {
     let (a, b) = super::joints::parts(vec![], vec![]);
     let agent = Attempts::new([vec![a, b], attempts].concat());
-    let result = go_with(&agent, meter, &two_parts()).await;
+    let result = go_with(&agent, meter, &two_part_options()).await;
     (agent, result)
 }
 
@@ -807,7 +811,7 @@ async fn a_resume_says_that_the_first_look_at_the_joints_was_discarded() {
     let resumed = |agent: Attempts| async move {
         let (rows, _, _, failed, _, extras) = crate::checkpoint::with_run_checkpoints(
             Some(folder.to_path_buf()),
-            go_with(&agent, &capped(50.0), &two_parts()),
+            go_with(&agent, &capped(50.0), &two_part_options()),
         )
         .await;
         assert!(failed.is_empty(), "{failed:?}");
@@ -855,4 +859,140 @@ async fn a_resume_says_that_the_first_look_at_the_joints_was_discarded() {
         resumed(Attempts::new(vec![joints_with(3, "[]")])).await,
         (1, 0)
     );
+}
+
+// ── What the finder keeps about a problem comes from the attempt that counts ──────────────────
+
+/// A review of src/a.rs: `problems` cited to a rule with two accepted ways that names faults
+/// itself, `ways` as the places it counted, and notes of its own.
+fn part_a(problems: Vec<Value>, ways: Value) -> ScriptedAgent {
+    use super::named_faults::RULE;
+    let cited: Vec<Value> = problems.iter().map(|p| p["n"].clone()).collect();
+    let mut script = full_script(
+        &[("src/a.rs", 6)],
+        problems,
+        vec![],
+        vec![
+            json!({"rule": RULE, "answer": "problems", "problems": cited, "options": ways}),
+            answer_clean("SEC-TWO-1", "src/a.rs", 1),
+        ],
+    );
+    script.push(ScriptStep::Write {
+        path: "_camerata/out/notes.md".to_string(),
+        text: "Line 6 leaks the card number.".to_string(),
+    });
+    ScriptedAgent::new(script).with_usage(usage(1.0))
+}
+
+/// A problem under the rule's own label.
+fn fault(n: u32, line: usize, severity: &str, title: &str) -> Value {
+    let code = format!("fn item_{line}() {{ run({line}); }}");
+    let mut p = problem(n, "src/a.rs", line, severity, &code);
+    p["label"] = json!(super::named_faults::RULE);
+    p["title"] = json!(title);
+    p
+}
+
+/// Two parts and the pass over their joints. `discarded` puts an attempt that leaves its room in
+/// front of the first part and of the joints. The answer is the result and the briefs.
+async fn two_parts(discarded: bool, state: &std::path::Path) -> (FinderResult, Vec<String>) {
+    use super::named_faults::{corpus_of, NAMES_A_FAULT, RULE};
+    use super::named_faults_and_other_rows::{a_mix, mostly_the_default};
+    let elsewhere = problem(3, "src/b.rs", 3, "high", "fn item_3() { run(3); }");
+    let mut first = part_a(
+        vec![
+            fault(1, 2, "critical", "The component repeats the request"),
+            fault(2, 5, "critical", "The request returns every order"),
+            elsewhere,
+        ],
+        mostly_the_default(),
+    );
+    // A second file of problems, which the attempt that counts does not write over.
+    let more = [fault(4, 6, "critical", "The key is in the address")];
+    first.first.push(out("problems-2.json", &json!(more)));
+    let counts = part_a(
+        vec![fault(1, 5, "high", "The component asks twice")],
+        a_mix(),
+    );
+    let b = ScriptedAgent::new(full_script(
+        &[("src/b.rs", 4)],
+        vec![],
+        vec![],
+        vec![
+            json!({"rule": RULE, "answer": "clean", "options": [],
+                   "places": [{"path": "src/b.rs", "line": 1}]}),
+            answer_clean("SEC-TWO-1", "src/b.rs", 1),
+        ],
+    ));
+    let joints = |problems: Vec<Value>| {
+        ScriptedAgent::new(vec![
+            out("problems-1.json", &json!(problems)),
+            out("leads-answers.json", &json!([])),
+        ])
+    };
+    let of_the_joints = joints(vec![fault(1, 4, "critical", "Both sides trust each other")]);
+    let mut attempts = vec![counts, b, joints(vec![])];
+    if discarded {
+        attempts.insert(0, first.with_stop(outside()));
+        attempts.insert(3, of_the_joints.with_stop(outside()));
+    }
+    let expected = attempts.len();
+    let agent = Attempts::new(attempts);
+    let mut opts = options();
+    opts.force_pieces = Some(2);
+    opts.pieces_in_flight = 1;
+    opts.start_day = chrono::NaiveDate::from_ymd_opt(2026, 11, 2);
+    let rules = [
+        AuditRule::new(RULE, "Requests stand in services."),
+        AuditRule::new("SEC-TWO-1", "Check the caller."),
+    ];
+    let corpus = corpus_of(NAMES_A_FAULT, None);
+    let files = repo_files();
+    let run = run_with(&agent, &files, &rules, &corpus, &opts);
+    let result = crate::checkpoint::with_run_checkpoints(Some(state.to_path_buf()), run).await;
+    assert_eq!(agent.started(), expected);
+    let briefs = agent.briefs.lock().unwrap().clone();
+    (result, briefs)
+}
+
+/// The rows, the ways of the rule, the notes and the failures are the ones of a run in which nobody
+/// left a room, but for the two lines that say what was discarded: no problem, no way, no place seen
+/// from another part, no note and no number of the first attempt is in them. The second attempt is
+/// told the day of the inspection as the first one was.
+#[tokio::test]
+async fn a_second_attempt_leaves_no_trace_of_the_first_in_what_is_kept_about_a_problem() {
+    use crate::ai_audit::agent_finder::reply::{
+        FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    };
+    let (state, plain_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (result, briefs) = two_parts(true, state.path()).await;
+    let (plain, _) = two_parts(false, plain_state.path()).await;
+
+    assert!(result.3.is_empty(), "{:?}", result.3);
+    assert_eq!(result.0, plain.0);
+    assert_eq!(result.5.conventions, plain.5.conventions);
+    let (said, other): (Vec<String>, Vec<String>) = result
+        .5
+        .notes
+        .into_iter()
+        .partition(|n| n.contains("the first attempt at this part was discarded because"));
+    assert_eq!((said.len(), other), (2, plain.5.notes));
+
+    // The one problem is the first of the attempt that counts, a fault that its rule names.
+    let told: Vec<&crate::onboard::Finding> = result
+        .0
+        .iter()
+        .filter(|f| f.captures.contains_key(FINDER_PROBLEM_CAPTURE))
+        .collect();
+    let [row] = told[..] else { panic!("{told:#?}") };
+    assert_eq!((row.line, row.severity.as_str()), (5, "high"));
+    assert_eq!(row.captures[FINDER_PROBLEM_CAPTURE], "1");
+    assert_eq!(
+        row.captures[FINDER_NAMED_FAULT_CAPTURE],
+        super::named_faults::RULE
+    );
+
+    assert_eq!(briefs.len(), 5);
+    assert_eq!((&briefs[0], &briefs[3]), (&briefs[1], &briefs[4]));
+    assert!(briefs.iter().all(|b| b.matches("2026-11-02").count() == 1));
 }
