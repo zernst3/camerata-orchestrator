@@ -297,6 +297,7 @@ impl<'p, 's> Code<'p, 's> {
             road: Some(road.name),
             channel: Pattern::any(),
             name: Pattern::any(),
+            is_channel_in_text: false,
         }
     }
 

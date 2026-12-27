@@ -12,18 +12,21 @@ const JOBS: Road = Road {
     back: None,
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 const DOWN: Road = Road {
     name: "server to app",
     back: Some("app to server"),
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 const UP: Road = Road {
     name: "app to server",
     back: Some("server to app"),
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 
 fn place(line: u32) -> Place {
@@ -68,6 +71,7 @@ fn gap(side: Option<Side>, road: Option<&'static str>, name: &str) -> Gap {
         road,
         channel: Pattern::any(),
         name: pattern(name),
+        is_channel_in_text: false,
     }
 }
 

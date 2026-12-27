@@ -172,6 +172,8 @@ pub fn compare(lists: &Lists) -> Comparison {
         }
         !is_kept
     });
+    left.extend(alike_beside_a_text(lists, &left, &found.outcomes));
+    left.sort_unstable();
     found.differences = differences(lists, &left, &found.outcomes);
     for (at, difference) in found.differences.iter().enumerate() {
         for end in &difference.ends {
@@ -303,6 +305,36 @@ fn same_handler_is_met(lists: &Lists, outcomes: &[Outcome], at: usize) -> bool {
                 && other.repo == end.repo
                 && other.handler == end.handler
         })
+}
+
+/// The ends that only a text with their channel keeps open, when an end with nearly the same name
+/// stands on the other side of that very channel. Two loose ends in code say more than a text that
+/// may be anything, so a person decides.
+fn alike_beside_a_text(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<usize> {
+    let is_open = |(at, outcome): &(usize, &Outcome)| {
+        let end = &lists.ends[*at];
+        let mut hides = lists.gaps.iter().filter(|g| g.may_hide_other_end_of(end));
+        matches!(outcome, Outcome::NotCompared(Reason::NotRead { .. }))
+            && hides.all(|gap| gap.is_channel_in_text)
+    };
+    let open = outcomes.iter().enumerate().filter(is_open);
+    let open: BTreeSet<usize> = open.map(|(at, _)| at).collect();
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let all: Vec<usize> = open.iter().copied().chain(left.iter().copied()).collect();
+    let found = differences(lists, &all, outcomes);
+    let is_on_its_channel = |difference: &&Difference| {
+        let of = |ends: &[usize]| ends.first().map(|end| &lists.ends[*end].channel);
+        let alike = difference.alike.as_ref();
+        let alike = alike.filter(|alike| alike.why == Like::Spelling);
+        let other = alike.and_then(|alike| of(&alike.ends));
+        of(&difference.ends)
+            .zip(other)
+            .is_some_and(|(one, other)| one.fits(other) == Fit::Yes)
+    };
+    let ends = found.iter().filter(is_on_its_channel).flat_map(|d| &d.ends);
+    ends.copied().filter(|end| open.contains(end)).collect()
 }
 
 /// All ends of one name that have no other end.

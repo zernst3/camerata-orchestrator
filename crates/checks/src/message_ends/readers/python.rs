@@ -492,6 +492,7 @@ impl<'t> Walk<'t> {
                 road: Some(conn.part.road(side).name),
                 channel: Pattern::any(),
                 name: Pattern::any(),
+                is_channel_in_text: false,
             };
             if !self.gaps.contains(&gap) {
                 self.gaps.push(gap);
@@ -516,6 +517,7 @@ impl<'t> Walk<'t> {
                 road: Some(conn.part.road(side).name),
                 channel,
                 name,
+                is_channel_in_text: false,
             };
             return self.gaps.push(gap);
         }

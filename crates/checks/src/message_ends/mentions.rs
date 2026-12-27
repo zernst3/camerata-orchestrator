@@ -7,6 +7,7 @@
 //! decides it with the line in front of them.
 
 mod files;
+mod sending;
 mod silent;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,6 +22,7 @@ use crate::client_server::syntax::{At, Value};
 use crate::client_server::Place;
 use files::is_in_comment;
 pub(super) use files::of_file;
+use sending::{is_key, Senders};
 use silent::{is_a_table, is_given_to_a_log, is_log, is_table_in_sql, logs};
 
 const WHY: &str = "the name also stands here, and this is not read as a sender or a receiver";
@@ -51,6 +53,8 @@ pub(super) struct Other<'t> {
     text: &'t str,
     /// The parts of `text` that a reader has read as an end, in order.
     read: Vec<(usize, usize)>,
+    /// Whether it names something kept in a store or on a page: `redis.get(`room:${id}`)`.
+    is_key: bool,
 }
 
 /// The texts of the read files that no end was read from.
@@ -70,6 +74,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                 line,
                 text,
                 read: Vec::new(),
+                is_key: false,
             });
         }
         for node in tree.subtree(tree.root()) {
@@ -91,6 +96,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                     line: tree.line(node),
                     text,
                     read: Vec::new(),
+                    is_key: is_key(tree, node),
                 });
             }
         }
@@ -123,6 +129,7 @@ fn of_constants<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Other<'t
             line,
             text,
             read: Vec::new(),
+            is_key: false,
         });
     }
 }
@@ -246,8 +253,12 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
     }
     let search = Search::new(&wanted);
     let mut first: BTreeMap<usize, (Kind, &Other<'_>, usize)> = BTreeMap::new();
+    let senders = Senders::new(&wanted, others);
     for other in others {
         search.look(other, |one, kind, at| {
+            if kind != Kind::Prose && !senders.may_meet(&wanted[one], other, at) {
+                return;
+            }
             let known = first.get(&one);
             let key = |(kind, o, at): (Kind, &Other<'_>, usize)| {
                 (kind, o.repo.to_string(), o.path.to_string(), o.line, at)
@@ -284,6 +295,7 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
             road: Some(road.name),
             channel: channel.clone(),
             name: name.clone(),
+            is_channel_in_text: one.is_channel,
         }));
     }
 }

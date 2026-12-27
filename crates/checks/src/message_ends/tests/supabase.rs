@@ -394,3 +394,63 @@ fn a_helper_that_makes_channels_keeps_each_with_its_own_events() {
         Vec::<String>::new()
     );
 }
+
+/// Both ends of a room, with `sent` and `received` for the event.
+fn room(sent: &str, received: &str) -> String {
+    format!("import {{ supabase }} from \"../lib/supabase\";\nexport const listen = (id, show) => supabase.channel(`room:${{id}}`).on(\"broadcast\", {{ event: \"{received}\" }}, show).subscribe();\nexport const tell = (id) => supabase.channel(`room:${{id}}`).send({{ type: \"broadcast\", event: \"{sent}\", payload: {{}} }});\n")
+}
+
+/// The start of a channel stands in many texts that can neither send nor receive.
+const NO_SENDERS: [(&str, &str); 9] = [
+    ("app/a.ts", "export const read = (id) => redis.get(`room:${id}`);\n"),
+    ("app/a.ts", "localStorage.setItem(`room:${id}`, text);\n"),
+    ("app/a.tsx", "export const A = ({ id }) => <div id={`room:${id}`} />;\n"),
+    ("app/a.ts", "useQuery({ queryKey: [`room:${id}`], queryFn: load });\n"),
+    ("supabase/migrations/1.sql", "create policy \"r\" on realtime.messages for select using (realtime.topic() like 'room:%');\n"),
+    ("supabase/migrations/1.sql", "create policy \"r\" on realtime.messages for select using (realtime.topic() like 'room:%' and extension = 'broadcast');\n"),
+    ("supabase/seed.sql", "insert into things values ('room:1');\n"),
+    ("deploy/a.yml", "name: \"room:1\"\n"),
+    ("jobs/a.py", "cache.get(f\"room:{id}\")\n"),
+];
+
+#[test]
+fn a_text_that_cannot_send_hides_no_fault_on_a_channel_for_each_record() {
+    let with = |app: &str, extra: &[(&str, &str)]| {
+        repo(&[&[CLIENT, ("app/room.ts", app)], extra].concat())
+    };
+    let sent = |name: &str| format!("app/room.ts:3 Sends room:{{}}#{name}");
+    let received = "app/room.ts:2 Receives room:{}#moved";
+    let alike = linked("Spelling", &sent("move"), received);
+    let (one, other) = (room("move", "moved"), room("position_changed", "moved"));
+    for text in NO_SENDERS {
+        let seen = with(&one, &[text]);
+        assert_eq!(seen.differences(), alike, "{text:?}");
+        assert!(seen.found.differences.iter().all(|d| d.is_held()));
+        let expected = [
+            format!("NobodyReceives: {}", sent("position_changed")),
+            format!("NobodySends: {received}"),
+        ];
+        assert_eq!(with(&other, &[text]).differences(), expected, "{text:?}");
+        with(&room("moved", "moved"), &[text]).is_right();
+    }
+}
+
+#[test]
+fn what_may_send_hides_two_names_and_leaves_two_spellings_to_a_person() {
+    let (one, other) = (room("move", "moved"), room("position_changed", "moved"));
+    for (path, text) in [
+        ("supabase/migrations/1.sql", "create function tell() returns trigger as $$\nbegin\n  perform realtime.broadcast_changes('room:' || new.id, tg_op, tg_op, tg_table_name, tg_table_schema, new, old);\n  return new;\nend $$ language plpgsql;\n"),
+        ("supabase/migrations/1.sql", "select realtime.send(jsonb_build_object('a', 1), kind, 'room:' || id, true) from things;\n"),
+        ("supabase/migrations/1.sql", "insert into realtime.messages (topic, extension, event, payload) values ('room:1', 'broadcast', kind, '{}');\n"),
+        ("tell.py", "body = {\"messages\": [{\"topic\": f\"room:{id}\", \"event\": kind, \"payload\": {}}]}\nhttpx.post(URL, json=body)\n"),
+        ("app/Live.kt", "supabase.channel(\"room:$id\").broadcast(kind, message)\n"),
+        ("app/live.ts", "import { useRoom } from \"some-package\";\nuseRoom(`room:${id}`, show);\n"),
+        ("app/live.tsx", "import { Room } from \"some-package\";\nexport const A = ({ id }) => <Room channel={`room:${id}`} />;\n"),
+    ] {
+        let with = |app: &str| repo(&[CLIENT, ("app/room.ts", app), (path, text)]);
+        with(&other).is_not_compared("app/room.ts:2 Receives", path);
+        let seen = with(&one);
+        assert_eq!(seen.differences().len(), 2, "{path}");
+        assert!(seen.found.differences.iter().all(|d| d.is_held()), "{path}");
+    }
+}

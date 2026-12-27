@@ -16,6 +16,7 @@ pub(super) const JOBS: Road = Road {
     back: None,
     any_case: false,
     takes_whole_channels: true,
+    signs: &[],
 };
 /// Children of children in a flow.
 const MAX_CHILDREN: usize = 5;

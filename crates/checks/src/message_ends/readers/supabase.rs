@@ -20,12 +20,15 @@ const BROADCAST: Road = Road {
     any_case: true,
     // `event: "*"`
     takes_whole_channels: true,
+    // `realtime.broadcast_changes`, `/api/broadcast` and the body that it takes.
+    signs: &["broadcast", "realtime.send", "topic event payload"],
 };
 const CHANGES: Road = Road {
     name: "Supabase database changes",
     back: None,
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 /// An end, and the call that gives its name to a helper.
 type Given = (Option<By>, End);

@@ -16,6 +16,7 @@ const EVENTS: Road = Road {
     back: None,
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 /// What Inngest sends itself begins like this.
 const OWN: &str = "inngest/";

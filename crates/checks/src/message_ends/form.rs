@@ -30,6 +30,9 @@ pub struct Road {
     pub any_case: bool,
     /// Whether a receiver may take everything on a channel, whatever its name.
     pub takes_whole_channels: bool,
+    /// What a file in another language has in it when it sends or receives here: one of these, or
+    /// all words of one. Empty when nobody knows.
+    pub signs: &'static [&'static str],
 }
 
 /// Where the other end is.
@@ -76,6 +79,8 @@ pub struct Gap {
     pub road: Option<&'static str>,
     pub channel: Pattern,
     pub name: Pattern,
+    /// Whether a text holds the channel, and that is all that is known of it.
+    pub is_channel_in_text: bool,
 }
 
 impl Gap {

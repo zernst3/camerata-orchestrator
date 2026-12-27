@@ -21,6 +21,7 @@ pub(in crate::message_ends) fn of_file<'t>(
         line,
         text,
         read,
+        is_key: false,
     };
     if name == "package.json" {
         let scripts = scripts(text).into_iter();

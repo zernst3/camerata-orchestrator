@@ -102,6 +102,7 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
                 road: None,
                 channel: Pattern::any(),
                 name: Pattern::any(),
+                is_channel_in_text: false,
             });
         }
     }
@@ -268,6 +269,7 @@ fn not_read(code: &Code<'_, '_>) -> Vec<Gap> {
                     road: Some(road),
                     channel: Pattern::any(),
                     name: Pattern::any(),
+                    is_channel_in_text: false,
                 });
             }
         }

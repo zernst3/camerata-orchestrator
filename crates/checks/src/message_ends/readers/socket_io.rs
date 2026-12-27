@@ -15,12 +15,14 @@ pub(super) const TO_APP: Road = Road {
     back: Some("Socket.IO, app to server"),
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 pub(super) const TO_SERVER: Road = Road {
     name: "Socket.IO, app to server",
     back: Some("Socket.IO, server to app"),
     any_case: false,
     takes_whole_channels: false,
+    signs: &[],
 };
 /// What ends a listener.
 const STOPS: &[&str] = &["off", "removeListener", "removeAllListeners", "offAny"];

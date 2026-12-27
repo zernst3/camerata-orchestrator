@@ -195,6 +195,39 @@ fn a_text_that_names_the_queue_or_the_channel_may_take_every_message() {
     }
 }
 
+/// Two loose ends on one queue with nearly the same name say more than a text that may be anything.
+#[test]
+fn two_spellings_on_one_queue_stay_for_a_person_whatever_else_names_the_queue() {
+    let app = |queue: &str, sent: &str| {
+        format!("import {{ Queue, Worker }} from \"bullmq\";\nconst env = process.env.APP_ENV;\nnew Queue({queue}).add(\"{sent}\", {{}});\nnew Worker({queue}, async (job) => {{\n  if (job.name === \"sendmail\") await go(job.data);\n}});\n")
+    };
+    for (queue, text) in [
+        ("`mail-${env}`", "name: mail-worker\n"),
+        ("\"mail\"", "queue: \"mail\"\n"),
+    ] {
+        let with = |sent: &str| repo(&[("a.ts", &app(queue, sent)[..]), ("deploy/a.yml", text)]);
+        let seen = with("send_mail");
+        assert_eq!(seen.differences().len(), 2, "{queue}");
+        assert!(
+            seen.found.differences.iter().all(|d| d.is_held()),
+            "{queue}"
+        );
+        with("sendmail").is_right();
+        // Two names are two pieces of work, and the text may stand for the other end of each.
+        with("count_stock").is_not_compared("a.ts:3 Sends", "deploy/a.yml");
+    }
+    // A text that holds the name itself may well be its other end.
+    let seen = repo(&[
+        ("a.ts", &app("\"mail\"", "send_mail")),
+        ("w.py", "Worker(\"mail\", {\"send_mail\": go})\n"),
+    ]);
+    let told = "NobodySends: a.ts:5 Receives mail#sendmail / Spelling: a.ts:3 Sends mail#send_mail";
+    assert_eq!(seen.differences(), [told]);
+    assert!(seen.found.differences[0].is_held());
+    let open = seen.not_compared();
+    assert!(open[0].starts_with("a.ts:3 Sends") && open[0].contains("w.py"));
+}
+
 /// Tools that no reader reads are named, so that nobody takes silence for "all is right".
 #[test]
 fn a_tool_that_is_not_read_is_named() {
