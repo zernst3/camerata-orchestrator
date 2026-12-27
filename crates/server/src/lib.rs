@@ -4682,7 +4682,7 @@ async fn export_audit_report(
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
     // the PDF exactly as it refuses the zip. Only the PDF is returned.
-    let gated = match gated_release(&reviewed, &rules, &req.options).await {
+    let gated = match Box::pin(gated_release(&reviewed, &rules, &req.options)).await {
         Ok(gated) => gated,
         Err(response) => return response,
     };
@@ -5328,7 +5328,7 @@ async fn export_product(
             Ok(reviewed) => reviewed,
             Err(response) => return response,
         };
-    let released = match gated_release(&reviewed, &rules, &req.options).await {
+    let released = match Box::pin(gated_release(&reviewed, &rules, &req.options)).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
     };
