@@ -7964,11 +7964,14 @@ never loaded. How that holds depends on the transport.
     room answers such a path with "no such file" and the run goes on. On both transports a piece and
     the joints call get the same second attempt for another reason: an output file (a problems file,
     or the joints call's answers to the leads) that cannot be read, and again after the one repair
-    turn, or no problems file at all. The second attempt then replaces the first only when it ends as a
+    turn, or no problems file at all. The second attempt then replaces the first when it ends as a
     reviewed part: with no failure of its own, apart from files the room cannot serve, which every
-    attempt has. Else, and when it cannot start or the stop or the limit does not allow it, the first
-    attempt stays a failed piece with the problems that could be read, and the failure report says
-    what became of the second one. A part gets one second attempt altogether, whichever of the two
+    attempt has. It also replaces the first when more problems can be read of it, whatever it ended
+    with (a rule with no answer, its turn limit): its own failures stay, so the part is still a failed
+    piece and the run incomplete. Only an attempt that left its room never replaces the first. Else,
+    and when it cannot start or the stop or the limit does not allow it, the first attempt stays a
+    failed piece with the problems that could be read, and the failure report says what became of the
+    second one and how many problems it had named. A part gets one second attempt altogether, whichever of the two
     reasons came first. A stored joints call with no problems file, which an earlier version took as
     complete, is asked again on a resume.
     Open points: the clone judge and the comparison of an app with its server have no such attempt

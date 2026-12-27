@@ -870,8 +870,8 @@ pub(super) fn stop_reason(stop: &AgentStop) -> String {
 /// The failure of a part with files its room could not serve. Every attempt at the part has it.
 const FILES_NOT_SERVED: &str = "files not served";
 
-/// Why a second attempt whose calls ended well does not count as a reviewed part. `None` when it
-/// does.
+/// Why a second attempt does not count as a reviewed part, and how many problems can be read of it.
+/// `None` when it does count.
 pub(super) fn not_reviewed(
     shared: &Shared<'_>,
     index: usize,
@@ -880,9 +880,9 @@ pub(super) fn not_reviewed(
     not_served: &[NotServed],
     checklist: &Checklist,
     runs: &[AgentRun],
-) -> Option<String> {
+) -> Option<super::second_attempt::Unusable> {
     let every_attempt = pass_name(shared, index, FILES_NOT_SERVED);
-    let why: Vec<String> = report_of(
+    let report = report_of(
         shared,
         index,
         piece,
@@ -890,13 +890,17 @@ pub(super) fn not_reviewed(
         not_served,
         checklist,
         runs.to_vec(),
-    )
-    .failures
-    .into_iter()
-    .filter(|f| f.pass != every_attempt)
-    .map(|f| f.reason)
-    .collect();
-    (!why.is_empty()).then(|| why.join("; "))
+    );
+    let why: Vec<String> = report
+        .failures
+        .into_iter()
+        .filter(|f| f.pass != every_attempt)
+        .map(|f| f.reason)
+        .collect();
+    (!why.is_empty()).then(|| super::second_attempt::Unusable {
+        why: why.join("; "),
+        problems: report.problems.len(),
+    })
 }
 
 /// Why the output of a finished conversation cannot be used: the reason for a second attempt.

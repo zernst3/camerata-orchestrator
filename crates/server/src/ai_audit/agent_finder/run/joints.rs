@@ -192,7 +192,8 @@ pub(super) fn unresolved_findings(
         .collect()
 }
 
-/// Why the output of a finished joints call cannot be used: the reason for a second attempt.
+/// Why the output of a joints call cannot be used, and how many problems can be read of it: the
+/// reason for a second attempt, or why a second one does not count either.
 pub(super) fn unusable_output(
     shared: &Shared<'_>,
     input: &JointsInput,

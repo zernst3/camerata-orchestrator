@@ -9,9 +9,11 @@
 //!    attempt was discarded and why. When the second attempt brings nothing either, or may not
 //!    start, the part is a failed part.
 //! 2. The agent wrote an output file that cannot be read, and again after the one request to write
-//!    it anew. The second attempt replaces the first only when it ended as a reviewed part. Else,
-//!    and when the run may not start it, the first one stands as the failed part it is: what could
-//!    be read of it is sound, so none of its findings are lost.
+//!    it anew. The second attempt replaces the first when it ended as a reviewed part, and also
+//!    when more problems can be read of it than of the first: then with its own failures, so the
+//!    part stays a failed part. Else, and when the run may not start it, the first one stands as
+//!    the failed part it is. What could be read of either is sound, so the report keeps the one
+//!    that found more. Only a second attempt that left its room never replaces the first.
 
 use super::super::cli_agent::OUTSIDE_ROOM_PREFIX;
 use super::super::{AgentRun, AgentStop, TurnUsage};
@@ -22,8 +24,9 @@ use crate::stage_telemetry::Stage;
 /// Why the first attempt stands after all.
 #[derive(Debug)]
 pub(super) enum After {
-    /// The second attempt did not end as a reviewed part either: why.
-    Failed(String),
+    /// The second attempt did not end as a reviewed part either, and it named no more problems
+    /// than the first one: why, and how many it had named.
+    Failed(Unusable),
     /// The run may not start one: the cause.
     NotStarted(String),
 }
@@ -35,7 +38,7 @@ impl After {
         for (i, failure) in failures.iter_mut().enumerate() {
             let reason = failure.reason.trim_end_matches('.');
             failure.reason = match self {
-                After::Failed(why) => {
+                After::Failed(Unusable { why, problems }) => {
                     // An error may come with line breaks.
                     let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
                     let mut record =
@@ -48,7 +51,9 @@ impl After {
                     );
                     failure.attempts.push(record);
                     let why = if i == 0 {
-                        format!(": {why}")
+                        let had = had_named(*problems, "first");
+                        let dot = if had.is_empty() { "" } else { "." };
+                        format!(": {}{dot}{had}", why.trim_end_matches('.'))
                     } else {
                         String::new()
                     };
@@ -72,13 +77,30 @@ fn record_wasted(shared: &Shared<'_>, usage: &[TurnUsage]) {
     }
 }
 
-/// Judge the second attempt after a first one that [may stand](Discarded::may_stand):
-/// `not_reviewed` says why a call that ended well is no reviewed part. `None` when the second
-/// attempt replaces the first one.
+/// How many problems could be read of an attempt whose problems are not in the report, as a
+/// sentence to add. Empty for none. `counts` says which attempt is in the report.
+fn had_named(problems: usize, counts: &str) -> String {
+    match problems {
+        0 => String::new(),
+        1 => format!(
+            " It had named 1 problem that could be read, which counts only if the {counts} \
+             attempt found it too."
+        ),
+        n => format!(
+            " It had named {n} problems that could be read, which count only if the {counts} \
+             attempt found them too."
+        ),
+    }
+}
+
+/// Judge the second attempt after a `first` one that [may stand](Discarded::may_stand):
+/// `not_reviewed` says why its conversation is no reviewed part and how many problems can be read
+/// of it. `None` when the second attempt replaces the first one, with whatever failures it has.
 pub(super) fn outcome(
     shared: &Shared<'_>,
+    first: &Discarded,
     second: &Result<Vec<AgentRun>, anyhow::Error>,
-    not_reviewed: impl FnOnce(&[AgentRun]) -> Option<String>,
+    not_reviewed: impl FnOnce(&[AgentRun]) -> Option<Unusable>,
 ) -> Option<After> {
     let runs = match second {
         Ok(runs) => runs,
@@ -86,16 +108,25 @@ pub(super) fn outcome(
             if let Some(m) = shared.meter {
                 m.record_failed(Stage::Finder, e);
             }
-            return Some(After::Failed(e.to_string()));
+            return Some(After::Failed(Unusable {
+                why: e.to_string(),
+                problems: 0,
+            }));
         }
     };
-    let why = match runs.iter().find(|r| !r.stop.is_finished()) {
-        Some(run) => super::piece::stop_reason(&run.stop),
-        None => not_reviewed(runs)?,
-    };
+    let mut second = not_reviewed(runs)?;
+    if left_the_room(runs).is_some() {
+        // Nothing of an attempt that left its room is used, so its problems are not counted.
+        second.problems = 0;
+    } else if second.problems > first.problems {
+        return None;
+    }
+    if let Some(run) = runs.iter().find(|r| !r.stop.is_finished()) {
+        second.why = super::piece::stop_reason(&run.stop);
+    }
     let usage: Vec<TurnUsage> = runs.iter().flat_map(|r| r.usage.iter().cloned()).collect();
     record_wasted(shared, &usage);
-    Some(After::Failed(why))
+    Some(After::Failed(second))
 }
 
 /// A first attempt that was thrown away.
@@ -109,11 +140,11 @@ pub(super) struct Discarded {
     record: AttemptRecord,
 }
 
-/// Output of a call that ended well and that cannot be read.
+/// An attempt that does not count as reviewed.
 #[derive(Debug)]
 pub(super) struct Unusable {
     pub why: String,
-    /// How many problems could be read all the same.
+    /// How many problems can be read of it all the same.
     pub problems: usize,
 }
 
@@ -156,16 +187,7 @@ impl Discarded {
 
     /// The line for the run's record when the part was run again. `part` names the part.
     pub(super) fn note(&self, part: &str) -> String {
-        let had = match self.problems {
-            0 => String::new(),
-            1 => " It had named 1 problem that could be read, which counts only if the second \
-                  attempt found it too."
-                .to_string(),
-            n => format!(
-                " It had named {n} problems that could be read, which count only if the second \
-                 attempt found them too."
-            ),
-        };
+        let had = had_named(self.problems, "second");
         format!(
             "{part}: the first attempt at this part was discarded because {}. The part was \
              reviewed again from the start in a fresh room, and nothing of the first attempt is \

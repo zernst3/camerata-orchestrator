@@ -9,6 +9,8 @@ use super::*;
 use crate::ai_audit::{FailedPass, FailureClass, UsageMeter};
 use crate::operator_stop::{with_run_control, RunControl};
 
+mod found_more;
+
 /// Plays one stand-in for each attempt, in order, and notes what each attempt found written in
 /// its room before it began.
 struct Attempts {
@@ -590,8 +592,8 @@ async fn joints_whose_output_stays_unreadable_get_a_second_attempt_too() {
     }
 }
 
-/// The second attempt replaces the first only as a reviewed part. One whose files can be read and
-/// that answers no rule is none, and the problem of the first attempt must not go with it.
+/// A second attempt that found no more replaces the first only as a reviewed part. One whose files
+/// can be read and that answers no rule is none, and the problem of the first attempt must not go with it.
 #[tokio::test]
 async fn a_second_attempt_that_is_no_reviewed_part_does_not_replace_the_first() {
     let only_the_checklist = || {

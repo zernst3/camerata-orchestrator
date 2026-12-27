@@ -2568,7 +2568,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    agent was asked once to write it again, is started again the same way, and so is the look at the
    joints between the pieces. A piece gets one such second attempt altogether, so what it can cost
    has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
-   piece is a failed part and the problems of the first attempt that could be read stay in the report.
+   piece is a failed part. The report then keeps the problems of the attempt that named more of them,
+   or of the first when both named as many, and says how many the other one had named.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
