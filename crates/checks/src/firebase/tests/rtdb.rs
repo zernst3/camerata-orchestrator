@@ -23,13 +23,13 @@ fn root_read_and_write_true_is_critical() {
 }
 
 #[test]
-fn root_read_true_alone_is_critical() {
+fn root_read_true_alone_is_high() {
     let all = run(&rtdb(
         r#"{ "rules": { ".read": "true", ".write": false } }"#,
     ));
     let f = findings(&all);
     assert_eq!(f.len(), 1, "{f:#?}");
-    assert_eq!(f[0].severity, SEVERITY_CRITICAL);
+    assert_eq!(f[0].severity, SEVERITY_HIGH);
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn a_write_to_a_node_that_gives_rights_is_critical() {
     }
 }
 
-/// An account reads everything: high, one step below what everyone reads.
+/// An account reads everything: high, as when everyone does.
 #[test]
 fn a_root_read_for_every_account_stays_high() {
     let all = run(&rtdb(r#"{ "rules": { ".read": "auth != null" } }"#));

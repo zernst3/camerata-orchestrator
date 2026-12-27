@@ -53,13 +53,13 @@ fn open_create_only_is_medium() {
 }
 
 #[test]
-fn open_read_at_the_root_is_critical_and_asserted() {
+fn open_read_at_the_root_is_high_and_asserted() {
     let all = run(&firestore(
         "    match /{document=**} { allow read: if true; }",
     ));
     let f = of(&all, RULE_OPEN);
     assert_eq!(f.len(), 1, "{f:#?}");
-    assert_eq!(f[0].severity, SEVERITY_CRITICAL);
+    assert_eq!(f[0].severity, SEVERITY_HIGH);
     assert_eq!(f[0].grade, ViolationGrade::Defect);
     assert!(f[0]
         .message

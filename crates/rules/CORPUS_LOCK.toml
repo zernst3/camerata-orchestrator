@@ -166,10 +166,10 @@
 "FIREBASE-ADMIN-SDK-CLIENT-1" = { version = 6, hash = "sha256:58e092604b9fe0c347db38f9d5b102bd48d4555316b5d552f9ef8c6fd1411468", security = true }
 "FIREBASE-APP-CHECK-1" = { version = 5, hash = "sha256:a52f248e527a4064908d995bc18e1c86d5e8a79c1fc305464200538fcdeb87f2" }
 "FIREBASE-FUNCTIONS-AUTH-1" = { version = 11, hash = "sha256:431d01f4a3a7924d1dda71f22ccdedac9b9a4b9afac9bc890253f8de27013b60", security = true }
-"FIREBASE-RTDB-RULES-OPEN-1" = { version = 6, hash = "sha256:b4fb8f06fa6b0629a360584eeaaa8e6e621469c050db83d469dce954eacec03f", security = true }
-"FIREBASE-RULES-AUTH-ONLY-1" = { version = 9, hash = "sha256:c8a8214cade6c1d2c2ba79e0307aaa36be0cea78b0d9589a2d3d0eda38f69034", security = true }
+"FIREBASE-RTDB-RULES-OPEN-1" = { version = 7, hash = "sha256:0c333dec2f0838ce316e91925820933ff5244a699151dcccfb981dd1706b8ea0", security = true }
+"FIREBASE-RULES-AUTH-ONLY-1" = { version = 10, hash = "sha256:b8afd3b34e1665e1847224a58d4220e3709b05a93425539ec4c56dbafcb33131", security = true }
 "FIREBASE-RULES-FIELD-VALIDATION-1" = { version = 6, hash = "sha256:5da20392606ac0ff195d4a0fae33c8bd5b14fee6454a35f028d4f17d39199a11", security = true }
-"FIREBASE-RULES-OPEN-1" = { version = 10, hash = "sha256:13461ec02c1c8c384d2dd73b30856fc145f42d6f1e67dc8dc3b9ac108f34bcaf", security = true }
+"FIREBASE-RULES-OPEN-1" = { version = 11, hash = "sha256:add41a558c47d144b4aa768fc95e327a1a471b0206a8ebec115192061d65781f", security = true }
 "FIREBASE-RULES-OWNERSHIP-1" = { version = 8, hash = "sha256:ea5c7d5641c9aef19eebb2aec01c9f56bcc3a8d97df4d2b49249441e06a874cf", security = true }
 "FIREBASE-RULES-RECURSIVE-WILDCARD-1" = { version = 5, hash = "sha256:e8e49d375eca352eaedd50b78207d756c33487161fe9c06423c61e0728efeb52", security = true }
 "FIREBASE-RULES-TEST-MODE-1" = { version = 6, hash = "sha256:a9ca0f9101930fbcc92314f688214288be615b210cf4e246b1b09ad9f4fca3c1", security = true }

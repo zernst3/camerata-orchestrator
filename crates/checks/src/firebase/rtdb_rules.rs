@@ -92,12 +92,13 @@ fn gives_rights(node: &RtdbNode) -> bool {
 }
 
 /// How serious a grant is by who has it and what it covers: a write is critical for everyone at
-/// the root and for anyone at all on a node that gives rights, and an open read of everything is
-/// critical, because it covers whatever private data there is.
+/// the root and for anyone at all on a node that gives rights. A read of everything is high: the
+/// rules don't show whether private data is there, and the review of the code raises an open one to
+/// critical when it is.
 fn severity_of(node: &RtdbNode, key: Key, breadth: Breadth) -> &'static str {
     let root = is_root(node);
     match (key, breadth) {
-        (Key::Write | Key::Read, Breadth::Open) if root => SEVERITY_CRITICAL,
+        (Key::Write, Breadth::Open) if root => SEVERITY_CRITICAL,
         (Key::Write, _) if gives_rights(node) => SEVERITY_CRITICAL,
         (Key::Write, _) => SEVERITY_HIGH,
         (Key::Read, _) if root => SEVERITY_HIGH,

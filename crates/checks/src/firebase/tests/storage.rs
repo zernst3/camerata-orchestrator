@@ -205,12 +205,12 @@ fn the_legacy_cloud_storage_service_header_is_storage() {
     );
 }
 
-/// Everyone reads the whole bucket: critical, because it covers whatever private files there are.
+/// Everyone reads the whole bucket: high. The rules don't show whether private files are in it.
 #[test]
-fn an_open_read_of_the_whole_bucket_is_critical() {
+fn an_open_read_of_the_whole_bucket_is_high() {
     let all = run(&storage("    match /{all=**} { allow read: if true; }"));
     let f = of(&all, RULE_STORAGE_OPEN);
     assert_eq!(f.len(), 1, "{f:#?}");
-    assert_eq!(f[0].severity, SEVERITY_CRITICAL);
+    assert_eq!(f[0].severity, SEVERITY_HIGH);
     assert_eq!(f[0].grade, ViolationGrade::Defect);
 }

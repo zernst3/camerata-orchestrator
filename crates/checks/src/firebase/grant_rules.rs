@@ -64,7 +64,8 @@ pub(crate) enum Breadth {
 /// real pattern that still needs validation), and critical on a collection that gives rights.
 /// Storage: an upload is itself a write of a file anyone can then fetch, so create counts with the
 /// rest. Reads: root grants are asserted, named paths are held for review (G9, G10). An open read
-/// of everything is critical, because it covers whatever private data there is.
+/// of everything is high: the rules don't show whether private data is there, and the review of the
+/// code raises it to critical when it is.
 pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
     let m = &site.allow.methods;
     let storage = site.file.service == Service::Storage;
@@ -94,9 +95,8 @@ pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
         // Storage auth-only at the root is the shape of the old default: every file, but the
         // exposure is to account holders, one step below open.
         let severity = match (breadth, storage) {
-            (Breadth::Open, _) => SEVERITY_CRITICAL,
-            (Breadth::AuthOnly, false) => SEVERITY_HIGH,
             (Breadth::AuthOnly, true) => SEVERITY_MEDIUM,
+            _ => SEVERITY_HIGH,
         };
         Some((severity, ViolationGrade::Defect))
     } else if site.public {
