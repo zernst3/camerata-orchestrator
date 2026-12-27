@@ -196,7 +196,7 @@ fn two_inspections_are_listed_after_a_restart_opened_read_only_and_the_older_one
         .collect();
     assert_eq!(sent.len(), 1, "one export: {sent:?}");
     assert!(
-        sent[0].ends_with(&format!("inspection={older}")),
+        sent[0].contains(&format!("?inspection={older}&export=")),
         "the export named the inspection on screen: {sent:?}"
     );
     assert!(

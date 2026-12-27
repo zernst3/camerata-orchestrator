@@ -14,14 +14,17 @@
 //! every finding row carries the field, both sheets carry the column, and the disclaimer is
 //! `json/inspection.json`'s `framework_references_note` and the row above All problems' header.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use camerata_api_types::package_paths::{
     ALL_FINDINGS_CSV, ALL_FINDINGS_JSON, FALSE_POSITIVES_JSON, INSPECTION_JSON,
 };
 use camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER;
+use serde::Deserialize;
 use serde_json::Value;
 
+use super::reading::{count, csv_of, json_of, Rows, Work};
 use super::report::Problem;
 use crate::framework_refs::{self as refs, FrameworkReference, FIELD, NOTE_FIELD};
 use crate::xlsx_export::vocabulary as v;
@@ -48,20 +51,22 @@ pub(super) fn text(row: &Value, key: &str) -> String {
 pub(super) fn row_refs(row: &Value) -> Option<Result<Vec<FrameworkReference>, String>> {
     let value = row.get(FIELD)?;
     Some(
-        serde_json::from_value::<Vec<FrameworkReference>>(value.clone())
+        Vec::<FrameworkReference>::deserialize(value)
+            .or_else(|_| serde_json::from_value(value.clone()))
             .map_err(|e| format!("the {FIELD} field is not a list of references: {e}")),
     )
 }
 
 /// The rows of a JSON array file, or of `json/inspection.json`'s `findings`.
-pub(super) fn json_rows(bytes: &[u8], findings_key: bool) -> Option<Vec<Value>> {
-    let value: Value = serde_json::from_slice(bytes).ok()?;
-    let rows = if findings_key {
-        value.get("findings")?.as_array()?.clone()
+pub(super) fn json_rows(bytes: &[u8], findings_key: bool) -> Option<Rows> {
+    let doc = json_of(bytes).ok()?;
+    if findings_key {
+        doc.get("findings")?.as_array()?;
+        Some(Rows::under(doc, "findings"))
     } else {
-        value.as_array()?.clone()
-    };
-    Some(rows)
+        doc.as_array()?;
+        Some(Rows::of(doc))
+    }
 }
 
 /// The labels of `refs`, in their order.
@@ -97,17 +102,10 @@ fn union_sorted(rows: &[&Value], by_id: &BTreeMap<String, Vec<FrameworkReference
 /// package with no reference anywhere passes.
 pub fn archive_problems(entries: &Entries) -> Vec<Problem> {
     let mut problems = Vec::new();
-    let Some(inspection) = entries
-        .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-    else {
+    let Some(inspection) = entries.get(INSPECTION_JSON).and_then(|b| json_of(b).ok()) else {
         return problems;
     };
-    let rows: Vec<Value> = inspection
-        .get("findings")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let rows = Rows::under(Arc::clone(&inspection), "findings");
 
     // The JSON rows: each label is its entry's fixed text, and the switch is all or nothing.
     let mut by_id: BTreeMap<String, Vec<FrameworkReference>> = BTreeMap::new();
@@ -240,10 +238,8 @@ fn csv_problems(
     let Some(bytes) = entries.get(ALL_FINDINGS_CSV) else {
         return problems;
     };
-    let mut reader = csv::ReaderBuilder::new()
-        .flexible(true)
-        .from_reader(bytes.as_slice());
-    let Ok(headers) = reader.headers().cloned() else {
+    let csv = csv_of(bytes);
+    let Some(headers) = &csv.headers else {
         return problems;
     };
     let column = headers.iter().position(|h| h == FIELD);
@@ -271,10 +267,9 @@ fn csv_problems(
     let (Some(column), Some(id_column)) = (column, id_column) else {
         return problems;
     };
-    for (i, record) in reader.records().enumerate() {
-        let Ok(record) = record else { break };
-        let id = record.get(id_column).unwrap_or("").to_string();
-        let Some(want) = by_id.get(&id) else {
+    for (i, record) in csv.rows.iter().enumerate() {
+        let id = record.get(id_column).unwrap_or("");
+        let Some(want) = by_id.get(id) else {
             continue;
         };
         let cell = record.get(column).unwrap_or("");
@@ -331,7 +326,7 @@ fn workbook_problems(
         listed.iter().map(|r| (text(r, "site_id"), *r)).collect();
 
     // All problems: the note above the header, the column and each place's cell.
-    if let Ok(raw) = super::archive::xlsx_sheet_grid_with_notes(xlsx, v::ALL_PROBLEMS) {
+    if let Ok(raw) = super::archive::sheet_grid_with_notes(xlsx, v::ALL_PROBLEMS) {
         let notes: Vec<&str> = raw
             .iter()
             .take_while(|row| super::archive::is_note_row(row))
@@ -358,7 +353,7 @@ fn workbook_problems(
                        id_header: &str,
                        want_of: &dyn Fn(&str) -> Option<Vec<String>>,
                        problems: &mut Vec<Problem>| {
-        let Ok(grid) = super::archive::xlsx_sheet_grid(xlsx, name) else {
+        let Ok(grid) = super::archive::sheet_grid(xlsx, name) else {
             return;
         };
         let sheet = format!("{workbook} sheet \"{name}\"");
@@ -423,13 +418,14 @@ fn workbook_problems(
         Some(union_sorted(members, by_id))
     };
     sheet_check(v::ALL_PROBLEMS, v::H_ROW_ID, &place_want, &mut problems);
+    let mut rows_of_fix: HashMap<String, Vec<&Value>> = HashMap::new();
+    for r in &listed {
+        rows_of_fix.entry(text(r, "fix_id")).or_default().push(r);
+    }
     let fix_want = |fix_id: &str| -> Option<Vec<String>> {
-        let members: Vec<&Value> = listed
-            .iter()
-            .copied()
-            .filter(|r| text(r, "fix_id") == fix_id)
-            .collect();
-        Some(union_sorted(&members, by_id))
+        let members = rows_of_fix.get(fix_id).map_or(&[][..], Vec::as_slice);
+        count(Work::RowCompared, members.len());
+        Some(union_sorted(members, by_id))
     };
     sheet_check(v::FIX_PLAN, v::H_FIX_ID, &fix_want, &mut problems);
     problems

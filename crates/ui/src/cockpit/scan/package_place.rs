@@ -13,6 +13,7 @@ use camerata_ui_core::export_panel as text;
 use dioxus::prelude::*;
 
 use super::exports::ExportedPackage;
+use super::running_export::ExportState;
 use crate::toast::{push_toast, Toast, ToastKind};
 
 /// Where the browser of the app keeps the folder.
@@ -67,7 +68,7 @@ fn suggested(
 }
 
 /// A package whose place is in a repository, not written yet.
-struct Waiting {
+pub(in crate::cockpit) struct Waiting {
     project_id: String,
     package: ExportedPackage,
     path: PathBuf,
@@ -83,13 +84,8 @@ pub(super) struct PackageSave {
     toasts: Signal<Vec<Toast>>,
 }
 
-/// [`PackageSave`] for the export panel. The folder is read once, from the browser of the app.
-pub(super) fn use_package_save(
-    words_left: Signal<Option<camerata_api_types::review_view::WordsLeft>>,
-    toasts: Signal<Vec<Toast>>,
-) -> PackageSave {
-    let mut last_folder = use_signal(|| None);
-    let waiting = use_signal(|| None);
+/// Read the folder from the browser of the app, unless a package was saved since the app opened.
+pub(super) fn use_last_folder(mut last_folder: Signal<Option<PathBuf>>) {
     use_effect(move || {
         spawn(async move {
             let mut read = document::eval(&format!(
@@ -97,19 +93,30 @@ pub(super) fn use_package_save(
                  dioxus.send(v);"
             ));
             if let Ok(Some(folder)) = read.recv::<Option<String>>().await {
-                last_folder.set(Some(PathBuf::from(folder)));
+                if last_folder.peek().is_none() {
+                    last_folder.set(Some(PathBuf::from(folder)));
+                }
             }
         });
     });
-    PackageSave {
-        last_folder,
-        waiting,
-        words_left,
-        toasts,
-    }
 }
 
 impl PackageSave {
+    /// Saving the package of the export that `state` is about. Its signals are the app's, as the
+    /// export is: the answer of the dialog can come after the panel has gone.
+    pub(super) fn new(
+        last_folder: Signal<Option<PathBuf>>,
+        state: ExportState,
+        toasts: Signal<Vec<Toast>>,
+    ) -> Self {
+        Self {
+            last_folder,
+            waiting: state.waiting,
+            words_left: state.words_left,
+            toasts,
+        }
+    }
+
     /// A new export starts: the question about the one before is answered by it.
     pub(super) fn forget(mut self) {
         self.waiting.set(None);
@@ -187,7 +194,12 @@ impl PackageSave {
 
     fn choose_another(mut self) {
         if let Some(w) = self.waiting.take() {
-            spawn(self.ask_again(w.project_id, w.package, Some((w.path, w.repository))));
+            // The package would be gone with the panel, were this one of its tasks.
+            dioxus::core::spawn_forever(self.ask_again(
+                w.project_id,
+                w.package,
+                Some((w.path, w.repository)),
+            ));
         }
     }
 
@@ -204,6 +216,9 @@ impl PackageSave {
         ));
     }
 }
+
+/// The `data-control` mark of the answer that keeps the chosen folder, for a test to press it.
+pub(super) const SAVE_HERE: &str = "package-save-here";
 
 /// The question, while a package waits for its answer.
 #[component]
@@ -225,7 +240,7 @@ pub(super) fn PackageInRepository(save: PackageSave) -> Element {
                     onclick: move |_| save.choose_another(),
                     "Choose another folder"
                 }
-                button { class: "btn-edit-sm", "data-control": "package-save-here",
+                button { class: "btn-edit-sm", "data-control": SAVE_HERE,
                     onclick: move |_| save.write_here(),
                     "Save it here"
                 }

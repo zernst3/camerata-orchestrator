@@ -1,12 +1,12 @@
 //! Reading a released package back: the zip's members and the workbook's cells and strings.
 //! The gate and the export tests both read through these, so there is one reader.
 
-use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
-use std::rc::Rc;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use sha2::{Digest, Sha256};
+use super::reading::{count, workbook_of, Work};
 
 /// Every member of a zip archive, by name.
 pub fn read_zip_entries(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -47,62 +47,53 @@ pub struct XlsxCell {
     pub text: String,
 }
 
-/// What the readers below made of one workbook.
+/// What the readers below made of one workbook, each part of it read when it is first asked for. A
+/// pass of the gate asks for the same workbook dozens of times ([`super::reading`]).
 #[derive(Default)]
-struct Workbook {
-    cells: OnceCell<Result<Rc<Vec<XlsxCell>>, String>>,
-    strings: OnceCell<Result<Rc<Vec<String>>, String>>,
+pub(super) struct Workbook {
+    parts: OnceLock<Result<Arc<Parts>, String>>,
+    sheets: OnceLock<Result<Arc<Vec<String>>, String>>,
+    cells: OnceLock<Result<Arc<Vec<XlsxCell>>, String>>,
+    strings: OnceLock<Result<Arc<Vec<String>>, String>>,
+    header_footers: OnceLock<Result<Arc<Vec<XlsxHeaderFooter>>, String>>,
+    extra_texts: OnceLock<Result<Arc<Vec<ExtraText>>, String>>,
+    grids: Mutex<HashMap<String, Arc<OnceLock<SheetRows>>>>,
 }
 
-thread_local! {
-    /// The workbooks read since a [`WorkbookReadOnce`] began on this thread, by the SHA-256 of
-    /// their bytes. `None` outside one: every call then reads the workbook it is given.
-    static WORKBOOKS: RefCell<Option<HashMap<[u8; 32], Rc<Workbook>>>> = const { RefCell::new(None) };
+/// The files inside a workbook, by name.
+type Parts = BTreeMap<String, Vec<u8>>;
+
+/// The rows of one sheet.
+type SheetRows = Arc<Vec<Vec<String>>>;
+
+/// The text of a workbook part: its name, its text with runs joined and with runs apart.
+type ExtraText = (String, String, String);
+
+/// Every part of the workbook, by name.
+pub(super) fn parts_of(xlsx: &[u8]) -> Result<Arc<Parts>, String> {
+    parts_in(&workbook_of(xlsx), xlsx)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How often this thread read a workbook's cells out of its bytes.
-    pub(super) static CELL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+fn parts_in(kept: &Workbook, xlsx: &[u8]) -> Result<Arc<Parts>, String> {
+    kept.parts
+        .get_or_init(|| {
+            count(Work::WorkbookUnpacked, 1);
+            read_zip_entries(xlsx).map(Arc::new)
+        })
+        .clone()
 }
 
-/// While this lives, [`xlsx_cells`], [`xlsx_strings`] and [`xlsx_sheet_grid`] read each workbook
-/// once (#1715): a pass of the gate asks them for the same one about twenty times. The answer is
-/// kept for the exact bytes, an unreadable workbook's error included, so another workbook is
-/// always read. Dropped at the end of the pass.
-#[must_use]
-pub(super) struct WorkbookReadOnce {
-    outermost: bool,
-}
-
-impl WorkbookReadOnce {
-    pub fn begin() -> Self {
-        let outermost = WORKBOOKS.with_borrow_mut(|w| {
-            let first = w.is_none();
-            w.get_or_insert_default();
-            first
-        });
-        Self { outermost }
-    }
-}
-
-impl Drop for WorkbookReadOnce {
-    fn drop(&mut self) {
-        if self.outermost {
-            WORKBOOKS.with_borrow_mut(|w| *w = None);
+/// The text of one part. The archive is opened as it is and not as the kept parts, so a workbook
+/// with another part that cannot be read says the same as ever.
+fn part_text(kept: &Workbook, xlsx: &[u8], name: &str) -> Result<String, String> {
+    if let Ok(parts) = parts_in(kept, xlsx) {
+        let bytes = parts
+            .get(name)
+            .ok_or_else(|| format!("the workbook has no part {name}"))?;
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return Ok(text.to_string());
         }
     }
-}
-
-/// The kept reading of the workbook `xlsx`, or an empty one that nothing keeps.
-fn workbook(xlsx: &[u8]) -> Rc<Workbook> {
-    WORKBOOKS.with_borrow_mut(|w| match w {
-        Some(kept) => Rc::clone(kept.entry(Sha256::digest(xlsx).into()).or_default()),
-        None => Rc::default(),
-    })
-}
-
-fn part_text(xlsx: &[u8], name: &str) -> Result<String, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(xlsx))
         .map_err(|e| format!("the workbook is not a zip: {e}"))?;
     let mut file = archive
@@ -187,7 +178,14 @@ fn xml_text(xml: &str) -> (String, String) {
 /// workbook index: cell comments, threaded comments, drawings, charts, custom XML and the
 /// document properties. `(part name, text with runs joined, text with runs apart)`. Attribute
 /// values are part of the tags and are not read here.
-pub fn xlsx_extra_texts(xlsx: &[u8]) -> Result<Vec<(String, String, String)>, String> {
+pub(super) fn extra_texts_of(xlsx: &[u8]) -> Result<Arc<Vec<ExtraText>>, String> {
+    workbook_of(xlsx)
+        .extra_texts
+        .get_or_init(|| read_extra_texts(xlsx).map(Arc::new))
+        .clone()
+}
+
+fn read_extra_texts(xlsx: &[u8]) -> Result<Vec<ExtraText>, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(xlsx))
         .map_err(|e| format!("the workbook is not a zip: {e}"))?;
     let names: Vec<String> = archive
@@ -222,17 +220,22 @@ pub fn xlsx_extra_texts(xlsx: &[u8]) -> Result<Vec<(String, String, String)>, St
 /// concatenated. `rust_xlsxwriter` writes every string cell as plain runs, so this is
 /// exhaustive for our workbook.
 pub fn xlsx_strings(xlsx: &[u8]) -> Result<Vec<String>, String> {
-    strings_of(&workbook(xlsx), xlsx).map(|s| s.to_vec())
+    strings_of(xlsx).map(Arc::unwrap_or_clone)
 }
 
-fn strings_of(kept: &Workbook, xlsx: &[u8]) -> Result<Rc<Vec<String>>, String> {
+/// [`xlsx_strings`], shared.
+pub(super) fn strings_of(xlsx: &[u8]) -> Result<Arc<Vec<String>>, String> {
+    strings_in(&workbook_of(xlsx), xlsx)
+}
+
+fn strings_in(kept: &Workbook, xlsx: &[u8]) -> Result<Arc<Vec<String>>, String> {
     kept.strings
-        .get_or_init(|| read_strings(xlsx).map(Rc::new))
+        .get_or_init(|| read_strings(kept, xlsx).map(Arc::new))
         .clone()
 }
 
-fn read_strings(xlsx: &[u8]) -> Result<Vec<String>, String> {
-    let xml = part_text(xlsx, "xl/sharedStrings.xml")?;
+fn read_strings(kept: &Workbook, xlsx: &[u8]) -> Result<Vec<String>, String> {
+    let xml = part_text(kept, xlsx, "xl/sharedStrings.xml")?;
     Ok(xml
         .split("<si>")
         .skip(1)
@@ -285,24 +288,27 @@ fn sheet_names(workbook_xml: &str) -> Vec<String> {
 /// Every non-empty cell of every worksheet, with its sheet and A1 reference. Numbers are their
 /// literal XML value; shared and inline strings are resolved to text.
 pub fn xlsx_cells(xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
-    cells_of(xlsx).map(|c| c.to_vec())
+    cells_of(xlsx).map(Arc::unwrap_or_clone)
 }
 
-fn cells_of(xlsx: &[u8]) -> Result<Rc<Vec<XlsxCell>>, String> {
-    let kept = workbook(xlsx);
+/// [`xlsx_cells`], shared.
+pub(super) fn cells_of(xlsx: &[u8]) -> Result<Arc<Vec<XlsxCell>>, String> {
+    cells_in(&workbook_of(xlsx), xlsx)
+}
+
+fn cells_in(kept: &Workbook, xlsx: &[u8]) -> Result<Arc<Vec<XlsxCell>>, String> {
     kept.cells
-        .get_or_init(|| read_cells(&kept, xlsx).map(Rc::new))
+        .get_or_init(|| read_cells(kept, xlsx).map(Arc::new))
         .clone()
 }
 
 fn read_cells(kept: &Workbook, xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
-    #[cfg(test)]
-    CELL_READS.set(CELL_READS.get() + 1);
-    let names = sheet_names(&part_text(xlsx, "xl/workbook.xml")?);
-    let strings = strings_of(kept, xlsx).unwrap_or_default();
+    count(Work::CellsRead, 1);
+    let names = sheet_names_in(kept, xlsx)?;
+    let strings = strings_in(kept, xlsx).unwrap_or_default();
     let mut cells = Vec::new();
     for (idx, sheet) in names.iter().enumerate() {
-        let xml = part_text(xlsx, &format!("xl/worksheets/sheet{}.xml", idx + 1))?;
+        let xml = part_text(kept, xlsx, &format!("xl/worksheets/sheet{}.xml", idx + 1))?;
         for chunk in xml.split("<c ").skip(1) {
             let Some(tag_end) = chunk.find('>') else {
                 continue;
@@ -361,9 +367,27 @@ fn read_cells(kept: &Workbook, xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
 /// check reads the header as the first row whether or not the sheet carries a note. The checks
 /// that read the notes themselves use [`xlsx_sheet_grid_with_notes`].
 pub fn xlsx_sheet_grid(xlsx: &[u8], sheet_name: &str) -> Result<Vec<Vec<String>>, String> {
-    let mut grid = xlsx_sheet_grid_with_notes(xlsx, sheet_name)?;
-    let notes = grid.iter().take_while(|row| is_note_row(row)).count();
-    grid.drain(..notes);
+    sheet_grid(xlsx, sheet_name).map(|grid| grid.to_vec())
+}
+
+/// The rows of a worksheet, shared.
+pub(super) struct Grid {
+    rows: Arc<Vec<Vec<String>>>,
+    from: usize,
+}
+
+impl Deref for Grid {
+    type Target = [Vec<String>];
+
+    fn deref(&self) -> &[Vec<String>] {
+        &self.rows[self.from..]
+    }
+}
+
+/// [`xlsx_sheet_grid`], shared.
+pub(super) fn sheet_grid(xlsx: &[u8], sheet_name: &str) -> Result<Grid, String> {
+    let mut grid = sheet_grid_with_notes(xlsx, sheet_name)?;
+    grid.from = grid.iter().take_while(|row| is_note_row(row)).count();
     Ok(grid)
 }
 
@@ -391,11 +415,26 @@ pub fn xlsx_sheet_grid_with_notes(
     xlsx: &[u8],
     sheet_name: &str,
 ) -> Result<Vec<Vec<String>>, String> {
-    let names = sheet_names(&part_text(xlsx, "xl/workbook.xml")?);
+    sheet_grid_with_notes(xlsx, sheet_name).map(|grid| grid.to_vec())
+}
+
+/// [`xlsx_sheet_grid_with_notes`], shared.
+pub(super) fn sheet_grid_with_notes(xlsx: &[u8], sheet_name: &str) -> Result<Grid, String> {
+    let kept = &*workbook_of(xlsx);
+    let names = sheet_names_in(kept, xlsx)?;
     if !names.iter().any(|n| n == sheet_name) {
         return Err(format!("no worksheet {sheet_name:?}; have {names:?}"));
     }
-    let all = cells_of(xlsx)?;
+    let cells = cells_in(kept, xlsx)?;
+    let grid = {
+        let mut grids = kept.grids.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(grids.entry(sheet_name.to_string()).or_default())
+    };
+    let rows = Arc::clone(grid.get_or_init(|| Arc::new(grid_of(&cells, sheet_name))));
+    Ok(Grid { rows, from: 0 })
+}
+
+fn grid_of(all: &[XlsxCell], sheet_name: &str) -> Vec<Vec<String>> {
     let cells: Vec<&XlsxCell> = all.iter().filter(|c| c.sheet == sheet_name).collect();
     let rows = cells.iter().map(|c| c.row).max().map_or(0, |m| m + 1);
     let cols = cells.iter().map(|c| c.col).max().map_or(0, |m| m + 1);
@@ -413,7 +452,7 @@ pub fn xlsx_sheet_grid_with_notes(
     }) {
         grid.remove(0);
     }
-    Ok(grid)
+    grid
 }
 
 /// How the marking of an internal export of an incomplete run begins
@@ -481,10 +520,22 @@ fn decode_header_footer(code: &str) -> (String, String, String) {
 /// Every worksheet header and footer the workbook defines (`<oddHeader>`/`<oddFooter>`), by
 /// sheet. A sheet with neither contributes nothing.
 pub fn xlsx_header_footers(xlsx: &[u8]) -> Result<Vec<XlsxHeaderFooter>, String> {
-    let names = sheet_names(&part_text(xlsx, "xl/workbook.xml")?);
+    header_footers_of(xlsx).map(Arc::unwrap_or_clone)
+}
+
+/// [`xlsx_header_footers`], shared.
+pub(super) fn header_footers_of(xlsx: &[u8]) -> Result<Arc<Vec<XlsxHeaderFooter>>, String> {
+    let kept = workbook_of(xlsx);
+    kept.header_footers
+        .get_or_init(|| read_header_footers(&kept, xlsx).map(Arc::new))
+        .clone()
+}
+
+fn read_header_footers(kept: &Workbook, xlsx: &[u8]) -> Result<Vec<XlsxHeaderFooter>, String> {
+    let names = sheet_names_in(kept, xlsx)?;
     let mut out = Vec::new();
     for (idx, sheet) in names.iter().enumerate() {
-        let xml = part_text(xlsx, &format!("xl/worksheets/sheet{}.xml", idx + 1))?;
+        let xml = part_text(kept, xlsx, &format!("xl/worksheets/sheet{}.xml", idx + 1))?;
         for (part, tag) in [("header", "oddHeader"), ("footer", "oddFooter")] {
             let open = format!("<{tag}>");
             let close = format!("</{tag}>");
@@ -510,7 +561,21 @@ pub fn xlsx_header_footers(xlsx: &[u8]) -> Result<Vec<XlsxHeaderFooter>, String>
 
 /// Every worksheet's name, in workbook order.
 pub fn xlsx_sheet_names(xlsx: &[u8]) -> Result<Vec<String>, String> {
-    Ok(sheet_names(&part_text(xlsx, "xl/workbook.xml")?))
+    sheet_names_of(xlsx).map(Arc::unwrap_or_clone)
+}
+
+/// [`xlsx_sheet_names`], shared.
+pub(super) fn sheet_names_of(xlsx: &[u8]) -> Result<Arc<Vec<String>>, String> {
+    sheet_names_in(&workbook_of(xlsx), xlsx)
+}
+
+fn sheet_names_in(kept: &Workbook, xlsx: &[u8]) -> Result<Arc<Vec<String>>, String> {
+    kept.sheets
+        .get_or_init(|| {
+            let index = part_text(kept, xlsx, "xl/workbook.xml")?;
+            Ok(Arc::new(sheet_names(&index)))
+        })
+        .clone()
 }
 
 #[cfg(test)]

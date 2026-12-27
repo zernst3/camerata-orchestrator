@@ -25,6 +25,7 @@ use std::sync::{Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 
+use super::reading::Readings;
 use super::report::Problem;
 use super::text_style::{self, PdfText};
 
@@ -53,6 +54,10 @@ impl<'a> Member<'a> {
             bytes,
             sha256: Sha256::digest(bytes).into(),
         }
+    }
+
+    pub fn sha256(&self) -> [u8; 32] {
+        self.sha256
     }
 
     /// Every file of `entries`, in its order, for a test that has files and no archive.
@@ -110,6 +115,14 @@ impl ReadArchive {
     }
 }
 
+/// The members of an archive; none of one that cannot be read, which every caller refuses by name.
+pub(super) fn members_of(archive: &Result<ReadArchive, String>) -> Vec<Member<'_>> {
+    archive
+        .as_ref()
+        .map(ReadArchive::members)
+        .unwrap_or_default()
+}
+
 #[derive(PartialEq, Eq, Hash)]
 struct Asked {
     sweep: Sweep,
@@ -122,6 +135,8 @@ struct Asked {
 #[derive(Default)]
 pub(super) struct Sweeps {
     kept: Mutex<HashMap<Asked, Vec<Problem>>>,
+    /// What was read out of the files, kept for the next pass over the same bytes.
+    pub(super) readings: Readings,
     /// Every sweep that read a file, for the tests that bound the work by a count.
     #[cfg(test)]
     pub(super) ran: Mutex<Vec<(Sweep, String)>>,
