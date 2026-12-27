@@ -270,6 +270,46 @@ async fn no_second_attempt_starts_once_the_spend_limit_is_reached() {
     assert_eq!(record.not_run_passes.len(), 1, "{record:?}");
 }
 
+/// A second attempt is asked like a piece: also what the whole run would cost with it. Here the
+/// limit itself has room for it, and the projection has not.
+#[tokio::test]
+async fn no_second_attempt_starts_once_the_projection_is_over_the_limit() {
+    let agent = Attempts::new(vec![finds(5).with_stop(outside()), finds(2)]);
+    let mut c = RunControls {
+        max_cost_usd: Some(2.5),
+        ..RunControls::default()
+    };
+    c.checkpoint.plan = Some(crate::cost_checkpoint::CheckpointPlan {
+        per_piece_usd: 2.0,
+        ..Default::default()
+    });
+    let meter = UsageMeter::with_controls(c.clone());
+    let (_, _, _, failed, _, _) = find_repo(
+        &agent,
+        REPO,
+        &repo_files(),
+        &rules(),
+        &corpus(),
+        &c,
+        &options(),
+        Some(&meter),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(agent.started(), 1);
+    assert!((meter.spent_usd() - 1.0).abs() < 1e-9);
+    let part = only(&failed);
+    assert_eq!(part.class, FailureClass::SpendLimit);
+    assert!(
+        part.reason
+            .contains(crate::cost_checkpoint::CAUSE_PROJECTED),
+        "{}",
+        part.reason
+    );
+    assert!(meter.checkpoint_stop().is_some_and(|s| s.stopped));
+}
+
 #[tokio::test]
 async fn a_stopped_run_starts_no_second_attempt() {
     let control = Arc::new(RunControl::new());

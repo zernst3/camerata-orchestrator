@@ -269,6 +269,51 @@ fn a_link_on_the_way_to_a_note_makes_it_outside() {
     assert_eq!(outside, [at.clone(), at]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_temp_folder_that_is_itself_a_link_holds_no_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let real = base.join("elsewhere");
+    let scratch = |temp: &Path| temp.join(PROJECT).join(SESSION).join("scratchpad");
+    std::fs::create_dir_all(scratch(&real)).unwrap();
+    let link = base.join("claude-501");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    for (temp, outside) in [(&real, 0), (&link, 2)] {
+        let at = scratch(temp)
+            .join("notes.md")
+            .to_string_lossy()
+            .into_owned();
+        let steps = [write(1, &at, Some("create")), read(2, &at)];
+        let parsed = parse_with(&steps, temp, Path::new(ROOM));
+        assert_eq!(parsed.outside.len(), outside, "{at}");
+    }
+}
+
+/// Claude Code's account of a record is about one result. With several in the record nobody can say
+/// which of them made a file.
+#[test]
+fn a_record_with_several_results_proves_no_new_file() {
+    let at = notes();
+    let used = |id: &str, path: &str| {
+        json!({"type": "assistant", "session_id": SESSION, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "Write",
+             "input": {"file_path": path, "content": "x"}}]}})
+    };
+    let result = |id: &str| json!({"type": "tool_result", "tool_use_id": id, "content": "done"});
+    let answer = |results: Vec<Value>| {
+        json!({"type": "user", "session_id": SESSION, "tool_use_result": {"type": "create"},
+            "message": {"content": results}})
+    };
+    let other = scratch(TEMP, PROJECT, SESSION, "other.md");
+    let (a, b) = (used("toolu_a", &at), used("toolu_b", &other));
+    let both = answer(vec![result("toolu_a"), result("toolu_b")]);
+    let parsed = parse(&[format!("{a}\n{b}\n{both}")]);
+    assert_eq!(parsed.outside, [at.clone(), other]);
+    let one = answer(vec![result("toolu_a")]);
+    assert!(parse(&[format!("{a}\n{one}")]).outside.is_empty());
+}
+
 #[test]
 fn on_a_machine_whose_temp_folder_is_not_known_every_note_there_is_outside() {
     let folders = ClaudeFolders {

@@ -363,9 +363,12 @@ fn the_rule_for_the_scratch_folder_never_closes_the_room_itself() {
         rules("/Users/auditor/state/room-1"),
         ["Edit(//tmp/claude-*/**)", "Edit(//private/tmp/claude-*/**)"]
     );
-    assert_eq!(
-        rules("/private/tmp/claude-501/x/room-1"),
-        ["Edit(//tmp/claude-*/**)"]
-    );
+    // On a Mac both are one folder, so a rule for the other name would close the room too.
+    for room in [
+        "/private/tmp/claude-501/x/room-1",
+        "/tmp/claude-501/x/room-1",
+    ] {
+        assert!(rules(room).is_empty(), "{room}");
+    }
     assert_eq!(rules("/tmp/x/room-1").len(), 2);
 }

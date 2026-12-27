@@ -224,3 +224,177 @@ async fn a_rule_level_summary_refused_twice_is_asked_a_last_time() {
     let note = &retry.prompt[retry.prompt.find("Your previous reply").unwrap()..];
     assert!(note.contains("{\"summary\": \"...\"}"), "{note}");
 }
+
+/// A report of five sites, the last one critical, reviewed by replies that are all `text`.
+async fn five_sites_with(text: &serde_json::Value) -> (ScanReport, Reviewer, GroupReviewOutcome) {
+    let mut report = report_of(&[(SQL, 5)]);
+    report.findings[4].severity = "critical".to_string();
+    let text = text.to_string();
+    let llm = Reviewer::new(move |_| Ok(text.clone()));
+    let outcome = run(&mut report, &llm).await;
+    (report, llm, outcome)
+}
+
+fn whole() -> serde_json::Value {
+    serde_json::from_str(&reply(
+        "S.",
+        &[("A", "c", vec![0, 1, 2]), ("B", "d", vec![3, 4])],
+        &[],
+        &[],
+        &[],
+    ))
+    .unwrap()
+}
+
+/// An escalation or a disagreement in the wrong list is never left out as something that could not
+/// be read: the reply is turned down, asked for again, and then the rule is a failed part.
+#[tokio::test]
+async fn an_escalation_or_a_disagreement_in_the_wrong_list_is_never_left_out() {
+    use serde_json::json;
+    let outliers = [
+        json!({"index": 4, "reason": "data_loss", "why": "deletes every row"}),
+        json!({"index": 4, "reason": "Data Loss", "why": "deletes every row"}),
+        json!({"index": 4, "reason": "critical_data_loss", "why": "deletes every row"}),
+        json!({"index": 4, "reason": ["data_loss"], "why": "deletes every row"}),
+        json!({"index": 4, "type": "data_loss", "why": "deletes every row"}),
+        json!({"index": 4, "reason": "just_odd", "escalation": "", "why": "?"}),
+        // The one field an outlier does not have, with a reason that is on its list.
+        json!({"index": 4, "reason": "different_object", "rank": 1, "why": "?"}),
+        json!({"index": 4, "reason": "different_object", "Rank": null, "why": "?"}),
+        json!({"index": 4, "reason": "different_object", "field": "severity", "why": "?"}),
+        json!({"index": 4, "reason": "different_object", "FIELD": "", "why": "?"}),
+        json!({"index": 4, "reason": "different_object", "mine": "critical", "why": "?"}),
+        json!({"index": 4, "reason": "different_object", "Mine": [], "why": "?"}),
+        json!({"index": 4, "reason": "different_object", "severity": "critical", "why": "?"}),
+        // Not an object at all.
+        json!("4: data_loss, deletes every row"),
+        json!("{\"index\": 4, \"reason\": \"different_object\", \"rank\": 1}"),
+        json!([4, "data_loss", 1, "deletes every row"]),
+    ];
+    let inside = json!({"index": 4, "reason": "data_loss", "rank": 1, "why": "deletes every row"});
+    let mut replies: Vec<serde_json::Value> = outliers
+        .into_iter()
+        .map(|item| {
+            let mut v = whole();
+            v["outliers"] = json!([item]);
+            v
+        })
+        .collect();
+    for (key, value) in [
+        ("escalations", json!([inside])),
+        ("escalations", json!([])),
+        ("Escalations", json!(null)),
+        ("ESCALATION", json!({})),
+        ("outliers", json!([inside])),
+        ("Outliers", json!([])),
+        ("disagreements", json!([{"index": 4, "mine": "critical"}])),
+        ("Disagreements", json!("")),
+        ("disagreement", json!(null)),
+    ] {
+        let mut v = whole();
+        v["subgroups"][1][key] = value;
+        replies.push(v);
+    }
+    // The same among the members, and as a rule group of its own.
+    let mut v = whole();
+    v["subgroups"][1]["members"] = json!([3, inside]);
+    replies.push(v);
+    let mut v = whole();
+    v["subgroups"].as_array_mut().unwrap().push(inside);
+    replies.push(v);
+
+    for text in replies {
+        let (report, llm, outcome) = five_sites_with(&text).await;
+        assert_eq!(
+            llm.calls().len(),
+            3,
+            "the last try still has its chance: {text}"
+        );
+        assert_eq!(
+            (outcome.rules_reviewed, outcome.rules_failed),
+            (0, 1),
+            "{text}"
+        );
+        assert_eq!(report.failed_passes.len(), 1, "{text}");
+        assert!(!report.incomplete_reasons().is_empty(), "{text}");
+        assert!(notes_in_part(&report).is_empty(), "{text}");
+    }
+}
+
+/// What has nothing of a judgement about it is left out as before, also where its prose speaks of
+/// one.
+#[tokio::test]
+async fn an_outlier_that_only_speaks_of_an_escalation_reason_is_left_out() {
+    use serde_json::json;
+    let mut v = whole();
+    v["outliers"] = json!([
+        {"index": 4, "reason": "just_odd", "why": "no data_loss and nothing to escalate"},
+        {"index": "4", "reason": "evidence_unverified", "why": "?"},
+        {"index": 1, "reason": "could_be_intentional", "why": "a fixture"},
+    ]);
+    v["subgroups"][0]["label"] = json!("Data loss");
+    v["subgroups"][0]["note"] = json!("three sites");
+    let (report, llm, outcome) = five_sites_with(&v).await;
+    assert_eq!(llm.calls().len(), 2);
+    assert_eq!((outcome.rules_reviewed, outcome.rules_failed), (1, 0));
+    assert!(report.incomplete_reasons().is_empty());
+    let notes = notes_in_part(&report);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    for said in [
+        "subgroups[0] has a field the schema does not have: `note`",
+        "outliers[0].reason `just_odd` is not on the outlier list",
+        "outliers[1].index is not a whole number",
+        "3 of its 5 site(s)",
+    ] {
+        assert!(notes[0].contains(said), "{said} in {notes:?}");
+    }
+    // The reviewer reads it at the rule.
+    let rule = node(&report, &rule_node(&report, SQL));
+    assert!(
+        rule.flags.contains(&"read_in_part:3".to_string()),
+        "{:?}",
+        rule.flags
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_loses_only_outliers_is_said_too() {
+    let mut v = whole();
+    v["outliers"] = serde_json::json!([{"index": 4, "reason": "just_odd", "why": "?"}]);
+    let (report, _, _) = five_sites_with(&v).await;
+    let notes = notes_in_part(&report);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("just_odd") && notes[0].contains("0 of its 5 site(s)"),
+        "{notes:?}"
+    );
+    let rule = node(&report, &rule_node(&report, SQL));
+    assert!(rule.flags.contains(&"read_in_part:0".to_string()));
+}
+
+#[tokio::test]
+async fn the_note_shortens_the_replys_words_and_shows_no_key() {
+    let key = format!("sk-ant-api03-{}", "A".repeat(40));
+    let mut v = whole();
+    v["outliers"] = serde_json::json!([
+        {"index": 4, "reason": key, "why": "?"},
+        {"index": 4, "reason": "odd ".repeat(50_000), "why": "?"},
+    ]);
+    let (report, _, _) = five_sites_with(&v).await;
+    let notes = notes_in_part(&report);
+    assert_eq!(notes.len(), 1);
+    assert!(!notes[0].contains("AAAAAAAA"), "{}", notes[0]);
+    assert!(notes[0].chars().count() < 1_000, "{}", notes[0].len());
+}
+
+/// Twice the room was not enough, so a third call would only be cut off again.
+#[tokio::test]
+async fn a_retry_that_was_cut_off_gets_no_last_try() {
+    for (cut_off, calls) in [(&[1, 2][..], 2), (&[2][..], 2), (&[1][..], 3)] {
+        let mut report = report_of(&[(SQL, 3)]);
+        let llm = Reviewer::new(|_| Ok("{\"summary\": \"S.".to_string())).cut_off_on(cut_off);
+        let outcome = run(&mut report, &llm).await;
+        assert_eq!(llm.calls().len(), calls, "{cut_off:?}");
+        assert_eq!(outcome.rules_failed, 1);
+    }
+}

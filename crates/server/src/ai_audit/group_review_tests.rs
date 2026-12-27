@@ -46,6 +46,8 @@ struct Reviewer {
     in_flight: AtomicUsize,
     max_in_flight: AtomicUsize,
     delay_ms: u64,
+    /// The replies that are cut off at the output limit, by the number of the try.
+    cut_off: Vec<usize>,
 }
 
 impl Reviewer {
@@ -56,7 +58,13 @@ impl Reviewer {
             in_flight: AtomicUsize::new(0),
             max_in_flight: AtomicUsize::new(0),
             delay_ms: 0,
+            cut_off: Vec::new(),
         }
+    }
+
+    fn cut_off_on(mut self, tries: &[usize]) -> Self {
+        self.cut_off = tries.to_vec();
+        self
     }
 
     fn slow(mut self, ms: u64) -> Self {
@@ -144,7 +152,10 @@ impl LlmPort for Reviewer {
         }
         let out = (self.handler)(&call);
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
-        out.map(|text| response(&text, &req.model))
+        out.map(|text| LlmResponse {
+            truncated: self.cut_off.contains(&call.attempt),
+            ..response(&text, &req.model)
+        })
     }
     async fn complete_streaming(
         &self,
