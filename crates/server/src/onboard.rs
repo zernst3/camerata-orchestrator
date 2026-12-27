@@ -4304,7 +4304,10 @@ pub async fn audit_repos_with_llm_controlled(
                                 );
                                 for group in &route_plan.groups {
                                     let kind = match group.scope {
-                                        crate::scan_routing::Scope::Language(_) => "language",
+                                        crate::scan_routing::Scope::Language(_)
+                                        | crate::scan_routing::Scope::Languages { .. } => {
+                                            "language"
+                                        }
                                         crate::scan_routing::Scope::Declared { .. } => "declared",
                                         crate::scan_routing::Scope::All
                                         | crate::scan_routing::Scope::AllWith(_) => continue,

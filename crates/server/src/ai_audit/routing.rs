@@ -96,6 +96,7 @@ pub(super) fn routed_units(
         .map(|(index, group)| {
             let label = match &group.scope {
                 Scope::Language(lang) => format!("pass[{lang}]"),
+                Scope::Languages { languages, .. } => format!("pass[{}]", languages.join("+")),
                 Scope::Declared { language, .. } => format!(
                     "pass[{}]",
                     language.map_or_else(|| "scoped".to_string(), str::to_string)
@@ -166,6 +167,10 @@ pub(crate) fn no_files_note(scope: &crate::scan_routing::Scope) -> String {
     use crate::scan_routing::Scope;
     match scope {
         Scope::Language(lang) => format!("no {lang} files matched this inspection's file set"),
+        Scope::Languages { languages, .. } => format!(
+            "no {} files matched this inspection's file set",
+            languages.join(" or ")
+        ),
         Scope::Declared { .. } => {
             "no file in this inspection's file set is one this rule applies to".to_string()
         }

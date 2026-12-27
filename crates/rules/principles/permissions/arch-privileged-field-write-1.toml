@@ -1,8 +1,8 @@
 id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
-version = 7
+version = 8
 title = "Nobody can give themselves a role, a paid plan or someone else's record by sending a field"
 domain = "permissions"
-extra_domains = ["sql"]
+extra_domains = ["sql", "firebase"]
 layer = "universal"
 enforcement = "structured"
 # A person who can raise their own rights has no acceptable form, and the right ways differ from

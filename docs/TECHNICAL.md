@@ -3434,6 +3434,32 @@ the project's saved selection holds none of them. The selection itself is never 
 **To add a library**, add a row to `DB_LIBRARIES` and one to `FRAMEWORK_DOMAINS`, with a case in
 `propose/db_library_tests.rs`, and note in the design document where its name was checked.
 
+### Files around the app that turn on rules
+
+`onboard/propose/platform_files.rs` sets labels from files that name no framework:
+
+| Label | From | Rules |
+|---|---|---|
+| `Hosting settings` | `fly.toml` (also `fly.<name>.toml`), `render.yaml`, `vercel.json`, `netlify.toml`, `railway.*`, `wrangler.*`, `firebase.json`, `apphosting.yaml`, `amplify.yml`, `serverless.yml`, `supabase/config.toml` | `iac` |
+| `Docker Compose`, `Kubernetes`, `AWS CDK` | compose files, a YAML file with `apiVersion:` and `kind:` at the start of a line, `cdk.json` | `iac` |
+| `Gitea Actions`, `Forgejo Actions`, `Buildkite`, `Woodpecker CI` | their folders and files | `ci-cd`, `iac` |
+| `GitHub Actions` | also an `action.yml` with `runs:`, without any workflow | `ci-cd`, `iac` |
+| `Supabase` | also an Edge Function, a Deno import, the Python client and the Terraform provider | `supabase:*` |
+| `AI agent settings` | `.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `.cursor/mcp.json`, `.gemini/settings.json` | `agent-settings`, a domain with no folder that one rule joins with `extra_domains` |
+
+Every CI platform also maps to `iac`, because the one general rule there (ARCH-IAC-1) covers CI
+workflows. The Terraform rules stay in `iac:terraform`.
+
+Being offered a rule isn't enough: `scan_routing` also has to send it the file. A document, a
+template, a stylesheet or a Makefile goes only to the rules in `TEXT_ROUTES`. A rule whose id names
+one language goes only to files of that language, unless `LANGUAGE_ROUTES` names more (a
+`JAVASCRIPT-` rule that Python apps are offered, an Angular rule about `.html` templates).
+
+`propose/rule_apps_tests.rs` holds the smallest app for each active rule on JavaScript, TypeScript,
+Python, SQL, Supabase, Firebase, AI, pages, CI and infrastructure, and checks that the file is read,
+the rule offered and the file sent to it. A new rule of these groups needs a line there. `GAPS` in
+the same file lists apps that fit a rule and still don't get it, each with the reason.
+
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
 Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`

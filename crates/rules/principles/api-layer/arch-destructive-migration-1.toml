@@ -1,7 +1,8 @@
 id = "ARCH-DESTRUCTIVE-MIGRATION-1"
-version = 4
+version = 5
 title = "A database change keeps the data that is already there and fits the rows that exist"
 domain = "api-layer"
+extra_domains = ["sql"]
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
