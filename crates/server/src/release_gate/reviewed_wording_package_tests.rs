@@ -85,6 +85,7 @@ fn remainder_convention() -> (RuleConvention, StandardRuling) {
             ..StandardState::default()
         },
         finder_rows: Vec::new(),
+        ..RuleConvention::default()
     };
     let ruling = StandardRuling {
         id: "std-1".into(),

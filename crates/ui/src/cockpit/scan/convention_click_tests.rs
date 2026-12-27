@@ -235,6 +235,7 @@ fn record(status_of_default_place: PlaceStatus) -> RuleConvention {
             status: PlaceStatus::Conforms,
             ..FinderRowRef::default()
         }],
+        ..RuleConvention::default()
     }
 }
 

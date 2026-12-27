@@ -16,18 +16,21 @@ are made from the sum (`onboard/one_way.rs`).
 
 | Earlier inspection | Files read again | After the rescan |
 |---|---|---|
-| No single way | anything | No single way, one row. A place in the files read again stays a row and says "The code has no single way for this." |
+| No single way | anything | No single way, one row. It says which inspection its counts are from. A place in the files read again stays a row and says "The code has no single way for this." |
+| No single way, every place known | the places of all ways but A are gone | One row for A, as a full inspection says it |
+| Any, every place known | every place is gone | No row about the way |
 | Way A | Way A | One row for A with all places counted |
 | Way A | Way B, or no single way, and A still has two thirds of all places | A stays. The places of B depart from A |
 | Way A | so much of B that A has less than two thirds | No single way, with the counts of both |
 | Way A, every place of it changed or gone | Way B | No single way |
 | Nothing recorded | Way B | Way B, said of "the code read again" |
+| Way A of "the code read again" | Way B | Put together like the rows above, and still said of "the code read again" |
 
 Choices:
 
 1. **A rescan never makes a new way the way of the repository.** It can only keep the earlier one or
-   take it away. Counted places that no row lists cannot be tied to a file, so the sum can be too
-   high where a file changed. A full inspection decides.
+   take it away. A full inspection decides. The one exception: every place is known and all of them
+   do it one way.
 2. **A place keeps its row under "no single way".** A full inspection has no such rows: it lists the
    counts only. A rescan keeps them, because the reviewer may have decided on them and because it
    shows more. They are not marked as departures, since there is nothing to depart from.
@@ -37,6 +40,17 @@ Choices:
    so it stays.
 5. **Counts of an older rescan are not used.** They count the changed files only
    (`IncrementalCarry.conventions_carried` is false). The rows are then the only source.
+6. **A count that can be too high is given as the earlier inspection's.** The record lists at most ten
+   places of a way. When any file of the repository changed, was added or is gone, a place beyond
+   those ten may be among them, and nobody can tell. The rows then say "Most of the code followed A in
+   the earlier inspection" and "3 more places followed B in the earlier inspection. This rescan did
+   not look for them.", with no "n of m". Taking off every place that is not listed would call many
+   repositories split. The record keeps the mark (`RuleConvention.counted_earlier`), so a standard the
+   reviewer sets later and a saved report that is loaded say the same. The same holds for an
+   inspection that recorded no places.
+7. **What rescans of an older inspection learn stays what they know of the files they read**
+   (`RuleConvention.read_again_only`), however many rescans follow.
+8. **The counts in a row about no single way stay as they are**, since a decision hangs on them.
 
 What only a full inspection takes away: "no single way", "3 more places follow X" and a fixed problem
 that names no file. The user guide names all three.
@@ -57,7 +71,9 @@ of the rule. The key that decides whether a file must be read again (`AiScanKey`
 code. A kept row is therefore settled again without a model call (`ai_audit/carried_severity.rs`): the
 steps of the code are taken back with the help of the row's own notes, then today's steps run.
 
-- What a reviewer stage, a merge or a person did stays, and so does a note that cannot be read.
+- What a reviewer stage, a merge or a person did stays, and so does a note that cannot be read. A row
+  that another one at its place raised is never lowered below that: the other one is not there any
+  more.
 - Rows of the Engine finder: their text is written again after the severity is settled, so the words
   prove nothing any more. Only what does not depend on the words is settled again: a row that asks a
   question is not raised, and a rule about tests is not lowered in a test file.

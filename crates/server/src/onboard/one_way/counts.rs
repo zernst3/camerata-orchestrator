@@ -11,6 +11,8 @@ use camerata_api_types::audit::{
 use crate::conventions;
 use crate::onboard::Finding;
 
+use super::words::speaks_of_the_files_read_again;
+
 /// The option that stands for "another way" where a row counts such places and names none.
 const NOT_NAMED: &str = "";
 
@@ -31,6 +33,53 @@ pub(super) fn kept_counts(c: &RuleConvention, unchanged: &HashSet<&str>) -> Rule
     }
     c.assessed_places = c.assessed_places.map(|_| total(&c));
     c
+}
+
+/// Whether more places were counted than are listed.
+pub(super) fn has_unlisted_places(c: &RuleConvention) -> bool {
+    c.options
+        .iter()
+        .any(|o| o.count.unwrap_or(0) > o.places.len())
+}
+
+/// Whether `a` and `b` count the same places of every way.
+pub(super) fn are_the_same(a: &RuleConvention, b: &RuleConvention) -> bool {
+    let counts = |c: &RuleConvention| -> std::collections::BTreeMap<String, usize> {
+        let options = c.options.iter();
+        options
+            .filter_map(|o| Some((o.option_id.clone(), o.count.filter(|n| *n > 0)?)))
+            .collect()
+    };
+    !b.counted_earlier && counts(a) == counts(b)
+}
+
+/// Whether every place of `c`, which has no single way, is known and all of them do it one way. That
+/// way is its standard then, as a full inspection makes it. Not a way that the rule calls wrong.
+pub(super) fn one_way_is_left(c: &mut RuleConvention) -> bool {
+    if c.counted_earlier || c.standard.left_to_client || has_unlisted_places(c) {
+        return false;
+    }
+    let mut in_use = c.options.iter().filter(|o| o.count.unwrap_or(0) > 0);
+    let (Some(way), None) = (in_use.next(), in_use.next()) else {
+        return false;
+    };
+    if way.violates {
+        return false;
+    }
+    let id = way.option_id.clone();
+    let default = c.default_option_id.as_ref().filter(|d| **d != id);
+    let differs_from_default = default.map(|d| {
+        let option = c.options.iter().find(|o| &o.option_id == d);
+        option.map_or_else(|| d.clone(), |o| o.label.clone())
+    });
+    c.observed_option_id = Some(id.clone());
+    c.standard = StandardState {
+        option_id: Some(id),
+        source: StandardSource::Observed,
+        differs_from_default,
+        ..StandardState::default()
+    };
+    true
 }
 
 /// `earlier` with the places of `now` added. The way stays that of `earlier`.
@@ -113,19 +162,22 @@ pub(super) fn has_no_standard(c: &mut RuleConvention) {
 }
 
 /// What `rows` say of the way of `rule`, as a record, for an inspection that has none of it: from
-/// the row about the way, or else from a row of a place that departs from it.
+/// the row about the way, or else from a row of a place that departs from it. A row that speaks of
+/// the repository comes before one that speaks of the files read again.
 pub(super) fn from_rows<'r>(
     rows: impl Iterator<Item = &'r Finding> + Clone,
     rule: &str,
 ) -> Option<RuleConvention> {
     let of_the_rule = rows.filter(|f| f.rule_id.eq_ignore_ascii_case(rule));
-    let way = of_the_rule.clone().find(|f| conventions::is_info_kind(f));
-    way.or_else(|| {
-        of_the_rule
-            .clone()
-            .find(|f| conventions::is_engine_departure(f))
-    })
-    .and_then(from_row)
+    let is_way: [fn(&Finding) -> bool; 2] =
+        [conventions::is_info_kind, conventions::is_engine_departure];
+    let said_of = |read_again: bool| {
+        is_way.into_iter().find_map(|is_way| {
+            let mut rows = of_the_rule.clone();
+            rows.find(|f| is_way(f) && speaks_of_the_files_read_again(f) == read_again)
+        })
+    };
+    said_of(false).or_else(|| said_of(true)).and_then(from_row)
 }
 
 fn from_row(f: &Finding) -> Option<RuleConvention> {
@@ -177,7 +229,15 @@ fn from_row(f: &Finding) -> Option<RuleConvention> {
                 differs_from_default: k.differs_from_default.clone(),
                 ..StandardState::default()
             };
-            (vec![way], standard, None)
+            // The files read again are few and known to be counted in full.
+            let read = k.assessed_sites.zip(k.following_sites);
+            match read.filter(|_| speaks_of_the_files_read_again(f)) {
+                Some((places, following)) => {
+                    let others = option(NOT_NAMED, "", places.saturating_sub(following));
+                    (vec![way, others], standard, Some(places))
+                }
+                None => (vec![way], standard, None),
+            }
         }
         _ => return None,
     };
@@ -189,6 +249,9 @@ fn from_row(f: &Finding) -> Option<RuleConvention> {
             .clone()
             .filter(|_| standard.source == StandardSource::Observed),
         assessed_places: places,
+        read_again_only: speaks_of_the_files_read_again(f),
+        counted_earlier: f.detail.contains(" in the earlier inspection")
+            || f.detail.contains(" in an earlier rescan"),
         options,
         standard,
         ..RuleConvention::default()

@@ -8,13 +8,16 @@
 //!
 //! What a rescan may and may not say (`docs/design/rescan-one-story.md`):
 //!
-//! - no single way stays until every file is read again;
+//! - no single way stays until every file is read again, or until every place is known and one way
+//!   is left of them;
 //! - the way most of the code followed stays while two thirds of all counted places follow it. The
 //!   places of another way in the files read again then depart from it;
 //! - where they do not any more, the rule has no single way. A rescan never makes another way the
 //!   way of the repository;
 //! - "consistently" and "zero violations" are never said beside a row of the same rule that shows
 //!   something else;
+//! - a count that can be too high is given as the earlier inspection's, never as "n of m";
+//! - what is known of the files that rescans read only is said of those files;
 //! - a place that was a row stays one. Only what it says of the rest of the code changes.
 //!
 //! Nothing here asks a model or reads a file.
@@ -43,6 +46,8 @@ pub(super) struct EarlierWays {
     before: Vec<RuleConvention>,
     /// A rule without a record had no place then. False when nobody can say.
     recorded: bool,
+    /// A file changed or is gone, so a count without its places can be too high.
+    files_changed: bool,
 }
 
 /// The rows of a repository, by where they come from.
@@ -68,9 +73,20 @@ impl Rows<'_> {
         self.kept.iter().chain(self.about_the_repo.iter())
     }
 
+    fn earlier_mut(&mut self) -> impl Iterator<Item = &mut Finding> {
+        self.kept.iter_mut().chain(self.about_the_repo.iter_mut())
+    }
+
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Finding> {
         let kept = self.kept.iter_mut().chain(self.about_the_repo.iter_mut());
         kept.chain(self.fresh.iter_mut())
+    }
+
+    /// The row about no single way does not say that no place is listed.
+    fn list_the_places_of(&mut self, rule: &str) {
+        for f in self.all_mut().filter(|f| is_of(f, rule)) {
+            words::places_are_listed(f);
+        }
     }
 
     /// Whether a problem of the rule or a place that departs is among the rows: not the row about
@@ -89,6 +105,18 @@ impl Rows<'_> {
         self.kept.retain(stays);
         self.about_the_repo.retain(stays);
         self.fresh.retain(stays);
+    }
+
+    /// Take away the places that were rows because the rule had no single way, and that follow the
+    /// way it has now.
+    fn drop_places_of(&mut self, rule: &str, way: &str) {
+        let of_the_way = |f: &Finding| {
+            is_of(f, rule)
+                && conventions::is_engine_departure(f)
+                && conventions::place_capture(f).is_some_and(|(option, _)| option == way)
+        };
+        self.kept.retain(|f| !of_the_way(f));
+        self.about_the_repo.retain(|f| !of_the_way(f));
     }
 
     fn drop_fresh_way(&mut self, rule: &str) {
@@ -119,12 +147,18 @@ impl EarlierWays {
         part: &Partition,
     ) -> Option<Self> {
         let prior = prior.filter(|_| part.unchanged_count > 0)?;
+        let is_same = |name: &str| name.eq_ignore_ascii_case(repo);
         let read_again: HashSet<&str> = part.changed.iter().map(|(p, _)| p.as_str()).collect();
         let unchanged: HashSet<&str> = files
             .iter()
             .map(|(path, _)| path.as_str())
             .filter(|path| !read_again.contains(path))
             .collect();
+        let is_gone = |path: &String| !files.iter().any(|(there, _)| there == path);
+        let earlier_files = prior.files.iter().filter(|(r, _)| is_same(r));
+        let files_changed = !part.changed.is_empty()
+            || prior.files_gone.iter().any(|r| is_same(r))
+            || earlier_files.flat_map(|(_, of)| of.keys()).any(is_gone);
         let saved = prior.conventions_of(repo);
         let before: Vec<RuleConvention> = saved
             .unwrap_or_default()
@@ -133,9 +167,18 @@ impl EarlierWays {
             .cloned()
             .collect();
         Some(Self {
-            records: before.iter().map(|c| kept_counts(c, &unchanged)).collect(),
+            records: before
+                .iter()
+                .map(|c| {
+                    let mut c = kept_counts(c, &unchanged);
+                    c.counted_earlier |= files_changed && counts::has_unlisted_places(&c);
+                    c
+                })
+                .collect(),
             before,
-            recorded: saved.is_some_and(|all| all.iter().all(|c| c.places_recorded)),
+            recorded: saved
+                .is_some_and(|all| all.iter().all(|c| c.places_recorded && !c.read_again_only)),
+            files_changed,
         })
     }
 
@@ -159,8 +202,8 @@ impl EarlierWays {
             .chain(&counted)
             .map(|c| c.rule_id.to_ascii_uppercase())
             .chain(
-                rows.fresh
-                    .iter()
+                rows.earlier()
+                    .chain(rows.fresh.iter())
                     .filter(says_a_way)
                     .map(|f| f.rule_id.to_ascii_uppercase()),
             )
@@ -186,23 +229,54 @@ impl EarlierWays {
     ) -> Option<RuleConvention> {
         let earlier = Self::record(&self.records, rule).cloned();
         let on_record = earlier.is_some();
-        let Some(earlier) = earlier.or_else(|| from_rows(rows.earlier(), rule)) else {
+        let from_rows_kept = || {
+            let mut c = from_rows(rows.earlier(), rule)?;
+            // Nobody recorded which files the places were in.
+            c.counted_earlier |= self.files_changed;
+            Some(c)
+        };
+        let Some(earlier) = earlier.or_else(from_rows_kept) else {
             return self.first_seen(rule, counted, rows);
         };
         let has_new_counts = counted.is_some();
         let now = counted.or_else(|| from_rows(rows.fresh.iter(), rule));
         if !on_record && now.is_none() {
+            if rows.show_a_place_of(rule) {
+                rows.drop_ways(rule, |f| !is_no_single_way(f));
+                rows.list_the_places_of(rule);
+            }
+            self.say_when_it_was_counted(rule, rows);
             return None;
+        }
+        // What is known of the files that rescans read is put together as if they were the
+        // repository, and said of them alone in the end.
+        if earlier.read_again_only {
+            for f in rows.earlier_mut().filter(|f| is_of(f, rule)) {
+                words::of_the_whole(f);
+            }
         }
         let mut all = joined_counts(&earlier, now.as_ref());
-        let had_no_single_way = rows
+        let mut had_no_single_way = rows
             .earlier()
             .any(|f| is_of(f, rule) && is_no_single_way(f));
-        let splits = !had_no_single_way && follows_no_way_now(&all);
         if on_record && all.assessed_places == Some(0) {
             // Every counted place is gone: nothing is known of the way, and the ledger says so.
+            rows.drop_ways(rule, |_| true);
             return None;
         }
+        if had_no_single_way && on_record && counts::one_way_is_left(&mut all) {
+            rows.drop_ways(rule, is_no_single_way);
+            rows.drop_places_of(rule, all.standard.option_id.as_deref().unwrap_or_default());
+            had_no_single_way = false;
+        }
+        let other_way_now = || {
+            let way = |c: &RuleConvention| c.standard.option_id.clone();
+            now.as_ref().is_some_and(|now| way(now) != way(&earlier))
+        };
+        // Two parts of the code that nobody counted, each with a way of its own.
+        let parts_differ =
+            earlier.read_again_only && all.assessed_places.is_none() && other_way_now();
+        let splits = !had_no_single_way && (follows_no_way_now(&all) || parts_differ);
         if splits {
             counts::has_no_standard(&mut all);
         }
@@ -212,9 +286,16 @@ impl EarlierWays {
                 depart_from_the_way_of_the_repository(corpus, &all, now, rows.fresh);
             }
         } else {
-            let was = [Some(&earlier), now.as_ref()];
             for f in rows.all_mut().filter(|f| is_of(f, rule)) {
-                words::say_no_single_way(f, was.into_iter().flatten());
+                words::say_no_single_way(f, &all);
+            }
+        }
+        for f in rows.all_mut().filter(|f| is_of(f, rule)) {
+            words::say_the_way_of(f, &all);
+        }
+        if all.counted_earlier {
+            for f in rows.earlier_mut().filter(|f| is_of(f, rule)) {
+                words::the_rest_was_counted_earlier(f);
             }
         }
         words::tell_the_rest_apart(rows.fresh, rows.about_the_repo, rule);
@@ -232,11 +313,28 @@ impl EarlierWays {
             self.one_followed_way(rule, &all, on_record, rows);
         }
         if shows_a_place {
+            rows.list_the_places_of(rule);
+        }
+        let before = Self::record(&self.before, rule);
+        if had_no_single_way && !before.is_some_and(|before| counts::are_the_same(before, &all)) {
+            self.say_when_it_was_counted(rule, rows);
+        }
+        if all.read_again_only {
             for f in rows.all_mut().filter(|f| is_of(f, rule)) {
-                words::places_are_listed(f);
+                words::only_of_the_files_read_again(f);
             }
         }
         (on_record || has_new_counts).then_some(all)
+    }
+
+    /// The row about no single way has the counts of the inspection that wrote it, and a decision
+    /// hangs on them: it says which inspection that was.
+    fn say_when_it_was_counted(&self, rule: &str, rows: &mut Rows<'_>) {
+        if self.files_changed {
+            for f in rows.earlier_mut().filter(|f| is_of(f, rule)) {
+                words::counted_in_its_own_inspection(f);
+            }
+        }
     }
 
     /// The repository follows the way of `all` and no row shows anything else: one row says so.
@@ -286,7 +384,7 @@ impl EarlierWays {
             words::only_of_the_files_read_again(f);
         }
         counted.map(|c| RuleConvention {
-            places_recorded: false,
+            read_again_only: true,
             ..c
         })
     }

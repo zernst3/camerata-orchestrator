@@ -14033,7 +14033,7 @@ read as clean.
 - **Rows about the repository.** A row without a file, such as "no single way", was made from every
   file. The review of a few files takes none away: a note that a rule had no file to read is no
   answer, and "no single way" is not replaced by a way seen in the changed files. It stands until a full
-  inspection. A problem found in the changed files is always added.
+  inspection, or until every counted place is known and all of them do it one way (#1839). A problem found in the changed files is always added.
 - **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
   file, and the rule is clean when nothing else was found, since the other files were looked at. A
   rule that an inspection counted a problem for without a row to show it (`judgments_of`) stays
@@ -14053,6 +14053,12 @@ read as clean.
 
 `docs/design/rescan-one-story.md` has the rules and the choices behind them.
 
+- **What a count is worth** (`RuleConvention`). `counted_earlier`: a file changed and more places were
+  counted than are listed, so a count can be too high. `read_again_only`: the inspection before the
+  rescans recorded no places, so only the files they read are counted. Every sentence about a way is
+  built from the record (`conventions::way_sentence` and its neighbours) and follows both marks, also
+  when a reviewer sets the standard or a saved report is loaded. `ScanManifest.files_gone` tells the
+  engine of deleted files, which the list of "Rescan changes" leaves out.
 - **Ways of a rule** (`onboard/one_way.rs`). `ScanManifest.conventions` holds the counts of the
   earlier inspection. The counts of the unchanged files and those of the files read again are added,
   and the rows about the way and its departures are made to fit the sum. The result is in

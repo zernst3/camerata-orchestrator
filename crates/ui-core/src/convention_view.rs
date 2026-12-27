@@ -142,6 +142,11 @@ pub fn origin_label(c: &RuleConvention) -> String {
 pub fn engine_line(c: &RuleConvention) -> String {
     let total = c.assessed_places;
     match &c.observed_option_id {
+        // Files changed since these places were counted, and not all of them are listed.
+        Some(o) if c.counted_earlier => format!(
+            "Observed in the earlier inspection: most places followed \"{}\"",
+            label(c, o)
+        ),
         Some(o) => {
             let n = c
                 .options
@@ -166,7 +171,17 @@ pub fn engine_line(c: &RuleConvention) -> String {
                     format!("{n} {verb} \"{}\"", o.label)
                 })
                 .collect();
-            format!("Split: {}. No option holds two thirds.", parts.join(", "))
+            let most = c.options.iter().filter_map(|o| o.count).max().unwrap_or(0);
+            let all: usize = c.options.iter().filter_map(|o| o.count).sum();
+            // "No single way" stays after a rescan, also when most places follow one now.
+            let why = if c.counted_earlier {
+                "Some were counted in the earlier inspection only."
+            } else if all > 0 && most * 3 >= all * 2 {
+                "The earlier inspection found no single way. A full inspection decides."
+            } else {
+                "No option holds two thirds."
+            };
+            format!("Split: {}. {why}", parts.join(", "))
         }
     }
 }
@@ -342,6 +357,31 @@ mod tests {
         }
     }
 
+    /// After a rescan: a count that can be too high is no "n of m", and a rule that stays split
+    /// until a full inspection says why.
+    #[test]
+    fn a_rescan_states_no_old_count_as_todays() {
+        let mut c = observed();
+        c.counted_earlier = true;
+        let line = engine_line(&c);
+        assert!(
+            line.starts_with("Observed in the earlier inspection: most places followed"),
+            "{line}"
+        );
+        assert!(!line.contains(" of "), "{line}");
+
+        let mut split = RuleConvention {
+            options: vec![opt("a", "A", 4, vec![]), opt("b", "B", 1, vec![])],
+            ..RuleConvention::default()
+        };
+        let line = engine_line(&split);
+        assert!(line.ends_with("A full inspection decides."), "{line}");
+        split.options[1].count = Some(3);
+        assert!(engine_line(&split).ends_with("No option holds two thirds."));
+        split.counted_earlier = true;
+        assert!(engine_line(&split).contains("earlier inspection only"));
+    }
+
     fn observed() -> RuleConvention {
         RuleConvention {
             repo: "r".into(),
@@ -380,6 +420,7 @@ mod tests {
                 status: PlaceStatus::NoStandard,
                 ..FinderRowRef::default()
             }],
+            ..RuleConvention::default()
         }
     }
 

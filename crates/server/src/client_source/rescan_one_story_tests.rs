@@ -76,6 +76,95 @@ fn said_of_the_ways(report: &ScanReport) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// The project's rules are `rules` too, and the Agent finder looks for them.
+fn select_with_the_agent(rig: &Rig, rules: &[&str]) {
+    let projects = &rig.fx.state.projects;
+    projects
+        .update(&rig.fx.project_id, |p| {
+            p.review.finder = camerata_api_types::project::ProjectFinder::Agent;
+            for rule in rules {
+                p.ruleset.selections.push(crate::project::RuleSelection {
+                    rule_id: rule.to_string(),
+                    ..Default::default()
+                });
+            }
+        })
+        .unwrap();
+}
+
+/// A commit that only deletes files: no file is read again, and the rescan says of the way what a
+/// full inspection says, in the report and in the package.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_commit_that_only_deletes_files_keeps_the_row_about_the_way() {
+    use camerata_api_types::audit::FindingKind;
+    let file = |way: &str, n: usize| format!("src/{way}{n}.test.ts");
+    for (outside, everything, gone) in [
+        // The file whose line stood for the way.
+        (6, 0, vec![file("outside", 1)]),
+        // The only file that does it another way.
+        (6, 1, vec![file("everything", 1)]),
+        // Most of the files with the way of the code.
+        (4, 2, (1..=3).map(|n| file("outside", n)).collect()),
+    ] {
+        let rig = rig();
+        let dir = &rig.fx.checkout;
+        for (way, name, n) in [
+            (OUTSIDE, "outside", outside),
+            (EVERYTHING, "everything", everything),
+        ] {
+            for i in 1..=n {
+                write_file(dir, &file(name, i), &mocks(&[way]));
+            }
+        }
+        commit_all(dir, "tests with mocks");
+        select_with_the_agent(&rig, &[WAYS]);
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        for path in &gone {
+            std::fs::remove_file(dir.join(path)).unwrap();
+        }
+        commit_all(dir, "delete");
+        let nobody = agent();
+        let after = with_agent_override(nobody.clone(), rescan(&rig)).await;
+        assert!(nobody.seen().is_empty(), "no file is read again");
+        let about: Vec<_> = after
+            .findings
+            .iter()
+            .filter(|f| f.repo == REPO && f.rule_id == WAYS)
+            .cloned()
+            .collect();
+        let tier = |f: &Finding| f.captures.get(PRODUCED_TIER_CAPTURE).cloned();
+        assert!(
+            about.iter().all(|f| tier(f).as_deref() == Some("semantic")),
+            "{about:?}"
+        );
+        if outside == 4 {
+            let split = |f: &&Finding| matches!(f.kind, Some(FindingKind::NoConvention(_)));
+            assert_eq!(about.iter().filter(split).count(), 1, "{about:?}");
+            assert_eq!(about.len(), 3, "and the two places: {about:?}");
+            // The package waits for a decision, which this row is there for.
+            continue;
+        }
+        assert_eq!(about.len(), 1, "{about:?}");
+        assert!(
+            about[0].detail.contains("consistently follows"),
+            "{about:?}"
+        );
+        let said = package_says(&after, WAYS).await;
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        let full = latest(&rig);
+        let of_the_full = said_of_the_ways(&full);
+        assert_eq!(of_the_full.len(), 1, "{of_the_full:?}");
+        assert_eq!(of_the_full[0].0, about[0].path);
+        // The full one adds that the convention can be adopted.
+        assert!(
+            of_the_full[0].1.starts_with(&about[0].detail),
+            "{of_the_full:?}"
+        );
+        assert_eq!(said, package_says(&full, WAYS).await);
+    }
+}
+
 /// From an inspection to the package, with a file that changed, one that was deleted, one that was
 /// renamed and those that did not change.
 #[tokio::test]
@@ -88,19 +177,7 @@ async fn a_changed_a_deleted_a_renamed_and_an_unchanged_file_tell_one_story() {
     write_file(dir, "src/gone.test.ts", &mocks(&[EVERYTHING]));
     write_file(dir, "src/edited.test.ts", "// No mock yet.\n");
     commit_all(dir, "tests with mocks");
-    rig.fx
-        .state
-        .projects
-        .update(&rig.fx.project_id, |p| {
-            p.review.finder = camerata_api_types::project::ProjectFinder::Agent;
-            for rule in [WAYS, PROBLEM_RULE] {
-                p.ruleset.selections.push(crate::project::RuleSelection {
-                    rule_id: rule.to_string(),
-                    ..Default::default()
-                });
-            }
-        })
-        .unwrap();
+    select_with_the_agent(&rig, &[WAYS, PROBLEM_RULE]);
     with_agent_override(agent(), inspect_in_full(&rig)).await;
     let mut before = latest(&rig);
     let said = said_of_the_ways(&before);

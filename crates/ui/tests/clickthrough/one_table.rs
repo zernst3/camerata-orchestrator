@@ -66,6 +66,7 @@ fn split_convention() -> RuleConvention {
             ..StandardState::default()
         },
         finder_rows: Vec::new(),
+        ..RuleConvention::default()
     }
 }
 

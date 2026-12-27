@@ -683,6 +683,10 @@ pub async fn rescan_changes_with(
             read_again_notes.push(read_again_note(&name, delta.read_again));
         }
         prior.files.insert(name.clone(), delta.unchanged);
+        let there: HashSet<&str> = current.iter().map(|(path, _)| path.as_str()).collect();
+        if changed.iter().any(|path| !there.contains(path.as_str())) {
+            prior.files_gone.insert(name.clone());
+        }
         prior
             .judgments
             .insert(name.clone(), earlier_judgments(&name, &entry.report));

@@ -281,6 +281,7 @@ pub(super) fn conventions_from_answers(
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
+            ..RuleConvention::default()
         };
         // Everything the agent listed is kept honestly: the total is the sum of the counts.
         let first_place = |option: &str| -> Option<(String, usize, String)> {

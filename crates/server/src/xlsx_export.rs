@@ -2062,14 +2062,18 @@ fn build_deviation_groups(
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<DeviationGroupRow> {
     // A group of a project with one repo names none ([`departs_from`]).
+    let records = |rule: &str, repo: &str| -> Vec<&camerata_api_types::audit::RuleConvention> {
+        let all = report.iter().flat_map(|report| &report.conventions);
+        all.filter(|c| c.rule_id.eq_ignore_ascii_case(rule))
+            .filter(|c| repo.is_empty() || c.repo == repo)
+            .collect()
+    };
     let done_another_way = |rule: &str, repo: &str| -> usize {
-        report.map_or(0, |report| {
-            (report.conventions.iter())
-                .filter(|c| c.rule_id.eq_ignore_ascii_case(rule))
-                .filter(|c| repo.is_empty() || c.repo == repo)
-                .map(|c| crate::conventions::places_done_another_way(c, &report.findings))
-                .sum()
-        })
+        let findings = report.map_or(&[][..], |report| &report.findings);
+        let records = records(rule, repo).into_iter();
+        records
+            .map(|c| crate::conventions::places_done_another_way(c, findings))
+            .sum()
     };
     let mut out: Vec<DeviationGroupRow> = departures_by_rule(rows.iter().copied())
         .into_iter()
@@ -2104,7 +2108,9 @@ fn build_deviation_groups(
                 crate::report_export::STANDARD_FIX_LABEL.to_string()
             };
             let deviating_sites = departing.number();
+            let counted_earlier = records(&rule_id, &repo).iter().any(|c| c.counted_earlier);
             let note = standard_note(
+                counted_earlier,
                 source,
                 &convention_label,
                 deviating_sites,
@@ -2179,8 +2185,11 @@ fn n_places(n: usize) -> String {
 
 /// The sentence a Departures row states about where its convention came from (section 7). `others`
 /// are the places with another accepted way and no row
-/// ([`crate::conventions::places_done_another_way`]).
+/// ([`crate::conventions::places_done_another_way`]). `counted_earlier`: a rescan kept counts that
+/// can be too high, so they are given as the earlier inspection's.
+#[allow(clippy::too_many_arguments)]
 fn standard_note(
+    counted_earlier: bool,
     source: Option<camerata_api_types::audit::StandardSource>,
     label: &str,
     departing: usize,
@@ -2204,6 +2213,12 @@ fn standard_note(
             // among the departures: say that it is there.
             let others = match others {
                 0 => String::new(),
+                1 if counted_earlier => {
+                    " 1 more place did it another way in the earlier inspection.".to_string()
+                }
+                n if counted_earlier => {
+                    format!(" {n} more places did it another way in the earlier inspection.")
+                }
                 1 => " 1 more place does it another way.".to_string(),
                 n => format!(" {n} more places do it another way."),
             };
@@ -2223,6 +2238,9 @@ fn standard_note(
             let follow = match (following, assessed) {
                 (Some(n), Some(m)) => {
                     format!("Observed in your code: {n} of {m} places follow it.")
+                }
+                _ if counted_earlier => {
+                    "Observed in your code in the earlier inspection.".to_string()
                 }
                 _ => "Observed in your code.".to_string(),
             };

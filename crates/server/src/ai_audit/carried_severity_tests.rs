@@ -327,3 +327,36 @@ fn a_problem_that_departs_from_nothing_any_more_has_no_cap() {
     assert_eq!(json(&rows[0]), json(&capped));
     assert_eq!(rows[1].severity, "critical");
 }
+
+/// Two rows of one place became one, with the higher severity of the other. That one is not there
+/// any more, so the kept row stays as high as the inspection said.
+#[test]
+fn a_kept_row_is_not_lower_than_the_row_that_was_joined_into_it() {
+    let mut asked = agent_row(
+        "ARCH-STRICT-LAYERING-1",
+        "medium",
+        "A shortcut: This is likely intentional, confirm whether it is.",
+    );
+    asked.needs_review = true;
+    let mut joined = rated(asked);
+    assert_eq!(joined.severity, "low", "lowered by its words");
+    record_severity_adjustment(
+        &mut joined,
+        "low",
+        "high",
+        "a row collapsed into this one at the same place was rated higher",
+    );
+    joined.severity = "high".to_string();
+    assert_eq!(json(&settle(&joined)), json(&joined));
+
+    // Today's code still raises it.
+    let mut open = agent_row("SEC-AUTHZ-1", "low", NO_LOGIN);
+    record_severity_adjustment(
+        &mut open,
+        "low",
+        "medium",
+        "a row collapsed into this one at the same place was rated higher",
+    );
+    open.severity = "medium".to_string();
+    assert_eq!(settle(&open).severity, "critical");
+}

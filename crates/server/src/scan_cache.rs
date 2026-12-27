@@ -206,6 +206,10 @@ pub struct ScanManifest {
     /// missing has no usable record. `serde(default)` and additive.
     #[serde(default)]
     pub conventions: BTreeMap<String, Vec<RuleConvention>>,
+    /// The repositories a file is gone from since, where [`Self::files`] cannot tell: "Rescan
+    /// changes" lists the unchanged files only.
+    #[serde(skip)]
+    pub files_gone: std::collections::BTreeSet<String>,
 }
 
 /// The judgment of each rule in one repository, by rule id.
@@ -592,6 +596,7 @@ impl ManifestBuilder {
             commits: self.commits,
             judgments: self.judgments,
             conventions: self.conventions,
+            files_gone: Default::default(),
         }
     }
 }
@@ -1399,6 +1404,7 @@ mod tests {
             commits: Default::default(),
             judgments: Default::default(),
             conventions: Default::default(),
+            files_gone: Default::default(),
         };
 
         let p = partition(Some(&stale), "me/api", &files);

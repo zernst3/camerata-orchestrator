@@ -12,7 +12,7 @@
 
 use camerata_api_types::audit::{FindingKind, RuleConvention};
 use camerata_rules::severity_bounds::{
-    adjustment_move, classify_adjustment, deviation_cap_lowered_from,
+    adjustment_move, classify_adjustment, deviation_cap_lowered_from, severity_rank,
 };
 use camerata_rules::RuleSet;
 
@@ -219,6 +219,11 @@ fn settled(f: &Finding) -> Option<Finding> {
     // Only the Agent finder's rows keep the words they were rated by.
     let same_words = is_agent_finder_row(f);
     let ruled_out = undone.wording.iter().all(|why| is_ruled_out_today(f, why));
+    // Another row that was joined into this one raised it. That row is not here any more, so what
+    // today's code makes of this one alone can be too low.
+    let last = undone.kept.last();
+    let raised_by_another = undone.wording.is_empty()
+        && last.is_some_and(|note| note.trim_end_matches('.').ends_with("rated higher"));
     if !same_words && (undone.wording.is_empty() || !ruled_out) {
         return None;
     }
@@ -242,6 +247,9 @@ fn settled(f: &Finding) -> Option<Finding> {
     let rated = apply_severity_ceiling_rules(apply_severity_calibration_rules(vec![row]))
         .pop()
         .expect("one row in, one row out");
+    if raised_by_another && severity_rank(&rated.severity) > severity_rank(&undone.severity) {
+        return None;
+    }
     let same =
         rated.severity.eq_ignore_ascii_case(&undone.after_wording) && rated.in_test == f.in_test;
     (!same).then_some(rated)

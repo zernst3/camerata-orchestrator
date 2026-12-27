@@ -4089,18 +4089,25 @@ pub async fn audit_repos_with_llm_controlled(
                         // left to default-"clean" via mere selection. #1798: a rule that was not
                         // clean, did not apply or was checked on part of the code stays that.
                         if let Some(earlier) = &earlier {
+                            // A file can be gone, which can change what is said of a way.
+                            let mut about_the_ways = Vec::new();
                             if let Some(ways) = &ways {
                                 all_conventions.extend(ways.join(
                                     corpus,
                                     Vec::new(),
                                     one_way::Rows {
-                                        fresh: &mut Vec::new(),
+                                        fresh: &mut about_the_ways,
                                         kept: &mut ai_for_repo,
                                         about_the_repo: &mut about_the_repo,
                                     },
                                 ));
                             }
                             ai_for_repo.extend(about_the_repo);
+                            for f in &mut about_the_ways {
+                                f.captures
+                                    .insert(PRODUCED_TIER_CAPTURE.to_string(), "semantic".into());
+                            }
+                            ai_for_repo.extend(about_the_ways);
                             earlier.keep(&mut pipeline_ledger, &semantic, &ai_for_repo);
                         } else {
                             // No file at all in the repository: nothing was checked, and nothing

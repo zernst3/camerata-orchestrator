@@ -3,7 +3,7 @@
 use camerata_api_types::audit::{FindingKind, ObservedOptionUsage, RuleConvention, StandardSource};
 
 use crate::ai_audit::{no_convention_findings, RuleRecommendation};
-use crate::conventions::{self, followed_sentence, standard_sentence, OtherPlaces};
+use crate::conventions::{self, OtherPlaces};
 use crate::onboard::Finding;
 
 /// The sentence of a place that stood for a departure from a way the code does not follow any more.
@@ -16,31 +16,80 @@ const PLACES_BESIDE: &str =
     "Places that a rescan found or kept are listed on their own. Adopting one option is the \
      decision to make.";
 
-/// `f`, the row of a place, names no way as the one most of the code follows. `was` are the
-/// records whose way it may name. The place, its code and its key stay.
-pub(super) fn say_no_single_way<'c>(
-    f: &mut Finding,
-    was: impl Iterator<Item = &'c RuleConvention>,
-) {
-    if !conventions::is_engine_departure(f) {
-        return;
-    }
-    let mut changed = false;
-    for c in was {
-        for o in &c.options {
-            for source in [StandardSource::Observed, StandardSource::MostCommon] {
-                let said = standard_sentence(&o.label, source);
-                if f.detail.contains(&said) {
-                    f.detail = f.detail.replace(&said, NO_SINGLE_WAY);
-                    changed = true;
-                }
-            }
-        }
-    }
-    if changed {
+/// The start of a sentence about the whole code, and the same about the files read again.
+const WHOLE_AND_PART: [(&str, &str); 3] = [
+    ("The codebase ", "The code read again "),
+    ("Part of the codebase ", "Part of the code read again "),
+    (": the codebase is ", ": the code read again is "),
+];
+
+/// `f`, the row of a place, names no way as the one most of the code follows. `all` has every way
+/// it may name. The place, its code and its key stay.
+pub(super) fn say_no_single_way(f: &mut Finding, all: &RuleConvention) {
+    if replace_the_way(f, all, NO_SINGLE_WAY) {
         f.kind = None;
         f.evaluated_option_id = None;
     }
+}
+
+/// `f`, the row of a place, names the way of `all` as far as the counts of `all` go. A row that
+/// names no way as the one of the code says nothing new.
+pub(super) fn say_the_way_of(f: &mut Finding, all: &RuleConvention) {
+    let way = conventions::usable_standard(all).filter(|_| {
+        matches!(
+            all.standard.source,
+            StandardSource::Observed | StandardSource::MostCommon
+        )
+    });
+    if let Some(way) = way {
+        replace_the_way(f, all, &conventions::way_sentence(all, &way.label));
+    }
+}
+
+/// Put `is` in place of the sentence that names a way of `all`. Whether there was one.
+fn replace_the_way(f: &mut Finding, all: &RuleConvention, is: &str) -> bool {
+    if !conventions::is_engine_departure(f) {
+        return false;
+    }
+    let labels = all.options.iter().map(|o| &o.label);
+    let was = labels
+        .flat_map(|label| conventions::way_sentences(label))
+        .find(|was| f.detail.contains(was));
+    if let Some(was) = &was {
+        f.detail = f.detail.replace(was, is);
+    }
+    was.is_some()
+}
+
+/// `f`, a kept row of places that nobody listed, says whose count it is.
+pub(super) fn the_rest_was_counted_earlier(f: &mut Finding) {
+    if f.path.is_empty() && conventions::is_engine_departure(f) {
+        conventions::say_the_rest_was_counted_earlier(f);
+    }
+}
+
+/// `f`, a kept row about no single way, names the inspection its counts are from. The counts are
+/// part of the key a decision hangs on, so they stay.
+pub(super) fn counted_in_its_own_inspection(f: &mut Finding) {
+    if !matches!(f.kind, Some(FindingKind::NoConvention(_))) || f.detail.contains(COUNTED_IN) {
+        return;
+    }
+    let from = f.captures.get(crate::report_export::CARRIED_FROM_CAPTURE);
+    let which = match from.filter(|from| *from != crate::scan_cache::CARRIED_FROM_UNKNOWN) {
+        Some(sha) => format!(
+            "the inspection of commit {}",
+            sha.chars().take(7).collect::<String>()
+        ),
+        None => "an earlier inspection".to_string(),
+    };
+    f.detail = format!("{} {COUNTED_IN}{which}.", f.detail.trim_end());
+}
+
+const COUNTED_IN: &str = "Counted in ";
+
+/// Whether `f` says something of the files that rescans read, and not of the repository.
+pub(super) fn speaks_of_the_files_read_again(f: &Finding) -> bool {
+    f.detail.contains("ode read again ")
 }
 
 /// The rest of the places, which nobody listed, is one row that names no file. When the files read
@@ -63,7 +112,8 @@ pub(super) fn no_single_way_row(earlier: &RuleConvention, all: &RuleConvention) 
         .map(|o| ObservedOptionUsage {
             option_id: o.option_id.clone(),
             label: o.label.clone(),
-            sites: o.count,
+            // A number that can be too high is nobody's count of today.
+            sites: o.count.filter(|_| !all.counted_earlier),
         })
         .collect();
     let way = earlier.standard.option_id.as_deref();
@@ -72,14 +122,25 @@ pub(super) fn no_single_way_row(earlier: &RuleConvention, all: &RuleConvention) 
         .iter()
         .find(|o| Some(o.option_id.as_str()) == way)
         .map_or("", |o| o.label.as_str());
+    let was = if all.read_again_only {
+        format!("Most of the code read again followed \"{label}\" in an earlier rescan.")
+    } else {
+        format!("Most of the code followed \"{label}\" in the earlier inspection.")
+    };
+    let now = match all.assessed_places {
+        Some(places) if !all.counted_earlier => format!(
+            "With the files that changed since, less than two thirds of the {places} places \
+             checked do."
+        ),
+        Some(_) => "With the files that changed since, less than two thirds of the places \
+                    counted do."
+            .to_string(),
+        None => "The files that changed since do it another way.".to_string(),
+    };
     let split = RuleRecommendation {
         repo: all.repo.clone(),
         rule_id: all.rule_id.clone(),
-        recommendation_reasoning: format!(
-            "Most of the code followed \"{label}\" in the earlier inspection. With the files that \
-             changed since, less than two thirds of the {} places checked do.",
-            all.assessed_places.unwrap_or(0)
-        ),
+        recommendation_reasoning: format!("{was} {now}"),
         applicable: true,
         no_convention: true,
         observed_options,
@@ -121,30 +182,39 @@ pub(super) fn say_the_counts(
     let was_followed = kind
         .checked_places
         .map_or(0, |n| n.saturating_sub(kind.other_places));
-    let same = (was_followed, kind.other_places) == (followed, others);
-    if same || (kind.checked_places.is_none() && others == 0) {
+    let same = (was_followed, kind.other_places) == (followed, others) && !all.counted_earlier;
+    let nobody_counted = kind.checked_places.is_none() && before.is_none();
+    if same || (nobody_counted && others == 0) {
         return;
     }
-    let label = &kind.convention_label;
     // Nobody counted the earlier places, so nobody can say that fewer follow the way.
     let at_least = if all.assessed_places.is_some() {
         followed
     } else {
         followed.max(others + 1)
     };
-    let was = followed_sentence(label, &f.rule_id, was_followed, kind.other_places);
-    let is = followed_sentence(label, &f.rule_id, at_least, others);
-    f.detail = f.detail.replace(&was, &is);
-    if let Some(checked) = kind.checked_places {
-        let count =
-            |follow: usize, all: usize| format!("{follow} of the {all} places checked follow");
-        f.detail = f.detail.replace(
-            &count(was_followed, checked),
-            &count(followed, followed + others),
-        );
+    let checked = kind.checked_places;
+    let label = kind.convention_label.clone();
+    kind.checked_places = all
+        .assessed_places
+        .filter(|_| !all.counted_earlier)
+        .map(|_| followed + others);
+    kind.other_places = others;
+    let way = way.clone();
+    conventions::say_what_is_followed(f, all, &label, (at_least, others));
+    if let Some(checked) = checked {
+        let count = |follow: usize, all: usize| {
+            format!("{follow} of the {all} places checked follow \"{label}\".")
+        };
+        let is = if all.counted_earlier {
+            String::new()
+        } else {
+            count(followed, followed + others)
+        };
+        f.detail = f.detail.replace(&count(was_followed, checked), &is);
     }
     let old = before.and_then(|c| {
-        let o = c.options.iter().find(|o| &o.option_id == way)?;
+        let o = c.options.iter().find(|o| o.option_id == way)?;
         Some(OtherPlaces::beside(c, o).sentences())
     });
     for sentence in old.into_iter().flatten() {
@@ -154,19 +224,23 @@ pub(super) fn say_the_counts(
     for sentence in named.sentences() {
         f.detail = format!("{} {sentence}", f.detail);
     }
-    kind.checked_places = all.assessed_places.map(|_| followed + others);
-    kind.other_places = others;
+}
+
+/// `f`, a row about the way of the files read again, speaks of the whole code until all of it is put
+/// together ([`only_of_the_files_read_again`]).
+pub(super) fn of_the_whole(f: &mut Finding) {
+    if conventions::is_info_kind(f) {
+        for (whole, part) in WHOLE_AND_PART {
+            f.detail = f.detail.replace(part, whole);
+        }
+    }
 }
 
 /// `f` speaks of the files read again, which is all that is known: nobody recorded whether the
 /// other files do it the same way.
 pub(super) fn only_of_the_files_read_again(f: &mut Finding) {
     if conventions::is_info_kind(f) {
-        for (whole, part) in [
-            ("The codebase ", "The code read again "),
-            ("Part of the codebase ", "Part of the code read again "),
-            (": the codebase is ", ": the code read again is "),
-        ] {
+        for (whole, part) in WHOLE_AND_PART {
             f.detail = f.detail.replace(whole, part);
         }
     } else if conventions::is_engine_departure(f) {
