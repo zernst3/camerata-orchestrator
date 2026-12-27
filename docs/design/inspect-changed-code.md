@@ -41,7 +41,7 @@ The branch holds the commit "Earlier inspection record ready" (#416, #417), beca
 
 | Part | What it holds |
 | --- | --- |
-| Tree | A folder and the commit it stands at. Any checkout will do, not only the project's own. A folder at another commit, or with changes that were not committed, is refused. |
+| Tree | A folder and the commit it stands at. Any checkout will do, not only the project's own. A folder at another commit is refused, and so is one in which anything an inspection reads differs from the commit (section 5). |
 | Files | Each chosen file with its reason. |
 | Rules | The rules, their library and its version, and the standards already set for rules with options. The caller picks them: the current library each month, the original one after the fixes. |
 | Questions | Direct questions about places: rule, place and quoted code. May be empty. |
@@ -52,7 +52,7 @@ The branch holds the commit "Earlier inspection record ready" (#416, #417), beca
 
 **Refused before anything is spent:** the switch is off, the AI review is blocked, the limit is already reached or can't be enforced, the folder isn't at the commit or isn't the root of its repository, nothing was asked for.
 
-**Questions** are a step of their own after the parts, because the check of a fix may ask and owe no file. An answer counts only when the code it quotes is where it says and the reviewer opened it, and "no longer present" also needs the old place opened. Otherwise the answer is "cannot tell". When the code quoted back then still stands at its old place, "no longer present" carries a mark (`old_code_unchanged`): the fix can be in a caller, so the answer can be right, and a person looks at it. An answer never makes a row.
+**Questions** are a step of their own after the parts, because the check of a fix may ask and owe no file. An answer counts only when the code it quotes is where it says and the reviewer opened it, and "no longer present" also needs the old place opened. Otherwise the answer is "cannot tell". When the code quoted back then still stands at its old place, "no longer present" carries a mark (`old_code_unchanged`): the fix can be in a caller, so the answer can be right, and a person looks at it. The mark has three values, because without a quote or a line of the file nobody can say; a person looks at that too. An answer never makes a row.
 
 ## 2. Section 3 of 2026-12-05 against today's code
 
@@ -88,6 +88,7 @@ The caller gives a folder for checkpoints. Without one nothing is kept, also whe
 
 - **Reasons:** changed, new, renamed from another path, changed in whitespace only and, only after the fixes, holds an original critical or high problem. The purpose is an input. Those problems come from the frozen rows of the delivered package (`reinspection/delivered.rs`, #417). A monthly inspection doesn't accept earlier problems at all.
 - **Listed and not read:** removed files, and changed files the inspection never reads (generated, binary, too large, excluded), each with the reason Coverage uses. A file the walk leaves out without a reason (a lockfile, a link, a name that isn't text) reads "An inspection does not read this file." Only a file that the commit doesn't hold is said to be missing.
+- **The folder has to be the code of the commit.** Refused, with the files named: a file an inspection reads that is edited, new, deleted or hidden from the status; one that was replaced, by a link or a folder, or grew over the size limit; and one that the commit doesn't have, also when git ignores it. Whether an inspection reads a file is decided by its name, as the file walk does, so a lockfile that was edited, added or deleted is no reason to refuse.
 - **Size (#450):** files and counted lines by reason beside the whole repository. Above 60 percent of the lines a full inspection is recommended.
 - **Changed in mode only:** a file whose content is the same isn't read.
 - **Rewritten history:** a commit that is gone is refused with the sentence "Rescan changes" uses. A repository without changes reads "no changes. Not read." The choice is made once and saved by the caller, so a resume reads the same files.
@@ -106,3 +107,13 @@ The review is in `docs/reviews/inspect-changed-code.md` on its own branch. Point
 - **"No longer present" with the old code unchanged.** The mark doesn't depend on what the reviewer quotes. It is set whenever the old code still stands at its place, also when the answer quotes code elsewhere.
 
 **Tests after the review:** the 1,145 tests of the touched areas, the 298 of `camerata-api-types`, the 10 of the removal ledger, Clippy and the format check pass. In the whole unit test run of the server crate 46 other tests fail in the container this was built in, the same 46 as before the review: it runs as root, has Git settings of its own and lacks Typst. Before the review, 31 of them passed as an ordinary user without those settings. The 15 that need Typst still have to run elsewhere. The covered behavior was also broken on purpose in 20 places at once, and each of the new tests failed. No model was called.
+
+## 8. The second review of 2026-12
+
+The review is in `docs/reviews/inspect-changed-code-2.md` on its own branch. Its three must-fixes, all in `reinspection/changed/tree.rs`, are done: a file that was replaced is no longer taken for unchanged, the list of the commit's files comes from the commit and not from the index, and a file that was never committed isn't read as its code. Its examples are tests, which failed before. From "Later", points 1, 4 and 5 are done: a deleted file no inspection reads doesn't stop a run, the mark on "no longer present" can say that it isn't known, and each of the four breaks nothing noticed now fails a test. One of them hid a fault: a part that was cut in halves kept no list of the files it had opened, so a resume could not name them. It keeps one now.
+
+**Open:**
+
+- **A sparse checkout with a sparse index** is refused, which is right, but the reason is the raw text of the git library: "Cannot diff indices that contain sparse entries". It needs a sentence of its own.
+- **A named pipe in place of a source file** makes the choice wait forever. Which of the reads waits wasn't traced. Very unlikely, since git can't store one.
+- **The `FreezeError` sentences** are as they were. They are in the record of the earlier inspection and belong to `claude/inspection-after-fixes`.

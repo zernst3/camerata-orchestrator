@@ -10,7 +10,7 @@ use super::super::reply::Lead;
 use super::super::room::Serves;
 use super::super::{AgentRun, Piece, ToolEvent};
 use super::joints::JointsReport;
-use super::piece::{PieceReport, Shared, StoredPiece};
+use super::piece::{PieceReport, Shared};
 use super::scoped::{PartRecord, RuleOutcome, RuleRecord};
 use super::{line_usage, FinderExtras};
 use crate::ai_audit::agent_finder::checklist::Effective;
@@ -219,9 +219,7 @@ pub(super) fn part_records(
     let cut = cut.iter().map(|line| PartRecord {
         key: line.key.clone(),
         files: Vec::new(),
-        opened: serde_json::from_str::<StoredPiece>(&line.text)
-            .map(|stored| opened_in(&stored.runs))
-            .unwrap_or_default(),
+        opened: serde_json::from_str(&line.text).unwrap_or_default(),
         resumed: true,
         finished: false,
         usage: vec![line_usage(line)],
@@ -242,6 +240,15 @@ pub(super) fn part_records(
         }
     });
     cut.chain(parts).collect()
+}
+
+/// The text of the line that is stored for a part that is run in halves next time. A full
+/// inspection keeps one word. A run over chosen files keeps what the part opened, because its
+/// conversation is not stored.
+pub(super) fn cut_text(shared: &Shared<'_>, report: &PieceReport, word: &str) -> String {
+    let opened = shared.scope.map(|_| opened_in(&report.runs));
+    let text = opened.and_then(|paths| serde_json::to_string(&paths).ok());
+    text.unwrap_or_else(|| word.to_string())
 }
 
 /// Every rule of the part's checklist with how it ended.

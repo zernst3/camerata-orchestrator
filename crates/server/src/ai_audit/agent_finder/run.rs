@@ -595,7 +595,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                             shared.options,
                             split_key(&piece.key),
                             &report.usage,
-                            String::from("split"),
+                            scope::cut_text(shared, &report, "split"),
                         ),
                     );
                 }
@@ -606,7 +606,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                             shared.options,
                             refused_key(&piece.key),
                             &report.usage,
-                            String::from("refused"),
+                            scope::cut_text(shared, &report, "refused"),
                         ),
                     );
                 }
