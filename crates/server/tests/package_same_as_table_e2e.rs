@@ -8,7 +8,7 @@ mod triaged;
 use camerata_api_types::review_view::AppliedBound;
 use camerata_server::onboard::{CoverageNote, ScanReport};
 use camerata_server::scan_ledger::{
-    AuditedDependencyFile, ScanInputFacts, SkipReason, SkippedFile,
+    AuditedDependencyFile, RuleTier, ScanInputFacts, SkipReason, SkippedFile,
 };
 use serde_json::{json, Value};
 use triaged::{json_row, row, triaged, Triaged, CRITICAL_RULE, FLOOR_RULE, PLAIN_RULE};
@@ -421,19 +421,27 @@ async fn a_package_lists_a_clients_file_no_row_is_about_that_reads_like_a_word_o
         assert_eq!(file["repo"], triaged::REPO);
         assert!(pdf.contains(&squeezed(file["path"].as_str().unwrap())));
     }
-    // The manifests no lockfile covers and the files that could not be copied.
-    for text in [
-        "Dependency manifests not audited (no lockfile): homework (problem 3) solution/package.json, \
+    // The manifests no lockfile covers, the files that could not be copied for the dependency check
+    // or the code tools, and an include that was not followed.
+    for (tool, text) in [
+        ("osv-scanner", "Dependency manifests not audited (no lockfile): homework (problem 3) solution/package.json, \
          non_github/package.json and 2 more. osv-scanner reads lockfiles, so the packages these \
-         declare were not checked for known vulnerabilities.",
-        "1 file(s) could not be copied into the private copy of the repository the tools run on, \
-         so those tools did not check them: homework (problem 3) solution/package-lock.json.",
+         declare were not checked for known vulnerabilities."),
+        ("osv-scanner", "1 file(s) could not be copied into the private copy of the repository the \
+         tools run on, so those tools did not check them: homework (problem 3) \
+         solution/package-lock.json."),
+        ("private-copy", "2 file(s) could not be copied into the private copy of the repository the \
+         tools run on, so those tools did not check them: homework (problem 3) solution/a.ts, \
+         non_github/a.ts."),
+        ("osv-scanner", "A requirements file names a file outside the repository or by a path that \
+         is not plain, which is not read, so the packages listed there were not checked: homework \
+         (problem 3) solution/yarn.lock, non_github/yarn.lock."),
     ] {
         let mut one = row(PLAIN_RULE, "src/a.rs", 4, "medium");
         one.detail = "The value is not checked.".to_string();
         let t = triaged::triaged_with(vec![one], |report| {
             report.coverage_notes.push(CoverageNote {
-                tool: "osv-scanner".to_string(),
+                tool: tool.to_string(),
                 message: text.to_string(),
                 repo: Some(triaged::REPO.to_string()),
                 tool_failed: false,
@@ -460,6 +468,82 @@ async fn a_package_lists_a_clients_file_no_row_is_about_that_reads_like_a_word_o
     .unwrap_or_else(|e| panic!("not read: {e}"));
     let pdf = squeezed(&triaged::pdf_text(&files));
     assert!(pdf.contains("(problem3)(") && pdf.contains("non_github/big.sql"));
+}
+
+/// A project of two repositories, one on GitHub or not, and a check that did not finish in the
+/// second one on two files with odd names. Its rule is clean nowhere, and every file that names
+/// the gap names the repository and the files as the client knows them.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_check_that_did_not_finish_is_a_gap_of_its_repository_in_every_file() {
+    const FILES: &str = "homework (problem 3) solution/a.ts, non_github/a.ts";
+    let what = format!("Semgrep check taint-xss-js ran out of time and did not finish on {FILES}");
+    for (other, named) in [("acme/shop", "acme/shop"), ("non_github/shop", "shop")] {
+        let mut one = row(PLAIN_RULE, "src/a.rs", 4, "medium");
+        one.detail = "The value is not checked.".to_string();
+        let t = triaged::triaged_beside(&[other], vec![one], |report| {
+            report.provenance.audited_rule_ids = [PLAIN_RULE, FLOOR_RULE, CRITICAL_RULE]
+                .map(str::to_string)
+                .to_vec();
+            for repo in [triaged::REPO, other] {
+                for rule in [FLOOR_RULE, CRITICAL_RULE] {
+                    let tier = RuleTier::ExternalTool;
+                    report
+                        .ledger
+                        .record_rule(repo, rule, tier, true, None, 1, 0);
+                }
+            }
+            // As the inspection leaves it: a note, and a mark on the rule of the check.
+            report
+                .ledger
+                .note_unfinished_check(FLOOR_RULE, other, format!("the {what}"));
+            report.coverage_notes.push(CoverageNote {
+                tool: "unfinished-checks".to_string(),
+                message: format!(
+                    "The {what}. A problem of its kind in there may be missing from this report."
+                ),
+                repo: Some(other.to_string()),
+                tool_failed: false,
+            });
+        });
+        let files = t.package().await.unwrap_or_else(|e| panic!("{other}: {e}"));
+
+        let sheet = triaged::sheet(&files, "Not checked");
+        let of_kind = |kind: &str| -> Vec<String> {
+            let rows = sheet.iter().filter(|r| r.iter().any(|c| c == kind));
+            rows.map(|r| r.join(" | ")).collect()
+        };
+        let told = of_kind("Check did not finish on every file");
+        assert_eq!(told.len(), 1, "{sheet:#?}");
+        assert!(
+            told[0].contains(&format!("In {named}: The {what}.")),
+            "{told:?}"
+        );
+        assert!(of_kind("Tool did not run").is_empty(), "{sheet:#?}");
+        let reason = format!("{named}: the {what}");
+        assert!(
+            sheet
+                .iter()
+                .any(|r| r.contains(&reason) && r.iter().any(|c| c == FLOOR_RULE)),
+            "{sheet:#?}"
+        );
+
+        let coverage: Value = serde_json::from_slice(&files["json/coverage.json"]).unwrap();
+        let of = |rule: &str| {
+            let rows = coverage.as_array().unwrap();
+            rows.iter().find(|r| r["rule_id"] == rule).unwrap().clone()
+        };
+        assert_eq!(of(FLOOR_RULE)["result"], "partly_checked");
+        assert_eq!(of(FLOOR_RULE)["not_fully_checked"], true);
+        assert_eq!(of(CRITICAL_RULE)["result"], "clean");
+        assert_eq!(of(CRITICAL_RULE)["not_fully_checked"], false);
+
+        let pdf: String = triaged::pdf_text(&files).split_whitespace().collect();
+        let squeezed: String = format!("In {named}: The {what}.")
+            .split_whitespace()
+            .collect();
+        assert!(pdf.contains(&squeezed), "{named}: {pdf}");
+    }
 }
 
 /// Texts of the client's that read like a note of ours stay whole, a note of ours goes however its

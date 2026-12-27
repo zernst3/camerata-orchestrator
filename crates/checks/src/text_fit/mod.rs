@@ -13,14 +13,21 @@
 
 mod calls;
 mod ecma;
+mod exec_receiver;
 mod files;
 mod log;
 mod python;
 mod secret_names;
 mod sql;
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock, PoisonError};
+
 use tree_sitter::{Node, Tree};
 
+pub use exec_receiver::ExecReceiver;
+
+use crate::client_server::syntax::module::Module;
 use crate::extract::{lang_for_path, SourceLang};
 
 /// How a reported place stands to the rule's text.
@@ -71,6 +78,18 @@ pub struct FileText<'s> {
     source: &'s str,
     lang: Option<SourceLang>,
     tree: Option<Tree>,
+    /// What the file declares, read when a row first asks for it.
+    module: OnceLock<Option<Module<'s>>>,
+    /// The answers for the lines that a row about a shell command named: a bundle is one line
+    /// with hundreds of rows, and each answer reads every call of the line.
+    commands: Mutex<HashMap<usize, CommandLine>>,
+}
+
+/// What [`FileText::exec_receiver`] and [`FileText::command_call`] say about one line.
+#[derive(Clone, Copy)]
+struct CommandLine {
+    receiver: Option<ExecReceiver>,
+    call: Option<usize>,
 }
 
 impl<'s> FileText<'s> {
@@ -84,6 +103,8 @@ impl<'s> FileText<'s> {
             source,
             lang,
             tree,
+            module: OnceLock::new(),
+            commands: Mutex::default(),
         }
     }
 
@@ -130,7 +151,7 @@ impl<'s> FileText<'s> {
             || check.contains("command-injection")
             || check == "subprocess-shell-true"
         {
-            self.call_row(calls::command, line)
+            self.call_row(|scope, line| calls::command(scope, line, traced), line)
         } else if check.starts_with("weak-hash") {
             self.call_row(calls::weak_hash, line)
         } else if check.starts_with("path-traversal") {
@@ -146,6 +167,38 @@ impl<'s> FileText<'s> {
             Fit::Unclear(_) if traced => Fit::Fault,
             other => other,
         }
+    }
+
+    /// What the `exec` or `execSync` of a row about a shell command in JavaScript runs on, when it
+    /// is known to start no program. `None` for every other row, and when the file does not show it.
+    pub fn exec_receiver(&self, id: &str, line: usize) -> Option<ExecReceiver> {
+        self.command_line(id, line)?.receiver
+    }
+
+    /// Where the call starts that a row about a shell command in JavaScript names. The command and
+    /// its arguments are one fault, also where they stand on several lines and each got a row.
+    pub fn command_call(&self, id: &str, line: usize) -> Option<usize> {
+        self.command_line(id, line)?.call
+    }
+
+    fn command_line(&self, id: &str, line: usize) -> Option<CommandLine> {
+        let module = self.module_for_commands(id)?;
+        let mut read = self.commands.lock().unwrap_or_else(PoisonError::into_inner);
+        let answer = read.entry(line).or_insert_with(|| CommandLine {
+            receiver: exec_receiver::at_line(module, line),
+            call: exec_receiver::command_around(module, line),
+        });
+        Some(*answer)
+    }
+
+    fn module_for_commands(&self, id: &str) -> Option<&Module<'s>> {
+        if id != "camerata.security.taint-command-injection-js" {
+            return None;
+        }
+        self.tree.as_ref()?;
+        self.module
+            .get_or_init(|| Module::read(self.path, self.source))
+            .as_ref()
     }
 
     /// The fit of a row of the gateway's text search; `rule_id` is the corpus rule it stands
@@ -167,7 +220,7 @@ impl<'s> FileText<'s> {
         }
     }
 
-    fn call_row(&self, judge: fn(&sql::Scope, usize) -> Fit, line: usize) -> Fit {
+    fn call_row(&self, judge: impl Fn(&sql::Scope, usize) -> Fit, line: usize) -> Fit {
         match (self.lang, &self.tree) {
             (Some(SourceLang::Rust) | None, _) | (_, None) => Fit::Fault,
             (Some(lang), Some(tree)) => judge(&sql::Scope::new(self, lang, tree.root_node()), line),
@@ -354,6 +407,12 @@ mod tests;
 mod tests_calls;
 #[cfg(test)]
 mod tests_complete;
+#[cfg(test)]
+mod tests_exec_doubt;
+#[cfg(test)]
+mod tests_exec_forms;
+#[cfg(test)]
+mod tests_exec_receiver;
 #[cfg(test)]
 mod tests_files;
 #[cfg(test)]

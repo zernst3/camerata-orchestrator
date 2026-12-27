@@ -515,11 +515,11 @@ pub(super) fn client_paths(documents: &[&[u8]]) -> ClientPaths {
                         ("client_suppression_places", Value::Array(places)) => {
                             paths.extend(places.iter().filter_map(Value::as_str));
                         }
-                        ("dependency_gaps", Value::Array(notes)) => paths.extend(
+                        ("dependency_gaps" | "failed_passes", Value::Array(notes)) => paths.extend(
                             notes
                                 .iter()
                                 .filter_map(Value::as_str)
-                                .flat_map(crate::dep_audit::files_named_in),
+                                .flat_map(crate::files_in_notes::files_named_in),
                         ),
                         _ => walk(item, paths, repos),
                     }

@@ -1153,9 +1153,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
         // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
         // overload, which is not a stall; say so and when it retries, in place of the
-        // stall warning. Otherwise the stall warning: shown when the job has been idle
-        // above the threshold. The server sends idle_ms; we show a warning if it's over 2
-        // minutes (120s).
+        // stall warning. Semgrep reading large files is no stall either. Otherwise the stall
+        // warning: shown when the job has been idle above the threshold. The server sends
+        // idle_ms; we show a warning if it's over 2 minutes (`STALL_AFTER_MS`).
         if auditing() {
             if let Some(wait) = scan_provider_wait() {
                 div { class: "scan-provider-wait",
@@ -1163,7 +1163,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
                 }
             } else if let Some(idle) = scan_idle_ms() {
-                if idle > 120_000 {
+                if let Some(line) = still_reading_line(idle, det_progress().as_ref()) {
+                    div { class: "scan-provider-wait",
+                        span { class: "scan-provider-wait-icon", "\u{23f3}" }
+                        span { class: "scan-provider-wait-text", "{line}" }
+                    }
+                } else if idle > STALL_AFTER_MS {
                     div { class: "run-stall-warning scan-stall-warning",
                         div { class: "run-stall-warning-head",
                             span { class: "run-stall-icon", "\u{26a0}" }
