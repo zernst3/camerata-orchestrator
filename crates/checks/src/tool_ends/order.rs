@@ -64,7 +64,41 @@ impl<'t, 's> Reached<'t, 's> {
         in_order
     }
 
-    /// The same without a second round of any loop.
+    /// Whether one of `writes` has run by the time the place does, whichever way leads there, and
+    /// none of `undone` after it.
+    pub(super) fn after_one_of(&self, writes: &[NodeId], undone: &[NodeId]) -> bool {
+        let tree = self.tree;
+        let ways = Ways {
+            tree,
+            writes,
+            undone,
+            place: Some(self.place),
+        };
+        writes.iter().any(|write| {
+            // What stands beside the way to the place and holds the write.
+            let mut node = *write;
+            while !tree.holds(tree.parent(node), self.place) {
+                if is_function(tree.kind(node)) && !is_inline(tree, node) {
+                    return false;
+                }
+                node = tree.parent(node);
+            }
+            let around = tree.kind(tree.parent(node));
+            let is_before = tree.span(node).1 <= tree.span(self.place).0;
+            let is_on_the_way = !is_branch(tree, node)
+                && !is_function(tree.kind(node))
+                && !matches!(around, "try_statement" | "switch_body");
+            let is_undone = undone.iter().any(|new| {
+                *new > node
+                    && *new < self.place
+                    && !tree.holds(node, *new)
+                    && !tree.holds(*new, self.place)
+            });
+            is_before && is_on_the_way && !is_undone && ways.all_write(node)
+        })
+    }
+
+    /// The same as `after` without a second round of any loop.
     fn in_order(&self, write: NodeId) -> Before {
         let tree = self.tree;
         if tree.holds(write, self.place) || tree.span(write).1 > tree.span(self.place).0 {
@@ -137,23 +171,192 @@ impl<'t, 's> Reached<'t, 's> {
     /// leaves.
     fn is_left_out(&self, block: NodeId) -> bool {
         let tree = self.tree;
-        let Some(last) = tree.children(block).last() else {
-            return false;
-        };
-        let leaves_to = |is_it: fn(&str) -> bool| {
-            let mut node = block;
-            while node != tree.root() && !is_it(tree.kind(node)) {
-                node = tree.parent(node);
+        let last = tree.children(block).last();
+        last.is_some_and(|last| leaves(tree, last, Some(self.place)))
+    }
+}
+
+/// Whether a statement ends the way that would lead to `place`, or to the end of the function when
+/// there is no place.
+fn leaves(tree: &Syntax<'_>, statement: NodeId, place: Option<NodeId>) -> bool {
+    let from = |is_it: fn(&str) -> bool| {
+        let around = around(tree, statement, is_it);
+        place.is_some_and(|place| tree.holds(around, place))
+    };
+    match tree.kind(statement) {
+        "throw_statement" | "raise_statement" => true,
+        "return_statement" => place.is_some(),
+        "continue_statement" => from(is_loop),
+        "break_statement" => from(ends_with_break),
+        _ => false,
+    }
+}
+
+fn ends_with_break(kind: &str) -> bool {
+    is_loop(kind) || kind == "switch_statement"
+}
+
+/// The nearest node around `node` that is one, or the root.
+fn around(tree: &Syntax<'_>, node: NodeId, is_it: fn(&str) -> bool) -> NodeId {
+    let mut node = node;
+    while node != tree.root() && !is_it(tree.kind(node)) {
+        node = tree.parent(node);
+    }
+    node
+}
+
+/// What became of the ways through some statements.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Each has written or has left.
+    Written,
+    /// One may have gone past the rest of the statements.
+    Skipped,
+    /// None has gone past them, and one may not have written.
+    Open,
+}
+
+/// The ways through a piece of code that holds several writes of one key: `if` and `else` that both
+/// set it, or of which one sets it and the other throws.
+struct Ways<'t, 's, 'w> {
+    tree: &'t Syntax<'s>,
+    writes: &'w [NodeId],
+    /// Where what was written is gone again.
+    undone: &'w [NodeId],
+    /// `None`: the end of the function.
+    place: Option<NodeId>,
+}
+
+impl Ways<'_, '_, '_> {
+    /// Whether every way through `node` writes, or never gets to the place.
+    fn all_write(&self, node: NodeId) -> bool {
+        let tree = self.tree;
+        if self.writes.contains(&node) || leaves(tree, node, self.place) {
+            return true;
+        }
+        let writes = |part: Option<NodeId>| part.is_some_and(|part| self.all_write(part));
+        match tree.kind(node) {
+            "statement_block" | "block" | "else_clause" | "elif_clause" | "catch_clause"
+            | "except_clause" | "finally_clause" => self.in_turn(node) == Way::Written,
+            "expression_statement" | "parenthesized_expression" | "with_statement" => {
+                self.has_plain(node) || tree.children(node).any(|part| self.all_write(part))
             }
-            tree.holds(node, self.place)
-        };
-        match tree.kind(last) {
-            "return_statement" | "throw_statement" | "raise_statement" => true,
-            "continue_statement" => leaves_to(is_loop),
-            "break_statement" => leaves_to(|kind| is_loop(kind) || kind == "switch_statement"),
-            _ => false,
+            "if_statement" => {
+                let is_other = |n: &NodeId| matches!(tree.kind(*n), "elif_clause" | "else_clause");
+                let others: Vec<NodeId> = tree.children(node).filter(is_other).collect();
+                let has_else = others.last().is_some_and(|n| tree.is(*n, "else_clause"));
+                self.has_plain(node)
+                    || (has_else
+                        && writes(tree.child(node, "consequence"))
+                        && others.into_iter().all(|other| self.all_write(other)))
+            }
+            "ternary_expression" => {
+                self.has_plain(node)
+                    || (writes(tree.child(node, "consequence"))
+                        && writes(tree.child(node, "alternative")))
+            }
+            // `then if condition else other`.
+            "conditional_expression" => {
+                let parts: Vec<NodeId> = tree.children(node).collect();
+                writes(parts.first().copied()) && writes(parts.get(2).copied())
+            }
+            "switch_statement" => self.has_plain(node) || self.all_cases_write(node),
+            "match_statement" => {
+                let body = tree.child(node, "body").unwrap_or(node);
+                let cases = tree.children(body).filter(|n| tree.is(*n, "case_clause"));
+                let cases: Vec<NodeId> = cases.collect();
+                let takes_all = |case: NodeId| {
+                    let pattern = tree.child_of_kind(case, "case_pattern");
+                    tree.child(case, "guard").is_none()
+                        && pattern.is_some_and(|pattern| tree.text(pattern) == "_")
+                };
+                cases.last().is_some_and(|last| takes_all(*last))
+                    && cases
+                        .iter()
+                        .all(|case| writes(tree.child(*case, "consequence")))
+            }
+            "try_statement" => {
+                let is =
+                    |kind: &'static str| tree.children(node).filter(move |n| tree.is(*n, kind));
+                let mut handlers = is("catch_clause").chain(is("except_clause"));
+                writes(is("finally_clause").next())
+                    || (writes(tree.child(node, "body")) || writes(is("else_clause").next()))
+                        && handlers.all(|handler| self.all_write(handler))
+            }
+            _ => self.has_plain(node),
         }
     }
+
+    /// Whether a write stands in `node` that runs whenever it does.
+    fn has_plain(&self, node: NodeId) -> bool {
+        let tree = self.tree;
+        let mut writes = self.writes.iter();
+        writes.any(|write| tree.holds(node, *write) && runs_always(tree, *write, node))
+    }
+
+    /// The ways through the parts of `node`, which run one after the other.
+    fn in_turn(&self, node: NodeId) -> Way {
+        let mut found = Way::Open;
+        for part in self.tree.children(node) {
+            if self.all_write(part) {
+                found = Way::Written;
+            } else if self.undone.iter().any(|new| self.tree.holds(part, *new)) {
+                found = Way::Open;
+            }
+            if found == Way::Open && self.may_skip(part) {
+                return Way::Skipped;
+            }
+        }
+        found
+    }
+
+    /// Whether the code in `part` may go past what follows it and still get to the place.
+    fn may_skip(&self, part: NodeId) -> bool {
+        let tree = self.tree;
+        tree.subtree(part).any(|node| match tree.kind(node) {
+            "return_statement" => self.place.is_none(),
+            "break_statement" => {
+                let ended = around(tree, node, ends_with_break);
+                let has_label = tree.children(node).next().is_some();
+                let is_inside = tree.holds(part, ended) && !has_label;
+                !is_inside && !self.place.is_some_and(|place| tree.holds(ended, place))
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether each case of a `switch` writes, one of them for all other values. A case without
+    /// `break` goes on in the next one.
+    fn all_cases_write(&self, node: NodeId) -> bool {
+        let tree = self.tree;
+        let Some(body) = tree.child(node, "body") else {
+            return false;
+        };
+        let cases: Vec<NodeId> = tree.children(body).collect();
+        let mut goes_on = false;
+        let mut written = true;
+        for case in cases.iter().rev() {
+            goes_on = match self.in_turn(*case) {
+                Way::Written => true,
+                Way::Skipped => false,
+                Way::Open => goes_on,
+            };
+            written &= goes_on;
+        }
+        written && cases.iter().any(|case| tree.is(*case, "switch_default"))
+    }
+}
+
+/// Whether every way through a function runs one of `writes` or throws.
+pub(super) fn one_runs_always(tree: &Syntax<'_>, writes: &[NodeId], function: NodeId) -> bool {
+    let ways = Ways {
+        tree,
+        writes,
+        undone: &[],
+        place: None,
+    };
+    let body = tree.child(function, "body");
+    body.is_some_and(|body| ways.all_write(body))
 }
 
 /// Whether a write runs whenever the function `around` does.

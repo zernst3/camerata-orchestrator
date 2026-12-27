@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use super::order::Before;
+use super::order::{Before, Reached};
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::FileId;
 
 /// Where code writes to what a name of a file holds.
@@ -72,6 +73,43 @@ impl<K: Ord + Clone> Added<K> {
             }
         }
         all
+    }
+
+    /// A key that each write sets only on some ways is there on every way when they do it between
+    /// them: `if` and `else` that both set it, or of which one leaves. `values`: where the name
+    /// gets a new value before the place, with the keys that has.
+    pub(super) fn settle(
+        &mut self,
+        reached: &Reached<'_, '_>,
+        values: &[(NodeId, Added<K>)],
+        writes: &[(NodeId, &Added<K>)],
+    ) {
+        let open = self.0.iter_mut().filter(|(_, always)| !**always);
+        for (key, always) in open {
+            let sets = |keys: &Added<K>| keys.0.get(key) == Some(&true);
+            let (with, without): (Vec<_>, Vec<_>) = values.iter().partition(|(_, k)| sets(k));
+            let writes = writes.iter().filter(|(_, keys)| sets(keys));
+            let with = with.iter().map(|(node, _)| *node);
+            let nodes: Vec<NodeId> = with.chain(writes.map(|(node, _)| *node)).collect();
+            // A value without the key takes away what stood before it.
+            let undone: Vec<NodeId> = without.iter().map(|(node, _)| *node).collect();
+            *always = !nodes.is_empty() && reached.after_one_of(&nodes, &undone);
+        }
+    }
+
+    /// The same for a function that writes to what it is given: `is_always` says it of the places
+    /// that set a key.
+    pub(super) fn settle_by(
+        &mut self,
+        writes: &[(NodeId, &Added<K>)],
+        is_always: impl Fn(&[NodeId]) -> bool,
+    ) {
+        for (key, always) in self.0.iter_mut().filter(|(_, always)| !**always) {
+            let sets = writes.iter();
+            let sets = sets.filter(|(_, keys)| keys.0.get(key) == Some(&true));
+            let nodes: Vec<NodeId> = sets.map(|(node, _)| *node).collect();
+            *always = is_always(&nodes);
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {

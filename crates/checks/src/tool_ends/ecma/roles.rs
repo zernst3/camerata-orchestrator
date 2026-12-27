@@ -16,7 +16,7 @@ use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
 use crate::ends_shared::CallsByFunction;
 use crate::tool_ends::added::{Added, By, Writes};
-use crate::tool_ends::order::{runs_always, Before, Reached};
+use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
@@ -390,6 +390,7 @@ impl<'p, 's> Roles<'p, 's> {
         let reached = Reached::new(tree, at.node, key.0);
         let renews: Vec<NodeId> = given.iter().map(|(assignment, _)| *assignment).collect();
         let mut values: Vec<(Before, Added<&'s str>)> = Vec::new();
+        let mut renewed: Vec<(NodeId, Added<&'s str>)> = Vec::new();
         if is_declared {
             values.push((Before::Always, first));
         }
@@ -398,16 +399,21 @@ impl<'p, 's> Roles<'p, 's> {
             if when == Before::Never {
                 continue;
             }
-            match self.of(here(*value)) {
-                Some(Role::Args(added)) => values.push((when, added)),
-                Some(Role::Checked(_)) => values.push((when, Added::default())),
-                _ => {}
-            }
+            let keys = match self.of(here(*value)) {
+                Some(Role::Args(added)) => Some(added),
+                Some(Role::Checked(_)) => Some(Added::default()),
+                _ => None,
+            };
+            renewed.push((*assignment, keys.clone().unwrap_or_default()));
+            values.extend(keys.map(|keys| (when, keys)));
         }
         let mut added = Added::of_values(&values);
-        for write in self.writes(at.file, key).iter() {
+        let writes = self.writes(at.file, key);
+        for write in writes.iter() {
             added.write(reached.after(write.node, &renews), &write.keys);
         }
+        let writes: Vec<_> = writes.iter().map(|w| (w.node, &w.keys)).collect();
+        added.settle(&reached, &renewed, &writes);
         Some(Role::Args(added))
     }
 
@@ -488,13 +494,16 @@ impl<'p, 's> Roles<'p, 's> {
                 .then(|| (tree, tree.text(pattern)))
         });
         if let Some((tree, name)) = name {
-            for write in self.written(function.file, (function.node, name), left) {
+            let writes = self.written(function.file, (function.node, name), left);
+            for write in &writes {
                 let when = match runs_always(tree, write.node, function.node) {
                     true => Before::Always,
                     false => Before::Maybe,
                 };
                 keys.write(when, &write.keys);
             }
+            let writes: Vec<_> = writes.iter().map(|w| (w.node, &w.keys)).collect();
+            keys.settle_by(&writes, |nodes| one_runs_always(tree, nodes, function.node));
         }
         keys
     }

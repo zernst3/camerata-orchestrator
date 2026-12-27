@@ -77,10 +77,12 @@ pub(super) fn lines(found: &Compared) -> Vec<String> {
                 }
                 Kind::FieldNotDescribed {
                     field,
+                    has_default,
                     described_instead,
                 } => format!(
-                    "{} needs {field} [{}]",
+                    "{} {} {field} [{}]",
                     d.tool,
+                    if *has_default { "reads" } else { "needs" },
                     described_instead.as_deref().unwrap_or("-")
                 ),
             };

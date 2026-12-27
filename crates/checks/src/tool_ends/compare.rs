@@ -25,9 +25,11 @@ pub enum Kind {
         /// How many others of its list that code runs.
         others: usize,
     },
-    /// The code needs a field that the description does not have, so the model never gives it.
+    /// The code reads a field that the description does not have, so the model never gives it.
     FieldNotDescribed {
         field: String,
+        /// Whether the code has something else to go on with.
+        has_default: bool,
         /// A described field the code does not read, when one is close.
         described_instead: Option<String>,
     },
@@ -363,7 +365,12 @@ impl<'a> Comparison<'a> {
                     let mut described = same_name.iter();
                     described.any(|d| d.fields.needed.contains_key(key))
                 });
-                if matches!(read.need, Need::Copes | Need::Compared) || is_old {
+                let described_instead = unread_instead(tool, runs, field);
+                let is_spelling = described_instead.is_some_and(|o| spelled_alike(field, o));
+                let has_default = matches!(read.need, Need::Copes | Need::Compared);
+                // With a default the wish of the model is lost all the same when it stands under
+                // another spelling.
+                if (has_default && !is_spelling) || is_old {
                     self.found.notes.push(NotCompared {
                         tool: tool.name.clone(),
                         place: read.place.clone(),
@@ -374,7 +381,6 @@ impl<'a> Comparison<'a> {
                     continue;
                 }
                 is_silent = false;
-                let described_instead = unread_instead(tool, runs, field);
                 let here = |reason: &str| Unsure {
                     place: read.place.clone(),
                     reason: reason.to_string(),
@@ -388,7 +394,7 @@ impl<'a> Comparison<'a> {
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
                     let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
                     Some((reason, here(HANDED_ON)))
-                } else if read.need == Need::SetAtTimes {
+                } else if read.need == Need::SetAtTimes && !is_spelling {
                     let reason = format!("the code sets `{field}` itself only on some ways, and the description does not have it, in {place}");
                     Some((reason, here(SET_AT_TIMES)))
                 } else {
@@ -399,11 +405,11 @@ impl<'a> Comparison<'a> {
                     continue;
                 }
                 taken.extend(described_instead);
-                let is_spelling = described_instead.is_some_and(|o| spelled_alike(field, o));
                 let difference = Difference {
                     tool: tool.name.clone(),
                     kind: Kind::FieldNotDescribed {
                         field: field.clone(),
+                        has_default: has_default || read.need == Need::SetAtTimes,
                         described_instead: described_instead.map(str::to_string),
                     },
                     described: tool.place.clone(),
@@ -533,12 +539,14 @@ fn sentence(difference: &Difference) -> String {
         }
         Kind::FieldNotDescribed {
             field,
+            has_default,
             described_instead,
         } => {
+            let needs = if *has_default { "reads" } else { "needs" };
             let instead = described_instead.as_ref().map_or(String::new(), |name| {
                 format!(", but `{name}`, which the code does not read")
             });
-            format!("`{tool}` needs `{field}` in {run}. Its description in {described} has no such field{instead}.")
+            format!("`{tool}` {needs} `{field}` in {run}. Its description in {described} has no such field{instead}.")
         }
     }
 }

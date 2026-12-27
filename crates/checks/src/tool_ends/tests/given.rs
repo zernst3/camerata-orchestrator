@@ -23,6 +23,8 @@ function atMost(value) {{ return Math.min(Number(value) || 10, 50); }}
 function limited(value = 10) {{ return db.find(value); }}
 function sign(data) {{ data.user = current(); }}
 function signSome(data) {{ if (isOpen()) data.user = current(); }}
+function signEither(data) {{ if (isOpen()) {{ data.user = current(); }} else {{ data.user = guest(); }} }}
+function signOrReturn(data) {{ if (isOpen()) {{ data.user = current(); }} else {{ return; }} }}
 "#
     )
 }
@@ -44,6 +46,11 @@ def answer(message, user):
 {body}
 def sign(data):
     data["user"] = current()
+def sign_either(data):
+    if is_open():
+        data["user"] = current()
+    else:
+        data["user"] = guest()
 def sign_some(data):
     if is_open():
         data["user"] = current()
@@ -56,6 +63,12 @@ fn said(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
     let lines = compare(&ends(&[(path, source)])).lines();
     let faults = lines.iter().filter(|line| line.contains("`find` needs `"));
     (faults.cloned().collect(), lines)
+}
+
+#[track_caller]
+fn is_silent(path: &str, source: &str, body: &str) {
+    let found = compare(&ends(&[(path, source)]));
+    assert_eq!((found.lines(), found.agree), (Vec::new(), 1), "{body}");
 }
 
 #[track_caller]
@@ -222,6 +235,40 @@ fn a_field_the_code_adds_under_the_same_name_is_its_own() {
     ] {
         no_fault("a.ts", &ecma(body), body);
     }
+    // Each way sets it or leaves.
+    for body in [
+        "if (user) { args.user = user; } else { args.user = guest(); }",
+        "if (user) args.user = user; else throw new Error(\"who\");",
+        "if (user) { args.user = user; } else { return; }",
+        "if (!user) { note(); continue; } else { args.user = user; }",
+        "if (user) { args.user = user; } else if (isOpen()) { args.user = guest(); } else { return; }",
+        "switch (user.kind) { case \"a\": case \"b\": args.user = user; break; case \"c\": return; default: args.user = guest(); }",
+        "if (user) { args = { user, ...args }; } else { args = { user: guest(), ...args }; }",
+        "if (user) { args = { user, ...args }; } else { args.user = guest(); }",
+        "if (user) { args.user = user; } else { args = { ...args, lang }; args.user = guest(); }",
+        "user ? (args.user = user) : (args.user = guest());",
+        "try { args.user = current(); } catch { args.user = guest(); }",
+        "try { if (user) { args.user = user; } else { args.user = guest(); } } finally { note(); }",
+        "signEither(args);",
+    ] {
+        let body = format!("{body} load(args.order_id, args.user.id);");
+        is_silent("a.ts", &ecma(&body), &body);
+    }
+    for body in [
+        "if user:\n    args[\"user\"] = user\nelse:\n    raise ValueError(user)",
+        "if user:\n    args[\"user\"] = user\nelse:\n    continue",
+        "if user:\n    args[\"user\"] = user\nelif is_open():\n    args[\"user\"] = guest()\nelse:\n    return",
+        "if user:\n    args = {\"user\": user, **args}\nelse:\n    args = {\"user\": guest(), **args}",
+        "if user:\n    args[\"user\"] = user\n    args |= {\"lang\": lang}\nelse:\n    raise ValueError(user)",
+        "if user:\n    args |= {\"user\": user}\nelse:\n    raise ValueError(user)",
+        "if user:\n    args.update(user=user)\nelse:\n    args[\"user\"] = guest()",
+        "match user:\n    case None:\n        args[\"user\"] = guest()\n    case _:\n        args[\"user\"] = user",
+        "try:\n    args[\"user\"] = current()\nexcept KeyError:\n    args[\"user\"] = guest()",
+        "sign_either(args)",
+    ] {
+        let body = format!("{body}\nload(args[\"order_id\"], args[\"user\"])");
+        is_silent("a.py", &python(&body), &body);
+    }
     for body in [
         "args = {\"user\": user, **args}\nload(args[\"order_id\"], args[\"user\"])",
         "args[\"user\"] = user\nload(args[\"order_id\"], args[\"user\"])",
@@ -237,6 +284,15 @@ fn a_field_the_code_adds_under_the_same_name_is_its_own() {
 #[test]
 fn a_field_the_code_sets_on_some_ways_cannot_be_told() {
     for body in [
+        "if (user) { args.user = user; } else { note(); } load(args.order_id, args.user.id);",
+        "if (user) { args.user = user; } else if (isOpen()) { args.user = guest(); } load(args.order_id, args.user.id);",
+        "switch (user.kind) { case \"a\": args.user = user; break; case \"b\": args.user = guest(); } load(args.order_id, args.user.id);",
+        "switch (user.kind) { case \"a\": if (isOpen()) break; args.user = user; break; default: args.user = guest(); } load(args.order_id, args.user.id);",
+        "switch (user.kind) { case \"a\": note(); break; default: args.user = guest(); } load(args.order_id, args.user.id);",
+        "if (user) { args.user = user; } else { args = { ...args }; } load(args.order_id, args.user.id);",
+        "if (user) { args.user = user; } else { args.user = guest(); args = JSON.parse(call.function.arguments); } load(args.order_id, args.user.id);",
+        "for (const one of user.all) { if (one) { args.user = one; } else { break; } } load(args.order_id, args.user.id);",
+        "signOrReturn(args); load(args.order_id, args.user.id);",
         "if (isOpen()) args.user = user; load(args.order_id, args.user.id);",
         "if (isOpen()) args = { ...args, user }; load(args.order_id, args.user.id);",
         "signSome(args); load(args.order_id, args.user.id);",
@@ -279,5 +335,81 @@ fn a_default_that_is_written_back_is_a_default() {
             "{body}"
         );
         no_fault("a.ts", &source, body);
+    }
+}
+
+/// The model's wish is lost, however well the code does without it.
+#[test]
+fn another_spelling_of_a_field_nobody_reads_is_for_a_person_with_or_without_a_default() {
+    let limit = |source: String| {
+        source
+            .replace(
+                r#"{ order_id: { type: "string" } }"#,
+                r#"{ order_id: { type: "string" }, max_results: { type: "number" } }"#,
+            )
+            .replace(
+                r#"{"order_id": {"type": "string"}}"#,
+                r#"{"order_id": {"type": "string"}, "max_results": {"type": "number"}}"#,
+            )
+    };
+    let is_held = |path: &str, source: &str, body: &str, verb: &str| {
+        let lines = compare(&ends(&[(path, source)])).lines();
+        let [line] = &lines[..] else {
+            panic!("{body}: {lines:?}");
+        };
+        let start = format!("For a person to decide: `find` {verb} `maxResults` in {path}:");
+        assert!(line.starts_with(&start), "{body}: {line}");
+        assert!(line.contains("but `max_results`, which the code does not read"));
+        assert!(line.ends_with("The two names differ only in spelling."));
+    };
+    for (body, verb) in [
+        (
+            "load(args.order_id, Number(args.maxResults) || 10);",
+            "reads",
+        ),
+        (
+            "load(args.order_id, parseInt(args.maxResults, 10) || 10);",
+            "reads",
+        ),
+        (
+            "load(args.order_id, args.maxResults > 0 ? args.maxResults : 10);",
+            "reads",
+        ),
+        (
+            "load(args.order_id, Number.isFinite(args.maxResults) ? args.maxResults : 10);",
+            "reads",
+        ),
+        (
+            "args.maxResults ||= 10; load(args.order_id, args.maxResults);",
+            "reads",
+        ),
+        ("load(args.order_id, args.maxResults ?? 10);", "reads"),
+        ("load(args.order_id, args.maxResults * 2);", "needs"),
+    ] {
+        is_held("a.ts", &limit(ecma(body)), body, verb);
+        // Without such a partner a default stays silent.
+        let other = body.replace("maxResults", "limit");
+        let (faults, lines) = said("a.ts", &limit(ecma(&other)));
+        assert_eq!(
+            faults.len(),
+            usize::from(verb == "needs"),
+            "{other}: {lines:?}"
+        );
+    }
+    for (body, verb) in [
+        ("with contextlib.suppress(KeyError):\n    more(args[\"maxResults\"])\nload(args[\"order_id\"])", "reads"),
+        ("load(args[\"order_id\"], args.get(\"maxResults\", 10))", "reads"),
+        ("load(args[\"order_id\"], args[\"maxResults\"])", "needs"),
+    ] {
+        let source = python(body).replacen("import json", "import contextlib\nimport json", 1);
+        is_held("a.py", &limit(source), body, verb);
+    }
+    // Both spellings are read, or the code gives the other one itself.
+    for body in [
+        "load(args.order_id, args.max_results ?? args.maxResults ?? 10);",
+        "args.maxResults = args.max_results; load(args.order_id, args.maxResults);",
+    ] {
+        let lines = compare(&ends(&[("a.ts", &limit(ecma(body)))])).lines();
+        assert!(lines.is_empty(), "{body}: {lines:?}");
     }
 }
