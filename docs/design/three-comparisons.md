@@ -23,7 +23,7 @@ All are off by default. No config file can turn one on.
 **Off means off.** `crates/cli/tests/both_comparisons_off.rs` runs whole inspections with all seven switches off, the two older ones included. It holds them byte for byte to two files:
 
 - `both-comparisons-off.txt` is feat's own file, unchanged: the saved report and every prompt.
-- `comparisons-off-stored.txt` is new and was **written by feat's code** (`631cb1988`), not by this branch: the run's record, its estimate, the names of its files and the key of every stored answer.
+- `comparisons-off-stored.txt` is new and was **written by feat's code** (`631cb1988`), not by this branch: the run's record, its estimate, the names of its files and the key of every stored answer. It still holds with feat at `2f70cff57` merged in.
 
 The text the assistant gets is held the same way (`feature_gate_tests.rs::the_assistants_text_stays_as_it_was`; the same test also passes on feat).
 
@@ -65,7 +65,7 @@ The connection is in `crates/server/src/more_ends.rs`. The comparisons themselve
 - `message_ends/reach.rs` splits names into words to follow a queue, not to compare them.
 - The Python reader of messages follows server objects. `extract/python_program.rs` lists a file's functions and calls.
 
-**Adapted to feat:** feat has a test that messages of the checks say "repo", never "repository" (`no_checks_message_says_repository`). Four reasons of the settings and schedules said "repository" and now say "repo". Three tests expect the new word. Feat also has a test that the paths of the client package are spelled in one place only (`package_paths_guard.rs`). The schedules name a page's `manifest.json` in the inspected app, so that name is now built from the file's own parts, with the same result.
+**Adapted to feat:** feat has a test that messages of the checks say "repo", never "repository" (`no_checks_message_says_repository`). Four reasons of the settings and schedules said "repository" and now say "repo". Three tests expect the new word. Feat also has a test that the paths of the client package are spelled in one place only (`package_paths_guard.rs`). The schedules name a page's `manifest.json` in the inspected app, so that name is now built from the file's own parts, with the same result. And feat allows no wait table for retries outside one module (`one_retry_loop_pin.rs`), which goes by the word "spread" in a constant's name. The AI tools had `MAX_SPREADS` for objects copied with `...`. It is now `MAX_COPIES`.
 
 One difference in behaviour came with this: an empty name now never counts as found in a text. Before, a script with an empty name in a `package.json` did.
 
@@ -244,7 +244,18 @@ The branches change none of these lists. Each was counted again after feat (`2f7
 
 Three lists did change: `Feature::ALL` grew from 14 to 19, the exceptions of feat's wording rule (`REPOSITORY_STAYS`) from 10 to 11, and the list of tests that may be ignored (`.config/test-ignore-allowlist.txt`) got a row for `write_the_questions`. That is no test but a tool of the AI tools branch that writes the questions for a new round of trial answers.
 
-## 8. Open, and ideas
+## 8. What ran
+
+On 2026-12-27, with feat at `2f70cff57` merged in:
+
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` on `camerata-checks`, `camerata-api-types`, `camerata-server` and `camerata` (the command line): clean.
+- All tests of these four but two: 16,904 of 16,907 passed. The other three depend on the machine: two fail for the root user, one when the home folder is `/root`. All three passed as an ordinary user or with another home folder.
+- The two left out are `a_resumed_30k_site_calibration_...` in `runner_adoption_tests`, about 27 minutes each here. Both passed here before feat was merged in, and in CI after it.
+- CI ran the whole workspace on commit `70c1cf357`, the interface and the two long tests included. Everything passed but one test, for the name `MAX_SPREADS` (section 3). After the change it passes here.
+
+**Not run:** real apps, real AI calls, the full size rehearsals and the 30,000-row export (CI skips both on such a branch).
+
+## 9. Open, and ideas
 
 - **Real apps.** All numbers above are from made-up apps. Issue 1808 asks for a measurement on real ones before any switch is turned on.
 - **Findings and a second look**, as the two older comparisons have them (`two_ends::Ends`). This needs the rules above.

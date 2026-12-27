@@ -7,7 +7,7 @@ use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
 /// Spreads followed into one another.
-const MAX_SPREADS: usize = 8;
+const MAX_COPIES: usize = 8;
 /// A key no code writes. A known object that is shown as a whole has no such key.
 const NO_KEY: &str = "\u{0}";
 
@@ -57,7 +57,7 @@ pub(super) fn members<'s>(program: &Program<'s>, object: At) -> Members<'s> {
         ),
     };
     let mut seen = HashSet::new();
-    add(program, object, MAX_SPREADS, &mut found, &mut seen);
+    add(program, object, MAX_COPIES, &mut found, &mut seen);
     found
 }
 
