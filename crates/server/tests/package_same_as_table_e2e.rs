@@ -84,7 +84,7 @@ async fn a_group_decision_from_before_the_raise_does_not_count_and_one_after_it_
     assert_eq!(t.gate().await.held.len(), 2, "neither was shown as high");
     let refused = t.package().await.unwrap_err();
     assert!(
-        refused.contains("Its rule raised it after it was decided with its group"),
+        refused.contains("Its severity was raised after it was decided with its group"),
         "{refused}"
     );
 
@@ -148,4 +148,175 @@ async fn a_row_moved_to_another_rule_takes_its_minimum_in_the_table_and_the_pack
     }
     let files = t.package().await.unwrap();
     assert_eq!(json_row(&files, "src/moved.rs")["severity"], "high");
+}
+
+/// A second passes between two steps: the unit the times of decisions and edits are kept in.
+async fn a_later_second() {
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+}
+
+/// Decide the group of the row at `path` as planned debt.
+async fn decide_group_of(t: &Triaged, path: &str) {
+    let group = group_of(t, path).await;
+    t.decide(json!({ "node": group }), "", "tech_debt_later", "later")
+        .await;
+}
+
+/// Change one field of the row at `path`, and return the id of the edit.
+async fn edit_row(t: &Triaged, path: &str, field: &str, new: &str) -> String {
+    let key = t.row_at(path).await.site_key;
+    let made = t
+        .post(
+            "/edits",
+            json!({ "key": key, "field": field, "new": new, "reason": "fits better", "by": "reviewer" }),
+        )
+        .await;
+    made["edit"]["id"].as_str().unwrap().to_string()
+}
+
+/// The row at `path` is high and waits for a decision, the export says why, and a decision made
+/// now counts.
+async fn is_asked_about_again(t: &Triaged, path: &str) {
+    let shown = t.row_at(path).await;
+    assert_eq!(shown.severity, "high");
+    let held: Vec<_> = t.gate().await.held.into_iter().map(|h| h.key).collect();
+    assert_eq!(
+        held,
+        [shown.site_key.as_str()],
+        "its group did not see it high"
+    );
+    let refused = t.package().await.unwrap_err();
+    assert!(
+        refused.contains("Its severity was raised after it was decided with its group"),
+        "{refused}"
+    );
+    a_later_second().await;
+    decide_group_of(t, path).await;
+    assert!(t.gate().await.held.is_empty(), "seen as high and decided");
+    assert_eq!(
+        json_row(&t.package().await.unwrap(), path)["severity"],
+        "high"
+    );
+}
+
+/// A group decided at medium, then one of its rows moved to a rule with a minimum of high: the
+/// decision was not made on a high row.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_does_not_cover_a_row_a_later_rule_edit_made_high() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 5, "medium"),
+    ]);
+    decide_group_of(&t, "src/a.rs").await;
+    assert!(t.gate().await.held.is_empty());
+    a_later_second().await;
+    edit_row(&t, "src/a.rs", "rule_id", FLOOR_RULE).await;
+    is_asked_about_again(&t, "src/a.rs").await;
+}
+
+/// The same for a departure the reviewer calls a defect: the ceiling of departures falls away.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_does_not_cover_a_departure_a_later_edit_made_a_defect() {
+    let departure = |path: &str, line| {
+        let mut f = row(FLOOR_RULE, path, line, "medium");
+        f.kind = Some(camerata_api_types::audit::FindingKind::Deviation(
+            camerata_api_types::audit::DeviationKind {
+                deviating_sites: 2,
+                assessed_sites: Some(9),
+                convention_option_id: None,
+                convention_label: "Checked by the caller".to_string(),
+                standard_source: None,
+                differs_from_default: None,
+                following_sites: Some(7),
+            },
+        ));
+        f
+    };
+    let t = triaged(vec![departure("src/a.rs", 4), departure("src/b.rs", 5)]);
+    assert_eq!(t.row_at("src/a.rs").await.severity, "medium");
+    decide_group_of(&t, "src/a.rs").await;
+    a_later_second().await;
+    edit_row(&t, "src/a.rs", "kind", "defect").await;
+    is_asked_about_again(&t, "src/a.rs").await;
+}
+
+/// A row its group decided as high, then lowered by the reviewer and put back: they have seen it
+/// high, and are not asked again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_lower_severity_taken_back_does_not_ask_about_a_row_decided_as_high() {
+    let t = triaged(vec![
+        row(FLOOR_RULE, "src/a.rs", 4, "high"),
+        row(FLOOR_RULE, "src/b.rs", 5, "high"),
+    ]);
+    decide_group_of(&t, "src/a.rs").await;
+    a_later_second().await;
+    let edit = edit_row(&t, "src/a.rs", "severity", "low").await;
+    a_later_second().await;
+    t.post(&format!("/edits/{edit}/discard"), json!({})).await;
+    assert_eq!(t.row_at("src/a.rs").await.severity, "high");
+    assert!(t.gate().await.held.is_empty());
+}
+
+/// The rule edit taken back and made again: the row is high since the last of the two.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rule_edit_taken_back_and_made_again_counts_from_the_last_time() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 5, "medium"),
+    ]);
+    let first = edit_row(&t, "src/a.rs", "rule_id", FLOOR_RULE).await;
+    a_later_second().await;
+    t.post(&format!("/edits/{first}/discard"), json!({})).await;
+    decide_group_of(&t, "src/a.rs").await;
+    a_later_second().await;
+    edit_row(&t, "src/a.rs", "rule_id", FLOOR_RULE).await;
+    is_asked_about_again(&t, "src/a.rs").await;
+}
+
+// ── names of the client's own files ───────────────────────────────────────────────────────
+
+/// A client may call a file or a folder what our check looks for in a text. The package is made,
+/// every file names the place in full, and a text that quotes it keeps it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_package_names_a_clients_file_that_reads_like_a_word_of_our_own() {
+    let names = [
+        "src/hw (problem 3) solution.rs",
+        "src/hw (problem 3)-old.rs",
+        "src/hw (problem 3)",
+        "src/hw (problem 3).rs",
+        "non_github/a.rs",
+        "(problem 7)/a.rs",
+    ];
+    for name in names {
+        let mut quoted = row(PLAIN_RULE, "src/other.rs", 9, "medium");
+        quoted.detail = format!(
+            "A value of {name} is not checked \u{2014} The caller in {name} passes it on \
+             (problem 4)."
+        );
+        // The AI's own texts name other problems by their number, which becomes their place.
+        for (key, value) in [("finder-piece", "p1"), ("finder-problem", "3")] {
+            quoted.captures.insert(key.to_string(), value.to_string());
+        }
+        let t = triaged(vec![row(PLAIN_RULE, name, 4, "high"), quoted]);
+        let key = t.row_at(name).await.site_key;
+        t.decide(json!("site"), &key, "confirmed", "read it").await;
+        let files = t.package().await.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(json_row(&files, name)["path"], name);
+        let detail = json_row(&files, "src/other.rs")["detail"].to_string();
+        assert!(
+            detail.contains(&format!("The caller in {name} passes it on")),
+            "{detail}"
+        );
+        assert!(!detail.contains("(problem 4)"), "{detail}");
+        let squeezed = |s: &str| s.split_whitespace().collect::<String>();
+        assert!(
+            squeezed(&triaged::pdf_text(&files)).contains(&squeezed(name)),
+            "{name}"
+        );
+    }
 }

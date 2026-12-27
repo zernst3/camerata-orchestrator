@@ -680,7 +680,13 @@ fn audit_zip_with_home(
         if allow_incomplete {
             Vec::new()
         } else {
-            text_style::archive_problems(&members, pdf_text, pdf_pages, sweeps)
+            let documents: Vec<&[u8]> = entries
+                .get(INSPECTION_JSON)
+                .map(Vec::as_slice)
+                .into_iter()
+                .collect();
+            let names = text_style::client_paths(&documents);
+            text_style::archive_problems(&members, pdf_text, pdf_pages, &names, sweeps)
         },
     );
     report.record(
@@ -1090,8 +1096,12 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         if allow_incomplete {
             Vec::new()
         } else {
-            sweeps.of(sweeps::Sweep::TextStyle, &data, "", || {
-                text_style::json_bytes_problems(PDF_DATA, package.data_json.as_bytes())
+            let names = text_style::client_paths(&[
+                package.findings_json.as_slice(),
+                package.data_json.as_bytes(),
+            ]);
+            sweeps.of(sweeps::Sweep::TextStyle, &data, &names.as_text(), || {
+                text_style::json_bytes_problems(PDF_DATA, package.data_json.as_bytes(), &names)
             })
         },
     );
@@ -1250,7 +1260,11 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
     report.record(CheckId::Secrets, pdf_data_problems(data_json));
     report.record(
         CheckId::ClientTextStyle,
-        text_style::json_bytes_problems(PDF_DATA, data_json.as_bytes()),
+        text_style::json_bytes_problems(
+            PDF_DATA,
+            data_json.as_bytes(),
+            &text_style::client_paths(&[data_json.as_bytes()]),
+        ),
     );
     report.record(
         CheckId::FrameworkClaimWords,

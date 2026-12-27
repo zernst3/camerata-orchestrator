@@ -9,10 +9,12 @@
 //! refuses the export (`release_gate::text_style`).
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::ClientPaths;
 use crate::report_export::fix_text::{join_plain, segments, Seg};
 
 /// One kind of word that means something inside Camerata only.
@@ -51,6 +53,9 @@ impl EngineWord {
     }
 }
 
+/// The owner of a repository outside GitHub, as it stands before the name.
+const LOCAL_OWNER: &str = "non_github/";
+
 fn fixed(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a fixed pattern")
 }
@@ -72,7 +77,10 @@ static WORDS: LazyLock<[(EngineWord, Regex); 6]> = LazyLock::new(|| {
             ),
         ),
         (EngineWord::CheckId, fixed(r"\bCamerata\.security\.")),
-        (EngineWord::LocalOwner, fixed(r"(?:^|[^\w/.-])non_github/")),
+        (
+            EngineWord::LocalOwner,
+            fixed(&format!(r"(?:^|[^\w/.-]){LOCAL_OWNER}")),
+        ),
         (
             EngineWord::NoVersion,
             fixed(r"(?i)\bcamerata\s+0\.0\.0\.?(?:[^\w.-]|$)"),
@@ -80,16 +88,29 @@ static WORDS: LazyLock<[(EngineWord, Regex); 6]> = LazyLock::new(|| {
     ]
 });
 
-/// Every engine word in `text` with its byte offset, kind by kind.
-pub fn engine_words_in(text: &str) -> Vec<(usize, EngineWord)> {
-    WORDS
-        .iter()
-        .flat_map(|(word, pattern)| {
-            pattern
-                .find_iter(text)
-                .filter(|m| *word != EngineWord::ProblemNumber || !is_in_a_file_name(text, m.end()))
-                .map(|m| (m.start(), *word))
+/// Where the words stand in `text`, kind by kind, whoever wrote them.
+pub(super) fn engine_word_ranges(
+    text: &str,
+) -> impl Iterator<Item = (Range<usize>, EngineWord)> + '_ {
+    WORDS.iter().flat_map(move |(word, pattern)| {
+        pattern.find_iter(text).map(|m| {
+            // The pattern of the owner takes the character before it.
+            let start = match word {
+                EngineWord::LocalOwner => m.end() - LOCAL_OWNER.len(),
+                _ => m.start(),
+            };
+            (start..m.end(), *word)
         })
+    })
+}
+
+/// Every engine word in `text` with its byte offset, kind by kind. A word inside one of the
+/// client's own `names` is no engine word.
+pub fn engine_words_in(text: &str, names: &ClientPaths) -> Vec<(usize, EngineWord)> {
+    engine_word_ranges(text)
+        .filter(|(at, word)| *word != EngineWord::ProblemNumber || !is_in_a_file_name(text, at.end))
+        .filter(|(at, _)| !names.hold(text, at))
+        .map(|(at, word)| (at.start, word))
         .collect()
 }
 
@@ -128,10 +149,42 @@ fn is_in_a_file_name(text: &str, end: usize) -> bool {
     }
 }
 
+/// Whether the brackets at `at` may belong to a name of the client's that nobody told us:
+/// `src/hw (problem 3)`, `src/hw (problem 3)-old.rs`. A path without a file ending stands before
+/// them, or they are followed by more than a space or the end of a sentence.
+fn may_be_in_a_path(text: &str, at: &Range<usize>) -> bool {
+    let before = text[..at.start]
+        .trim_end()
+        .rsplit(char::is_whitespace)
+        .next();
+    let Some((_, last)) = before.and_then(|word| word.rsplit_once('/')) else {
+        return false;
+    };
+    let ends_there = text[at.end..]
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || ".,;:!?)]`'\"".contains(c));
+    !last.contains('.') || !ends_there
+}
+
 /// `text` without the engine's own notes: the number of a problem, the mark of the rule a check
 /// stands for, and the remark on the CI pipeline. Borrows unchanged when there is none.
 /// Idempotent.
+///
+/// For a text whose inspection is not at hand: a number that may stand in the name of a client's
+/// file stays. [`without_engine_words_but`] knows the names and takes it out where the package is
+/// built, and the release gate finds one that is left.
 pub fn without_engine_words(text: &str) -> Cow<'_, str> {
+    without(text, may_be_in_a_path)
+}
+
+/// [`without_engine_words`] for a text about the files `names` come from.
+pub fn without_engine_words_but<'t>(text: &'t str, names: &ClientPaths) -> Cow<'t, str> {
+    without(text, |text, at| names.hold(text, at))
+}
+
+/// `text` without the engine's own notes, but for a number in brackets that `is_a_name`.
+fn without(text: &str, is_a_name: impl Fn(&str, &Range<usize>) -> bool) -> Cow<'_, str> {
     if !["(problem ", "(see problem ", "[Grounded to", "CI pipeline"]
         .iter()
         .any(|mark| text.contains(mark))
@@ -147,7 +200,9 @@ pub fn without_engine_words(text: &str) -> Cow<'_, str> {
     let out = FOUND_BY_ALONE.replace_all(&out, "$found.");
     let out = NUMBER.replace_all(&out, |c: &regex::Captures<'_>| {
         let whole = c.get(0).expect("a match");
-        if is_in_a_file_name(&out, whole.end()) {
+        // The match takes the space before the brackets.
+        let from = whole.end() - whole.as_str().trim_start().len();
+        if is_in_a_file_name(&out, whole.end()) || is_a_name(&out, &(from..whole.end())) {
             whole.as_str().to_string()
         } else {
             String::new()

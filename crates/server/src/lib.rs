@@ -5125,7 +5125,7 @@ fn reviewed_before_recheck(
         &decisions,
         &edits,
         &added,
-        &crate::conventions::rulings_for_run(&state.decisions.standards(project_id), &run_id),
+        &crate::conventions::rulings_ever_for_run(&state.decisions.standards(project_id), &run_id),
         rules.as_ref(),
     )
     .with_engine_check(

@@ -217,8 +217,8 @@ pub fn critical_or_unsure_without_decision(
                 Why::Unsure => "the finder was unsure this finding is a real problem",
             };
             let undecided = if group_decision_came_before_the_raise(f, reviewed) {
-                ". Its rule raised it after it was decided with its group, so that decision was \
-                 made on a lower severity"
+                ". Its severity was raised after it was decided with its group, so that decision \
+                 was made on a lower severity"
             } else {
                 ", and no reviewer decision is recorded for it"
             };

@@ -13,15 +13,16 @@ use crate::onboard::{Finding, ScanReport};
 use camerata_rules::severity_bounds::{normalize_severity, severity_rank};
 use std::collections::HashMap;
 
-/// The `Finding::captures` key holding when (RFC3339, UTC) a saved row became critical or high
-/// because its rule's bounds were applied to it. A decision made on a group before that moment was
+/// The `Finding::captures` key holding when (RFC3339, UTC) a row became critical or high: because
+/// its rule's bounds were applied when the saved report was loaded, or through the reviewer's own
+/// work on it (`report_export::overlay::raised`), whichever came last. A decision made on a group before that moment was
 /// made while the row showed a lower severity, so it does not count as the row's own
 /// (`release_gate::needs_decision`). Bookkeeping: no client file reads it.
 pub const RAISED_ON_LOAD_CAPTURE: &str = "severity_raised_when_loaded";
 
-/// Whether a normalized severity is one the reviewer decides row by row.
-fn is_major(severity: &str) -> bool {
-    severity_rank(severity) <= severity_rank("high")
+/// Whether a severity is one the reviewer decides row by row.
+pub(crate) fn is_major(severity: &str) -> bool {
+    severity_rank(&normalize_severity(severity)) <= severity_rank("high")
 }
 
 /// Apply the bounds to every row, and say whether any row changed. A severity the reviewer set

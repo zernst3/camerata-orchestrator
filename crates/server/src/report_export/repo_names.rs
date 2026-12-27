@@ -14,6 +14,7 @@ use std::borrow::Cow;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
+use crate::client_text::ClientPaths;
 use crate::onboard::ScanReport;
 use crate::workspace::{is_non_github_repo, NON_GITHUB_OWNER};
 
@@ -36,38 +37,44 @@ pub(super) fn has_other_names(report: &ScanReport) -> bool {
 /// `value` with the short name in every text of it but the keys of rows. Every place that can name
 /// a repository is reached, a field added tomorrow included, because the whole value is walked in
 /// the form it is saved in.
-pub(super) fn renamed<T: Serialize + DeserializeOwned>(value: &T) -> anyhow::Result<T> {
+///
+/// A path in `paths`, the names of the client's own files, stays as it is: a folder at the top of a
+/// repository may have the name of our owner.
+pub(super) fn renamed<T: Serialize + DeserializeOwned>(
+    value: &T,
+    paths: &ClientPaths,
+) -> anyhow::Result<T> {
     let mut saved = serde_json::to_value(value)?;
-    rename_in(&mut saved);
+    rename_in(&mut saved, paths);
     Ok(serde_json::from_value(saved)?)
 }
 
-fn rename_in(value: &mut Value) {
+fn rename_in(value: &mut Value, paths: &ClientPaths) {
     match value {
         Value::String(text) => {
-            if let Cow::Owned(new) = renamed_text(text) {
+            if let Cow::Owned(new) = renamed_text(text, paths) {
                 *text = new;
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(rename_in),
+        Value::Array(items) => items.iter_mut().for_each(|v| rename_in(v, paths)),
         Value::Object(map) => {
             let keyed_by_repo = map
                 .keys()
-                .any(|key| matches!(renamed_text(key), Cow::Owned(_)));
+                .any(|key| matches!(renamed_text(key, paths), Cow::Owned(_)));
             if keyed_by_repo {
                 *map = std::mem::take(map)
                     .into_iter()
-                    .map(|(key, item)| (renamed_text(&key).into_owned(), item))
+                    .map(|(key, item)| (renamed_text(&key, paths).into_owned(), item))
                     .collect();
             }
-            map.values_mut().for_each(rename_in);
+            map.values_mut().for_each(|v| rename_in(v, paths));
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
 /// `text` with the short name, unless it is the key of a row (the only text with a NUL in it).
-fn renamed_text(text: &str) -> Cow<'_, str> {
+fn renamed_text<'t>(text: &'t str, paths: &ClientPaths) -> Cow<'t, str> {
     static OWNER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         // Not inside a path: a folder of the client's may have any name.
         regex::Regex::new(&format!(
@@ -78,7 +85,21 @@ fn renamed_text(text: &str) -> Cow<'_, str> {
     if !text.contains(NON_GITHUB_OWNER) || text.contains('\u{0}') {
         return Cow::Borrowed(text);
     }
-    OWNER.replace_all(text, "$before$name")
+    let short = OWNER.replace_all(text, |c: &regex::Captures<'_>| {
+        let (before, name) = (&c["before"], &c["name"]);
+        let whole = c.get(0).expect("a match");
+        let owner = whole.start() + before.len()..whole.end() - name.len();
+        if paths.hold(text, &owner) {
+            whole.as_str().to_string()
+        } else {
+            format!("{before}{name}")
+        }
+    });
+    if short == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(short.into_owned())
+    }
 }
 
 #[cfg(test)]

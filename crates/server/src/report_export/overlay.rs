@@ -38,6 +38,8 @@ use camerata_api_types::decisions::{
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::ReviewLevel;
 
+mod raised;
+
 use super::{client_prose, DispositionWire};
 use crate::decisions::StoreDecisions;
 use crate::edits::AddedFinding;
@@ -216,10 +218,11 @@ impl ReviewedReport {
             return Ok(None);
         }
         let mut report = self.report.as_scan_report().clone();
+        let paths = crate::client_wording::names_of_files(&report);
         for f in &mut report.findings {
             f.site_key = super::finding_key(f);
         }
-        let named: crate::onboard::ScanReport = renamed(&report)?;
+        let named: crate::onboard::ScanReport = renamed(&report, &paths)?;
         let report = self.report.overlaid(|r| {
             *r = named;
             // The ledger's count of these rows is worked out and never saved.
@@ -235,7 +238,7 @@ impl ReviewedReport {
         };
         let reviewed = ReviewedReport {
             report,
-            standards: renamed(&self.standards)?,
+            standards: renamed(&self.standards, &paths)?,
             rule_outcomes: std::sync::OnceLock::new(),
             ..self.clone()
         };
@@ -533,8 +536,9 @@ pub fn apply_overlay(
 }
 
 /// [`apply_overlay`] with the reviewer's rulings on the standard of rules with options (convention
-/// model design 2026-11-20, section 5). `standards` are the rulings of THIS inspection (see
-/// [`crate::conventions::rulings_for_run`]); a ruling never applies to another one. Only a rule
+/// model design 2026-11-20, section 5). `standards` are the rulings of THIS inspection, the
+/// withdrawn ones too ([`crate::conventions::rulings_ever_for_run`]): those are not applied, they
+/// only say what the rows were before. A ruling never applies to another inspection. Only a rule
 /// that has a ruling is touched, so an inspection nobody ruled on is unchanged.
 pub fn apply_overlay_with_standards(
     sealed: &SealedReport,
@@ -564,6 +568,7 @@ pub fn apply_overlay_under_rules(
         .cloned()
         .collect();
     let restored = RestoredKeys::from_keys(restored_keys(&records));
+    let every_edit = edits;
     let edits: Vec<&Edit> = edits.iter().filter(|e| e.is_active()).collect();
     // A summary edit is about a tree node and not a row; it is applied to the tree below.
     let (summary_edits, edits): (Vec<&Edit>, Vec<&Edit>) =
@@ -587,6 +592,7 @@ pub fn apply_overlay_under_rules(
         }
         // The reviewer's rulings on a standard: the departure rows and information rows they ask
         // for are made before the reviewer's own findings, so a key is never taken twice.
+        let mut raises = raised::Raises::new(r, every_edit, standards);
         let mut conventions = std::mem::take(&mut r.conventions);
         let set_aside = r.discarded.clone();
         let ruled = crate::conventions::resolve_with_discarded(
@@ -626,11 +632,14 @@ pub fn apply_overlay_under_rules(
         let unfolded =
             super::unfold::unfold_ruled_out(r, &|f| ruled_out.get(&super::finding_key(f)).copied());
 
+        raises.before_the_edits(&r.findings);
         let outcome = apply_edits(&mut r.findings, &edits);
         applied = outcome.applied;
         stale = outcome.stale;
         // After the edits, so a severity the reviewer set is known as theirs.
         let settled = crate::severity_bounds::settle::settle_rows(&mut r.findings, rules);
+        // A decision made on a group before this work raised a row did not show it that severe.
+        raises.mark(&mut r.findings, rules);
         let multi_repo = r.repos.len() > 1;
         merges = mark_merges(&mut r.findings, &records, multi_repo);
 

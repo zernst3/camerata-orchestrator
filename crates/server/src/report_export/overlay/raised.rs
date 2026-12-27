@@ -1,0 +1,217 @@
+//! When a row became critical or high through the reviewer's own work.
+//!
+//! A decision made on a group counts for a critical or high row only when the row was shown at that
+//! severity (`release_gate::needs_decision`). The rules can raise a saved row when it is loaded
+//! ([`crate::severity_bounds::settle`]); the reviewer can too: another rule with a minimum, a
+//! departure called a defect, such a change taken back, another standard. Each of these has a
+//! time. The row is worked out again as it was after each of them, and the last moment it went from
+//! a lower severity to critical or high is marked on it. A decision made since counts.
+
+use std::collections::HashMap;
+
+use camerata_api_types::audit::RuleConvention;
+use camerata_api_types::decisions::StandardRuling;
+use camerata_api_types::edits::{Edit, EditField};
+use camerata_rules::RuleSet;
+use chrono::{DateTime, Utc};
+
+use super::apply_edits;
+use crate::onboard::{Finding, ScanReport};
+use crate::severity_bounds::settle::{is_major, settle_rows, RAISED_ON_LOAD_CAPTURE};
+use crate::severity_bounds::severity_is_the_reviewers;
+
+type Time = DateTime<Utc>;
+
+/// A stored time. One that cannot be read counts as later than every decision: the row is asked
+/// about once more, never let through unseen.
+fn time(at: &str) -> Time {
+    DateTime::parse_from_rfc3339(at).map_or(Time::MAX_UTC, |t| t.with_timezone(&Utc))
+}
+
+/// Whether a record made at `from` and taken back at `until` was in force right after `now`.
+fn in_force(from: &str, until: Option<&str>, now: Time) -> bool {
+    time(from) <= now && until.is_none_or(|until| time(until) > now)
+}
+
+/// Whether an edit of `field` lets the rules move the severity of a row. An edit of the severity
+/// itself does not count: a group decision never covers a row while it carries one
+/// (`release_gate::holds::kept_out_for_node`), so nobody decided the group while it stood.
+fn moves_severity(field: EditField) -> bool {
+    matches!(field, EditField::RuleId | EditField::Kind)
+}
+
+/// The reviewer's work that can raise a row, and the rows as they were before it.
+pub(super) struct Raises<'a> {
+    /// Taken back ones too: taking one back is a change like any other.
+    edits: HashMap<&'a str, Vec<&'a Edit>>,
+    /// The rows of a ruled rule after each change of a ruling, the oldest (no ruling) first.
+    ruled: Vec<(Time, HashMap<String, Finding>)>,
+    /// The rows with an edit, as they were before the edits.
+    unedited: HashMap<String, Finding>,
+}
+
+impl<'a> Raises<'a> {
+    /// `report` is the report before the rulings; `edits` and `rulings` hold the ones taken back.
+    pub(super) fn new(report: &ScanReport, edits: &'a [Edit], rulings: &[StandardRuling]) -> Self {
+        let mut by_row: HashMap<&str, Vec<&Edit>> = HashMap::new();
+        for e in edits.iter().filter(|e| moves_severity(e.field)) {
+            by_row.entry(e.key.as_str()).or_default().push(e);
+        }
+        Self {
+            edits: by_row,
+            ruled: rows_after_each_ruling(report, rulings),
+            unedited: HashMap::new(),
+        }
+    }
+
+    /// Remember the rows the edits are about to change.
+    pub(super) fn before_the_edits(&mut self, rows: &[Finding]) {
+        self.unedited = rows
+            .iter()
+            .filter(|f| self.edits.contains_key(f.site_key.as_str()))
+            .map(|f| (f.site_key.clone(), f.clone()))
+            .collect();
+    }
+
+    /// Mark every row of `rows` that is critical or high and once was not, with the moment it last
+    /// became so. A mark that is later already stands.
+    pub(super) fn mark(&self, rows: &mut [Finding], rules: Option<&RuleSet>) {
+        for f in rows {
+            if !is_major(&f.severity) || severity_is_the_reviewers(f) {
+                continue;
+            }
+            let Some(raised) = self.last_raise(f, rules) else {
+                continue;
+            };
+            let stands = f
+                .captures
+                .get(RAISED_ON_LOAD_CAPTURE)
+                .is_some_and(|at| time(at) >= raised);
+            if !stands {
+                f.captures
+                    .insert(RAISED_ON_LOAD_CAPTURE.to_string(), raised.to_rfc3339());
+            }
+        }
+    }
+
+    /// The last moment `f` went from a lower severity to critical or high.
+    fn last_raise(&self, f: &Finding, rules: Option<&RuleSet>) -> Option<Time> {
+        let edits = self.edits.get(f.site_key.as_str());
+        let edits: &[&Edit] = edits.map_or(&[], Vec::as_slice);
+        let was_ruled = self
+            .ruled
+            .iter()
+            .any(|(_, rows)| rows.contains_key(&f.site_key));
+        if edits.is_empty() && !was_ruled {
+            return None;
+        }
+        let mut times: Vec<Time> = edits
+            .iter()
+            .flat_map(|e| std::iter::once(e.at.as_str()).chain(e.discarded_at.as_deref()))
+            .map(time)
+            .collect();
+        if was_ruled {
+            times.extend(self.ruled.iter().map(|(at, _)| *at));
+        }
+        times.push(Time::MIN_UTC);
+        times.sort_unstable();
+        times.dedup();
+        let mut was_major = true;
+        let mut raised = None;
+        for at in times {
+            let is_major_now = self.was_major_after(f, edits, was_ruled, at, rules);
+            if is_major_now && !was_major {
+                raised = Some(at);
+            }
+            was_major = is_major_now;
+        }
+        raised
+    }
+
+    /// Whether the table showed `f` at critical or high right after `at`.
+    fn was_major_after(
+        &self,
+        f: &Finding,
+        edits: &[&Edit],
+        was_ruled: bool,
+        at: Time,
+        rules: Option<&RuleSet>,
+    ) -> bool {
+        let key = f.site_key.as_str();
+        let base = if was_ruled {
+            // A row the rulings of then did not have was not shown at all.
+            let then = self.ruled.iter().rev().find(|(from, _)| *from <= at);
+            then.and_then(|(_, rows)| rows.get(key))
+        } else {
+            self.unedited.get(key)
+        };
+        let Some(base) = base else {
+            return false;
+        };
+        let then: Vec<&Edit> = edits
+            .iter()
+            .copied()
+            .filter(|e| in_force(&e.at, e.discarded_at.as_deref(), at))
+            .collect();
+        let mut row = [base.clone()];
+        apply_edits(&mut row, &then);
+        settle_rows(&mut row, rules);
+        is_major(&row[0].severity)
+    }
+}
+
+/// The rows of every rule with a ruling, before any of `rulings` and after each change of one.
+/// Empty without a ruling, the common case.
+fn rows_after_each_ruling(
+    report: &ScanReport,
+    rulings: &[StandardRuling],
+) -> Vec<(Time, HashMap<String, Finding>)> {
+    if rulings.is_empty() {
+        return Vec::new();
+    }
+    let is_ruled = |repo: &str, rule_id: &str| {
+        rulings
+            .iter()
+            .any(|r| r.repo == repo && r.rule_id.eq_ignore_ascii_case(rule_id))
+    };
+    let conventions: Vec<RuleConvention> = report
+        .conventions
+        .iter()
+        .filter(|c| is_ruled(&c.repo, &c.rule_id))
+        .cloned()
+        .collect();
+    let mut times: Vec<Time> = rulings
+        .iter()
+        .flat_map(|r| std::iter::once(r.decided_at.as_str()).chain(r.revoked_at.as_deref()))
+        .map(time)
+        .collect();
+    times.push(Time::MIN_UTC);
+    times.sort_unstable();
+    times.dedup();
+    times
+        .into_iter()
+        .map(|at| {
+            let then: Vec<StandardRuling> = rulings
+                .iter()
+                .filter(|r| in_force(&r.decided_at, r.revoked_at.as_deref(), at))
+                .map(|r| StandardRuling {
+                    revoked_at: None,
+                    ..r.clone()
+                })
+                .collect();
+            let mut rows = report.findings.clone();
+            crate::conventions::resolve_with_discarded(
+                &mut rows,
+                &mut conventions.clone(),
+                &then,
+                &report.discarded,
+            );
+            let of_ruled_rules = rows
+                .into_iter()
+                .filter(|f| is_ruled(&f.repo, &f.rule_id))
+                .map(|f| (f.site_key.clone(), f))
+                .collect();
+            (at, of_ruled_rules)
+        })
+        .collect()
+}

@@ -4779,8 +4779,15 @@ the same two tiers:
   `inspections/settled_severities.rs`, `release_gate/severity_as_shown.rs`). A rule's limits are
   applied to a saved inspection when it is loaded, so the table, its counts, the held list and the
   package read the same severity, with the reason in the row. A severity the reviewer set stays. A
-  row raised to critical or high after it was decided with its group is asked about again. Check 24
-  refuses a package whose rows an export would still move.
+  row raised to critical or high after it was decided with its group is asked about again, also when
+  the reviewer's own work raised it: another rule, another kind, such a change taken back, or a
+  ruling on a standard made or withdrawn. `report_export::overlay::raised` works the row out as it
+  was after each of these and marks the last moment it became critical or high; a decision made
+  since counts. Check 24 refuses a package whose rows an export would still move.
+- **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
+  `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
+  check and the writers of the client texts take the names from the paths of the package itself: a
+  word inside one of them is no hit and is not cut out. The same word anywhere else still is.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
   `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
   (`needs_review`) has no decision, and `waiting_for_a_decision` counts the places of Needs a

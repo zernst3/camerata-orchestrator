@@ -21,7 +21,10 @@ fn a_text_without_them_is_borrowed_unchanged() {
         "camerata",
     ] {
         assert!(matches!(without_engine_words(text), Cow::Borrowed(_)));
-        assert!(engine_words_in(text).is_empty(), "{text}");
+        assert!(
+            engine_words_in(text, &ClientPaths::default()).is_empty(),
+            "{text}"
+        );
     }
 }
 
@@ -97,7 +100,10 @@ fn each_word_is_found_in_a_finished_text() {
         ("camerata 0.0.0", NoVersion),
         ("Built with Camerata 0.0.0.", NoVersion),
     ] {
-        let found: Vec<_> = engine_words_in(text).into_iter().map(|(_, w)| w).collect();
+        let found: Vec<_> = engine_words_in(text, &ClientPaths::default())
+            .into_iter()
+            .map(|(_, w)| w)
+            .collect();
         assert_eq!(found, [word], "{text}");
     }
     for text in [
@@ -107,7 +113,10 @@ fn each_word_is_found_in_a_finished_text() {
         // The id in the column for ids is not a name.
         "camerata.security.taint-log-secret-js",
     ] {
-        assert!(engine_words_in(text).is_empty(), "{text}");
+        assert!(
+            engine_words_in(text, &ClientPaths::default()).is_empty(),
+            "{text}"
+        );
     }
 }
 
@@ -180,4 +189,39 @@ fn a_check_id_is_never_the_name_of_a_rule() {
     );
     assert_eq!(plain_rule_name("clippy::unwrap_used"), "Unwrap used");
     assert_eq!(plain_rule_name("SEC-NO-RAW-SQL-1"), "Sec no raw sql");
+}
+
+/// A name nobody told us about is never cut in half: the number stays, and the release gate finds it
+/// if it was one of ours.
+#[test]
+fn a_number_that_may_stand_in_a_name_is_left_to_the_ones_who_know_the_names() {
+    for text in [
+        "The caller in src/hw (problem 3) solution.rs passes it on.",
+        "See src/hw (problem 3)-old.rs.",
+        "See src/hw (problem 3).",
+    ] {
+        assert!(
+            matches!(without_engine_words(text), Cow::Borrowed(_)),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        clean("In src/a.ts (problem 4) it is cut."),
+        "In src/a.ts it is cut."
+    );
+    assert_eq!(clean("In src/a.ts:12 (problem 4)."), "In src/a.ts:12.");
+}
+
+#[test]
+fn a_name_of_the_clients_stays_whole_and_every_other_number_goes() {
+    let names = ClientPaths::of(["src/hw (problem 3) solution.rs", "exams/(problem 5)/a.rs"]);
+    let clean = |text: &str| without_engine_words_but(text, &names).into_owned();
+    assert_eq!(
+        clean("In src/hw (problem 3) solution.rs and src/hw (problem 4) the total (problem 3) is cut."),
+        "In src/hw (problem 3) solution.rs and src/hw the total is cut."
+    );
+    assert_eq!(
+        clean("In exams/(problem 5) twice (problem 5)."),
+        "In exams/(problem 5) twice."
+    );
 }
