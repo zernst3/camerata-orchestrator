@@ -229,6 +229,7 @@ impl<'a> Sheet<'a> {
         let none = "No checklist applies to this call.\n";
         Room::build_serving(&piece, shared.files, none, Serves::EveryFile)
             .room
+            .with_left_out(&shared.options.left_out)
             .with_extra_files(&[(SHEET_PATH.to_string(), self.text.clone())])
             .map_err(|e| anyhow::anyhow!("the room of the questions could not be built: {e}"))
     }
@@ -289,7 +290,11 @@ impl<'a> Sheet<'a> {
     async fn converse(&self, shared: &Shared<'_>, room: &Room) -> anyhow::Result<Vec<AgentRun>> {
         let limits = PieceLimits::for_piece(5 * self.questions.len(), 1.0);
         let stage = "Finder, questions about earlier problems";
-        let brief = format!("{}\n\nThe questions are in {SHEET_PATH}.", BRIEF.text());
+        let mut brief = format!("{}\n\nThe questions are in {SHEET_PATH}.", BRIEF.text());
+        if !shared.options.left_out.is_empty() {
+            brief.push_str("\n\n");
+            brief.push_str(brief_text::NOT_SHOWN);
+        }
         let first = shared.run_shown(stage, room, &brief, &limits).await?;
         meter_turns(shared, &first);
         let mut runs = vec![first];

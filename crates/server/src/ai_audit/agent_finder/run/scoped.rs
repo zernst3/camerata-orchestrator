@@ -84,7 +84,7 @@ fn refuse(request: &ScopedRequest<'_>, options: &FinderOptions) -> Result<(), Re
 async fn run_here(request: ScopedRequest<'_>) -> Result<ScopedResult, Refused> {
     let backend = super::backend_of(request.backend);
     let controls = request.meter.controls();
-    let options = FinderOptions {
+    let mut options = FinderOptions {
         // The comparison of the app with its server is a later step of a full inspection. Nothing
         // here reads its lists, so the reviewer isn't asked for them.
         app_server_lists: false,
@@ -92,6 +92,7 @@ async fn run_here(request: ScopedRequest<'_>) -> Result<ScopedResult, Refused> {
     };
     refuse(&request, &options)?;
     let tree = tree::read(&request.tree).await?;
+    options.left_out = tree.left_out.clone();
 
     // A chosen file the inspection does not read is named with its reason; the others are read.
     let in_tree: BTreeSet<&str> = tree.files.iter().map(|(p, _)| p.as_str()).collect();
@@ -193,6 +194,7 @@ fn mark_of(
         add(&format!("{rule:?}"));
     }
     add(&checklist::build(rules, request.rules.corpus, files, false).render());
+    add(&options.left_out.text());
     add("chosen");
     for path in request
         .chosen

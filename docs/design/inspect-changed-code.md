@@ -7,7 +7,7 @@
 **What works,** tested with a stand-in for the reviewer and never with a model:
 
 - **A run over chosen files** (`run_scoped`, #422): it reviews the given files on any checkout, answers direct questions and says what was read of each file and what is incomplete. It stops at the spending limit, and a resume pays only for what is left. Two runs at once stay apart. It stores no inspection.
-- **A full inspection stays as it was.** It is the same planner with every file chosen. A test compares the prompts, rooms, limits, parts and rows of the two and pins the keys.
+- **A full inspection stays as it was.** It is the same planner with every file chosen. A test compares the prompts, rooms, limits, parts and rows of the two and pins the keys and everything the reviewer is given.
 - **The choice of files** (`reinspection/changed.rs`, #421 and #450): each file with its reason, what is left out and why, what was removed, and the size beside the whole repository, for several repositories.
 - **The estimate** (`reinspection/changed/estimate.rs`): the chosen files and the questions, with the full inspection beside them.
 
@@ -58,7 +58,7 @@ The branch holds the commit "Earlier inspection record ready" (#416, #417), beca
 
 | It says | Today |
 | --- | --- |
-| A full inspection is the same planner with every file chosen | Holds, and is kept: `find_repo` calls the same function without a scope. Prompts, parts, keys and rows of a full inspection stay as they are, and a test compares the two. Both go through the same code, so the test also pins the keys, one whole brief and its limits. |
+| A full inspection is the same planner with every file chosen | Holds, and is kept: `find_repo` calls the same function without a scope. Prompts, parts, keys and rows of a full inspection stay as they are, and a test compares the two. Both go through the same code, so the test also pins the keys, one whole brief, its limits and a digest of everything the calls are given. These values come from the branch without this work. |
 | The tree is given to the reviewer, the chosen files are owed | Not so today. A part is served only its own files and the files it imports, up to 30 percent of its size. The delta path hands over the changed files alone. Section 3 below. |
 | A read state for each file from the trace | Exists (`coverage.rs`) and is reused. Reading a context file covers nothing. |
 | Rows only in owed files | Today a problem outside the part becomes a lead, then a row that needs a decision. A scoped run sets these apart. |
@@ -66,7 +66,9 @@ The branch holds the commit "Earlier inspection record ready" (#416, #417), beca
 | Client lock, model input check, secret removal | Exist where the reviewer is built and where the room is filled. A scoped run goes through the same two places. |
 | Questions with a checked answer | New. A step of its own, with its own prompt. |
 
-New since then: the lists for comparing an app with its server. A scoped run doesn't ask for them, because only a later step of a full inspection reads them.
+New since then: the reviewer is told the names of the files it isn't shown, such as lockfiles, so that it doesn't report them as missing. A scoped run does the same for its parts, the call between them and the questions. It names only files the commit holds, so every checkout of the commit gives the same names.
+
+Also new: the lists for comparing an app with its server. A scoped run doesn't ask for them, because only a later step of a full inspection reads them.
 
 Also new: the conventions step. It takes the way most places follow as the standard. Over a few changed files that is no evidence: one file that breaks the convention would become the convention. So the caller passes the standards of the earlier inspection. A rule without a standard keeps its correct default or the project's own choice. A pure choice without a standard is held open, never decided from the changed files.
 

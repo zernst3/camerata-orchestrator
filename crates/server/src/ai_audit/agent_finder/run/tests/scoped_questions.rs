@@ -7,7 +7,7 @@ use super::*;
 const FILE: &str = "src/part1/f10.rs";
 const LINE_3: &str = "fn item_3() { run(3); }";
 
-fn question(id: &str, path: &str, line: usize) -> Question {
+pub(super) fn question(id: &str, path: &str, line: usize) -> Question {
     Question {
         id: QuestionId(id.to_string()),
         rule_id: "SEC-TWO-1".to_string(),

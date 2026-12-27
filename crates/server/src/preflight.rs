@@ -50,6 +50,8 @@ pub struct RepoScanFacts {
     pub unrecognized_paths: Vec<String>,
     /// One line per detected language or framework with no rule group of its own (#855).
     pub general_rules_only: Vec<String>,
+    /// The files the finder's rooms name and do not show.
+    pub left_out: crate::onboard::left_out_names::LeftOutNames,
 }
 
 /// Read each source the way the scan does and count what the AI tier will be given. A source
@@ -116,6 +118,7 @@ pub async fn gather_scan_facts(
             .unwrap_or(0);
         let code_chars = extracted.files.iter().map(|(_, c)| c.len()).sum();
         let over_limit = extracted.over_limit_files();
+        let left_out = crate::onboard::left_out_names::LeftOutNames::of(&extracted);
         let matched_patterns = extracted.matched_patterns.clone();
         let generated_files = extracted.generated.len();
         let generated_paths = extracted.generated.clone();
@@ -144,6 +147,7 @@ pub async fn gather_scan_facts(
             not_inspected_paths,
             unrecognized_paths,
             general_rules_only,
+            left_out,
         });
     }
     out
@@ -336,6 +340,7 @@ fn unreadable(spec: &str, why: &str) -> RepoScanFacts {
         not_inspected_paths: Vec::new(),
         unrecognized_paths: Vec::new(),
         general_rules_only: Vec::new(),
+        left_out: Default::default(),
     }
 }
 

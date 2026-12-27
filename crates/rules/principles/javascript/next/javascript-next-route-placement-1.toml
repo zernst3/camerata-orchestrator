@@ -2,7 +2,7 @@
 # "how routes are grouped" to "how sign-in is enforced". The options are separate now, and the rule
 # guards a private page that only a layout or a folder name protects.
 id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
-version = 10
+version = 11
 title = "Private App Router pages, routes and actions check the session where the data is read or changed, whatever folder or route group they are in"
 domain = "javascript:next"
 layer = "framework"
@@ -12,6 +12,9 @@ enforcement = "structured"
 kind = "decision_with_floor"
 security = true
 inspectable = true
+# The text says critical when somebody without a login can read private data.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "critical"
 default = true
 verification = "grounded"
 qualifies = "Applies to Next.js apps with the App Router (an `app/` folder with pages). How pages are grouped is a free choice. The fault is a page that shows private data and is protected only by a check in a layout or by the name of its folder, or a Server Action or a Route Handler that only the proxy protects. One of these with no check at all and the check on the owner of a record belong to ARCH-SERVER-AUTHZ-1 and its sister rules."

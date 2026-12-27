@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
-version = 8
+version = 9
 title = "Every NestJS route that isn't meant to be public checks who is calling before it does its work"
 domain = "javascript:nest"
 layer = "framework"
@@ -8,6 +8,9 @@ kind = "decision_with_floor"
 security = true
 min_severity = "medium"
 inspectable = true
+# The text says critical when private data or an administrator's work is open without a login.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "critical"
 default = true
 verification = "grounded"
 

@@ -371,6 +371,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             let figures = piece_figures(
                 &fact.repo,
                 &fact.files,
+                &fact.left_out,
                 &audit_rules,
                 corpus.as_ref().unwrap_or(&empty),
                 controls.finder_force_pieces,

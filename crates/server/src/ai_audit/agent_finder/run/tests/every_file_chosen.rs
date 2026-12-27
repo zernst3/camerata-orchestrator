@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::checkpoint::{stage_checkpoint, with_run_checkpoints};
+use crate::onboard::left_out_names::LeftOutNames;
 
 /// Everything one call was given, as text.
 #[derive(Default)]
@@ -128,6 +129,7 @@ pub(super) fn stored_keys() -> Vec<String> {
 
 /// A run over [`linked_files`]: what the reviewer was given, the stored keys and the result.
 async fn recorded(
+    options: &FinderOptions,
     scope: Option<&super::super::scope::Scope>,
 ) -> (Vec<String>, Vec<String>, FinderResult) {
     let agent = linked_agent();
@@ -140,7 +142,7 @@ async fn recorded(
             &rules(),
             &corpus(),
             &RunControls::default(),
-            &two_parts(),
+            options,
             None,
             scope,
         )
@@ -168,14 +170,38 @@ const FIRST_BRIEF: (usize, &str) = (3911, "cd89540727531d59");
 const FIRST_LIMITS: &str =
     "PieceLimits { max_turns: 60, max_turn_tokens: 32000, ceiling_usd: 13.3569695904 }";
 
-fn pinned(given: &str) -> (usize, String, String) {
+/// Everything the three calls are given, without and with the names of files no room shows. The
+/// values were taken on the branch this work starts from, which has no run over chosen files.
+const GIVEN: [&str; 2] = ["d3702786db57fe8b", "9e753d4d69c062ed"];
+
+fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(text);
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn pinned(given: &str) -> (usize, String, String) {
     let (before, _) = given.split_once("\nowed ").unwrap();
     let (brief, limits) = before.rsplit_once('\n').unwrap();
-    let digest = Sha256::digest(brief);
-    let digest = digest.iter().take(8).map(|b| format!("{b:02x}"));
-    let digest = digest.collect();
-    (brief.len(), digest, limits.to_string())
+    (brief.len(), digest(brief), limits.to_string())
+}
+
+fn with_names() -> FinderOptions {
+    let lock = ("web/yarn.lock".to_string(), String::new());
+    FinderOptions {
+        left_out: LeftOutNames::default().and_unchanged(&[lock], &[]),
+        ..two_parts()
+    }
+}
+
+#[tokio::test]
+async fn a_full_inspection_is_given_what_it_was_given_before() {
+    for (options, before) in [two_parts(), with_names()].iter().zip(GIVEN) {
+        let (given, keys, _) = recorded(options, None).await;
+        assert_eq!(given.len(), 3);
+        assert_eq!(keys, KEYS);
+        assert_eq!(digest(&given.join("\n")), before);
+    }
 }
 
 #[tokio::test]
@@ -184,8 +210,9 @@ async fn a_full_inspection_is_the_planner_with_every_file_chosen() {
     let files = linked_files();
     let every = files.iter().map(|(path, _)| path.clone()).collect();
     let scope = Scope::new(every, &files, "mark".to_string(), Default::default());
-    let (full, full_keys, full_result) = recorded(None).await;
-    let (chosen, chosen_keys, chosen_result) = recorded(Some(&scope)).await;
+    let options = two_parts();
+    let (full, full_keys, full_result) = recorded(&options, None).await;
+    let (chosen, chosen_keys, chosen_result) = recorded(&options, Some(&scope)).await;
 
     assert_eq!(full, chosen, "the same prompts, limits and rooms");
     let part = full.iter().find(|g| g.contains("owed [\"src/lib.rs\""));
@@ -214,4 +241,9 @@ async fn a_full_inspection_is_the_planner_with_every_file_chosen() {
         "nothing new is kept for a full inspection"
     );
     assert_eq!(chosen_result.5.parts.len(), 3);
+
+    let named = with_names();
+    let (full, _, _) = recorded(&named, None).await;
+    let (chosen, _, _) = recorded(&named, Some(&scope)).await;
+    assert_eq!(full, chosen, "also when files are named that no room shows");
 }

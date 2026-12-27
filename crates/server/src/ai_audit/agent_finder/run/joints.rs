@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
-use super::super::brief_text::JOINTS_BRIEF;
+use super::super::brief_text::{JOINTS_BRIEF, NOT_SHOWN};
 use super::super::reply::{self, Lead, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
@@ -404,6 +404,7 @@ pub(super) async fn run_joints(
     );
     let room = built
         .room
+        .with_left_out(&shared.options.left_out)
         .with_extra_files(&super::scope::with_chosen_list(
             shared,
             vec![
@@ -423,9 +424,13 @@ pub(super) async fn run_joints(
             input.max_problem + 1
         )
     };
-    let brief = format!(
+    let mut brief = format!(
         "{JOINTS_BRIEF}\n\nThe cards are in {CARDS_PATH}, the leads in {LEADS_PATH} and the problems already reported in {PROBLEMS_PATH}. {numbering}"
     );
+    if !shared.options.left_out.is_empty() {
+        brief.push_str("\n\n");
+        brief.push_str(NOT_SHOWN);
+    }
     let brief = super::scope::joints_brief(shared, brief);
     let _ = adopted;
     let first = shared

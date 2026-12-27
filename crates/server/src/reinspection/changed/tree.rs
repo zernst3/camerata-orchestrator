@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::client_source::git;
 use crate::onboard::count::not_read_reasons;
-use crate::onboard::files::{extra_exclude_dirs, is_admissible_text, is_noise_path};
+use crate::onboard::files::{extra_exclude_dirs, is_admissible_text, is_noise_path, ExtractedRepo};
+use crate::onboard::left_out_names::LeftOutNames;
 use crate::onboard::scope::RepoScope;
 use crate::reinspection::earlier::CommitId;
 use crate::repo_path_rule::{enclosing_root, not_root_reason};
@@ -52,6 +53,8 @@ fn listed(paths: &[String]) -> String {
 /// The files of the repository an inspection reads, and why it does not read the others.
 pub(crate) struct ReadTree {
     pub files: Vec<(String, String)>,
+    /// What the reviewer is told about the others: their names.
+    pub left_out: LeftOutNames,
     not_read: HashMap<String, String>,
     /// Every file of the commit.
     in_commit: HashSet<String>,
@@ -98,7 +101,7 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
     }
     let (folder, excluded) = (tree.folder.clone(), tree.excluded.clone());
     let commit = tree.commit.clone();
-    let (walk, compared, extra_dirs) = git::blocking_until_dropped(move |stop| {
+    let (mut walk, compared, extra_dirs) = git::blocking_until_dropped(move |stop| {
         let walk =
             crate::onboard::read_local_repo_files(&folder, &excluded).map_err(|e| e.to_string())?;
         let compared = compared_with(&commit, &folder, stop)?;
@@ -138,11 +141,36 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
         let paths = not_committed.into_iter().cloned().collect();
         return Err(TreeRefused::NotCommitted(paths));
     }
+    let not_read = not_read_reasons(&walk);
+    keep_what_is_committed(&mut walk, &in_commit);
     Ok(ReadTree {
-        not_read: not_read_reasons(&walk),
+        left_out: LeftOutNames::of(&walk),
+        not_read,
         files: walk.files,
         in_commit,
     })
+}
+
+/// Take what the commit does not hold off the lists of files that were not read, such as build
+/// output on this machine or a lockfile nobody committed. The reviewer is told that the files on
+/// them are in the repository, and another checkout of the commit has to give the same names.
+fn keep_what_is_committed(walk: &mut ExtractedRepo, in_commit: &HashSet<String>) {
+    for paths in [
+        &mut walk.excluded_noise_paths,
+        &mut walk.generated,
+        &mut walk.lockfiles,
+        &mut walk.not_inspected,
+        &mut walk.skipped_beyond_cap,
+        &mut walk.skipped_long_line,
+        &mut walk.skipped_oversize,
+        &mut walk.skipped_too_deep,
+        &mut walk.skipped_unreadable,
+        &mut walk.symlinks,
+        &mut walk.too_deep_on_disk,
+        &mut walk.unrecognized,
+    ] {
+        paths.retain(|path| in_commit.contains(path));
+    }
 }
 
 /// The commit, and what differs from it in the folder.

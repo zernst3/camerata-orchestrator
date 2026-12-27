@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use super::super::super::brief_text::NOT_SHOWN;
+use super::super::super::room::NOT_SHOWN_PATH;
 use super::super::scoped::*;
+use super::scoped_questions::question;
 use super::*;
 use crate::ai_audit::UsageMeter;
 use crate::feature_flags::FeatureFlags;
@@ -53,6 +56,7 @@ pub(super) struct Call {
     pub extra: Vec<String>,
     pub served: Vec<String>,
     pub brief: String,
+    pub not_shown: Option<String>,
 }
 
 /// A stand-in that reads what it owes, reports the problems it is told about and answers every
@@ -207,6 +211,7 @@ impl PieceAgent for Reviewer {
             extra: room.extra_files().to_vec(),
             served: room.context_files().to_vec(),
             brief: brief.to_string(),
+            not_shown: room.read(NOT_SHOWN_PATH, 1, 1_000).ok().map(|p| p.text),
         });
         self.acting(room).run(room, brief, l).await
     }
@@ -790,4 +795,36 @@ async fn the_run_writes_its_checkpoints_and_nothing_else() {
         beside(&kept) > 0,
         "the finished parts are kept where the caller said"
     );
+}
+
+/// The reviewer sees a list of files without the lockfile, so it is told that there is one. What
+/// only this machine has is not in the repository.
+#[tokio::test]
+async fn every_call_is_given_the_names_of_the_files_it_is_not_shown() {
+    let mut project = Project::of_forty();
+    put(project.dir.path(), "Cargo.lock", "version = 4\n");
+    project.commit = commit_all(project.dir.path());
+    put(project.dir.path(), "web/yarn.lock", "# yarn lockfile v1\n");
+    put(
+        project.dir.path(),
+        "target/debug/build.rs",
+        "fn made() {}\n",
+    );
+    let mut ask = Ask::over(&project, &FOUR);
+    ask.questions = vec![question("p-1", FOUR[0], 3)];
+    ask.controls.finder_force_pieces = Some(2);
+    let reviewer = Arc::new(Reviewer::default());
+    ask.run(&reviewer).await.unwrap();
+    let calls = reviewer.calls();
+    let extra = calls.iter().filter(|c| !c.extra.is_empty()).count();
+    assert!(extra >= 2 && calls.len() > extra, "{}", calls.len());
+    for call in calls {
+        let names = call.not_shown.expect("the names are in the room");
+        assert!(names.contains("\n  Cargo.lock\n"), "{names}");
+        assert!(
+            !names.contains("yarn.lock") && !names.contains("target"),
+            "{names}"
+        );
+        assert!(call.brief.contains(NOT_SHOWN), "{}", call.brief);
+    }
 }

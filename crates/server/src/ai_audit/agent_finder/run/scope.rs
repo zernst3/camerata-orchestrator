@@ -112,7 +112,8 @@ pub(super) fn serves(shared: &Shared<'_>) -> Serves {
 
 /// The brief of a part.
 pub(super) fn piece_brief(shared: &Shared<'_>) -> Cow<'static, str> {
-    let brief = brief_text::piece_brief(shared.options.app_server_lists);
+    let options = shared.options;
+    let brief = brief_text::piece_brief(options.app_server_lists, !options.left_out.is_empty());
     match partial(shared) {
         Some(_) => format!("{brief}\n\n{PART_NOTE}").into(),
         None => brief,

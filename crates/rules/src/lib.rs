@@ -6428,14 +6428,6 @@ mod tests {
                 "where authz is declared, not fetch/authz order",
             ),
             (
-                "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
-                "where authn is declared, not fetch/authz order",
-            ),
-            (
-                "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
-                "where authn is declared, not fetch/authz order",
-            ),
-            (
                 "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
                 "where authn is declared, not fetch/authz order",
             ),
@@ -6454,6 +6446,21 @@ mod tests {
                 "{id} is a deliberate NEAR-MISS, ruled out because its decided axis is \
                  {why_not}; a ceiling here means a later round matched by name or vibe instead \
                  of by the axis the rule actually decides"
+            );
+        }
+
+        // The same near-miss (where authn is declared, not fetch/authz order), so these two inherit
+        // nothing either. Their ceiling comes from their own text, which calls private data that is
+        // open without a login critical (owner decision of 2026-12-26). The spine rules' "high" here
+        // would mean that somebody took them for mirrors.
+        for id in [
+            "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
+            "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
+        ] {
+            assert_eq!(
+                ceiling(id).as_deref(),
+                Some("critical"),
+                "{id} is no mirror; its ceiling is the highest severity its own text names"
             );
         }
     }

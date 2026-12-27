@@ -77,6 +77,7 @@ fn sealed_with(rows: Vec<Finding>, sha: Option<&str>, dirty: bool) -> SealedRepo
         invented_id: "AI-RAW-SQL".to_string(),
         outcome: crate::rule_fit::FitOutcome::NoFit,
         rule_id: String::new(),
+        proposed: String::new(),
         reason: "no listed rule fits (test fixture)".to_string(),
         by: crate::rule_fit::FitBy::Engine,
         model: String::new(),
