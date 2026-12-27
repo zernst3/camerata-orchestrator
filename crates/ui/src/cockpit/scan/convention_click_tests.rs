@@ -236,6 +236,7 @@ fn record(status_of_default_place: PlaceStatus) -> RuleConvention {
             ..FinderRowRef::default()
         }],
         note_only: false,
+        wrong_way_severity: None,
     }
 }
 

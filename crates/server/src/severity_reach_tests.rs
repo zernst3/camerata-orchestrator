@@ -20,19 +20,7 @@ use camerata_rules::{Rule, RuleSet};
 
 use crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
 use crate::onboard::Finding;
-
-/// The severities, most serious first.
-const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
-
-/// Phrases in which one of the four words rates nothing.
-const NO_RATING: &[&str] = &[
-    "[high]-volume",
-    "[critical] items",
-    "feels [high]",
-    "sets it so [high] that",
-    "[critical] section",
-    "less [critical] areas",
-];
+use crate::rated_text::{highest_in, names, SEVERITIES};
 
 /// The checks that aren't an AI and give a rule's rows one severity that lies under what its text
 /// names: the rule, the most serious severity the check gives and the file. The numbers are read
@@ -99,24 +87,6 @@ fn rated_sentences(text: &str) -> Vec<(usize, String)> {
         before = sentence;
     }
     out
-}
-
-/// The most serious severity that a sentence names.
-fn highest_in(sentence: &str) -> Option<usize> {
-    SEVERITIES.iter().position(|s| names(sentence, s))
-}
-
-/// Whether a sentence names `severity` as a rating.
-fn names(sentence: &str, severity: &str) -> bool {
-    sentence.match_indices(severity).any(|(i, _)| {
-        let j = i + severity.len();
-        let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-        if letter(sentence[..i].chars().next_back()) || letter(sentence[j..].chars().next()) {
-            return false;
-        }
-        let marked = format!("{}[{severity}]{}", &sentence[..i], &sentence[j..]);
-        !NO_RATING.iter().any(|p| marked.contains(p))
-    })
 }
 
 /// The highest severity the rule's options name, with the first sentence that names it.
@@ -498,6 +468,71 @@ async fn every_severity_a_rules_text_names_can_be_reached_or_is_listed() {
          proposal for the owner to docs/design/next-rules/severity-reach.md.\n{}",
         table(&gaps, true)
     );
+}
+
+/// The engine's own row at a place of a way that is always wrong starts at the highest severity of
+/// the text, for each rule that has such a way, and no cap takes it down again.
+#[tokio::test]
+async fn the_engines_own_row_at_a_wrong_way_reaches_the_highest_severity() {
+    let corpus = library().await;
+    let mut seen = 0;
+    for rule in corpus.iter() {
+        let is_wrong = |o: &&camerata_rules::RuleOption| {
+            crate::choice_rules::is_fault(rule.id_str(), &o.id, o.violates)
+        };
+        let severity = crate::rated_text::wrong_way_severity(rule);
+        let (Some(wrong), Some(usual)) = (
+            rule.options.iter().find(is_wrong),
+            rule.options.iter().find(|o| !is_wrong(o)),
+        ) else {
+            assert_eq!(severity, None, "{}", rule.id.0);
+            continue;
+        };
+        let expect = named(rule).map(|n| SEVERITIES[n.0].to_string());
+        assert_eq!(severity, expect, "{}", rule.id.0);
+        let place = CensusPlace {
+            path: "src/a.ts".into(),
+            line: 7,
+            text: "the place".into(),
+            checked: true,
+            ..CensusPlace::default()
+        };
+        let way = |id: &str, places: Vec<CensusPlace>| OptionCensus {
+            option_id: id.to_string(),
+            violates: id == wrong.id,
+            count: Some(places.len()),
+            places,
+            ..OptionCensus::default()
+        };
+        let mut conventions = [RuleConvention {
+            repo: "o/r".into(),
+            rule_id: rule.id.0.clone(),
+            options: vec![way(&usual.id, vec![]), way(&wrong.id, vec![place])],
+            standard: StandardState {
+                option_id: Some(usual.id.clone()),
+                source: StandardSource::Observed,
+                ..StandardState::default()
+            },
+            wrong_way_severity: severity.clone(),
+            ..RuleConvention::default()
+        }];
+        let mut rows = crate::conventions::departure_rows(&conventions[0], &[]);
+        crate::conventions::tag(&mut rows, &mut conventions);
+        let [f] = &rows[..] else {
+            panic!("{}: {rows:?}", rule.id.0)
+        };
+        assert_eq!(f.needs_review, severity.is_some(), "{}", rule.id.0);
+        if let Some(severity) = severity {
+            assert_eq!(
+                ends_at(f.clone(), &corpus),
+                rank(&severity),
+                "{}",
+                rule.id.0
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 100, "{seen}");
 }
 
 /// What the owner decided is reached and stands in no table.

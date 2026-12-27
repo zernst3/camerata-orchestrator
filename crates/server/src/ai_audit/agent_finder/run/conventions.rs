@@ -282,6 +282,9 @@ pub(super) fn conventions_from_answers(
             },
             finder_rows: Vec::new(),
             note_only: corpus.get_by_id(&uc.rule).is_some_and(|r| r.note_only),
+            wrong_way_severity: corpus
+                .get_by_id(&uc.rule)
+                .and_then(crate::rated_text::wrong_way_severity),
         };
         // Everything the agent listed is kept honestly: the total is the sum of the counts.
         let first_place = |option: &str| -> Option<(String, usize, String)> {

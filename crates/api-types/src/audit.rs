@@ -510,6 +510,11 @@ pub struct RuleConvention {
     /// standard is. The record only shows which way the app does it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note_only: bool,
+    /// The severity that the engine's own row gets at a place of a way that is always wrong: the
+    /// highest one that the rule's text names, as far as the rule's maximum allows. None when the
+    /// rule has no such way, when its text names no severity, and in a report from before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrong_way_severity: Option<String>,
 }
 
 /// The reason a file that declares itself generated is not read for the inspection, as every
@@ -917,6 +922,7 @@ mod tests {
                 status: PlaceStatus::Conforms,
             }],
             note_only: false,
+            wrong_way_severity: None,
         };
         let v = serde_json::to_value(&rc).unwrap();
         assert_eq!(v["standard"]["source"], "observed");

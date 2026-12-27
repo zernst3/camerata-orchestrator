@@ -295,6 +295,38 @@ async fn a_place_that_is_always_wrong_keeps_its_row_beside_accepted_ones() {
     }
 }
 
+/// The row of the count at a place that is always wrong starts at the highest severity that the
+/// rule's text names, as far as the rule allows it, and waits for a person. The case that is rated
+/// often stands beside an accepted way.
+#[tokio::test]
+async fn the_row_at_an_always_wrong_place_starts_at_the_highest_severity_of_the_text() {
+    for (max, severity) in [(None, "high"), (Some("medium"), "medium")] {
+        let mut corpus = camerata_rules::RuleSet::default();
+        for mut rule in corpus_of(RuleKind::DecisionWithFloor).iter().cloned() {
+            rule.options[1].directive = "Check it. It is high for a payment, low otherwise.".into();
+            rule.max_severity = max.map(str::to_string);
+            corpus.push(rule);
+        }
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![],
+            vec![],
+            vec![json!({"rule": RULE, "answer": "clean", "places": [at(1)],
+                       "options": a_mix_with_a_fault()})],
+        ));
+        let rules = [AuditRule::new(RULE, "Check the login the central way.")];
+        let result = run_with(&agent, &repo_files(), &rules, &corpus, &options()).await;
+        let row = result
+            .0
+            .iter()
+            .find(|f| f.rule_id == RULE && f.line == 6)
+            .expect("the place that is always wrong");
+        assert_eq!(row.severity, severity, "{row:?}");
+        assert!(!matches!(row.kind, Some(FindingKind::Deviation(_))));
+        assert!(row.needs_review, "{row:?}");
+    }
+}
+
 /// A way with a limit is not right wherever it is used, so its places keep their rows under a rule's
 /// default as well.
 #[test]

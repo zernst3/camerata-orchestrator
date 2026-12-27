@@ -8685,6 +8685,13 @@ the rule than without it is not kept there. The kept row carries `finder-named-f
 A place under a way that is always wrong counts like a named fault, because the rule calls that way a
 fault as a whole.
 
+Whether a row stands at such a way is decided in one place, `conventions::is_at_a_wrong_way`. The engine's
+own row there, made from the counts, starts at the highest severity that the rule's text names, as far as
+the rule's maximum allows, and waits for a person (`rate_wrong_way`): the engine doesn't know which case of
+the text the place is. The severity is worked out at the scan (`rated_text::wrong_way_severity`) and kept
+in the record as `wrong_way_severity`, so a later choice of the reviewer makes the same rows. Without that
+field, in a report saved before it or for a text that names no severity, the row stays low.
+
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
 ceiling. So a critical fault stays critical whatever the rest of the code does, up to the rule's own

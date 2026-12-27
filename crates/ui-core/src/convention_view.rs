@@ -392,6 +392,7 @@ mod tests {
                 ..FinderRowRef::default()
             }],
             note_only: false,
+            wrong_way_severity: None,
         }
     }
 

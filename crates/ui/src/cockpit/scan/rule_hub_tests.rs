@@ -500,6 +500,8 @@ fn convention_record(places_recorded: bool) -> camerata_api_types::audit::RuleCo
             ..FinderRowRef::default()
         }],
         note_only: false,
+        wrong_way_severity: None,
+        wrong_way_severity: None,
     }
 }
 

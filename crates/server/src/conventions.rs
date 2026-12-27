@@ -20,7 +20,7 @@ use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_END_LINE_CAPTURE, FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE,
-    FINDER_RULES_CAPTURE, FINDER_START_LINE_CAPTURE,
+    FINDER_RULES_CAPTURE, FINDER_START_LINE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
 };
 use crate::onboard::Finding;
 
@@ -719,7 +719,37 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
         }
     }
     out.sort_by(|a, b| (&a.0, &a.1, a.2, &a.3.snippet).cmp(&(&b.0, &b.1, b.2, &b.3.snippet)));
-    out.into_iter().map(|(_, _, _, f)| f).collect()
+    let mut made: Vec<Finding> = out.into_iter().map(|(_, _, _, f)| f).collect();
+    for f in &mut made {
+        rate_wrong_way(f, c);
+    }
+    made
+}
+
+/// Why the engine's own row at a place of a way that is always wrong waits for a person.
+const WRONG_WAY_HELD: &str =
+    "The inspection found this place by the way it uses. That way is always \
+    wrong, but how serious it is here was not looked at, so the problem starts at the highest \
+    severity that the rule names. Check whether that severity fits this place.";
+
+/// Start the engine's own row at a place of a way that is always wrong at the highest severity that
+/// the rule's text names, and hold it for a person. The engine only counts the ways. It doesn't know
+/// which case of the text a place is, and in doubt a severity is rather too high than too low
+/// (owner's decision of December 27, 2026). A rule that names no severity, and a report from before
+/// the record held one, leave the row low.
+fn rate_wrong_way(f: &mut Finding, c: &RuleConvention) {
+    let Some(severity) = &c.wrong_way_severity else {
+        return;
+    };
+    if !is_at_a_wrong_way(f, c) {
+        return;
+    }
+    f.severity.clone_from(severity);
+    f.needs_review = true;
+    f.captures.insert(
+        FINDER_UNSURE_WHY_CAPTURE.to_string(),
+        WRONG_WAY_HELD.to_string(),
+    );
 }
 
 /// Set the kinds, counts and place statuses of every rule's rows from its standard. The scan and
@@ -1328,6 +1358,7 @@ pub fn upgrade(report: &mut crate::onboard::ScanReport) {
             standard: StandardState::default(),
             finder_rows: Vec::new(),
             note_only: false,
+            wrong_way_severity: None,
         };
         c.standard = match &observed {
             Some(o) => StandardState {
@@ -1403,6 +1434,7 @@ mod tests {
             },
             finder_rows: Vec::new(),
             note_only: false,
+            wrong_way_severity: None,
         }
     }
 
@@ -1641,6 +1673,59 @@ mod tests {
         assert!(is_at_a_wrong_way(&listed, &c));
     }
 
+    /// The engine counts the ways and can't rate a place, so its row at a way that is always wrong
+    /// starts at the rule's highest severity and waits for a person. After a person's choice the
+    /// rows come out the same. A place of an accepted way stays low, and so does every row of a
+    /// report from before the record held a severity.
+    #[test]
+    fn the_engines_row_at_a_wrong_way_starts_high_and_is_held() {
+        let record = |severity: Option<&str>| {
+            let mut c = hearth(true);
+            c.options = vec![
+                opt("par", "Run in parallel", Some(8), &[]),
+                opt("seq", "One after the other", Some(1), &[("a.ts", 4)]),
+                // One place is listed and two more were only counted.
+                opt("lost", "Started and forgotten", Some(3), &[("b.ts", 9)]),
+            ];
+            c.options[2].violates = true;
+            c.standard = StandardState {
+                option_id: Some("par".into()),
+                source: StandardSource::Observed,
+                ..StandardState::default()
+            };
+            c.wrong_way_severity = severity.map(str::to_string);
+            c
+        };
+        let seen = |rows: &[Finding]| -> Vec<(String, String, bool)> {
+            rows.iter()
+                .map(|f| (f.path.clone(), f.severity.clone(), f.needs_review))
+                .collect()
+        };
+        let row = |path: &str, severity: &str, held: bool| (path.into(), severity.into(), held);
+        for (severity, expect) in [
+            (Some("high"), ("high", true)),
+            (Some("critical"), ("critical", true)),
+            (None, ("low", false)),
+        ] {
+            let c = record(severity);
+            let rows = departure_rows(&c, &[]);
+            let wanted = vec![
+                row("", expect.0, expect.1),
+                row("b.ts", expect.0, expect.1),
+                row("a.ts", "low", false),
+            ];
+            assert_eq!(seen(&rows), wanted, "{severity:?}: {rows:?}");
+            for f in &rows {
+                let why = f.captures.get(FINDER_UNSURE_WHY_CAPTURE);
+                assert_eq!(why.is_some(), f.needs_review, "{f:?}");
+            }
+            let mut resolved = Vec::new();
+            resolve(&mut resolved, &mut [c], &[accept("par")]);
+            assert_eq!(seen(&resolved), wanted, "{severity:?}: {resolved:?}");
+            assert_eq!(resolved[1].kind, Some(FindingKind::Defect));
+        }
+    }
+
     #[test]
     fn accepting_the_judged_option_makes_the_four_finder_places_departures() {
         let mut cs = vec![hearth(false)];
@@ -1709,6 +1794,7 @@ mod tests {
             },
             finder_rows: Vec::new(),
             note_only: false,
+            wrong_way_severity: None,
         }
     }
 

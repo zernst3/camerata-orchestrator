@@ -495,6 +495,7 @@ fn a_run_at_real_size_refuses_only_the_bare_claims_and_stays_quick() {
             },
             finder_rows: Vec::new(),
             note_only: false,
+            wrong_way_severity: None,
         })
         .collect();
     let open: HashSet<String> = records.iter().map(|r| r.rule_id.clone()).collect();

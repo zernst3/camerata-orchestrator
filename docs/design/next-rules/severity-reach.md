@@ -33,7 +33,12 @@
 9. An app that mixes styles under one of the eight rules of item 1 no longer holds up the export (the same decision). It
    replaces the ruling of November 20, 2026 for these rules only. A run saved before the rules had their mark still
    waits for a choice.
-10. This branch holds `feat/audit-report-export` and the cases of `claude/next-rules-cases` now.
+10. When the engine itself counts a place of a way marked as a fault, its row used to start at low. It starts at the
+    highest severity that the rule's text names now, as far as the rule's maximum allows, and it is held for a person,
+    because the engine can't know which case of the text it is (the owner's decision of December 27, 2026: rather too
+    high than too low when in doubt). A row stays low when the text names no severity and in a report saved before
+    this. What the AI reports keeps its own severity.
+11. This branch holds `feat/audit-report-export` and the cases of `claude/next-rules-cases` now.
 
 **Which tests are red**
 
@@ -46,6 +51,17 @@ None. The four tests on length that were red here pass with the shorter texts, a
 2. ARCH-OBSERVABILITY-SILENT-FAILURE-1 stands among the work to do now, and so do its low findings, in the last tier.
    If only the medium ones should, that needs one more condition.
 3. The cuts and limits in [length-proposals.md](length-proposals.md).
+
+**What is still open**
+
+1. A report saved before the eight rules of item 1 had their mark still waits for a choice at the export.
+2. When the way of a place isn't known (three or more ways are in use and none lists the place), the finding still
+   counts as a departure from the app's usual way, also when the place takes a way marked as a fault. The older step
+   `assign_deviation_kinds` doesn't know the way at all.
+3. The proof apps hold about 760 KB of new lock files. A dependency scanner may report packages in them, such as
+   `next` 15.1.3.
+4. When most of the code takes a way marked as a fault, the one row for the whole app is high, also under a rule whose
+   text names critical (`apply_alternative_decision` in `crates/server/src/ai_audit/routing.rs`).
 
 ## How it is measured
 
@@ -119,4 +135,3 @@ here was changed.
 | Every rule whose finding talks of a redirect to an address from outside | its own severity | The finding ends at exactly medium, or at exactly high when the address gets a token or a password. | `crates/server/src/ai_audit/severity_rules.rs` | Apply it only to findings of the rule on open redirects. |
 | Every rule whose finding talks of a check of rights in the browser only | its own severity | Critical ends at high, unless the words name an access with no login. | `crates/server/src/ai_audit/severity_rules.rs` | Apply it only when no rule on access rights is cited. |
 | Every rule | its own severity | A finding that says of itself "may be intentional" or that only asks for a confirmation ends at low, and so does every finding in a test file. | `crates/server/src/ai_audit/severity_rules.rs` | Keep both, but hold a critical or high one for a person at its own severity. |
-| Every rule with a marked fault among its options | its own severity | When the engine itself counts the places that take the way marked as a fault, each row is a fault and no departure, but it starts at low all the same, because the engine doesn't know which case of the text it is. For PYTHON-FASTAPI-DI-SESSION-1 this is a shared session that only the count finds. What the AI reports keeps its severity. | `crates/server/src/conventions.rs` | Start such a row at the highest severity of the rule's text and hold it for a person. |
