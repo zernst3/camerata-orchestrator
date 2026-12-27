@@ -269,18 +269,22 @@ pub fn room_output_rule(room_dir: &std::path::Path) -> String {
 /// folder off; a deny rule is checked before anything that allows, so it closes it. An `Edit`
 /// rule covers the Write tool too.
 ///
-/// A room that is itself in such a folder gets no rule for it: the rule would close the room.
+/// A room that is itself in such a folder gets no rule at all: the rule would close the room, and
+/// two of the `bases` can be names of one folder (on a Mac `/tmp` is a link to `/private/tmp`).
 pub fn room_scratch_denials(
     room_dir: &std::path::Path,
     bases: &[std::path::PathBuf],
 ) -> Vec<String> {
+    let holds_the_room = |base: &std::path::PathBuf| {
+        let below = room_dir.strip_prefix(base).ok();
+        let first = below.and_then(|p| p.components().next());
+        first.is_some_and(|c| c.as_os_str().to_string_lossy().starts_with("claude-"))
+    };
+    if bases.iter().any(holds_the_room) {
+        return Vec::new();
+    }
     bases
         .iter()
-        .filter(|base| {
-            let below = room_dir.strip_prefix(base).ok();
-            let first = below.and_then(|p| p.components().next());
-            !first.is_some_and(|c| c.as_os_str().to_string_lossy().starts_with("claude-"))
-        })
         .map(|base| format!("Edit(/{}/claude-*/**)", escaped_room_path(base)))
         .collect()
 }

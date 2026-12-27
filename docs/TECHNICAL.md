@@ -7822,7 +7822,8 @@ never loaded. How that holds depends on the transport.
     `claude-*/` in Claude Code's temp folder (`room_scratch_denials`). Claude Code offers every
     session a scratch folder there and needs no rule to let the agent write to it. No documented
     setting turns it off; a deny rule is checked first, so it closes the folder and no notes on the
-    reviewed code stay on the disk;
+    reviewed code stay on the disk. A room that is itself below such a folder gets no such rule,
+    because the rule would close the room;
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
@@ -9240,7 +9241,11 @@ does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems
    group or an outlier that cannot be read is left out, the sites no other rule group names keep the
    placement the grouping gave them, and an operator note in the ledger names the rule, what was left out
    and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
-   down, because dropping it would take a site the architect must look at out of the queue unseen.
+   down, because dropping it would take a site the architect must look at out of the queue unseen. So
+   does a rule group or an outlier that cannot be read and may be one of those in the wrong list
+   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose). The note
+   holds at most 400 characters of what could not be read, with keys blanked, and the rule's node gets
+   the flag `read_in_part:<sites kept>`, which the app and the workbook show in words.
 2. The last try is the first request again with the form at its end and no word of the refused replies. A
    reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
 

@@ -524,7 +524,9 @@ fn read_outlier(v: &serde_json::Value, i: usize) -> Result<ReplyOutlier, String>
 }
 
 /// The items of a list that can be read, and why each of the others was left out. With
-/// `in_part` false the first item that cannot be read turns the whole reply down.
+/// `in_part` false the first item that cannot be read turns the whole reply down. So does one that
+/// may be an escalation or a disagreement in the wrong list ([`may_be_a_judgement`]): left out, it
+/// would take a site the architect must look at out of the queue unseen.
 fn read_items<T>(
     values: &[serde_json::Value],
     in_part: bool,
@@ -534,11 +536,78 @@ fn read_items<T>(
     for (i, v) in values.iter().enumerate() {
         match read(v, i) {
             Ok(item) => items.push(item),
+            Err(why) if in_part && may_be_a_judgement(None, v) => {
+                return Err(format!(
+                    "{why}, and it looks like an escalation or a disagreement, which belongs in \
+                     the list of that name"
+                ))
+            }
             Err(why) if in_part => left_out.push(why),
             Err(why) => return Err(why),
         }
     }
     Ok((items, left_out))
+}
+
+/// The fields of a sub-group or an outlier that hold prose. Their words prove nothing.
+const PROSE_FIELDS: [&str; 6] = [
+    "label",
+    "cause",
+    "summary",
+    "why",
+    "whybusiness",
+    "whytechnical",
+];
+
+/// The lists of a reply, and the fields only an escalation or a disagreement has. A severity or a
+/// verdict of its own on a site is a disagreement too.
+const JUDGEMENT_FIELDS: [&str; 8] = [
+    "outlier", "outliers", "rank", "field", "stage1", "mine", "severity", "real",
+];
+
+/// Whether an item that cannot be read may hold an escalation or a disagreement: a field of
+/// theirs, whatever it holds, or an escalation reason anywhere but in the prose. Names are compared
+/// by their letters and digits alone (`Data Loss` is `data_loss`). In doubt it may: the reply is
+/// then turned down and asked for again, and nothing is lost.
+fn may_be_a_judgement(field: Option<&str>, v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(o) => o.iter().any(|(key, v)| {
+            let key = bare(key);
+            JUDGEMENT_FIELDS.contains(&key.as_str())
+                || key.contains("escalat")
+                || key.contains("disagree")
+                || may_be_a_judgement(Some(&key), v)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(|v| may_be_a_judgement(field, v)),
+        serde_json::Value::String(text) => {
+            if field.is_some_and(|f| PROSE_FIELDS.contains(&f)) {
+                return false;
+            }
+            // An item written as a text that is itself JSON.
+            if let Ok(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) =
+                serde_json::from_str(text)
+            {
+                return may_be_a_judgement(field, &v);
+            }
+            let text = bare(text);
+            let on_the_outlier_list = OutlierReason::ALL.iter().any(|r| bare(r.as_str()) == text);
+            !on_the_outlier_list
+                && (text.contains("escalat")
+                    || text.contains("disagree")
+                    || EscalationReason::ALL
+                        .iter()
+                        .any(|r| text.contains(&bare(r.as_str()))))
+        }
+        _ => false,
+    }
+}
+
+/// The letters and digits of `name`, in small letters.
+fn bare(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 const SEVERITY_LABELS: [&str; 4] = ["critical", "high", "medium", "low"];
@@ -647,8 +716,9 @@ impl Stage2Reply {
     /// the reason, and the rest counts. Neither can hide anything: every site stays in the report,
     /// a site without a readable sub-group keeps the placement it had, and an outlier mark never
     /// puts a site in the architect's queue. The parts that can are read as strictly as in
-    /// [`Self::parse`]: the summary, the escalations and the disagreements. A reply with no
-    /// readable sub-group at all is turned down.
+    /// [`Self::parse`]: the summary, the escalations and the disagreements, and an item of another
+    /// list that may be one of those is never left out. A reply with no readable sub-group at all
+    /// is turned down.
     pub fn parse_in_part(raw: &str) -> Result<Self, String> {
         Self::read(raw, true)
     }
@@ -2306,13 +2376,22 @@ pub async fn review_groups(
             .map(String::as_str)
             .collect();
         if !left_out.is_empty() {
+            // The reasons hold words of the reply: shortened, and no credential in them.
+            let left_out = camerata_llm::failure::scrub_message(
+                &left_out.join("; "),
+                camerata_llm::failure::MAX_RECORD_MESSAGE_CHARS,
+            );
+            // And for the reviewer, at the rule.
+            if let Some(rule) = tree.nodes.iter_mut().find(|n| n.id == work.node_id) {
+                rule.flags.push(format!("read_in_part:{}", applied.kept));
+            }
             outcome.read_in_part.push(format!(
                 "group review: the reply about the rule {} ({}) could be read only in part. What \
                  could not be read was left out ({}); {} of its {} site(s) keep the placement the \
                  grouping gave them",
                 work.label,
                 work.node_id,
-                left_out.join("; "),
+                left_out,
                 applied.kept,
                 work.members.len(),
             ));
