@@ -131,7 +131,11 @@ impl InText<'_> {
         }
         let is_sql = self.other.path.ends_with(".sql");
         let statement = is_sql.then(|| self.statement(at)).flatten();
-        if statement.is_some_and(|of| of.does == Does::Rule) {
+        let is_rule = statement.is_some_and(|of| of.does == Does::Rule);
+        let is_page = [".html", ".htm"]
+            .iter()
+            .any(|end| self.other.path.ends_with(end));
+        if is_rule || is_page && is_id(&self.other.text[..at]) {
             return MaySend::Never;
         }
         let may_send = |road: &Road| {
@@ -157,6 +161,24 @@ impl InText<'_> {
         let known = signs.entry((of.start, road.name));
         *known.or_insert_with(|| has_sign(road, of.text))
     }
+}
+
+/// Whether the value of an `id` on one of the page's own elements begins after `before`:
+/// `<div id="`. An element with a hyphen in its name runs code of the app.
+fn is_id(before: &str) -> bool {
+    let quoted = before.strip_suffix(['"', '\'']);
+    let tag = quoted.and_then(|before| before.strip_suffix("id="));
+    let tag = tag.filter(|tag| tag.ends_with(char::is_whitespace));
+    let Some(tag) = tag.and_then(|tag| tag.rfind(['<', '>']).map(|at| &tag[at..])) else {
+        return false;
+    };
+    let name = tag
+        .strip_prefix('<')
+        .and_then(|tag| tag.split(char::is_whitespace).next());
+    name.is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name.chars().all(|c| c.is_ascii_alphanumeric())
+    })
 }
 
 /// One statement of SQL, from the last semicolon to the next.

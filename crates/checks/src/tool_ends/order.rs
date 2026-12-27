@@ -284,8 +284,12 @@ impl Ways<'_, '_, '_> {
                 let cases: Vec<NodeId> = cases.collect();
                 let takes_all = |case: NodeId| {
                     let pattern = tree.child_of_kind(case, "case_pattern");
-                    tree.child(case, "guard").is_none()
-                        && pattern.is_some_and(|pattern| takes_all(tree.text(pattern)))
+                    pattern.is_some_and(|pattern| {
+                        // `case a, b:` and `case a,:` take only a list of that length, and
+                        // `case a if b:` has a condition.
+                        let rest = tree.between(tree.span(pattern).1, tree.span(case).1);
+                        takes_all(tree.text(pattern)) && rest.trim_start().starts_with(':')
+                    })
                 };
                 cases.last().is_some_and(|last| takes_all(*last))
                     && cases

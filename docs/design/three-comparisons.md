@@ -349,9 +349,9 @@ The third look (`docs/reviews/three-comparisons-3.md`) approved the branch and n
 
 The times are of the whole program, with its start. The review measured 62 ms, 1.3 s, 5.5 s and 13.9 s on its machine. What is left with all rows on one line is the search for the start of the line, which is older. No file over 1 MB is read, so it ends at about a second for each file.
 
-**2. A firm "nothing sends it" where the text may send after all.** A text that was passed over still hides nothing. But the difference is now "for a person to decide", and its line ends with the place: "Its channel also stands in ...". That goes for a call of a store (`rooms.get(...).send(...)`, `subs.set(...)`), a key of a page's queries, a plain row in SQL, and a file in another language when no such file shows a sign of sending. It stays firm beside an access rule (`create policy`) and an attribute of a page's own element (`<div id=...>`): neither can send. The review's samples are in `message_ends/tests/supabase.rs`. No difference has gone silent.
+**2. A firm "nothing sends it" where the text may send after all.** A text that was passed over still hides nothing. But the difference is now "for a person to decide", and its line ends with the place: "Its channel also stands in ...". That goes for a call of a store (`rooms.get(...).send(...)`, `subs.set(...)`), a key of a page's queries, a plain row in SQL, and a file in another language when no such file shows a sign of sending. It stays firm beside an access rule (`create policy`) and an attribute of a page's own element (`<div id=...>`, and an `id` in an HTML file): neither can send. The review's samples are in `message_ends/tests/supabase.rs`. No difference has gone silent.
 
-**3. "Only on some ways"** is no longer said for `process.exit()`, `sys.exit()` and `os._exit()`, nor for a `match` whose last case is a name (`case other:`).
+**3. "Only on some ways"** is no longer said for `process.exit()`, `sys.exit()` and `os._exit()`, nor for a `match` whose last case is a name (`case other:`). Only a single pattern counts: `case other, None:`, `case a, b:`, `case _, None:` and `case a,:` take only a list of that length.
 
 **Old and new on the same input:** of 3,000 random programs for messages, 54 say something else, and all of it is "for a person to decide" with the place. 56 public packages with all five comparisons give the same text to the letter. Every result of the trial sets is the same.
 
@@ -359,7 +359,8 @@ The times are of the whole program, with its start. The review measured 62 ms, 1
 
 **Still open from the third look**
 
-- "Only on some ways" is still said for a helper that always throws, `for ... else` and a `break` with a label. The helper would need the function behind a call, which the look at the ways doesn't have.
+- **When messages are measured on real apps:** count the lines that are "for a person to decide" only because of a passed-over text apart from the others. A cache key with the same start as the channel is common. If there are many, a read of a known store (`get`, `getItem`, `has`) could stay firm as long as nothing is called on its result.
+- "Only on some ways" is still said for `exit(1)`, `globalThis.process.exit(1)`, a helper that always throws, `for ... else` and a `break` with a label. The helper would need the function behind a call, which the look at the ways doesn't have.
 - Texts that still hide two different names, though they can't send: `redis.setex`, `mget`, `hgetall`, `revalidateTag`, `useSWR`, `invalidateQueries`, `key={...}` of an own element, and a key that is first put in a constant.
 - AI tools: a field is set and then the arguments are read anew (`args.t = x; args = JSON.parse(...); use(args.t)`). That stays silent.
 - AI tools: a file with 13,000 functions of one line takes 7 to 9 s, growing with the square. The limit covers it.

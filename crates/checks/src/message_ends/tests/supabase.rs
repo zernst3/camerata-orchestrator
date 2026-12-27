@@ -401,7 +401,7 @@ fn room(sent: &str, received: &str) -> String {
 }
 
 /// The start of a channel stands in many texts that can neither send nor receive.
-const NO_SENDERS: [(&str, &str); 9] = [
+const NO_SENDERS: [(&str, &str); 13] = [
     ("app/a.ts", "export const read = (id) => redis.get(`room:${id}`);\n"),
     ("app/a.ts", "localStorage.setItem(`room:${id}`, text);\n"),
     ("app/a.tsx", "export const A = ({ id }) => <div id={`room:${id}`} />;\n"),
@@ -411,6 +411,10 @@ const NO_SENDERS: [(&str, &str); 9] = [
     ("supabase/seed.sql", "insert into things values ('room:1');\n"),
     ("deploy/a.yml", "name: \"room:1\"\n"),
     ("jobs/a.py", "cache.get(f\"room:{id}\")\n"),
+    ("web/a.html", "<div class=\"a\" id=\"room:1\"></div>\n"),
+    ("web/b.html", "<live-room id=\"room:1\"></live-room>\n"),
+    ("web/c.html", "<p>\n<script>const id=\"room:1\"; go(id);</script>\n"),
+    ("web/d.html", "<p data-id=\"room:1\"></p>\n"),
 ];
 
 #[test]

@@ -319,6 +319,11 @@ fn a_field_the_code_sets_on_some_ways_cannot_be_told() {
         "match user.kind:\n    case Kind.GUEST:\n        args[\"user\"] = guest()\nload(args[\"order_id\"], args[\"user\"])",
         "match user:\n    case True:\n        args[\"user\"] = guest()\nload(args[\"order_id\"], args[\"user\"])",
         "match user:\n    case other if other.id:\n        args[\"user\"] = guest()\nload(args[\"order_id\"], args[\"user\"])",
+        // Only a list of that length, whatever the names are.
+        "match kind, user:\n    case \"guest\", _:\n        args[\"user\"] = guest()\n    case other, None:\n        args[\"user\"] = other\nload(args[\"order_id\"], args[\"user\"])",
+        "match user:\n    case None:\n        args[\"user\"] = guest()\n    case a, b:\n        args[\"user\"] = a\nload(args[\"order_id\"], args[\"user\"])",
+        "match kind, user:\n    case \"guest\", _:\n        args[\"user\"] = guest()\n    case _, None:\n        args[\"user\"] = kind\nload(args[\"order_id\"], args[\"user\"])",
+        "match user:\n    case None:\n        args[\"user\"] = guest()\n    case a,:\n        args[\"user\"] = a\nload(args[\"order_id\"], args[\"user\"])",
         "if user:\n    args[\"user\"] = user\nelse:\n    note.exit(1)\nload(args[\"order_id\"], args[\"user\"])",
     ] {
         let source = python(body);
