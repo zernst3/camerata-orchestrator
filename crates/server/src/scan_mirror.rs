@@ -130,6 +130,9 @@ pub const MIRROR_NOTE_TOOL: &str = "private-copy";
 /// and a run that did happen never reads as not run.
 pub const NOT_COPIED_PHRASE: &str = "could not be copied into the private copy of the repository";
 
+/// What stands before the list of files in [`not_copied_note`].
+pub const NOT_COPIED_LIST_LEAD: &str = "so those tools did not check them: ";
+
 /// One coverage note, keyed `tool_id`, naming the files that could not be copied into the mirror
 /// and so were not checked by the tools that run on it. A disclosed limit, not a failed part (the
 /// tools ran on the rest). `None` when nothing failed.
@@ -154,8 +157,7 @@ pub fn not_copied_note(
     Some(crate::onboard::CoverageNote {
         tool: tool_id.to_string(),
         message: format!(
-            "{} file(s) {NOT_COPIED_PHRASE} the tools run on, so those tools did not check them: \
-             {list}.",
+            "{} file(s) {NOT_COPIED_PHRASE} the tools run on, {NOT_COPIED_LIST_LEAD}{list}.",
             files.len()
         ),
         repo: Some(repo.to_string()),

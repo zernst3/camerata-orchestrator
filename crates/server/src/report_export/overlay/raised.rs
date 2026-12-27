@@ -4,8 +4,9 @@
 //! severity (`release_gate::needs_decision`). The rules can raise a saved row when it is loaded
 //! ([`crate::severity_bounds::settle`]); the reviewer can too: another rule with a minimum, a
 //! departure called a defect, such a change taken back, another standard. Each of these has a
-//! time. The row is worked out again as it was after each of them, and the last moment it went from
-//! a lower severity to critical or high is marked on it. A decision made since counts.
+//! time. The row is worked out again as it was after each of them, and the last moment it became more
+//! severe and was critical or high from then on is marked on it: from medium to high, and from high
+//! to critical. A decision made since counts.
 
 use std::collections::HashMap;
 
@@ -17,7 +18,7 @@ use chrono::{DateTime, Utc};
 
 use super::apply_edits;
 use crate::onboard::{Finding, ScanReport};
-use crate::severity_bounds::settle::{is_major, settle_rows, RAISED_ON_LOAD_CAPTURE};
+use crate::severity_bounds::settle::{is_major, rank_of, settle_rows, RAISED_ON_LOAD_CAPTURE};
 use crate::severity_bounds::severity_is_the_reviewers;
 
 type Time = DateTime<Utc>;
@@ -73,8 +74,8 @@ impl<'a> Raises<'a> {
             .collect();
     }
 
-    /// Mark every row of `rows` that is critical or high and once was not, with the moment it last
-    /// became so. A mark that is later already stands.
+    /// Mark every row of `rows` that is critical or high and once was less severe, with the moment
+    /// of its last raise ([`Self::last_raise`]). A mark that is later already stands.
     pub(super) fn mark(&self, rows: &mut [Finding], rules: Option<&RuleSet>) {
         for f in rows {
             if !is_major(&f.severity) || severity_is_the_reviewers(f) {
@@ -94,7 +95,10 @@ impl<'a> Raises<'a> {
         }
     }
 
-    /// The last moment `f` went from a lower severity to critical or high.
+    /// The last moment after which `f` was critical or high and before which it was less severe. A
+    /// step from high to critical is one: who decided the row while it was high did not decide it
+    /// as critical. A step up that was taken back is none: the row is as severe as it was before
+    /// the step, and was seen like that.
     fn last_raise(&self, f: &Finding, rules: Option<&RuleSet>) -> Option<Time> {
         let edits = self.edits.get(f.site_key.as_str());
         let edits: &[&Edit] = edits.map_or(&[], Vec::as_slice);
@@ -116,27 +120,31 @@ impl<'a> Raises<'a> {
         times.push(Time::MIN_UTC);
         times.sort_unstable();
         times.dedup();
-        let mut was_major = true;
+        let shown = rank_of(&f.severity);
+        // As severe as can be, so the first moment, which has nothing before it, is no raise.
+        let mut was = 0;
         let mut raised = None;
         for at in times {
-            let is_major_now = self.was_major_after(f, edits, was_ruled, at, rules);
-            if is_major_now && !was_major {
+            let severity = self.severity_after(f, edits, was_ruled, at, rules);
+            // Not shown at all: less severe than any severity.
+            let now = severity.as_deref().map_or(u8::MAX, rank_of);
+            if now < was && was > shown && severity.as_deref().is_some_and(is_major) {
                 raised = Some(at);
             }
-            was_major = is_major_now;
+            was = now;
         }
         raised
     }
 
-    /// Whether the table showed `f` at critical or high right after `at`.
-    fn was_major_after(
+    /// The severity the table showed `f` at right after `at`. None when it did not show the row.
+    fn severity_after(
         &self,
         f: &Finding,
         edits: &[&Edit],
         was_ruled: bool,
         at: Time,
         rules: Option<&RuleSet>,
-    ) -> bool {
+    ) -> Option<String> {
         let key = f.site_key.as_str();
         let base = if was_ruled {
             // A row the rulings of then did not have was not shown at all.
@@ -144,10 +152,7 @@ impl<'a> Raises<'a> {
             then.and_then(|(_, rows)| rows.get(key))
         } else {
             self.unedited.get(key)
-        };
-        let Some(base) = base else {
-            return false;
-        };
+        }?;
         let then: Vec<&Edit> = edits
             .iter()
             .copied()
@@ -156,7 +161,8 @@ impl<'a> Raises<'a> {
         let mut row = [base.clone()];
         apply_edits(&mut row, &then);
         settle_rows(&mut row, rules);
-        is_major(&row[0].severity)
+        let [row] = row;
+        Some(row.severity)
     }
 }
 

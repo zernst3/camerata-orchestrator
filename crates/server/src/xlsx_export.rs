@@ -3366,6 +3366,11 @@ pub struct FindingsExport {
     /// H4: what the scan did not review (failed AI passes, files skipped for size or past the
     /// file cap), by path. Reused verbatim from `report_json.coverage_gaps`, like `provenance`.
     pub coverage: crate::report_export::CoverageGapsJson,
+    /// The dependency files that were checked (repo, path, vendored or not), as the PDF and the
+    /// workbook list them; absent when there were none. No row names a file without an advisory,
+    /// and the release gate takes the names of the client's files from this document.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependency_files_checked: Vec<crate::report_export::AuditedDependencyFileJson>,
     /// Where the services of a multi-repo project differ on a rule, reused verbatim from
     /// `report_json.patterns_across_services`. An observation: it is never inside `findings`,
     /// carries no severity and is in no count. The key is absent for a one-repo project.
@@ -3658,6 +3663,7 @@ pub fn build_findings_export(
         counts: report_json.counts.clone(),
         findings,
         coverage: report_json.coverage_gaps.clone(),
+        dependency_files_checked: report_json.dependency_snapshot.audited_files.clone(),
         patterns_across_services: report_json.patterns_across_services.clone(),
         tree: TreeJson {
             nodes: crate::report_export::tree_view::tree_view(reviewed, report_json.internal),
