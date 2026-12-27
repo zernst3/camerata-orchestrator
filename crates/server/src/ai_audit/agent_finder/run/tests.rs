@@ -265,6 +265,7 @@ mod one_row;
 mod outside_services;
 mod resume;
 mod rule_index;
+mod second_attempt;
 mod setup;
 mod severity;
 mod switch;

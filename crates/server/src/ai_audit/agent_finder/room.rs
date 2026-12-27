@@ -12,6 +12,8 @@ use crate::onboard::left_out_names::LeftOutNames;
 
 /// Where the agent writes its output files.
 pub const OUT_DIR: &str = "_camerata/out/";
+/// Where the agent may keep notes of its own. Nobody reads them ([`super::reply`]).
+pub(super) const NOTES_PATH: &str = "_camerata/out/notes.md";
 /// The most lines one Read returns.
 pub const MAX_READ_LINES: usize = 2_000;
 /// The share of the piece's bytes that context files may take, in percent.
@@ -534,6 +536,11 @@ impl Room {
             rule_files: self.rule_files.clone(),
             out: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// The same room with nothing written in it, for an attempt from the start.
+    pub(super) fn fresh(&self) -> Room {
+        self.only(&self.piece_files)
     }
 
     /// The piece's own files: the ones the agent owes a full read.

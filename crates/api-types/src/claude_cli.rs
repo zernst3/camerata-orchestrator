@@ -143,6 +143,36 @@ pub fn isolate_room_call(cmd: &mut std::process::Command, room_dir: &std::path::
         .current_dir(room_dir);
 }
 
+/// The variable that moves Claude Code's temp folder (its documentation, "Environment variables").
+const CLAUDE_TMPDIR_ENV: &str = "CLAUDE_CODE_TMPDIR";
+
+/// The folders Claude Code may keep its own temp folder `claude-<user id>` in, which holds a
+/// scratch folder for every session: `CLAUDE_CODE_TMPDIR` when set, else `/tmp` on macOS and the
+/// system's temp folder elsewhere (as its documentation says). A folder that is a link is named
+/// both ways.
+pub fn claude_temp_bases() -> Vec<std::path::PathBuf> {
+    let set = std::env::var_os(CLAUDE_TMPDIR_ENV).filter(|v| !v.is_empty());
+    temp_bases_from(set, cfg!(target_os = "macos"), std::env::temp_dir())
+}
+
+fn temp_bases_from(
+    set: Option<std::ffi::OsString>,
+    macos: bool,
+    system: std::path::PathBuf,
+) -> Vec<std::path::PathBuf> {
+    let base = match set {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None if macos => std::path::PathBuf::from("/tmp"),
+        None => system,
+    };
+    // Without a trailing slash, so a rule built from it has none in the middle.
+    let base: std::path::PathBuf = base.components().collect();
+    let resolved = std::fs::canonicalize(&base).ok();
+    let mut out = vec![base];
+    out.extend(resolved.filter(|r| *r != out[0]));
+    out
+}
+
 /// Hand a prompt to a `claude` child on its standard input, then close the input so the CLI
 /// sees the end of the prompt.
 ///
@@ -814,5 +844,36 @@ mod tests {
         remove_live_system_prompts();
         assert!(!path.exists(), "removed by the shutdown cleanup");
         drop(file); // a later drop is a harmless no-op
+    }
+
+    /// As Claude Code's documentation gives them: its own variable first, then `/tmp` on macOS and
+    /// the system's temp folder elsewhere.
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_folder_of_claude_code_is_found_as_documented() {
+        let root = Root::new("temp-bases");
+        std::fs::create_dir_all(&root.0).unwrap();
+        let base = std::fs::canonicalize(&root.0).unwrap();
+        let (real, link) = (base.join("real"), base.join("link"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let none = std::path::PathBuf::from("/not-there");
+        assert_eq!(
+            temp_bases_from(Some(link.clone().into()), true, none.clone()),
+            [link.clone(), real.clone()],
+            "a link is named both ways"
+        );
+        assert_eq!(
+            temp_bases_from(None, true, none.clone())[0],
+            std::path::Path::new("/tmp")
+        );
+        assert_eq!(temp_bases_from(None, false, none.clone()), [none]);
+        let slash = format!("{}/", real.display());
+        let bases = temp_bases_from(None, false, slash.into());
+        assert_eq!(
+            bases[0].as_os_str(),
+            real.as_os_str(),
+            "no slash at its end"
+        );
     }
 }

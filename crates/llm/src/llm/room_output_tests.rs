@@ -115,7 +115,8 @@ fn with_the_option_write_is_allowed_for_the_out_folder_of_the_room_only() {
     assert_eq!(args[at + 1..at + 5], reads[..]);
     assert_eq!(args[at + 5], rule);
     // No grant wider than the folder: neither a bare Write or Edit nor a pattern above it.
-    for a in &args {
+    let denied = args.iter().position(|a| a == "--disallowedTools").unwrap();
+    for a in &args[..denied] {
         assert_ne!(a, "Write");
         assert_ne!(a, "Edit");
         assert!(!a.starts_with("Write("), "{a}");
@@ -332,4 +333,39 @@ fn an_extra_folder_never_widens_a_room_call() {
         2,
         "{plain_args:?}"
     );
+}
+
+/// Claude Code lets a session write to a scratch folder of its own without a rule. The notes an
+/// agent kept there cost a whole part, and they are notes on the reviewed code.
+#[test]
+fn the_scratch_folder_claude_code_offers_is_denied() {
+    let args = args_of(&build(&room_call()));
+    let d = args.iter().position(|a| a == "--disallowedTools").unwrap();
+    let denied: Vec<&String> = args[d + 1..]
+        .iter()
+        .take_while(|a| !a.starts_with("--"))
+        .collect();
+    let bases = camerata_api_types::claude_cli::claude_temp_bases();
+    assert!(!bases.is_empty());
+    for base in bases {
+        let rule = format!("Edit(/{}/claude-*/**)", base.display());
+        assert!(denied.contains(&&rule), "{rule} not in {denied:?}");
+    }
+    // A call without a room has no such rule.
+    assert!(!args_of(&build(&read_only())).contains(&"--disallowedTools".to_string()));
+}
+
+#[test]
+fn the_rule_for_the_scratch_folder_never_closes_the_room_itself() {
+    let bases = ["/tmp".into(), "/private/tmp".into()];
+    let rules = |room: &str| room_scratch_denials(std::path::Path::new(room), &bases);
+    assert_eq!(
+        rules("/Users/auditor/state/room-1"),
+        ["Edit(//tmp/claude-*/**)", "Edit(//private/tmp/claude-*/**)"]
+    );
+    assert_eq!(
+        rules("/private/tmp/claude-501/x/room-1"),
+        ["Edit(//tmp/claude-*/**)"]
+    );
+    assert_eq!(rules("/tmp/x/room-1").len(), 2);
 }

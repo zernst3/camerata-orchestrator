@@ -7818,11 +7818,16 @@ never loaded. How that holds depends on the transport.
   * `--strict-mcp-config`, `--disable-slash-commands`, `--permission-mode dontAsk`;
   * `--tools Read,Glob,Grep,LS,Write,Edit` (a closed list) with read rules scoped to the room and a
     write rule scoped to `<room>/_camerata/out/**`, so under `dontAsk` anything else is refused;
-  * `--disallowedTools Bash,WebFetch,WebSearch,Task,Agent`;
+  * `--disallowedTools Bash,WebFetch,WebSearch,Task,Agent`, and an `Edit(...)` deny rule for
+    `claude-*/` in Claude Code's temp folder (`room_scratch_denials`). Claude Code offers every
+    session a scratch folder there and needs no rule to let the agent write to it. No documented
+    setting turns it off; a deny rule is checked first, so it closes the folder and no notes on the
+    reviewed code stay on the disk;
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
-    path outside the room fails the piece too, with one exception (below). An internal run keeps each
+    path outside the room fails the piece too, with two exceptions (below), and the piece gets one
+    second attempt (below). An internal run keeps each
     call's stream records in `finder-traces/` beside the rooms folder, outside every room.
   * the exception: Claude Code moves a tool result that is too large (a Grep over about 20 KB) to a
     file in its own state folder and tells the agent to look there. It has no documented setting that
@@ -7834,6 +7839,24 @@ never loaded. How that holds depends on the transport.
     Write or an Edit still fails the piece. Such a Read or Grep leaves no event in the trace, so it
     covers no file and supports no `clean` place: the lines came from a search, and the search
     itself is in the trace.
+  * the second exception (`own_files.rs`): a note the agent made itself in the scratch folder of its
+    own session, `<temp>/claude-<user id>/<the room's project folder>/<session>/scratchpad/<file>`.
+    A Write there passes when it was refused or when Claude Code's record says it made a new file; a
+    Read, a Grep and an Edit pass only for a file this attempt made before. The session must be the
+    one of the stream's first record or the one a saved tool result named. A file that was there
+    before, another session, room or user, a symbolic link on the way, `..`, the folder itself, a
+    Glob and an LS still fail the piece. Such a call leaves no event in the trace.
+  * what the agent is told (`layout_note`, added to every message of this transport): the full path
+    of its folder and of its checklist, that its own notes go to `_camerata/out/notes.md` and
+    nowhere else, and that one path outside the folder makes the part worthless. The text holds the
+    call's own folder, so it is no part of the brief or of any key of a stored answer. `reply.rs`
+    passes over `notes.md`.
+  * the second attempt (`run/second_attempt.rs`): a piece, the joints call or a comparison whose call
+    named a path outside its room is started again once, in a fresh room, with nothing of the first
+    attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts
+    counts. The run's record names the discarded attempt and why, and when the second attempt fails
+    as well, or is not allowed, so does the failure report. The API transport needs none of this: its
+    room answers such a path with "no such file" and the run goes on.
 
 ### Secret redaction before the model sees code
 
