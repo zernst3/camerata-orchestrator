@@ -271,7 +271,8 @@ async fn the_most_common_way_speaks_against_no_accepted_way() {
         r.5.conventions[0].standard.source,
         StandardSource::MostCommon
     );
-    assert_eq!(departing(&r.0), vec![6], "{:?}", r.0);
+    assert_eq!(wrong(&r.0), vec![6], "{:?}", r.0);
+    assert!(departing(&r.0).is_empty(), "{:?}", r.0);
 
     let r = inspect_without_a_default(a_mix_of_accepted_ways()).await;
     assert_eq!(kinds_of(&r.0, RULE), vec!["no_convention"], "{:?}", r.0);
@@ -283,14 +284,15 @@ async fn the_most_common_way_speaks_against_no_accepted_way() {
 /// is always wrong is reported at such a place all the same.
 #[tokio::test]
 async fn a_place_that_the_followed_way_lists_too_is_no_departure_from_it() {
-    for (other, expect) in [("proxy", vec![6]), ("none", vec![2, 6])] {
+    for (other, departs, is_wrong) in [("proxy", vec![6], vec![]), ("none", vec![], vec![2, 6])] {
         let seen = json!([
             {"id": "per-route", "count": 5, "places": [at(1), at(2)]},
             {"id": other, "count": 2, "places": [at(2), at(6)]}
         ]);
         let r = inspect(RuleKind::DecisionWithFloor, seen, None).await;
         assert_eq!(r.5.conventions[0].standard.source, StandardSource::Observed);
-        assert_eq!(departing(&r.0), expect, "{other}: {:?}", r.0);
+        assert_eq!(departing(&r.0), departs, "{other}: {:?}", r.0);
+        assert_eq!(wrong(&r.0), is_wrong, "{other}: {:?}", r.0);
     }
 }
 
