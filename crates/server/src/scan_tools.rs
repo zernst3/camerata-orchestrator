@@ -54,6 +54,7 @@ mod languages;
 mod parsers;
 mod routing;
 mod rule_text;
+mod semgrep_gaps;
 
 pub use eslint::*;
 pub use invoke::*;
@@ -61,6 +62,9 @@ pub use languages::*;
 pub use parsers::*;
 pub use routing::*;
 pub(crate) use rule_text::*;
+pub(crate) use semgrep_gaps::{
+    unfinished_check_of, FILE_LISTS as UNFINISHED_FILE_LISTS, UNFINISHED_CHECK_NOTE_TOOL,
+};
 
 /// The deterministic tools the scan preview can drive. Each maps to a known
 /// invocation + output parser. Tools we don't fully wire degrade gracefully (a

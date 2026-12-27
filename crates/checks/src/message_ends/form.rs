@@ -111,4 +111,7 @@ pub struct Lists {
     /// Comments and documents that name an end. They run nothing, so they hide nothing. A person
     /// who decides about the end should see them.
     pub told: Vec<Gap>,
+    /// Texts that hold the start of a channel and do not look as if they send or receive. They
+    /// hide nothing either, but nobody can be sure, so a person decides.
+    pub beside: Vec<Gap>,
 }

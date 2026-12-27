@@ -39,6 +39,18 @@ pub fn stamp_inspection_date(report: &mut ScanReport, record: Option<&RunRecord>
     };
 }
 
+/// The day the inspection in scope started, in UTC, for the finder's briefs: the one saved with
+/// the run, so a run resumed on a later day has the day of its first start. A scan that saves no
+/// run has the clock's day; it cannot be resumed. `None` when the run's record cannot be read or
+/// states no start: no day is better than a wrong one.
+pub(crate) fn start_day_in_scope() -> Option<chrono::NaiveDate> {
+    let Some(dir) = crate::checkpoint::run_dir_in_scope() else {
+        return Some(crate::run_clock::now().date_naive());
+    };
+    let record = super::load_record(&dir).ok()?;
+    read_instant(record.inspection_started_at.as_deref()?).map(|t| t.date_naive())
+}
+
 /// Fills the inspection date of a run saved before #780 (no `inspection_started_at`), in the
 /// run's folder `dir`, as it is opened again (round 2 ruling on #780). In order:
 ///

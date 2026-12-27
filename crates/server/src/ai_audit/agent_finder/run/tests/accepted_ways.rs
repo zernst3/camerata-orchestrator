@@ -1,0 +1,352 @@
+//! Notes at accepted ways: under a rule that describes a choice, a place that uses another accepted
+//! way than the rule's default is right when nobody chose the default and most of the code does not
+//! follow it. Everything else keeps its row: a way that is always wrong, a way that has a limit, a
+//! departure from what most of the code does or from a way that a person chose.
+
+use super::*;
+use crate::onboard::Finding;
+use camerata_api_types::audit::{PlaceStatus, StandardSource};
+use camerata_rules::{RuleKind, RuleOption};
+
+const RULE: &str = "ACME-LOGIN-CHECK-1";
+
+fn way(id: &str, violates: bool) -> RuleOption {
+    RuleOption {
+        id: id.into(),
+        label: format!("way {id}"),
+        directive: format!("Check the login the {id} way."),
+        why: "w".into(),
+        remediation: None,
+        finding_headline: None,
+        finding_detail: None,
+        escalation: None,
+        effort: None,
+        violates,
+    }
+}
+
+/// A rule about login checks: two accepted ways beside the default, and no check at all, which is
+/// always wrong.
+fn corpus_of(kind: RuleKind) -> camerata_rules::RuleSet {
+    let mut set = camerata_rules::RuleSet::default();
+    let mut r = camerata_rules::bare_rule(RULE, "universal");
+    r.options = vec![
+        way("central", false),
+        way("per-route", false),
+        way("proxy", false),
+        way("none", true),
+    ];
+    r.default_option = Some("central".into());
+    r.kind = Some(kind);
+    set.push(r);
+    set
+}
+
+fn at(line: usize) -> Value {
+    json!({"path": "src/a.rs", "line": line})
+}
+
+/// Three places of the default, two of another accepted way and one with no check at all.
+fn a_mix_with_a_fault() -> Value {
+    json!([
+        {"id": "central", "count": 3, "places": [at(1), at(2), at(3)]},
+        {"id": "per-route", "count": 2, "places": [at(4), at(5)]},
+        {"id": "none", "count": 1, "places": [at(6)]}
+    ])
+}
+
+/// Three places of the default and three of two other accepted ways.
+fn a_mix_of_accepted_ways() -> Value {
+    json!([
+        {"id": "central", "count": 3, "places": [at(1), at(2), at(3)]},
+        {"id": "per-route", "count": 2, "places": [at(4), at(5)]},
+        {"id": "proxy", "count": 1, "places": [at(6)]}
+    ])
+}
+
+async fn inspect(kind: RuleKind, seen: Value, chosen: Option<&str>) -> FinderResult {
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![],
+        vec![],
+        vec![json!({"rule": RULE, "answer": "clean", "places": [at(1)], "options": seen})],
+    ));
+    let mut opts = options();
+    if let Some(way) = chosen {
+        opts.chosen_options.insert(RULE.into(), way.into());
+    }
+    let directive = format!("Check the login the {} way.", chosen.unwrap_or("central"));
+    let rules = [AuditRule::new(RULE, directive)];
+    run_with(&agent, &repo_files(), &rules, &corpus_of(kind), &opts).await
+}
+
+/// The lines of the rows that say a place departs.
+fn departing(rows: &[Finding]) -> Vec<usize> {
+    let mut lines: Vec<usize> = rows
+        .iter()
+        .filter(|f| f.rule_id == RULE && matches!(f.kind, Some(FindingKind::Deviation(_))))
+        .map(|f| f.line)
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+#[tokio::test]
+async fn a_place_with_another_accepted_way_gets_no_note_when_only_the_default_speaks_against_it() {
+    let r = inspect(RuleKind::DecisionWithFloor, a_mix_with_a_fault(), None).await;
+    let c = &r.5.conventions[0];
+    assert_eq!(c.standard.source, StandardSource::RuleDefault);
+    // The place with no login check stays. It is the security weakness of the rule.
+    assert_eq!(departing(&r.0), vec![6], "{:?}", r.0);
+    // The record still knows where the other way is used.
+    let other = c.options.iter().find(|o| o.option_id == "per-route");
+    let other = other.expect("the other way");
+    assert_eq!((other.count, other.places.len()), (Some(2), 2));
+    assert!(other
+        .places
+        .iter()
+        .all(|p| p.status == PlaceStatus::Departs && p.checked));
+}
+
+/// The report says how the code does it, in numbers, and never that the default is followed.
+#[tokio::test]
+async fn a_mix_of_accepted_ways_is_one_row_that_names_the_ways() {
+    let r = inspect(RuleKind::DecisionWithFloor, a_mix_of_accepted_ways(), None).await;
+    assert_eq!(kinds_of(&r.0, RULE), vec!["no_convention"], "{:?}", r.0);
+    let row = r.0.iter().find(|f| f.rule_id == RULE).unwrap();
+    let Some(FindingKind::NoConvention(kind)) = &row.kind else {
+        panic!("{row:?}");
+    };
+    let used: Vec<(&str, Option<usize>)> = kind
+        .observed_options
+        .iter()
+        .map(|o| (o.option_id.as_str(), o.sites))
+        .collect();
+    assert_eq!(
+        used,
+        vec![
+            ("central", Some(3)),
+            ("per-route", Some(2)),
+            ("proxy", Some(1))
+        ]
+    );
+    assert!(row.detail.contains("6 places checked"), "{}", row.detail);
+    assert!(!row.detail.contains("follows"), "{}", row.detail);
+}
+
+/// Places that were counted and not listed make one row with no location. It goes for an accepted
+/// way and stays for a way that is always wrong.
+#[tokio::test]
+async fn counted_places_follow_the_same_line() {
+    for (id, expect) in [("per-route", 0), ("none", 1)] {
+        let seen = json!([
+            {"id": "central", "count": 3, "places": [at(1)]},
+            {"id": id, "count": 4, "places": []}
+        ]);
+        let r = inspect(RuleKind::DecisionWithFloor, seen, None).await;
+        assert_eq!(departing(&r.0).len(), expect, "{id}: {:?}", r.0);
+    }
+}
+
+#[tokio::test]
+async fn a_departure_from_what_most_of_the_code_does_stays() {
+    let seen = json!([
+        {"id": "per-route", "count": 5, "places": [at(1), at(2)]},
+        {"id": "proxy", "count": 1, "places": [at(6)]}
+    ]);
+    let r = inspect(RuleKind::DecisionWithFloor, seen, None).await;
+    assert_eq!(r.5.conventions[0].standard.source, StandardSource::Observed);
+    assert_eq!(departing(&r.0), vec![6]);
+    let row = r.0.iter().find(|f| f.line == 6).unwrap();
+    assert_eq!(row.severity, "low");
+    assert_eq!(
+        row.detail,
+        "This place uses \"way proxy\". Most of the code follows \"way per-route\"."
+    );
+}
+
+#[tokio::test]
+async fn a_departure_from_a_way_the_project_chose_stays() {
+    let r = inspect(
+        RuleKind::DecisionWithFloor,
+        a_mix_of_accepted_ways(),
+        Some("per-route"),
+    )
+    .await;
+    assert_eq!(
+        r.5.conventions[0].standard.source,
+        StandardSource::EarlierChoice
+    );
+    assert_eq!(departing(&r.0), vec![1, 2, 3, 6], "{:?}", r.0);
+}
+
+/// A reviewer who accepts the default chose it, so the places come back as departures.
+#[tokio::test]
+async fn a_reviewer_who_accepts_the_default_gets_the_departures() {
+    use camerata_api_types::decisions::{StandardChoice, StandardRuling};
+    let r = inspect(RuleKind::DecisionWithFloor, a_mix_with_a_fault(), None).await;
+    let (mut rows, mut records) = (r.0, r.5.conventions);
+    let ruling = StandardRuling {
+        id: "r1".into(),
+        repo: REPO.into(),
+        rule_id: RULE.into(),
+        choice: StandardChoice::Accept {
+            option_id: "central".into(),
+        },
+        reason: String::new(),
+        decided_by: "a reviewer".into(),
+        decided_at: "2026-01-02T03:04:05Z".into(),
+        run_id: "run-1".into(),
+        engine_version: "e1".into(),
+        revoked_at: None,
+    };
+    crate::conventions::resolve(&mut rows, &mut records, &[ruling]);
+    assert_eq!(departing(&rows), vec![4, 5, 6], "{rows:?}");
+}
+
+/// A rule with one right way and exceptions is no choice: its default is what the library says is
+/// right, so a place that does it otherwise keeps its row.
+#[tokio::test]
+async fn a_rule_with_one_right_way_keeps_its_rows() {
+    let r = inspect(RuleKind::DefaultWithExceptions, a_mix_with_a_fault(), None).await;
+    assert_eq!(departing(&r.0), vec![4, 5, 6], "{:?}", r.0);
+}
+
+/// Before and after, side by side: the only rows that go are the low notes at accepted ways.
+#[tokio::test]
+async fn nothing_but_the_low_notes_at_accepted_ways_goes() {
+    let r = inspect(RuleKind::DecisionWithFloor, a_mix_with_a_fault(), None).await;
+    let c = &r.5.conventions[0];
+    let before = crate::conventions::departure_rows(c, &[]);
+    assert_eq!(before.len(), 3);
+    for row in before {
+        let kept =
+            r.0.iter()
+                .any(|f| f.rule_id == RULE && f.line == row.line && f.snippet == row.snippet);
+        let note_at_an_accepted_way = [4, 5].contains(&row.line);
+        assert_eq!(kept, !note_at_an_accepted_way, "{row:?}");
+        assert_eq!(row.severity, "low");
+    }
+}
+
+/// A problem of another rule covers accepted places and one that is always wrong. The row for the
+/// accepted ones goes, the always wrong place keeps one, at its own line.
+#[tokio::test]
+async fn a_place_that_is_always_wrong_keeps_its_row_beside_accepted_ones() {
+    let mut long = problem(1, "src/a.rs", 4, "medium", "fn item_4() { run(4); }");
+    long["end_line"] = json!(6);
+    long["title"] = json!("The routes are long");
+    for (chosen, expect) in [(None, vec![6]), (Some("proxy"), vec![1, 2, 3, 4, 6])] {
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![long.clone()],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "problems", "problems": [1],
+                       "options": a_mix_with_a_fault()}),
+                json!({"rule": "SEC-TWO-1", "answer": "problems", "problems": [1]}),
+            ],
+        ));
+        let mut opts = options();
+        if let Some(way) = chosen {
+            opts.chosen_options.insert(RULE.into(), way.into());
+        }
+        let rules = [
+            AuditRule::new(
+                RULE,
+                format!("Check the login the {} way.", chosen.unwrap_or("central")),
+            ),
+            AuditRule::new("SEC-TWO-1", "Check the caller."),
+        ];
+        // The plain rule is the stricter one, so the problem stands under it.
+        let mut corpus = camerata_rules::RuleSet::default();
+        for mut rule in corpus_of(RuleKind::DecisionWithFloor).iter().cloned() {
+            rule.max_severity = Some("medium".into());
+            corpus.push(rule);
+        }
+        corpus.push(camerata_rules::bare_rule("SEC-TWO-1", "universal"));
+        let rows = run_with(&agent, &repo_files(), &rules, &corpus, &opts)
+            .await
+            .0;
+        assert!(
+            rows.iter().any(|f| f.rule_id == "SEC-TWO-1" && f.line == 4),
+            "{rows:?}"
+        );
+        assert_eq!(departing(&rows), expect, "{chosen:?}: {rows:?}");
+        let wrong = rows.iter().find(|f| f.rule_id == RULE && f.line == 6);
+        let wrong = wrong.expect("the always wrong place");
+        assert_eq!(wrong.snippet, "fn item_6() { run(6); }");
+        assert!(wrong.detail.contains("way none"), "{}", wrong.detail);
+    }
+}
+
+/// A way with a limit is not right wherever it is used, so its places keep their rows under a rule's
+/// default as well.
+#[test]
+fn a_way_with_a_limit_keeps_its_row_under_a_default() {
+    const POOL: &str = "RUST-SQLX-CONNECTION-POOL-SIZED-1";
+    const LIMITED: &str = "create-connection-per-query";
+    let option = |id: &str, line: usize| camerata_api_types::audit::OptionCensus {
+        option_id: id.into(),
+        label: format!("way {id}"),
+        violates: false,
+        count: Some(1),
+        places: vec![camerata_api_types::audit::CensusPlace {
+            path: "src/a.rs".into(),
+            line,
+            text: format!("fn item_{line}() {{ run({line}); }}"),
+            checked: true,
+            ..Default::default()
+        }],
+    };
+    let c = camerata_api_types::audit::RuleConvention {
+        repo: REPO.into(),
+        rule_id: POOL.into(),
+        options: vec![
+            option("pool", 1),
+            option("one-shared", 2),
+            option(LIMITED, 3),
+        ],
+        standard: camerata_api_types::audit::StandardState {
+            source: StandardSource::RuleDefault,
+            option_id: Some("pool".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let kept: Vec<usize> = crate::conventions::departure_rows(&c, &[])
+        .iter()
+        .filter(|f| !crate::conventions::only_differs_from_default(&c, f))
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(kept, vec![3]);
+}
+
+/// The row that names the ways in use says that the rule found nothing else. With a problem under
+/// the rule there is no such row.
+#[tokio::test]
+async fn a_mix_with_a_problem_of_the_rule_is_not_called_undecided() {
+    let mut p = problem(1, "src/b.rs", 2, "high", "fn item_2() { run(2); }");
+    p["label"] = json!(RULE);
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![p],
+        vec![],
+        vec![json!({"rule": RULE, "answer": "problems", "problems": [1],
+                    "options": a_mix_of_accepted_ways()})],
+    ));
+    let rules = [AuditRule::new(RULE, "Check the login the central way.")];
+    let corpus = corpus_of(RuleKind::DecisionWithFloor);
+    let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+        .await
+        .0;
+    assert!(
+        rows.iter()
+            .any(|f| f.rule_id == RULE && f.path == "src/b.rs"),
+        "{rows:?}"
+    );
+    assert!(
+        !kinds_of(&rows, RULE).contains(&"no_convention"),
+        "{rows:?}"
+    );
+}

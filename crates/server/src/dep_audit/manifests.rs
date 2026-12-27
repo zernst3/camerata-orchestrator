@@ -346,8 +346,8 @@ fn finish(mut found: Vec<String>) -> Vec<String> {
 }
 
 /// What stands before and after the list of manifests in [`manifests_sentence`].
-const MANIFESTS_LIST_LEAD: &str = " (no lockfile): ";
-const MANIFESTS_LIST_END: &str = ". osv-scanner reads lockfiles";
+pub(crate) const MANIFESTS_LIST_LEAD: &str = " (no lockfile): ";
+pub(crate) const MANIFESTS_LIST_END: &str = ". osv-scanner reads lockfiles";
 
 /// The sentence for [`crate::dep_audit::MANIFESTS_UNAUDITED`], or `None` when nothing is left
 /// out. Names the first [`NAMED_LIMIT`] manifests and counts the rest.
@@ -370,33 +370,6 @@ pub fn manifests_sentence(manifests: &[String]) -> Option<String> {
          not checked for known vulnerabilities.",
         crate::dep_audit::MANIFESTS_UNAUDITED
     ))
-}
-
-/// The files a stored coverage note names in one of its two lists: the manifests no lockfile covers
-/// ([`manifests_sentence`]) and the files that could not be copied
-/// (`scan_mirror::not_copied_note`), which always ends the note. The report keeps them only in
-/// these sentences. A path with a comma in it comes back in pieces.
-pub fn files_named_in(note: &str) -> Vec<&str> {
-    let list_after = |lead: &str, end: &str| {
-        let (_, rest) = note.split_once(lead)?;
-        rest.rsplit_once(end).map(|(list, _)| list)
-    };
-    let without_the_rest = |list: &'_ str| {
-        let named = list
-            .strip_suffix(" more")
-            .and_then(|l| l.rsplit_once(" and "));
-        named
-            .filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-            .map_or(list.len(), |(named, _)| named.len())
-    };
-    [
-        list_after(MANIFESTS_LIST_LEAD, MANIFESTS_LIST_END),
-        list_after(crate::scan_mirror::NOT_COPIED_LIST_LEAD, "."),
-    ]
-    .into_iter()
-    .flatten()
-    .flat_map(|list| list[..without_the_rest(list)].split(", "))
-    .collect()
 }
 
 /// The prefixes osv-scanner puts on a stderr line that reports a problem reading a file. A line
@@ -772,32 +745,5 @@ mod tests {
             unaudited_manifests(dir.path(), &scope),
             ["web/package.json (its lockfile is excluded by agreement)"]
         );
-    }
-
-    /// The files a note names are read back from it as they were put in.
-    #[test]
-    fn a_note_gives_back_the_files_it_names() {
-        let few: Vec<String> = ["web/package.json", "week 3. a/package.json"]
-            .map(str::to_string)
-            .to_vec();
-        let many: Vec<String> = (0..NAMED_LIMIT + 3)
-            .map(|i| format!("app {i}/package.json"))
-            .collect();
-        let copy_note = |files: &[String]| {
-            crate::scan_mirror::not_copied_note("acme/app", "osv-scanner", files)
-                .unwrap()
-                .message
-        };
-        let manifests = manifests_sentence(&few).unwrap();
-        assert_eq!(files_named_in(&manifests), few);
-        assert_eq!(
-            files_named_in(&manifests_sentence(&many).unwrap()),
-            many[..NAMED_LIMIT]
-        );
-        assert_eq!(files_named_in(&copy_note(&few)), few);
-        assert_eq!(files_named_in(&copy_note(&many)), many[..10]);
-        let both = format!("{manifests} {}", copy_note(&few[..1]));
-        assert_eq!(files_named_in(&both), [&few[0], &few[1], &few[0]]);
-        assert!(files_named_in("The audit did not run: no network.").is_empty());
     }
 }

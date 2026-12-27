@@ -119,13 +119,18 @@ pub struct Difference {
     /// The repository and the line of a comment or a document that has the name, when no code
     /// has it.
     pub told: Option<(String, Place)>,
+    /// The same of a text with the channel that may be its other end after all, though it does not
+    /// look like it: a row for a table, a call of a store.
+    pub beside: Option<(String, Place)>,
 }
 
 impl Difference {
-    /// Whether a person decides: only the spelling says that this and another name are one, or
-    /// a comment or a document speaks of the name.
+    /// Whether a person decides: only the spelling says that this and another name are one, a
+    /// comment or a document speaks of the name, or a text with the channel was passed over.
     pub fn is_held(&self) -> bool {
-        self.told.is_some() || self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)
+        self.told.is_some()
+            || self.beside.is_some()
+            || self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)
     }
 }
 
@@ -411,8 +416,8 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
         })
         .collect();
     let left = groups.iter().filter(|g| g.is_left);
-    let told = |end: &End| {
-        let of = lists.told.iter().find(|t| t.may_hide_other_end_of(end))?;
+    let first_in = |texts: &[Gap], end: &End| {
+        let of = texts.iter().find(|t| t.may_hide_other_end_of(end))?;
         Some((of.repo.clone(), of.place.clone()))
     };
     left.map(|group| Difference {
@@ -426,7 +431,8 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
             ends: groups[other].ends.clone(),
             difference: difference_of[other],
         }),
-        told: told(group.end),
+        told: first_in(&lists.told, group.end),
+        beside: first_in(&lists.beside, group.end),
     })
     .collect()
 }

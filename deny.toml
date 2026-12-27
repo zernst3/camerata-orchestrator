@@ -36,12 +36,6 @@ ignore = [
     # reads back the PDFs Camerata itself wrote so the release gate can check their text.
     # No maintained replacement is in that chain yet.
     { id = "RUSTSEC-2026-0192", reason = "unmaintained, via pdf-extract; parses only PDFs Camerata wrote" },
-    # `zbus_names`, `zvariant` and `zvariant_derive` are unmaintained as standalone crates
-    # (merged into zbus 6). They come from zbus 5 <- `ashpd` <- `rfd`, the native file dialog
-    # in crates/ui on Linux. They clear when rfd moves to zbus 6.
-    { id = "RUSTSEC-2026-0371", reason = "unmaintained, via rfd (Linux file dialog); clears with zbus 6" },
-    { id = "RUSTSEC-2026-0370", reason = "unmaintained, via rfd (Linux file dialog); clears with zbus 6" },
-    { id = "RUSTSEC-2026-0372", reason = "unmaintained, via rfd (Linux file dialog); clears with zbus 6" },
     # `zip` < 9: three flaws in `ZipArchive::extract` and `ZipStreamReader::extract` (SUID bits,
     # symlink targets and permissions applied through symlinks when unpacking to disk). Camerata
     # never calls either: it writes archives and reads entries into memory (release_gate,

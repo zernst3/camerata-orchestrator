@@ -117,6 +117,10 @@ pub(crate) struct StoredPiece {
     /// recorded, so a resume knows the count is not known rather than zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problems: Option<usize>,
+    /// What the run's record says of a first attempt that was discarded before this one, so a
+    /// resume says it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded: Option<String>,
 }
 
 /// What one piece produced.
@@ -204,6 +208,9 @@ pub(super) fn read_pages_of(files: &[(String, String)], paths: &[String]) -> usi
 pub(super) fn estimate_usd(model: &str, lines: usize) -> f64 {
     crate::preflight::agent_finder_pricing(Some(model)).piece_usd(lines)
 }
+
+/// What the name of a call says when it belongs to the attempt after a discarded one.
+pub(super) const SECOND_ATTEMPT: &str = ", second attempt";
 
 fn is_known_output(file: &str) -> bool {
     let name = file
@@ -1279,7 +1286,9 @@ pub(super) fn not_run_report(
 }
 
 /// Run the whole conversation of one piece with the agent: the first run, then the repair turn,
-/// the send again turn and the missing rules turn, each at most once.
+/// the send again turn and the missing rules turn, each at most once. `second` is true for the
+/// attempt after a discarded one.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn converse(
     shared: &Shared<'_>,
     index: usize,
@@ -1288,20 +1297,19 @@ pub(super) async fn converse(
     not_served: &[NotServed],
     checklist: &Checklist,
     limits: &PieceLimits,
+    second: bool,
 ) -> Result<Vec<AgentRun>, anyhow::Error> {
     let mut runs: Vec<AgentRun> = Vec::new();
-    let label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
-    let first = shared
-        .run_shown(
-            &label,
-            room,
-            &super::super::brief_text::piece_brief(
-                shared.options.app_server_lists,
-                !shared.options.left_out.is_empty(),
-            ),
-            limits,
-        )
-        .await?;
+    let mut label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
+    if second {
+        label.push_str(SECOND_ATTEMPT);
+    }
+    let brief = super::super::brief_text::piece_brief(
+        shared.options.app_server_lists,
+        !shared.options.left_out.is_empty(),
+    );
+    let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
+    let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);
     runs.push(first);
     let (mut repaired, mut sent, mut asked) = (false, false, false);

@@ -116,7 +116,7 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 /// or a different thing than the repo a client sends us. The layer name the architecture config
 /// matches, and the data layer a handler must delegate to (the repository pattern), are not the
 /// code repo. The log line is for the machine's own log, not a client file.
-const REPOSITORY_STAYS: [(&str, &str); 11] = [
+const REPOSITORY_STAYS: [(&str, &str); 12] = [
     ("architecture_config.rs", "\"repositories\","),
     (
         "architecture_config.rs",
@@ -140,6 +140,8 @@ const REPOSITORY_STAYS: [(&str, &str); 11] = [
     ("handler_no_db_checker.rs", "\"repositories\","),
     // The name of a setting that GitHub gives.
     ("tools.rs", "\"GITHUB_REPOSITORY\","),
+    // A word looked for in the name of the object that a query is sent to.
+    ("receiver.rs", "\"repository\","),
 ];
 
 /// The checks crate's finding messages reach the client as the detail of a problem
