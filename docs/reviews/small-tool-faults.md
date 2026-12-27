@@ -123,3 +123,59 @@ Two gaps are under "Later".
   had none before.
 - **Hosting settings** (`onboard/propose/platform_files.rs`): `wrangler.jsonc` is missing beside `wrangler.toml` and
   `wrangler.json`. `uses_supabase` reads `.ts`, `.tsx`, `.js` and `.mjs`, not `.mts`, `.cts`, `.cjs` or `.jsx`.
+
+## Tests
+
+### 6. Does each point have a test that fails without its fix?
+
+Yes, each has at least one. I switched off single conditions of the changed code, one at a time, and ran
+the tests nearest to it.
+
+| point | conditions switched off | noticed by a test |
+| --- | ---: | ---: |
+| The path of a Terraform state file | 14 | 14 |
+| An accepted way is no departure, a question is no other way (with the count at the export) | 18 | 11 |
+| The words of our own check (row, folded place, re-check before an export) | 18 | 11 |
+| The checker of the test cases | 10 | 9 |
+| Rules reach the apps they fit, code | 38 | 34 |
+| Rules reach the apps they fit, the five rule files | 5 | 5 |
+
+The notes, the ledger and the recorded inspection are texts and numbers; the tests that compare them
+pass.
+
+Not noticed by any test (all "Later"; none of them loses a problem by itself):
+
+- `may_carry_check_words`: that the row is a preview, and that no agent wrote it. The name of the check's own
+  tool, which is tested, already excludes both, so they are only a second lock. The re-check before an export has
+  one as well: whether a check judges the rule of a folded place.
+- `site_quote_is_own_words`: the headline that starts with the quote, that both parts are names, the line 0,
+  and the model's own rule id. The first is the hole under "Later", first point.
+- `also_done_the_right_way`: that an always-wrong way can't excuse a place, that a place not found in the
+  file can't, that the path has to be the same, and the default way.
+- The number of checked places in the text of a convention, and two sentences of the workbook.
+- `.mts` and `.cts` as TypeScript, an Edge Function by its folder, a Deno import, and the manifests of a rule for
+  several languages.
+- The checker's "only spaces differ".
+
+### The repository's own tests at 06ad21411
+
+| what | result |
+| --- | --- |
+| unit tests of the server crate | 10,418 pass, 7 fail, 6 are ignored by the repository |
+| unit tests of the command line crate | 562 pass |
+| integration tests of both crates, 182 programs | all pass (966 tests) |
+| rules, secrets, api-types, ui-core | 2,656 pass, 1 fails |
+| `cargo fmt --check` | clean |
+
+None of the eight failures comes from the branch's own commits:
+
+- Four need another container than mine: `the_session_runs_in_isolation_with_the_room_as_its_folder`, two in
+  `client_source/delete_tests.rs`, `the_gate_refuses_the_operators_home_directory_on_every_surface`. They fail on every
+  head here.
+- Three in `scan_cache/ai_key_tests.rs`: the version of the prompts is 11 and the tests expect 10. The prompts' own
+  hashes are right, so only the expected number is old.
+- `small_exceptions_the_sources_state_are_in_the_text`: `ARCH-MULTI-WRITE-ATOMIC-1` no longer says "and so do separate
+  commits" in these words. The case itself is still named in the text.
+
+The last four came in with the starting point of the branch and pass on `claude/accurate-findings`
+(7cee07d59). They have to be green after the merge of the two.
