@@ -705,6 +705,7 @@ fn a_further_place_of_the_found_problem_is_part_of_it() {
     // One row that names a second place itself is one problem too.
     let also = json!([{
         "repo": "acme-parcels", "path": "parcels/main.py", "line": elsewhere(), "snippet": "x",
+        "rule_id": RULE, "consequence": false,
     }]);
     let j = proof(vec![with(row(line(true)), "also_locations", also)], vec![]);
     assert_eq!(j["verdict"], "passed", "{j}");

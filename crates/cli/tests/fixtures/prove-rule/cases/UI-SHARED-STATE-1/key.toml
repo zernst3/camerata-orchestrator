@@ -18,8 +18,8 @@ lowest_severity = "medium"
 highest_severity = "medium"
 note = "The chosen branch is held by the store of the basket and by the state of the page around it. The choice at the top changes only the second, the one in the basket only the first, so the shelves and the order can belong to different branches."
 places = [
-    { file = "larder-lane-shop/src/Shop.tsx", marker = "export function Shop() {", span = 16 },
-    { file = "larder-lane-shop/src/Shop.tsx", marker = "function Basket() {", span = 3 },
+    { file = "larder-lane-shop/src/Shop.tsx", marker = "export function Shop() {", span = 17 },
+    { file = "larder-lane-shop/src/Shop.tsx", marker = "function Basket({ products }: Shelves) {", span = 3 },
     { file = "larder-lane-shop/src/Shop.tsx", marker = "<BranchSelect label=\"Pick up at\"" },
     { file = "larder-lane-shop/src/basket.ts", marker = "branch: BranchId;" },
     { file = "larder-lane-shop/src/basket.ts", marker = "setBranch: (branch: BranchId) => void;" },
