@@ -232,8 +232,49 @@ fn moving_a_row_back_to_unresolved_leaves_a_decision_made_elsewhere_since() {
     stack.assert_no_model_calls();
 }
 
-/// 1805, item 1: a decision over a merge, and its undo, with a server that takes neither. Each stays
-/// on the row and is stored once the server takes it again.
+/// 1805, item 1: a merge that the server does not save used to go back without a word. It stays on
+/// the row, says that it waits, and is stored once the server saves again.
+#[test]
+fn a_merge_waits_for_the_server() {
+    let stack = open(SAVED);
+    let row = row_in(&stack, FILE);
+    let target = row_in(&stack, COVERED);
+    let waits = screen_says(NOT_STORED);
+    go_to_the_row(&stack);
+    stack.click(".site-detail-merge", "");
+    stack.wait_for("the form", "T.count('.site-detail-merge-form') === 1");
+    stack.enter(".site-detail-merge-form .site-detail-input", &target.place);
+    stack.click(".site-detail-candidate", &target.place);
+    stack.wait_for("the pick", "T.count('.site-detail-candidate.picked') === 1");
+    stack.enter(".site-detail-merge-form .queue-reason-input", "one query");
+    stack.cut_writes(Some("/decisions"));
+    stack.click(".site-detail-merge-form .queue-prompt-commit", "");
+    stack.wait_for("it is said", &waits);
+    let on_the_row = |words: &str| {
+        format!(
+            "T.find('.site-row', {}).querySelector('.col-dec').textContent.includes({})",
+            js_str(&row.place),
+            js_str(words)
+        )
+    };
+    stack.wait_for("the merge on the row", &on_the_row("Merged"));
+    stack.wait_for("not stored", &on_the_row("not stored yet"));
+    assert!(on(&stack.store("decisions"), &row).is_empty());
+
+    stack.cut_writes(None);
+    stack.wait_for_store("the merge", "decisions", |held| {
+        on(held, &row)
+            .last()
+            .is_some_and(|d| d["state"]["merged_into"] == target.key.as_str())
+    });
+    stack.wait_for("nothing waits", &format!("!{waits}"));
+    stack.wait_for("where it went", &on_the_row("Merged into"));
+    assert_eq!(on(&stack.store("decisions"), &row).len(), 1, "stored once");
+    stack.assert_no_model_calls();
+}
+
+/// A decision over a merge, and its undo, with a server that takes neither. Each stays on the row
+/// and is stored once the server takes it again.
 #[test]
 fn a_decision_over_a_merge_and_its_undo_wait_for_the_server() {
     let stack = open(MERGED);

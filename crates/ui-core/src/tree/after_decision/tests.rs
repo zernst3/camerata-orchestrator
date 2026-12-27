@@ -538,3 +538,22 @@ fn a_row_that_waits_no_longer_is_read_again_and_shows_nothing_the_store_does_not
     assert!(group.stale);
     assert!(st.waiting.is_empty());
 }
+
+/// #1805: a merged row names the row it went into only while the merge stands. A decision that
+/// waits over the merge does not link there.
+#[test]
+fn a_decision_that_waits_over_a_merge_does_not_point_to_its_target() {
+    let base = dataset_base();
+    let is_merged = |r: &&SiteRow| r.merged_into.is_some() && r.decision.is_some();
+    let mut row = base.rows.iter().find(is_merged).expect("one").clone();
+    let merge = row.decision.clone();
+    let into = row.merged_into.clone();
+    put_waiting(&mut row, &merge);
+    assert_eq!(row.merged_into, into, "the merge itself");
+
+    let mut confirmed = merge;
+    confirmed.as_mut().expect("it").state = DecisionState::Confirmed;
+    put_waiting(&mut row, &confirmed);
+    assert_eq!(crate::tree::decision_cell(&row).label, "Confirmed");
+    assert_eq!(crate::edits::merged_into_jump(&row), None);
+}
