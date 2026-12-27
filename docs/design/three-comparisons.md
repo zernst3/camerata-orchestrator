@@ -204,7 +204,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 | `tool_ends/tests/described_ecma.rs` | 13 | 13 | unchanged |
 | `tool_ends/tests/described_python.rs` | 12 | 12 | unchanged |
 | `tool_ends/tests/joins.rs` | 8 | 8 | unchanged |
-| `tool_ends/tests/mod.rs` | 2 | 2 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `tool_ends/tests/mod.rs` | 2 | 2 | every test kept; uses the shared pieces |
 | `tool_ends/tests/run_ecma.rs` | 22 | 22 | unchanged |
 | `tool_ends/tests/run_python.rs` | 17 | 17 | unchanged |
 | `tool_ends/tests/trial.rs` | 5 | 5 | every test kept; the made-up apps are read by the shared `made_up_apps` |
@@ -231,16 +231,16 @@ No test was dropped. "Tests" counts the test functions in a file.
 
 ## 7. Counted lists
 
-The branches change none of these lists. Each was counted again on this branch, and its test passes:
+The branches change none of these lists. Each was counted again after feat (`2f70cff57`) was merged in, which changed two of them itself:
 
 | List | Entries | Changed here |
 |---|---|---|
-| `BOOKKEEPING_KEY_NAMES` | 50 | no |
+| `BOOKKEEPING_KEY_NAMES` | 52 | no |
 | `ALL_FINDER_KEYS` | 12 | no |
-| `EXPECTED_FIXTURE_TEXTS` | 34 | no |
+| `EXPECTED_FIXTURE_TEXTS` | 35 | no |
 | Rows of `engine-finder-removal-ledger.md` | 243 | no |
 
-`Feature::ALL` grew from 14 to 19.
+Three lists did change: `Feature::ALL` grew from 14 to 19, the exceptions of feat's wording rule (`REPOSITORY_STAYS`) from 10 to 11, and the list of tests that may be ignored (`.config/test-ignore-allowlist.txt`) got a row for `write_the_questions`. That is no test but a tool of the AI tools branch that writes the questions for a new round of trial answers.
 
 ## 8. Open, and ideas
 
