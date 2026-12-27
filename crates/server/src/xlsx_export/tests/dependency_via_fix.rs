@@ -691,7 +691,10 @@ fn a_fix_with_more_than_five_transitive_packages_names_five_and_counts_the_rest(
                 .collect(),
             chain: crate::dep_upgrade_groups::Chain::Upgrade(vec!["web".to_string()]),
             package: p.to_string(),
-            fixed: "2.0.0".to_string(),
+            need: crate::dep_audit::fixed_version::Need {
+                fixed: "2.0.0".to_string(),
+                ..Default::default()
+            },
         })
         .collect();
     let refs: Vec<&ParentUpgrade> = ups.iter().collect();
