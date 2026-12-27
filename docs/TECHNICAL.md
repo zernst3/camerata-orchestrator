@@ -3654,6 +3654,9 @@ into one row) looks exactly like a detection miss. Five guarantees were added on
   columns) and the PDF's data. Note that `also_matches` ALONE is not a complete
   record: an absorbed row sharing the primary's rule id leaves no `also_matches`
   entry, so `also_locations` is the field to read.
+  A source collapsed into a row is in `flagged_by` with its rule, tool, path, line and `site_id`,
+  the id every row is named by. Its key (`site_key`) is never in a file: it holds our own name for a
+  repository outside GitHub, which the text style check of the package refuses.
 - **The merge is KIND-AWARE** (W7). `primary_rank` was not, so a deterministic
   `ConventionObserved` row could outrank an AI-tier `Defect` and absorb it: a real
   violation deleted into a compliment. `kinds_merge_compatible` now forbids an
