@@ -170,10 +170,12 @@ struct BookkeepingCaptures {
     held: std::collections::HashMap<RowIdentity, Vec<HeldCapture>>,
 }
 
-/// One capture that is held aside, with the problem of the finder it was taken from.
+/// One capture that is held aside, with the problem of the finder and the kind of row it was taken
+/// from.
 #[derive(Debug)]
 struct HeldCapture {
     problem: Option<FinderProblem>,
+    speaks: SpeaksOf,
     key: String,
     value: String,
 }
@@ -181,6 +183,15 @@ struct HeldCapture {
 /// The piece and the number of a finder's problem. Two problems on one line under one rule can share
 /// a [`RowIdentity`], so what is held for one must not be put on the other.
 type FinderProblem = (Option<String>, String);
+
+/// What a row says about the ways of its rule. The engine's note on a departing place and a fault
+/// that the rule's text names stay two rows, and can share a [`RowIdentity`] too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpeaksOf {
+    Way,
+    NamedFault,
+    Neither,
+}
 
 /// What identifies a row across the merge stages: repo, path, rule id and snippet.
 type RowIdentity = (String, String, String, String);
@@ -201,9 +212,20 @@ impl BookkeepingCaptures {
         Some((f.captures.get(FINDER_PIECE_CAPTURE).cloned(), number))
     }
 
+    fn speaks(f: &Finding) -> SpeaksOf {
+        if crate::conventions::is_engine_departure(f) {
+            SpeaksOf::Way
+        } else if crate::conventions::is_named_fault_of(f, &f.rule_id) {
+            SpeaksOf::NamedFault
+        } else {
+            SpeaksOf::Neither
+        }
+    }
+
     /// Remove the bookkeeping keys from `findings`, remembering them.
     fn take(&mut self, findings: &mut [Finding]) {
         for f in findings {
+            let speaks = Self::speaks(f);
             let problem = Self::problem(f);
             let mut taken = Vec::new();
             for key in BOOKKEEPING_CAPTURE_KEYS {
@@ -252,9 +274,16 @@ impl BookkeepingCaptures {
                     continue;
                 }
 
+                // The mark of the engine's row about a departing place stays: the collapse reads it,
+                // so such a row takes in no fault that the rule's text names.
+                if *key == crate::conventions::CONVENTION_PLACE_CAPTURE {
+                    continue;
+                }
+
                 if let Some(value) = f.captures.remove(*key) {
                     taken.push(HeldCapture {
                         problem: problem.clone(),
+                        speaks,
                         key: (*key).to_string(),
                         value,
                     });
@@ -275,14 +304,22 @@ impl BookkeepingCaptures {
                 continue;
             };
             let own = Self::problem(f);
+            let own_speaks = Self::speaks(f);
             for HeldCapture {
                 problem,
+                speaks,
                 key,
                 value,
             } in held
             {
                 // A check's row takes what the finder said about its place, and the other way round.
                 if own.is_some() && problem.is_some() && own != *problem {
+                    continue;
+                }
+                if matches!(
+                    (own_speaks, speaks),
+                    (SpeaksOf::Way, SpeaksOf::NamedFault) | (SpeaksOf::NamedFault, SpeaksOf::Way)
+                ) {
                     continue;
                 }
                 let slot = f.captures.entry(key.clone()).or_default();
@@ -6187,6 +6224,36 @@ mod tests {
                 .all(|r| !r.captures.contains_key(f::FINDER_FIX_CAPTURE)));
             held.restore(&mut after);
             assert_eq!(after, order.map(|i| rows[i].clone()).to_vec());
+        }
+        // The engine's note on the place beside a fault that the rule's text names.
+        let mut fault = row("1", "Call the service.");
+        let named = (f::FINDER_NAMED_FAULT_CAPTURE, "ACME-REQUESTS-1");
+        let mut note = row("1", "");
+        note.captures.clear();
+        let place = (crate::conventions::CONVENTION_PLACE_CAPTURE, "components");
+        let carried = (crate::report_export::CARRIED_FROM_CAPTURE, "abc123");
+        for (on, (key, value)) in [(&mut fault, named), (&mut note, place)] {
+            on.captures.insert(key.to_string(), value.to_string());
+        }
+        note.captures
+            .insert(carried.0.to_string(), carried.1.to_string());
+        for before in [
+            vec![fault.clone(), note.clone()],
+            vec![note.clone(), fault.clone()],
+        ] {
+            let mut after = before.clone();
+            let mut held = BookkeepingCaptures::default();
+            held.take(&mut after);
+            // The two marks stay on the rows, because the merge between reads them.
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|r| r.captures.contains_key(named.0) || r.captures.contains_key(place.0))
+                    .count(),
+                2
+            );
+            held.restore(&mut after);
+            assert_eq!(after, before);
         }
         // The keys of the two rows differ, so a decision on one is not a decision on the other.
         let keys = crate::inspections::site_keys_of(&rows);
