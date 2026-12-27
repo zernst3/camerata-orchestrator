@@ -72,6 +72,23 @@ Writing the files is now the largest step (9 of 15 seconds), most of it the work
 Left out on purpose: keeping the files of the first zip as they were compressed, for the second zip.
 It would save about a second and adds a second way to write a package.
 
+## What it costs in memory
+
+Being faster costs memory: about half as much again at the peak. The review measured the whole
+process in an unoptimised build on 4 cores, its own sample inspection included, so the numbers are
+for comparing the two and not for what a user's export takes:
+
+| Findings | Before | After |
+|---|---|---|
+| 600 | 236 MB | 303 MB |
+| 3,000 | 628 MB | 933 MB |
+| 8,356 | 1,424 MB | 2,189 MB |
+
+There are two reasons. The readings of the files are kept until both passes are done, and the
+workbook, the findings and the tables are written at the same time. It grows with the findings and
+no faster. Two exports of that size at once need about 4 GB by this measure. Everything is given back
+when the export ends.
+
 ## What keeps it so
 
 - `release_gate/export_speed_tests.rs` counts work and not seconds: each file is read once over both

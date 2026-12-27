@@ -93,6 +93,11 @@ fn is_undecided(row: &Value) -> bool {
     v::is_undecided(&text(row, "disposition_label"))
 }
 
+/// Whether the files say of the row that the reviewer edited it and decided nothing.
+fn is_edited(row: &Value) -> bool {
+    v::is_edited_not_decided(&text(row, "disposition_label"))
+}
+
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
     problem(
         file,
@@ -160,39 +165,28 @@ pub(super) fn recount(
     let live = take(ALL_FINDINGS_JSON);
     let ruled_out = take(FALSE_POSITIVES_JSON);
     let deps = take(DEPENDENCIES_JSON);
-    let findings_json: Arc<Value> = match entries.get(INSPECTION_JSON).map(|b| json_of(b)) {
-        Some(Ok(v)) => v,
-        Some(Err(e)) => {
-            failures.push(cannot_recount(
-                INSPECTION_JSON,
-                format!("the file does not parse ({e})"),
-            ));
-            Arc::new(Value::Null)
-        }
-        None => {
-            failures.push(cannot_recount(INSPECTION_JSON, "the file is missing"));
-            Arc::new(Value::Null)
-        }
+    let read = match entries.get(INSPECTION_JSON).map(|b| json_of(b)) {
+        Some(Ok(doc)) if doc.is_null() => Err("it holds nothing (`null`)".to_string()),
+        Some(Ok(doc)) => Ok(doc),
+        Some(Err(e)) => Err(format!("the file does not parse ({e})")),
+        None => Err("the file is missing".to_string()),
     };
-    let fixes = findings_json.get("fixes").and_then(Value::as_array);
-    if fixes.is_none() && !findings_json.is_null() {
-        failures.push(cannot_recount(
-            INSPECTION_JSON,
-            "it has no fixes array to count the fixes from",
-        ));
-    }
-    let tasks = findings_json.get("tasks").and_then(Value::as_array);
-    if tasks.is_none() && !findings_json.is_null() {
-        failures.push(cannot_recount(
-            INSPECTION_JSON,
-            "it has no tasks array to count the Tasks from",
-        ));
-    }
-    if !failures.is_empty() {
+    let findings_json: Arc<Value> = read.unwrap_or_else(|why| {
+        failures.push(cannot_recount(INSPECTION_JSON, why));
+        Arc::new(Value::Null)
+    });
+    let mut list = |key: &str, why: &str| {
+        let list = findings_json.get(key).and_then(Value::as_array);
+        if list.is_none() && !findings_json.is_null() {
+            failures.push(cannot_recount(INSPECTION_JSON, why));
+        }
+        list
+    };
+    let fixes = list("fixes", "it has no fixes array to count the fixes from");
+    let tasks = list("tasks", "it has no tasks array to count the Tasks from");
+    let (Some(fixes), Some(tasks), true) = (fixes, tasks, failures.is_empty()) else {
         return Err(failures);
-    }
-    let fixes = fixes.expect("checked above");
-    let tasks = tasks.expect("checked above");
+    };
 
     let is_problem = |r: &&Value| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
@@ -431,20 +425,32 @@ pub(super) fn recount(
                 || text(r, "bucket") == "held"
         });
     c.review.waiting_for_a_decision = c.problems.needs_decision - c.problems.beside_ruled_out;
+    let conventions = || {
+        live.iter().filter(|r| {
+            matches!(
+                text(r, "kind").as_str(),
+                "convention_observed" | "no_convention"
+            )
+        })
+    };
+    let untouched = |r: &Value| is_undecided(r) && !is_edited(r);
+    let untouched_places = at
+        .values()
+        .filter(|members| members.iter().any(|m| untouched(m)))
+        .count();
+    let undecided_places = at
+        .values()
+        .filter(|members| members.iter().any(|m| is_undecided(m)))
+        .count();
     c.review.not_individually_reviewed = crate::report_export::UndecidedCounts::of(
-        at.values()
-            .filter(|members| members.iter().any(|m| is_undecided(m)))
-            .count(),
-        deps.iter().filter(|d| is_undecided(d)).count(),
-        live.iter()
-            .filter(|r| {
-                matches!(
-                    text(r, "kind").as_str(),
-                    "convention_observed" | "no_convention"
-                )
-            })
-            .filter(|r| is_undecided(r))
-            .count(),
+        untouched_places,
+        deps.iter().filter(|d| untouched(d)).count(),
+        conventions().filter(|r| untouched(r)).count(),
+    );
+    c.review.edited_not_decided = crate::report_export::UndecidedCounts::edited(
+        undecided_places - untouched_places,
+        deps.iter().filter(|d| is_edited(d)).count(),
+        conventions().filter(|r| is_edited(r)).count(),
     );
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows

@@ -218,6 +218,22 @@ mod tests {
         assert!(side_by_side::<usize>(Vec::new()).is_empty());
     }
 
+    /// The files a check reads on another thread are the ones its caller has read.
+    #[test]
+    fn the_helping_threads_share_the_readings_of_their_caller() {
+        let bytes = br#"[1, 2, 3]"#.to_vec();
+        let readings = reading::Readings::default();
+        let member = super::super::sweeps::Member::new("a.json", &bytes);
+        let _pass = reading::Pass::over(&[&member], &readings);
+        let bytes = &bytes;
+        let work: Vec<Work<'_, _>> = (0..32)
+            .map(|_| -> Work<'_, _> { Box::new(|| reading::json_of(bytes).expect("it parses")) })
+            .collect();
+        let read = side_by_side(work);
+        assert!(read.iter().all(|doc| std::sync::Arc::ptr_eq(doc, &read[0])));
+        assert_eq!(readings.work.of(reading::Work::JsonRead), 1);
+    }
+
     #[test]
     #[should_panic(expected = "this piece breaks")]
     fn a_piece_that_breaks_stops_the_caller() {
