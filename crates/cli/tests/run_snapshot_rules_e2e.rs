@@ -46,7 +46,6 @@ async fn old_run() -> (String, PathBuf) {
             finder_rule_index: false,
             compare_app_and_server: false,
             compare_app_and_database: false,
-            more_ends: Default::default(),
         },
         ai_scan_key: camerata_server::scan_cache::AiScanKey {
             audit_model: "m".to_string(),

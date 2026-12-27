@@ -79,9 +79,9 @@ fn switched_on_they_change_neither_the_report_nor_a_prompt() {
         assert!(report == report_on, "the report changes: {differs:#?}");
         assert_eq!(prompts.len(), prompts_on.len());
         assert!(!prompts.is_empty() && prompts == prompts_on);
-        assert!(record["models"].get("more_ends").is_none());
+        assert!(record.get("more_ends").is_none());
         assert_eq!(
-            record_on["models"]["more_ends"],
+            record_on["more_ends"],
             json!({
                 "messages": true, "settings": true, "schedules": true, "ai_tools": true,
                 "stored_data": true,

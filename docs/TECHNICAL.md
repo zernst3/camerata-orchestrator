@@ -8358,7 +8358,7 @@ numbers and what is open: `docs/design/three-comparisons.md`.
   on this machine only. A file of the project's exclusion list is never opened. While a
   file is missing that may hold the other end (`ends_files.rs`), no comparison says that an end is missing.
   It says "can't tell" and names the file. A difference between two ends that were both read stays.
-* **A run keeps the switches it started with** (`ModelsRecord::more_ends`, `MoreEnds::hold`). The record has
+* **A run keeps the switches it started with** (`RunRecord::more_ends`, `MoreEnds::hold`). The record has
   the field only when one of them is on.
 * **What they share** is in `ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` of `crates/checks/src/`.
 

@@ -285,7 +285,6 @@ fn new_run(repo: &tempfile::TempDir) -> Arc<crate::run_store::RunStore> {
             finder_rule_index: false,
             compare_app_and_server: false,
             compare_app_and_database: false,
-            more_ends: Default::default(),
         },
         ai_scan_key: crate::scan_cache::AiScanKey {
             audit_model: MODEL.to_string(),

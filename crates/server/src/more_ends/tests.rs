@@ -11,7 +11,6 @@ use crate::cost_cap::RunControls;
 use crate::llm::{BackendResolution, LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::files::read_local_repo_files;
 use crate::onboard::ScanReport;
-use crate::run_store::ModelsRecord;
 
 const ALL: MoreEnds = MoreEnds {
     messages: true,
@@ -340,39 +339,4 @@ fn each_comparison_has_its_own_switch() {
         let _wrong = EnvGuard::set(name, "yes");
         assert!(RunControls::from_env().more_ends.is_off(), "{name}");
     }
-}
-
-/// A run keeps what it started with, and its record says nothing while all are off.
-#[test]
-fn a_resumed_run_keeps_its_comparisons() {
-    let record = |more_ends| {
-        let controls = RunControls {
-            more_ends,
-            ..RunControls::default()
-        };
-        ModelsRecord::from_picks(None, None, &controls, "api", "batch")
-    };
-    let off = serde_json::to_value(record(MoreEnds::default())).unwrap();
-    assert!(off.get("more_ends").is_none(), "{off}");
-    let read: ModelsRecord = serde_json::from_value(off).unwrap();
-    assert!(read.more_ends.is_off());
-    let on = MoreEnds {
-        messages: true,
-        ..MoreEnds::default()
-    };
-    let saved = serde_json::to_value(record(on)).unwrap();
-    let read: ModelsRecord = serde_json::from_value(saved).unwrap();
-    let mut controls = RunControls {
-        more_ends: MoreEnds {
-            settings: true,
-            ..MoreEnds::default()
-        },
-        ..RunControls::default()
-    };
-    assert_eq!(
-        read.hold_more_ends(&mut controls).as_deref(),
-        Some("Comparing two ends stays as this run started: messages on, settings off.")
-    );
-    assert_eq!(controls.more_ends, on);
-    assert_eq!(read.hold_more_ends(&mut controls), None);
 }

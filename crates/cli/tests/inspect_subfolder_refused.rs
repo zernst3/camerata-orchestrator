@@ -417,7 +417,6 @@ fn a_resume_of_a_run_saved_on_a_subfolder_with_no_key_names_the_root() {
                 finder_rule_index: false,
                 compare_app_and_server: false,
                 compare_app_and_database: false,
-                more_ends: Default::default(),
             },
             ai_scan_key: Default::default(),
             args: serde_json::to_value(&saved).unwrap(),

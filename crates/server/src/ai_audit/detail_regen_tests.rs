@@ -2432,7 +2432,6 @@ async fn a_detail_reply_that_left_a_finding_out_says_so_and_the_clean_reply_stay
                 finder_rule_index: false,
                 compare_app_and_server: false,
                 compare_app_and_database: false,
-                more_ends: Default::default(),
             },
             ai_scan_key: crate::scan_cache::AiScanKey {
                 audit_model: "claude-a".to_string(),

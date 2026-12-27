@@ -3590,6 +3590,11 @@ pub(crate) async fn start_audit_job(
                     project_id: project_id.clone(),
                     pin: engine_pin,
                     rules: corpus.as_ref(),
+                })
+                .and_then(|store| {
+                    store
+                        .start_more_ends(run_controls.more_ends)
+                        .map(|()| store)
                 }) {
                     Ok(store) => {
                         if let Some(p) = &prior {

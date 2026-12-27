@@ -1681,7 +1681,9 @@ async fn run_inspect_pipeline_as(
                 project_id: None,
                 pin: engine_pin.clone(),
                 rules: corpus.as_ref(),
-            }) {
+            })
+            .and_then(|store| store.start_more_ends(controls.more_ends).map(|()| store))
+            {
                 Ok(store) => {
                     if let Some(prior) = &incremental_prior {
                         store.save_prior_manifest(prior);

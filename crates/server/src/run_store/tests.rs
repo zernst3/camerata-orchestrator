@@ -123,7 +123,6 @@ fn models() -> ModelsRecord {
         finder_rule_index: false,
         compare_app_and_server: false,
         compare_app_and_database: false,
-        more_ends: Default::default(),
     }
 }
 
@@ -871,6 +870,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
     let dir = root.join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let record = RunRecord {
+        more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: id.to_string(),
         created_at: id.to_string(),
@@ -4598,4 +4598,49 @@ fn the_comparison_is_written_into_a_run_only_when_it_is_on() {
     };
     let saved = serde_json::to_value(&on).unwrap();
     assert_eq!(saved["compare_app_and_server"], true);
+}
+
+/// #1808: a run keeps the other comparisons of two ends it started with, and its record says
+/// nothing of them while all are off.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_keeps_the_other_comparisons_the_run_started_with() {
+    use crate::more_ends::MoreEnds;
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let started = |on: MoreEnds| {
+        let store = new_run(&repo);
+        store.start_more_ends(on).unwrap();
+        let id = store.run_id();
+        drop(store);
+        let saved = std::fs::read_to_string(runs_dir().join(&id).join("run.json")).unwrap();
+        (RunStore::open(&id).unwrap(), saved)
+    };
+    let settings = MoreEnds {
+        settings: true,
+        ..Default::default()
+    };
+    let controls = || crate::cost_cap::RunControls {
+        more_ends: settings,
+        ..Default::default()
+    };
+    let (off, saved) = started(MoreEnds::default());
+    assert!(!saved.contains("more_ends"), "{saved}");
+    let mut now = controls();
+    let note = off.hold_more_ends(&mut now);
+    let settings_off = "Comparing two ends stays as this run started: settings off.";
+    assert_eq!(note.as_deref(), Some(settings_off));
+    assert!(now.more_ends.is_off());
+
+    let messages = MoreEnds {
+        messages: true,
+        ..Default::default()
+    };
+    let (on, _) = started(messages);
+    let mut now = controls();
+    let note = on.hold_more_ends(&mut now);
+    let both = "Comparing two ends stays as this run started: messages on, settings off.";
+    assert_eq!(note.as_deref(), Some(both));
+    assert_eq!(now.more_ends, messages);
+    assert_eq!(on.hold_more_ends(&mut now), None);
 }

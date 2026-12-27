@@ -42,6 +42,8 @@ One thing does change while all are off: `GET /api/feature-flags` lists the five
 | The message of a run in the app shows the first line of each comparison and counts the others | As with the two older ones. The notes have every line |
 | At most 60 lines for each comparison and repository, then the number of the others | So that one comparison doesn't bury the rest |
 
+The run's record holds the switches in a field of its own (`RunRecord::more_ends`), not among the models like the two older ones: a new test of feat in `rule_fit/` writes that part out in full, and `rule_fit/` was to be left alone.
+
 The connection is in `crates/server/src/more_ends.rs`. The comparisons themselves are in `crates/checks/src/` (`message_ends`, `setting_ends`, `schedule_ends`, `tool_ends`, `stored_ends`) and call no model.
 
 ## 3. What exists once now

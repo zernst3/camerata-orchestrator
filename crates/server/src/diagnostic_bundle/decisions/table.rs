@@ -84,7 +84,7 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     // #1808: which of the other comparisons of two ends ran.
     t.leaves(
-        "run.models.more_ends",
+        "run.more_ends",
         &[
             ("messages", Bool),
             ("settings", Bool),

@@ -69,7 +69,6 @@ fn new_run(repo: &tempfile::TempDir) -> Result<Arc<RunStore>, crate::run_store::
             finder_rule_index: false,
             compare_app_and_server: false,
             compare_app_and_database: false,
-            more_ends: Default::default(),
         },
         ai_scan_key: AiScanKey::default(),
         args: serde_json::json!({"client": "Example Client Ltd"}),
@@ -150,6 +149,7 @@ fn an_unreadable_test_clock_refuses_the_run_before_anything_is_saved() {
 fn a_saved_run_stamps_its_start_on_the_report() {
     let mut report = resumed_scan_report();
     let record = RunRecord {
+        more_ends: Default::default(),
         inspection_started_at: Some(STARTED.to_string()),
         ..record_template()
     };

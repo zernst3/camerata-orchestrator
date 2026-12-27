@@ -330,10 +330,6 @@ pub struct ModelsRecord {
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_database: bool,
-    /// Which of the other comparisons of two ends the run makes (#1808). Written only when one is
-    /// on. Not part of [`Self::matches_for_resume`]: [`Self::hold_more_ends`] keeps it.
-    #[serde(default, skip_serializing_if = "crate::more_ends::MoreEnds::is_off")]
-    pub more_ends: crate::more_ends::MoreEnds,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -383,7 +379,6 @@ impl ModelsRecord {
                 && controls.review.finder_rule_index,
             compare_app_and_server: controls.compares_app_and_server(),
             compare_app_and_database: controls.compare_app_and_database,
-            more_ends: controls.more_ends,
         }
     }
 
@@ -510,12 +505,6 @@ impl ModelsRecord {
                 if recorded { "on" } else { "off" }
             )
         })
-    }
-
-    /// Hold a resumed run to the other comparisons of two ends it started with (#1808), and return
-    /// the run note when that differs from what the controls chose.
-    pub fn hold_more_ends(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
-        controls.more_ends.hold(self.more_ends)
     }
 
     /// Hold a resumed run to the group review model it started with, and return the one line the
@@ -700,6 +689,10 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// Which of the other comparisons of two ends the run makes (#1808,
+    /// [`RunStore::start_more_ends`]). Written only when one is on.
+    #[serde(default, skip_serializing_if = "crate::more_ends::MoreEnds::is_off")]
+    pub more_ends: crate::more_ends::MoreEnds,
     /// Whether any stage of the run ran with model redaction off, so a model read raw code and
     /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume or recheck
     /// with the switch off and never cleared (a refused attempt that restores `run.json` carries it
@@ -1594,6 +1587,7 @@ impl RunStore {
             segments: vec![session.segment_now()],
             export_held: false,
             reopened_from: None,
+            more_ends: Default::default(),
             raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
@@ -2009,9 +2003,20 @@ impl RunStore {
         self.record().models.hold_compare_app_and_database(controls)
     }
 
-    /// [`ModelsRecord::hold_more_ends`] for this run.
+    /// Save which of the other comparisons of two ends a new run makes (#1808). Nothing is written
+    /// while all of them are off.
+    pub fn start_more_ends(&self, on: crate::more_ends::MoreEnds) -> Result<(), RunStoreError> {
+        if on.is_off() {
+            return Ok(());
+        }
+        self.lock_state().record.more_ends = on;
+        self.persist()
+    }
+
+    /// Hold a resumed run to the other comparisons of two ends it started with (#1808), and return
+    /// the run note when that differs from what the controls chose.
     pub fn hold_more_ends(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
-        self.record().models.hold_more_ends(controls)
+        controls.more_ends.hold(self.record().more_ends)
     }
 
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.
