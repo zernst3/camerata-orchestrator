@@ -138,16 +138,18 @@ fn job_the_page_follows(stack: &Stack) -> Option<String> {
     })
 }
 
-/// Wait until the server's job the page follows has ended.
-fn wait_for_the_job_to_end(stack: &Stack) {
+/// Wait until the server's job the page follows has ended, and return how many findings its report
+/// has.
+fn wait_for_the_job_to_end(stack: &Stack) -> usize {
     let started = Instant::now();
     loop {
-        let done = job_the_page_follows(stack).is_some_and(|job| {
-            get_json(&format!("{}/api/onboard/audit/job/{job}", stack.server))["job"]["status"]
-                == "done"
-        });
-        if done {
-            return;
+        let job = job_the_page_follows(stack)
+            .map(|job| get_json(&format!("{}/api/onboard/audit/job/{job}", stack.server)));
+        if let Some(job) = job.filter(|j| j["job"]["status"] == "done") {
+            return job["job"]["report"]["findings"]
+                .as_array()
+                .expect("a finished job has its report")
+                .len();
         }
         assert!(
             started.elapsed() < Duration::from_secs(180),
@@ -159,15 +161,24 @@ fn wait_for_the_job_to_end(stack: &Stack) {
 
 /// Wait for the finished inspection's results: first the server's job the page follows (a screen
 /// that already shows an earlier run's cost would pass a wait on the label alone), then the actual
-/// cost the run's own meter recorded.
+/// cost the run's own meter recorded, on the screen that draws this job's report and no longer the
+/// one of the run that was cut short.
 fn wait_for_results(stack: &Stack) {
-    wait_for_the_job_to_end(stack);
+    let findings = wait_for_the_job_to_end(stack);
+    stack.wait_for(
+        "the finished job's own report",
+        &format!("{FINDINGS_ON_SCREEN} === {findings}"),
+    );
     stack.wait_for(
         "the finished inspection's results",
         "[...document.querySelectorAll('.audit-cost-label')].some(e => \
          e.textContent.trim() === 'Actual cost')",
     );
 }
+
+/// The number in the report's "N findings" line; not a number while there is no such line.
+const FINDINGS_ON_SCREEN: &str = r"parseInt(((document.querySelector('.onboard').innerText
+     .match(/^\s*([\d,]+) findings\s*$/m) || [])[1] || '').replace(/,/g, ''), 10)";
 
 /// How many of the inspection settings' controls are locked (a run is in flight).
 const LOCKED_SETTINGS: &str = "document.querySelectorAll('.onboard-inspection-settings \
@@ -221,8 +232,8 @@ struct OnScreen {
 /// What the screen shows once it has stopped changing: the same three times, a second apart. The
 /// results follow the job by polling, so the poll after the job ended is what draws its report.
 fn settled_on_screen(stack: &Stack) -> OnScreen {
-    // Until the table has read its rows, the Queue's number is the report's own, which leaves out
-    // the rows the engine threw out. It can stay so for longer than the wait below.
+    // The Queue's number is that of the table, which can be behind the report for longer than the
+    // wait below.
     every_row_read(stack);
     let started = Instant::now();
     let mut last = on_screen(stack);
@@ -282,11 +293,21 @@ fn on_screen(stack: &Stack) -> OnScreen {
     }
 }
 
+/// Wait until the table holds every row of the report on the screen. After a resume the page draws
+/// the new report beside the table of the run that was cut short, which is whole in itself ("41 of
+/// 41 rows shown") until the new rows are read. The two agree once the numbers on the buttons add
+/// up to the report's findings.
 fn every_row_read(stack: &Stack) {
     stack.wait_for(
-        "every row read",
-        "T.count('.review-shown') === 1 \
-         && T.count('[data-control=\"review-feed-progress\"]') === 0",
+        "every row of the report read into the table",
+        &r#"T.count('.review-shown') === 1
+         && T.count('[data-control="review-feed-progress"]') === 0
+         && T.count('[data-control="review-unread"]') === 0
+         && [...document.querySelectorAll('.kind-tab')]
+              .map(e => e.textContent.trim().match(/^(?:Queue|Conventions|No convention|Not assessed)\s*([\d,]+)$/))
+              .reduce((sum, m) => sum + (m ? parseInt(m[1].replace(/,/g, ''), 10) : 0), 0)
+            === FINDINGS"#
+            .replace("FINDINGS", FINDINGS_ON_SCREEN),
     );
 }
 
