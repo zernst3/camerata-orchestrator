@@ -333,12 +333,13 @@ async fn a_double_press_takes_back_one_line_only() {
     let mut screen = Mounted::mount_app(project);
     let lines = |html: &str| html.matches(TAKE_BACK_CONTROL).count();
     screen.until("two lines", |html| lines(html) == 2).await;
+    // The upper one: the other one moves up under the pointer.
+    screen.click_nth_last(TAKE_BACK_CONTROL, 1);
+    screen.until("the next one", |html| lines(html) == 1).await;
     screen.click(TAKE_BACK_CONTROL);
-    screen.pump(1).await;
-    screen.click(TAKE_BACK_CONTROL);
-    screen.pump(100).await;
-    screen.until("one is left", |html| lines(html) == 1).await;
     screen.pump(400).await;
+    let html = screen.until("the lines", |_| true).await;
+    assert_eq!(lines(&html), 1, "nobody has read it yet");
     screen.click(TAKE_BACK_CONTROL);
     screen.until("none", |html| lines(html) == 0).await;
 }
