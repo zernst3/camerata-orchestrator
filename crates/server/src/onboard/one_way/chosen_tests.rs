@@ -86,7 +86,7 @@ fn the_counts_of_the_repository_are_given_with_a_place_that_is_there() {
         let ways = earlier(vec![chosen("a", evidence)], vec![before.clone()]);
         // The files read again have the other way, and that is not the repository's.
         let fresh = vec![chosen("b", "b.ts:4")];
-        let rec = one(ways.recommendations(fresh, &[now.clone()], &[]));
+        let rec = one(ways.recommendations(fresh, std::slice::from_ref(&now), &[]));
         assert_eq!(rec.recommended_option_id, "a");
         assert_eq!(rec.evidence.as_deref(), Some(is));
         assert_eq!((rec.assessed_sites, rec.other_sites), (Some(4), 1));

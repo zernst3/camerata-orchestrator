@@ -4179,7 +4179,8 @@ pub async fn audit_repos_with_llm_controlled(
                                 spec,
                                 &crate::scan_routing::audit_rules(&semantic, corpus),
                                 controls.efficiency.applies_to_routing,
-                                (&files, &part.changed),
+                                &files,
+                                &part.changed,
                                 Some(earlier),
                             );
                             if let Some(ways) = &ways {
@@ -4481,7 +4482,8 @@ pub async fn audit_repos_with_llm_controlled(
                                     spec,
                                     &audit_rules,
                                     controls.efficiency.applies_to_routing,
-                                    (&files, &part.changed),
+                                    &files,
+                                    &part.changed,
                                     earlier.as_ref(),
                                 );
                                 ai_for_repo.extend(ai_findings);

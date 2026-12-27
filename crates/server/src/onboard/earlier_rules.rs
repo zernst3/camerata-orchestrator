@@ -211,7 +211,7 @@ impl<'a> EarlierRules<'a> {
 }
 
 /// Record for each of `rules` whose scope held files of `repo` back how many it was checked
-/// against. `files` are all files of the repository and those read now: a rule that the earlier
+/// against. `all` are the files of the repository and `read` those read now: a rule that the earlier
 /// inspection checked was checked against the files that did not change too (#1839). Of one that it
 /// did not, only the files read now are counted, and the count says so.
 pub(super) fn note_files_checked(
@@ -219,7 +219,8 @@ pub(super) fn note_files_checked(
     repo: &str,
     rules: &[AuditRule],
     applies_to_routing: bool,
-    (all, read): (&[(String, String)], &[(String, String)]),
+    all: &[(String, String)],
+    read: &[(String, String)],
     earlier: Option<&EarlierRules>,
 ) {
     for group in &plan_routes(rules, read, applies_to_routing).groups {
