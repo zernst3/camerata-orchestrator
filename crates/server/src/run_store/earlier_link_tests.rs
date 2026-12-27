@@ -68,3 +68,32 @@ fn a_run_that_has_begun_takes_no_link() {
     assert!(store.record_earlier(earlier("insp-1")).is_err());
     assert_eq!(store.record().earlier, None);
 }
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_finished_inspection_has_the_link_of_its_run() {
+    use crate::inspections::InspectionKind;
+    let state = tempfile::tempdir().expect("state");
+    let _guard = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let repo = tempfile::tempdir().expect("repo");
+    let store = crate::run_store::rule_snapshot::tests::new_run(repo.path(), None, None)
+        .expect("the run is created");
+    store.record_earlier(earlier("insp-1")).expect("recorded");
+
+    let data = tempfile::tempdir().expect("data");
+    let app = crate::AppState::from_data_dir(data.path());
+    let mut report = crate::tests::client_package::inspected("acme/api", Vec::new());
+    report.provenance.audited_refs = vec![crate::onboard::AuditedRef {
+        repo: "acme/api".to_string(),
+        ..Default::default()
+    }];
+    report.run_id = Some(store.run_id());
+    let kept = |report: &crate::onboard::ScanReport| {
+        app.try_record_inspection("p", report, InspectionKind::Full)
+            .expect("written")
+            .expect("an inspection")
+    };
+    assert_eq!(kept(&report).earlier, Some(earlier("insp-1")));
+    report.run_id = None;
+    assert_eq!(kept(&report).earlier, None);
+}

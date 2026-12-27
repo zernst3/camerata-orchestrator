@@ -5,8 +5,8 @@
 //! **Parts that are off by default** (one per [`Feature`]): `governed_development`,
 //! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
 //! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates`,
-//! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database`, `parked_languages` and
-//! `inspection_after_fixes`. Each is switched on by
+//! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database`, `parked_languages`,
+//! `inspect_changed_code` and `inspection_after_fixes`. Each is switched on by
 //! `CAMERATA_FEATURE_<NAME>=true` in the environment and
 //! by nothing else: the config file is read from the folder the app was started in, which can be
 //! an inspected repository, and a repository must never switch a part on. A missing, unknown or
@@ -150,6 +150,9 @@ pub struct FeatureFlags {
     /// [`Feature::ParkedLanguages`].
     #[serde(default, skip_deserializing)]
     pub parked_languages: bool,
+    /// [`Feature::InspectChangedCode`].
+    #[serde(default, skip_deserializing)]
+    pub inspect_changed_code: bool,
     /// [`Feature::InspectionAfterFixes`].
     #[serde(default, skip_deserializing)]
     pub inspection_after_fixes: bool,
@@ -179,6 +182,7 @@ impl Default for FeatureFlags {
             compare_app_and_server: false,
             compare_app_and_database: false,
             parked_languages: false,
+            inspect_changed_code: false,
             inspection_after_fixes: false,
             rule_languages_on: Vec::new(),
         }
@@ -212,6 +216,7 @@ impl FeatureFlags {
             Feature::CompareAppAndServer => self.compare_app_and_server,
             Feature::CompareAppAndDatabase => self.compare_app_and_database,
             Feature::ParkedLanguages => self.parked_languages,
+            Feature::InspectChangedCode => self.inspect_changed_code,
             Feature::InspectionAfterFixes => self.inspection_after_fixes,
         }
     }
@@ -242,6 +247,7 @@ impl FeatureFlags {
             Feature::CompareAppAndServer => self.compare_app_and_server = on,
             Feature::CompareAppAndDatabase => self.compare_app_and_database = on,
             Feature::ParkedLanguages => self.parked_languages = on,
+            Feature::InspectChangedCode => self.inspect_changed_code = on,
             Feature::InspectionAfterFixes => self.inspection_after_fixes = on,
         }
     }

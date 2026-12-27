@@ -38,6 +38,8 @@ pub enum Feature {
     CompareAppAndDatabase,
     /// The rules of the languages of [`crate::parked_languages`] in inspections.
     ParkedLanguages,
+    /// The inspection of changed code: the reviewer reads a chosen list of files (#264).
+    InspectChangedCode,
     /// The inspection after the fixes: what was delivered is kept, and every fix gets a status
     /// (#394).
     InspectionAfterFixes,
@@ -45,7 +47,7 @@ pub enum Feature {
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 16] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -60,6 +62,7 @@ impl Feature {
         Feature::CompareAppAndServer,
         Feature::CompareAppAndDatabase,
         Feature::ParkedLanguages,
+        Feature::InspectChangedCode,
         Feature::InspectionAfterFixes,
     ];
 
@@ -80,6 +83,7 @@ impl Feature {
             Feature::CompareAppAndServer => "compare_app_and_server",
             Feature::CompareAppAndDatabase => "compare_app_and_database",
             Feature::ParkedLanguages => "parked_languages",
+            Feature::InspectChangedCode => "inspect_changed_code",
             Feature::InspectionAfterFixes => "inspection_after_fixes",
         }
     }

@@ -57,7 +57,8 @@ pub fn part_of(path: &str) -> Option<Part> {
 
 /// What the chat assistant is told about the parts that are off, or `None` when all are on. The
 /// comparisons of an app with its server and its database (#1776) are steps of an inspection and
-/// nothing a user opens, so the assistant is told nothing about them and its text stays as it was.
+/// nothing a user opens, and nothing opens the inspection of changed code (#264) yet, so the
+/// assistant is told nothing about them and its text stays as it was.
 pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     let off: Vec<String> = Feature::ALL
         .into_iter()
@@ -68,6 +69,7 @@ pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
                 Feature::CompareAppAndServer
                     | Feature::CompareAppAndDatabase
                     | Feature::ParkedLanguages
+                    | Feature::InspectChangedCode
                     // No screen yet, so the assistant's text stays as it was.
                     | Feature::InspectionAfterFixes
             )

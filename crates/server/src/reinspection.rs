@@ -6,10 +6,14 @@
 //! [`importers`] finds the files that import a changed file, which a Govern re-inspection reads
 //! too when its setting is ticked (#791). [`earlier`] is the record that links an inspection to the
 //! delivered one it continues from and [`delivered`] the frozen copy of what was delivered (#416,
-//! #417); both are described in `docs/design/inspection-after-fixes.md`.
+//! #417). [`changed`] picks the files an inspection of changed code reads (#421), as described in
+//! `docs/design/inspect-changed-code.md`.
 
 pub mod after_fixes;
+pub mod changed;
 pub mod delivered;
 pub mod diff_map;
 pub mod earlier;
 pub mod importers;
+#[cfg(test)]
+mod record_tests;

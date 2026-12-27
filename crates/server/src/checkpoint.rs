@@ -424,7 +424,8 @@ pub fn new_submit_nonce() -> String {
 // projects) cannot read each other's checkpoints.
 
 tokio::task_local! {
-    static RUN_CHECKPOINT_DIR: PathBuf;
+    /// `None` for work that keeps none although it runs inside a run.
+    static RUN_CHECKPOINT_DIR: Option<PathBuf>;
 }
 
 /// The folder of a run's stage checkpoints: `checkpoints/` inside the run's own folder, so a run
@@ -434,22 +435,31 @@ pub fn checkpoint_dir_of(run_dir: &Path) -> PathBuf {
     run_dir.join("checkpoints")
 }
 
-/// Run `fut` with the run's checkpoint folder in scope (`None` runs it with no checkpoints).
+/// Run `fut` with the run's checkpoint folder in scope. `None` leaves the folder already in scope,
+/// if any; [`with_only_run_checkpoints`] doesn't.
 pub async fn with_run_checkpoints<F: std::future::Future>(
     dir: Option<PathBuf>,
     fut: F,
 ) -> F::Output {
     match dir {
-        Some(dir) => RUN_CHECKPOINT_DIR.scope(dir, fut).await,
+        Some(dir) => RUN_CHECKPOINT_DIR.scope(Some(dir), fut).await,
         None => fut.await,
     }
+}
+
+/// Run `fut` with `dir` as its checkpoint folder, or with none at all, whatever run it is part of.
+pub async fn with_only_run_checkpoints<F: std::future::Future>(
+    dir: Option<PathBuf>,
+    fut: F,
+) -> F::Output {
+    RUN_CHECKPOINT_DIR.scope(dir, fut).await
 }
 
 /// The folder of the run in scope (the parent of its `checkpoints/` folder), or `None` outside a
 /// run. A stage that keeps a file of its own beside `run.json` writes it here.
 pub fn run_dir_in_scope() -> Option<PathBuf> {
     RUN_CHECKPOINT_DIR
-        .try_with(|dir| dir.parent().map(Path::to_path_buf))
+        .try_with(|dir| dir.as_deref()?.parent().map(Path::to_path_buf))
         .ok()
         .flatten()
 }
@@ -515,8 +525,9 @@ pub fn stage_checkpoint(stage: &str) -> Option<StageCheckpoint> {
         return None;
     }
     RUN_CHECKPOINT_DIR
-        .try_with(|dir| StageCheckpoint::new(dir, stage))
+        .try_with(|dir| Some(StageCheckpoint::new(dir.as_deref()?, stage)))
         .ok()
+        .flatten()
 }
 
 #[cfg(test)]
