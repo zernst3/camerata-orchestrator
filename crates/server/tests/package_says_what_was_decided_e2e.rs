@@ -280,7 +280,7 @@ async fn a_row_the_reviewer_edited_and_did_not_decide_has_words_of_its_own() {
         row(PLAIN_RULE, "src/untouched.rs", 4, "medium"),
     ]);
     edit(&t, "src/title.rs", "headline", "A clearer title", "clearer").await;
-    edit(&t, "src/rule.rs", "rule", WORDED_RULE, "fits better").await;
+    edit(&t, "src/rule.rs", "rule_id", WORDED_RULE, "fits better").await;
     let files = t.package().await.unwrap();
 
     for (file, reviewed, decision) in [

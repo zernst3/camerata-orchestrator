@@ -229,6 +229,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Covers | What a Fix covers: the places still to fix and, for a package upgrade, the advisories still to fix. | Fix plan; the Fix lines of the PDF; the tickets file |
 | Rule group | The rows of one rule that share one cause. A fix is made of one or more rule groups. | How problems were grouped |
 | Reported by the inspection, not individually reviewed | The inspection reported it, and no reviewer has confirmed it, ruled it out or decided it in any other way. Where only a part of a fix or a place is decided, the cell counts both parts. How many there are is on Start here. | The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; How this was done in the report; the files for tools |
+| Reviewed and edited by the reviewer, no decision made | A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way. These are counted on their own on Start here. | The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; How this was done in the report; the files for tools |
 | Mixed | Shown as Mixed, see rules: the rules of a fix were decided differently, so the Rules column and the reviewer decisions say which way each went. | The Decision so far column of Fix plan and All problems |
 | Same change in | The other fixes that are the same change in another repo: a fix is in one repo, so a change found in several is one fix for each. | Fix plan; the tickets file |
 | Task | One thing a developer needs to do. It covers one or more Fixes, sometimes in several repos. Counted once, at its highest severity. A Task is one ticket in csv/tickets.csv. | The Tasks sheet; the Tasks row on Start here; the Task column of Fix plan; the tickets file; the PDF |
@@ -307,7 +308,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Line | The line in the file, or whole file when the problem is the file itself. | Every table of problems |
 | Repo | The code repo a place is in. | Every table of problems |
 | Code seen | The lines of your code the problem was seen in. | All problems |
-| Decision so far | What a reviewer has already decided about the problem. One nobody decided reads Reported by the inspection, not individually reviewed. | Fix plan; All problems; Needs a decision; Your conventions; Dependencies |
+| Decision so far | What a reviewer has already decided about the problem. One nobody decided reads Reported by the inspection, not individually reviewed, or, when the reviewer edited it, Reviewed and edited by the reviewer, no decision made. | Fix plan; All problems; Needs a decision; Your conventions; Dependencies |
 | Why it is waiting | Why a reviewer must rule on the problem first. | Needs a decision |
 | Also found at | Other lines a Collapsed source of the same problem cited, and a note when the same credential name is also flagged elsewhere. | All problems; Your conventions |
 | Why the severity changed | Why the severity is not the one the problem was first rated at: the rule's bound that moved it, or the reason of the reviewer who changed it. | All problems; Dependencies |
