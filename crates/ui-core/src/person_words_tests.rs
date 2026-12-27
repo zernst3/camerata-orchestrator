@@ -22,12 +22,14 @@ const ROOTS: [&str; 4] = ["ui-core/src", "ui/src", "server/src", "cli/src"];
 /// literals may say sub-group, each with why. The group reviewer's reply schema names its groups
 /// `subgroups`, so its prompts say sub-group on purpose. A name here that no longer holds a retired
 /// word fails the guard, so the list cannot go stale.
-const NOT_FOR_A_PERSON: [(&str, &str); 8] = [
+const NOT_FOR_A_PERSON: [(&str, &str); 9] = [
     // A model prompt: the system prompt and its reply format.
     (
         "server/src/ai_audit/group_review.rs",
         "group_review_system_prompt",
     ),
+    // A model prompt: the form of a reply, which a second try gives the model again.
+    ("server/src/ai_audit/group_review.rs", "GROUP_FORM"),
     // A model prompt: the system prompt of the summary call over a large rule's parts.
     (
         "server/src/ai_audit/group_review.rs",
