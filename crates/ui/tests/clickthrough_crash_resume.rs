@@ -221,6 +221,9 @@ struct OnScreen {
 /// What the screen shows once it has stopped changing: the same three times, a second apart. The
 /// results follow the job by polling, so the poll after the job ended is what draws its report.
 fn settled_on_screen(stack: &Stack) -> OnScreen {
+    // Until the table has read its rows, the Queue's number is the report's own, which leaves out
+    // the rows the engine threw out. It can stay so for longer than the wait below.
+    every_row_read(stack);
     let started = Instant::now();
     let mut last = on_screen(stack);
     let mut same = 0;
@@ -279,15 +282,19 @@ fn on_screen(stack: &Stack) -> OnScreen {
     }
 }
 
-/// Press the one table's **Export CSV** and read the file the app saved: its rows, sorted.
-/// (The proposed-rules table has an Export CSV of its own, above it.)
-fn exported_rows(stack: &Stack, file: &Path) -> Vec<String> {
-    // The file holds the rows read so far, so every one of them is read first.
+fn every_row_read(stack: &Stack) {
     stack.wait_for(
         "every row read",
         "T.count('.review-shown') === 1 \
          && T.count('[data-control=\"review-feed-progress\"]') === 0",
     );
+}
+
+/// Press the one table's **Export CSV** and read the file the app saved: its rows, sorted.
+/// (The proposed-rules table has an Export CSV of its own, above it.)
+fn exported_rows(stack: &Stack, file: &Path) -> Vec<String> {
+    // The file holds the rows read so far, so every one of them is read first.
+    every_row_read(stack);
     assert!(
         stack.mark_findings_export("export-findings-csv"),
         "the findings table has an Export CSV"
