@@ -117,6 +117,10 @@ pub(crate) struct StoredPiece {
     /// recorded, so a resume knows the count is not known rather than zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problems: Option<usize>,
+    /// What the run's record says of a first attempt that was discarded before this one, so a
+    /// resume says it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded: Option<String>,
 }
 
 /// What one piece produced.
@@ -205,6 +209,9 @@ pub(super) fn estimate_usd(model: &str, lines: usize) -> f64 {
     crate::preflight::agent_finder_pricing(Some(model)).piece_usd(lines)
 }
 
+/// What the name of a call says when it belongs to the attempt after a discarded one.
+pub(super) const SECOND_ATTEMPT: &str = ", second attempt";
+
 fn is_known_output(file: &str) -> bool {
     let name = file
         .strip_prefix(super::super::room::OUT_DIR)
@@ -220,7 +227,7 @@ fn is_known_output(file: &str) -> bool {
 
 /// A file named like a problems file (a stray name too: the reader takes one that parses as a
 /// problems list, and the others are refused, so both are joined across steps the same way).
-fn is_problems_file(key: &str) -> bool {
+pub(super) fn is_problems_file(key: &str) -> bool {
     let name = key.strip_prefix(super::super::room::OUT_DIR).unwrap_or(key);
     name.starts_with("problems") && name.ends_with(".json")
 }
@@ -479,6 +486,25 @@ impl View {
 
     fn problems_need_repair(&self) -> bool {
         !self.known_unusable.is_empty() || self.output.problems_files == 0
+    }
+
+    /// Why the output of a conversation that ended well cannot be used, after its repair turn.
+    fn unusable_reason(&self) -> Option<String> {
+        if !self.known_unusable.is_empty() {
+            let names: Vec<String> = self
+                .known_unusable
+                .iter()
+                .map(|u| format!("{} {}", u.file, u.reason))
+                .collect();
+            return Some(format!(
+                "the review wrote output that could not be used, even after one request to \
+                 write it again: {}",
+                names.join("; ")
+            ));
+        }
+        (self.output.problems_files == 0).then(|| {
+            "the review wrote no problems file, even after one request to write one".to_string()
+        })
     }
 
     fn needs_rules_follow_up(&self) -> bool {
@@ -831,7 +857,7 @@ pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
     }
 }
 
-fn stop_reason(stop: &AgentStop) -> String {
+pub(super) fn stop_reason(stop: &AgentStop) -> String {
     match stop {
         AgentStop::Finished => String::new(),
         AgentStop::TurnLimit(why) => format!("the review stopped at its turn limit: {why}"),
@@ -839,6 +865,55 @@ fn stop_reason(stop: &AgentStop) -> String {
         AgentStop::Refused(why) => format!("the model refused to review this part: {why}"),
         AgentStop::Failed(why) => format!("the review failed: {why}"),
     }
+}
+
+/// The failure of a part with files its room could not serve. Every attempt at the part has it.
+const FILES_NOT_SERVED: &str = "files not served";
+
+/// Why a second attempt whose calls ended well does not count as a reviewed part. `None` when it
+/// does.
+pub(super) fn not_reviewed(
+    shared: &Shared<'_>,
+    index: usize,
+    piece: &Piece,
+    room: &Room,
+    not_served: &[NotServed],
+    checklist: &Checklist,
+    runs: &[AgentRun],
+) -> Option<String> {
+    let every_attempt = pass_name(shared, index, FILES_NOT_SERVED);
+    let why: Vec<String> = report_of(
+        shared,
+        index,
+        piece,
+        room,
+        not_served,
+        checklist,
+        runs.to_vec(),
+    )
+    .failures
+    .into_iter()
+    .filter(|f| f.pass != every_attempt)
+    .map(|f| f.reason)
+    .collect();
+    (!why.is_empty()).then(|| why.join("; "))
+}
+
+/// Why the output of a finished conversation cannot be used: the reason for a second attempt.
+pub(super) fn unusable_output(
+    shared: &Shared<'_>,
+    piece: &Piece,
+    room: &Room,
+    not_served: &[NotServed],
+    checklist: &Checklist,
+    runs: &[AgentRun],
+) -> Option<super::second_attempt::Unusable> {
+    let code = code_for(shared, piece);
+    let view = interpret(room, not_served, checklist, piece, runs, code.as_ref());
+    Some(super::second_attempt::Unusable {
+        why: view.unusable_reason()?,
+        problems: view.output.problems.len(),
+    })
 }
 
 /// Read the finished conversation into the piece's report: the findings, the checks and every
@@ -958,6 +1033,7 @@ pub(super) fn report_of(
     let stopped = runs.iter().find(|r| !r.stop.is_finished());
     let unserved_files: Vec<String> = view.coverage.not_served.keys().cloned().collect();
     let unread_files: Vec<String> = view.unread_sendable.clone();
+    let unusable = view.unusable_reason();
     // The lists of a part that was not read whole hold what was read, and say so.
     report.app_server = view.lists.map(|mut lists| {
         if stopped.is_some() {
@@ -1023,30 +1099,12 @@ pub(super) fn report_of(
             ));
         }
     } else {
-        if !view.known_unusable.is_empty() {
-            let names: Vec<String> = view
-                .known_unusable
-                .iter()
-                .map(|u| format!("{} {}", u.file, u.reason))
-                .collect();
+        if let Some(why) = unusable {
             failures.push(content_failure(
                 shared,
                 index,
                 OUTPUT_NOT_USABLE,
-                format!(
-                    "the review wrote output that could not be used, even after one request to \
-                     write it again: {}",
-                    names.join("; ")
-                ),
-                piece.files.clone(),
-            ));
-        } else if view.output.problems_files == 0 {
-            failures.push(content_failure(
-                shared,
-                index,
-                OUTPUT_NOT_USABLE,
-                "the review wrote no problems file, even after one request to write one"
-                    .to_string(),
+                why,
                 piece.files.clone(),
             ));
         }
@@ -1117,7 +1175,7 @@ pub(super) fn report_of(
         let mut failure = content_failure(
             shared,
             index,
-            "files not served",
+            FILES_NOT_SERVED,
             format!(
                 "the review room could not serve {} file(s) of this part: {}",
                 unserved_files.len(),
@@ -1283,7 +1341,9 @@ pub(super) fn not_run_report(
 }
 
 /// Run the whole conversation of one piece with the agent: the first run, then the repair turn,
-/// the send again turn and the missing rules turn, each at most once.
+/// the send again turn and the missing rules turn, each at most once. `second` is true for the
+/// attempt after a discarded one.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn converse(
     shared: &Shared<'_>,
     index: usize,
@@ -1292,20 +1352,19 @@ pub(super) async fn converse(
     not_served: &[NotServed],
     checklist: &Checklist,
     limits: &PieceLimits,
+    second: bool,
 ) -> Result<Vec<AgentRun>, anyhow::Error> {
     let mut runs: Vec<AgentRun> = Vec::new();
-    let label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
-    let first = shared
-        .run_shown(
-            &label,
-            room,
-            &super::super::brief_text::piece_brief(
-                shared.options.app_server_lists,
-                !shared.options.left_out.is_empty(),
-            ),
-            limits,
-        )
-        .await?;
+    let mut label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
+    if second {
+        label.push_str(SECOND_ATTEMPT);
+    }
+    let brief = super::super::brief_text::piece_brief(
+        shared.options.app_server_lists,
+        !shared.options.left_out.is_empty(),
+    );
+    let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
+    let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);
     runs.push(first);
     let (mut repaired, mut sent, mut asked) = (false, false, false);

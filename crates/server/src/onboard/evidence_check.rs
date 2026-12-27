@@ -32,6 +32,7 @@ use self::quote_place::FlatText;
 use crate::onboard::Finding;
 use crate::scan_ledger::EvidenceCheck;
 
+mod gap;
 mod one_statement;
 pub(crate) mod quote_place;
 

@@ -180,7 +180,7 @@ serde_json = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 # Native OS folder picker for choosing the local workspace root (the visible folder
 # where project repos are cloned). Async API integrates with the desktop event loop.
-rfd = "0.15"
+rfd = "0.17.2"
 # Auto-load a gitignored .env at the repo root so secrets (the GitHub token) don't
 # have to be exported into the shell before launching.
 dotenvy = "0.15"

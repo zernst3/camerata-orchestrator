@@ -1549,7 +1549,40 @@ fn reconcile_tool_ledger_after(
             emitted,
         );
     }
+    note_unfinished_checks(report);
     record_tools_that_ran(report, corpus);
+}
+
+/// Mark the rule of every Semgrep check that did not finish on a file
+/// ([`crate::scan_tools::unfinished_check_of`]). The tool did run, so the rows above read "ran,
+/// nothing found" for it, and a file with no answer is not a clean one. Last, as the correction
+/// above writes the rows anew. A check with no rule in the library keeps its note only.
+fn note_unfinished_checks(report: &mut crate::onboard::ScanReport) {
+    let mut open: std::collections::BTreeMap<(&'static str, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for note in &report.coverage_notes {
+        let Some((check, why)) = crate::scan_tools::unfinished_check_of(note) else {
+            continue;
+        };
+        let Some(rule) = semgrep_floor_category(&check) else {
+            continue;
+        };
+        let repos = match &note.repo {
+            Some(repo) => vec![repo.clone()],
+            None => report.repos.clone(),
+        };
+        for repo in repos {
+            let reasons = open.entry((rule, repo)).or_default();
+            if !reasons.contains(&why) {
+                reasons.push(why.clone());
+            }
+        }
+    }
+    for ((rule, repo), reasons) in open {
+        report
+            .ledger
+            .note_unfinished_check(rule, &repo, reasons.join("; "));
+    }
 }
 
 /// Write down which external tool ran on which repository, read off the rows the reconciliation has

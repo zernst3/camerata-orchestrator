@@ -174,6 +174,8 @@ pub(super) struct FakeBatch {
     fetched: Mutex<Vec<String>>,
     /// When set, every row of every batch is an error row with this text.
     error_rows: Option<String>,
+    /// Every item of a batch gets a reply that is no JSON, but the last try of a call.
+    only_the_last_try: bool,
 }
 
 impl FakeBatch {
@@ -187,6 +189,7 @@ impl FakeBatch {
             polls_on_hung: AtomicUsize::new(0),
             fetched: Mutex::new(Vec::new()),
             error_rows: None,
+            only_the_last_try: false,
         }
     }
     fn hanging(mut self) -> Self {
@@ -223,10 +226,15 @@ impl BatchApi for FakeBatch {
             items
                 .iter()
                 .map(|i| {
-                    (
-                        i.custom_id.clone(),
-                        reply_for(i.params.system.as_deref(), &item_prompt(i)),
-                    )
+                    let prompt = item_prompt(i);
+                    let refused =
+                        self.only_the_last_try && !prompt.contains("Before you answer, check");
+                    let reply = if refused {
+                        "I sorted them.".to_string()
+                    } else {
+                        reply_for(i.params.system.as_deref(), &prompt)
+                    };
+                    (i.custom_id.clone(), reply)
                 })
                 .collect(),
         );
@@ -315,6 +323,24 @@ async fn group_review_in_batch_mode_submits_through_the_batch_runner() {
         api.realtime.asked().len(),
         1,
         "and that one warm call is all that was sent in real time"
+    );
+}
+
+/// A malformed reply gets its retry and its last try in a batch run too.
+#[tokio::test(start_paused = true)]
+async fn a_malformed_reply_in_a_batch_is_asked_again_twice_and_the_last_reply_counts() {
+    let mut report = report_of(&[(SQL, 3), (SECRETS, 2)]);
+    let api = Arc::new(FakeBatch {
+        only_the_last_try: true,
+        ..FakeBatch::new()
+    });
+    let outcome = run(&mut report, &seam(&api), true, None).await;
+    assert_eq!((outcome.rules_reviewed, outcome.rules_failed), (2, 0));
+    assert!(report.failed_passes.is_empty());
+    assert_eq!(
+        (api.batch_count(), api.items_sent()),
+        (3, 3),
+        "the call, its retry and its last try, each one item of a batch"
     );
 }
 

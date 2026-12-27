@@ -15,6 +15,7 @@ mod joints;
 mod piece;
 mod plan;
 mod rating;
+mod second_attempt;
 #[cfg(test)]
 mod tests;
 
@@ -27,11 +28,11 @@ use super::checklist;
 use super::coverage::PieceCoverage;
 use super::pieces::{plan_pieces, units_for, TARGET_BYTES};
 use super::reply::{
-    Problem, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_RULES_CAPTURE,
-    FINDER_SURE_CAPTURE,
+    Problem, FINDER_NAMED_FAULT_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_RULES_CAPTURE, FINDER_SURE_CAPTURE,
 };
 use super::room::Room;
-use super::{Piece, PieceAgent};
+use super::{AgentRun, Piece, PieceAgent};
 use crate::ai_audit::{FailedPass, FailureClass, RuleRecommendation, UsageMeter};
 use crate::checkpoint::AbsorbedLine;
 use crate::cost_cap::RunControls;
@@ -41,11 +42,12 @@ use crate::scan_ledger::{ScanLedger, StageAccounting, StageSample};
 use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
-use camerata_api_types::audit::RuleConvention;
+use camerata_api_types::audit::{DeviationKind, FindingKind, RuleConvention};
 use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
+use second_attempt::{After, Discarded, Next};
 
 /// Settings of one finder run that are not on [`RunControls`].
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +71,10 @@ pub struct FinderOptions {
     pub rule_index: bool,
     /// Whether the agents also list the calls and the addresses of their part (#1776).
     pub app_server_lists: bool,
+    /// The day the inspection started, in UTC, which the briefs name. A resumed run has the day of
+    /// its first start ([`crate::run_store::inspection_date::start_day_in_scope`]). `None` names
+    /// no day.
+    pub start_day: Option<chrono::NaiveDate>,
     /// The files the repository holds that no room shows, by name.
     pub left_out: LeftOutNames,
 }
@@ -85,6 +91,7 @@ impl FinderOptions {
             backend: "api".to_string(),
             rule_index: false,
             app_server_lists: false,
+            start_day: None,
             left_out: LeftOutNames::default(),
         }
     }
@@ -485,6 +492,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 &list,
                 stored.runs,
             );
+            report.notes.extend(stored.discarded);
             report.replayed = true;
             report
         }
@@ -509,7 +517,20 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             report
         }
         Work::Fresh(_) => {
-            let _permit = match shared.meter {
+            let not_run = |m: &UsageMeter| {
+                m.record_not_run(crate::cost_cap::NotRunPass {
+                    repo: shared.repo.to_string(),
+                    group: "agent finder".to_string(),
+                    chunk: index + 1,
+                    n_chunks: shared.n_pieces,
+                    rule_batch: 1,
+                    n_rule_batches: 1,
+                    rule_ids: list.rule_ids().iter().map(|r| (*r).to_string()).collect(),
+                    files: piece.files.clone(),
+                    class: FailureClass::SpendLimit,
+                });
+            };
+            let mut permit = match shared.meter {
                 Some(m) => match if m.projection_stops_piece() {
                     // The projected total is over the approved amount: the spend limit's own
                     // stop, with its own reason (see `crate::cost_checkpoint`).
@@ -519,17 +540,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 } {
                     Ok(p) => Some(p),
                     Err(crate::ai_audit::CapReached) => {
-                        m.record_not_run(crate::cost_cap::NotRunPass {
-                            repo: shared.repo.to_string(),
-                            group: "agent finder".to_string(),
-                            chunk: index + 1,
-                            n_chunks: shared.n_pieces,
-                            rule_batch: 1,
-                            n_rule_batches: 1,
-                            rule_ids: list.rule_ids().iter().map(|r| (*r).to_string()).collect(),
-                            files: piece.files.clone(),
-                            class: FailureClass::SpendLimit,
-                        });
+                        not_run(m);
                         return piece::not_run_report(
                             shared,
                             index,
@@ -548,27 +559,119 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 read_pages,
                 piece::estimate_usd(&shared.options.model, lines),
             );
-            let runs =
-                match piece::converse(shared, index, &piece, &room, &not_served, &list, &limits)
-                    .await
-                {
-                    Ok(runs) => runs,
-                    Err(e) => {
-                        if let Some(m) = shared.meter {
-                            m.record_failed(Stage::Finder, &e);
+            let mut runs = piece::converse(
+                shared,
+                index,
+                &piece,
+                &room,
+                &not_served,
+                &list,
+                &limits,
+                false,
+            )
+            .await;
+            let mut room = room;
+            let mut discarded: Option<Discarded> = None;
+            let unusable = |room: &Room, runs: &[AgentRun]| {
+                piece::unusable_output(shared, &piece, room, &not_served, &list, runs)
+            };
+            // The first attempt as the failed part it is, when no second one replaced it. Its
+            // turns are recorded as wasted already.
+            let first_stands = |room: &Room, runs: Vec<AgentRun>, after: &After| {
+                let mut report =
+                    piece::report_of(shared, index, &piece, room, &not_served, &list, runs);
+                after.add_to(shared, &mut report.failures);
+                report
+            };
+            let first = runs.as_deref().unwrap_or_default();
+            let next = second_attempt::next(shared, first, &mut permit, true, |runs| {
+                unusable(&room, runs)
+            });
+            match next.await {
+                Next::Keep => {}
+                Next::Again(first) => {
+                    let first_room = room;
+                    room = first_room.fresh();
+                    let second = piece::converse(
+                        shared,
+                        index,
+                        &piece,
+                        &room,
+                        &not_served,
+                        &list,
+                        &limits,
+                        true,
+                    )
+                    .await;
+                    let first_runs = std::mem::replace(&mut runs, second);
+                    if first.may_stand {
+                        let after = second_attempt::outcome(shared, &runs, |runs| {
+                            piece::not_reviewed(
+                                shared,
+                                index,
+                                &piece,
+                                &room,
+                                &not_served,
+                                &list,
+                                runs,
+                            )
+                        });
+                        if let Some(after) = after {
+                            let first_runs = first_runs.unwrap_or_default();
+                            return first_stands(&first_room, first_runs, &after);
                         }
-                        return piece::unstarted_report(
-                            shared,
-                            index,
-                            &piece,
-                            &list,
-                            crate::ai_audit::classify_pass_error(&e),
-                            e.to_string(),
-                            camerata_llm::failure::attempts_of(&e),
-                        );
                     }
-                };
-            let report = piece::report_of(shared, index, &piece, &room, &not_served, &list, runs);
+                    discarded = Some(first);
+                }
+                Next::Stopped(first, refused) if first.may_stand => {
+                    let after = After::NotStarted(refused.cause);
+                    return first_stands(&room, runs.unwrap_or_default(), &after);
+                }
+                Next::Stopped(first, refused) => {
+                    if let Some(m) = shared.meter.filter(|_| !refused.by_operator) {
+                        not_run(m);
+                    }
+                    let mut report = piece::unstarted_report(
+                        shared,
+                        index,
+                        &piece,
+                        &list,
+                        refused.class,
+                        refused.reason(),
+                        Vec::new(),
+                    );
+                    first.add_to(&mut report.failures);
+                    return report;
+                }
+            }
+            let mut report = match runs {
+                Ok(runs) => {
+                    piece::report_of(shared, index, &piece, &room, &not_served, &list, runs)
+                }
+                Err(e) => {
+                    if let Some(m) = shared.meter {
+                        m.record_failed(Stage::Finder, &e);
+                    }
+                    let mut report = piece::unstarted_report(
+                        shared,
+                        index,
+                        &piece,
+                        &list,
+                        crate::ai_audit::classify_pass_error(&e),
+                        e.to_string(),
+                        camerata_llm::failure::attempts_of(&e),
+                    );
+                    if let Some(d) = &discarded {
+                        d.add_to(&mut report.failures);
+                    }
+                    return report;
+                }
+            };
+            let note = discarded.as_ref().map(|d| d.note(&piece.key));
+            report.notes.extend(note.clone());
+            if let Some(d) = &discarded {
+                d.add_to(&mut report.failures);
+            }
             if report.failures.is_empty() {
                 if let Some(m) = shared.meter {
                     let cost: f64 = report.usage.iter().filter_map(|u| u.cost_usd).sum();
@@ -580,6 +683,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 if let Ok(text) = serde_json::to_string(&StoredPiece {
                     runs: report.runs.clone(),
                     problems: Some(report.problems.len()),
+                    discarded: note,
                 }) {
                     store(
                         shared,
@@ -623,13 +727,17 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
 
 /// Whether a finder row keyed to `rule` is not a departure from the rule's standard, so it does
 /// not belong under the rule (convention model design, A1). A rule with no record keeps its
-/// rows, and so does a rule whose standard is its own named defect.
+/// rows, and so does a rule whose standard is its own named defect. A fault that the rule's own
+/// text names stays as well ([`mark_named_faults`]).
 fn leaves_rule(
     f: &Finding,
     rule: &str,
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
 ) -> bool {
+    if crate::conventions::is_named_fault_of(f, rule) {
+        return false;
+    }
     let Some(c) = records
         .iter()
         .find(|c| c.rule_id.eq_ignore_ascii_case(rule))
@@ -660,6 +768,182 @@ fn follows_accepted_way(f: &Finding, c: &RuleConvention) -> bool {
         != camerata_api_types::audit::PlaceStatus::Departs
 }
 
+/// The id of a problem that belongs under no rule, from its own label.
+fn made_up_id(label: &str) -> String {
+    let label = crate::ai_audit::digest_parse::normalize_model_rule_label(label);
+    let name = if label.is_empty() {
+        "ARCHITECTURE"
+    } else {
+        &label
+    };
+    format!("{MADE_UP_MARK}{name}")
+}
+
+/// The rules `f` was cited to, in the order in which it may be keyed to them: its own first.
+fn cited_rules(f: &Finding) -> Vec<String> {
+    let listed = f.captures.get(FINDER_RULES_CAPTURE);
+    let mut rules = vec![f.rule_id.to_ascii_uppercase()];
+    for rule in listed.into_iter().flat_map(|c| c.split(',')) {
+        let rule = rule.trim().to_ascii_uppercase();
+        if !rule.is_empty() && !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+/// Whether the place of `f` departs from the standard of `rule`. Filed there it is a deviation, unless
+/// it reports a fault: see [`crate::conventions::tag`].
+fn departs_from(
+    f: &Finding,
+    rule: &str,
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+) -> bool {
+    use crate::conventions::{is_named_fault_of, row_status, usable_standard};
+    !is_named_fault_of(f, rule)
+        // `row_status` alone says that a row under a rule judged by its own standard departs, also
+        // where the agent listed the place under that standard.
+        && !leaves_rule(f, rule, records, open_choices)
+        && record_of(rule, records).is_some_and(|c| {
+            usable_standard(c).is_some()
+                && row_status(c, &c.standard, f) == camerata_api_types::audit::PlaceStatus::Departs
+        })
+}
+
+/// How severe `f` ends up under `rule`, 0 for critical: what the words in it and the rule's bounds
+/// make of its own severity. The severity of a deviation stops at the rule's ceiling for one, which is
+/// medium unless the rule says otherwise.
+fn rank_under(f: &Finding, rule: &str, as_deviation: bool, corpus: &camerata_rules::RuleSet) -> u8 {
+    let mut row = f.clone();
+    row.rule_id = rule.to_string();
+    let is_deviation = as_deviation && !crate::ai_audit::is_objective_fault_row(&row);
+    if is_deviation {
+        row.kind = Some(FindingKind::Deviation(DeviationKind {
+            deviating_sites: 1,
+            assessed_sites: None,
+            convention_option_id: None,
+            convention_label: String::new(),
+            standard_source: None,
+            differs_from_default: None,
+            following_sites: None,
+        }));
+    }
+    let rated = crate::ai_audit::apply_severity_ceiling_rules(
+        crate::ai_audit::apply_severity_calibration_rules(vec![row]),
+    );
+    rated.first().map_or(u8::MAX, |row| {
+        severity_rank(&crate::severity_bounds::bounded_severity(row, Some(corpus)))
+    })
+}
+
+/// Mark each problem that reports a fault of a rule with several accepted ways, and not the use of
+/// a way, so that it stays under the rule and is no deviation ([`FINDER_NAMED_FAULT_CAPTURE`]).
+/// Both sides have to say so:
+///
+/// - the agent: it cited the rule, which it does only for a problem that breaks it, and it did not
+///   say that the place only uses another accepted way;
+/// - the rule: its own text names a fault ([`crate::choice_rules::names_a_fault`]), or the place
+///   uses a way that the rule calls always wrong. When neither holds, the problem still has to carry
+///   the rule's id as its label and stand at a place that the agent listed under no way: code that
+///   needs one of the ways and uses none.
+///
+/// Whether the place departs from the standard is another question and decides nothing here: a named
+/// fault at a departing place is as severe as one anywhere else. Two things come first:
+///
+/// - a problem that also breaks another rule it was cited to belongs under that one and is not
+///   marked. At a departing place, where it would otherwise stay under this rule as a deviation, it
+///   is moved there, unless it would be less severe there than here;
+/// - a problem that would end up less severe under the rule than without it is not marked.
+///
+/// Runs before [`rekey_non_departing`]; `findings` and `problems` are in the same order.
+fn mark_named_faults(
+    findings: &mut [Finding],
+    problems: &[Problem],
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+    corpus: &camerata_rules::RuleSet,
+    adopted: &HashSet<String>,
+) {
+    if findings.len() != problems.len() {
+        return;
+    }
+    for (f, p) in findings.iter_mut().zip(problems) {
+        if p.only_another_way
+            || !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
+            || crate::engine_discard::is_discarded(f)
+        {
+            continue;
+        }
+        let label = p.label.trim().to_ascii_uppercase();
+        let cited = cited_rules(f);
+        for rule in &cited {
+            let departs = departs_from(f, rule, records, open_choices);
+            if !departs && !leaves_rule(f, rule, records, open_choices) {
+                break;
+            }
+            let of_another_rule = label != *rule && adopted.contains(&label);
+            let is_named = corpus
+                .get_by_id(rule)
+                .is_some_and(crate::choice_rules::names_a_fault);
+            let uses_no_way = label == *rule && uses_no_way(f, rule, departs, records);
+            let is_wrong = record_of(rule, records)
+                .is_some_and(|c| crate::conventions::is_at_a_wrong_way(f, c));
+            let is_fault = open_choices.contains(rule) && (is_named || is_wrong || uses_no_way);
+            // Where the problem goes when it leaves this rule ([`rekey_non_departing`]).
+            let next = cited
+                .iter()
+                .filter(|r| *r != rule && adopted.contains(*r))
+                .find(|r| !leaves_rule(f, r, records, open_choices));
+            let fits_next = next.filter(|r| !departs_from(f, r, records, open_choices));
+            if let (true, Some(other)) = (is_fault, fits_next) {
+                if !departs {
+                    break;
+                }
+                let here = rank_under(f, rule, of_another_rule, corpus);
+                if rank_under(f, other, false, corpus) <= here {
+                    f.also_matches.retain(|r| r != other);
+                    f.also_matches.push(rule.clone());
+                    f.rule_id = other.clone();
+                    break;
+                }
+            }
+            if is_fault && !of_another_rule {
+                let without = match next {
+                    _ if departs => rank_under(f, rule, true, corpus),
+                    Some(other) => rank_under(f, other, true, corpus),
+                    None => rank_under(f, &made_up_id(&p.label), false, corpus),
+                };
+                if rank_under(f, rule, false, corpus) <= without {
+                    f.captures
+                        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                    break;
+                }
+            }
+            if departs {
+                break;
+            }
+        }
+    }
+}
+
+/// Whether the agent listed the place of `f` under no way of `rule`. At a place that departs from
+/// the standard the ways are read apart: [`follows_accepted_way`] says no there.
+fn uses_no_way(f: &Finding, rule: &str, departs: bool, records: &[RuleConvention]) -> bool {
+    if !departs {
+        return !under_accepted_way(f, rule, records);
+    }
+    record_of(rule, records).is_some_and(|c| {
+        crate::conventions::option_of_row(f, c).1 == camerata_api_types::audit::OptionBasis::Unknown
+    })
+}
+
+fn record_of<'a>(rule: &str, records: &'a [RuleConvention]) -> Option<&'a RuleConvention> {
+    records
+        .iter()
+        .find(|c| c.rule_id.eq_ignore_ascii_case(rule))
+}
+
 /// Move each agent problem that is not a departure from the standard of the rule it is keyed to
 /// off that rule: to the next rule it was cited to that it belongs under, else to the `AI-` id of
 /// its own label. A problem the agent found on its own judgment is never thrown out. The one
@@ -674,7 +958,7 @@ fn rekey_non_departing(
     adopted: &HashSet<String>,
 ) -> usize {
     let mut refused = 0;
-    if findings.len() != problems.len() || records.is_empty() {
+    if findings.len() != problems.len() {
         return refused;
     }
     for (f, p) in findings.iter_mut().zip(problems) {
@@ -686,8 +970,10 @@ fn rekey_non_departing(
         let rule = f.rule_id.to_ascii_uppercase();
         if !leaves_rule(f, &rule, records, open_choices) {
             // The agent said that the place only uses another way, and the places it listed do not
-            // say so.
-            if p.only_another_way && open_choices.contains(&rule) {
+            // say so. A problem under a name of its own was cited to no rule, so nothing can say so.
+            let is_choice = open_choices.contains(&rule)
+                || (crate::rule_fit::names_no_library_rule(&rule) && !open_choices.is_empty());
+            if p.only_another_way && is_choice {
                 hold_choice(f);
             }
             continue;
@@ -714,15 +1000,7 @@ fn rekey_non_departing(
                     ChoiceVerdict::Hold => hold_choice(f),
                     ChoiceVerdict::Keep => {}
                 }
-                let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
-                f.rule_id = format!(
-                    "{MADE_UP_MARK}{}",
-                    if label.is_empty() {
-                        "ARCHITECTURE"
-                    } else {
-                        &label
-                    }
-                );
+                f.rule_id = made_up_id(&p.label);
             }
         }
         let keep: Vec<String> = f
@@ -1060,8 +1338,26 @@ pub async fn find_repo(
         let stored = stored_lines
             .get(&key)
             .and_then(|l| serde_json::from_str::<StoredPiece>(&l.text).ok());
+        let mut discarded: Option<Discarded> = None;
+        // Why the first attempt stands although its output cannot all be read. Its turns are
+        // recorded as wasted already.
+        let mut after: Option<After> = None;
+        let unusable =
+            |runs: &[AgentRun]| joints::unusable_output(&shared, &input, runs, &adopted_all);
+        // A stored call that an earlier version took as complete and that has no list of problems
+        // is asked again: replayed, it would leave every resume incomplete.
+        let stored = stored.filter(|s| {
+            let sound = unusable(&s.runs).is_none();
+            if let Some(m) = meter.filter(|_| !sound) {
+                for usage in s.runs.iter().flat_map(|r| &r.usage) {
+                    m.record_resumed(Stage::Finder, &piece::response_of(options, usage));
+                }
+            }
+            sound
+        });
         let (runs, replayed) = match stored {
             Some(s) => {
+                extras.notes.extend(s.discarded);
                 if let Some(m) = meter {
                     for run in &s.runs {
                         for usage in &run.usage {
@@ -1107,10 +1403,47 @@ pub async fn find_repo(
                         });
                         (Ok(Vec::new()), false)
                     }
-                    Ok(_permit) => (
-                        joints::run_joints(&shared, &input, &adopted_all).await,
-                        false,
-                    ),
+                    Ok(mut permit) => {
+                        let mut runs = joints::run_joints(&shared, &input, false).await;
+                        let first = runs.as_deref().unwrap_or_default();
+                        let next =
+                            second_attempt::next(&shared, first, &mut permit, false, unusable);
+                        match next.await {
+                            Next::Keep => {}
+                            Next::Again(first) => {
+                                let second = joints::run_joints(&shared, &input, true).await;
+                                if first.may_stand {
+                                    after = second_attempt::outcome(&shared, &second, |runs| {
+                                        unusable(runs).map(|u| u.why)
+                                    });
+                                }
+                                if after.is_none() {
+                                    runs = second;
+                                    discarded = Some(first);
+                                }
+                            }
+                            Next::Stopped(first, refused) if first.may_stand => {
+                                after = Some(After::NotStarted(refused.cause));
+                            }
+                            Next::Stopped(first, refused) => {
+                                failed.push(FailedPass {
+                                    repo: repo.to_string(),
+                                    pass: "agent finder, joints between parts".to_string(),
+                                    reason: refused.reason(),
+                                    files_not_reviewed: 0,
+                                    class: refused.class,
+                                    files: Vec::new(),
+                                    attempts: Vec::new(),
+                                    scope_note: false,
+                                });
+                                if let Some(last) = failed.last_mut() {
+                                    first.add_to(std::slice::from_mut(last));
+                                }
+                                runs = Ok(Vec::new());
+                            }
+                        }
+                        (runs, false)
+                    }
                 }
             }
         };
@@ -1130,6 +1463,16 @@ pub async fn find_repo(
                 let mut jr = joints::report_of(&shared, &input, runs, &adopted_all);
                 jr.replayed = replayed;
                 let clean = jr.failures.is_empty();
+                let note = discarded
+                    .as_ref()
+                    .map(|d| d.note("the joints between the parts"));
+                extras.notes.extend(note.clone());
+                if let Some(d) = &discarded {
+                    d.add_to(&mut jr.failures);
+                }
+                if let Some(after) = &after {
+                    after.add_to(&shared, &mut jr.failures);
+                }
                 failed.append(&mut jr.failures);
                 extras.notes.append(&mut jr.notes);
                 joints_findings = std::mem::take(&mut jr.findings);
@@ -1141,10 +1484,11 @@ pub async fn find_repo(
                         if let Ok(text) = serde_json::to_string(&StoredPiece {
                             runs: jr.runs.clone(),
                             problems: Some(joints_problems.len()),
+                            discarded: note,
                         }) {
                             store(&shared, &checkpoint_line(options, key, &jr.usage, text));
                         }
-                    } else if let Some(m) = meter {
+                    } else if let Some(m) = meter.filter(|_| after.is_none()) {
                         for usage in &jr.usage {
                             m.record_wasted(Stage::Finder, &piece::response_of(options, usage));
                         }
@@ -1171,6 +1515,9 @@ pub async fn find_repo(
                     attempts: camerata_llm::failure::attempts_of(&e),
                     scope_note: false,
                 });
+                if let (Some(d), Some(last)) = (&discarded, failed.last_mut()) {
+                    d.add_to(std::slice::from_mut(last));
+                }
                 unresolved = joints::unresolved_findings(
                     repo,
                     &input.leads,
@@ -1255,6 +1602,14 @@ pub async fn find_repo(
     // only calls an accepted way of a choice rule wrong: it is refused, marked and counted.
     let mut refused_problems = 0usize;
     for r in &mut reports {
+        mark_named_faults(
+            &mut r.findings,
+            &r.problems,
+            &conv.records,
+            &conv.open_choices,
+            corpus,
+            &adopted_all,
+        );
         refused_problems += rekey_non_departing(
             &mut r.findings,
             &r.problems,
@@ -1263,6 +1618,14 @@ pub async fn find_repo(
             &adopted_all,
         );
     }
+    mark_named_faults(
+        &mut joints_findings,
+        &joints_problems,
+        &conv.records,
+        &conv.open_choices,
+        corpus,
+        &adopted_all,
+    );
     refused_problems += rekey_non_departing(
         &mut joints_findings,
         &joints_problems,
@@ -1476,6 +1839,18 @@ pub async fn find_repo(
     let mut observed =
         crate::ai_audit::conventions_observed_findings(repo, &verified, &recs, &alternatives);
     crate::conventions::complete_observed_rows(&mut observed, &extras.conventions);
+    let mixes = conventions::mixes_of_accepted_ways(&extras.conventions, &verified, corpus);
+    observed.retain(|f| {
+        !mixes
+            .iter()
+            .any(|m| m.rule_id.eq_ignore_ascii_case(&f.rule_id))
+            && !extras.conventions.iter().any(|c| {
+                c.rule_id.eq_ignore_ascii_case(&f.rule_id)
+                    && crate::conventions::has_departing_finder_row(c, &verified)
+            })
+    });
+    let mut unsettled = crate::ai_audit::no_convention_findings(repo, &recs);
+    unsettled.extend(crate::ai_audit::no_convention_findings(repo, &mixes));
     let mut skipped_rules: Vec<(String, String)> = Vec::new();
     {
         let plan =
@@ -1485,10 +1860,7 @@ pub async fn find_repo(
     }
     for (stage, new_rows) in [
         ("convention-observed-emission", observed),
-        (
-            "no-convention-emission",
-            crate::ai_audit::no_convention_findings(repo, &recs),
-        ),
+        ("no-convention-emission", unsettled),
         (
             "not-assessed-emission",
             crate::ai_audit::not_assessed_findings(repo, &skipped_rules),
@@ -1965,6 +2337,7 @@ fn options_for(
         },
         rule_index: controls.review.finder_rule_index,
         app_server_lists: controls.compares_app_and_server(),
+        start_day: crate::run_store::inspection_date::start_day_in_scope(),
         left_out: LeftOutNames::default(),
     }
 }

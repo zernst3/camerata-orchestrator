@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use super::super::reply::{self, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
-use super::piece::{meter_turns, response_of, stop_class, Shared, StoredPiece};
+use super::piece::{meter_turns, response_of, stop_class, Shared, StoredPiece, SECOND_ATTEMPT};
+use super::second_attempt::{self, Discarded, Next};
 use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass, UsageMeter};
 use crate::cost_cap::RunControls;
 use crate::onboard::Finding;
@@ -115,10 +116,13 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             run.meter
                 .record_resumed(Stage::Finder, &response_of(&options, usage));
         }
+        if let Some(note) = stored.discarded {
+            run.meter.record_note(note);
+        }
         return done(room, stored.runs);
     }
 
-    let Ok(_permit) = run.meter.admit().await else {
+    let Ok(permit) = run.meter.admit().await else {
         let why = if run.meter.outage_stopped() {
             format!("the run stopped because {}", run.meter.stop_phrase())
         } else {
@@ -176,7 +180,33 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         halves: HashSet::new(),
         activity: super::FINDER_ACTIVITY.try_with(Clone::clone).ok(),
     };
-    let runs = match converse(&shared, &room, look).await {
+    let mut permit = Some(permit);
+    let mut room = room;
+    let mut discarded: Option<Discarded> = None;
+    let mut runs = converse(&shared, &room, look, false).await;
+    let first = runs.as_deref().unwrap_or_default();
+    match second_attempt::next(&shared, first, &mut permit, false, |_| None).await {
+        Next::Keep => {}
+        Next::Again(first) => {
+            room = room.fresh();
+            runs = converse(&shared, &room, look, true).await;
+            discarded = Some(first);
+        }
+        Next::Stopped(first, refused) => {
+            let mut pass = failed_pass(refused.reason(), refused.class, Vec::new());
+            first.add_to(std::slice::from_mut(&mut pass));
+            return Looked::Failed(pass);
+        }
+    }
+    let failed_pass = |reason, class, attempts| {
+        let mut pass = failed_pass(reason, class, attempts);
+        if let Some(d) = &discarded {
+            d.add_to(std::slice::from_mut(&mut pass));
+        }
+        pass
+    };
+    let failed = |reason, class, attempts| Looked::Failed(failed_pass(reason, class, attempts));
+    let runs = match runs {
         Ok(runs) => runs,
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
@@ -184,6 +214,12 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             return failed(e.to_string(), class, attempt(&e.to_string()));
         }
     };
+    let note = discarded
+        .as_ref()
+        .map(|d| d.note(&format!("the app compared with {}", look.step.with)));
+    if let Some(note) = &note {
+        run.meter.record_note(note.clone());
+    }
     let usage: Vec<super::super::TurnUsage> =
         runs.iter().flat_map(|r| r.usage.iter().cloned()).collect();
     if let Some(at) = runs.iter().position(|r| !r.stop.is_finished()) {
@@ -218,6 +254,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let stored = StoredPiece {
         runs,
         problems: None,
+        discarded: note,
     };
     if let (Some(cp), Ok(text)) = (checkpoint, serde_json::to_string(&stored)) {
         if let Err(e) = cp.record_absorbed(&super::checkpoint_line(&options, key, &usage, text)) {
@@ -236,9 +273,14 @@ async fn converse(
     shared: &Shared<'_>,
     room: &Room,
     look: &Look<'_>,
+    second: bool,
 ) -> anyhow::Result<Vec<AgentRun>> {
     let limits = PieceLimits::for_piece(5 * look.questions, 1.0);
-    let stage = format!("Finder, the app compared with {}", look.step.with);
+    let stage = format!(
+        "Finder, the app compared with {}{}",
+        look.step.with,
+        if second { SECOND_ATTEMPT } else { "" }
+    );
     let brief = look.step.brief;
     let brief = format!("{brief}\n\nThe questions are in {SHEET_PATH}.");
     let first = shared.run_shown(&stage, room, &brief, &limits).await?;

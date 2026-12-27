@@ -784,6 +784,31 @@ async fn an_unusable_reply_is_a_disclosed_failed_part_not_a_silent_gap() {
 
 // ── What WO7 wraps: the batch-shaped interface over the same sites ─────────────────────────
 
+/// One malformed reply about one site must not leave the whole run incomplete.
+#[tokio::test]
+async fn a_malformed_verdict_is_asked_for_once_more_and_no_part_fails() {
+    let sites = || vec![site("a.rs", 1), site("b.rs", 2)];
+    let bad_until = |tries: usize| {
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        Scripted::new(move |req| {
+            let about_b = req.prompt.contains("b.rs");
+            let bad = about_b && asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < tries;
+            Ok(response(if bad { r#"{"severity":"high"}"# } else { GOOD }))
+        })
+    };
+    let llm = bad_until(1);
+    let (out, failed) = run(&llm, sites(), &[]).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(out.iter().all(|f| f.effort.as_deref() == Some("low")));
+    assert_eq!(llm.requests().len(), 3, "two sites and one retry");
+
+    // Twice is a failed part, as before, and nothing more is sent.
+    let llm = bad_until(9);
+    let (_, failed) = run(&llm, sites(), &[]).await;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(llm.requests().len(), 3);
+}
+
 #[test]
 fn the_sites_expose_one_request_each_for_the_batch_runner() {
     let files = vec![numbered_file("a.rs", 10), numbered_file("b.rs", 10)];
@@ -812,7 +837,8 @@ fn the_sites_expose_one_request_each_for_the_batch_runner() {
         .expect_err("not a verdict");
     assert!(!rejected.truncated);
     assert!(!rejected.reason.is_empty());
-    // A reply cut off at the output limit is retried once with a larger cap; any other is not.
+    // A reply cut off at the output limit is retried once with a larger cap; any other with the
+    // reason and the form, one time.
     let mut cut = response(r#"{"severity":"high","real":"y"#);
     cut.truncated = true;
     let rejected_cut = items.absorb(2, &cut).expect_err("cut off");
@@ -821,9 +847,19 @@ fn the_sites_expose_one_request_each_for_the_batch_runner() {
         .retry(2, &rejected_cut)
         .expect("a retry for a cut-off reply");
     assert!(retry.max_tokens > requests[2].1.max_tokens);
+    let again = items.retry(1, &rejected).expect("a retry that says why");
+    let note = again
+        .prompt
+        .strip_prefix(requests[1].1.prompt.as_str())
+        .expect("the same request, with a note at its end");
+    let system = verify_system_prompt();
+    let form = system
+        .lines()
+        .find(|l| l.starts_with("{\"severity\""))
+        .expect("the form in the system prompt");
     assert!(
-        items.retry(1, &rejected).is_none(),
-        "no retry for an unusable reply"
+        note.contains(&rejected.reason) && note.contains(form),
+        "{note}"
     );
 
     let out = items.into_findings();

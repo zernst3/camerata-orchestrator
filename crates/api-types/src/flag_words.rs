@@ -40,6 +40,7 @@ pub fn flag_words(flag: &str) -> String {
         "placeholder_wording" => "The text starts with a stand-in word".to_string(),
         "placeholder_finding_phrase" => "The explanation calls the finding a stand-in".to_string(),
         "summary_count_mismatch" => count_mismatch(rest),
+        "read_in_part" => read_in_part(rest),
         "summary_omits_member" => with_reason(
             "The summary does not name a place that differs",
             place(rest),
@@ -82,6 +83,31 @@ fn count_mismatch(rest: &str) -> String {
             rest,
         ),
     }
+}
+
+/// The group review's answer about a rule was read only in part. `rest` is how many places it then
+/// says nothing usable about, and after a colon the places the lost remarks were about.
+fn read_in_part(rest: &str) -> String {
+    let (kept, places) = split(rest);
+    let stay = match kept {
+        "" | "0" => None,
+        "1" => Some("1 place stays as it was grouped before".to_string()),
+        n => Some(format!("{n} places stay as they were grouped before")),
+    };
+    let lost = (!places.is_empty()).then(|| {
+        let remarks = if places.contains(", ") || places.contains(" and ") {
+            "remarks are"
+        } else {
+            "a remark is"
+        };
+        format!("{remarks} missing about {places}")
+    });
+    let what = match (stay, lost) {
+        (Some(stay), Some(lost)) => format!("{stay}, and {lost}"),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => "some of what it said is missing".to_string(),
+    };
+    format!("The group review of this rule could be read only in part: {what}")
 }
 
 /// The file of a site key (`repo NUL path NUL fingerprint NUL ordinal`), else the text itself.
@@ -131,6 +157,36 @@ mod tests {
             (
                 "summary_omits_member:acme/app\u{0}src/a.rs\u{0}0123456789abcdef\u{0}0",
                 "The summary does not name a place that differs: src/a.rs",
+            ),
+            (
+                "read_in_part:3",
+                "The group review of this rule could be read only in part: 3 places stay as they \
+                 were grouped before",
+            ),
+            (
+                "read_in_part:1",
+                "The group review of this rule could be read only in part: 1 place stays as it was \
+                 grouped before",
+            ),
+            (
+                "read_in_part:0:src/a.rs:14, src/b.rs",
+                "The group review of this rule could be read only in part: remarks are missing \
+                 about src/a.rs:14, src/b.rs",
+            ),
+            (
+                "read_in_part:0:src/a.rs:14 and 3 others",
+                "The group review of this rule could be read only in part: remarks are missing \
+                 about src/a.rs:14 and 3 others",
+            ),
+            (
+                "read_in_part:3:src/a.rs:14",
+                "The group review of this rule could be read only in part: 3 places stay as they \
+                 were grouped before, and a remark is missing about src/a.rs:14",
+            ),
+            (
+                "read_in_part:0",
+                "The group review of this rule could be read only in part: some of what it said \
+                 is missing",
             ),
             (
                 "precondition_added",

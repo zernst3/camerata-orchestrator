@@ -142,6 +142,15 @@ pub fn triaged(rows: Vec<Finding>) -> Triaged {
 
 /// [`triaged`], with the report changed by `change` before it is saved.
 pub fn triaged_with(rows: Vec<Finding>, change: impl FnOnce(&mut ScanReport)) -> Triaged {
+    triaged_beside(&[], rows, change)
+}
+
+/// [`triaged_with`] for a project that holds the repositories `others` too, which have no row.
+pub fn triaged_beside(
+    others: &[&str],
+    rows: Vec<Finding>,
+    change: impl FnOnce(&mut ScanReport),
+) -> Triaged {
     let data = tempfile::tempdir().unwrap();
     let clone = tempfile::tempdir().unwrap();
     let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -167,15 +176,16 @@ pub fn triaged_with(rows: Vec<Finding>, change: impl FnOnce(&mut ScanReport)) ->
         .collect();
     let sha = camerata_server::test_git::init_repo(clone.path(), &listed);
 
+    let repos: Vec<String> = std::iter::once(&REPO)
+        .chain(others)
+        .map(ToString::to_string)
+        .collect();
     let state = AppState::from_data_dir(data.path());
-    let project = state
-        .projects()
-        .create("Acme", vec![REPO.to_string()])
-        .unwrap();
+    let project = state.projects().create("Acme", repos.clone()).unwrap();
     state
         .settings()
         .set_repo_path(REPO, Some(clone.path().display().to_string()));
-    let mut report = ScanReport::gated(&[REPO.to_string()]);
+    let mut report = ScanReport::gated(&repos);
     report.gated = false;
     report.code_lines = 10_000;
     report.files_scanned = 10;
@@ -187,9 +197,28 @@ pub fn triaged_with(rows: Vec<Finding>, change: impl FnOnce(&mut ScanReport)) ->
         sha: Some(sha),
         ..Default::default()
     }];
-    report
-        .ledger
-        .record_finder_coverage(REPO, [Default::default()]);
+    for repo in others {
+        // Beside the data of the app, which goes with the test.
+        let folder = data.path().join("other-repositories").join(repo);
+        std::fs::create_dir_all(&folder).unwrap();
+        let sha = camerata_server::test_git::init_repo(&folder, &[("README.md", "A shop.\n")]);
+        state
+            .settings()
+            .set_repo_path(repo, Some(folder.display().to_string()));
+        report
+            .provenance
+            .audited_refs
+            .push(camerata_server::onboard::AuditedRef {
+                repo: repo.to_string(),
+                sha: Some(sha),
+                ..Default::default()
+            });
+    }
+    for repo in &repos {
+        report
+            .ledger
+            .record_finder_coverage(repo, [Default::default()]);
+    }
     change(&mut report);
     state
         .inspections()

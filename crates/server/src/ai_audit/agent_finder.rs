@@ -17,6 +17,7 @@ pub mod brief_text;
 pub mod checklist;
 pub mod cli_agent;
 pub mod coverage;
+mod own_files;
 pub mod pieces;
 pub mod reply;
 pub mod room;

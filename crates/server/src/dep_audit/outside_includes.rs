@@ -222,6 +222,9 @@ pub(super) fn blank_in(mirror: &Path, given: &[String]) -> std::io::Result<Vec<S
     Ok(left_out.into_iter().collect())
 }
 
+/// What stands before the list of files in [`sentence`].
+pub(crate) const OUTSIDE_LIST_LEAD: &str = "so the packages listed there were not checked: ";
+
 /// The sentence that names the files with a blanked include; `None` when there is none.
 pub(super) fn sentence(files: &[String]) -> Option<String> {
     const NAMED: usize = 10;
@@ -238,8 +241,7 @@ pub(super) fn sentence(files: &[String]) -> Option<String> {
         list.push_str(&format!(" and {} more", files.len() - NAMED));
     }
     Some(format!(
-        "A requirements file {OUTSIDE_PHRASE}, so the packages listed there were not checked: \
-         {list}."
+        "A requirements file {OUTSIDE_PHRASE}, {OUTSIDE_LIST_LEAD}{list}."
     ))
 }
 

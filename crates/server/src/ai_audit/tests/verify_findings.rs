@@ -487,8 +487,7 @@ async fn generate_fix_specifics_recovers_partial_output_from_a_salvaged_stream()
 async fn verify_findings_chunks_large_finding_sets_and_merges_without_dropping() {
     let n = CALIBRATION_BATCH_SIZE * 2 + 4;
     let findings: Vec<Finding> = (0..n).map(|_| finding("AI-X", "medium")).collect();
-    // `CapturingCompleter` always returns `"{}"` (no verdict) — each site degrades to
-    // "finding unchanged" and is disclosed as a failed part, which is fine: this test's
+    // `CapturingCompleter` always answers "real" and nothing else, which is fine: this test's
     // assertions are about COUNT and CALL-COUNT (no finding dropped, no site skipped), not
     // verdict content.
     let completer = CapturingCompleter::default();
