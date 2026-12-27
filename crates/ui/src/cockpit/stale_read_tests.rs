@@ -18,6 +18,7 @@ use camerata_api_types::review_view::{
 };
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, ReviewWrites, Written};
 use camerata_ui::review_source::{FixtureReviewSource, ReviewSource, SourceFuture};
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::triage::TriageState;
@@ -367,6 +368,8 @@ async fn the_tree_and_its_rows_stay_on_their_newest_reads() {
         html.contains("stale: was Confirmed")
     })
     .await;
+    // A press in the first moment of a row that a door has brought decides nothing.
+    pump(&mut vdom, Duration::from_millis(HANDED_OVER_MS + 50)).await;
     for _ in 0..2 {
         press_confirmed(&vdom);
         pump(&mut vdom, Duration::from_millis(60)).await;

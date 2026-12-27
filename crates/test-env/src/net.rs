@@ -90,6 +90,7 @@ pub fn no_way_out() -> Vec<EnvGuard> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::net::TcpListener;
 
     use super::*;
@@ -134,11 +135,15 @@ mod tests {
             let looks = scope.spawn(|| {
                 let mut seen = 0_u32;
                 while !done.load(Ordering::Relaxed) {
-                    // The exception is read first and last, so a change in between is not a fault.
-                    let (early, proxy, late) =
-                        (read("NO_PROXY"), read("ALL_PROXY"), read("NO_PROXY"));
-                    let dead = proxy.ends_with(":9");
-                    assert!(!dead || early.contains("127.0.0.1") || late.contains("127.0.0.1"));
+                    // One look at all of it: read one after the other, a pause in between shows
+                    // the time before and the time after as one.
+                    let all: BTreeMap<_, _> = std::env::vars_os().collect();
+                    let has = |name: &str, value: &str| {
+                        all.get(std::ffi::OsStr::new(name))
+                            .is_some_and(|v| v.to_string_lossy().contains(value))
+                    };
+                    let dead = has("ALL_PROXY", "127.0.0.1:9");
+                    assert!(!dead || has("NO_PROXY", "127.0.0.1"));
                     seen += u32::from(dead);
                 }
                 seen
