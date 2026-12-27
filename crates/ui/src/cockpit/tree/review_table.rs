@@ -16,7 +16,7 @@
 //! callbacks.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -506,7 +506,7 @@ fn decision_cell_view(r: &ReviewRow) -> Element {
 }
 
 /// The key chorale gives the group of `node`: the ids of the groups above it and its own.
-fn group_key_of(index: &TreeIndex, node: &str) -> GroupKey {
+pub(super) fn group_key_of(index: &TreeIndex, node: &str) -> GroupKey {
     let path = group_path(index, node);
     let depth = index.path_to(node).len().clamp(1, 3);
     GroupKey::from_values(&path[3 - depth..])
@@ -679,7 +679,9 @@ pub(crate) fn go_to_row(dom: &VirtualDom, key: &str, rule: &str, node: &str) {
 pub(crate) fn ReviewTable(
     index: Rc<TreeIndex>,
     state: TreeState,
-    #[props(default)] on_toggle: Callback<String>,
+    /// A group opened (`true`) or shut on the table.
+    #[props(default)]
+    on_open: Callback<(String, bool)>,
     #[props(default)] on_focus_node: Callback<String>,
     #[props(default)] on_focus_site: Callback<(String, String)>,
     #[props(default)] on_tick: Callback<String>,
@@ -746,7 +748,7 @@ pub(crate) fn ReviewTable(
         use_memo(move || review_min_width(&handle.signal().read().column_widths, order.grouped()));
     #[cfg(test)]
     TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));
-    let mut agreed = use_signal(|| Option::<BTreeSet<String>>::None);
+    let mut agreed = use_signal(BTreeMap::<String, bool>::new);
 
     // Keep the table's rows the tree's rows: the same rows are updated in place (the cursor, a
     // tick, a decision), and a different list is set whole. Then bring the open sets together.
@@ -823,32 +825,16 @@ pub(crate) fn ReviewTable(
             let tree_open: BTreeSet<String> = open.intersection(&nodes).cloned().collect();
             let collapsed = handle.signal().peek().collapsed_groups.clone();
             let table_now = table_open(&index_fx, &nodes, &collapsed);
-            let known = agreed.peek().clone();
-            // The first time, and whenever the rows changed under the groups, the table is
-            // made to say what the tree says.
-            let base = if structure_changed || known.is_none() {
-                None
-            } else {
-                known
-            };
-            let Some(base) = base else {
-                for n in tree_open.symmetric_difference(&table_now) {
-                    handle.toggle_group(group_key_of(&index_fx, n));
-                }
-                agreed.set(Some(tree_open));
-                return;
-            };
-            let sync = open_sync(&tree_open, &table_now, &base);
+            // Also when rows came in: a group clicked in that moment stays as the click left it.
+            let sync = open_sync(&nodes, &tree_open, &table_now, &agreed.peek());
             for (node, _) in &sync.to_table {
                 handle.toggle_group(group_key_of(&index_fx, node));
             }
-            for (node, open_now) in &sync.to_state {
-                if open.contains(node) != *open_now {
-                    on_toggle.call(node.clone());
-                }
+            if *agreed.peek() != sync.agreed {
+                agreed.set(sync.agreed);
             }
-            if *agreed.peek() != Some(sync.agreed.clone()) {
-                agreed.set(Some(sync.agreed));
+            for change in sync.to_state {
+                on_open.call(change);
             }
         }));
     }

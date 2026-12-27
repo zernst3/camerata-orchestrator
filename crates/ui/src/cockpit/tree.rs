@@ -208,7 +208,7 @@ pub(crate) fn TreeScreen(
     #[props(default)]
     on_key: Callback<(String, KeyMods)>,
     #[props(default)] on_focus: Callback<PaneFocus>,
-    #[props(default)] on_toggle: Callback<String>,
+    #[props(default)] on_open: Callback<(String, bool)>,
     #[props(default)] on_focus_node: Callback<String>,
     #[props(default)] on_focus_site: Callback<(String, String)>,
     #[props(default)] on_tick: Callback<String>,
@@ -412,7 +412,7 @@ pub(crate) fn TreeScreen(
                             state: state.clone(),
                             on_order,
                             on_export,
-                            on_toggle,
+                            on_open,
                             on_focus_node,
                             on_focus_site,
                             on_tick,
@@ -2427,11 +2427,14 @@ pub(crate) fn TreeHost(
         }
     });
 
-    let on_toggle = use_callback({
+    let on_open = use_callback({
         let review = review.clone();
-        move |id: String| {
+        move |(id, open): (String, bool)| {
             let idx = drawn.peek().clone();
-            if state.peek().is_open(&id) {
+            if state.peek().is_open(&id) == open {
+                return;
+            }
+            if !open {
                 state.write().close_node(&idx, &id);
             } else {
                 let requests = state.write().open_node(&idx, &id);
