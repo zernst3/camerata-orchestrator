@@ -173,7 +173,17 @@ pub fn place_plan(
         } else {
             carrier.place_members.clone()
         },
-        severities: std::iter::once((carrier.site_key.clone(), carrier.severity.clone()))
+        // The members the server names too: one that was ruled out by name is carried by nothing,
+        // and **Apply to them too** can still offer it.
+        severities: carrier
+            .place_members
+            .iter()
+            .filter(|m| !m.severity.is_empty())
+            .map(|m| (m.key.clone(), m.severity.clone()))
+            .chain(std::iter::once((
+                carrier.site_key.clone(),
+                carrier.severity.clone(),
+            )))
             .chain(
                 carrier
                     .carries
@@ -783,6 +793,28 @@ mod tests {
         assert_eq!(plan.seen, c.place_members);
         let req = crate::tree::batch::decision_request(&plan, "reviewed", "run-1").unwrap();
         assert_eq!(req.seen_members, Some(c.place_members.clone()));
+    }
+
+    /// Third look at #1713, Later 2. A member that was ruled out by name is carried by nothing once
+    /// another row heads the place, and the server still counts it. **Apply to them too** says how
+    /// severe each row it offers was shown, so a raise since is noticed.
+    #[test]
+    fn a_place_never_offers_a_row_without_its_severity() {
+        let mut c = carrier();
+        let member = |key: &str, severity: &str| SeenMember {
+            decision: format!("dec-{key}"),
+            severity: severity.to_string(),
+            ..SeenMember::undecided(key, false)
+        };
+        c.place_members = vec![member("ruled-out", "medium"), member("key0", "low")];
+        c.place_members
+            .extend(c.carries.iter().map(|r| member(&r.site_key, "low")));
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        let offered = ["ruled-out", "key1"].map(str::to_string);
+        let kept = crate::tree::batch::kept_as_seen(&plan, &offered);
+        assert_eq!(kept[0].decision, "dec-ruled-out");
+        assert_eq!(kept[0].severity, "medium");
+        assert_eq!(kept[1].severity, c.carries[0].severity, "as its row says");
     }
 
     #[test]

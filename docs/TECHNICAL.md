@@ -10186,7 +10186,9 @@ for (`ApplyKeptReq.decided_at`). The release gate compares that time with the mo
 to high or critical (`report_export/overlay/raised.rs`), so a request that arrives after the raise
 does not count for that row. It also says how severe the screen showed each row (`KeptRow.severity`). A
 row that is high or critical now and was less severe there is refused with 409 `members_changed`,
-as it is for a group decision, and nothing is written. The button that takes a line back asks the same guard as the deciding
+as it is for a group decision, and nothing is written. At a place the server names the severity of
+every member (`SeenMember.severity`): one that was ruled out by name is carried by no row any more and
+can still be offered. After the refusal the table is read again. The button that takes a line back asks the same guard as the deciding
 keys (`cockpit/decide_guard.rs`): the next line moves up under it, and a double press must not take
 that one back too.
 
@@ -10201,6 +10203,17 @@ made. When the store cannot be read, nothing is exported and the panel says so
 (`export_panel::DECISIONS_NOT_READ`). A request that arrives in the moment between that read and the
 package is still in it: the server cannot know that it was taken back.
 
+Under **Saved inspections** no results are on the screen, so the panel takes the project's desk from
+`DecisionDesks` and does the same (`DecisionDesks::off_screen` in `cockpit/scan/decision_desk.rs`).
+After a restart that desk has not seen the saved draft, so its first read starts from the draft. When
+the draft cannot be read, or the server has another project open by now, nothing is exported. An
+earlier inspection is exported with the decisions it had when the next one replaced it, so nothing is
+read for it. The page in a browser has no queue of its own.
+
+Known limit: a decision that waits is lost when the app is closed while the server is gone, because
+the saved draft is the server's file. The choice this needs is in
+`docs/design/2026-12-27_waiting-decisions-when-the-app-closes.md`.
+
 Known limit: `apply-to-kept` has no body limit of its own, so the server's 2 MB hold for it. A group
 decision with some 10,000 kept rows is over that. The request is refused with no words of the
 server's own and nothing is applied.
@@ -10208,7 +10221,8 @@ server's own and nothing is applied.
 Tests: `crates/server/tests/no_decision_lost_e2e.rs` (the routes, with a restart, a rescan and
 several requests at one moment), `crates/server/src/decisions/seen_tests.rs`,
 `crates/ui-core/src/decision_queue/tests/taken_back.rs`,
-`crates/ui/src/cockpit/scan/decision_store_agreement_tests/whole.rs` (the mounted screen) and the
+`crates/ui/src/cockpit/scan/decision_store_agreement_tests/whole.rs` (the mounted screen),
+`off_screen.rs` beside it (an export from Saved inspections) and the
 click-throughs in `crates/ui/tests/clickthrough/no_decision_lost.rs`.
 
 ### The kept review: one build for every read (#1172)
