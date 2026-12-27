@@ -8,11 +8,14 @@
 //! string and key, and any other member (the README, the manifest) line by line. The producers
 //! normalise their own text; this check is what stops one that does not.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Display;
 
 use serde_json::Value;
 
-use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
+use super::archive::{cells_of, header_footers_of, sheet_names_of, strings_of, XlsxCell};
+use super::at::At;
+use super::reading::{csv_of, json_of, nothing_in, Search};
 use super::report::Problem;
 use super::sweeps::{Member, Sweep, Sweeps};
 use crate::client_text::{banned_name, is_banned, EngineWord};
@@ -83,10 +86,22 @@ fn line_zero_offsets(text: &str) -> Vec<usize> {
     at
 }
 
-/// The hits of `text`, located by `location`; `with_line` adds the line number.
-fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
+/// The hits of `text`, located by `location`; `with_line` adds the line number. A text with none
+/// is searched once in a pass of the gate, however many files it stands in.
+fn hits_in(location: &dyn Display, text: &str, with_line: bool, out: &mut Vec<Hit>) {
+    let mut found = Vec::new();
+    if !nothing_in(Search::Style, text, || {
+        search(location, text, with_line, &mut found);
+        found.is_empty()
+    }) {
+        out.append(&mut found);
+    }
+}
+
+fn search(location: &dyn Display, text: &str, with_line: bool, out: &mut Vec<Hit>) {
     let placed = |at: usize| {
         let line = text[..at].matches('\n').count() + 1;
+        let location = location.to_string();
         if with_line {
             if location.is_empty() {
                 format!("line {line}")
@@ -94,7 +109,7 @@ fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
                 format!("{location}, line {line}")
             }
         } else {
-            location.to_string()
+            location
         }
     };
     for (at, character) in crate::client_text::banned_in(text) {
@@ -123,9 +138,12 @@ fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
 /// [`hits_in`] for a cell or a JSON string, which nothing sets: backticks around code in it are
 /// read as they are. The PDF, the README and the PDF's own data are not held to this one; there a
 /// template sets the code, or the text quotes the client's code.
-fn cell_hits(location: &str, text: &str, out: &mut Vec<Hit>) {
+fn cell_hits(location: &dyn Display, text: &str, out: &mut Vec<Hit>) {
     hits_in(location, text, false, out);
-    if let std::borrow::Cow::Owned(_) = crate::client_text::without_code_marks(text) {
+    if !nothing_in(Search::CodeMarks, text, || {
+        let without = crate::client_text::without_code_marks(text);
+        matches!(without, std::borrow::Cow::Borrowed(_))
+    }) {
         out.push(Hit {
             location: location.to_string(),
             kind: Kind::CodeMark,
@@ -198,25 +216,25 @@ fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
 /// A plain-text member (the README, the manifest when it does not parse, any other member).
 pub fn text_problems(file: &str, text: &str) -> Vec<Problem> {
     let mut hits = Vec::new();
-    hits_in("", text, true, &mut hits);
+    hits_in(&"", text, true, &mut hits);
     problems_of(file, &hits)
 }
 
-fn json_hits(path: &str, value: &Value, is_shipped: bool, hits: &mut Vec<Hit>) {
+fn json_hits(path: &At<'_>, value: &Value, is_shipped: bool, hits: &mut Vec<Hit>) {
     match value {
         Value::String(s) if is_shipped => cell_hits(path, s, hits),
         Value::String(s) => hits_in(path, s, false, hits),
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                json_hits(&format!("{path}[{i}]"), item, is_shipped, hits);
+                json_hits(&At::Item(path, i), item, is_shipped, hits);
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
-                hits_in(&format!("{path}.{key} (key)"), key, false, hits);
+                hits_in(&format_args!("{path}.{key} (key)"), key, false, hits);
                 // The client's own code is quoted as it is; nothing can legitimately change it.
                 if !is_verbatim_code(key) {
-                    json_hits(&format!("{path}.{key}"), item, is_shipped, hits);
+                    json_hits(&At::Key(path, key), item, is_shipped, hits);
                 }
             }
         }
@@ -236,9 +254,9 @@ pub fn is_verbatim_code(name: &str) -> bool {
 /// it is also held to the rule against the engine talking to itself ([`headline_problems`]).
 pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
     let mut hits = Vec::new();
-    json_hits("$", value, file != super::PDF_DATA, &mut hits);
+    json_hits(&At::Top("$"), value, file != super::PDF_DATA, &mut hits);
     let mut problems = problems_of(file, &hits);
-    problems.extend(headline_problems(file, "$", value));
+    headline_problems(file, &At::Top("$"), value, &mut problems);
     problems
 }
 
@@ -246,8 +264,7 @@ pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
 /// engine's own note about the rule ([`crate::client_text::BANNED_HEADLINE_PREFIXES`]: a
 /// diagnostic about the rule's evidence, a hedge label, a held-for-review marker), and it never
 /// opens with the rule id of its own row.
-pub fn headline_problems(file: &str, path: &str, value: &Value) -> Vec<Problem> {
-    let mut problems = Vec::new();
+fn headline_problems(file: &str, path: &At<'_>, value: &Value, problems: &mut Vec<Problem>) {
     match value {
         Value::Object(map) => {
             let text = |key: &str| map.get(key).and_then(Value::as_str).map(str::trim);
@@ -275,23 +292,22 @@ pub fn headline_problems(file: &str, path: &str, value: &Value) -> Vec<Problem> 
                 }
             }
             for (key, item) in map {
-                problems.extend(headline_problems(file, &format!("{path}.{key}"), item));
+                headline_problems(file, &At::Key(path, key), item, problems);
             }
         }
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                problems.extend(headline_problems(file, &format!("{path}[{i}]"), item));
+                headline_problems(file, &At::Item(path, i), item, problems);
             }
         }
         _ => {}
     }
-    problems
 }
 
 /// A JSON member's bytes. A member that does not parse is scanned as text instead, so an
 /// unparseable file is never a way around the check.
 pub fn json_bytes_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
-    match serde_json::from_slice::<Value>(bytes) {
+    match json_of(bytes) {
         Ok(value) => json_problems(file, &value),
         Err(_) => text_problems(file, &String::from_utf8_lossy(bytes)),
     }
@@ -299,29 +315,25 @@ pub fn json_bytes_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
 
 /// A CSV member's bytes: every header and every cell, located by row and column name.
 pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
-    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let Ok(headers) = reader.headers().cloned() else {
+    let csv = csv_of(bytes);
+    let Some(headers) = csv.headers.as_ref().filter(|_| csv.whole) else {
         return text_problems(file, &String::from_utf8_lossy(bytes));
     };
     let mut hits = Vec::new();
     for (c, header) in headers.iter().enumerate() {
         hits_in(
-            &format!("header, column {}", c + 1),
+            &format_args!("header, column {}", c + 1),
             header,
             false,
             &mut hits,
         );
     }
-    for (i, record) in reader.records().enumerate() {
-        let Ok(record) = record else {
-            return text_problems(file, &String::from_utf8_lossy(bytes));
-        };
+    for (i, record) in csv.rows.iter().enumerate() {
         for (c, cell) in record.iter().enumerate() {
             let column = headers.get(c).unwrap_or("?");
             if is_verbatim_code(column) {
                 continue;
             }
-            let at = format!("row {}, column {column:?}", i + 1);
             // A nested list or object (`also_locations`) is JSON text: walk it, so the snippets
             // inside it are exempt like any other.
             let trimmed = cell.trim_start();
@@ -329,12 +341,41 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
                 .then(|| serde_json::from_str::<Value>(cell).ok())
                 .flatten();
             match nested {
-                Some(value) => json_hits(&at, &value, true, &mut hits),
-                None => cell_hits(&at, cell, &mut hits),
+                Some(value) => {
+                    let at = format!("row {}, column {column:?}", i + 1);
+                    json_hits(&At::Top(&at), &value, true, &mut hits);
+                }
+                None => cell_hits(
+                    &format_args!("row {}, column {column:?}", i + 1),
+                    cell,
+                    &mut hits,
+                ),
             }
         }
     }
     problems_of(file, &hits)
+}
+
+/// The first row of each column of each sheet a header of some kind stands in.
+pub(super) struct HeaderCells<'a>(HashMap<(&'a str, usize), usize>);
+
+impl<'a> HeaderCells<'a> {
+    /// The cells `is_header` takes for one.
+    pub fn of(cells: &'a [XlsxCell], is_header: impl Fn(&XlsxCell) -> bool) -> Self {
+        let mut first: HashMap<(&str, usize), usize> = HashMap::new();
+        for cell in cells.iter().filter(|c| is_header(c)) {
+            let row = first.entry((&cell.sheet, cell.col)).or_insert(cell.row);
+            *row = cell.row.min(*row);
+        }
+        Self(first)
+    }
+
+    /// Whether one of them stands in `cell`'s column, above it.
+    pub fn are_above(&self, cell: &XlsxCell) -> bool {
+        self.0
+            .get(&(cell.sheet.as_str(), cell.col))
+            .is_some_and(|row| cell.row > *row)
+    }
 }
 
 /// A workbook: every cell (located by sheet and cell reference), every shared string, every
@@ -342,27 +383,22 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
 pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
     let mut hits = Vec::new();
     let mut unreadable = Vec::new();
-    let mut verbatim: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    match xlsx_cells(bytes) {
+    let mut verbatim: HashSet<String> = HashSet::new();
+    match cells_of(bytes) {
         Ok(cells) => {
             // The client's own code sits in the column under a "Snippet" or "Code seen" header.
             // A header sits in a table's first rows (All source rows opens with two lines of its
             // own); the same words far down a sheet are a term the Glossary defines, not a header.
             const HEADER_ROWS: usize = 3;
-            let header_cells: Vec<_> = cells
-                .iter()
-                .filter(|c| c.row < HEADER_ROWS && is_verbatim_code(&c.text))
-                .map(|c| (c.sheet.clone(), c.col, c.row))
-                .collect();
-            for cell in cells {
-                if header_cells.iter().any(|(sheet, col, row)| {
-                    *sheet == cell.sheet && *col == cell.col && cell.row > *row
-                }) {
+            let headers =
+                HeaderCells::of(&cells, |c| c.row < HEADER_ROWS && is_verbatim_code(&c.text));
+            for cell in cells.iter() {
+                if headers.are_above(cell) {
                     verbatim.insert(cell.text.clone());
                     continue;
                 }
                 cell_hits(
-                    &format!("sheet {:?} cell {}", cell.sheet, cell.reference),
+                    &format_args!("sheet {:?} cell {}", cell.sheet, cell.reference),
                     &cell.text,
                     &mut hits,
                 );
@@ -370,20 +406,20 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
         }
         Err(e) => unreadable.push(e),
     }
-    match xlsx_sheet_names(bytes) {
+    match sheet_names_of(bytes) {
         Ok(names) => {
-            for name in names {
-                hits_in(&format!("sheet name {name:?}"), &name, false, &mut hits);
+            for name in names.iter() {
+                hits_in(&format_args!("sheet name {name:?}"), name, false, &mut hits);
             }
         }
         Err(e) => unreadable.push(e),
     }
-    match xlsx_header_footers(bytes) {
+    match header_footers_of(bytes) {
         Ok(parts) => {
-            for hf in parts {
+            for hf in parts.iter() {
                 for text in hf.sections() {
                     hits_in(
-                        &format!("sheet {:?} {}", hf.sheet, hf.part),
+                        &format_args!("sheet {:?} {}", hf.sheet, hf.part),
                         text,
                         false,
                         &mut hits,
@@ -394,14 +430,14 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
         Err(e) => unreadable.push(e),
     }
     // A string no cell currently points at is still a string the file carries.
-    if let Ok(strings) = xlsx_strings(bytes) {
-        let located: Vec<String> = hits.iter().map(|h| h.context.clone()).collect();
+    if let Ok(strings) = strings_of(bytes) {
+        let located: HashSet<String> = hits.iter().map(|h| h.context.clone()).collect();
         for (i, text) in strings.iter().enumerate() {
             if verbatim.contains(text) {
                 continue;
             }
             let mut own = Vec::new();
-            hits_in(&format!("shared string #{i}"), text, false, &mut own);
+            hits_in(&format_args!("shared string #{i}"), text, false, &mut own);
             hits.extend(own.into_iter().filter(|h| !located.contains(&h.context)));
         }
     }
@@ -479,7 +515,7 @@ pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
     };
     let mut hits = Vec::new();
     for (i, page) in pages.iter().enumerate() {
-        hits_in(&format!("page {}", i + 1), page, false, &mut hits);
+        hits_in(&format_args!("page {}", i + 1), page, false, &mut hits);
     }
     problems_of(file, &hits)
 }

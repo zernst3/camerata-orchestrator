@@ -177,6 +177,10 @@ pub const NOT_AN_INSPECTION: &[(&str, &str)] = &[
         "/api/projects/:id/l3-review",
         "the project's reviewer policy setting; it reads no inspection",
     ),
+    (
+        "/api/projects/:id/product-export/progress",
+        "how far a running export is; it reads no inspection, and says null of one it does not know",
+    ),
 ];
 
 /// The refusal of a write to an earlier inspection, word for word as the story gives it.

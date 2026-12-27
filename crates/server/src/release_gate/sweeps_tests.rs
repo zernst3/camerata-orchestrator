@@ -11,7 +11,7 @@ use camerata_secrets::fixtures::{planted, wallet_hex_key};
 use camerata_secrets::SecretShape;
 
 use super::sweeps::Sweep;
-use super::tests::{internal_package, package, plant, rewrite_xlsx_part, Surface, ALL_SURFACES};
+use super::tests::{internal_package, package, plant, Surface, ALL_SURFACES};
 use super::*;
 use crate::key_values::{KeyValueRecord, RunKeyValues};
 
@@ -455,17 +455,21 @@ fn a_package_put_right_after_a_refusal_is_released() {
 /// The bound of the work: over the two passes of an export every sweep reads every file once. The
 /// PDF is another file in the second pass, and so is the manifest that states its hash.
 #[test]
-fn an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass() {
+fn an_export_sweeps_each_file_once_and_reads_the_workbook_once() {
     let mut p = clean(false);
     let mut run = RunKeyValues::start();
     let other = format!("const signer = new Wallet(\"{}\");\n", wallet_hex_key(5171));
     run.record_files("acme/portal", &[("src/signer.ts".to_string(), other)]);
     p.key_values = run.into_record();
-    let read_before = archive::CELL_READS.get();
     assert!(held_refusal(&p).expect("zips").is_none());
     let bytes = zip_package(&p, &p.pdf).expect("zips");
     assert!(gate_report(&p, &bytes, false).is_clean());
-    assert_eq!(archive::CELL_READS.get() - read_before, 2);
+    // The workbook did not change between the passes, so its cells are read out of it once.
+    assert_eq!(p.sweeps.readings.work.of(reading::Work::CellsRead), 1);
+    assert_eq!(
+        p.sweeps.readings.work.of(reading::Work::WorkbookUnpacked),
+        1
+    );
 
     let mut times: HashMap<(Sweep, String), usize> = HashMap::new();
     for ran in p.sweeps.ran.lock().expect("no sweep stopped").iter() {
@@ -499,40 +503,4 @@ fn an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass() {
     let ran = p.sweeps.ran.lock().expect("no sweep stopped")[before..].to_vec();
     assert_eq!(ran.len(), sweeps.len(), "{ran:?}");
     assert!(ran.iter().all(|(_, file)| file.ends_with(".pdf")));
-}
-
-/// While each workbook is read once, another workbook is another reading and an unreadable one
-/// stays unreadable; after it, nothing is kept.
-#[test]
-fn a_workbook_read_once_never_answers_for_another() {
-    let one = package().xlsx;
-    let two = rewrite_xlsx_part(&one, "xl/sharedStrings.xml", |xml| {
-        xml.replacen("</t>", " (another workbook)</t>", 1)
-    });
-    let (cells, strings) = (xlsx_cells(&one), xlsx_strings(&one));
-    let (other_cells, other_strings) = (xlsx_cells(&two), xlsx_strings(&two));
-    let broken = xlsx_cells(b"not a workbook");
-    assert!(broken.is_err());
-    assert_ne!(strings, other_strings);
-    {
-        let _outer = archive::WorkbookReadOnce::begin();
-        for _ in 0..2 {
-            let _inner = archive::WorkbookReadOnce::begin();
-            assert_eq!(xlsx_cells(&one), cells);
-            assert_eq!(xlsx_strings(&one), strings);
-            assert_eq!(xlsx_cells(&two), other_cells);
-            assert_eq!(xlsx_strings(&two), other_strings);
-            assert_eq!(xlsx_cells(b"not a workbook"), broken);
-        }
-        let before = archive::CELL_READS.get();
-        assert_eq!(xlsx_cells(&one), cells);
-        assert_eq!(
-            archive::CELL_READS.get(),
-            before,
-            "an inner end keeps the outer's"
-        );
-    }
-    let before = archive::CELL_READS.get();
-    assert_eq!(xlsx_cells(&one), cells);
-    assert_eq!(archive::CELL_READS.get(), before + 1);
 }

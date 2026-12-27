@@ -81,6 +81,7 @@ use serde::Serialize;
 
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::ScanReport;
+use crate::release_gate::side_by_side::{side_by_side, Work};
 use crate::report_export::{
     category_for_finding, citation_for_finding, classify, client_headline_and_detail,
     effort_hours_bounds, finding_key, hedge_confidence, is_hedged, normalize_severity,
@@ -1827,6 +1828,12 @@ pub(crate) fn reset_fix_folds() {
     subgroups::FIX_FOLDS.with(|n| n.set(0));
 }
 
+/// Count `folds` more on this thread, made by a thread that helped it (tests only).
+#[cfg(test)]
+pub(crate) fn add_fix_folds(folds: usize) {
+    subgroups::FIX_FOLDS.with(|n| n.set(n.get() + folds));
+}
+
 /// How many times this thread folded the Fixes since [`reset_fix_folds`] (tests only).
 #[cfg(test)]
 pub(crate) fn fix_folds() -> usize {
@@ -3570,7 +3577,11 @@ pub(crate) mod framework_item_builds {
     thread_local!(static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
     pub(super) fn count() {
-        BUILDS.with(|b| b.set(b.get() + 1));
+        add(1);
+    }
+
+    pub(crate) fn add(builds: usize) {
+        BUILDS.with(|b| b.set(b.get() + builds));
     }
 
     pub(crate) fn taken() -> usize {
@@ -3806,25 +3817,56 @@ pub fn build_csv_exports(
     corpus: Option<&camerata_rules::RuleSet>,
     opts: &ReportOptions,
 ) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
-    let json = build_json_exports(reviewed, corpus, opts)?;
-    let mut csv: Vec<(String, Vec<u8>)> = json
-        .into_iter()
-        .map(|(path, bytes)| {
+    csv_exports_of(
+        &build_json_exports(reviewed, corpus, opts)?,
+        reviewed,
+        corpus,
+        opts,
+    )
+}
+
+/// [`build_csv_exports`] of the `json` tables that are already built.
+fn csv_exports_of(
+    json: &[(String, Vec<u8>)],
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    opts: &ReportOptions,
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
+    let mut files: Vec<Work<'_, anyhow::Result<(String, Vec<u8>)>>> = vec![Box::new(|| {
+        let tickets = tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?;
+        Ok((tickets::TICKETS_CSV.to_string(), tickets))
+    })];
+    for (path, bytes) in json {
+        files.push(Box::new(|| {
             // json/foo.json -> csv/foo.csv
             let name = path
                 .strip_prefix(JSON_DIR)
                 .and_then(|s| s.strip_suffix(".json"))
-                .unwrap_or(&path);
-            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                .unwrap_or(path);
+            let value: serde_json::Value = serde_json::from_slice(bytes)?;
             Ok((csv_path(name), json_array_to_csv(name, &value)?))
-        })
+        }));
+    }
+    let mut csv: Vec<_> = side_by_side(files)
+        .into_iter()
         .collect::<anyhow::Result<_>>()?;
-    // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
-    csv.push((
-        tickets::TICKETS_CSV.to_string(),
-        tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?,
-    ));
+    // The tickets are the last file of the folder.
+    csv.rotate_left(1);
     Ok(csv)
+}
+
+/// Every table of the package: [`build_csv_exports`], then [`build_json_exports`], with the JSON
+/// tables built once for both.
+pub(crate) fn build_table_exports(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    opts: &ReportOptions,
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    let json = build_json_exports(reviewed, corpus, opts)?;
+    let mut tables = csv_exports_of(&json, reviewed, corpus, opts)?;
+    tables.extend(json);
+    Ok(tables)
 }
 
 pub(crate) mod fix_lead;

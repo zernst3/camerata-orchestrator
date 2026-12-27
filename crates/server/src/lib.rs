@@ -229,6 +229,7 @@ pub mod dep_upgrade_groups;
 /// A10: a finding the engine throws out is kept, marked and left out of the client export, never
 /// deleted. See the module doc comment.
 pub mod engine_discard;
+pub mod export_progress;
 pub mod export_recheck;
 /// D3: the standard JavaScript, Web and Node API names and the ESLint rule names a fix may use
 /// without them being in the finding's evidence.
@@ -483,6 +484,8 @@ pub struct AppState {
     /// The holds the client-export evidence re-check found, beside the decisions. See
     /// [`crate::export_recheck`].
     recheck_holds: crate::export_recheck::RecheckHoldStore,
+    /// The exports that run now, for the screens that wait for one (#1715).
+    exports_running: crate::export_progress::ExportsRunning,
 }
 
 impl AppState {
@@ -555,6 +558,7 @@ impl AppState {
             #[cfg(test)]
             export_recheck: false,
             recheck_holds: crate::export_recheck::RecheckHoldStore::new(),
+            exports_running: crate::export_progress::ExportsRunning::default(),
         }
     }
 
@@ -2455,6 +2459,10 @@ fn router_listening_on(
         .route(
             "/api/projects/:id/product-export",
             crate::body_limit::limited(post(export_product), crate::body_limit::DISPOSITIONS),
+        )
+        .route(
+            "/api/projects/:id/product-export/progress",
+            get(product_export_progress),
         )
         // ── Remediation work: inspection findings become units of work (roadmap 2c) ──
         .route(
@@ -4682,7 +4690,14 @@ async fn export_audit_report(
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
     // the PDF exactly as it refuses the zip. Only the PDF is returned.
-    let gated = match gated_release(&reviewed, &rules, &req.options).await {
+    let gated = match gated_release(
+        &reviewed,
+        &rules,
+        &req.options,
+        &crate::export_progress::Progress::none(),
+    )
+    .await
+    {
         Ok(gated) => gated,
         Err(response) => return response,
     };
@@ -4768,12 +4783,18 @@ async fn gated_release(
     reviewed: &crate::report_export::ReviewedReport,
     rules: &camerata_rules::RuleSet,
     options: &crate::report_export::ReportOptions,
+    progress: &crate::export_progress::Progress,
 ) -> Result<GatedExport, Response> {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
-    let package = match crate::release_gate::build_product_package(reviewed, Some(rules), options)
-        .await
+    let package = match crate::release_gate::build_product_package_telling(
+        reviewed,
+        Some(rules),
+        options,
+        progress,
+    )
+    .await
     {
         Ok(package) => package,
         Err(e) => {
@@ -4808,11 +4829,14 @@ async fn gated_release(
         }
     };
     let pdf = package.pdf.clone();
-    let released = match if options.internal {
-        crate::release_gate::release_internal(package)
-    } else {
-        crate::release_gate::release(package)
-    } {
+    let internal = options.internal;
+    let released = match crate::export_progress::beside_the_runtime(|| {
+        if internal {
+            crate::release_gate::release_internal(package)
+        } else {
+            crate::release_gate::release(package)
+        }
+    }) {
         Ok(released) => released,
         Err(crate::release_gate::ReleaseError::Blocked(failure)) => {
             return Err(release_blocked_response(&failure));
@@ -5224,6 +5248,16 @@ fn shared_owner_slug(repos: &[String]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// `GET /api/projects/:id/product-export/progress`: where the export of the inspection named is,
+/// or `null` when none runs (#1715). It reads nothing of the project.
+async fn product_export_progress(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
+) -> Json<Option<camerata_api_types::export_progress::ExportProgress>> {
+    Json(state.exports_running.of(&id, q.id()))
+}
+
 /// `POST /api/projects/:id/product-export` — the primary export button's target: a ZIP
 /// containing the SAME curated PDF `/audit-report` produces, a fully-formatted Excel
 /// workbook (the uncut dataset — every finding, false positives on their own sheet,
@@ -5243,6 +5277,7 @@ async fn export_product(
 ) -> Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
+    use camerata_api_types::export_progress::ExportStep;
 
     let Some(project) = state.projects.get(&id) else {
         return (
@@ -5251,6 +5286,9 @@ async fn export_product(
         )
             .into_response();
     };
+    // Listed until this handler ends, however it ends.
+    let running = state.exports_running.begin(&id, q.id());
+    let progress = running.progress();
     // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
     // from guesses.
     if state.decisions.is_corrupt(&id) {
@@ -5322,13 +5360,14 @@ async fn export_product(
         Ok(reviewed) => reviewed,
         Err(message) => return as_then_refusal(message),
     };
+    progress.at(ExportStep::CheckingEvidence, 0, 0);
     // A client export re-checks each row's evidence against the clone at the inspected commit.
     let reviewed =
         match recheck_reviewed(&state, &id, &report, reviewed, &req, earlier_id.is_some()).await {
             Ok(reviewed) => reviewed,
             Err(response) => return response,
         };
-    let released = match gated_release(&reviewed, &rules, &req.options).await {
+    let released = match gated_release(&reviewed, &rules, &req.options, &progress).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
     };
