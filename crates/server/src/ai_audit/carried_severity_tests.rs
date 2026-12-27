@@ -57,7 +57,7 @@ fn capped_by_the_earlier_code(mut f: Finding) -> Finding {
 
 fn settle(f: &Finding) -> Finding {
     let mut rows = vec![f.clone()];
-    settle_kept_rows(&mut rows);
+    settle_kept_rows(&mut rows, None, &[]);
     rows.remove(0)
 }
 
@@ -193,11 +193,137 @@ fn a_row_of_todays_code_is_left_as_it_is() {
                         let mut now = vec![rated(f)];
                         let before = json(&now[0]);
                         let what = format!("{rule} {severity} {path} {unsure}: {detail}");
-                        assert_eq!(settle_kept_rows(&mut now), 0, "{what}");
+                        assert_eq!(settle_kept_rows(&mut now, None, &[]), 0, "{what}");
                         assert_eq!(json(&now[0]), before, "{what}");
                     }
                 }
             }
         }
     }
+}
+
+/// A critical problem that the code before 2026-12-27 filed as a deviation of `rule`.
+fn capped_deviation(rule: &str) -> Finding {
+    let mut f = agent_row(
+        rule,
+        "critical",
+        "A repeated request: Two components ask for it.",
+    );
+    f.kind = Some(FindingKind::Deviation(
+        camerata_api_types::audit::DeviationKind {
+            deviating_sites: 1,
+            assessed_sites: Some(9),
+            convention_option_id: None,
+            convention_label: String::new(),
+            standard_source: None,
+            differs_from_default: None,
+            following_sites: None,
+        },
+    ));
+    crate::severity_bounds::apply_scan_severity_bounds(std::slice::from_mut(&mut f), None);
+    assert_eq!(f.severity, "medium", "the cap for a deviation");
+    f
+}
+
+const CHOICE: &str = "ACME-CHOICE-1";
+
+/// A rule with two accepted ways and one that is always wrong. `text` is that of an accepted way.
+fn choice(text: &str) -> RuleSet {
+    let mut rule = camerata_rules::bare_rule(CHOICE, "test-fixture");
+    rule.kind = Some(camerata_rules::RuleKind::Decision);
+    rule.options = [("a", text, false), ("b", "Do B.", false), ("c", "C.", true)]
+        .map(|(id, directive, violates)| camerata_rules::RuleOption {
+            id: id.to_string(),
+            label: id.to_string(),
+            directive: directive.to_string(),
+            violates,
+            why: String::new(),
+            remediation: None,
+            finding_headline: None,
+            finding_detail: None,
+            escalation: None,
+            effort: None,
+        })
+        .to_vec();
+    let mut corpus = RuleSet::default();
+    corpus.push(rule);
+    corpus
+}
+
+/// The place of the row is recorded under `way`.
+fn place_under(way: &str) -> RuleConvention {
+    use camerata_api_types::audit::{CensusPlace, OptionCensus};
+    let place = CensusPlace {
+        path: "src/orders.ts".to_string(),
+        line: 7,
+        ..CensusPlace::default()
+    };
+    RuleConvention {
+        repo: "acme/app".to_string(),
+        rule_id: CHOICE.to_string(),
+        options: vec![OptionCensus {
+            option_id: way.to_string(),
+            violates: way == "c",
+            places: vec![place],
+            ..OptionCensus::default()
+        }],
+        ..RuleConvention::default()
+    }
+}
+
+/// A named fault is no deviation today, so a kept one takes back what the cap took off.
+#[test]
+fn a_kept_fault_that_was_capped_as_a_deviation_takes_its_severity_back() {
+    let naming = choice("Do A. Worth a note is a component that repeats a request.");
+    let silent = choice("Do A.");
+    for (corpus, way, severity) in [
+        (&naming, "b", "critical"),
+        (&silent, "c", "critical"),
+        (&silent, "b", "medium"),
+    ] {
+        let was = capped_deviation(CHOICE);
+        let mut rows = vec![was.clone()];
+        let changed = settle_kept_rows(&mut rows, Some(corpus), &[place_under(way)]);
+        crate::severity_bounds::apply_scan_severity_bounds(&mut rows, Some(corpus));
+        assert_eq!(rows[0].severity, severity, "{way}");
+        if severity == "medium" {
+            assert_eq!((changed, json(&rows[0])), (0, json(&was)), "{way}");
+            continue;
+        }
+        assert_eq!(changed, 1);
+        assert_eq!(rows[0].kind, Some(FindingKind::Defect));
+        assert!(crate::conventions::is_named_fault_of(&rows[0], CHOICE));
+        assert!(recorded_adjustments(&rows[0]).is_empty(), "no cap is told");
+        let again = json(&rows[0]);
+        assert_eq!(settle_kept_rows(&mut rows, Some(corpus), &[]), 0);
+        assert_eq!(json(&rows[0]), again);
+    }
+}
+
+#[test]
+fn a_deviation_from_the_projects_own_way_or_one_that_a_person_rated_keeps_its_severity() {
+    let naming = choice("Do A. Worth a note is a component that repeats a request.");
+    let mut own = place_under("b");
+    own.judged_option_id = Some("a".to_string());
+    let mut rows = vec![capped_deviation(CHOICE)];
+    assert_eq!(settle_kept_rows(&mut rows, Some(&naming), &[own]), 0);
+    // A merge or a reviewer moved the severity after the cap.
+    let mut moved = capped_deviation(CHOICE);
+    record_severity_adjustment(&mut moved, "medium", "low", "the reviewer rated it");
+    moved.severity = "low".to_string();
+    let mut rows = vec![moved];
+    assert_eq!(settle_kept_rows(&mut rows, Some(&naming), &[]), 0);
+    assert_eq!(rows[0].severity, "low");
+}
+
+/// A rescan can take the way away that a row departed from.
+#[test]
+fn a_problem_that_departs_from_nothing_any_more_has_no_cap() {
+    let capped = capped_deviation(CHOICE);
+    let mut departs_no_more = capped.clone();
+    departs_no_more.kind = Some(FindingKind::Defect);
+    let mut rows = vec![capped.clone(), departs_no_more];
+    uncap_what_is_no_deviation(&mut rows);
+    assert_eq!(json(&rows[0]), json(&capped));
+    assert_eq!(rows[1].severity, "critical");
 }

@@ -61,6 +61,10 @@ steps of the code are taken back with the help of the row's own notes, then toda
 - Rows of the Engine finder: their text is written again after the severity is settled, so the words
   prove nothing any more. Only what does not depend on the words is settled again: a row that asks a
   question is not raised, and a rule about tests is not lowered in a test file.
+- A problem of the Agent finder that is no deviation today has no cap for one. That is a fault its rule
+  names, or one at a place that is always wrong, which the code before filed as a deviation. It is also
+  a problem whose way the rescan took away. The cap's own note says what it took off. Whether the agent
+  said "only another way" is not saved with a row, so in doubt the higher severity is shown.
 - The bounds of the rules run on every row of every scan, kept ones included. A bound that a later
   rule file relaxed is settled where a run is loaded, not here.
 

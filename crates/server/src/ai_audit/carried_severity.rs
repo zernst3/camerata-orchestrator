@@ -10,9 +10,13 @@
 //! A row is left alone where that cannot be told: the text it was rated by was written again since
 //! (the Engine finder's rows), a person set its severity, or it never went through these rules.
 
-use camerata_api_types::audit::FindingKind;
-use camerata_rules::severity_bounds::{adjustment_move, classify_adjustment};
+use camerata_api_types::audit::{FindingKind, RuleConvention};
+use camerata_rules::severity_bounds::{
+    adjustment_move, classify_adjustment, deviation_cap_lowered_from,
+};
+use camerata_rules::RuleSet;
 
+use super::agent_finder::reply::FINDER_NAMED_FAULT_CAPTURE;
 use super::severity_rules::{
     apply_severity_calibration_rules, apply_severity_ceiling_rules, floor_may_apply,
     is_agent_finder_row, only_asks,
@@ -28,16 +32,101 @@ const CEILING_WHY: [&str; 2] = ["Severity ceiling", "Severity cap:"];
 const TEST_FILE_WHY: &str = "Severity ceiling: this row is in a test file";
 
 /// Give each of `rows`, kept from an earlier inspection, the severity today's code gives it.
-/// Returns how many changed.
-pub(crate) fn settle_kept_rows(rows: &mut [Finding]) -> usize {
+/// `records` is what the earlier inspection counted of each rule's ways. Returns how many changed.
+pub(crate) fn settle_kept_rows(
+    rows: &mut [Finding],
+    corpus: Option<&RuleSet>,
+    records: &[RuleConvention],
+) -> usize {
     let mut changed = 0;
     for f in rows.iter_mut() {
-        if let Some(settled) = settled(f) {
+        let is_fault = is_capped_fault(f, corpus, records);
+        if is_fault {
+            let rule = f.rule_id.to_ascii_uppercase();
+            f.captures
+                .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule);
+            f.kind = Some(FindingKind::Defect);
+            take_the_cap_off(f);
+        }
+        let settled = settled(f);
+        changed += usize::from(is_fault || settled.is_some());
+        if let Some(settled) = settled {
             *f = settled;
-            changed += 1;
         }
     }
     changed
+}
+
+/// Whether `f` is a problem of the Agent finder that the earlier code filed as a deviation and
+/// capped, and that today's code calls a fault: its rule names one, or its place uses a way that is
+/// always wrong (`mark_named_faults` in the Agent finder's run).
+///
+/// That code also asks whether the agent said "only another way", which no row keeps. The agent says
+/// it of a place where it sees no harm, and gives such a place no severity that the cap would lower.
+/// In doubt the higher severity is shown.
+fn is_capped_fault(f: &Finding, corpus: Option<&RuleSet>, records: &[RuleConvention]) -> bool {
+    let is_deviation = matches!(f.kind, Some(FindingKind::Deviation(_)));
+    if !is_deviation || !is_agent_finder_row(f) || severity_before_the_cap(f).is_none() {
+        return false;
+    }
+    let Some(rule) = corpus.and_then(|corpus| corpus.get_by_id(&f.rule_id)) else {
+        return false;
+    };
+    let record = records
+        .iter()
+        .find(|c| c.rule_id.eq_ignore_ascii_case(&f.rule_id));
+    // The project chose another way than the rule's default itself.
+    let is_own_choice = record
+        .is_some_and(|c| c.judged_option_id.is_some() && c.judged_option_id != c.default_option_id);
+    crate::choice_rules::is_choice(rule)
+        && !is_own_choice
+        && (crate::choice_rules::names_a_fault(rule)
+            || record.is_some_and(|c| crate::conventions::is_at_a_wrong_way(f, c)))
+}
+
+/// Where the note of the deviation cap stands among the notes of `f`, and the severity it took off.
+/// `None` when something else moved the severity after it, or when a person set it.
+fn severity_before_the_cap(f: &Finding) -> Option<(usize, String)> {
+    use camerata_api_types::edits::EditField;
+    if crate::report_export::overlay::reviewer_edited_field(f, EditField::Severity) {
+        return None;
+    }
+    let notes = recorded_adjustments(f);
+    let last = notes
+        .iter()
+        .rposition(|note| !note.starts_with(HELD_NOTE_PREFIX))?;
+    let (_, to) = adjustment_move(&notes[last])?;
+    let from = deviation_cap_lowered_from(&notes[last])?;
+    to.eq_ignore_ascii_case(&f.severity)
+        .then(|| (last, from.to_string()))
+}
+
+fn take_the_cap_off(f: &mut Finding) {
+    if let Some((at, severity)) = severity_before_the_cap(f) {
+        let mut notes = recorded_adjustments(f);
+        notes.remove(at);
+        keep_notes(f, &notes);
+        f.severity = severity;
+    }
+}
+
+/// A problem of the Agent finder that departs from no way any more keeps no cap for a deviation: a
+/// rescan can take the way away that the row departed from.
+pub(crate) fn uncap_what_is_no_deviation(rows: &mut [Finding]) {
+    for f in rows.iter_mut().filter(|f| is_agent_finder_row(f)) {
+        if !matches!(f.kind, Some(FindingKind::Deviation(_))) {
+            take_the_cap_off(f);
+        }
+    }
+}
+
+fn keep_notes(f: &mut Finding, notes: &[String]) {
+    if notes.is_empty() {
+        f.captures.remove(SEVERITY_ADJUSTMENTS_CAPTURE);
+    } else {
+        f.captures
+            .insert(SEVERITY_ADJUSTMENTS_CAPTURE.to_string(), notes.join("\n"));
+    }
 }
 
 /// Whether the wording rules rate a row like `f` when it is found.
@@ -149,13 +238,7 @@ fn settled(f: &Finding) -> Option<Finding> {
         }),
         ..f.clone()
     };
-    if undone.kept.is_empty() {
-        row.captures.remove(SEVERITY_ADJUSTMENTS_CAPTURE);
-    } else {
-        let kept = undone.kept.join("\n");
-        row.captures
-            .insert(SEVERITY_ADJUSTMENTS_CAPTURE.to_string(), kept);
-    }
+    keep_notes(&mut row, &undone.kept);
     let rated = apply_severity_ceiling_rules(apply_severity_calibration_rules(vec![row]))
         .pop()
         .expect("one row in, one row out");

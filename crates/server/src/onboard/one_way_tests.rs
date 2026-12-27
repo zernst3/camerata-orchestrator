@@ -410,3 +410,51 @@ fn a_default_stays_the_measure() {
     }
     assert_eq!(after.record().standard.departing_places, 3);
 }
+
+/// A problem of the reviewer under the rule was capped as a deviation. When the way it departed from
+/// is lost it is no deviation, and it has the severity the reviewer gave it.
+#[test]
+fn a_kept_problem_loses_the_cap_for_a_deviation_with_the_way_it_departed_from() {
+    use crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
+    let before = counted(&["a1", "a2", "a3"], &["b1"]);
+    let mut problem = Finding {
+        repo: REPO.to_string(),
+        rule_id: RULE.to_string(),
+        path: "b1".to_string(),
+        line: 4,
+        severity: "high".to_string(),
+        snippet: "b();".to_string(),
+        detail: "Totals: The total is wrong.".to_string(),
+        ..Finding::default()
+    };
+    problem
+        .captures
+        .insert(FINDER_PROBLEM_CAPTURE.to_string(), "1".to_string());
+    let mut kept = vec![problem];
+    conventions::tag(&mut kept, &mut [before.clone()]);
+    crate::severity_bounds::apply_scan_severity_bounds(&mut kept, None);
+    assert!(matches!(kept[0].kind, Some(FindingKind::Deviation(_))));
+    assert_eq!(kept[0].severity, "medium");
+
+    let mut prior = ScanManifest::default();
+    prior
+        .conventions
+        .insert(REPO.to_string(), vec![before.clone()]);
+    for (now, severity) in [
+        (counted(&["a1"], &[]), "medium"),
+        (counted(&[], &["a1", "b2", "b3"]), "high"),
+    ] {
+        let unchanged = ["a2", "a3", "b1"];
+        let changed = ["a1", "b2", "b3"];
+        let after = after(
+            &prior,
+            Some(&now),
+            &unchanged,
+            &changed,
+            kept.clone(),
+            Vec::new(),
+        );
+        let row = after.rows.iter().find(|f| f.path == "b1").unwrap();
+        assert_eq!(row.severity, severity);
+    }
+}

@@ -103,6 +103,7 @@ impl Rows<'_> {
         all.append(self.about_the_repo);
         all.append(self.fresh);
         conventions::tag(&mut all, records);
+        crate::ai_audit::uncap_what_is_no_deviation(&mut all);
         *self.fresh = all.split_off(kept + about);
         *self.about_the_repo = all.split_off(kept);
         *self.kept = all;

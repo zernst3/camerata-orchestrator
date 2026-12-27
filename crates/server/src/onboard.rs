@@ -4037,7 +4037,11 @@ pub async fn audit_repos_with_llm_controlled(
                     crate::scan_cache::mark_carried(&mut carried, prior_commit.as_deref());
                     // The rules that settle a severity are code, not a question to the model, so a
                     // kept row takes what they give it today (#1839).
-                    let mut settled = crate::ai_audit::settle_kept_rows(&mut carried);
+                    let counted = effective_prior
+                        .and_then(|m| m.conventions_of(spec))
+                        .unwrap_or_default();
+                    let mut settled =
+                        crate::ai_audit::settle_kept_rows(&mut carried, corpus, counted);
                     incremental_carry.add_repo(
                         part.changed.len(),
                         part.unchanged_count,
@@ -4053,7 +4057,8 @@ pub async fn audit_repos_with_llm_controlled(
                             .and_then(|m| m.commits.get(spec))
                             .map(String::as_str),
                     );
-                    settled += crate::ai_audit::settle_kept_rows(&mut about_the_repo);
+                    settled +=
+                        crate::ai_audit::settle_kept_rows(&mut about_the_repo, corpus, counted);
                     if settled > 0 {
                         let findings = if settled == 1 { "finding" } else { "findings" };
                         notes.push(format!(
