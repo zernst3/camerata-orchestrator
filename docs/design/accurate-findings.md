@@ -96,7 +96,8 @@ Decisions:
 - **Another cited rule comes first.** Texts of the library say that a fault is reported by another rule
   "and not again here". When the finder cited that rule too, the fault stands under it. At a departing
   place, where it used to stay here as a deviation, it is moved there, unless it would be less severe
-  there than here.
+  there than here. A fault that the finder named for this rule and not for the other one stays here when it
+  is equally severe under both.
 - **Two problems on one line are two rows** when the finder wrote them as two, with a number and a title
   each. This also covers rules with one accepted way, where the merge used to drop the second text. Two
   problems with the same title stay one row, also when a full stop, a quote mark, a blank or a capital

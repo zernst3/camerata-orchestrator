@@ -8805,7 +8805,8 @@ it is as a rule only a departure from that way. There the agent has to add `name
 citation (`Citation::named_fault`, `Problem::named_by`), and the text of a way that is right has to name a
 fault (`choice_rules::names_a_fault_beside_its_default`). A rule that sets a `deviation_ceiling` itself keeps
 it: nothing is marked there. The checklist asks for `named_fault` under every rule and says to leave it out
-for a place that is only done another way.
+for a place that is only done another way. A fault named for one rule moves to another cited rule, for which
+the agent did not name it, only when it is more severe there.
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another

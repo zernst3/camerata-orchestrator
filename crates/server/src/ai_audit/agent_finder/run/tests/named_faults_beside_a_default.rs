@@ -272,6 +272,95 @@ async fn a_fault_stands_under_the_cited_rule_that_names_it() {
     }
 }
 
+/// A problem cited to the rule and to a second one, both with the same places.
+async fn under_two_rules(
+    first: Rule,
+    second: Rule,
+    plain: bool,
+    citations: Vec<Value>,
+) -> (String, String, bool) {
+    let id = second.id_str().to_string();
+    let mut set = corpus_with(first);
+    set.push(second);
+    let list = [the_rule(), AuditRule::new(&id, "The second rule.")];
+    let (_, seen) = situations("services", "components").remove(0);
+    let mut answer = json!({"rule": id, "answer": "problems", "problems": [1]});
+    if !plain {
+        answer["options"] = seen.clone();
+    }
+    let first = json!({"rule": RULE, "answer": "problems", "problems": [1], "options": seen});
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![told("critical")],
+        citations,
+        vec![first, answer],
+    ));
+    let rows = run_with(&agent, &repo_files(), &list, &set, &options()).await;
+    shipped(&rows.0, &set)
+}
+
+/// The finder named the fault for this rule and said nothing of the kind about the other one: where
+/// both make it equally severe it stays here. The other rule takes it when it is more severe there,
+/// or when the finder named the fault for both.
+#[tokio::test]
+async fn a_fault_named_for_one_rule_stays_there_unless_another_makes_it_more_severe() {
+    for id in ["ACME-AAA-1", "ACME-ZZZ-1"] {
+        let plain = || camerata_rules::bare_rule(id, "universal");
+        let both = |said| {
+            vec![
+                cites(RULE, "critical", Some(json!(true))),
+                cites(id, "critical", said),
+            ]
+        };
+        // The rule that comes first by its id is where a problem of two equal rules starts.
+        if id > RULE {
+            let got = under_two_rules(rule_of(NAMES), plain(), true, both(None)).await;
+            assert_eq!(got, is(RULE, "critical", false), "{id}");
+            let got = under_two_rules(rule_of(NAMES), plain(), true, both(Some(json!(true)))).await;
+            assert_eq!(got, is(id, "critical", false), "{id}, named for both");
+        }
+        let lower = Rule {
+            max_severity: Some("high".into()),
+            ..plain()
+        };
+        let got = under_two_rules(rule_of(NAMES), lower, true, both(None)).await;
+        assert_eq!(got, is(RULE, "critical", false), "{id}, less severe there");
+        let here = Rule {
+            max_severity: Some("high".into()),
+            ..rule_of(NAMES)
+        };
+        // Our own policy stands behind a rule with a source, so the problem starts here.
+        let policy = Rule {
+            verification: camerata_rules::Verification::Policy,
+            ..plain()
+        };
+        let got = under_two_rules(here, policy, true, both(None)).await;
+        assert_eq!(got, is(id, "critical", false), "{id}, more severe there");
+    }
+}
+
+/// A rule that names the fault and allows it only a low rating takes no problem from the one it
+/// departs from: there it is medium.
+#[tokio::test]
+async fn a_problem_never_moves_to_a_rule_that_makes_it_less_severe() {
+    for id in ["ACME-AAA-1", "ACME-ZZZ-1"] {
+        for (max, expect) in [
+            (None, is(id, "critical", false)),
+            (Some("low"), is(RULE, "medium", true)),
+        ] {
+            let mut second = rule_of(NAMES);
+            second.id = camerata_rules::bare_rule(id, "universal").id;
+            second.max_severity = max.map(str::to_string);
+            let citations = vec![
+                cites(RULE, "critical", None),
+                cites(id, "critical", Some(json!(true))),
+            ];
+            let got = under_two_rules(rule_of(NAMES), second, false, citations).await;
+            assert_eq!(got, expect, "{id}, at most {max:?}");
+        }
+    }
+}
+
 /// The label names a rule whose text the place only uses in another accepted way. The problem leaves
 /// that one, and the rule that names it takes it as a fault.
 #[tokio::test]

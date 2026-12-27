@@ -657,6 +657,28 @@ fn render_offers_the_fourth_answer_and_leaves_adding_to_the_models_judgment() {
     );
 }
 
+/// The finder is told when to say that a rule's text names the fault, that a problem stays also
+/// without it and that an added problem is cited too. The example shows one of each.
+#[test]
+fn render_says_when_a_citation_names_the_fault() {
+    let text = checklist().render();
+    for part in [
+        "Leave `named_fault` out, and keep the problem, when all you can say is",
+        "and you cite it like the others (step 1)",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let example = text
+        .lines()
+        .find(|l| l.starts_with("{\"citations\""))
+        .expect("the example");
+    let example: serde_json::Value = serde_json::from_str(example).expect("the example is JSON");
+    let named: Vec<bool> = (example["citations"].as_array().expect("citations").iter())
+        .map(|c| c["named_fault"] == true)
+        .collect();
+    assert_eq!(named, [true, false]);
+}
+
 #[test]
 fn render_lets_the_rule_decide_the_severity_and_shows_its_bounds() {
     let text = checklist().render();
@@ -675,7 +697,8 @@ fn render_lets_the_rule_decide_the_severity_and_shows_its_bounds() {
     assert!(!text.contains("a guide, not a rule"), "{text}");
     assert!(
         text.contains(
-            "When the rule itself calls the place correct, use a label of your own instead."
+            "When the rule itself calls the place correct, use a label of your own instead and \
+             cite nothing."
         ),
         "{text}"
     );

@@ -860,7 +860,7 @@ fn mark_named_faults(
             if !departs && !leaves_rule(f, rule, records, open_choices) {
                 // Most of the code breaks the rule here, so its place departs from nothing. After a
                 // ruling for the right way it would.
-                if is_named_beside_default && record_of(rule, records).is_some() {
+                if is_named_beside_default {
                     f.captures
                         .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
                 }
@@ -882,7 +882,14 @@ fn mark_named_faults(
                 .iter()
                 .filter(|r| *r != rule && adopted.contains(*r))
                 .find(|r| !leaves_rule(f, r, records, open_choices));
-            let fits_next = next.filter(|r| !departs_from(f, r, records, open_choices));
+            // The agent named the fault here and not there: there it goes only to be more severe.
+            let stays_here = |other: &String| {
+                is_named_beside_default
+                    && !p.named_by.contains(other)
+                    && rank_under(f, rule, false, corpus) <= rank_under(f, other, false, corpus)
+            };
+            let fits_next =
+                next.filter(|r| !departs_from(f, r, records, open_choices) && !stays_here(r));
             if let (true, Some(other)) = (is_fault, fits_next) {
                 if !departs {
                     break;
@@ -912,7 +919,7 @@ fn mark_named_faults(
                 let as_a_fault = |r: &String| rank_under(f, r, false, corpus);
                 let other = cited
                     .iter()
-                    .filter(|r| *r != rule && adopted.contains(*r) && named_beside_default(r))
+                    .filter(|r| *r != rule && named_beside_default(r))
                     .min_by_key(|r| as_a_fault(r))
                     .filter(|r| as_a_fault(r) < rank_under(f, rule, true, corpus));
                 if let Some(other) = other {
