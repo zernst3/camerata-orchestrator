@@ -298,13 +298,13 @@ pub fn rule_hub_with_conventions(
                 format!("{row_count} defect row(s) across {site_count} site(s)")
             }
         }
-        Some(FindingKind::ConventionObserved(c)) if c.other_places == 0 => format!(
+        Some(FindingKind::ConventionObserved(c)) if c.other_places + c.open_places == 0 => format!(
             "Convention observed with zero violations: \"{}\"",
             c.convention_label
         ),
         Some(FindingKind::ConventionObserved(c)) => format!(
             "Convention observed, {}: \"{}\"",
-            crate::adopt::done_another_way(c.other_places),
+            crate::adopt::beside_the_convention(c.other_places, c.open_places),
             c.convention_label
         ),
         Some(FindingKind::NoConvention(n)) => format!(

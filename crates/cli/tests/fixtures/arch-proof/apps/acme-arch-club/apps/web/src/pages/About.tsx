@@ -16,6 +16,7 @@ export function About() {
   const newsletter = useSetting("newsletter", me.newsletter);
 
   const save = useAction(async () => {
+    setSaved(false);
     await api.patch("/me", { name, phone: phone.trim() || null, birthday: birthday || null });
     setSaved(true);
     reload();
@@ -73,6 +74,7 @@ function PasswordForm() {
   const [next, setNext] = useState("");
   const [done, setDone] = useState(false);
   const change = useAction(async () => {
+    setDone(false);
     await api.put("/auth/password", { current, next });
     setCurrent("");
     setNext("");

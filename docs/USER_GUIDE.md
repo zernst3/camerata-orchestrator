@@ -1851,6 +1851,12 @@ what they are now, and the table shows them. If you do not agree, decide again. 
 is also refused when a row became high or critical after you looked: the message names the row and how
 severe it was.
 
+**An export says how far it is.** While it runs, the panel says under the button what it is doing,
+for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
+asked where to save the package when it is ready. If it is refused, a message says so and the reasons
+stand under the export button of that inspection when you come back. A new inspection starts with an
+empty export panel; open the earlier one to read what was said of it.
+
 **An export waits for your decisions.** It first reads the stored decisions again. If they cannot be
 read, nothing is exported and the page says so. If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
@@ -3316,7 +3322,7 @@ Two tables:
   used for the inspection there and are saved here by **Complete onboarding**; until then the table
   is empty and says so. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**494 rules across 22 domains** as of 2026-12-23: Rust,
+- **All rules**: the full corpus (**500 rules across 22 domains** as of 2026-12-26: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. The rules of a language that is switched off (see "Languages with rules of their own") are left out, and a line above the table names those languages. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -3328,7 +3334,7 @@ at, queries the schema does not hold, database changes that lose data and limits
 checks. They are offered to every language they cover. The reviewer answers "not determined" where
 the code does not settle the question. The same holds for the rules on how a page behaves (a double
 press, an old answer that arrives late, a failed save that still shows), which need a frontend
-framework, for 13 of the 14 rules on AI features, which need an AI library in the app, and for the
+framework, for 15 of the 16 rules on AI features, which need an AI library in the app, and for the
 general rules on how code holds up in use (settings checked at the start, limits on requests and on
 waiting work, a clean stop, imports that go in a circle).
 
@@ -3359,7 +3365,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-494 corpus rules are emit-only.** For the operator, that means:
+500 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.

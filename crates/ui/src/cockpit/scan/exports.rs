@@ -1,10 +1,13 @@
 //! The deep report and audit report export panels and the client name setup.
 
+use super::package_place::PackageSave;
+use super::running_export::{use_reread_after_a_refusal, use_saved_id};
 use super::*;
+use camerata_ui_core::export_progress::Running;
 
 /// The `inspection` query of an export request: the opened inspection's id (#790), or nothing
 /// for the latest.
-fn inspection_query(inspection: Option<&str>) -> Vec<(&'static str, String)> {
+pub(super) fn inspection_query(inspection: Option<&str>) -> Vec<(&'static str, String)> {
     inspection
         .map(str::trim)
         .filter(|id| !id.is_empty())
@@ -217,6 +220,7 @@ pub(in crate::cockpit) struct ExportedPackage {
 pub(in crate::cockpit) async fn export_product_zip(
     project_id: &str,
     inspection: Option<&str>,
+    name: &str,
     dispositions: &std::collections::HashMap<String, Disposition>,
     options: &camerata_ui_core::product_export::ProductExportOptions,
 ) -> Result<ExportedPackage, ExportRefusal> {
@@ -227,8 +231,9 @@ pub(in crate::cockpit) async fn export_product_zip(
     );
     let resp = reqwest::Client::new()
         .post(url)
-        // The inspection the page shows (#790): an earlier one is refused by the server, read only.
+        // The inspection the page shows (#790), and the name this export is asked about by (#1715).
         .query(&inspection_query(inspection))
+        .query(&[("export", name)])
         // The client name is not sent: the server reads it from the project's inspection setup
         // (`Project::client_name`), so every export names the same client.
         .json(&camerata_ui_core::product_export::request_body(
@@ -461,37 +466,76 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let opened = opened_inspection();
     let operator_inspection = opened.clone();
     let gate_inspection = opened.clone();
-    let mut loading = use_signal(|| false);
+    // The app holds what an export says, by the inspection's own id: the export goes on when this
+    // panel goes, and says nothing under another inspection (#1715).
+    let exports = use_hook(|| try_consume_context::<Exports>().unwrap_or_default());
+    let mut saved_id = use_saved_id(&project_id, opened.clone());
+    let state = exports.of(&project_id, saved_id().as_deref());
+    let ExportState {
+        running,
+        refusal: export_refusal,
+        needs_check,
+        words_left,
+        ..
+    } = state;
+    use_reread_after_a_refusal(state);
+    super::package_place::use_last_folder(exports.last_folder());
+    let save = PackageSave::new(exports.last_folder(), state, toasts);
+    // Which inspection's exports are on the screen; nobody's once the panel has gone.
+    let on_screen = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None)));
+    on_screen.replace(Some(saved_id()));
     let mut project_title = use_signal(String::new);
     let mut prepared_by = use_signal(String::new);
     let mut summary_override = use_signal(String::new);
-    // #1005: the refusal of an inspection with no key-value record, shown with its action. The
-    // package and the triage log share it: one record serves every export.
-    let mut needs_check: Signal<Option<String>> = use_signal(|| None);
     let check_project = project_id.clone();
-    // The last export's refusal, shown in full until the next export, and read by the "Reinstall
-    // <tool>" button when it is a changed Typst install (#709, #1115).
-    let mut export_refusal = use_signal(|| Option::<String>::None);
-    // The places of the last package that still sound like a certificate, until the next export.
-    let mut words_left = use_signal(|| Option::<camerata_api_types::review_view::WordsLeft>::None);
-    let save = super::package_place::use_package_save(words_left, toasts);
     let (button_project, button_inspection) = (project_id.clone(), opened.clone());
     let gate_project = project_id.clone();
     let export = Callback::new(move |()| {
         let pid = project_id.clone();
-        let inspection = opened.clone();
+        let opened = opened.clone();
+        let exports = exports.clone();
         let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
-        let gate_refresh = try_consume_context::<crate::cockpit::tree::ShellRefresh>();
         let writes = try_consume_context::<crate::cockpit::tree::WritesOut>().unwrap_or_default();
         let pt = project_title();
         let pb = prepared_by();
         let so = summary_override();
-        loading.set(true);
-        export_refusal.set(None);
-        words_left.set(None);
-        save.forget();
-        spawn(async move {
+        let pressed_with = dispositions.peek().clone();
+        let panel = std::rc::Rc::downgrade(&on_screen);
+        // Not a task of the panel: one of those would end with it, and the export with the task.
+        dioxus::core::spawn_forever(async move {
+            // Asked now: the latest inspection may be another one than when the panel was drawn.
+            let inspection = super::running_export::saved_id(&pid, opened).await;
+            if let Ok(mut saved_id) = saved_id.try_write() {
+                saved_id.clone_from(&inspection);
+            }
+            let state = exports.of(&pid, inspection.as_deref());
+            let ExportState {
+                mut running,
+                refusal: mut export_refusal,
+                mut refused,
+                mut needs_check,
+                mut words_left,
+                waiting,
+            } = state;
+            if running.peek().is_some() {
+                return;
+            }
+            let is_on_screen = || {
+                let shown = panel.upgrade().and_then(|shown| shown.borrow().clone());
+                shown.is_some_and(|shown| shown == inspection)
+            };
+            let save = PackageSave::new(exports.last_folder(), state, toasts);
+            running.set(Some(Running::begun()));
+            export_refusal.set(None);
+            words_left.set(None);
+            save.forget();
             let _guard = crate::loading::LoadingGuard::new();
+            // What the screen has decided, or had when the button was pressed if it is gone.
+            let decided = || {
+                dispositions
+                    .try_peek()
+                    .map_or_else(|_| pressed_with.clone(), |now| now.clone())
+            };
             let override_opt = if so.trim().is_empty() { None } else { Some(so) };
             // The export reads the decision store. Store what the screen has
             // changed first; whatever is still not stored is listed in the request
@@ -508,7 +552,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                         crate::toast::ToastKind::Error,
                         camerata_ui_core::decision_sync::UNKNOWN_BANNER,
                     );
-                    loading.set(false);
+                    running.set(None);
                     return;
                 }
                 // A decision that was taken back while it waited may have arrived since the last
@@ -518,18 +562,18 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     let why = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
                     export_refusal.set(Some(why.to_string()));
                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
-                    loading.set(false);
+                    running.set(None);
                     return;
                 }
                 desk.store_once().await;
-                unsynced = desk.queue.unsynced(&dispositions.peek());
+                unsynced = desk.queue.unsynced(&decided());
                 saved = !writes.any(&pid);
             }
             if !saved {
                 let why = camerata_ui_core::export_panel::STILL_SAVING;
                 export_refusal.set(Some(why.to_string()));
                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
-                loading.set(false);
+                running.set(None);
                 return;
             }
             let options = camerata_ui_core::product_export::ProductExportOptions {
@@ -538,32 +582,40 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 executive_summary_override: override_opt,
                 unsynced_changes: unsynced,
             };
-            let disp_snapshot = dispositions.peek().clone();
-            match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
+            let answer =
+                export_and_tell(&pid, inspection.as_deref(), &decided(), &options, state).await;
+            match answer {
                 Ok(package) => {
                     needs_check.set(None);
+                    running.set(Some(Running::Saving));
                     save.ask(pid, package).await;
+                    if waiting.peek().is_some() && !is_on_screen() {
+                        crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Warning,
+                            camerata_ui_core::export_panel::NOT_SAVED_YET,
+                        );
+                    }
                 }
                 Err(r) => {
+                    // The offer of the check stands in the panel; who has left it is told.
+                    let is_told = !r.key_value_check || !is_on_screen();
                     if r.key_value_check {
                         needs_check.set(Some(r.message));
                     } else {
                         export_refusal.set(Some(r.message));
+                    }
+                    if is_told {
                         crate::toast::push_toast(
                             toasts,
                             crate::toast::ToastKind::Error,
                             camerata_ui_core::export_panel::REFUSED_TOAST,
                         );
                     }
-                    // The export checks the evidence again and may have recorded
-                    // holds the gate did not have (#559): read it again, so the
-                    // panel and the table show them.
-                    if let Some(mut refresh) = gate_refresh {
-                        refresh.0 += 1;
-                    }
+                    refused += 1;
                 }
             }
-            loading.set(false);
+            running.set(None);
         });
     });
     rsx! {
@@ -614,9 +666,12 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 crate::cockpit::export_words::ExportButton {
                     project_id: button_project,
                     inspection: button_inspection,
-                    busy: loading(),
+                    busy: running().is_some(),
                     export,
                 }
+            }
+            if let Some(running) = running() {
+                ExportProgressNote { running }
             }
             super::package_place::PackageInRepository { save }
             if let Some(left) = words_left() {

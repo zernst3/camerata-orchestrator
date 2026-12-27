@@ -3438,6 +3438,32 @@ the project's saved selection holds none of them. The selection itself is never 
 **To add a library**, add a row to `DB_LIBRARIES` and one to `FRAMEWORK_DOMAINS`, with a case in
 `propose/db_library_tests.rs`, and note in the design document where its name was checked.
 
+### Files around the app that turn on rules
+
+`onboard/propose/platform_files.rs` sets labels from files that name no framework:
+
+| Label | From | Rules |
+|---|---|---|
+| `Hosting settings` | `fly.toml` (also `fly.<name>.toml`), `render.yaml`, `vercel.json`, `netlify.toml`, `railway.*`, `wrangler.*`, `firebase.json`, `apphosting.yaml`, `amplify.yml`, `serverless.yml`, `supabase/config.toml` | `iac` |
+| `Docker Compose`, `Kubernetes`, `AWS CDK` | compose files, a YAML file with `apiVersion:` and `kind:` at the start of a line, `cdk.json` | `iac` |
+| `Gitea Actions`, `Forgejo Actions`, `Buildkite`, `Woodpecker CI` | their folders and files | `ci-cd`, `iac` |
+| `GitHub Actions` | also an `action.yml` with `runs:`, without any workflow | `ci-cd`, `iac` |
+| `Supabase` | also an Edge Function, a Deno import, the Python client and the Terraform provider | `supabase:*` |
+| `AI agent settings` | `.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `.cursor/mcp.json`, `.gemini/settings.json` | `agent-settings`, a domain with no folder that one rule joins with `extra_domains` |
+
+Every CI platform also maps to `iac`, because the one general rule there (ARCH-IAC-1) covers CI
+workflows. The Terraform rules stay in `iac:terraform`.
+
+Being offered a rule isn't enough: `scan_routing` also has to send it the file. A document, a
+template, a stylesheet or a Makefile goes only to the rules in `TEXT_ROUTES`. A rule whose id names
+one language goes only to files of that language, unless `LANGUAGE_ROUTES` names more (a
+`JAVASCRIPT-` rule that Python apps are offered, an Angular rule about `.html` templates).
+
+`propose/rule_apps_tests.rs` holds the smallest app for each active rule on JavaScript, TypeScript,
+Python, SQL, Supabase, Firebase, AI, pages, CI and infrastructure, and checks that the file is read,
+the rule offered and the file sent to it. A new rule of these groups needs a line there. `GAPS` in
+the same file lists apps that fit a rule and still don't get it, each with the reason.
+
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
 Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`
@@ -3654,6 +3680,9 @@ into one row) looks exactly like a detection miss. Five guarantees were added on
   columns) and the PDF's data. Note that `also_matches` ALONE is not a complete
   record: an absorbed row sharing the primary's rule id leaves no `also_matches`
   entry, so `also_locations` is the field to read.
+  A source collapsed into a row is in `flagged_by` with its rule, tool, path, line and `site_id`,
+  the id every row is named by. Its key (`site_key`) is never in a file: it holds our own name for a
+  repository outside GitHub, which the text style check of the package refuses.
 - **The merge is KIND-AWARE** (W7). `primary_rank` was not, so a deterministic
   `ConventionObserved` row could outrank an AI-tier `Defect` and absorb it: a real
   violation deleted into a compliment. `kinds_merge_compatible` now forbids an
@@ -4445,7 +4474,7 @@ discriminator plus the variant's own payload fields as siblings:
 |---|---|---|---|
 | `Defect` | `defect` | An objective fault at a site. Arises from a `kind = "defect"` rule, from a `decision` / `default_with_exceptions` rule whose decided option is flagged `violates`, or from any deterministic producer whose whole vocabulary is faults (the content floor, external-tool previews, the dependency audit, the architectural checkers, the model's advisory pass). Carries no payload: provenance is already a structured axis on the row. | Per site |
 | `Deviation(DeviationKind)` | `deviation` | A consistency violation against the convention the codebase itself predominantly follows. Carries `deviating_sites` (numerator), `assessed_sites` (optional honest denominator), and the observed majority convention as corpus identity (`convention_option_id` + the AUTHORED `convention_label`). | One row per deviating site, with group-level numbers repeated verbatim on each |
-| `ConventionObserved(..)` | `convention_observed` | The codebase follows a convention and nothing departs from it. `other_places` counts the places checked that follow another option (the rule's own default is no departure, but it is another option): only with 0 may a text say "consistently" or "no exceptions", else the row, the triage screens, the workbook and the report say that some places do it another way. `checked_places` is the number of places checked, which the workbook shows as "Places looked at". Loading a saved inspection fills in both from the rule's record (`conventions::complete_observed_rows`). Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
+| `ConventionObserved(..)` | `convention_observed` | The codebase follows a convention and nothing departs from it. `other_places` counts the places checked that follow another option (the rule's own default is no departure, but it is another option): only with 0 may a text say "consistently" or "no exceptions", else the row, the triage screens, the workbook and the report say that some places do it another way. `open_places` counts the listed places that could not be found in the file. Each is a question of its own, so it is in neither of the other two numbers, and beside one no text says "consistently" either. `checked_places` is the number of places checked, which the workbook shows as "Places looked at". Loading a saved inspection fills in all three from the rule's record (`conventions::complete_observed_rows`). Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
 | `NoConvention(..)` | `no_convention` | No convention has been adopted; the codebase is inconsistent with no clear majority. Carries the observed per-option split. | Exactly one row per rule, never N |
 | `NotAssessed(..)` | `not_assessed` | The rule was armed but could not be evaluated. Closed reason vocabulary (`pass_failed` / `no_files_matched` / `tool_failed` / `model_declined`) plus verbatim detail. An honesty row, structurally distinguishable from "assessed and clean". | One row per rule |
 
@@ -4516,7 +4545,7 @@ can disagree with another:
 | 2 | `raise_to_rule_min_severity` | Raises to the rule's authored `min_severity`, never lowers | Requires an ACCUSING kind, explicitly present (`Defect` / `Deviation` only), and a real location (not empty path AND line 0). An absent kind is excluded under the standing rule that nothing may silently default to `Defect` |
 | 3 | `downgrade_unlocated_above_informational` (C4-R1) | Sends a row with an empty path AND line 0 to `info` | Part of the shared chain (`severity_bounds::bounded_severity`), so the live scan, the PDF/JSON partition and the xlsx/CSV/JSON/`json/inspection.json` partition all apply it (until 2026-10-21 it was PDF-only). The floor declines on an unlocated row at its own precondition, so it cannot inflate one from any position |
 | 4 | `clamp_to_rule_max_severity` | Clamps to the rule's authored `max_severity`, never raises | None. It wins over everything upstream, so "no report may exceed it" holds absolutely |
-| 5 | `clamp_deviation_severity` | Caps a `Deviation` row at `DEVIATION_DEFAULT_CEILING` (`medium`) unless its rule authors `deviation_ceiling = "high"` | Kind-gated: a `Defect` under the same rule, and a legacy row with no kind, are untouched. It runs after the `max_severity` clamp but can only lower, and a corpus-load gate forbids a `deviation_ceiling` ranking above the same rule's `max_severity`, so the ceiling still binds |
+| 5 | `clamp_deviation_severity` | Caps a `Deviation` row at `DEVIATION_DEFAULT_CEILING` (`medium`) unless its rule authors `deviation_ceiling = "high"` | Kind-gated: a `Defect` under the same rule, and a legacy row with no kind, are untouched. A row at a place that uses a way the rule file marks as a fault (`violates = true`) is always a `Defect` (`conventions::tag`), so the cap never reaches it. It runs after the `max_severity` clamp but can only lower, and a corpus-load gate forbids a `deviation_ceiling` ranking above the same rule's `max_severity`, so the ceiling still binds |
 
 `docs/RULES_REFERENCE.md` section 7 documents this same chain from the
 rule-authoring side, including the upstream `ai_audit` passes that run before the
@@ -6050,8 +6079,11 @@ headroom, for example the estimate of one more side.
 
 **Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
 the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
-in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
-nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
+in `fault`, or anywhere in `right`. A row elsewhere in `fault` that belongs to a problem found on the
+planted place is not wrong but a further place of that problem: it is listed as "also at"
+(`Judgement::also_at`). The finder's own number of the problem and the part it counts in decide
+(`Problem::is`), and the headline only between rows of which one has no number. Rows under other
+rules or under none are listed and decide nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
 found, `needs-review`) is no pass: the result is `found_but_held`, "found, but held for review" with
 the reason, exit 1. A held row where nothing is wrong stays wrong. A fault that was found, with
 nothing wrong beside it, and is rated below the lowest accepted severity is `rated_too_low` ("found,
@@ -6805,7 +6837,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
 | 16 | unsynced reviewer changes | the review screen holds no change the decision store has not accepted (an undo whose revoke has not landed would export the decision the reviewer took back) |
-| 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
+| 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. A rule that only notes which way the app does it (`note_only = true` in its file) needs no ruling: it reports no fault, so a mix of styles holds nothing (ruling of December 26, 2026). |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
 | 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
@@ -6876,13 +6908,12 @@ key values, the client's own names that excuse a claim word), so a file, a folde
 record or a name that changed after the first pass has no answer and is swept. A new sweep whose
 answer depends on anything beside the file has to put it into `against` (`Sweeps::of`). The whole list of problems is kept, a file that could not be read included, so
 the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
-kept. Inside a pass the workbook is parsed once for the checks that read it
-(`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
+kept. The PDF's text is extracted once. The
 secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
 closed up: the second and third search now read only the strings that differ (`only_changed`). The
 judge is a test: `a_bad_package_is_refused_as_before_and_a_claim_is_only_named` holds the gate to the
 old path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
-pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
+pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
 commit they state. The framework claim check and the Framework references column of the Fix plan
@@ -6890,6 +6921,37 @@ came later and took it to 160 s; the check now keeps its answers like the other 
 word up in its lists (`FormsByFirstWord` in `crates/rules/src/frameworks/wording.rs`) in place of
 holding every word to every form, and the Fix plan takes the rows of a Fix from the layout
 (`Layout::rows_of_fix`) in place of searching every row for each Fix: 62 s.
+
+**Each file is read once and the checks run side by side (#1715).** `release_gate/reading.rs` gives
+every check of a pass the one parsed reading of each file (JSON, CSV rows, workbook cells). Inside a
+pass a file is recognised by where its bytes lie in memory; the next pass takes a reading over only
+for bytes with the same SHA-256. Bytes the pass does not know are read on the spot, so a check that is
+handed something else still reads what it was handed. A pass also remembers the texts in which a
+search found nothing, by the whole text, and does not search the same text again in the next file; a
+text with a hit is never remembered. `release_gate/side_by_side.rs` runs the checks on up to eight
+threads and lists their problems in the order the checks were added, whichever ends first. The
+workbook, the findings and the tables of a package are written side by side too. A new check goes in
+with `Checks::add` and reads a file with `json_of`, `csv_of` or the workbook readers of `archive.rs`.
+The numbers are in `docs/EXPORT_SPEED.md`.
+
+**Where an export is.** `export_progress::ExportsRunning` in the app state holds the step of each
+running export, by project and by the saved inspection's own id, never by "the latest": that is another
+inspection as soon as a new one is saved.
+`GET /api/projects/:id/product-export/progress?inspection=<id>` answers
+`{ "inspection": <the id it is about>, "running": <the step, or null when none runs> }`; without
+`inspection` it is about the latest and names its id. The app gives each export a name
+(`export=<name>` on both routes), so that two windows exporting the same inspection each hear of their
+own. The gate's long work runs in `beside_the_runtime`, so the server answers while it goes on. The
+words of a step are in `crates/ui-core/src/export_progress.rs`.
+
+The export names its inspection once, when it begins, and the package is recorded on that one: another
+can be the latest by the time it ends.
+
+The app and not the panel holds a running export and what the last one said
+(`crates/ui/src/cockpit/scan/running_export.rs`), by the same id: the export goes on when the screen is
+left, a refusal stays under the inspection it was about, and a new inspection starts with an empty
+panel. A refusal also makes the panel on the screen read the gate again, whichever panel began the
+export.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -7103,7 +7165,11 @@ it without a reviewer decision (section 6c, check 7).
 
 Exempt kinds (`Exempt::ALL`, one list): a row with no snippet, a row that cites no line (line 0), an
 informational row (a convention, no convention or not assessed), a dependency advisory (its snippet is
-`package@version`) and an outside tool's row whose snippet is the tool's own message. The exemption is
+`package@version`) and an outside tool's row whose snippet is the tool's own message. One more case is
+found only by looking at the file: a row that one of our own checks wrote (`may_carry_check_words`), whose
+snippet stands nowhere near its line. Such a check puts the name of an object or a fixed text there when
+it has no code to quote, and it read the file itself, so nothing is missing. When its snippet is code, it is
+compared like any other quote. A row that a model wrote never gets this. The exemption is
 for the quote only: a row that cites a file that is not there is held even when exempt, and so is a
 model-written row on a file that exists but was not among the admitted files (the disk fallback is for
 deterministic rows only). A file that was not among the scanned files (over the scan's size cap, or
@@ -8801,8 +8867,11 @@ record the alternatives stage writes, so the existing steps (`apply_alternative_
 The listed places of an option that is not the convention become departures, one problem each,
 checked against the file. No such row is written under a rule of kind `decision` or
 `decision_with_floor` for a place that uses an accepted way when the standard is nothing but the rule's
-default (`StandardSource::RuleDefault`, `only_differs_from_default`): nobody chose the default, and most
-of the code does not follow it. The record keeps every place with its status. A way that is always wrong
+default or, for a rule with no default, the way with the most places (`StandardSource::RuleDefault` and
+`MostCommon`, `nobody_chose`, `only_differs_from_default`): nobody chose it, and most of the code does not
+follow it. A place that is listed under two accepted ways is no departure when one of them is the
+standard (`right_way_at`). It has no row, and every number of places counts it once, under the standard:
+in the row on the convention, on the departures and in the workbook. The record keeps every place with its status. A way that is always wrong
 or has a limit, a departure from what most of the code does and a departure from a way that the project
 or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
 convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds
@@ -8826,6 +8895,28 @@ the rule than without it is not kept there. The kept row carries `finder-named-f
 A place under a way that is always wrong counts like a named fault, because the rule calls that way a
 fault as a whole.
 
+Whether a row stands at such a way is decided in one place, `conventions::is_at_a_wrong_way`. The engine's
+own row there, made from the counts, starts at the highest severity that the rule's text names, as far as
+the rule's maximum allows, and waits for a person (`wrong_ways::make_wrong`): the engine doesn't know which
+case of the text the place is. The severity is worked out at the scan (`rated_text::wrong_way_severity`) and kept
+in the record as `wrong_way_severity`, so a later choice of the reviewer makes the same rows. Without that
+field, in a report saved before it or for a text that names no severity, the row stays low. The row says
+that the place is wrong in every app, not what most of the code does.
+
+Such a place has its row whatever the standard is (`conventions/wrong_ways.rs`): in a split without a
+standard, after a reviewer accepted a way, after the choice was left to the client and after a ruling was
+changed. A ruling only answers which accepted way the app uses. There are two exceptions: a rule that only
+notes the app's way, and a wrong way that is what the app does, which one row reports for the whole app.
+
+One fault gets one row. When a problem that stands under another rule was cited to this one and its place
+uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
+severity at which the engine's row would have started, when that is higher (`give_way`, at the scan only).
+When the other rule's own maximum would take that severity away again, the problem moves to this rule, unless
+this rule is only the library's own policy. When a check reports the same line under the same rule, the
+engine's row is collapsed into the check's (`gives_way_to`): the higher severity counts and the row stays
+asserted. Two rows stay when they say different things: a problem that wasn't cited to the rule, one about
+another way and a fault that the rule's text names.
+
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
 ceiling. So a critical fault stays critical whatever the rest of the code does, up to the rule's own
@@ -8841,10 +8932,11 @@ Two problems on one line under one rule stay two rows when the finder wrote them
 a title each (`are_two_problems`, section 6l).
 
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
-place departs. It gets none when the finder listed the place under the standard: that row could only say
+place departs to another accepted way. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
-that such a problem was cited to (`has_departing_finder_row`). The engine's row and a named fault are
-never one row, wherever they stand, because the row is a deviation and would cap the fault at medium.
+that such a problem was cited to (`has_departing_finder_row`). The engine's row and a problem
+that the finder wrote are never one row, wherever they stand (`is_the_finders_problem`): the row has the
+engine's text, a deviation's ceiling at medium, and a ruling on the standard removes it (`resolve`).
 
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
@@ -10689,7 +10781,8 @@ checks the rules it named, priced full at `RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL`
 `RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL` (1,400), an upper bound read off the prompt's own limits.
 Both are raised by `RULE_FIT_SECOND_CALL_SHARE` (5 in 100) for the second calls about items a reply
 left open: about 2 in 100 inspections were seen to need one, rounded up because two different
-answers and a rule that was not listed are asked again too. The duplicate check is priced by what 21
+answers and a rule that was not listed are asked again too. The third call for a single id is within
+that share: 4 of 359 tests of single rules would have needed one. The duplicate check is priced by what 21
 recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
 tokens. The ceiling beside the estimate uses the highest figures of any of these runs
 (`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
@@ -11367,9 +11460,13 @@ model at one line. Two rows collapse only when all of these hold:
    place too. Two problems that the finder wrote under two numbers and two titles are never one row
    (`are_two_problems`), also when a third row at the place could join each of them. Titles are compared
    without case, quote marks, repeated blanks and the punctuation around words, so one more full stop
-   makes no second problem. Neither is the engine's own row about a departing place
-   (`CONVENTION_PLACE_CAPTURE`) one with a fault that the rule's text names (`finder-named-fault`). Both
-   marks stay on the rows while other bookkeeping is held aside.
+   makes no second problem, a Chinese or Japanese one included. A word of nothing but signs is compared as
+   a whole: `'('` is not `')'`. Neither is the engine's own row about a departing place
+   (`CONVENTION_PLACE_CAPTURE`) one with a problem of the finder, nor with the row of a check that has
+   taken in a fault that the rule's text names (`finder-named-fault`). Only a problem under the rule that
+   speaks first for its group (`one_speaker.rs`) takes the engine's row in. When the engine's row and
+   the row of a check become one, the check's row is the one that stays. Both marks stay on the rows
+   while other bookkeeping is held aside.
    `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
@@ -12108,13 +12205,22 @@ a bad list is not a fit, and that `null` is always safe.
   text, which may quote audited code that looks like an answer. An item with no `rule` key is
   damaged, not "no fit". A number nobody asked about is ignored and put in a run note. A check is
   read the same way.
-* **Only what has no answer is asked again, once** (`rule_fit::rounds`). The second call is an
+* **Only what has no answer is asked again** (`rule_fit::rounds`). The second call is an
   ordinary call of the stage that holds only those items, on the CLI, the API and in a batch alike:
   metered, held by the spend limit, a cost checkpoint, an outage and Stop. A rule the
   second call names is checked like any other, and a check's open items are asked again the same way.
+* **A third and last time, alone.** An item the second reply answered, but not usably (another unlisted
+  rule, or two answers that do not agree), is asked about once more in a call that holds only this
+  item, because one name without a decision leaves the whole run not complete. The third call is held
+  by the same limits, counted in the cost and kept for a resume. A question about the
+  same items as the one before has a number in its checkpoint key and its prompt ("question 3"), so no
+  reply stored for an earlier question answers it. A reply that holds only double answers is kept too:
+  a resume needs it to find the third. An item the second reply
+  damaged or left out gets no third call.
 * **An unlisted rule named twice is "no listed rule fits".** An item that names the same rule it was
   not shown in both calls has said that none of the listed ones fits: it is recorded as no fit, and a
-  run note names the id and the rule. Two different ones say nothing, and the id stays not judged.
+  run note names the id and the rule. Different ones say nothing, and after the third call the id
+  stays not judged.
 * **It never guesses.** An id that still has no answer, or whose call was stopped by
   the spend limit, a cost checkpoint, an outage or a cancel is **not judged**: it stays as found, is
   listed as a rule candidate marked not judged, and is named in the failed part and a run note (the
@@ -12790,7 +12896,7 @@ The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget
 
 ## 6z2a. The architecture rule proof apps (#1663)
 
-**What it is.** Made-up apps that hold the faults the architecture rules look for, each with a twin (`<app>-right`) that has the same features and none of the faults. A compare command judges finished inspections of them against a key. A new architecture rule lands only when its planted cases are found in three real runs out of three and its twin stays silent; these apps are that proof. The fixtures are under `crates/cli/tests/fixtures/arch-proof/`: the apps in `apps/`, one key per app in `keys/`, the saved finder answers of the playback in `answers/`, the frozen list of rules not yet proven in `unproven.txt` and the frozen list of shapes and area cases still to plant in `shapes-to-plant.txt`. The code is `crates/cli/src/arch_proof/` (`camerata arch-proof build` and `camerata arch-proof compare`). Today four apps: `acme-arch-shop` (Next.js, Supabase, a payment service and an email service), `acme-arch-club` (React, Express, a worker, shared packages and PostgreSQL; large enough that an inspection reads it in two parts) and `acme-arch-jobs` (FastAPI, a night program and PostgreSQL), and the pair `acme-arch-web` (React) with its server `acme-arch-api` (Express) in two repositories. The pair holds 14 planted cases, 8 of them with places in both repositories, and one place the check cannot follow: a renamed address, a removed address, a wrong method, a field the server never sends, two required fields the app leaves out and addresses that are right. Together 178 planted cases of 53 rules, 41 traps and 89 planted cases whose places are in two or more files.
+**What it is.** Made-up apps that hold the faults the architecture rules look for, each with a twin (`<app>-right`) that has the same features and none of the faults. A compare command judges finished inspections of them against a key. A new architecture rule lands only when its planted cases are found in three real runs out of three and its twin stays silent; these apps are that proof. The fixtures are under `crates/cli/tests/fixtures/arch-proof/`: the apps in `apps/`, one key per app in `keys/`, the saved finder answers of the playback in `answers/`, the frozen list of rules not yet proven in `unproven.txt` and the frozen list of shapes and area cases still to plant in `shapes-to-plant.txt`. The code is `crates/cli/src/arch_proof/` (`camerata arch-proof build` and `camerata arch-proof compare`). Today four apps: `acme-arch-shop` (Next.js, Supabase, a payment service and an email service), `acme-arch-club` (React, Express, a worker, shared packages and PostgreSQL; large enough that an inspection reads it in two parts) and `acme-arch-jobs` (FastAPI, a night program and PostgreSQL), and the pair `acme-arch-web` (React) with its server `acme-arch-api` (Express) in two repositories. The pair holds 14 planted cases, 8 of them with places in both repositories, and one place the check cannot follow: a renamed address, a removed address, a wrong method, a field the server never sends, two required fields the app leaves out and addresses that are right. Together 190 planted cases of 55 rules, 45 traps and 95 planted cases whose places are in two or more files.
 
 **The key.** TOML, outside every folder an inspection reads: the app and its twin, and for an app whose server is a repository of its own a `[with]` table naming the server and its twin (a place then names its `repo` when it is not in the app); each rule it proves with its story and its severity range; each case with its rule, its `expect` (`finding`, `no finding`, a trap: code that looks like the case and is right, or `not followed`, a place the check cannot follow, such as an address the server hands the app at run time), a note and its places (`file`, a `marker` that sits on exactly one line, an optional `span` of lines). A planted case also names the twin's place where the fix is, its `shape` (the six shapes of the same fault #1663 asks for: `plain`, `behind a helper`, `split over files`, `across parts`, `other names`, `long file`) and may give its own `severity` (inside its rule's range; a case is as severe as its rule's highest severity otherwise) and its `area` (`payments`, `sign in` or `app and server`, the parts held to twelve cases). A key is `open` unless it says `set = "sealed"`: the faults of a sealed key are kept from every developer and used once, for the final figure. A key fails closed: an unknown field, a rule listed twice, a case of a rule it does not list, a planted case without a twin place or a shape, a trap with a shape, a case severity outside its rule's range or a marker that is not on exactly one line each fail, naming the case.
 
@@ -12802,7 +12908,7 @@ The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget
 
 **The twin is checked with every rule.** A twin row of any rule of the key counts as wrongly reported, so the twin has to be clean for every rule that could apply, not only the ones it was made for. Before a key lands its twin, and the app outside its planted places, are walked with every architecture rule of the library; each real fault is fixed in both or, when it is outside the key's rules, recorded in `twin-notes.md` beside the keys with the rule and the reason.
 
-**Two levels of proof.** On every PR, with no model: `tests/arch_proof_apps.rs` checks the fixtures (every key reads and every place resolves; no two keys clash; every planted case differs from its twin and the app holds none of the twin's fixes; no app file holds a word that gives a case away or any text of a key; at least 10 traps and 3 cases across files; a trap is more than twice the slack from every planted case of its rule; every architecture rule of the library, the `ARCH-` ids and the four `UI-` ids of #1669, is proven by a key or is on `unproven.txt`, which may only shrink; every rule of a key is planted in all six shapes and each of payments, sign in and the app against its server holds twelve planted cases, or the gap is on `shapes-to-plant.txt`, which must match the keys exactly and whose sum of gaps may only go down; a case `across parts` lies on both sides of a border the inspection's own cut makes, a `long file` has at least 110 lines and a case `split over files` has two files that do not name each other, with the older cases of the shop that do not hold this on lists that may only shrink; every saved answer quotes one line of its app and finds a planted case of its own rule at a severity in its range). `tests/arch_proof_playback_e2e.rs` builds the apps into git repositories, runs the whole inspection of the app and its twin as one client project with the finder answering from the saved answers and every other model call a stand-in, up to the client package and its release gate, then compares the saved run at a bar of one, beside the keys of the other apps: every rule of the app's key passes (the pair is played as two projects, each in a new state folder, and compared as one run; its rule on the calls is below the bar for one reason only, the place it cannot follow, where the inspection says nothing yet), nothing is wrongly reported and no case id or note of a key is in any request a model call was sent. A planted case rated high has no reviewer decision on the command line, so the gate holds the run for decisions, as it holds a real run; the test checks that this is its only refusal. It plays two runs, each laid out as the printed lines lay a run out, and exports each package as the reviewer's export goes once the held rows are decided (the saved report through the one assembly and the one release gate). The compare reads exactly what the export wrote: each state folder and each package passes alone; a state folder with its own package is one run by its run id; the packages of the two runs are two runs and pass a bar of two; a package moved away from its saved run is still that run by its start minute and commits; and the operator's own package of a run that did not finish is refused. With a real model: the runs the operator starts, as below. Real-run figures go in private notes only.
+**Two levels of proof.** On every PR, with no model: `tests/arch_proof_apps.rs` checks the fixtures (every key reads and every place resolves; no two keys clash; every planted case differs from its twin and the app holds none of the twin's fixes; no app file that an inspection reads (so no lock file) holds a word that gives a case away or any text of a key; at least 10 traps and 3 cases across files; a trap is more than twice the slack from every planted case of its rule; every architecture rule of the library, the `ARCH-` ids and the four `UI-` ids of #1669, is proven by a key or is on `unproven.txt`, which may only shrink; every rule of a key is planted in all six shapes and each of payments, sign in and the app against its server holds twelve planted cases, or the gap is on `shapes-to-plant.txt`, which must match the keys exactly and whose sum of gaps may only go down; a case `across parts` lies on both sides of a border the inspection's own cut makes, a `long file` has at least 110 lines and a case `split over files` has two files that do not name each other, with the older cases of the shop that do not hold this on lists that may only shrink; every saved answer quotes one line of its app and finds a planted case of its own rule at a severity in its range). `tests/arch_proof_playback_e2e.rs` builds the apps into git repositories, runs the whole inspection of the app and its twin as one client project with the finder answering from the saved answers and every other model call a stand-in, up to the client package and its release gate, then compares the saved run at a bar of one, beside the keys of the other apps: every rule of the app's key passes (the pair is played as two projects, each in a new state folder, and compared as one run; its rule on the calls is below the bar for one reason only, the place it cannot follow, where the inspection says nothing yet), nothing is wrongly reported and no case id or note of a key is in any request a model call was sent. A planted case rated high has no reviewer decision on the command line, so the gate holds the run for decisions, as it holds a real run; the test checks that this is its only refusal. It plays two runs, each laid out as the printed lines lay a run out, and exports each package as the reviewer's export goes once the held rows are decided (the saved report through the one assembly and the one release gate). The compare reads exactly what the export wrote: each state folder and each package passes alone; a state folder with its own package is one run by its run id; the packages of the two runs are two runs and pass a bar of two; a package moved away from its saved run is still that run by its start minute and commits; and the operator's own package of a run that did not finish is refused. With a real model: the runs the operator starts, as below. Real-run figures go in private notes only.
 
 **Starting a real run.** `camerata arch-proof build --into DIR` copies each app into a git repository of its own under `DIR` (one commit, a fixed author and date, no hooks) and prints three `camerata inspect` lines for each app (each with its own new data and state folders; for a pair, two lines per run, `RUN/app` and `RUN/twin`) and the compare line that reads their state folders. Each inspection is a client engagement on the Anthropic API and is paid; the compare calls no model.
 

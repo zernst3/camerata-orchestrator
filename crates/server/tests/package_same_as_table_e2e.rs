@@ -468,6 +468,38 @@ async fn a_package_names_a_clients_file_that_reads_like_a_word_of_our_own() {
     }
 }
 
+/// A problem that two sources found is one row, and the row names the second source. The key of
+/// that source holds our own name for a repository outside GitHub, so the files name it by its id.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_package_of_a_repository_outside_github_names_the_second_source_of_a_row_by_its_id() {
+    const OTHER: &str = "non_github/shop";
+    let key = format!("{OTHER}\u{0}README.md\u{0}0123456789abcdef\u{0}0");
+    let mut found_twice = row(PLAIN_RULE, "README.md", 1, "medium");
+    found_twice.repo = OTHER.to_string();
+    found_twice.snippet = "A shop.".to_string();
+    found_twice.flagged_by = vec![camerata_server::review_tree::FlaggedBy {
+        rule_id: PLAIN_RULE.to_string(),
+        tool: Some("semgrep".to_string()),
+        site_key: key.clone(),
+        path: "README.md".to_string(),
+        line: 1,
+    }];
+    let plain = row(PLAIN_RULE, "src/a.rs", 4, "medium");
+    let t = triaged::triaged_beside(&[OTHER], vec![plain], |r| r.findings.push(found_twice));
+    let files = t.package().await.unwrap();
+    let source = &json_row(&files, "README.md")["flagged_by"][0];
+    assert_eq!(
+        source["site_id"],
+        camerata_server::report_export::site_id(&key)
+    );
+    for (name, bytes) in &files {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains("non_github"), "{name}");
+        assert!(!text.contains("\"site_key\""), "{name}");
+    }
+}
+
 /// The files no row is about: the dependency files that were checked, the ones a note names and the
 /// files that were not read. Their names stand in the PDF and don't stop the export.
 #[tokio::test]

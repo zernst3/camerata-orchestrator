@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "TESTING-MEANINGFUL-ASSERTION-1"
 
-# The rule names one severity, its maximum: "Medium at most: a test that checks nothing is a gap in the
-# safety net and not a fault in the running app."
+# The rule's text: "it calls its own mock and checks the mock's answer" and "It is medium when the
+# test is for sign-in, rights or payment and low otherwise." Here a table is turned down.
 [[case]]
 id = "stand-in-called-by-the-test-itself"
 rule = "TESTING-MEANINGFUL-ASSERTION-1"
 expect = "finding"
 shape = "plain"
-highest_severity = "medium"
+lowest_severity = "low"
+highest_severity = "low"
 note = "The test calls the mocked store itself and checks that the mock was called. The desk, which it means to test, never runs."
 places = [{ file = "wrenfield-tables/src/reservations.test.ts", marker = "it(\"stores the answer\", async () => {", span = 5 }]
 twin = [{ file = "wrenfield-tables/src/reservations.test.ts", marker = "expect(store.decline).toHaveBeenCalledWith(\"r-81\");" }]

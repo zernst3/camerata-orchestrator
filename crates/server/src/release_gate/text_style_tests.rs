@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use super::sweeps::Member;
 use super::tests::{
     internal_package, package, plant, rewrite_xlsx_part, rezip, typst_on_path, Surface,
 };
@@ -645,4 +646,43 @@ fn the_names_of_a_package_are_the_paths_in_its_json() {
         text_style::json_problems("json/inspection.json", &leak, &names).len(),
         1
     );
+}
+
+/// A text searched in one file is not judged by it in the next when the names of the client's
+/// files differ, whichever comes first.
+#[test]
+fn a_word_excused_by_the_names_of_one_file_is_still_found_with_the_names_of_another() {
+    let text = "Look at src/hw (problem 3) of the course.";
+    let (one, two) = (json!([text]).to_string(), json!([text, 1]).to_string());
+    let (one, two) = (one.as_bytes(), two.as_bytes());
+    let named = ClientPaths::of(["src/hw (problem 3)"]);
+    let unnamed = ClientPaths::default();
+    let found =
+        |bytes, names: &ClientPaths| text_style::json_bytes_problems("a.json", bytes, names);
+    let expected = found(one, &unnamed);
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    let readings = reading::Readings::default();
+    let members = [Member::new("one.json", one), Member::new("two.json", two)];
+    for (first, second) in [(one, two), (two, one)] {
+        let _pass = reading::Pass::over(&members.each_ref(), &readings);
+        assert_eq!(found(first, &named), []);
+        assert_eq!(found(second, &unnamed), expected);
+        assert_eq!(found(first, &named), []);
+    }
+}
+
+/// A kept answer stands for the names it was found with. When `json/inspection.json` names other
+/// files in the next pass, the files that did not change are read again.
+#[test]
+fn an_answer_found_with_other_names_of_the_clients_files_is_not_taken() {
+    let text = json!(["Look at src/hw (problem 3) of the course."]).to_string();
+    let members = [Member::new("one.json", text.as_bytes())];
+    let sweeps = sweeps::Sweeps::default();
+    let found = |names: &ClientPaths| {
+        text_style::archive_problems(&members, None, &BTreeMap::new(), names, &sweeps).len()
+    };
+    let named = ClientPaths::of(["src/hw (problem 3)"]);
+    assert_eq!(found(&named), 0);
+    assert_eq!(found(&ClientPaths::default()), 1);
+    assert_eq!(found(&named), 0);
 }

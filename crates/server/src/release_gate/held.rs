@@ -21,7 +21,12 @@
 //! The merge check reads the package itself: the merged rows of `json/inspection.json` and the records of
 //! `json/decisions.json`, so what is checked is what the client receives. They are mechanical and hard.
 
+use std::collections::HashSet;
+
+use serde::Deserialize;
+
 use super::evidence::ReviewerDecisions;
+use super::reading::{count, json_of, Rows, Work};
 use super::Problem;
 use crate::engine_discard::ENGINE_RESTORED_CAPTURE;
 use crate::onboard::Finding;
@@ -51,23 +56,21 @@ pub fn merged_without_decision_in_archive(
             None,
         )
     };
-    let rows: Vec<serde_json::Value> = match entries.get(INSPECTION_JSON) {
+    let rows = match entries.get(INSPECTION_JSON) {
         None => {
             problems.push(unreadable(INSPECTION_JSON, "it is absent"));
-            Vec::new()
+            Rows::default()
         }
-        Some(bytes) => match serde_json::from_slice::<serde_json::Value>(bytes) {
+        Some(bytes) => match json_of(bytes) {
             Err(_) => {
                 problems.push(unreadable(INSPECTION_JSON, "it does not parse"));
-                Vec::new()
+                Rows::default()
             }
-            Ok(v) => match v["findings"].as_array() {
-                Some(rows) => rows.clone(),
-                None => {
-                    problems.push(unreadable(INSPECTION_JSON, "its findings are not a list"));
-                    Vec::new()
-                }
-            },
+            Ok(v) if v["findings"].is_array() => Rows::under(v, "findings"),
+            Ok(_) => {
+                problems.push(unreadable(INSPECTION_JSON, "its findings are not a list"));
+                Rows::default()
+            }
         },
     };
     let records: Vec<DecisionRowJson> = match entries.get(DECISIONS_FILE) {
@@ -75,7 +78,7 @@ pub fn merged_without_decision_in_archive(
             problems.push(unreadable(DECISIONS_FILE, "it is absent"));
             Vec::new()
         }
-        Some(bytes) => match serde_json::from_slice::<serde_json::Value>(bytes) {
+        Some(bytes) => match json_of(bytes) {
             Err(_) => {
                 problems.push(unreadable(DECISIONS_FILE, "it does not parse"));
                 Vec::new()
@@ -84,7 +87,7 @@ pub fn merged_without_decision_in_archive(
                 problems.push(unreadable(DECISIONS_FILE, "its decisions are not a list"));
                 Vec::new()
             }
-            Ok(v) => match serde_json::from_value(v["decisions"].clone()) {
+            Ok(v) => match Vec::<DecisionRowJson>::deserialize(&v["decisions"]) {
                 Ok(records) => records,
                 Err(_) => {
                     problems.push(unreadable(DECISIONS_FILE, "a decision record is malformed"));
@@ -94,13 +97,14 @@ pub fn merged_without_decision_in_archive(
         },
     };
 
-    for row in &rows {
+    let merges = Merges::of(&records);
+    for row in rows.iter() {
         let target = row["merged_into"].as_str().unwrap_or_default();
         if target.is_empty() {
             continue;
         }
         let id = row["site_id"].as_str().unwrap_or_default();
-        if !merge_is_backed(&records, id, target) {
+        if !merges.back(id, target) {
             problems.push(Problem::new(
                 INSPECTION_JSON,
                 format!(
@@ -141,18 +145,30 @@ pub fn merged_without_decision_in_archive(
     problems
 }
 
-/// Whether a merged row (the row `site_id`, merged into `target`) has the decision behind it:
-/// a live site-scope record naming that row, the state `merged_into`, that target, and a reason.
-/// The archive check and the review screen's export panel both ask this question here.
-pub(crate) fn merge_is_backed(records: &[DecisionRowJson], site_id: &str, target: &str) -> bool {
-    records.iter().any(|d| {
-        !d.revoked
-            && d.scope == "site"
-            && d.site_id == site_id
-            && d.state == "merged_into"
-            && d.merged_into == target
-            && d.has_reason
-    })
+/// The merges a reviewer decided. The archive check and the review screen's export panel both ask
+/// here whether a merged row has its decision.
+pub(crate) struct Merges<'a>(HashSet<(&'a str, &'a str)>);
+
+impl<'a> Merges<'a> {
+    /// The merges of `records`: each live site-scope record of the state `merged_into` that has a
+    /// reason, by the row it names and the target.
+    pub(crate) fn of(records: &'a [DecisionRowJson]) -> Self {
+        count(Work::RowCompared, records.len());
+        Self(
+            records
+                .iter()
+                .filter(|d| {
+                    !d.revoked && d.scope == "site" && d.state == "merged_into" && d.has_reason
+                })
+                .map(|d| (d.site_id.as_str(), d.merged_into.as_str()))
+                .collect(),
+        )
+    }
+
+    /// Whether a merged row (the row `site_id`, merged into `target`) has the decision behind it.
+    pub(crate) fn back(&self, site_id: &str, target: &str) -> bool {
+        self.0.contains(&(site_id, target))
+    }
 }
 
 /// One site a live group decision covers that has no per-site record of its own.
@@ -166,13 +182,16 @@ pub(crate) struct GroupDecisionGap {
 
 /// Every site a live group decision covers that holds no per-site record, in record order.
 pub(crate) fn group_decision_gaps(records: &[DecisionRowJson]) -> Vec<GroupDecisionGap> {
+    let own_records: HashSet<(&str, &str)> = records
+        .iter()
+        .filter(|d| d.scope == "site")
+        .map(|d| (d.inherited_from.as_str(), d.site_id.as_str()))
+        .collect();
+    count(Work::RowCompared, records.len());
     let mut gaps = Vec::new();
     for node in records.iter().filter(|d| d.scope == "node" && !d.revoked) {
         for covered in &node.applies_to {
-            let has_record = records
-                .iter()
-                .any(|d| d.scope == "site" && d.inherited_from == node.id && d.site_id == *covered);
-            if !has_record {
+            if !own_records.contains(&(node.id.as_str(), covered.as_str())) {
                 gaps.push(GroupDecisionGap {
                     decision_id: node.id.clone(),
                     node_id: node.node_id.clone(),

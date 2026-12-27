@@ -7,8 +7,8 @@ id = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
 
 # The rule's text: "It is also a fault, and a high one, to save the whole body to a record that has
 # fields the caller must not set, such as a price or the status of an order, when neither `whitelist:
-# true` nor a list of allowed fields removes them." It is the only severity the text names. The body can't
-# move the order to another café, because the id and the café are set again.
+# true` nor a list of allowed fields removes them." The body can't move the order to another café,
+# because the id and the café are set again.
 [[case]]
 id = "changed-order-takes-the-whole-body"
 rule = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"

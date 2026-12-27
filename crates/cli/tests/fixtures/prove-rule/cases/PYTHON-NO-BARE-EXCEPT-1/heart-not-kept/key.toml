@@ -6,14 +6,16 @@ twin = "right"
 id = "PYTHON-NO-BARE-EXCEPT-1"
 
 # The rule's text, on a broad `except` around a step that the action needs, after which the code goes on
-# as if the step had worked: "This third fault is high when a payment or an order is lost for good that
-# way, medium when the app then does the wrong thing and low otherwise." Here only the
-# heart beside a loaf is lost: no payment, no order, and nothing else in the app acts on it.
+# as if the step had worked: "This third fault is high when a payment, an order or what a customer
+# entered is lost for good that way, medium when the app or a person then acts on the wrong answer
+# [...] and low when only the screen is wrong until the next visit." Here only the heart
+# beside a loaf is wrong until the next visit. Nothing else in the app acts on it.
 [[case]]
 id = "heart-shown-and-forgotten"
 rule = "PYTHON-NO-BARE-EXCEPT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "When writing the favourite fails, the error is only logged and the answer says that the loaf is a favourite. The heart is gone at the next visit."
 places = [{ file = "maple-row-bakery/bakery/main.py", marker = "write_favourite(conn, customer, loaf_id)", span = 5 }]

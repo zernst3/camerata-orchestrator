@@ -5,14 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-TRIGGER-ENV-1"
 
-# The rule's text: "The one fault is a script, a workflow or a written release step that moves an exact
-# version tag or uses it again for other code (`git tag -f v1.4.2`, a forced push of version tags [...])".
-# The text names no severity.
+# The rule's text: "The one fault is a script, a workflow or a written release step that moves an
+# exact version tag or uses it again for other code (`git tag -f v1.4.2`, a forced push of version
+# tags [...])". And: "It is medium when a deployment or other people's installs use the tag, and low
+# otherwise." The tag puts a version into production here.
 [[case]]
 id = "version-given-out-a-second-time"
 rule = "ARCH-TRIGGER-ENV-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The release command moves a version tag that exists already to the newest commit and pushes it with force."
 places = [{ file = "tarn-tides/tools/release.py", marker = "def release(version: str) -> None:", span = 14 }]
 twin = [{ file = "tarn-tides/tools/release.py", marker = "if tag in tags:", span = 2 }]

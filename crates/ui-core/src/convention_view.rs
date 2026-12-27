@@ -9,6 +9,8 @@ use camerata_api_types::audit::{
 
 /// The effect text of "Accept" and of choosing another option.
 pub const ACCEPT_EFFECT: &str = "Sets this option as the convention for this inspection. Places that use another option go to the Queue as departures.";
+/// The same for a rule that never reports a fault: nothing becomes a departure.
+pub const ACCEPT_EFFECT_NOTE_ONLY: &str = "Sets this option as the convention for this inspection. This rule only notes how the app does it, so places that use another option are not reported.";
 /// The label of the leave-it-to-the-client control.
 pub const LEAVE_LABEL: &str = "No recommendation, leave it to the client";
 /// What leaving it to the client does.
@@ -115,6 +117,15 @@ fn label<'a>(c: &'a RuleConvention, id: &'a str) -> &'a str {
         .map_or(id, |o| o.label.as_str())
 }
 
+/// What accepting an option of this rule does.
+pub fn accept_effect(c: &RuleConvention) -> &'static str {
+    if c.note_only {
+        ACCEPT_EFFECT_NOTE_ONLY
+    } else {
+        ACCEPT_EFFECT
+    }
+}
+
 /// Where the standard or proposal came from, in words ("AI recommended" is never one of them).
 pub fn origin_label(c: &RuleConvention) -> String {
     if c.standard.left_to_client {
@@ -210,7 +221,7 @@ pub fn place_groups(c: &RuleConvention) -> Vec<PlaceGroup> {
         PlaceStatus::NoStandard,
     ];
     order.dedup();
-    let has_standard = c.standard.option_id.is_some();
+    let has_standard = c.standard.option_id.is_some() && !c.note_only;
     for status in order {
         for o in &c.options {
             for p in o.places.iter().filter(|p| p.status == status) {
@@ -281,7 +292,7 @@ pub fn convention_view(c: &RuleConvention) -> ConventionView {
         .filter(|_| !reviewer)
         .map(|id| RulingControl {
             label: format!("Accept: {}", label(c, id)),
-            effect: ACCEPT_EFFECT,
+            effect: accept_effect(c),
             option_id: Some(id.clone()),
         });
     let others = c
@@ -290,7 +301,7 @@ pub fn convention_view(c: &RuleConvention) -> ConventionView {
         .filter(|o| !o.violates && Some(&o.option_id) != accept_id.as_ref())
         .map(|o| RulingControl {
             label: o.label.clone(),
-            effect: ACCEPT_EFFECT,
+            effect: accept_effect(c),
             option_id: Some(o.option_id.clone()),
         })
         .collect();
@@ -380,6 +391,8 @@ mod tests {
                 status: PlaceStatus::NoStandard,
                 ..FinderRowRef::default()
             }],
+            note_only: false,
+            wrong_way_severity: None,
         }
     }
 
@@ -511,6 +524,24 @@ mod tests {
             line.contains("1 follows \"") && line.contains("2 follow \""),
             "{line}"
         );
+    }
+
+    /// A rule that only notes: every place stands under its own option, none under "Departs", and
+    /// accepting an option promises no departures.
+    #[test]
+    fn a_note_only_rule_lists_its_places_by_option_and_promises_no_departures() {
+        let mut c = observed();
+        c.note_only = true;
+        c.options[0].places[0].status = PlaceStatus::NoStandard;
+        c.finder_rows.clear();
+        let v = convention_view(&c);
+        let titles: Vec<&str> = v.groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Follows \"Sequential\"", "Follows \"Run in parallel\""]
+        );
+        assert_eq!(v.others[0].effect, ACCEPT_EFFECT_NOTE_ONLY);
+        assert!(!v.accept.unwrap().effect.contains("departures"));
     }
 
     /// Review item 14: a finder row at a place the scan also recorded is listed once.

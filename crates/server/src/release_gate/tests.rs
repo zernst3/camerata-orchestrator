@@ -1100,7 +1100,7 @@ fn the_assembly_checks_and_holds_before_it_compiles() {
     // `gated_release(` pins the routes; this pins the order inside the one assembly.
     let source = production_part(include_str!("../release_gate.rs"));
     let start = source
-        .find("pub async fn build_product_package_with_stem(")
+        .find("async fn assemble_checked_and_compile(")
         .expect("the assembly");
     let body = &source[start..];
     let body = &body[..body.find("\n}\n").expect("the end of the assembly")];
@@ -1789,6 +1789,7 @@ fn mixed_scan_report() -> ScanReport {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             })),
         ),

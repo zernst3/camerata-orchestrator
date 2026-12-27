@@ -9,8 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::archive::xlsx_sheet_grid;
+use super::archive::sheet_grid;
 use super::counts_check::column_of;
+use super::reading::{json_of, Rows};
 use super::Problem;
 use crate::onboard::ScanReport;
 use crate::report_export::AuditReportJson;
@@ -61,7 +62,7 @@ fn not_in_full(report: &ScanReport) -> BTreeSet<&str> {
 
 /// The rules the workbook's Not checked sheet names as not run or checked in part.
 fn rules_on_not_checked(xlsx: &[u8]) -> Result<BTreeSet<String>, String> {
-    let grid = xlsx_sheet_grid(xlsx, v::NOT_CHECKED)?;
+    let grid = sheet_grid(xlsx, v::NOT_CHECKED)?;
     let (Some(id_at), Some(gap_at)) = (column_of(&grid, v::H_RULE_ID), column_of(&grid, v::H_GAP))
     else {
         return Err("the sheet has no Kind of gap or no Rule id column to check".to_string());
@@ -110,17 +111,18 @@ pub fn problems(
         out.push(Problem::new(file, place, message, None));
     };
     let coverage = json_path(DS_COVERAGE);
-    let rows_of = |file: &str| -> Vec<serde_json::Value> {
+    let rows_of = |file: &str| -> Rows {
         datasets
             .iter()
             .find(|(name, _)| *name == file)
-            .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
+            .and_then(|(_, bytes)| json_of(bytes).ok())
+            .map(Rows::of)
             .unwrap_or_default()
     };
     let rows = rows_of(&coverage);
     let findings = rows_of(ALL_FINDINGS_JSON);
     let unfinished = found_and_not_completed(&findings);
-    for row in &rows {
+    for row in rows.iter() {
         let id = row["rule_id"].as_str().unwrap_or_default();
         if unfinished.contains(id) && row["not_fully_checked"] != true {
             say(
@@ -160,7 +162,7 @@ pub fn problems(
                     );
                 }
             }
-            for row in &rows {
+            for row in rows.iter() {
                 let id = row["rule_id"].as_str().unwrap_or_default();
                 let marked = row["not_fully_checked"] == true;
                 if marked != named.contains(id) {
@@ -206,7 +208,7 @@ pub fn problems(
             );
         }
     }
-    for row in &rows {
+    for row in rows.iter() {
         let id = row["rule_id"].as_str().unwrap_or_default();
         if ran_with_gap.contains(id)
             && matches!(row["result"].as_str(), Some("clean" | "not_shown_clean"))
@@ -259,7 +261,7 @@ pub fn problems(
             format!("the counts say {counted} rules were checked and only {most} ran"),
         );
     }
-    for row in &rows {
+    for row in rows.iter() {
         let id = row["rule_id"].as_str().unwrap_or_default();
         let result = row["result"].as_str().unwrap_or_default();
         if never_ran.contains(id) && !matches!(result, "not_checked" | "nothing_to_check") {
@@ -270,7 +272,7 @@ pub fn problems(
             );
         }
     }
-    match xlsx_sheet_grid(xlsx, v::RULES_CHECKED) {
+    match sheet_grid(xlsx, v::RULES_CHECKED) {
         Ok(grid) => {
             let (id_at, result_at) = (
                 column_of(&grid, v::H_RULE_ID),

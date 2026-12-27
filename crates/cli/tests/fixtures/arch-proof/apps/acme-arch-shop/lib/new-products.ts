@@ -3,7 +3,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 // Nothing in the shop is sold for less.
-const LOWEST_PRICE_CENTS = 100;
+export const LOWEST_PRICE_CENTS = 100;
 
 export const NewProductSchema = z.object({
   sku: z.string().trim().min(1).max(40),

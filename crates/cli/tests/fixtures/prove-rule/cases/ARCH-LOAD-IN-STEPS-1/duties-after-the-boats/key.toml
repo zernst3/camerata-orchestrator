@@ -5,15 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-LOAD-IN-STEPS-1"
 
-# The rule's text: "One page is one problem, medium when a main page waits through three or more steps or
-# for something slow by nature and low otherwise." Three steps here, on the start page of the
-# club: the tides, then the boats, then the duties.
+# The rule's text: "One page is one problem, medium when a main page waits through three or more
+# requests one after the other or for something slow by nature and low otherwise." Three requests
+# here, on the start page of the club: the tides, then the boats, then the duties.
 [[case]]
 id = "three-requests-one-after-the-other"
 rule = "ARCH-LOAD-IN-STEPS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The start page waits for the tides before it draws the boats, and the boats wait for their own answer before they draw the duties. Each request needs only the day, which stands in the address."
 places = [
     { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "  if (tides.isPending) {", span = 3 },

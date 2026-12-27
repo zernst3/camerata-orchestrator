@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
+import { isScheduledCall } from "@/lib/cron";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 const EXPIRY_DAYS = 30;
 
 export async function GET(request: Request) {
-  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isScheduledCall(request, process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

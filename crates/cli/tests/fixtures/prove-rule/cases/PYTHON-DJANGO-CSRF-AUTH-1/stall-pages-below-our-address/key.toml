@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-DJANGO-CSRF-AUTH-1"
+
+# The rule's text: "When the setting is `None`, or when customers or strangers can put pages on a
+# subdomain of the app, it is high for a request that moves money, deletes data, gives rights or
+# changes an account or how a user signs in, and medium otherwise." The stallholders write whole
+# pages, and these are at a subdomain of the app's own domain.
+[[case]]
+id = "account-number-open-to-the-stalls-own-pages"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The view changes where the takings go and is exempt from the forgery check. A stallholder can put a form on the own page at a subdomain, and the browser of another one sends the session cookie along."
+places = [{ file = "plover-street-market/market/views.py", marker = "# The page with this form may be from this morning", span = 6 }]
+twin = [{ file = "plover-street-market/market/views.py", marker = "Its token stays good until the next sign-in." },
+    { file = "plover-street-market/market/settings.py", marker = "STALL_PAGES_HOST = \"plovermarket-pages.example\"" },
+]
+
+[[case]]
+id = "card-service-exempt-with-a-signature"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "The view is exempt from the forgery check and writes data, but it relies on the sender's signature and not on a cookie."
+places = [{ file = "plover-street-market/market/views.py", marker = "def card_reader_takings(request):", span = 13 }]
+
+[[case]]
+id = "list-of-the-stalls-for-everyone"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "The public list of the stalls. It shows names and goods and no account."
+places = [{ file = "plover-street-market/market/views.py", marker = "def stalls(request):", span = 7 }]

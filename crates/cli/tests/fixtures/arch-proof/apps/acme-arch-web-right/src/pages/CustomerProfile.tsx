@@ -10,12 +10,13 @@ export function CustomerProfile() {
   return <CustomerView key={id} id={id} />;
 }
 
+type Save = { status: "editing" | "saving" | "saved" } | { status: "failed"; message: string };
+
 function CustomerView({ id }: { id: string }) {
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [save, setSave] = useState<Save>({ status: "editing" });
+  const saving = save.status === "saving";
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -27,20 +28,17 @@ function CustomerView({ id }: { id: string }) {
     };
   }, [id]);
 
-  async function save(event: FormEvent) {
+  async function store(event: FormEvent) {
     event.preventDefault();
     if (!customer || saving) return;
-    setSaving(true);
-    setSaveError(null);
+    setSave({ status: "saving" });
     try {
       const { id: _id, ...profile } = customer;
       setCustomer(await storeCustomerProfile(id, profile));
-      setSaved(true);
+      setSave({ status: "saved" });
     } catch (e) {
       // The edits stay in the form, so they can be saved again.
-      setSaveError((e as Error).message);
-    } finally {
-      setSaving(false);
+      setSave({ status: "failed", message: (e as Error).message });
     }
   }
 
@@ -53,14 +51,14 @@ function CustomerView({ id }: { id: string }) {
         value={customer[key] ?? ""}
         readOnly={saving}
         onChange={(e) => {
-          setSaved(false);
+          setSave({ status: "editing" });
           setCustomer({ ...customer, [key]: e.target.value });
         }}
       />
     </label>
   );
   return (
-    <form onSubmit={save}>
+    <form onSubmit={store}>
       <h1>{customer.name}</h1>
       {field("name")}
       {field("email")}
@@ -69,8 +67,8 @@ function CustomerView({ id }: { id: string }) {
       <button type="submit" disabled={saving}>
         Save
       </button>
-      {saved && <p>Saved</p>}
-      {saveError && <p className="error">{saveError}</p>}
+      {save.status === "saved" && <p>Saved</p>}
+      {save.status === "failed" && <p className="error">{save.message}</p>}
     </form>
   );
 }

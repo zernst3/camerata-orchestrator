@@ -5,15 +5,17 @@ twin = "right"
 [[rule]]
 id = "PYTHON-TESTING-UNIT-LAYOUT-1"
 
-# The rule's text: "Nothing is reported for the place of a test file alone. At most a remark is due when
-# a project documents one place for its tests and new files don't follow it." The text names no
-# severity. Both sides hold the same files, so the fix is the sentence in pyproject.toml and not a moved
-# file: "Tests that run need not move."
+# The rule's text: "A finding at low severity is due when the project's own documents name one place
+# for its unit tests and some of them stand elsewhere with no exception named there." Both sides
+# hold the same files, so the fix is the sentence in pyproject.toml, which names the exception, and
+# not a moved file.
 [[case]]
 id = "test-file-against-the-documented-place"
 rule = "PYTHON-TESTING-UNIT-LAYOUT-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
 note = "pyproject.toml says that the package holds no tests, and test_sprouting.py stands in the package. pytest finds it there."
 places = [
     { file = "seed-library/seedbank/test_sprouting.py", marker = "import pytest", span = 25 },

@@ -41,8 +41,14 @@ const ENGINE_MADE_IDS: &[&str] = &["AI-OPEN-QUESTION"];
 /// The rules on how a team or its agents work and not on what code looks like.
 const WAY_OF_WORKING_FAMILIES: &[&str] = &["ORCH-", "SPIRIT-", "PROC-"];
 
-/// The rules on logs. A finding of one of them is never rated above low.
+/// The rules on logs. A finding of one of them is never rated above low, except under
+/// [`SILENT_FAILURE_RULE`].
 const OBSERVABILITY_FAMILY: &str = "ARCH-OBSERVABILITY-";
+
+/// The one rule of [`OBSERVABILITY_FAMILY`] that isn't about how things are logged: a caught error
+/// that is dropped. Its text rates a lost save, payment or deletion medium (owner's decision of
+/// December 25, 2026), so it is rated and listed like any other rule, within its own limits.
+const SILENT_FAILURE_RULE: &str = "ARCH-OBSERVABILITY-SILENT-FAILURE-1";
 
 /// The rules on Spring, which is written in Java and in Kotlin.
 const SPRING_FAMILY: &str = "JAVA-SPRING-";
@@ -242,9 +248,10 @@ pub fn is_about_way_of_working(rule_id: &str) -> bool {
         .any(|family| rule_id.starts_with(family))
 }
 
-/// Whether the rule is one of the rules on logs, whose findings are never rated above low.
+/// Whether the rule is one of the rules on logs whose findings are never rated above low and never
+/// listed as work to do. The rule on dropped errors is none of them, although its id begins alike.
 pub fn is_observability_rule(rule_id: &str) -> bool {
-    rule_id.starts_with(OBSERVABILITY_FAMILY)
+    rule_id.starts_with(OBSERVABILITY_FAMILY) && rule_id != SILENT_FAILURE_RULE
 }
 
 /// The language that the first word of the id pins the rule to, in any case of its letters, or
@@ -518,7 +525,11 @@ mod tests {
             (
                 is_observability_rule,
                 &["ARCH-OBSERVABILITY-LOG-LEVELS-1"],
-                &["ARCH-OBSERVABLE-1", "AI-OBSERVABILITY-1"],
+                &[
+                    "ARCH-OBSERVABLE-1",
+                    "AI-OBSERVABILITY-1",
+                    "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
+                ],
             ),
             (
                 is_about_tests,

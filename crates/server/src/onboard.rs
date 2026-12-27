@@ -183,12 +183,12 @@ struct HeldCapture {
 /// a [`RowIdentity`], so what is held for one must not be put on the other.
 type FinderProblem = (Option<String>, String);
 
-/// What a row says about the ways of its rule. The engine's note on a departing place and a fault
-/// that the rule's text names stay two rows, and can share a [`RowIdentity`] too.
+/// What a row is about. The engine's note on a departing place and a problem of the finder stay two
+/// rows, and can share a [`RowIdentity`] too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpeaksOf {
     Way,
-    NamedFault,
+    Problem,
     Neither,
 }
 
@@ -214,8 +214,8 @@ impl BookkeepingCaptures {
     fn speaks(f: &Finding) -> SpeaksOf {
         if crate::conventions::is_engine_departure(f) {
             SpeaksOf::Way
-        } else if crate::conventions::is_named_fault_of(f, &f.rule_id) {
-            SpeaksOf::NamedFault
+        } else if crate::conventions::is_the_finders_problem(f) {
+            SpeaksOf::Problem
         } else {
             SpeaksOf::Neither
         }
@@ -274,7 +274,7 @@ impl BookkeepingCaptures {
                 }
 
                 // The mark of the engine's row about a departing place stays: the collapse reads it,
-                // so such a row takes in no fault that the rule's text names.
+                // so such a row takes in no problem of the finder.
                 if *key == crate::conventions::CONVENTION_PLACE_CAPTURE {
                     continue;
                 }
@@ -317,7 +317,7 @@ impl BookkeepingCaptures {
                 }
                 if matches!(
                     (own_speaks, speaks),
-                    (SpeaksOf::Way, SpeaksOf::NamedFault) | (SpeaksOf::NamedFault, SpeaksOf::Way)
+                    (SpeaksOf::Way, SpeaksOf::Problem) | (SpeaksOf::Problem, SpeaksOf::Way)
                 ) {
                     continue;
                 }
@@ -336,6 +336,20 @@ impl BookkeepingCaptures {
             }
         }
     }
+}
+
+/// The last merge of an inspection over the rows of one repository, for the tests of what goes in.
+#[cfg(test)]
+pub(crate) fn merged_as_in_an_inspection(
+    mut rows: Vec<Finding>,
+    files: &[(String, String)],
+) -> Vec<Finding> {
+    let mut held = BookkeepingCaptures::default();
+    held.take(&mut rows);
+    let tools = crate::review_tree::ToolMap::builtin();
+    let mut rows = crate::review_tree::collapse_identical_in(rows, &tools, files).rows;
+    held.restore(&mut rows);
+    rows
 }
 
 /// One violation already present in the repo.
@@ -4388,7 +4402,10 @@ pub async fn audit_repos_with_llm_controlled(
                                 );
                                 for group in &route_plan.groups {
                                     let kind = match group.scope {
-                                        crate::scan_routing::Scope::Language(_) => "language",
+                                        crate::scan_routing::Scope::Language(_)
+                                        | crate::scan_routing::Scope::Languages { .. } => {
+                                            "language"
+                                        }
                                         crate::scan_routing::Scope::Declared { .. } => "declared",
                                         crate::scan_routing::Scope::All
                                         | crate::scan_routing::Scope::AllWith(_) => continue,
@@ -6188,6 +6205,18 @@ mod tests {
         }
         note.captures
             .insert(carried.0.to_string(), carried.1.to_string());
+        // One whose fault the text does not name is a problem of its own just the same.
+        let unnamed = row("1", "Call the service.");
+        for before in [
+            vec![unnamed.clone(), note.clone()],
+            vec![note.clone(), unnamed],
+        ] {
+            let mut after = before.clone();
+            let mut held = BookkeepingCaptures::default();
+            held.take(&mut after);
+            held.restore(&mut after);
+            assert_eq!(after, before);
+        }
         for before in [
             vec![fault.clone(), note.clone()],
             vec![note.clone(), fault.clone()],
@@ -9476,6 +9505,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
         }
     }
 
@@ -9532,6 +9562,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
         }
     }
 

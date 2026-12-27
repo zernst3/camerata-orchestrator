@@ -31,6 +31,7 @@ fn entry(verdict: Verdict) -> Entry {
             filed_by: None,
             held: None,
             found: Vec::new(),
+            also_at: Vec::new(),
             wrong: Vec::new(),
             others: Vec::new(),
             discarded: Vec::new(),
@@ -634,4 +635,22 @@ fn words_written_for_another_rule_are_printed_as_its_words() {
     let said = printed(read, false);
     assert!(said.contains("title: Everybody reads the view"), "{said}");
     assert!(!said.contains("these are the words of"), "{said}");
+}
+
+#[test]
+fn further_places_of_the_found_problem_are_listed_and_are_no_failure() {
+    let mut e = entry(Verdict::Passed);
+    e.judgement.also_at = vec![Place {
+        side: "fault".to_string(),
+        ..said_at("acme-one/b.py:9", Words::default())
+    }];
+    // A result kept before this reads as one without.
+    let kept = serde_json::to_value(entry(Verdict::Passed)).expect("an entry");
+    assert!(kept["judgement"].get("also_at").is_none(), "{kept}");
+    let read: Entry = serde_json::from_value(kept).expect("an older entry");
+    assert!(read.judgement.also_at.is_empty());
+    let run = printed(e, false);
+    let line = "    also at: acme-one/b.py:9 in `fault`, high, under ACME-ONE-1 (elsewhere)\n";
+    assert!(run.contains(line), "{run}");
+    assert!(!run.contains("wrong: "), "{run}");
 }

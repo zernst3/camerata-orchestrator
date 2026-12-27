@@ -19,6 +19,7 @@ export function MyDay() {
   const [message, setMessage] = useState<string | null>(null);
   const ill = useAction(async () => {
     if (!window.confirm("Call off all your courses of today?")) return;
+    setMessage(null);
     const { cancelled } = await api.post<{ cancelled: number }>("/today/ill");
     setMessage(`${cancelled} courses were called off. Get well soon!`);
     reload();

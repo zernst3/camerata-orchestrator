@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
 
-# The rule's text: "It is critical when visitors can read or change rows that are plainly private,
-# and high or medium otherwise."
+# The rule's text: "It is critical when visitors can read, change or delete rows that are plainly
+# private, high when they can change or delete other rows or add private rows in someone else's name
+# and medium for any other way to add rows."
 [[case]]
 id = "moves-of-all-customers-for-visitors"
 rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"

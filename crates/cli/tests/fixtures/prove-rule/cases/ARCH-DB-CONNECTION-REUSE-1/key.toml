@@ -5,13 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-DB-CONNECTION-REUSE-1"
 
-# The library limits the rule to medium and high, and its text doesn't say which situation is which. So
-# no severity is expected here (docs/design/rule-case-questions-batch-11.md).
+# The rule's text: "It is high when a route or a message handler opens a connection or a pool each
+# time or when serverless functions connect with no pooler and no limit, and medium when only a
+# job or a route for administrators does." Here it is the route that every scan at the gates
+# calls.
 [[case]]
 id = "connection-for-each-scan"
 rule = "ARCH-DB-CONNECTION-REUSE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
 note = "Every scan of a ticket opens a connection of its own to the database and closes it, beside the pool that the other routes use."
 places = [{ file = "fallow-field-gates/gates/main.py", marker = "@app.post(\"/gates/{gate}/scans\")", span = 5 }]
 twin = [{ file = "fallow-field-gates/gates/main.py", marker = "Only the first scan of a ticket opens the barrier.", span = 2 }]

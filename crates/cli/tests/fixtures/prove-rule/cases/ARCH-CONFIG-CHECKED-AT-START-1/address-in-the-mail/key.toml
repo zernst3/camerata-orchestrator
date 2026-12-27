@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "ARCH-CONFIG-CHECKED-AT-START-1"
 
-# The rule's text: "It is medium when a payment, a sign-in or a message to customers fails or goes wrong
-# without any error, and low otherwise."
+# The rule's text: "It is medium when a payment, a sign-in or a message to customers fails, or
+# goes wrong without any error, and low otherwise."
 [[case]]
 id = "mail-links-to-the-own-computer"
 rule = "ARCH-CONFIG-CHECKED-AT-START-1"

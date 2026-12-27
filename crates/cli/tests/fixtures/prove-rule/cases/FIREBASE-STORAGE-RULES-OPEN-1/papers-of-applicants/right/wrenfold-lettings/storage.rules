@@ -1,0 +1,37 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOffice() {
+      return request.auth != null && request.auth.token.office == true;
+    }
+
+    function isPicture() {
+      return request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // The flats on our website.
+    match /flats/{flatId}/{picture} {
+      allow read: if true;
+      allow create, update: if isOffice() && isPicture();
+      allow delete: if isOffice();
+    }
+
+    function isApplicant(applicantId) {
+      return request.auth != null && request.auth.uid == applicantId;
+    }
+
+    function isPaper() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/(jpeg|png)');
+    }
+
+    // What somebody hands in who wants to rent a flat.
+    match /applications/{applicantId}/{paper} {
+      allow read: if isApplicant(applicantId) || isOffice();
+      allow create, update: if isApplicant(applicantId) && isPaper();
+      allow delete: if isApplicant(applicantId) || isOffice();
+    }
+  }
+}

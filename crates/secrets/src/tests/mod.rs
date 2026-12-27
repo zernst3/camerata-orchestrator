@@ -18,6 +18,7 @@ mod prose_credentials;
 mod redaction;
 mod rules;
 mod source_hygiene;
+mod state_paths;
 mod twin_boundaries;
 mod twins;
 mod vendors;

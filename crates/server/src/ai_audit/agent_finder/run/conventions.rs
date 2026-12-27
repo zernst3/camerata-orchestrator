@@ -98,7 +98,6 @@ pub(super) fn conventions_from_answers(
     files: &[(String, String)],
     selected: &[AuditRule],
     corpus: &camerata_rules::RuleSet,
-    problem_rows: &std::collections::HashSet<(usize, u32)>,
 ) -> ConventionResult {
     let mut result = ConventionResult::default();
     let by_path: HashMap<&str, Vec<&str>> = files
@@ -140,19 +139,6 @@ pub(super) fn conventions_from_answers(
                     if !list.contains(p) && list.len() < 10 {
                         list.push(p.clone());
                     }
-                }
-            }
-        }
-    }
-    // A rule whose answer cites a problem the model wrote: that problem is a finder row of the
-    // rule. Only a problem that has a row can carry the places; with none, the engine's own rows
-    // stand so no place vanishes.
-    let mut cited_by_rule: HashSet<String> = HashSet::new();
-    for (i, answers) in filtered.iter().enumerate() {
-        for a in answers {
-            if let Effective::Problems(nums) = &a.state {
-                if nums.iter().any(|n| problem_rows.contains(&(i, *n))) {
-                    cited_by_rule.insert(a.rule.to_ascii_uppercase());
                 }
             }
         }
@@ -281,6 +267,10 @@ pub(super) fn conventions_from_answers(
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
+            note_only: corpus.get_by_id(&uc.rule).is_some_and(|r| r.note_only),
+            wrong_way_severity: corpus
+                .get_by_id(&uc.rule)
+                .and_then(crate::rated_text::wrong_way_severity),
         };
         // Everything the agent listed is kept honestly: the total is the sum of the counts.
         let first_place = |option: &str| -> Option<(String, usize, String)> {
@@ -302,9 +292,11 @@ pub(super) fn conventions_from_answers(
         };
         let count = uc.counts.get(&chosen).copied().unwrap_or(0);
         let evidence = first_place(&chosen).map(|(p, l, _)| format!("{p}:{l}"));
+        // A listed place that is not in the file is a question, not a place that was checked. One
+        // that is listed under two right ways was checked once.
+        let checked = uc.total - crate::conventions::places_counted_beyond(&record).min(uc.total);
         let reasoning = format!(
-            "{count} of the {} places checked follow \"{}\".",
-            uc.total,
+            "{count} of the {checked} places checked follow \"{}\".",
             label_of(&chosen)
         );
         result.recommendations.push(RuleRecommendation {
@@ -313,8 +305,8 @@ pub(super) fn conventions_from_answers(
             recommended_option_id: chosen.clone(),
             recommendation_reasoning: reasoning.clone(),
             evidence: evidence.clone(),
-            assessed_sites: Some(uc.total),
-            other_sites: uc.total.saturating_sub(count),
+            assessed_sites: Some(checked),
+            other_sites: checked.saturating_sub(count),
             // Only an affirmative count licenses "the codebase follows it".
             currently_followed: Some(count > 0),
             ..RuleRecommendation::default()
@@ -324,19 +316,17 @@ pub(super) fn conventions_from_answers(
             continue;
         };
         if opt.violates {
-            // The codebase follows the rule's own named defect: one defect problem, unless a
-            // problem the model wrote already reports the rule.
-            if !cited_by_rule.contains(&uc.rule) {
-                if let Some(f) = crate::ai_audit::routing::apply_alternative_decision(
-                    &mut effective_selected,
-                    repo,
-                    &uc.rule,
-                    opt,
-                    &reasoning,
-                    evidence.as_deref(),
-                ) {
-                    result.violates.push(f);
-                }
+            // The codebase follows the rule's own named defect: one defect problem, unless the
+            // problems the model wrote already say so ([`crate::conventions::row_for_the_app`]).
+            if let Some(f) = crate::ai_audit::routing::apply_alternative_decision(
+                &mut effective_selected,
+                repo,
+                &uc.rule,
+                opt,
+                &reasoning,
+                evidence.as_deref(),
+            ) {
+                result.violates.push(f);
             }
             record.standard.proposal = None;
             result.records.push(record);
@@ -381,7 +371,7 @@ fn census_place(files: &HashMap<&str, Vec<&str>>, place: &Place) -> CensusPlace 
 /// decision for each such place that could not be checked. `rows` are all rows so far.
 ///
 /// Under a rule that describes a choice, a place that uses an accepted way gets no departure row
-/// when the standard is only the rule's default ([`only_differs_from_default`]). Its count stays in
+/// when nobody chose the standard ([`only_differs_from_default`]). Its count stays in
 /// the record, so what the report says about the ways in use is still true.
 ///
 /// [`only_differs_from_default`]: crate::conventions::only_differs_from_default
@@ -401,9 +391,6 @@ pub(super) fn departure_and_held_rows(
                 .into_iter()
                 .filter(|f| !(is_choice && crate::conventions::only_differs_from_default(c, f))),
         );
-        if c.standard.option_id.is_none() {
-            continue;
-        }
         let title = rule.map_or_else(|| c.rule_id.clone(), |r| r.title.clone());
         for (option, row) in crate::conventions::held_place_rows(c, rows, &title) {
             notes.push(format!(
@@ -418,11 +405,11 @@ pub(super) fn departure_and_held_rows(
     (departures, held, notes)
 }
 
-/// One recommendation "no convention" for each rule that describes a choice, that has nothing but
-/// its default for a standard and under which `rows` report nothing. The default is the standard
-/// there because no way holds two thirds of the places, and a place that uses another accepted way
-/// has no row of its own. So the report says which ways are in use and how often, and does not call
-/// the default a convention that the code follows.
+/// One recommendation "no convention" for each rule that describes a choice, whose standard nobody
+/// chose (its default, or with no default the way with the most places) and under which `rows`
+/// report nothing. It is the standard there because no way holds two thirds of the places, and a
+/// place that uses another accepted way has no row of its own. So the report says which ways are in
+/// use and how often, and does not call the default a convention that the code follows.
 pub(super) fn mixes_of_accepted_ways(
     records: &[RuleConvention],
     rows: &[Finding],
@@ -431,7 +418,7 @@ pub(super) fn mixes_of_accepted_ways(
     records
         .iter()
         .filter(|c| {
-            c.standard.source == StandardSource::RuleDefault
+            crate::conventions::nobody_chose(&c.standard)
                 && corpus
                     .get_by_id(&c.rule_id)
                     .is_some_and(crate::choice_rules::is_choice)

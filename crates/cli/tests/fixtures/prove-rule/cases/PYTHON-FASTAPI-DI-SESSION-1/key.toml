@@ -5,13 +5,15 @@ twin = "right"
 [[rule]]
 id = "PYTHON-FASTAPI-DI-SESSION-1"
 
-# The rule's text names no severity, so the key states none. The fault is its own example: "a dependency
-# that hands over `SessionLocal()` with `return`".
+# The rule's text: "a dependency that hands over `SessionLocal()` with `return`" and "It is high when
+# requests share one session, and medium when a session is never closed."
 [[case]]
 id = "session-handed-over-and-never-closed"
 rule = "PYTHON-FASTAPI-DI-SESSION-1"
 expect = "finding"
 shape = "behind a helper"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "The dependency opens a session for each request and returns it. Nothing closes it, so its connection stays taken."
 places = [
     { file = "spindle-tool-library/toolshed/main.py", marker = "def get_session() -> Session:", span = 2 },

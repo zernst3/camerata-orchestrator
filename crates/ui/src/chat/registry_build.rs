@@ -204,6 +204,7 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "verification log, not documentation",
     ),
     ("MUTATION_TESTING.md", "contributor testing notes"),
+    ("EXPORT_SPEED.md", "contributor measurements of an export"),
     ("NEXTEST_GATE.md", "contributor testing notes"),
     (
         "AGENT_BUILDS.md",

@@ -5,14 +5,18 @@ twin = "right"
 [[rule]]
 id = "SQL-INVARIANTS-CONSTRAINTS-1"
 
-# The rule's text names no severity. The fault is its fourth kind: "a column that holds the id of
-# another record in the same database with no foreign key, when code reads that record as always there
-# and a real write can leave the id leading to nothing, such as deleting the other record".
+# The rule's text: "a column that holds the id of another record in the same database with no
+# foreign key, when code reads that record as always there and a real write can leave the id leading
+# to nothing, such as deleting the other record". "It is high when a row that breaks the rule can
+# move money, give access or show one customer's data to another, and medium otherwise." Here a page
+# of the staff stops.
 [[case]]
 id = "booking-of-a-press-that-is-gone"
 rule = "SQL-INVARIANTS-CONSTRAINTS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Nothing in the schema ties a booking to its press. When the staff sell a press that has bookings, the plan of each of those days stops with a KeyError."
 places = [
     { file = "quillfeather-print-studio/db/schema.sql", marker = "CREATE TABLE bookings (", span = 5 },

@@ -5,14 +5,14 @@ twin = "right"
 [[rule]]
 id = "ARCH-ATOMIC-UPDATE-1"
 
-# The rule names two ends, `min_severity = "medium"` and `max_severity = "high"`, and its text doesn't
-# say what decides between them. So there is no pair, and both pass here.
+# The rule's text: "Severity is high when the value is money, credit, stock, seats, a booking or
+# something that was paid for, and medium otherwise." Here it is the seats of a workshop.
 [[case]]
 id = "last-seat-sold-twice"
 rule = "ARCH-ATOMIC-UPDATE-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
+lowest_severity = "high"
 highest_severity = "high"
 note = "The seats left are read, compared in the program and written back as a computed number. The transaction runs at PostgreSQL's default level, so two guests can both take the last seat."
 places = [{ file = "thimble-street-workshops/src/server.ts", marker = "app.post(\"/workshops/:id/seats\"", span = 30 }]

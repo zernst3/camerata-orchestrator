@@ -3,13 +3,14 @@
 
 -- Team -------------------------------------------------------------------------------------------
 
--- Only the desk works with this table. Hours and notes are between the workshop and the mechanic.
+-- Only the desk works with this table. The number of the tool set is for its stock list of the tools
+-- and is not published.
 create table public.mechanics (
   id uuid primary key default gen_random_uuid(),
   display_name text not null check (char_length(display_name) between 1 and 60),
   speciality text not null check (speciality in ('gears', 'brakes', 'wheels', 'electric')),
   photo_path text,
-  weekly_hours smallint not null check (weekly_hours between 1 and 48),
+  tool_set smallint not null check (tool_set between 1 and 40),
   desk_note text check (char_length(desk_note) <= 500),
   started_on date not null default current_date,
   created_at timestamptz not null default now()
