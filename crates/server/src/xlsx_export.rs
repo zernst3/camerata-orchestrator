@@ -112,6 +112,30 @@ impl DispositionInFiles {
     }
 }
 
+/// A source that was collapsed into a row ([`crate::review_tree::FlaggedBy`]), as the files carry
+/// it. It is named by its [`crate::report_export::site_id`], as every row is: the key itself holds
+/// our own name of the repository and is never printed.
+#[derive(Debug, Clone, Serialize)]
+struct CollapsedSource {
+    rule_id: String,
+    tool: Option<String>,
+    site_id: String,
+    path: String,
+    line: usize,
+}
+
+impl CollapsedSource {
+    fn of(source: &crate::review_tree::FlaggedBy) -> Self {
+        Self {
+            rule_id: source.rule_id.clone(),
+            tool: source.tool.clone(),
+            site_id: crate::report_export::site_id(&source.site_key),
+            path: source.path.clone(),
+            line: source.line,
+        }
+    }
+}
+
 /// One row of the "All Findings" / per-category / "False Positives" sheets — the ~21-column
 /// spec from the design doc, PLUS the Fix-specific and Recommended-Fix columns (approved
 /// additions). Computed
@@ -295,7 +319,7 @@ pub struct FindingRow {
     /// (`Finding::flagged_by`), each with its OWN path and line (amendment A1): a collapse never
     /// loses a location. Serialized into `json/inspection.json` and listed in the workbook's "Also found
     /// at" column when the source cited another line.
-    flagged_by: Vec<crate::review_tree::FlaggedBy>,
+    flagged_by: Vec<CollapsedSource>,
     /// The library rule each made-up id merged into this row (an absorbed site, a collapsed
     /// source or a demoted match) was fitted to, by made-up id (#742). Such a place counts under
     /// the library rule, as the made-up id's own rows do. Not exported: `json/inspection.json`
@@ -969,7 +993,7 @@ fn partition_rows_for(
             review_flags: crate::review_flags::flags_of(f).join(", "),
             held: held_reasons(f),
             also_locations: f.also_locations.clone(),
-            flagged_by: f.flagged_by.clone(),
+            flagged_by: f.flagged_by.iter().map(CollapsedSource::of).collect(),
             absorbed_fits: crate::rule_fit::absorbed_fits(f, &fits),
             site_count: places.at.len(),
             places,
@@ -6982,6 +7006,15 @@ mod tests {
         assert_eq!(sources[0]["path"], "src/orders.rs");
         assert_eq!(sources[0]["line"], 12, "the source keeps its own line");
         assert_eq!(sources[0]["tool"], "semgrep");
+        assert_eq!(
+            sources[0]["site_id"],
+            crate::report_export::site_id(&report.findings[0].flagged_by[0].site_key),
+            "the source is named as a row is"
+        );
+        assert!(
+            sources[0].get("site_key").is_none(),
+            "a key is never printed: {row}"
+        );
         assert_eq!(
             row["site_count"], 2,
             "the source's line is another place: {row}"
