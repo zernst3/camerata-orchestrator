@@ -6,6 +6,8 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 
+use camerata_test_env::net::OwnAddress;
+
 use super::*;
 
 const ROLE: &str = "CAMERATA_ADDRESS_ROLE";
@@ -103,6 +105,7 @@ impl Drop for Program {
 
 struct Scene {
     addr: String,
+    _own: OwnAddress,
     line: Line,
     #[cfg(not(target_os = "macos"))]
     dir: tempfile::TempDir,
@@ -110,9 +113,10 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
-        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let own = OwnAddress::take();
         Self {
-            addr: free.local_addr().unwrap().to_string(),
+            addr: own.addr().to_string(),
+            _own: own,
             line: Line::new(),
             #[cfg(not(target_os = "macos"))]
             dir: tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap()).unwrap(),
@@ -238,31 +242,52 @@ async fn another_program_on_the_address_is_named_and_left_alone() {
     );
 }
 
-/// The program was found and left before the app says so, as a server on its way out does: the
-/// address is free and nothing is said. This process holds the address here, so no copy is needed.
+/// The program was found and leaves before the app says so, as a server on its way out does: the
+/// address is free in the end and nothing is said. This process holds the address here, so no copy
+/// is needed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_that_left_after_it_was_found_is_not_in_the_way() {
-    for leaves in [true, false] {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    // How many looks find it, whether it still holds the address right after the last of them, and
+    // whether the system tells its program.
+    for (found_by, lingers, has_a_name) in [
+        (1, false, true),
+        (1, true, true),
+        (3, true, false),
+        (u32::MAX, true, true),
+        (u32::MAX, true, false),
+    ] {
         let scene = Scene::new();
-        let held = TcpListener::bind(&scene.addr).unwrap();
-        let held = std::sync::Mutex::new(Some(held));
+        let held = std::sync::Mutex::new(Some(TcpListener::bind(&scene.addr).unwrap()));
+        let leaves = || drop(held.lock().unwrap().take());
+        let looks = AtomicU32::new(0);
         let look = |addr: &str| {
-            let found = port_holder::listeners(addr);
-            if leaves {
-                held.lock().unwrap().take();
+            let look = 1 + looks.fetch_add(1, Relaxed);
+            if look > found_by {
+                leaves();
+            }
+            let mut found = port_holder::listeners(addr);
+            if !has_a_name {
+                found = found.into_iter().map(Listener::ending).collect();
+            }
+            if look == found_by && !lingers {
+                leaves();
             }
             found
         };
         let mut cfg = scene.launch();
-        cfg.patience = Duration::from_millis(300);
+        cfg.patience = Duration::from_millis(1_500);
         let room = make_room(&cfg, &scene.line, When::AtLaunch, look).await;
-        if leaves {
-            assert_eq!(room, Ok(LaunchDecision::SpawnNew));
+        if found_by < u32::MAX {
+            let case = (found_by, lingers, has_a_name);
+            assert_eq!(room, Ok(LaunchDecision::SpawnNew), "{case:?}");
             continue;
         }
+        assert!(looks.load(Relaxed) >= 2, "one look is not enough");
         let found = port_holder::listeners(&scene.addr);
-        let holder = found.iter().find(|l| l.on_our_address);
-        assert_eq!(room, Err(address_is_taken(&scene.addr, holder)));
+        let holder = found.into_iter().find(|l| l.on_our_address);
+        let holder = holder.map(|l| if has_a_name { l } else { l.ending() });
+        assert_eq!(room, Err(address_is_taken(&scene.addr, holder.as_ref())));
     }
 }
 

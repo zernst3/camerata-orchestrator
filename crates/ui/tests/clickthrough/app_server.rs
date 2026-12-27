@@ -672,10 +672,10 @@ impl AppServer {
     /// Serve the stores under `data_dir` (`<data dir>/camerata`, where `camerata seed-review`
     /// wrote them), keeping runs under `state_dir`.
     pub fn start(data_dir: &Path, state_dir: &Path) -> Self {
-        Self::start_on(data_dir, state_dir, 0)
+        Self::start_on(data_dir, state_dir, crate::support::own_port())
     }
 
-    /// [`Self::start`] on `port` (0 for a free one): the app started again over the same folders,
+    /// [`Self::start`] on `port`: the app started again over the same folders,
     /// where the page and its proxy still look for it (#1189, quit and reopen).
     pub fn start_on(data_dir: &Path, state_dir: &Path, port: u16) -> Self {
         // The process's environment is the server's: the zero-token one (state folder, no
@@ -691,7 +691,14 @@ impl AppServer {
         // the server as a process).
         let refusals = Refusals::shared();
         let proxy = format!("http://127.0.0.1:{}", refusals.port);
-        for var in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+        for var in [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
             env.push(EnvGuard::set(var, &proxy));
         }
         for key in ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"] {

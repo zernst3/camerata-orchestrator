@@ -207,12 +207,9 @@ async fn http_ok_redirected_dead_and_unreachable_are_told_apart() {
 
 #[tokio::test]
 async fn a_refused_connection_is_unreachable_never_dead() {
-    // Bind to learn a free port, then drop the listener so nothing answers there.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let nobody = camerata_test_env::net::OwnAddress::take();
     let outcome = http_fetcher(500)
-        .fetch(&format!("http://127.0.0.1:{port}/x"), false)
+        .fetch(&format!("http://{}/x", nobody.addr()), false)
         .await;
     assert!(
         matches!(outcome, FetchOutcome::Unreachable { .. }),

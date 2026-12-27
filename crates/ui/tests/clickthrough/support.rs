@@ -716,13 +716,13 @@ impl Drop for Context {
 
 // ── Small helpers ─────────────────────────────────────────────────────────────────────────
 
-/// A free port on 127.0.0.1 (found by binding and letting go; the window for a race is tiny).
-pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+/// A port on 127.0.0.1 that is this test program's until it ends, also while no server listens on
+/// it: before the first one starts, and between a quit of the app and its next start.
+pub fn own_port() -> u16 {
+    let own = camerata_test_env::net::OwnAddress::take();
+    let port = own.addr().port();
+    std::mem::forget(own);
+    port
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -3143,7 +3143,7 @@ fn start_server_process(
         .join()
         .expect("the tooling folder is seeded");
     }
-    let server_port = free_port();
+    let server_port = own_port();
     let server_log = File::create(logs.path().join("server.log")).expect("a log file");
     let server_child = Command::new(server_bin)
         .env("CAMERATA_OFFLINE", "1")
