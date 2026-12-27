@@ -15,6 +15,7 @@ use camerata_api_types::app_server::{
 
 use super::fields;
 use super::fit::{fits, meets_a_parameter, most_exact, shows_it_means, Hole, Parts};
+use super::methods;
 use super::rewrites::{self, lead, Leads, Rule};
 use super::servers::{servers, Answer, Server};
 use super::target::{targets, Target};
@@ -325,6 +326,7 @@ impl Pair<'_> {
                         for lacking in names.lacking {
                             out.differences.push(Difference {
                                 other_spelling: lacking.other_spelling,
+                                other_level: lacking.other_level,
                                 ..self.difference(lacking.what, Some(answer), lacking.names)
                             });
                         }
@@ -373,7 +375,12 @@ impl Pair<'_> {
             .filter(|a| shows_it_means(whole, &a.parts))
             .copied()
             .collect();
-        let Some(first) = meant.first() else {
+        // The one the call most likely means, so that the row can name it.
+        let near = |a: &&&Answer<'_>| {
+            let own = a.route.method.get().map(String::as_str);
+            methods::fits(method, own.unwrap_or_default()).unwrap_or(usize::MAX)
+        };
+        let Some(first) = meant.iter().min_by_key(near) else {
             return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
         };
         let methods: BTreeSet<&String> =
@@ -481,6 +488,7 @@ impl Pair<'_> {
             }),
             names,
             other_spelling: Vec::new(),
+            other_level: Vec::new(),
             worked_out_from: self.worked_out_from,
         }
     }

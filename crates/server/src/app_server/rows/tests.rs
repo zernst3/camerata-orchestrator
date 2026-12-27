@@ -2,6 +2,7 @@ mod covered;
 mod held_rows;
 mod one_cause;
 mod recorded;
+mod texts;
 
 use std::sync::Arc;
 
@@ -159,7 +160,7 @@ async fn a_confirmed_difference_is_a_row_that_names_both_places() {
         rows,
         [
             (4, "medium", 2),
-            (5, "medium", 2),
+            (5, "medium", 3),
             (6, "medium", 4),
             (3, "low", 2)
         ]
@@ -170,8 +171,17 @@ async fn a_confirmed_difference_is_a_row_that_names_both_places() {
         "{}",
         text[0]
     );
-    assert!(text[0].contains("worked out from the calls of the app"));
-    assert!(text[1].contains("answers only `PATCH`") || text[1].contains("`GET`, `PATCH`"));
+    // How the server was found is for the operator, who has it in the saved comparison.
+    for text in &text {
+        assert!(!text.contains("worked out"), "{text}");
+    }
+    let mut differences = after.done().differences.iter();
+    assert!(differences.all(|d| d.worked_out_from.is_some()));
+    assert!(
+        text[1].contains("answers only `GET`, `PATCH`"),
+        "{}",
+        text[1]
+    );
     assert!(text[2].contains("without `customer`"), "{}", text[2]);
     assert!(
         text[3].contains("reads `due_on` from the answer"),
@@ -360,13 +370,7 @@ async fn an_address_behind_a_gateway_that_the_reviewer_calls_missing_keeps_its_d
     let after = run(reviewer(&answers), Vec::new(), |_, _| {}).await;
     let row = &after.findings[0];
     assert_eq!(row.severity, "medium", "{}", row.detail);
-    assert!(
-        row.detail
-            .contains("The code does not show which server answers"),
-        "{}",
-        row.detail
-    );
-    assert!(row.detail.contains("worked out from the calls of the app"));
+    assert_eq!(after.done().differences[0].worked_out_from, Some(4));
 }
 
 /// An agent that plays the script of the sheet it is given.

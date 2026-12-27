@@ -1,11 +1,12 @@
 //! The names both sides show, for a call and the address that answers it (#1776).
 //!
 //! A name is lacking only when the other side shows all of its names. What either side leaves
-//! open is not compared, with the reason.
+//! open is not compared, with the reason. One that the other side has at another level
+//! (`data.items` for `items`) comes with that place.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camerata_api_types::app_server::{Call, Fields, Route, Shown, What};
+use camerata_api_types::app_server::{Call, Fields, OtherLevel, Route, Shown, What};
 
 pub const SENDS_NOT_SHOWN: &str =
     "the code does not show all names the app sends, or the ones the server needs";
@@ -29,6 +30,8 @@ pub struct Lacking {
     pub names: Vec<String>,
     /// How the other side writes each of them, when only the spelling differs. Empty otherwise.
     pub other_spelling: Vec<String>,
+    /// Which of the names the other side has at another level.
+    pub other_level: Vec<OtherLevel>,
 }
 
 pub fn compare(call: &Call, route: &Route) -> Compared {
@@ -63,18 +66,20 @@ impl Compared {
         }
         // A serializer, a setting or a helper may change how a name is written, so a name in
         // another spelling is a question of its own.
-        let (mut names, mut spelled) = (BTreeSet::new(), BTreeMap::new());
+        let (mut gone, mut spelled) = (Vec::new(), BTreeMap::new());
+        let mut other_level: BTreeMap<&String, OtherLevel> = BTreeMap::new();
         for name in &wanted.names {
             match lacks(name, there) {
                 Lacks::No => {}
-                Lacks::Name(name) => match in_another_spelling(&name, there) {
-                    Some(other) => {
-                        spelled.insert(name, other);
+                Lacks::Name(outer) => {
+                    if let Some(other) = in_another_spelling(&outer, there) {
+                        spelled.insert(outer, other);
+                    } else if let Some(found) = at_another_level(name, wanted, there) {
+                        other_level.insert(name, found);
+                    } else {
+                        gone.push((outer, name));
                     }
-                    None => {
-                        names.insert(name);
-                    }
-                },
+                }
                 Lacks::InsideNotShown => {
                     if !self.left_out.contains(&INSIDE_NOT_SHOWN) {
                         self.left_out.push(INSIDE_NOT_SHOWN);
@@ -82,16 +87,31 @@ impl Compared {
                 }
             }
         }
+        // A name inside one that is named goes with it.
+        let outer: Vec<String> = other_level.keys().map(|n| format!("{n}.")).collect();
+        other_level.retain(|name, _| !outer.iter().any(|outer| name.starts_with(outer)));
+        let mut names: BTreeSet<String> = other_level.keys().map(|n| n.to_string()).collect();
+        for (outer, name) in gone {
+            // Names of the same group stand at another level, so the group is not what is missing.
+            let of_group = |n: &&&String| n.starts_with(&format!("{outer}."));
+            match other_level.keys().find(of_group) {
+                None => names.insert(outer),
+                Some(moved) if moved.starts_with(&format!("{name}.")) => false,
+                Some(_) => names.insert(name.clone()),
+            };
+        }
         let (spelled, other_spelling): (Vec<_>, Vec<_>) = spelled.into_iter().unzip();
-        for (names, other_spelling) in [
-            (names.into_iter().collect(), Vec::new()),
-            (spelled, other_spelling),
+        let other_level = other_level.into_values().collect();
+        for (names, other_spelling, other_level) in [
+            (names.into_iter().collect(), Vec::new(), other_level),
+            (spelled, other_spelling, Vec::new()),
         ] {
             if !names.is_empty() {
                 self.lacking.push(Lacking {
                     what,
                     names,
                     other_spelling,
+                    other_level,
                 });
             }
         }
@@ -101,10 +121,6 @@ impl Compared {
 /// The name of the other side that is `name` in another spelling: `due_date`, `dueDate`,
 /// `DUE_DATE` and `due-date` are one name to whatever converts them.
 fn in_another_spelling(name: &str, there: &Fields) -> Option<String> {
-    let plain = |part: &str| -> String {
-        let letters = part.chars().filter(|c| c.is_alphanumeric());
-        letters.flat_map(char::to_lowercase).collect()
-    };
     let deep = name.split('.').count();
     there.names.iter().find_map(|other| {
         let own: Vec<&str> = other.split('.').take(deep).collect();
@@ -115,6 +131,52 @@ fn in_another_spelling(name: &str, there: &Fields) -> Option<String> {
                 .all(|(a, b)| plain(a) == plain(b));
         same.then(|| own.join("."))
     })
+}
+
+/// One part of a name without what its spelling adds.
+fn plain(part: &str) -> String {
+    let letters = part.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+/// Where `there` has `name` when it is not at the level that `wanted` looks at: further inside
+/// (`items` stands at `data.items`), or without its first parts (`data.items` stands at `items`).
+fn at_another_level(name: &str, wanted: &Fields, there: &Fields) -> Option<OtherLevel> {
+    fn parts(name: &str) -> Vec<String> {
+        name.split('.').map(plain).collect()
+    }
+    let own = parts(name);
+    let ends = |n: &str| -> Vec<usize> { n.match_indices('.').map(|(at, _)| at).collect() };
+    let places: BTreeSet<&str> = there
+        .names
+        .iter()
+        .flat_map(|n| ends(n).into_iter().chain([n.len()]).map(|end| &n[..end]))
+        .collect();
+    let of = |fits: &dyn Fn(&[String]) -> bool| -> Vec<String> {
+        let found = places.iter().filter(|place| fits(&parts(place)));
+        found.map(|place| place.to_string()).collect()
+    };
+    let deeper = of(&|place| place.len() > own.len() && place.ends_with(&own));
+    let without = (1..own.len()).map(|n| of(&|place| *place == own[n..]));
+    let at = [deeper]
+        .into_iter()
+        .chain(without)
+        .find(|at| !at.is_empty());
+    let found = |at, inside_not_shown| OtherLevel {
+        name: name.to_string(),
+        at,
+        inside_not_shown,
+    };
+    if let Some(at) = at {
+        return Some(found(at, false));
+    }
+    // The one name of the other side may hold everything that is wanted.
+    match &there.names[..] {
+        [one] if !one.contains('.') && !wanted.names.contains(one) => {
+            Some(found(vec![one.clone()], true))
+        }
+        _ => None,
+    }
 }
 
 enum Lacks {
@@ -190,6 +252,82 @@ mod tests {
                 (vec!["due_date", "ship_to"], vec!["dueDate", "shipTo"]),
             ]
         );
+    }
+
+    /// What `side` finds: the names, and where the other side has them.
+    fn levels(wanted: &[&str], there: &[&str]) -> (Vec<String>, Vec<String>) {
+        let mut out = Compared::default();
+        let (wanted, there) = (fields(wanted, true), fields(there, true));
+        out.side(What::NotGiven, &wanted, &there, READS_NOT_SHOWN);
+        let Some(lacking) = out.lacking.pop() else {
+            return (Vec::new(), Vec::new());
+        };
+        assert!(out.lacking.is_empty(), "one question for one call");
+        let places = lacking.other_level.iter().map(|l| {
+            let hidden = if l.inside_not_shown { " (closed)" } else { "" };
+            format!("{} at {}{hidden}", l.name, l.at.join(" or "))
+        });
+        (lacking.names, places.collect())
+    }
+
+    #[test]
+    fn a_name_at_another_level_comes_with_its_place() {
+        for (wanted, there, names, places) in [
+            // The whole answer stands one level deeper, or the app looks one level too deep.
+            (
+                &["items", "items.id"][..],
+                &["data.items.id", "data.total"][..],
+                &["items"][..],
+                &["items at data.items"][..],
+            ),
+            (
+                &["data", "data.items"],
+                &["items", "total"],
+                &["data.items"],
+                &["data.items at items"],
+            ),
+            (
+                &["due_on"],
+                &["data.dueOn", "ok"],
+                &["due_on"],
+                &["due_on at data.dueOn"],
+            ),
+            // Nothing says which of the two is meant.
+            (
+                &["total"],
+                &["net.total", "tax.total"],
+                &["total"],
+                &["total at net.total or tax.total"],
+            ),
+            (
+                &["items"],
+                &["data"],
+                &["items"],
+                &["items at data (closed)"],
+            ),
+            // A name that is nowhere stays one that is gone, also beside others.
+            (
+                &["items", "page"],
+                &["data.items", "data.total"],
+                &["items", "page"],
+                &["items at data.items"],
+            ),
+            (
+                &["data.items", "data.page"],
+                &["items", "total"],
+                &["data.items", "data.page"],
+                &["data.items at items"],
+            ),
+            (&["customer.name"], &["id", "total"], &["customer"], &[]),
+            (&["id", "due_on"], &["id"], &["due_on"], &[]),
+        ] {
+            let found = levels(wanted, there);
+            let (found, at): (Vec<&str>, Vec<&str>) = (
+                found.0.iter().map(String::as_str).collect(),
+                found.1.iter().map(String::as_str).collect(),
+            );
+            assert_eq!((&found[..], &at[..]), (names, places), "{wanted:?}");
+        }
     }
 
     #[test]

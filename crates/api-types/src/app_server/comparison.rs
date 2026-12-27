@@ -153,10 +153,24 @@ pub struct Difference {
     /// (`due_date` and `dueDate`): something in between may change them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_spelling: Vec<String>,
+    /// Which of `names` the other side has at another level (`items` and `data.items`), and where.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_level: Vec<OtherLevel>,
     /// Set when the code does not show which server answers and the other calls showed it: how
     /// many of them fit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worked_out_from: Option<usize>,
+}
+
+/// A name that one side wants and the other side has somewhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OtherLevel {
+    pub name: String,
+    /// The places on the other side that end in the name, or lead to it without its first parts.
+    pub at: Vec<String>,
+    /// Set when `at` is the one name the other side has, and nothing shows what is inside it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside_not_shown: bool,
 }
 
 /// What differs, in the order the differences are looked at.

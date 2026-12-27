@@ -15,6 +15,7 @@ mod fields;
 mod fit;
 pub(crate) mod in_scan;
 pub mod map_check;
+mod methods;
 mod not_listed;
 pub mod pair;
 pub mod review;

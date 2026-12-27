@@ -144,7 +144,7 @@ pub mod reasons {
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
 }
 
-/// The severity the reviewer gives. With a `doubt` that the row names it is at most `medium`.
+/// The severity the reviewer gives. With a `doubt` it is at most `medium`.
 pub fn severity(given: Option<&str>, doubt: bool) -> String {
     let given = given.unwrap_or("").trim().to_ascii_lowercase();
     match given.as_str() {

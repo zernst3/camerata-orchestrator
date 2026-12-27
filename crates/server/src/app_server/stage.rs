@@ -81,8 +81,14 @@ fn named(d: &Difference) -> String {
         Some(method) => format!("`{method} {}`", d.address),
         None => format!("`{}`", d.address),
     };
-    let names: Vec<String> = d.names.iter().map(|name| format!("`{name}`")).collect();
-    let names = names.join(", ");
+    let place = |name: &String| {
+        let there = d.other_level.iter().find(|l| l.name == *name);
+        there.map_or(String::new(), |l| {
+            format!(" (there: `{}`)", l.at.join("`, `"))
+        })
+    };
+    let names = d.names.iter().map(|n| format!("`{n}`{}", place(n)));
+    let names = names.collect::<Vec<_>>().join(", ");
     let what = match d.what {
         What::MissingAddress => format!("the address {call}"),
         What::WrongMethod => format!("the method of {call}"),
