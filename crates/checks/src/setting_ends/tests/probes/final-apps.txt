@@ -1,0 +1,126 @@
+Final run of issue 1808, settings (R) and schedules (T). All made up.
+
+=== BAD R01 a script of the workflow is also what the image starts, by its name in package.json
+--- package.json
+{"name":"a","scripts":{"release":"node scripts/release.js"}}
+--- .env.example
+DATABASE_URL=
+--- .github/workflows/release.yml
+jobs:
+  release:
+    steps:
+      - run: npm run release
+--- Dockerfile
+FROM node:22
+COPY . .
+CMD ["npm", "run", "release"]
+--- scripts/release.js
+publish(process.env.GITHUB_SHA, process.env.DATABASE_URL);
+=== BAD R02 a name of Vercel, and the Dockerfile stands in a folder of its own
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- vercel.json
+{"headers":[]}
+--- deploy/Dockerfile
+FROM node:22
+COPY . .
+CMD ["node", "server.js"]
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const self = "https://" + process.env.VERCEL_URL;
+=== BAD R03 a second program runs the image of the first and gets no setting
+--- package.json
+{"name":"a"}
+--- compose.yaml
+services:
+  web:
+    build: .
+    image: shop
+    command: node src/web.js
+    environment:
+      QUEUE_URL: redis://q
+  worker:
+    image: shop
+    command: node src/worker.js
+--- src/web.ts
+export const q = open(process.env.QUEUE_URL!);
+--- src/worker.ts
+work(process.env.QUEUE_URL!);
+=== BAD R04 only the compose file for the own computer has the setting, the app runs on Render
+--- package.json
+{"name":"a","scripts":{"start":"node src/a.js"}}
+--- compose.yaml
+services:
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgres://db/a
+      MAIL_KEY: test
+--- render.yaml
+services:
+  - type: web
+    name: a
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        value: postgres://render/a
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const m = process.env.MAIL_KEY!;
+=== BAD R05 a yes or no from a setting, with another spelling in the example
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+STRIPE_LIFE_KEY=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const shop = open({ test: !process.env.STRIPE_LIVE_KEY });
+=== BAD T01 Nuxt: a helper takes the method out of the request and refuses GET
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- server/utils/job.ts
+export function onlyJob(event) { const { method } = event; if (method !== "POST") throw createError({ statusCode: 405 }); }
+--- server/api/clean.ts
+export default defineEventHandler(async (event) => { onlyJob(event); await clean(); return "ok"; });
+=== BAD T02 a sign-in in front leaves out another address that begins the same
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- middleware.ts
+export const config = { matcher: ["/((?!api/cleaned|login).*)"] };
+export default function middleware(req: Request) { if (!req.headers.get("cookie")) return new Response("no", { status: 401 }); }
+--- src/routes/api/clean/+server.ts
+export const GET = async () => new Response("ok");
+=== BAD T03 SvelteKit: two addresses with a variable part fit, and the nearer one takes only POST
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/jobs/clean","schedule":"0 0 * * *"}]}
+--- src/routes/jobs/[name]/+server.ts
+export const POST = async () => new Response("ok");
+--- src/routes/[area]/clean/+server.ts
+export const GET = async () => new Response("ok");
+=== BAD T04 a page in a group and a server file with only POST at one address
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/jobs/clean","schedule":"0 0 * * *"}]}
+--- src/routes/(admin)/jobs/clean/+page.svelte
+<form method="post"><button>Clean</button></form>
+--- src/routes/jobs/clean/+server.ts
+export const POST = async () => { await clean(); return new Response("ok"); };
+=== GOOD T05 a sign-in in front that leaves out all of api, named by vercel.json
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"proxy":{"entrypoint":"./gate.ts","matcher":["/((?!api).*)"]},"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- gate.ts
+export default function gate(req: Request) { if (!req.headers.get("cookie")) return new Response("no", { status: 401 }); }
+--- server/api/clean.ts
+export default defineEventHandler(async () => { await clean(); return "ok"; });

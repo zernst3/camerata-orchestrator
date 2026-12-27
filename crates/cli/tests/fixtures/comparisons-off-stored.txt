@@ -1,0 +1,594 @@
+=== acme-parcels
+batches/<hash>-0.json
+batches/<hash>-0.json
+calls/<hash>.json
+checkpoints/finder_acme_acme-parcels.jsonl
+checkpoints/fix_acme_acme-parcels.batches.json
+checkpoints/fix_acme_acme-parcels.intents.json
+checkpoints/fix_acme_acme-parcels.jsonl
+checkpoints/group-review.batches.json
+checkpoints/group-review.intents.json
+checkpoints/group-review.jsonl
+lock.json
+preflight_plan.json
+report.json
+rule-candidates.json
+run.json
+run_spend.json
+--- keys
+checkpoints/finder_acme_acme-parcels.jsonl: "acme/acme-parcels#1:c28d019a"
+checkpoints/fix_acme_acme-parcels.jsonl: "r0:0365f43e39ef5f25b1557111"
+checkpoints/group-review.jsonl: "rule:JAVASCRIPT-REACT-EFFECT-CLEANUP-1#0@c908899ff473776b1450d5df"
+checkpoints/group-review.jsonl: "rule:SUPABASE-AUTH-SESSION-LIFETIME-1#0@3264f94c58fd7fff2d6cbaaa"
+checkpoints/group-review.jsonl: "rule:SUPABASE-EXPOSURE-SCHEMAS-1#0@77ae50e739cc5ae5df620100"
+checkpoints/group-review.jsonl: "rule:SUPABASE-RLS-NO-POLICY-1#0@ebf74264bfbac9626ea3b7b6"
+checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361bf5b2e"
+--- record
+{
+  "schema": 1,
+  "run_id": "<run>",
+  "created_at": "<time>",
+  "updated_at": "<time>",
+  "status": "incomplete",
+  "origin": "cli",
+  "project_id": null,
+  "attempt": 1,
+  "engine_version": null,
+  "pin": null,
+  "inspection_started_at": "<time>",
+  "project_key": "acme-parcels-<folder>",
+  "repos": [
+    {
+      "name": "acme/acme-parcels",
+      "dir": "<folder>/acme-parcels",
+      "commit": "<hash>",
+      "clean": true,
+      "tree_at_start": "tree-v3:<hash>",
+      "tree_at_end": "tree-v3:<hash>",
+      "resolved": "<folder>/acme-parcels"
+    }
+  ],
+  "models": {
+    "audit": "<model>",
+    "calibration": "<model>",
+    "fix": "<model>",
+    "backend": "api",
+    "mode": "batch",
+    "resolved": true,
+    "group_review": "<model>",
+    "finder": "agent",
+    "finder_model": "<model>",
+    "scan_exclusions": [],
+    "finder_rule_index": false
+  },
+  "rules_fingerprint": "<hash>",
+  "ai_scan_key": {
+    "audit_model": "<model>",
+    "calibration_model": "",
+    "prompt_schema_version": 9,
+    "directives_fingerprint": "<hash>",
+    "terse_output": false,
+    "applies_to_routing": false
+  },
+  "nonce_seed": null,
+  "args": {
+    "repo": "<folder>/acme-parcels",
+    "also_repos": [],
+    "repo_names": [
+      "acme/acme-parcels"
+    ],
+    "export": "<folder>/inspection.zip",
+    "backend": "api",
+    "batch": true,
+    "realtime": false,
+    "model": null,
+    "calibration_model": null,
+    "fix_model": null,
+    "group_review_model": null,
+    "dup_check_model": null,
+    "rule_fit_model": null,
+    "escalation_rate": null,
+    "escalation_floor": null,
+    "clone_judge_model": null,
+    "full": true,
+    "verbose": false,
+    "max_cost_usd": null,
+    "efficiency": [],
+    "client": "Acme Proof",
+    "client_engagement": true,
+    "run_client_tooling": false,
+    "consensus": false,
+    "finder": {
+      "finder": "Agent",
+      "model": null,
+      "force_pieces": null,
+      "compare_with": null,
+      "rule_index": false
+    },
+    "exclude": []
+  },
+  "estimate_usd": 2.8952316804,
+  "plan": [
+    {
+      "id": "acme/acme-parcels:tools",
+      "repo": "acme/acme-parcels",
+      "kind": "tools",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-parcels:scan",
+      "repo": "acme/acme-parcels",
+      "kind": "scan",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-parcels:calibration",
+      "repo": "acme/acme-parcels",
+      "kind": "calibration",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-parcels:alternatives",
+      "repo": "acme/acme-parcels",
+      "kind": "alternatives",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-parcels:detail",
+      "repo": "acme/acme-parcels",
+      "kind": "detail",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-parcels:fix",
+      "repo": "acme/acme-parcels",
+      "kind": "fix",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "groupreview",
+      "repo": "",
+      "kind": "group_review",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "merge",
+      "repo": "",
+      "kind": "merge",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "export",
+      "repo": "",
+      "kind": "export",
+      "status": "failed",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    }
+  ],
+  "incomplete_reasons": [],
+  "notes": [],
+  "segments": [
+    {
+      "started_unix_ms": null,
+      "finished_unix_ms": null,
+      "elapsed_ms": null
+    }
+  ],
+  "export_held": true,
+  "raw_model_input": false
+}
+--- estimate
+{
+  "pieces": 1,
+  "per_piece_usd": 1.6928716804,
+  "joints_usd": 0.0,
+  "later_stages_usd": 1.20146,
+  "assumed_problems": 26,
+  "later_stages": [
+    {
+      "kind": "group_review",
+      "repo": "",
+      "model": "<model>",
+      "usd": 0.91806
+    },
+    {
+      "kind": "fix",
+      "repo": "acme/acme-parcels",
+      "model": "<model>",
+      "usd": 0.0182
+    }
+  ],
+  "report_checks": [
+    {
+      "check": "rule_fit",
+      "model": "<model>",
+      "usd": 0.23310000000000008
+    },
+    {
+      "check": "duplicate_check",
+      "model": "<model>",
+      "usd": 0.0321
+    },
+    {
+      "check": "clone_judge",
+      "model": "<model>",
+      "usd": 0.0009
+    }
+  ]
+}
+=== acme-arch-web and acme-arch-api
+batches/<hash>-0.json
+batches/<hash>-0.json
+batches/<hash>-0.json
+calls/<hash>.json
+calls/<hash>.json
+calls/<hash>.json
+calls/<hash>.json
+checkpoints/finder_acme_acme-arch-api.jsonl
+checkpoints/finder_acme_acme-arch-web.jsonl
+checkpoints/fix_acme_acme-arch-api.batches.json
+checkpoints/fix_acme_acme-arch-api.intents.json
+checkpoints/fix_acme_acme-arch-api.jsonl
+checkpoints/fix_acme_acme-arch-web.batches.json
+checkpoints/fix_acme_acme-arch-web.intents.json
+checkpoints/fix_acme_acme-arch-web.jsonl
+checkpoints/group-review.batches.json
+checkpoints/group-review.intents.json
+checkpoints/group-review.jsonl
+lock.json
+preflight_plan.json
+report.json
+rule-candidates.json
+run.json
+run_spend.json
+--- keys
+checkpoints/finder_acme_acme-arch-api.jsonl: "acme/acme-arch-api#1:ff9c6366"
+checkpoints/finder_acme_acme-arch-web.jsonl: "acme/acme-arch-web#1:4ff5e155"
+checkpoints/fix_acme_acme-arch-api.jsonl: "r0:2f6d8de1870e77226cd237c3"
+checkpoints/fix_acme_acme-arch-web.jsonl: "r0:8b05cee319607fc55960b688"
+checkpoints/group-review.jsonl: "rule:ARCH-SHARED-CONSTANT-1#0@a201fcc4ed3119531178ce55"
+checkpoints/group-review.jsonl: "rule:SEC-NO-HARDCODED-SECRETS-1#0@f4f55d22a25aa46c0f128b42"
+checkpoints/group-review.jsonl: "rule:SEC-NO-RAW-SQL-CONCAT-1#0@22746fecd6016f01afa6bfce"
+checkpoints/group-review.jsonl: "rule:SEC-NO-WEAK-TOKEN-RANDOMNESS-1#0@03d597d0509ef7d9c5c7ec68"
+checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e6204db"
+--- record
+{
+  "schema": 1,
+  "run_id": "<run>",
+  "created_at": "<time>",
+  "updated_at": "<time>",
+  "status": "incomplete",
+  "origin": "cli",
+  "project_id": null,
+  "attempt": 1,
+  "engine_version": null,
+  "pin": null,
+  "inspection_started_at": "<time>",
+  "project_key": "project-2-<folder>",
+  "repos": [
+    {
+      "name": "acme/acme-arch-web",
+      "dir": "<folder>/acme-arch-web",
+      "commit": "<hash>",
+      "clean": true,
+      "tree_at_start": "tree-v3:<hash>",
+      "tree_at_end": "tree-v3:<hash>",
+      "resolved": "<folder>/acme-arch-web"
+    },
+    {
+      "name": "acme/acme-arch-api",
+      "dir": "<folder>/acme-arch-api",
+      "commit": "<hash>",
+      "clean": true,
+      "tree_at_start": "tree-v3:<hash>",
+      "tree_at_end": "tree-v3:<hash>",
+      "resolved": "<folder>/acme-arch-api"
+    }
+  ],
+  "models": {
+    "audit": "<model>",
+    "calibration": "<model>",
+    "fix": "<model>",
+    "backend": "api",
+    "mode": "batch",
+    "resolved": true,
+    "group_review": "<model>",
+    "finder": "agent",
+    "finder_model": "<model>",
+    "scan_exclusions": [],
+    "finder_rule_index": false
+  },
+  "rules_fingerprint": "<hash>",
+  "ai_scan_key": {
+    "audit_model": "<model>",
+    "calibration_model": "",
+    "prompt_schema_version": 9,
+    "directives_fingerprint": "<hash>",
+    "terse_output": false,
+    "applies_to_routing": false
+  },
+  "nonce_seed": null,
+  "args": {
+    "repo": "<folder>/acme-arch-web",
+    "also_repos": [
+      "<folder>/acme-arch-api"
+    ],
+    "repo_names": [
+      "acme/acme-arch-web",
+      "acme/acme-arch-api"
+    ],
+    "export": "<folder>/inspection.zip",
+    "backend": "api",
+    "batch": true,
+    "realtime": false,
+    "model": null,
+    "calibration_model": null,
+    "fix_model": null,
+    "group_review_model": null,
+    "dup_check_model": null,
+    "rule_fit_model": null,
+    "escalation_rate": null,
+    "escalation_floor": null,
+    "clone_judge_model": null,
+    "full": true,
+    "verbose": false,
+    "max_cost_usd": null,
+    "efficiency": [],
+    "client": "Acme Proof",
+    "client_engagement": true,
+    "run_client_tooling": false,
+    "consensus": false,
+    "finder": {
+      "finder": "Agent",
+      "model": null,
+      "force_pieces": null,
+      "compare_with": null,
+      "rule_index": false
+    },
+    "exclude": []
+  },
+  "estimate_usd": 11.219785534399998,
+  "plan": [
+    {
+      "id": "acme/acme-arch-web:tools",
+      "repo": "acme/acme-arch-web",
+      "kind": "tools",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-web:scan",
+      "repo": "acme/acme-arch-web",
+      "kind": "scan",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-web:calibration",
+      "repo": "acme/acme-arch-web",
+      "kind": "calibration",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-web:alternatives",
+      "repo": "acme/acme-arch-web",
+      "kind": "alternatives",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-web:detail",
+      "repo": "acme/acme-arch-web",
+      "kind": "detail",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-web:fix",
+      "repo": "acme/acme-arch-web",
+      "kind": "fix",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-api:tools",
+      "repo": "acme/acme-arch-api",
+      "kind": "tools",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-api:scan",
+      "repo": "acme/acme-arch-api",
+      "kind": "scan",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-api:calibration",
+      "repo": "acme/acme-arch-api",
+      "kind": "calibration",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-api:alternatives",
+      "repo": "acme/acme-arch-api",
+      "kind": "alternatives",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-api:detail",
+      "repo": "acme/acme-arch-api",
+      "kind": "detail",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "acme/acme-arch-api:fix",
+      "repo": "acme/acme-arch-api",
+      "kind": "fix",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "groupreview",
+      "repo": "",
+      "kind": "group_review",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "merge",
+      "repo": "",
+      "kind": "merge",
+      "status": "done",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    },
+    {
+      "id": "export",
+      "repo": "",
+      "kind": "export",
+      "status": "failed",
+      "calls_done": 0,
+      "calls_not_done": 0,
+      "updated_at": "<time>",
+      "note": null
+    }
+  ],
+  "incomplete_reasons": [],
+  "notes": [],
+  "segments": [
+    {
+      "started_unix_ms": null,
+      "finished_unix_ms": null,
+      "elapsed_ms": null
+    }
+  ],
+  "export_held": true,
+  "raw_model_input": false
+}
+--- estimate
+{
+  "pieces": 2,
+  "per_piece_usd": 2.5906527672,
+  "joints_usd": 0.0,
+  "later_stages_usd": 6.03668,
+  "assumed_problems": 143,
+  "later_stages": [
+    {
+      "kind": "group_review",
+      "repo": "",
+      "model": "<model>",
+      "usd": 4.61058
+    },
+    {
+      "kind": "fix",
+      "repo": "acme/acme-arch-web",
+      "model": "<model>",
+      "usd": 0.0609
+    },
+    {
+      "kind": "fix",
+      "repo": "acme/acme-arch-api",
+      "model": "<model>",
+      "usd": 0.0392
+    }
+  ],
+  "report_checks": [
+    {
+      "check": "rule_fit",
+      "model": "<model>",
+      "usd": 1.<hash>
+    },
+    {
+      "check": "duplicate_check",
+      "model": "<model>",
+      "usd": 0.16049999999999998
+    },
+    {
+      "check": "clone_judge",
+      "model": "<model>",
+      "usd": 0.0018
+    }
+  ]
+}
