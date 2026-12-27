@@ -713,7 +713,7 @@ impl PreflightInputs<'_> {
             repo,
             force_pieces,
             Some(finder_model),
-            self.compares,
+            self.compares.for_code(self.repos),
         )
     }
 }
@@ -1539,16 +1539,24 @@ mod tests {
     /// Without it the text is as before.
     #[test]
     fn the_comparison_of_app_and_server_is_priced_and_said_only_when_it_is_on() {
-        let repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
-        let off = build_agent_finder(&inputs(&repos, None), None, FINDER);
-        let with = PreflightInputs {
-            compares: crate::preflight::Compares {
-                app_and_server: true,
-                ..Default::default()
-            },
-            ..inputs(&repos, None)
+        let mut repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
+        let price = |repos: &[RepoScanFacts], on: bool| {
+            let with = PreflightInputs {
+                compares: crate::preflight::Compares {
+                    app_and_server: on,
+                    ..Default::default()
+                },
+                ..inputs(repos, None)
+            };
+            build_agent_finder(&with, None, FINDER)
         };
-        let on = build_agent_finder(&with, None, FINDER);
+        // An app whose server is not there has nothing to compare, so it costs nothing more.
+        repos[0].files[0].1.push_str("fetch('/orders');\n");
+        assert_eq!(price(&repos, true).text, price(&repos, false).text);
+        repos[1].files[0].0 = "src/server.js".to_string();
+        let route = "app.get('/orders', (req, res) => res.json([]));\n";
+        repos[1].files[0].1.push_str(route);
+        let (off, on) = (price(&repos, false), price(&repos, true));
         assert!(on.estimate_usd.unwrap() > off.estimate_usd.unwrap());
         let said = "comparing the app with its server is in the finder stage";
         assert!(!off.text.contains(said), "{}", off.text);

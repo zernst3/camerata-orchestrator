@@ -514,6 +514,7 @@ fn repo_sizes_of(
     finder_model: Option<&str>,
     compares: Compares,
 ) -> Vec<RepoSizeWire> {
+    let compares = compares.for_code(facts);
     requested
         .iter()
         .map(|spec| spec.trim())
@@ -701,6 +702,24 @@ pub fn agent_finder_estimate(
 pub struct Compares {
     pub app_and_server: bool,
     pub app_and_database: bool,
+}
+
+impl Compares {
+    /// What a run over exactly this code compares: an app without a server, or without any call, is
+    /// asked for no list, so it is not priced for one either.
+    pub fn for_code(self, facts: &[RepoScanFacts]) -> Self {
+        let shows_both = || {
+            let mut signs = crate::app_server::Signs::default();
+            for repo in facts {
+                signs.add(&repo.files, &repo.not_inspected_paths);
+            }
+            signs.both()
+        };
+        Self {
+            app_and_server: self.app_and_server && shows_both(),
+            ..self
+        }
+    }
 }
 
 /// [`agent_finder_estimate`] for a run that `compares` the app with its server or its database.

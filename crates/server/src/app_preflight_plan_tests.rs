@@ -550,6 +550,15 @@ async fn the_comparison_of_app_and_server_is_in_the_estimate_and_in_the_plan() {
             (priced.plan.unwrap(), priced.estimate_usd.unwrap())
         }
     };
+    // Nothing calls a server and nothing answers: there is nothing to compare and to pay.
+    assert_eq!(price(false).await.1, price(true).await.1);
+    let ends = [
+        "app.get('/orders', (req, res) => res.json([]));\n",
+        "export const orders = () => fetch('/orders');\n",
+    ];
+    for ((_, folder), text) in sources.iter().zip(ends) {
+        std::fs::write(folder.join("orders.js"), text).unwrap();
+    }
     let ((off, off_usd), (on, on_usd)) = (price(false).await, price(true).await);
     assert!(on.per_piece_usd > off.per_piece_usd, "longer answers");
     assert!(on.joints_usd > off.joints_usd, "one more call");

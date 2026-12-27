@@ -5,10 +5,12 @@
 use std::collections::BTreeSet;
 
 use camerata_api_types::app_server::{
-    AppServer, Checked, Comparison, Difference, MapCheck, RepoLists, Saved, SecondLook, What,
+    AppServer, Checked, Comparison, Difference, MapCheck, NotCompared, RepoLists, Saved,
+    SecondLook, What,
 };
 
 use super::entries::OTHER_PART;
+use super::pair::reasons::NO_SERVER;
 use crate::onboard::ScanReport;
 
 /// The rule a difference between an app and its server falls under.
@@ -26,8 +28,16 @@ pub fn note_in_scan(report: &mut ScanReport) -> Vec<String> {
         lists.repos.entry(repo.clone()).or_insert_with(nothing);
     }
     let done = lists.comparison.as_ref().and_then(Saved::read);
+    // With every list whole, no server in them means that none is part of this inspection. A call to
+    // it leaves nothing to look at here.
+    let whole = |saved: &Saved<RepoLists>| {
+        let lists = saved.read();
+        lists.is_some_and(|l| l.gaps.iter().all(|gap| gap.only_calls))
+    };
+    let no_server = lists.repos.values().all(whole);
+    let is_open = |n: &NotCompared| !(no_server && n.reason == NO_SERVER);
     for (repo, saved) in &lists.repos {
-        if let Some(why) = left_open(repo, saved, done) {
+        if let Some(why) = left_open(repo, saved, done, is_open) {
             report.ledger.note_app_server_open(RULE, repo, why);
         }
     }
@@ -103,6 +113,7 @@ fn left_open(
     repo: &str,
     saved: &Saved<RepoLists>,
     comparison: Option<&Comparison>,
+    is_open: impl Fn(&NotCompared) -> bool,
 ) -> Option<String> {
     let Some(lists) = saved.read() else {
         return saved.problem().map(str::to_string);
@@ -126,8 +137,9 @@ fn left_open(
     );
     match comparison {
         Some(done) => {
+            let left = done.not_compared.iter().filter(|n| is_open(n));
             say(
-                done.not_compared.iter().filter(|n| n.repo == repo).count(),
+                left.filter(|n| n.repo == repo).count(),
                 "call could not be compared with the server",
                 "calls could not be compared with the server",
             );

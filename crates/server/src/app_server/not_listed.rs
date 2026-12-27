@@ -204,15 +204,31 @@ impl NotListed {
     }
 }
 
-fn may_answer(path: &str) -> bool {
+fn has_ending(path: &str, types: &[&str]) -> bool {
     let lower = path.to_ascii_lowercase();
-    let ends = |types: &[&str]| types.iter().any(|t| lower.ends_with(t));
+    types.iter().any(|t| lower.ends_with(t))
+}
+
+/// Whether a file of a type the inspection does not read may hold a server.
+pub(super) fn may_be_a_server_not_read(path: &str) -> bool {
+    is_not_inspected_type(path)
+        && !is_smart_contract_type(path)
+        && has_ending(path, NOT_READ_SERVERS)
+}
+
+/// Whether a file that is read can hold neither a call nor an address.
+pub(super) fn holds_no_code(path: &str) -> bool {
+    has_ending(path, NO_CODE)
+}
+
+fn may_answer(path: &str) -> bool {
     if is_not_inspected_type(path) {
-        return !is_smart_contract_type(path) && ends(NOT_READ_SERVERS);
+        return may_be_a_server_not_read(path);
     }
+    let lower = path.to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
     let describes = || DESCRIBES.iter().any(|word| name.contains(word));
-    has_code_ext(path) && !ends(NO_CODE) && (!ends(DATA) || describes())
+    has_code_ext(path) && !holds_no_code(path) && (!has_ending(path, DATA) || describes())
 }
 
 #[cfg(test)]

@@ -5,9 +5,9 @@
 //! when all of them are read. The saved form is [`camerata_api_types::app_server`]; the design is
 //! `docs/design/2026-12-23_compare-app-and-server.md`.
 //!
-//! Off unless `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`
+//! On unless `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false`
 //! ([`camerata_api_types::features::Feature::CompareAppAndServer`]). Off, no prompt and no saved
-//! report changes.
+//! report changes. The same holds for code that does not show both ends ([`Signs`]).
 
 pub mod address;
 pub mod entries;
@@ -22,10 +22,12 @@ pub mod review;
 mod rewrites;
 mod rows;
 mod servers;
+mod signs;
 pub mod stage;
 mod target;
 
 pub(crate) use not_listed::{left_out_by_name, NotListed};
+pub(crate) use signs::{Signs, NOTHING_TO_COMPARE};
 
 use camerata_api_types::app_server::{Gap, RepoLists, Saved};
 

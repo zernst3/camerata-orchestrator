@@ -152,6 +152,11 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         );
         vec![record]
     };
+    // Every attempt the transport made, as for any other part.
+    let attempts_of = |e: &anyhow::Error| match camerata_llm::failure::attempts_of(e) {
+        none if none.is_empty() => attempt(&e.to_string()),
+        all => all,
+    };
     let agent = super::agent_for_run(
         run.llm,
         run.controls,
@@ -164,7 +169,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
             let class = crate::ai_audit::classify_pass_error(&e);
-            return failed(e.to_string(), class, attempt(&e.to_string()));
+            return failed(e.to_string(), class, attempts_of(&e));
         }
     };
     let corpus = camerata_rules::RuleSet::default();
@@ -211,7 +216,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
             let class = crate::ai_audit::classify_pass_error(&e);
-            return failed(e.to_string(), class, attempt(&e.to_string()));
+            return failed(e.to_string(), class, attempts_of(&e));
         }
     };
     let note = discarded

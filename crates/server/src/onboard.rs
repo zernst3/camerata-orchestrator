@@ -2724,7 +2724,7 @@ pub async fn audit_repos_with_llm_controlled(
     // the recommendation prompt and as the fallback when the model's answer can't be trusted.
     chosen_options: &std::collections::HashMap<String, String>,
     // How this run executes: efficiency switches and the spend cap.
-    controls: crate::cost_cap::RunControls,
+    mut controls: crate::cost_cap::RunControls,
 ) -> (ScanReport, crate::scan_cache::ScanManifest) {
     // The live preview streams findings into the job as passes complete, BEFORE the final dedup,
     // calibration and bounds. Hand the job the corpus up front so every streamed batch (the
@@ -2903,6 +2903,16 @@ pub async fn audit_repos_with_llm_controlled(
     let mut repos_not_inspected: Vec<(String, String)> = Vec::new();
     // The convention records of every repo the agent finder judged.
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
+    // Before the first repository is reviewed, because its agents are asked for the lists. An app
+    // without a server, or without any call, has nothing to compare and pays for no list.
+    if run_ai_review && controls.compares_app_and_server() {
+        let signs = crate::app_server::Signs::of_sources(sources, &controls.scope).await;
+        if !signs.both() {
+            controls.compare_app_and_server = false;
+            let why = crate::app_server::NOTHING_TO_COMPARE.to_string();
+            controls.operator_lines.add("App and server", vec![why]);
+        }
+    }
     let mut app_server = (run_ai_review && controls.compares_app_and_server())
         .then(camerata_api_types::app_server::AppServer::default);
     // The code of every repository whose calls are compared: the reviewer reads it again there.

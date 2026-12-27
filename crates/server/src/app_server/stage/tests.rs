@@ -103,6 +103,31 @@ fn a_call_that_is_left_over_or_differs_keeps_the_rule_from_reading_clean() {
     }
 }
 
+/// An app whose server is not part of the inspection: nothing there is left to look at.
+#[test]
+fn calls_to_a_server_that_is_not_inspected_leave_nothing_open() {
+    let without_a_server = |change: &dyn Fn(&mut Value)| {
+        let mut r = report(&["/a", "/b", "/c", "/d"]);
+        let mut lists = serde_json::to_value(r.app_server.take().unwrap()).unwrap();
+        lists["repos"][API]["entries"] = json!([]);
+        change(&mut lists);
+        r.app_server = Some(serde_json::from_value(lists).unwrap());
+        compared(&mut r);
+        r
+    };
+    let r = without_a_server(&|_| {});
+    let left = &comparison(&r).not_compared;
+    assert_eq!(left.len(), 4, "they are counted all the same");
+    assert!(left.iter().all(|n| n.reason == NO_SERVER), "{left:?}");
+    assert_eq!(state(&r, WEB), CellState::Clean);
+    assert_eq!(state(&r, API), CellState::Clean);
+    // Where a list is not whole, the server may stand in what is missing.
+    let r = without_a_server(&|lists| {
+        lists["repos"][API]["gaps"] = json!([{ "part": "1", "reason": "it was not reviewed" }]);
+    });
+    assert!(matches!(state(&r, WEB), CellState::NotReviewed { .. }));
+}
+
 #[test]
 fn names_that_were_not_compared_keep_the_rule_from_reading_clean() {
     let mut r = report(&["/a", "/b", "/c", "/d"]);

@@ -305,6 +305,77 @@ async fn a_resume_reads_the_stored_answer_and_pays_for_nothing() {
     assert!(matches!(again.lists.comparison, Some(Saved::Read(_))));
 }
 
+/// An agent whose calls the transport gave up on, after two attempts.
+struct GivenUp;
+
+#[async_trait::async_trait]
+impl PieceAgent for GivenUp {
+    async fn run(&self, _: &Room, _: &str, _: &PieceLimits) -> anyhow::Result<AgentRun> {
+        use camerata_llm::failure::{AttemptRecord, FailureClass, LlmCallFailure};
+        let attempts = ["first", "second"].map(|n| {
+            let mut one = AttemptRecord::new("api", "a-model");
+            one.message = format!("the {n} attempt was cut off");
+            one
+        });
+        Err(LlmCallFailure {
+            class: FailureClass::Transport,
+            message: "the provider could not be reached".to_string(),
+            attempts: attempts.to_vec(),
+            retryable: true,
+            http: None,
+            elapsed_ms: None,
+        }
+        .into())
+    }
+
+    async fn follow_up(
+        &self,
+        _: &Room,
+        _: &AgentRun,
+        _: &FollowUp,
+        _: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        unreachable!("the first call failed")
+    }
+}
+
+/// Like any other part: every attempt is on its record, its class says that a resume helps, and the
+/// resume asks again and reports what it finds.
+#[tokio::test]
+async fn a_call_the_transport_gave_up_on_is_a_failed_part_that_a_resume_asks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |agent: Arc<dyn PieceAgent>| {
+        let whole = crate::cost_cap::RunControls::default();
+        let one = run_over(
+            code(""),
+            agent,
+            Vec::new(),
+            |_, _| {},
+            &[WEB, API],
+            whole,
+            0.0,
+        );
+        crate::checkpoint::with_run_checkpoints(Some(dir.path().to_path_buf()), one)
+    };
+    let first = at(Arc::new(GivenUp)).await;
+    assert!(first.findings.is_empty());
+    let [failed] = &first.failed[..] else {
+        panic!("{:?}", first.failed);
+    };
+    assert_eq!(failed.class, crate::ai_audit::FailureClass::Transport);
+    let attempts: Vec<&str> = failed.attempts.iter().map(|a| a.message.as_str()).collect();
+    assert_eq!(
+        attempts,
+        [
+            "the first attempt was cut off",
+            "the second attempt was cut off"
+        ]
+    );
+    let again = at(Arc::new(reviewer(&right_answers()))).await;
+    assert!(again.failed.is_empty(), "{:?}", again.failed);
+    assert_eq!(again.findings.len(), 4);
+}
+
 /// A row of the review at a line of the app or the server.
 fn known(repo: &str, path: &str, line: usize, severity: &str, detail: &str) -> Finding {
     Finding {

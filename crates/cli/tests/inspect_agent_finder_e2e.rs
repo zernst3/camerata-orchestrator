@@ -838,7 +838,12 @@ fn the_comparison_adds_its_own_block_to_a_saved_inspection_and_nothing_else() {
     use camerata_server::onboard::ScanReport;
     on_a_big_stack(async {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
-        let made = [("src/made.js", "// @generated\napp.get('/made', list);\n")];
+        let ends =
+            "app.get('/a', (req, res) => res.json({}));\nexport const a = () => fetch('/a');\n";
+        let made = [
+            ("src/made.js", "// @generated\napp.get('/made', list);\n"),
+            ("src/ends.js", ends),
+        ];
         let mut saved = Vec::new();
         for on in ["false", "true"] {
             let state = tempfile::tempdir().unwrap();
@@ -888,6 +893,57 @@ fn the_comparison_adds_its_own_block_to_a_saved_inspection_and_nothing_else() {
         let mut differ = Vec::new();
         differences(&plain(off), &plain(on), "", &mut differ);
         assert_eq!(differ, Vec::<String>::new());
+    })
+}
+
+/// The comparison is on without its variable. An app that calls a server which is not part of the
+/// inspection has nothing to compare: its agent is asked for no list, the report is the one of a
+/// run with the comparison off, and no rule reads as open for it.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_app_without_its_server_pays_for_no_comparison_and_reads_as_before() {
+    const VARIABLE: &str = "CAMERATA_FEATURE_COMPARE_APP_AND_SERVER";
+    on_a_big_stack(async {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+        let call = ("src/a.js", "export const a = () => fetch('/a');\n");
+        let answer = (
+            "src/server.js",
+            "app.get('/a', (req, res) => res.json({}));\n",
+        );
+        let app = [call];
+        let with_its_server = [call, answer];
+        let mut saved = Vec::new();
+        for (files, on) in [
+            (&app[..], false),
+            (&app[..], true),
+            (&with_its_server[..], true),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+            let _switch = match on {
+                true => camerata_test_env::EnvGuard::remove(VARIABLE),
+                false => camerata_test_env::EnvGuard::set(VARIABLE, "false"),
+            };
+            let agent = Arc::new(SeesTheRoom {
+                inner: Reviewer::new(vec![real_problem()]),
+                seen: Mutex::default(),
+            });
+            drop(run_agent_beside(files, agent.clone(), false, |_| {}).await);
+            let seen = agent.seen.lock().unwrap();
+            let asked = seen
+                .iter()
+                .any(|(brief, ..)| brief.contains("app-server-1.json"));
+            let mut reports: Vec<PathBuf> = walk(state.path());
+            reports.retain(|p| p.to_string_lossy().ends_with("report.json"));
+            let report = std::fs::read_to_string(&reports[0]).unwrap();
+            saved.push((asked, report.contains("app_server"), seen.len()));
+        }
+        assert_eq!(saved[0], (false, false, saved[0].2));
+        assert_eq!(
+            saved[1], saved[0],
+            "no list, no word of it and no call more"
+        );
+        assert!(saved[2].0 && saved[2].1, "both ends are there: {saved:?}");
     })
 }
 
