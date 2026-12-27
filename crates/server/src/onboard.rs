@@ -4569,11 +4569,13 @@ pub async fn audit_repos_with_llm_controlled(
                 //
                 // Ledger: `collapse-identical` reconciles `rows_in == rows_out + collapsed`;
                 // `group` reconciles `rows_in == rows_out` with nothing to account for.
+                let before = crate::scan_ledger::BeforeCollapse::of(&repo_findings);
                 bookkeeping.take(&mut repo_findings);
                 let tool_map = crate::review_tree::ToolMap::from_corpus(corpus);
                 let rows_in = repo_findings.len();
                 let collapse =
                     crate::review_tree::collapse_identical_in(repo_findings, &tool_map, &files);
+                pipeline_ledger.record_joined(before.joined(&collapse));
                 let acc = collapse.accounting();
                 let rows_out = collapse.rows.len();
                 pipeline_ledger.record_stage_for_repo(

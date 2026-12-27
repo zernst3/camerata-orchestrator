@@ -826,6 +826,11 @@ pub struct ScanLedger {
     /// `None` for a full scan.
     #[serde(default)]
     incremental: Option<IncrementalCarry>,
+    /// #1839: the AI review's rows that a check's row took in, for the next "Rescan changes".
+    /// Operator only. Empty for a ledger written before they were kept: the rescan then has the
+    /// files with such rows read again.
+    #[serde(default)]
+    joined: JoinedRows,
     /// Waivers and baseline entries an older ledger counted, before the count was kept for each
     /// repository. New ledgers leave it at zero and use `client_suppression_totals`.
     #[serde(default)]
@@ -4419,7 +4424,9 @@ fn merge_rule_entries(
 }
 
 mod carried;
+mod joined;
 pub use carried::{CarriedJudgment, CarriedOpen, RuleJudgment};
+pub(crate) use joined::{BeforeCollapse, JoinedRows};
 
 #[cfg(test)]
 mod scope_tests;

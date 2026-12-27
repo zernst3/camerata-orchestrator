@@ -182,22 +182,34 @@ pub(super) struct RepoDelta {
     pub(super) unchanged: BTreeMap<String, String>,
     /// How many current files differ from the inspection.
     pub(super) changed: usize,
-    /// How many files did not change and are read again all the same ([`joined_with_the_reviewer`]).
+    /// How many files did not change and are read again all the same ([`joined_with_the_reviewer`]),
+    /// while others are not.
     pub(super) read_again: usize,
     /// The inspection's AI findings for the files in `unchanged`.
     pub(super) carried: Vec<Finding>,
 }
 
-/// The files of `repo` with a row of a check or a linter that took in a row of the reviewer
-/// (`review_tree::collapse`). The row is made again by its check alone, and the reviewer's row is
-/// saved nowhere: its severity and its words come back only when the reviewer reads the file.
-fn joined_with_the_reviewer(repo: &str, report: &ScanReport) -> HashSet<String> {
-    let rows = report.findings.iter().filter(|f| {
-        f.repo.eq_ignore_ascii_case(repo)
-            && !is_ai_advisory(f, report)
-            && f.flagged_by.iter().any(|by| by.tool.is_none())
-    });
-    rows.map(|f| f.path.clone()).collect()
+/// The rows of the reviewer in `repo` that a row of a check or a linter took in
+/// (`review_tree::collapse`), and the files where nobody can say what such a row was. The check's
+/// row is made again by its check alone. The reviewer's row is saved with the inspection
+/// (`scan_ledger::JoinedRows`) and carried on; where it is not, as in an inspection from before
+/// they were saved, its severity and its words come back only when the reviewer reads the file.
+fn joined_with_the_reviewer(repo: &str, report: &ScanReport) -> (Vec<Finding>, HashSet<String>) {
+    let mut rows: Vec<Finding> = Vec::new();
+    let mut read_again = HashSet::new();
+    let of_a_check = report
+        .findings
+        .iter()
+        .filter(|f| f.repo.eq_ignore_ascii_case(repo) && !is_ai_advisory(f, report));
+    for host in of_a_check {
+        match report.ledger.joined().taken_in_by(host) {
+            Some(taken) => rows.extend(taken.into_iter().cloned()),
+            None => {
+                read_again.insert(host.path.clone());
+            }
+        }
+    }
+    (rows, read_again)
 }
 
 /// Build the prior for one repo from the current tree and the set of changed paths.
@@ -207,7 +219,7 @@ pub(super) fn repo_delta(
     changed: &HashSet<String>,
     entry: &InspectionEntry,
 ) -> RepoDelta {
-    let joined = joined_with_the_reviewer(repo, &entry.report);
+    let (taken_in, joined) = joined_with_the_reviewer(repo, &entry.report);
     let is_kept = |path: &String| !changed.contains(path) && !joined.contains(path);
     let unchanged: BTreeMap<String, String> = current
         .iter()
@@ -228,9 +240,13 @@ pub(super) fn repo_delta(
                 && is_ai_advisory(f, &entry.report)
         })
         .cloned()
+        .chain(taken_in.into_iter().filter(|f| is_kept(&f.path)))
         .collect();
     RepoDelta {
-        read_again: current.len() - changed_count - unchanged.len(),
+        read_again: match unchanged.len() {
+            0 => 0,
+            kept => current.len() - changed_count - kept,
+        },
         unchanged,
         changed: changed_count,
         carried,
@@ -247,9 +263,18 @@ fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
     }
     let rules = report.provenance.audited_rule_ids.iter();
     let rules = rules.map(String::as_str);
-    judgments_of(ledger, repo, rules, &report.findings, |f| {
-        is_ai_advisory(f, report)
-    })
+    // A row of the reviewer that a check's row took in is carried on by itself, so what the check's
+    // row says of it hides nothing.
+    let (taken_in, _) = joined_with_the_reviewer(repo, report);
+    let own = report.findings.iter().map(|f| {
+        let mut f = f.clone();
+        if !is_ai_advisory(&f, report) && ledger.joined().taken_in_by(&f).is_some() {
+            f.flagged_by.retain(|by| by.tool.is_some());
+        }
+        f
+    });
+    let rows: Vec<Finding> = own.chain(taken_in).collect();
+    judgments_of(ledger, repo, rules, &rows, |f| is_ai_advisory(f, report))
 }
 
 /// Every path that differs between the commit `from` and the working tree at `to`: what `git
@@ -532,6 +557,7 @@ pub async fn rescan_changes_with(
         ..ScanManifest::default()
     };
     let mut notes = Vec::new();
+    let mut read_again_notes = Vec::new();
     let mut changed_files = 0usize;
     let mut anything_differs = false;
     let mut requested: Option<(String, String, Option<u64>)> = None;
@@ -635,14 +661,7 @@ pub async fn rescan_changes_with(
             searches.insert(name.clone(), search);
         }
         if delta.read_again > 0 {
-            let files = match delta.read_again {
-                1 => "1 file that did not change is".to_string(),
-                n => format!("{n} files that did not change are"),
-            };
-            notes.push(format!(
-                "{name}: {files} read again, because a check and the AI review found the same \
-                 problem there."
-            ));
+            read_again_notes.push(read_again_note(&name, delta.read_again));
         }
         prior.files.insert(name.clone(), delta.unchanged);
         prior
@@ -697,9 +716,12 @@ pub async fn rescan_changes_with(
         .map_err(|e| {
             Refusal::conflict("scan_in_progress", format!("could not build the scan: {e}"))
         })?;
-    let rules = compared(rescan_rules::Code::Changed(unchanged_files(
-        state, &project, &request, &corpus, &prior,
-    )));
+    let unchanged = unchanged_files(state, &project, &request, &corpus, &prior);
+    // Where every file is read again, a file read for a reason of its own is no news.
+    if matches!(unchanged, rescan_rules::UnchangedFiles::Kept) {
+        notes.extend(read_again_notes);
+    }
+    let rules = compared(rescan_rules::Code::Changed(unchanged));
 
     let job_id = crate::start_audit_job(
         state,
@@ -732,6 +754,18 @@ pub async fn rescan_changes_with(
         importers: importers_read,
         rules,
     })
+}
+
+/// Why files that did not change are read again.
+fn read_again_note(repo: &str, files: usize) -> String {
+    let files = match files {
+        1 => "1 file that did not change is".to_string(),
+        n => format!("{n} files that did not change are"),
+    };
+    format!(
+        "{repo}: {files} read again, because a check's finding there took in another one, which \
+         may be the AI review's."
+    )
 }
 
 /// What the job that `request` starts does with the files `prior` lists as unchanged: keep the
