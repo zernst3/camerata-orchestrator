@@ -593,7 +593,7 @@ fn a_second_rescan_of_an_older_inspection_speaks_of_the_files_read_again_too() {
     assert_eq!(third.record().assessed_places, Some(6));
 }
 
-/// Point 3 without counts, as the Engine finder leaves it.
+/// Point 3 where no review recorded any counts.
 #[test]
 fn two_parts_of_the_code_with_a_way_of_their_own_are_no_single_way() {
     let nothing = ScanManifest::default();
