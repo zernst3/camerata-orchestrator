@@ -51,6 +51,11 @@ const HONESTY_CAVEAT: &str =
 Changes made through the Supabase dashboard never land in a migration, so confirm against the \
 production database before treating this as settled.";
 
+/// Added to the row of a table that a loop protects, when that loop writes policies as well.
+const LOOP_POLICIES: &str =
+    " The same block writes policies, which this check does not read. Read whom \
+they let in: a policy that lets everybody in leaves the table open.";
+
 pub struct SupabaseRlsChecker;
 
 type File = (String, String);
@@ -450,12 +455,15 @@ fn check_table(
 ) -> Option<ArchViolation> {
     let at = state.rls_established_at.as_ref();
     let place = at.unwrap_or(&state.created_at);
-    let hold =
-        |severity, why: &str| Some(held_table(state, RULE_RLS_ENABLED, severity, place, why));
     if state.rls_enabled {
         if let Some(by) = &state.rls_by {
             let why = format!("the block at {}:{} switches it on", by.file, by.line);
-            return hold(SEVERITY_CRITICAL, &why);
+            let mut row = held_table(state, RULE_RLS_ENABLED, SEVERITY_CRITICAL, place, &why);
+            // Row Level Security under a policy that lets everybody in protects nothing.
+            if timeline.replay.policies_not_read.contains(by) {
+                row.message.push_str(LOOP_POLICIES);
+            }
+            return Some(row);
         }
         return state.rls_maybe_off.as_ref().map(|by| maybe_off(state, by));
     }
@@ -567,7 +575,7 @@ fn check_table(
         )
     };
     message.push_str(&narrative);
-    message.push_str(&not_read(timeline));
+    message.push_str(&not_read(timeline, RULE_RLS_ENABLED));
     message.push(' ');
     match &doubt {
         Some(why) => message.push_str(why),
@@ -671,15 +679,23 @@ fn check_no_policy(
              migration history.{} {says} {HONESTY_CAVEAT}",
             at.file,
             at.line,
-            not_read(timeline)
+            not_read(timeline, RULE_RLS_NO_POLICY)
         ),
     })
 }
 
 /// What a finding says about a block or an event trigger that may protect a table and counts for
-/// nothing.
-fn not_read(timeline: &Timeline) -> String {
-    let Some(at) = &timeline.replay.not_read else {
+/// nothing. It names the last one that does what the table lacks under `rule`, else the last that
+/// does the other half.
+fn not_read(timeline: &Timeline, rule: &str) -> String {
+    let switch = timeline.replay.not_read.as_ref();
+    let policy = timeline.replay.policies_not_read.last();
+    let named = if rule == RULE_RLS_NO_POLICY {
+        policy.or(switch)
+    } else {
+        switch.or(policy)
+    };
+    let Some(at) = named else {
         return String::new();
     };
     format!(

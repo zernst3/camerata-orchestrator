@@ -3882,6 +3882,30 @@ The server gate in `propose_corpus_rules` (`onboard.rs`) emits
 `is_auto_recommended: false` for them; the UI honours this directly (no
 re-derivation). See `docs/decisions/2026-06-22_opt_in_only_not_prechecked_fix.md`.
 
+### Which loop switches Row Level Security on (`crates/checks/src/supabase/rls_loops.rs`)
+
+`SUPABASE-RLS-ENABLED-1` replays the migrations in order. A `DO` block that switches Row Level Security on for
+every table of a schema counts only when it is read to its last word. The table then becomes a held row that
+names the block (`the block at <file>:<line> switches it on`), never a quiet one. The block holds one loop and
+nothing else: `for r in select tablename from pg_tables where schemaname = '<schema>'`, with or without
+`and tablename in (...)`, or `foreach t in array array[...]`, around
+`execute format('alter table <schema>.%I enable row level security', r.tablename)`. Three more ways to write it
+count:
+
+- brackets around the whole `select`;
+- `for t in ...` with `t` as the value, when `t` is declared as `text` or `name`;
+- more `execute format(...)` statements in the loop, when each is one `drop policy if exists` or one
+  `create policy`. If one of them fails, the whole migration does, so the switch ran or nothing did. Their gaps
+  have to be `%I` or `%L` and their values the variable and plain words, so that no value can add a statement.
+  When the loop writes policies, the held row says so and asks whom they let in.
+
+Anything else leaves the table critical: another schema, a list that doesn't name the table, a table made after the
+loop, a later `disable`, a condition, `continue`, `exit`, a handler for errors, a second loop, another filter, a
+comment inside a comment or a word, text in dollar quotes, and a loop in a file that isn't run. In a file that may or
+may not run, the loop counts as the plain statement does there (`Timeline::may_apply`). The row of an open table also names the last block
+or event trigger that may switch Row Level Security on and was not read (`Replay::not_read`); the row of a table
+without a policy names the last block that may write one.
+
 ### The literal index and `ARCH-SHARED-CONSTANT-1` (`crates/checks/src/shared_constant_checker.rs`)
 
 `camerata_checks::extract` is the shared per-language AST layer (`syn` for Rust, native
