@@ -299,3 +299,80 @@ fn two_problems_of_the_finder_on_one_line_stay_two_beside_any_other_row() {
         assert_eq!(told(a, b), 2, "{a} / {b}");
     }
 }
+
+/// How many rows are left of two problems of the finder on one line with one quote.
+fn rows_of(first: &str, second: &str) -> usize {
+    use crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
+    let rows = [("1", first), ("2", second)].map(|(n, title)| {
+        let mut f = cited(12, "const booking = await bookings.find(id);", title);
+        f.captures
+            .insert(FINDER_PROBLEM_CAPTURE.to_string(), n.to_string());
+        f
+    });
+    merged(&rows).len()
+}
+
+#[test]
+fn two_titles_that_differ_in_a_sign_are_two_problems() {
+    for (first, second) in [
+        (
+            "Falls back to `{}` when the read fails",
+            "Falls back to `[]` when the read fails",
+        ),
+        ("Splits the amount at ','", "Splits the amount at '.'"),
+        ("Accepts '(' in the path", "Accepts ')' in the path"),
+        ("Accepts '?' in the path", "Accepts '!' in the path"),
+        ("Accepts ( in the path", "Accepts ) in the path"),
+        (
+            "Returns total - discount as the price",
+            "Returns total discount as the price",
+        ),
+        ("Compares the id with ''", "Compares the id with ' '"),
+        ("Allows role == admin", "Allows role != admin"),
+        ("Runs when !isOwner", "Runs when isOwner"),
+        ("Stops at n <= 1", "Stops at n < 1"),
+        ("Returns -1 for no user", "Returns 1 for no user"),
+        ("Commits the .env file", "Commits the env file"),
+        ("Reads a.b from the reply", "Reads ab from the reply"),
+        (
+            "Orders: read without a login",
+            "Orders: changed without a login",
+        ),
+    ] {
+        assert_eq!(rows_of(first, second), 2, "{first} / {second}");
+    }
+}
+
+#[test]
+fn one_title_with_other_punctuation_is_one_problem() {
+    for (first, second) in [
+        (
+            "Anybody may archive a booking",
+            "Anybody may archive a booking.",
+        ),
+        (
+            "Anybody may \"archive\" a booking",
+            "Anybody may \u{201c}archive\u{201d} a booking!",
+        ),
+        (
+            "Splits the amount at ','",
+            "Splits the amount at \u{2018},\u{2019}.",
+        ),
+        ("Falls back to `{}`", "Falls back to '{}'."),
+        ("Falls back to `{}`,", "Falls back to `{}`"),
+        (
+            "The mail is late - nobody is told",
+            "The mail is late \u{2013} nobody is told",
+        ),
+        (
+            "Archives a booking (anybody may)",
+            "Archives a booking, anybody may",
+        ),
+        (
+            "\u{8ab0}\u{3067}\u{3082}\u{4e88}\u{7d04}\u{3092}\u{6d88}\u{305b}\u{308b}",
+            "\u{8ab0}\u{3067}\u{3082}\u{4e88}\u{7d04}\u{3092}\u{6d88}\u{305b}\u{308b}\u{3002}",
+        ),
+    ] {
+        assert_eq!(rows_of(first, second), 1, "{first} / {second}");
+    }
+}
