@@ -127,3 +127,42 @@ check, choice rules, conventions, day of the inspection, workbook). All stayed g
   comparison takes the next cited rule** (`otherwise`), both in `mark_named_faults`. These two decide
   point 2.
 
+## Later
+
+- `ends_in_gap`: a gap may hide a negation. `if (request.user && ... request.user.isAdmin) throw ...` is
+  accepted for `if (request.user && !request.user.isAdmin) throw ...`. The same for the first branch of a
+  ternary: `return isOwner(user, order) ? ... denyAccess(user);`. The gap is at least visible in these.
+- `names_a_fault` (`choice_rules.rs:145`) asks whether the rule names any fault, not whether it names this
+  one. 60 of the library's 144 choice rules match. So a problem that has nothing to do with the named
+  fault stays under such a rule as well. The words are parts of sentences ("it is low" is in "it is
+  lower"), and `CICD-SEMGREP-SECURITY-SCAN-1` names a fault in other words and does not match. A field
+  in the rule would hold better than a list of phrases.
+- Guards without a test that are small: the end of the lines named by the finding in `locate`
+  (`is_close(p, named.1)`), the departure row of a way with a limit under a rule's default (no rule of the
+  library reaches it today), and the `has_trace` check in `mixes_of_accepted_ways`.
+- `standard_note` (`xlsx_export.rs:2165`): "N more places do it another way" is everything that neither
+  follows nor departs. That also counts places that a reviewer ruled out and always wrong places that
+  could not be checked.
+- A fault that now keeps its rule had an `AI-` id in an older inspection. A decision that was made on the
+  old row does not carry over to the new one.
+- A shortened quote whose part is under 12 characters is held. Chinese and Japanese say much in few
+  characters, so correct quotes are held there more often. Nothing is lost; it needs a decision.
+
+## Tried without a finding
+
+- Windows line ends and names with umlauts, in the finder run and in shortened quotes. A name that is
+  cut in the middle is held.
+- Finder replies without a census, with `null`, an unknown way, a count of zero, only the always wrong
+  way, or a place that no longer exists. No problem was lost.
+- Further places of a kept problem stay with it; a further place that is not in the file is held as a
+  question.
+- A rule whose highest severity is below the finding's: the finding keeps its own name and severity.
+- Runs of an older build: a resume is refused by the build's pin, and a rescan reads every file again,
+  because the prompt version is part of the key. Old and new rows do not mix.
+- The day comes from the start that the run saved, also after a resume. A record that cannot be read
+  names no day.
+- 8,000 to 60,000 random texts and quotes: no panic.
+- 31 more guards were switched off one at a time, and each has a test that fails without it: among them
+  the end of a part at `;` and at `}`, the closeness to the named lines, comments of dots, the day, the
+  filter on accepted ways with its kind and source, the "mix" rows and most of `mark_named_faults`.
+
