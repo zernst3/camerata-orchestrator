@@ -34,6 +34,7 @@ use crate::scan_cache::{Partition, ScanManifest};
 
 mod chosen;
 mod counts;
+mod named_files;
 mod words;
 
 use counts::{follows_no_way_now, from_rows, joined_counts, kept_counts};

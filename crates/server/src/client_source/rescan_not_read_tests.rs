@@ -334,3 +334,96 @@ async fn the_way_chosen_and_the_files_checked_are_those_of_the_repository() {
     };
     assert_eq!(sites(last), sites(&full));
 }
+
+/// The evidence of the AI review is its own words. It goes with every file that it names, whatever
+/// form it has, and another place that was counted is given.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn evidence_goes_with_every_file_it_names() {
+    const PLACE: &str = "src/a.test.ts";
+    let mut wrong = Vec::new();
+    for form in [
+        "src/a.test.ts:1-2: mocks the mailer",
+        "src/a.test.ts",
+        "`src/a.test.ts:1`: mocks the mailer",
+        "src/a.test.ts:1 (mocks the mailer)",
+        "src/b.test.ts:1, src/a.test.ts:1",
+    ] {
+        for is_deleted in [true, false] {
+            let rig = rig();
+            let files = [
+                (PLACE, mocks(&[OUTSIDE])),
+                ("src/b.test.ts", mocks(&[OUTSIDE; 4])),
+            ];
+            let mut before = inspected_with(&rig, &files, &[WAYS]).await;
+            // A rescan reads the second list, and a package the first.
+            let by_rule = before.recommendations.values_mut();
+            for rec in by_rule.chain(&mut before.recommendations_by_repo) {
+                rec.evidence = Some(form.to_string());
+            }
+            assert_eq!(cells_of(&before, WAYS).await[2], form.replace('`', ""));
+            let store = &rig.fx.state.inspections;
+            assert!(store
+                .update_latest_report(&rig.fx.project_id, before)
+                .unwrap());
+
+            if is_deleted {
+                delete_and_commit(&rig, PLACE);
+            } else {
+                write_file(&rig.fx.checkout, PLACE, "export const none = 1;\n");
+                commit_all(&rig.fx.checkout, "the place is gone");
+            }
+            for which in ["first", "next"] {
+                let after = with_agent_override(agent(), rescan(&rig)).await;
+                let evidence = cells_of(&after, WAYS).await.remove(2);
+                if evidence.contains(PLACE) || !evidence.starts_with("src/b.test.ts:") {
+                    wrong.push(format!(
+                        "{form}, deleted: {is_deleted}, {which}: {evidence}"
+                    ));
+                }
+                write_file(&rig.fx.checkout, "README.md", which);
+                commit_all(&rig.fx.checkout, "the README");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Nobody recorded what the earlier inspection made of the rule, so no rescan counts the files
+/// that did not change.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn files_that_nobody_recorded_are_not_counted_as_checked() {
+    let rig = rig();
+    let files = [("src/a.test.ts", mocks(&[OUTSIDE; 4]))];
+    let mut before = inspected_with(&rig, &files, &[WAYS]).await;
+    before
+        .ledger
+        .record_incremental(crate::scan_ledger::IncrementalCarry {
+            carried_files: 3,
+            judgments_carried: false,
+            conventions_carried: true,
+            ..Default::default()
+        });
+    let store = &rig.fx.state.inspections;
+    assert!(store
+        .update_latest_report(&rig.fx.project_id, before)
+        .unwrap());
+    for text in [
+        "export const a = 3;\n",
+        "export const a = 4;\n",
+        "export const a = 5;\n",
+    ] {
+        write_file(&rig.fx.checkout, "src/changed.ts", text);
+        write_file(&rig.fx.checkout, "README.md", text);
+        commit_all(&rig.fx.checkout, "a file of the rule and another one");
+        let after = rescan_with(&rig, agent()).await;
+        let said = cells_of(&after, WAYS).await.join("\n");
+        assert!(said.contains("did not record"), "{said}");
+        assert!(
+            said.contains("changed since the earlier inspection"),
+            "{said}"
+        );
+        assert!(!said.contains("(all files)"), "{said}");
+    }
+}

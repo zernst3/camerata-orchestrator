@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use camerata_api_types::audit::{FindingKind, ObservedOptionUsage, RuleConvention};
 
-use super::EarlierWays;
+use super::{named_files, EarlierWays};
 use crate::ai_audit::RuleRecommendation;
 use crate::conventions;
 use crate::onboard::Finding;
@@ -21,12 +21,6 @@ const NO_SINGLE_WAY_NOW: &str =
 
 fn is_for(rec: &RuleRecommendation, rule: &str) -> bool {
     rec.rule_id.eq_ignore_ascii_case(rule)
-}
-
-/// The file `evidence` names, or an empty path.
-fn file_of(evidence: &str) -> String {
-    let (path, _) = parse_evidence_citation(evidence);
-    path.trim_start_matches("./").to_string()
 }
 
 impl EarlierWays {
@@ -70,7 +64,7 @@ impl EarlierWays {
         if let Some(earlier) = earlier {
             // Someone chose it, and the kept rows were judged by it.
             if earlier.operator_chosen {
-                return Some(earlier.clone());
+                return Some(self.with_evidence_that_is_there(earlier, now.as_ref()));
             }
             // The files read again show that the rule is not met: a row is made of that.
             if now.as_ref().is_some_and(is_negated) && !is_negated(earlier) {
@@ -92,7 +86,7 @@ impl EarlierWays {
             return now;
         };
         if !earlier.applicable {
-            return now.or_else(|| Some(earlier.clone()));
+            return now.or_else(|| Some(self.with_evidence_that_is_there(earlier, None)));
         }
         let has_no_single_way = rows.iter().any(|f| {
             f.rule_id.eq_ignore_ascii_case(rule)
@@ -109,8 +103,34 @@ impl EarlierWays {
         Some(self.as_said_earlier(earlier, now.as_ref()))
     }
 
-    /// The place that `earlier` or, for the same option, `now` names, if the file is as it was.
-    /// Words that name no file stay.
+    /// Whether every file that `evidence` names is as it was. Words that name no file stay.
+    fn is_there(&self, evidence: &str) -> bool {
+        if !self.files_changed {
+            return true;
+        }
+        let is_unchanged = |path: &str| self.unchanged.contains(path);
+        // A path can have a space in it, so the place at the start is read as a whole.
+        let (path, _) = parse_evidence_citation(evidence);
+        let rest = match evidence.trim().strip_prefix(&path) {
+            Some(rest) if is_unchanged(path.trim_start_matches("./")) => rest,
+            _ => evidence,
+        };
+        named_files::all_are_there(rest, is_unchanged)
+    }
+
+    fn with_evidence_that_is_there(
+        &self,
+        earlier: &RuleRecommendation,
+        now: Option<&RuleRecommendation>,
+    ) -> RuleRecommendation {
+        RuleRecommendation {
+            evidence: self.evidence(Some(earlier), now, &earlier.recommended_option_id),
+            ..earlier.clone()
+        }
+    }
+
+    /// The place that `earlier` or, for the same option, `now` names, if its files are as they
+    /// were.
     fn evidence(
         &self,
         earlier: Option<&RuleRecommendation>,
@@ -121,13 +141,9 @@ impl EarlierWays {
         let evidence = earlier
             .filter(of_the_option)
             .and_then(|r| r.evidence.clone());
-        let is_there = |evidence: &String| {
-            let path = file_of(evidence);
-            path.is_empty() || self.unchanged.contains(&path)
-        };
         let now = now.filter(of_the_option);
         evidence
-            .filter(is_there)
+            .filter(|evidence| self.is_there(evidence))
             .or_else(|| now.and_then(|r| r.evidence.clone()))
     }
 

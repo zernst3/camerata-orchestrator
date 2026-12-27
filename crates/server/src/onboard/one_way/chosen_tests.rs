@@ -167,7 +167,12 @@ fn what_someone_chose_and_what_did_not_apply() {
     };
     let ways = earlier(vec![by_hand.clone()], vec![record(&["1.ts"], &[], 0)]);
     let rec = one(ways.recommendations(vec![chosen("a", "1.ts:4")], &[], &[]));
-    assert_eq!(rec, by_hand);
+    // The choice stays, and the place that is gone does not.
+    let without_the_place = RuleRecommendation {
+        evidence: None,
+        ..by_hand
+    };
+    assert_eq!(rec, without_the_place);
 
     let nothing_to_judge = RuleRecommendation {
         applicable: false,
@@ -190,4 +195,16 @@ fn evidence_against_the_rule_is_not_replaced() {
     let ways = earlier(vec![chosen("a", "1.ts:4")], vec![]);
     let rec = one(ways.recommendations(vec![chosen("b", against)], &[], &[]));
     assert_eq!(rec.evidence.as_deref(), Some(against));
+}
+
+/// A path can have a space in it, and nothing goes while no file changed.
+#[test]
+fn a_place_at_the_start_is_read_as_a_whole() {
+    let mut ways = earlier(vec![], vec![]);
+    ways.unchanged.insert("docs/old notes/a.md".to_string());
+    assert!(ways.is_there("docs/old notes/a.md:4: a note"));
+    assert!(!ways.is_there("docs/old notes/b.md:4: a note"));
+    assert!(!ways.is_there("docs/old notes/a.md:4, gone.ts:9"));
+    ways.files_changed = false;
+    assert!(ways.is_there("Vue.js:4 is the framework"));
 }
