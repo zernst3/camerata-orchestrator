@@ -190,7 +190,7 @@ fn another_report_under_the_same_inspection_keeps_what_was_delivered_and_reviewe
     let same = || {
         let entry = store.latest("p").expect("the entry");
         assert_eq!(entry.report.message.as_deref(), Some("another report"));
-        assert_eq!(entry.delivered, [rows.clone()]);
+        assert_eq!(entry.delivered, std::slice::from_ref(&rows));
         assert_eq!(entry.after_fixes, Some(review.clone()));
     };
     assert!(store.replace_report(&id, other.clone()).expect("saved"));
