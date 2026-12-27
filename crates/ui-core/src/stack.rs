@@ -101,6 +101,14 @@ pub enum StackCommand {
     Page(FocusMove),
 }
 
+impl StackCommand {
+    /// Whether the command decides the checked cards or opens the form for it. A key held down
+    /// never does that twice.
+    pub fn decides(&self) -> bool {
+        matches!(self, Self::Dispose(_) | Self::PromptFor(_))
+    }
+}
+
 /// THE STACK'S SCOPED KEY HANDLER, as a pure function.
 ///
 /// A whitelist, like `pane_command` and `viewer_command`: any key not named here returns `None`,

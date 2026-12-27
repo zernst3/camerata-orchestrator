@@ -19,14 +19,15 @@ use camerata_api_types::review_view::{
     EngineCheckCard, EngineCheckError, EngineCheckLane, SampleStratum,
 };
 use camerata_ui::review_io::ReviewApi;
+use camerata_ui_core::decide_now::{MayDecide, NEXT_CARD_JUST_CAME};
 use camerata_ui_core::engine_check::{
-    all_verdicts_in, allocation_note, card_position, card_state, card_state_text, collapsed_text,
-    confirm_offered, correction_lines, correction_ref, correction_request, duplicate_text,
-    engine_command, engine_keys_armed, error_digit, error_label, escalation_text, field_label,
-    flags_text, keys_hint, keys_hint_texts, merge_targets, no_request, outlier_text, placed_text,
-    question, rate_lines, sample_line, stage1_text, stratum_label, verdicts_line, yes_request,
-    CardState, Correction, CorrectionKind, EngineCommand, KeyPhase, LaneState, Phase, NO_CARDS,
-    OFF_TEXT, SEVERITIES, SUBTITLE, TEXT_FIELDS,
+    all_verdicts_in, allocation_note, card_for_door, card_position, card_state, card_state_text,
+    collapsed_text, confirm_offered, correction_lines, correction_ref, correction_request,
+    duplicate_text, engine_command, engine_keys_armed, error_digit, error_label, escalation_text,
+    field_label, flags_text, keys_hint, keys_hint_texts, merge_targets, no_request, outlier_text,
+    placed_text, question, rate_lines, sample_line, stage1_text, stratum_label, verdicts_line,
+    yes_request, CardState, Correction, CorrectionKind, EngineCommand, KeyPhase, LaneState, Phase,
+    NO_CARDS, OFF_TEXT, SEVERITIES, SUBTITLE, TEXT_FIELDS,
 };
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::shell::{lane_for_key, Lane};
@@ -36,6 +37,7 @@ use camerata_ui_core::tree::{
 use camerata_ui_core::triage::{FocusMove, KeyMods, PaneFocus};
 use dioxus::prelude::*;
 
+use super::decide_guard::{is_held_to_decide, use_decide_guard};
 use super::scan::kind_chip_parts;
 use super::tree::{DoorRequest, SharedReads, ShellRefresh};
 
@@ -129,9 +131,14 @@ pub(crate) fn EngineScreen(
                             shift: m.contains(Modifiers::SHIFT),
                         };
                         let key = e.key().to_string();
-                        if engine_command(focus, &key, mods, phase).is_some() {
+                        let command = engine_command(focus, &key, mods, phase);
+                        if command.is_some() {
                             e.prevent_default();
                             e.stop_propagation();
+                        }
+                        // A key held down answers one card, not every card that comes up.
+                        if is_held_to_decide(&e, command.is_some_and(|c| c.decides())) {
+                            return;
                         }
                         on_key.call((key, mods));
                     },
@@ -326,6 +333,7 @@ fn EngineCardView(
                         button {
                             class: "btn-run engine-yes",
                             "data-control": ENGINE_YES,
+                            "data-one-click": "true",
                             disabled: working,
                             title: "Press Y while the card has focus",
                             onclick: move |_| on_yes.call(()),
@@ -334,6 +342,7 @@ fn EngineCardView(
                         button {
                             class: "btn-edit-sm engine-no",
                             "data-control": ENGINE_NO,
+                            "data-one-click": "true",
                             disabled: working,
                             title: "Press N while the card has focus",
                             onclick: move |_| on_no.call(()),
@@ -380,7 +389,7 @@ fn EngineCardView(
                 div { class: "engine-panel engine-client",
                     h4 { class: "engine-panel-head", "As the client would see it" }
                     div { class: "engine-line",
-                        span { class: "pane-rule", "{site.rule_id}" }
+                        super::one_table::PaneRuleId { repo: site.repo.clone(), rule_id: site.rule_id.clone() }
                         span { class: "tree-badge tree-badge-{severity_badge(&site.severity)}",
                             "{severity_label(&site.severity)}"
                         }
@@ -632,6 +641,9 @@ fn CorrectionForm(
                         Key::Escape => on_cancel.call(()),
                         Key::Enter if !e.modifiers().contains(Modifiers::SHIFT) => {
                             e.prevent_default();
+                            if is_held_to_decide(&e, true) {
+                                return;
+                            }
                             on_commit.call(());
                         }
                         _ => {}
@@ -642,6 +654,8 @@ fn CorrectionForm(
                 button {
                     class: "btn-run queue-prompt-commit",
                     "data-control": ENGINE_COMMIT,
+                    // The form opens where the list of what was wrong took the first click.
+                    "data-one-click": "true",
                     disabled: busy,
                     onclick: move |_| on_commit.call(()),
                     "Commit the correction \u{2192}"
@@ -674,6 +688,8 @@ pub(crate) enum Then {
     Stay,
     /// Go to this card.
     Go(usize),
+    /// Go to this card, which the table's cursor or a door asks for, if it is still asked for then.
+    Asked(usize),
 }
 
 /// Store the No a half-made correction stands for, with no correction: the row is held from the
@@ -851,7 +867,17 @@ pub(crate) fn EngineHost() -> Element {
             return;
         };
         let mut slot = door.0;
-        if ls.write().focus_door(&l, &wanted) {
+        // On the page the door asks for its card as the table's cursor does, in the place of what
+        // the cursor asked for. So a No whose correction is half made is kept here too.
+        let there = match (page, card_for_door(&l, &wanted)) {
+            (Some(mut page), Some(at)) => {
+                page.wanted_card
+                    .set(Some(l.cards[at].site.site_key.clone()));
+                true
+            }
+            _ => ls.write().focus_door(&l, &wanted),
+        };
+        if there {
             super::viewer::focus_element(ENGINE_REGION_ID);
         } else {
             toast.call((
@@ -877,6 +903,16 @@ pub(crate) fn EngineHost() -> Element {
     let current_card = move || -> Option<EngineCheckCard> {
         lane.peek().as_ref()?.cards.get(ls.peek().card).cloned()
     };
+    use_effect(super::viewer::stop_second_clicks);
+    // A Yes goes on to the next card by itself: a press at once was meant for the one before. Every
+    // key and button that answers a card or opens a form for it asks here and gets the card with
+    // the `MayDecide` that the answers below want. Nothing is taken while an answer is being saved.
+    let guard = use_decide_guard::<String>(NEXT_CARD_JUST_CAME);
+    let may_answer = use_callback(move |()| -> Option<(MayDecide, EngineCheckCard)> {
+        let card = current_card()?;
+        let yes = guard.may_decide(Some(&card.site.site_key), ls.peek().busy)?;
+        Some((yes, card))
+    });
 
     // Leave the card: a No whose correction was not made is stored first, with no correction.
     let leave = use_callback({
@@ -887,10 +923,21 @@ pub(crate) fn EngineHost() -> Element {
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
             let writes = api.writes.clone();
             let mut step = move || {
+                let asked = |i: usize| {
+                    let read = lane.peek();
+                    let card = read.as_ref().and_then(|l| l.cards.get(i));
+                    let asked = page.and_then(|p| p.wanted_card.peek().clone());
+                    card.is_some_and(|c| Some(&c.site.site_key) == asked.as_ref())
+                };
+                let to = match then {
+                    Then::Go(i) => Some(i),
+                    Then::Asked(i) => Some(i).filter(|i| asked(*i)),
+                    Then::Stay => None,
+                };
                 let mut s = ls.write();
                 s.busy = false;
                 let _ = s.cancel();
-                if let Then::Go(i) = then {
+                if let Some(i) = to {
                     s.go(i, count);
                 }
             };
@@ -951,7 +998,7 @@ pub(crate) fn EngineHost() -> Element {
         match place {
             Some(place) if place != at => {
                 if !busy {
-                    leave.call(Then::Go(place));
+                    leave.call(Then::Asked(place));
                 }
             }
             Some(_) => {
@@ -982,26 +1029,30 @@ pub(crate) fn EngineHost() -> Element {
         }
     });
 
+    let pick_on = use_callback(
+        move |(_, card, error_kind): (MayDecide, EngineCheckCard, EngineCheckError)| {
+            if error_kind == EngineCheckError::DuplicateOfAnotherRow {
+                load_merge_options.call(card.clone());
+            }
+            ls.write().pick(error_kind, &card);
+        },
+    );
     let pick = use_callback(move |error_kind: EngineCheckError| {
-        let Some(card) = current_card() else {
-            return;
-        };
-        if error_kind == EngineCheckError::DuplicateOfAnotherRow {
-            load_merge_options.call(card.clone());
+        if let Some((yes, card)) = may_answer.call(()) {
+            pick_on.call((yes, card, error_kind));
         }
-        ls.write().pick(error_kind, &card);
     });
 
     let yes = use_callback({
         let api = api.clone();
         move |()| {
-            let Some(card) = current_card() else {
+            let Some((_, card)) = may_answer.call(()) else {
                 return;
             };
             if matches!(card_state(&card), CardState::ThrownOutConfirmed { .. }) {
                 return;
             }
-            let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
+            let answered = card.site.site_key.clone();
             let writes = api.writes.clone();
             let key = card.site.site_key.clone();
             ls.write().busy = true;
@@ -1013,15 +1064,26 @@ pub(crate) fn EngineHost() -> Element {
                 },
                 move |stored| match stored {
                     Ok(()) => {
+                        // Yes records the verdict and goes on, from the card that was answered: a
+                        // door may have brought another one meanwhile, and that one stays.
+                        let here = current_card().is_some_and(|c| c.site.site_key == answered);
+                        let next = ls.peek().card + 1;
+                        let read = lane.peek();
+                        let cards = read.as_ref().map_or(&[][..], |l| &l.cards);
+                        let next_key = cards.get(next).map(|c| c.site.site_key.clone());
                         {
                             let mut s = ls.write();
                             s.busy = false;
-                            let _ = s.cancel();
-                            // Yes records the verdict and advances.
-                            let next = s.card + 1;
-                            if next < count {
-                                s.go(next, count);
+                            if here {
+                                let _ = s.cancel();
+                                if next_key.is_some() {
+                                    s.go(next, cards.len());
+                                }
                             }
+                        }
+                        drop(read);
+                        if here {
+                            guard.came_up(next_key);
                         }
                         after_write.call(());
                     }
@@ -1032,7 +1094,7 @@ pub(crate) fn EngineHost() -> Element {
     });
 
     let no = use_callback(move |()| {
-        let Some(card) = current_card() else {
+        let Some((yes, card)) = may_answer.call(()) else {
             return;
         };
         if matches!(card_state(&card), CardState::ThrownOutConfirmed { .. }) {
@@ -1041,18 +1103,18 @@ pub(crate) fn EngineHost() -> Element {
         // A thrown-out card (puts the row back) and a second-look card (keeps the row as a
         // problem) have one answer; a kept card opens the list of what was wrong.
         match camerata_ui_core::engine_check::no_answer(&card) {
-            Some(answer) => pick.call(answer),
+            Some(answer) => pick_on.call((yes, card, answer)),
             None => ls.write().open_list(),
         }
     });
 
     // "Correct it" on a held card reopens the correction for the No it already has.
     let correct = use_callback(move |()| {
-        let Some(card) = current_card() else {
+        let Some((yes, card)) = may_answer.call(()) else {
             return;
         };
         match card.verdict.as_ref().and_then(|v| v.wrong) {
-            Some(e) => pick.call(e),
+            Some(e) => pick_on.call((yes, card, e)),
             None => ls.write().open_list(),
         }
     });
@@ -1060,7 +1122,7 @@ pub(crate) fn EngineHost() -> Element {
     // "Confirm thrown out": the other way out of a thrown-out No. It asks for the reason in the
     // same place, then records the decision that clears the hold (the row stays out).
     let confirm = use_callback(move |()| {
-        let Some(card) = current_card() else {
+        let Some((_, card)) = may_answer.call(()) else {
             return;
         };
         if confirm_offered(&card_state(&card)) {
@@ -1071,8 +1133,8 @@ pub(crate) fn EngineHost() -> Element {
     let commit = use_callback({
         let api = api;
         move |()| {
-            let (Some(card), Phase::Correcting(correction)) =
-                (current_card(), ls.peek().phase.clone())
+            let phase = ls.peek().phase.clone();
+            let (Phase::Correcting(correction), Some((_, card))) = (phase, may_answer.call(()))
             else {
                 return;
             };
@@ -1100,6 +1162,32 @@ pub(crate) fn EngineHost() -> Element {
                 },
             );
         }
+    });
+
+    // Prev, Next and leaving a form, by a key or a button. A Down to the card that has just come up
+    // by itself is made already.
+    let step = use_callback(move |then: Then| {
+        if ls.peek().busy {
+            return;
+        }
+        let at = ls.peek().card;
+        let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
+        let on = current_card().map(|c| c.site.site_key);
+        let made = guard.stepped(on.as_ref());
+        match then {
+            Then::Go(to) if to >= count || (made && to == at + 1) => {}
+            then => leave.call(then),
+        }
+    });
+    let prev = use_callback(move |()| {
+        let at = ls.peek().card;
+        if let Some(to) = at.checked_sub(1) {
+            step.call(Then::Go(to));
+        }
+    });
+    let next = use_callback(move |()| {
+        let at = ls.peek().card;
+        step.call(Then::Go(at + 1));
     });
 
     let go_to_node = use_callback(move |()| {
@@ -1141,19 +1229,9 @@ pub(crate) fn EngineHost() -> Element {
         let Some(cmd) = engine_command(*focus.peek(), &key, mods, phase) else {
             return;
         };
-        let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
-        let at = ls.peek().card;
         match cmd {
-            EngineCommand::Next => {
-                if at + 1 < count {
-                    leave.call(Then::Go(at + 1));
-                }
-            }
-            EngineCommand::Prev => {
-                if at > 0 {
-                    leave.call(Then::Go(at - 1));
-                }
-            }
+            EngineCommand::Next => next.call(()),
+            EngineCommand::Prev => prev.call(()),
             EngineCommand::Yes => yes.call(()),
             EngineCommand::No => no.call(()),
             EngineCommand::Pick(e) => pick.call(e),
@@ -1162,19 +1240,15 @@ pub(crate) fn EngineHost() -> Element {
                 ls.write().move_highlight(dir);
             }
             EngineCommand::PickHighlighted => {
-                if let Some(card) = current_card() {
-                    if let Phase::Picking { highlighted } = ls.peek().phase {
-                        if let Some(e) = EngineCheckError::ALL.get(highlighted) {
-                            if *e == EngineCheckError::DuplicateOfAnotherRow {
-                                load_merge_options.call(card.clone());
-                            }
-                        }
+                let phase = ls.peek().phase.clone();
+                if let Phase::Picking { highlighted } = phase {
+                    if let Some(e) = EngineCheckError::ALL.get(highlighted) {
+                        pick.call(*e);
                     }
-                    ls.write().pick_highlighted(&card);
                 }
             }
             EngineCommand::Commit => commit.call(()),
-            EngineCommand::Cancel => leave.call(Then::Stay),
+            EngineCommand::Cancel => step.call(Then::Stay),
             EngineCommand::GoToNode => go_to_node.call(()),
             EngineCommand::Merge => pick.call(EngineCheckError::DuplicateOfAnotherRow),
         }
@@ -1188,7 +1262,6 @@ pub(crate) fn EngineHost() -> Element {
         EngineStatus::Ready
     };
     let lane_now = lane.read().clone();
-    let count = lane_now.as_ref().map_or(0, |l| l.cards.len());
 
     rsx! {
         EngineScreen {
@@ -1206,18 +1279,8 @@ pub(crate) fn EngineHost() -> Element {
                     focus.set(next);
                 }
             },
-            on_prev: move |()| {
-                let at = ls.peek().card;
-                if at > 0 {
-                    leave.call(Then::Go(at - 1));
-                }
-            },
-            on_next: move |()| {
-                let at = ls.peek().card;
-                if at + 1 < count {
-                    leave.call(Then::Go(at + 1));
-                }
-            },
+            on_prev: prev,
+            on_next: next,
             on_yes: yes,
             on_no: no,
             on_pick: pick,
@@ -1240,7 +1303,7 @@ pub(crate) fn EngineHost() -> Element {
                 }
             },
             on_commit: commit,
-            on_cancel: move |()| leave.call(Then::Stay),
+            on_cancel: move |()| step.call(Then::Stay),
             on_settings: move |()| {
                 if let Some(mut page) = page {
                     page.settings_open.set(true);

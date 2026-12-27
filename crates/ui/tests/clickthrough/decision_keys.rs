@@ -93,7 +93,8 @@ const CURSOR: &str =
      .map(e => e.textContent).join(' | ')";
 
 /// Under `tab`: decide the first plain row, press a second decision key twice (once at once, once when
-/// the row has left the table), then go Down and decide the next plain row.
+/// the row has just left the table and the next one is marked), then go Down and decide the next
+/// plain row.
 fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, second: &str) {
     // Held is a switch beside the statuses, so it is pressed under All.
     let (button, on) = if tab == "held" {
@@ -149,7 +150,8 @@ fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, s
     want.insert(row.clone(), state_of(first));
     assert_eq!(live(stack), want, "{tab}: only the row decided has changed");
     assert_eq!(written(stack, row), had + 1, "{tab}: one record, not two");
-    stack.wait_text(".toast-msg", "left this tab");
+    stack.wait_text(".toast-msg", "only just come up");
+    stack.look_at_the_next_row();
 
     if let Some(next) = plain.get(1) {
         // Group rows (and a place's rows) may lie between the two.
@@ -175,9 +177,7 @@ fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, s
 }
 
 fn pick_flat(stack: &Stack) {
-    stack.js(
-        "(() => { const s = document.querySelector('[data-control=review-order]'); s.value = 'flat'; s.dispatchEvent(new Event('change', {bubbles: true})); return 1; })()",
-    );
+    stack.pick_order("flat");
     stack.wait_for(
         "one flat list",
         "T.count('tr.chorale-group-header') === 0 && T.count('.site-row') > 0",

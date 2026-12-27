@@ -7,9 +7,11 @@ use std::sync::Arc;
 
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::order_preset::OrderPreset;
+use camerata_ui_core::palette::{PaletteAction, TableContext};
 use camerata_ui_core::pane_context::ContextTarget;
 use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::shell::Lane;
+use camerata_ui_core::tree::state::TreeRef;
 use dioxus::prelude::*;
 
 /// What the results screen hands the one table: the order saved in the draft (the field the old
@@ -104,18 +106,22 @@ pub(crate) fn FlatLanePointer() -> Element {
     }
 }
 
-/// Between the review shell's palette and the one table (#1588): the order the mounted table is
-/// in (`None` while the Tree lane is not mounted, so the palette offers no table line), and the
-/// palette line the reviewer ran, for the table to carry out.
+/// Between the review shell's palette and the one table: the mounted table's own doors. `None`
+/// while the table is not on the page, so the palette offers no line of it.
 #[derive(Clone, Copy)]
-pub(crate) struct TableBridge {
-    pub order: Signal<Option<ReviewOrder>>,
-    pub request: Signal<Option<TableRequest>>,
-}
+pub(crate) struct TableBridge(pub Signal<Option<TableLink>>);
 
-/// What a palette line asks of the one table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TableRequest {
-    SetOrder(ReviewOrder),
-    ExportCsv,
+/// What the mounted table tells the palette and what it runs for it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct TableLink {
+    /// What its lines depend on, now.
+    pub context: Callback<(), TableContext>,
+    /// What its cursor is on, now.
+    pub cursor: Callback<(), Option<TreeRef>>,
+    /// Whether a reason prompt or a form of the side pane is open.
+    pub asking: Callback<(), bool>,
+    /// Whether the code viewer or the stacked view is over it.
+    pub covered: Callback<(), bool>,
+    /// Run a line: the function its key or its button calls. `false` for a line of another part.
+    pub run: Callback<PaletteAction, bool>,
 }

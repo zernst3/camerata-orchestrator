@@ -264,6 +264,32 @@ fn the_rule_options_button_changes_options_for_the_next_run() {
     stack.assert_no_model_calls();
 }
 
+/// The rows the engine threw out itself, one of them restored and still to be decided, are the
+/// table's and not in the report's list. The button counts them from the tree on, and not only
+/// when the table has read its last row, which takes a while on a big inspection.
+#[test]
+fn the_queue_button_counts_the_rows_the_report_leaves_out_before_they_are_read() {
+    let late = Duration::from_secs(4);
+    let stack = Stack::open_app_holding(SAVED, "/review/sites", late);
+    stack.wait_text(".pg-card-name", "Acme Portal");
+    stack.click("[data-test='open-project']", "");
+    stack.click("button", "Continue where you left off");
+    stack.wait_for("the tree", "T.count('.review-table') === 1");
+    stack.wait_frames(30);
+    assert_eq!(stack.js("T.count('.review-shown')"), 1);
+    let early = stack.view_count("Queue");
+    assert!(
+        stack.js_bool("T.count('[data-control=\"review-feed-progress\"]') > 0"),
+        "no row is read yet"
+    );
+    every_row_read(&stack);
+    let over = stack
+        .js_string("document.querySelector('.review-shown').textContent.match(/of ([0-9,]+)/)[1]");
+    assert_eq!(early.to_string(), over, "said before and after the read");
+    assert_eq!(stack.view_count("Queue"), early);
+    stack.assert_no_model_calls();
+}
+
 /// How long ten thousand findings have to be read by the page.
 const READ_BUDGET: Duration = Duration::from_secs(420);
 /// What twenty presses of an arrow key may take, with everything read. Generous for a loaded
@@ -313,7 +339,14 @@ fn ten_thousand_findings_are_all_there_and_answer_the_keys_with_a_search_on() {
         "parseInt(document.querySelector('.review-shown').textContent.replace(/,/g, ''), 10)";
     let all = stack.js(SHOWN).as_u64().expect("a number");
     assert!(all >= 10_000, "{all} rows");
-    assert_eq!(stack.view_count("Queue"), all, "none is cut");
+    // The button is drawn by the page above the table, a moment after the table's own line.
+    stack.wait_for(
+        "the button to count every row of the table: none is cut",
+        &format!(
+            "parseInt((document.querySelector('.kind-switch [data-kind=\"Queue\"] .triage-tab-count') \
+             || {{ textContent: '' }}).textContent.replace(/,/g, ''), 10) === {all}"
+        ),
+    );
 
     // Flat, so that twenty rows are there to walk over whatever the groups hold.
     super::review_queue_parity::pick_order(&stack, "flat");
