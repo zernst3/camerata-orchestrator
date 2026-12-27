@@ -65,7 +65,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@c21f7d5afd0f172361
   "ai_scan_key": {
     "audit_model": "<model>",
     "calibration_model": "",
-    "prompt_schema_version": 9,
+    "prompt_schema_version": 10,
     "directives_fingerprint": "<hash>",
     "terse_output": false,
     "applies_to_routing": false
@@ -337,7 +337,7 @@ checkpoints/group-review.jsonl: "rule:UI-REACT-HOOKS-LINT-1#0@f39d678b63ac38850e
   "ai_scan_key": {
     "audit_model": "<model>",
     "calibration_model": "",
-    "prompt_schema_version": 9,
+    "prompt_schema_version": 10,
     "directives_fingerprint": "<hash>",
     "terse_output": false,
     "applies_to_routing": false
