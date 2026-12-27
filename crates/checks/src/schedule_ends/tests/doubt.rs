@@ -144,7 +144,7 @@ fn a_file_a_cut_off_list_and_an_app_without_a_server_are_not_compared() {
     let cut = compared_in(&[NEXT, ("vercel.json", &carts), OTHER], false);
     assert_eq!(
         lines(&cut),
-        not_compared("not every file of the repository was looked at")
+        not_compared("not every file of the repo was looked at")
     );
     let no_server = "the folder of the schedule holds no server that can be read";
     assert_eq!(

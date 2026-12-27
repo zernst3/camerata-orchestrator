@@ -170,6 +170,13 @@ fn stored(run: &Path) -> String {
                 value[of_the_build] = Value::Null;
             }
         }
+        // It ends in a hash of the folder, which is a new one in every run.
+        if let Some((name, _)) = value["project_key"]
+            .as_str()
+            .and_then(|k| k.rsplit_once('-'))
+        {
+            value["project_key"] = format!("{name}-<folder>").into();
+        }
         without_times(&mut value);
         serde_json::to_string_pretty(&value).unwrap()
     };

@@ -63,16 +63,18 @@ The connection is in `crates/server/src/more_ends.rs`. The comparisons themselve
 - `message_ends/reach.rs` splits names into words to follow a queue, not to compare them.
 - The Python reader of messages follows server objects. `extract/python_program.rs` lists a file's functions and calls.
 
+**Adapted to feat:** feat has a test that messages of the checks say "repo", never "repository" (`no_checks_message_says_repository`). Four reasons of the settings and schedules said "repository" and now say "repo". Three tests expect the new word. Feat also has a test that the paths of the client package are spelled in one place only (`package_paths_guard.rs`). The schedules name a page's `manifest.json` in the inspected app, so that name is now built from the file's own parts, with the same result.
+
 One difference in behaviour came with this: an empty name now never counts as found in a text. Before, a script with an empty name in a `package.json` did.
 
 ## 4. The trial sets
 
-The made-up apps are the same files as on the branches. Every result of every app was also written out in full on both sides and compared: **byte for byte the same**.
+The made-up apps are the same files as on the branches. Every result of every app was also written out in full on both sides and compared: **byte for byte the same**, apart from the word "repo" in the four reasons of section 3. With that word put into the old output, the settings are the same too.
 
 | Written out | Old branch | Now |
 |---|---|---|
 | Messages | 231,661 bytes | 231,661 bytes, same |
-| Settings and schedules | 198,092 bytes | 198,092 bytes, same |
+| Settings and schedules | 198,092 bytes | 198,080 bytes, same apart from that word |
 | AI tools | 2,082,966 bytes | 2,082,966 bytes, same |
 | Stored data | 12,308 bytes | 12,308 bytes, same |
 
@@ -126,7 +128,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 | Test file (in `crates/checks/src/`) | Tests before | Tests now | What became of it |
 |---|---|---|---|
 | `schedule_ends/tests/differences.rs` | 12 | 13 | every test kept, 1 added for the lines of the operator |
-| `schedule_ends/tests/doubt.rs` | 9 | 9 | unchanged |
+| `schedule_ends/tests/doubt.rs` | 9 | 9 | every test kept; one expects "repo" (section 3) |
 | `schedule_ends/tests/final_run.rs` | 4 | 4 | unchanged |
 | `schedule_ends/tests/last_look.rs` | 8 | 8 | unchanged |
 | `schedule_ends/tests/mod.rs` | 0 | 0 | every test kept; uses the shared pieces |
@@ -135,7 +137,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 | `schedule_ends/tests/second_review.rs` | 6 | 6 | unchanged |
 | `schedule_ends/tests/third_review.rs` | 7 | 7 | unchanged |
 | `setting_ends/tests/code_shapes.rs` | 5 | 5 | unchanged |
-| `setting_ends/tests/differences.rs` | 8 | 9 | every test kept, 1 added for the lines of the operator |
+| `setting_ends/tests/differences.rs` | 8 | 9 | every test kept, 1 added for the lines of the operator; one expects "repo" (section 3) |
 | `setting_ends/tests/example_files.rs` | 3 | 3 | unchanged |
 | `setting_ends/tests/final_run.rs` | 6 | 6 | unchanged |
 | `setting_ends/tests/last_look.rs` | 5 | 5 | unchanged |
@@ -155,7 +157,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 | `setting_ends/tests/probes/third-sentences.txt` | none | none | made-up apps or stored answers, unchanged |
 | `setting_ends/tests/probes/third-settings.txt` | none | none | made-up apps or stored answers, unchanged |
 | `setting_ends/tests/review.rs` | 9 | 9 | unchanged |
-| `setting_ends/tests/second_review.rs` | 8 | 8 | unchanged |
+| `setting_ends/tests/second_review.rs` | 8 | 8 | every test kept; one expects "repo" (section 3) |
 | `setting_ends/tests/silent.rs` | 5 | 5 | unchanged |
 | `setting_ends/tests/third_review.rs` | 9 | 9 | unchanged |
 | `setting_ends/tests/values.rs` | 2 | 2 | unchanged |

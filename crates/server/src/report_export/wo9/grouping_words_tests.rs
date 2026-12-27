@@ -138,6 +138,8 @@ const REPOSITORY_STAYS: [(&str, &str); 10] = [
     // Words looked for in file and folder names, never part of a message.
     ("handler_no_db_checker.rs", "\"repository\","),
     ("handler_no_db_checker.rs", "\"repositories\","),
+    // The name of a setting that GitHub gives.
+    ("tools.rs", "\"GITHUB_REPOSITORY\","),
 ];
 
 /// The checks crate's finding messages reach the client as the detail of a problem

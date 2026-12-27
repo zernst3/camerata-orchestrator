@@ -97,7 +97,7 @@ fn a_list_of_files_that_was_cut_off_shows_no_difference() {
     let files = [(".env.example", example.as_str()), ("src/app.ts", SEND)];
     assert_eq!(
         lines(&compared_in(&files, false)),
-        open("not every file of the repository was looked at")
+        open("not every file of the repo was looked at")
     );
 }
 

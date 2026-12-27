@@ -74,7 +74,7 @@ fn an_example_of_another_part_is_never_called_nothing() {
     ];
     assert_eq!(
         lines(&compared(&own)),
-        ["not compared: REDIS_URL: only an example file of another part of the repository names it"]
+        ["not compared: REDIS_URL: only an example file of another part of the repo names it"]
     );
     // The one at the top has another spelling. Whether it is meant for this package is open.
     let spelling = [

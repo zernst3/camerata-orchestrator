@@ -236,6 +236,9 @@ fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static s
     }
 }
 
+/// One comparison inside a repository: its lines.
+type Compare = fn(&RepoView<'_>, &Repo) -> Vec<String>;
+
 /// Compare what stands inside one repository, and hand the repository back when its messages are to
 /// be compared with those of the others.
 pub(crate) async fn of_repo(
@@ -247,7 +250,7 @@ pub(crate) async fn of_repo(
 ) -> Option<Repo> {
     let repo = Arc::new(repo);
     let [_, of_settings, of_schedules, of_tools, of_stored] = STARTS;
-    let each: [(bool, &str, fn(&RepoView<'_>, &Repo) -> Vec<String>); 4] = [
+    let each: [(bool, &str, Compare); 4] = [
         (on.settings, of_settings, settings),
         (on.schedules, of_schedules, schedules),
         (on.ai_tools, of_tools, ai_tools),

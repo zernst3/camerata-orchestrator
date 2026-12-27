@@ -136,13 +136,13 @@ impl Why {
             Why::FormNotRead => "settings are read in a form that is not read yet",
             Why::ValueNotClosed => "a value in the example file has no end",
             Why::NothingSetsIt => "nothing in the files sets it, and a host may",
-            Why::OnlyElsewhere => "only an example file of another part of the repository names it",
+            Why::OnlyElsewhere => "only an example file of another part of the repo names it",
             Why::SetElsewhere => "the code or another file may set it",
             Why::SimilarName => {
                 "an example file names a similar setting, and no file we read uses it"
             }
             Why::NamesHidden => "a part that is not read may use or set the name",
-            Why::ListCutOff => "not every file of the repository was looked at",
+            Why::ListCutOff => "not every file of the repo was looked at",
         }
     }
 }

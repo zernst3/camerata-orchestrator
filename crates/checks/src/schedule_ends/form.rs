@@ -214,14 +214,14 @@ impl Why {
     pub fn words(self) -> &'static str {
         match self {
             Why::AddressNotShown => "the file doesn't show the address",
-            Why::TargetNotProven => "nothing shows that the address belongs to this repository",
+            Why::TargetNotProven => "nothing shows that the address belongs to this repo",
             Why::NoServer => "the folder of the schedule holds no server that can be read",
             Why::NoRoute => "no route of the server could be read",
             Why::FileDamaged => "the file could not be read",
             Why::AnotherForm => "the list of schedules has a form that is not read",
             Why::FormNotRead => "schedules stand there in a form that is not read yet",
             Why::WrittenInCode => "the schedules are written in code that is not read",
-            Why::ListCutOff => "not every file of the repository was looked at",
+            Why::ListCutOff => "not every file of the repo was looked at",
             Why::PartNotRead => "a part of the server that may answer the address is not read",
             Why::MayBeRewritten => "a rule may send the address somewhere else",
             Why::OtherServer => "the app holds another server that is not read",

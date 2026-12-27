@@ -90,7 +90,7 @@ fn describing(path: &str) -> Option<Pattern> {
         }
         "sitemap" => "sitemap.xml".to_string(),
         "robots" => "robots.txt".to_string(),
-        "manifest" if ending == "json" => "manifest.json".to_string(),
+        "manifest" if ending == "json" => format!("{kind}.{ending}"),
         "manifest" => "manifest.webmanifest".to_string(),
         _ => return None,
     };
