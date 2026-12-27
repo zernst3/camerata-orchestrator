@@ -286,8 +286,12 @@ async fn a_waiting_apply_ends_when_its_group_decision_is_taken_back() {
         })
         .await;
     assert!(html.contains("src/a.rs:3"), "which row: {html}");
-    let html = table_reads(&mut screen, 1, 2).await;
-    assert_eq!(under(&html, "confirmed"), Some(1), "{html}");
+    // The line can be drawn before the page is read again.
+    let html = screen
+        .until("the row's own decision", |html| {
+            under(html, "confirmed") == Some(1) && under(html, "unresolved") == Some(1)
+        })
+        .await;
     assert!(!html.contains(TAKE_BACK_CONTROL), "{html}");
     assert_eq!(unsynced_at_an_export(&mut screen, &server).await, 0);
     assert_eq!(server.holds(FIRST).0, Some(DecisionState::Confirmed));
