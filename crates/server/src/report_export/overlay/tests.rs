@@ -9,10 +9,11 @@ use crate::edits::{added_finding_from_request, EditCtx};
 use crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
 use crate::onboard::{Finding, ScanReport};
 use crate::release_gate::evidence::unverified_without_decision;
+use crate::review_tree::NodeLevel;
 
 const NOW: &str = "2026-11-04T09:00:00Z";
 
-fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
+pub(super) fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     Finding {
         repo: "acme/app".to_string(),
         path: path.to_string(),
@@ -26,7 +27,7 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     }
 }
 
-fn sealed(rows: Vec<Finding>) -> SealedReport {
+pub(super) fn sealed(rows: Vec<Finding>) -> SealedReport {
     let mut report = ScanReport::gated(&["acme/app".to_string()]);
     report.gated = false;
     report.findings = rows;
@@ -43,7 +44,7 @@ fn three() -> SealedReport {
     ])
 }
 
-fn at(sealed: &SealedReport, path: &str) -> Finding {
+pub(super) fn at(sealed: &SealedReport, path: &str) -> Finding {
     sealed
         .findings
         .iter()
@@ -52,7 +53,7 @@ fn at(sealed: &SealedReport, path: &str) -> Finding {
         .clone()
 }
 
-fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
+pub(super) fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
     Edit {
         id: format!("edit-{n:06}"),
         key: f.site_key.clone(),
@@ -70,7 +71,7 @@ fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
     }
 }
 
-fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
+pub(super) fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
     Decision {
         ruling_scope: None,
         id: id.to_string(),
