@@ -167,8 +167,20 @@ pub const HISTORY_STATUS_CAPTURE: &str = "history-status";
 /// move).
 #[derive(Debug, Default)]
 struct BookkeepingCaptures {
-    held: std::collections::HashMap<RowIdentity, Vec<(String, String)>>,
+    held: std::collections::HashMap<RowIdentity, Vec<HeldCapture>>,
 }
+
+/// One capture that is held aside, with the problem of the finder it was taken from.
+#[derive(Debug)]
+struct HeldCapture {
+    problem: Option<FinderProblem>,
+    key: String,
+    value: String,
+}
+
+/// The piece and the number of a finder's problem. Two problems on one line under one rule can share
+/// a [`RowIdentity`], so what is held for one must not be put on the other.
+type FinderProblem = (Option<String>, String);
 
 /// What identifies a row across the merge stages: repo, path, rule id and snippet.
 type RowIdentity = (String, String, String, String);
@@ -183,9 +195,16 @@ impl BookkeepingCaptures {
         )
     }
 
+    fn problem(f: &Finding) -> Option<FinderProblem> {
+        use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+        let number = f.captures.get(FINDER_PROBLEM_CAPTURE)?.clone();
+        Some((f.captures.get(FINDER_PIECE_CAPTURE).cloned(), number))
+    }
+
     /// Remove the bookkeeping keys from `findings`, remembering them.
     fn take(&mut self, findings: &mut [Finding]) {
         for f in findings {
+            let problem = Self::problem(f);
             let mut taken = Vec::new();
             for key in BOOKKEEPING_CAPTURE_KEYS {
                 // The review flags stay on the row: they are not identity (`object_captures`
@@ -234,7 +253,11 @@ impl BookkeepingCaptures {
                 }
 
                 if let Some(value) = f.captures.remove(*key) {
-                    taken.push(((*key).to_string(), value));
+                    taken.push(HeldCapture {
+                        problem: problem.clone(),
+                        key: (*key).to_string(),
+                        value,
+                    });
                 }
             }
             if !taken.is_empty() {
@@ -251,7 +274,17 @@ impl BookkeepingCaptures {
             let Some(held) = self.held.get(&Self::key(f)) else {
                 continue;
             };
-            for (key, value) in held {
+            let own = Self::problem(f);
+            for HeldCapture {
+                problem,
+                key,
+                value,
+            } in held
+            {
+                // A check's row takes what the finder said about its place, and the other way round.
+                if own.is_some() && problem.is_some() && own != *problem {
+                    continue;
+                }
                 let slot = f.captures.entry(key.clone()).or_default();
                 if key == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
                     let mut lines: Vec<String> = Vec::new();
@@ -6107,6 +6140,45 @@ mod tests {
                  only tier that can evaluate it: {semantic:?}"
             );
         }
+    }
+
+    /// Two problems of the finder can stand on one line under one rule with the same quote. What
+    /// was held aside for one is never put on the other.
+    #[test]
+    fn two_problems_on_one_line_get_their_own_words_back() {
+        use crate::ai_audit::agent_finder::reply as f;
+        let row = |n: &str, fix: &str| {
+            let mut row = Finding {
+                repo: "acme/app".into(),
+                path: "src/a.rs".into(),
+                line: 2,
+                rule_id: "ACME-REQUESTS-1".into(),
+                snippet: "fn item_2() { run(2); }".into(),
+                ..Finding::default()
+            };
+            for (key, value) in [
+                (f::FINDER_PIECE_CAPTURE, "acme/app#1"),
+                (f::FINDER_PROBLEM_CAPTURE, n),
+                (f::FINDER_FIX_CAPTURE, fix),
+            ] {
+                row.captures.insert(key.to_string(), value.to_string());
+            }
+            row
+        };
+        let rows = vec![row("1", "Call the service."), row("2", "Filter by owner.")];
+        for order in [[0, 1], [1, 0]] {
+            let mut after: Vec<Finding> = order.map(|i| rows[i].clone()).to_vec();
+            let mut held = BookkeepingCaptures::default();
+            held.take(&mut after);
+            assert!(after
+                .iter()
+                .all(|r| !r.captures.contains_key(f::FINDER_FIX_CAPTURE)));
+            held.restore(&mut after);
+            assert_eq!(after, order.map(|i| rows[i].clone()).to_vec());
+        }
+        // The keys of the two rows differ, so a decision on one is not a decision on the other.
+        let keys = crate::inspections::site_keys_of(&rows);
+        assert_ne!(keys[0], keys[1]);
     }
 
     /// Which problem of which part a row is of stays on the row through the merge stages, so

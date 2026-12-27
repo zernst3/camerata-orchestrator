@@ -207,3 +207,63 @@ fn two_findings_that_quote_one_function_and_name_lines_inside_it_stay_two() {
     assert_eq!(merged(&[told(13, access), told(15, order)]).len(), 2);
     assert_eq!(merged(&[told(13, access), told(15, access)]).len(), 1);
 }
+
+/// The finder wrote two problems, each with its number and title, on one line with one quote. They
+/// stay two rows, also when a check or a tool reports the line under the same rule and could join
+/// each of them. The same title told twice is one.
+#[test]
+fn two_problems_of_the_finder_on_one_line_stay_two_beside_any_other_row() {
+    use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+    const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+    const HEAD: &str = "export async function archiveBooking(id: string) {";
+    let problem = |n: &str, severity: &str, title: &str| {
+        let mut f = cited(11, HEAD, title);
+        f.rule_id = RULE.to_string();
+        f.severity = severity.to_string();
+        for (key, value) in [
+            (FINDER_PIECE_CAPTURE, "acme/app#1"),
+            (FINDER_PROBLEM_CAPTURE, n),
+            (crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE, "yes"),
+        ] {
+            f.captures.insert(key.to_string(), value.to_string());
+        }
+        f
+    };
+    let mut check = site_finding(RULE, PATH, 11, "high", HEAD);
+    check.detail = "The query is built from text.".to_string();
+    let mut tool = check.clone();
+    tool.preview = true;
+    tool.preview_tool = Some("semgrep".to_string());
+    let titles = [
+        "Anybody may archive a booking",
+        "The mail goes out too late",
+    ];
+    for third in [None, Some(check), Some(tool)] {
+        for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0], [1, 2, 0]] {
+            let rows = [
+                Some(problem("1", "medium", titles[0])),
+                Some(problem("2", "critical", titles[1])),
+                third.clone(),
+            ];
+            // The finder's own rows go through the first step alone, as in an inspection.
+            let mut own: Vec<Finding> = rows[..2].iter().flatten().cloned().collect();
+            dedup_findings_keep_max_severity(&mut own);
+            assert_eq!(own.len(), 2, "{own:#?}");
+            let mut all: Vec<Finding> = order.iter().filter_map(|i| rows[*i].clone()).collect();
+            mark_located(&mut all, &files());
+            let after = collapse_identical(all, &ToolMap::builtin()).rows;
+            assert_eq!(after.len(), 2, "{order:?}: {after:#?}");
+            for title in titles {
+                let holds = after.iter().filter(|f| f.detail.contains(title)).count();
+                assert_eq!(holds, 1, "{order:?}: {title}");
+            }
+        }
+    }
+    let again = [
+        problem("1", "medium", titles[0]),
+        problem("2", "critical", titles[0]),
+    ];
+    let after = merged(&again);
+    assert_eq!(after.len(), 1, "{after:#?}");
+    assert_eq!(after[0].severity, "critical");
+}
