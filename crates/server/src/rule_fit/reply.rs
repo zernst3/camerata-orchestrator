@@ -399,4 +399,4 @@ fn quotes(rule: &ListedRule, words: &str) -> bool {
 
 #[cfg(test)]
 #[path = "reply_tests.rs"]
-mod reply_tests;
+pub(super) mod reply_tests;

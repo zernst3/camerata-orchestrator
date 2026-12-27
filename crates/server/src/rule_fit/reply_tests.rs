@@ -6,7 +6,7 @@ use super::*;
 use crate::rule_fit::InventedId;
 
 /// `n` items, each shown the rules `ACME-ONE-1` and `ACME-TWO-1`.
-fn asked(n: usize) -> Vec<JudgeItem> {
+pub(in crate::rule_fit) fn asked(n: usize) -> Vec<JudgeItem> {
     (1..=n)
         .map(|i| JudgeItem {
             id: InventedId {

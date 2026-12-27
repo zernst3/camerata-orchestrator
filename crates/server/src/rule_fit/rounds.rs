@@ -124,6 +124,21 @@ impl Call {
     }
 }
 
+/// What earlier attempts of the run left, by the key of a call.
+#[derive(Default)]
+struct Earlier {
+    /// The text of each kept reply.
+    stored: BTreeMap<String, String>,
+    /// How many times a call was sent whose reply was not kept.
+    unanswered: BTreeMap<String, u32>,
+}
+
+impl Earlier {
+    fn times_unanswered(&self, key: &str) -> u32 {
+        self.unanswered.get(key).copied().unwrap_or(0)
+    }
+}
+
 /// What stays the same for every call of a run.
 pub(super) struct Asker<'a> {
     pub model: &'a str,
@@ -133,14 +148,9 @@ pub(super) struct Asker<'a> {
 
 impl Asker<'_> {
     /// A first call about `asked`, with its key.
-    fn first(
-        &self,
-        asked: Asked,
-        depth: u32,
-        asked_before: &BTreeMap<String, u32>,
-    ) -> (String, Call) {
+    fn first(&self, asked: Asked, depth: u32, earlier: &Earlier) -> (String, Call) {
         let key = asked.key(self.model, &BTreeMap::new(), None);
-        let ask = asked_before.get(&key).copied().unwrap_or(0);
+        let ask = earlier.times_unanswered(&key);
         let max_tokens = asked.planned_max_tokens();
         let call = Call {
             request: asked.request(self.model, self.nonce, max_tokens, ask, None),
@@ -157,15 +167,14 @@ impl Asker<'_> {
     }
 
     /// The calls that follow `call` (filed under `key`) once it was answered with `read`, each
-    /// with its key. `free` says the reply was an earlier attempt's. `asked_before` counts the
-    /// times an item list was asked about without a reply being kept.
+    /// with its key. `free` says the reply was an earlier attempt's.
     fn after(
         &self,
         key: &str,
         call: &Call,
         read: &ReadReply,
         free: bool,
-        asked_before: &BTreeMap<String, u32>,
+        earlier: &Earlier,
     ) -> Vec<(String, Call)> {
         let mut out = Vec::new();
         if let Asked::Rules(items) = &call.asked {
@@ -180,7 +189,7 @@ impl Asker<'_> {
                 })
                 .collect();
             if !proposals.is_empty() {
-                out.push(self.first(Asked::Checks(proposals), call.depth + 1, asked_before));
+                out.push(self.first(Asked::Checks(proposals), call.depth + 1, earlier));
             }
         }
         // The replies in a row that this attempt paid for, this one included.
@@ -192,12 +201,12 @@ impl Asker<'_> {
         let alone = |i: usize| (call.turn > 0 || paid == 2) && answered(i);
         if paid <= 1 {
             let open = |i: usize| read.answers[i].left().is_some() && !alone(i);
-            out.extend(self.again(key, call, read, call.asked.keep(open), paid, asked_before));
+            out.extend(self.again(key, call, read, call.asked.keep(open), paid, earlier));
         }
         if paid <= 2 {
             for item in (0..read.answers.len()).filter(|i| alone(*i)) {
                 let asked = call.asked.keep(|i| i == item);
-                out.extend(self.again(key, call, read, asked, paid, asked_before));
+                out.extend(self.again(key, call, read, asked, paid, earlier));
             }
         }
         out
@@ -211,7 +220,7 @@ impl Asker<'_> {
         read: &ReadReply,
         asked: Asked,
         paid: u32,
-        asked_before: &BTreeMap<String, u32>,
+        earlier: &Earlier,
     ) -> Option<(String, Call)> {
         let ids = asked.ids();
         if ids.is_empty() {
@@ -237,11 +246,17 @@ impl Asker<'_> {
         } else {
             (call.turn, call.question, call.named.clone())
         };
+        // A run saved before the questions had numbers holds its second reply without one. What it
+        // decided stays decided.
+        let unnumbered = asked.key(self.model, &named, None);
+        let saved_before =
+            turn == 1 && unnumbered != key && earlier.stored.contains_key(&unnumbered);
+        let question = question.filter(|_| !saved_before);
         let again = asked.key(self.model, &named, question);
         let ask = if again == key {
             call.ask + 1
         } else {
-            1 + asked_before.get(&again).copied().unwrap_or(0)
+            1 + earlier.times_unanswered(&again)
         };
         Some((
             again,
@@ -317,7 +332,10 @@ pub(super) async fn ask(
         .checkpoint
         .map(|c| c.absorbed().into_iter().map(|l| (l.key, l.text)).collect())
         .unwrap_or_default();
-    let asked_before = asked_without_an_answer(ctx, mode, &stored);
+    let earlier = Earlier {
+        unanswered: asked_without_an_answer(ctx, mode, &stored),
+        stored,
+    };
 
     // An id whose proposed rule an earlier run left unchecked goes straight to the check.
     let (to_check, to_propose): (Vec<&JudgeItem>, Vec<&JudgeItem>) =
@@ -344,15 +362,15 @@ pub(super) async fn ask(
                 .chunks(IDS_PER_CALL)
                 .map(|chunk| Asked::Checks(chunk.to_vec())),
         )
-        .map(|asked| asker.first(asked, 0, &asked_before))
+        .map(|asked| asker.first(asked, 0, &earlier))
         .collect();
     while let Some((key, call)) = open.pop() {
         if !known.insert(key.clone()) {
             continue;
         }
-        if let Some(text) = stored.get(&key) {
+        if let Some(text) = earlier.stored.get(&key) {
             let read = call.read(text);
-            open.extend(asker.after(&key, &call, &read, true, &asked_before));
+            open.extend(asker.after(&key, &call, &read, true, &earlier));
         }
         round.insert(key, call);
     }
@@ -401,7 +419,7 @@ pub(super) async fn ask(
             out.replayed += u64::from(free);
             out.take(call, read);
             note_what_was_no_use(asker.llm, call, read);
-            for (next_key, next) in asker.after(key, call, read, free, &asked_before) {
+            for (next_key, next) in asker.after(key, call, read, free, &earlier) {
                 // On a resume the first round already asked what follows from the stored replies.
                 if known.insert(next_key.clone()) || next_key == *key {
                     round.insert(next_key, next);
@@ -531,4 +549,61 @@ fn asked_without_an_answer(
         }
     }
     times
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::reply::reply_tests::asked;
+    use super::*;
+
+    /// A model that is never asked.
+    struct Silent;
+
+    #[async_trait::async_trait]
+    impl LlmPort for Silent {
+        async fn complete(&self, _: LlmRequest) -> anyhow::Result<LlmResponse> {
+            panic!("nothing is sent")
+        }
+        async fn complete_streaming(
+            &self,
+            _: LlmRequest,
+            _: &mut (dyn for<'a> FnMut(&'a str) + Send),
+        ) -> anyhow::Result<LlmResponse> {
+            panic!("nothing is sent")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    /// A finished run of an older build asked its second question without a number. A rerun finds
+    /// that reply; a new run numbers the question, in its key and in its prompt.
+    #[test]
+    fn the_second_reply_of_an_older_run_is_still_found() {
+        let nonce = FrameNonce::generate_avoiding(&[]);
+        let asker = Asker {
+            model: "m",
+            nonce: &nonce,
+            llm: &Silent,
+        };
+        let new = Earlier::default();
+        let (key, call) = asker.first(Asked::Rules(asked(1)), 0, &new);
+        let read = call.read(r#"{"items": [{"n": 1, "rule": "ACME-NOT-SHOWN-1", "reason": "x"}]}"#);
+        let next = |earlier: &Earlier| asker.after(&key, &call, &read, true, earlier).remove(0);
+
+        let (numbered, asks) = next(&new);
+        assert_eq!(asks.question, Some(2));
+        assert!(asks.request.prompt.contains("question 2"));
+
+        let named = BTreeMap::from([("AI-ITEM-1".to_string(), "ACME-NOT-SHOWN-1".to_string())]);
+        let old_key = call.asked.key("m", &named, None);
+        assert_ne!(old_key, numbered);
+        let old = Earlier {
+            stored: BTreeMap::from([(old_key.clone(), "its reply".to_string())]),
+            ..Earlier::default()
+        };
+        let (found, asks) = next(&old);
+        assert_eq!(found, old_key);
+        assert!(!asks.request.prompt.contains("question 2"));
+    }
 }
