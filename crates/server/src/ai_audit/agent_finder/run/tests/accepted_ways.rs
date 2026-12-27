@@ -217,6 +217,97 @@ async fn a_reviewer_who_accepts_the_default_gets_the_departures() {
     assert_eq!(wrong(&rows), vec![6], "{rows:?}");
 }
 
+/// A rule with no right way of its own and a mix in the code has no standard. The place that is always
+/// wrong has its row all the same, beside the one row that names the ways, and every later ruling
+/// leaves it there.
+#[tokio::test]
+async fn a_place_that_is_always_wrong_has_a_row_without_a_standard_and_under_every_ruling() {
+    use camerata_api_types::decisions::{StandardChoice, StandardRuling};
+    let r = inspect(RuleKind::Decision, a_mix_with_a_fault(), None).await;
+    let (mut rows, mut records) = (r.0, r.5.conventions);
+    assert_eq!(records[0].standard.option_id, None);
+    assert_eq!(wrong(&rows), vec![6], "{rows:?}");
+    assert!(departing(&rows).is_empty(), "{rows:?}");
+    assert!(!rows.iter().any(crate::engine_discard::is_discarded));
+    let told = rows.iter().find(|f| f.line == 6).unwrap().detail.clone();
+    assert_eq!(
+        told,
+        "This place uses \"way none\". That is a fault in every app, whatever the rest of the code \
+         does."
+    );
+    assert!(kinds_of(&rows, RULE).contains(&"no_convention"), "{rows:?}");
+    let accept = |id: &str| StandardChoice::Accept {
+        option_id: id.into(),
+    };
+    for (n, (choice, others)) in [
+        (StandardChoice::LeaveToClient, vec![]),
+        (accept("central"), vec![4, 5]),
+        (accept("per-route"), vec![1, 2, 3]),
+        (StandardChoice::LeaveToClient, vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ruling = StandardRuling {
+            id: format!("r{n}"),
+            repo: REPO.into(),
+            rule_id: RULE.into(),
+            choice,
+            reason: String::new(),
+            decided_by: "a reviewer".into(),
+            decided_at: "2026-01-02T03:04:05Z".into(),
+            run_id: "run-1".into(),
+            engine_version: "e1".into(),
+            revoked_at: None,
+        };
+        crate::conventions::resolve(&mut rows, &mut records, &[ruling]);
+        assert_eq!(wrong(&rows), vec![6], "ruling {n}: {rows:?}");
+        assert_eq!(departing(&rows), others, "ruling {n}: {rows:?}");
+    }
+}
+
+/// A problem that the agent filed under another rule and cited to this one stands at the place that
+/// is always wrong. It is the one row there, asserted, with the severity that the text names for
+/// the way when that is higher.
+#[tokio::test]
+async fn a_problem_of_another_rule_at_a_wrong_place_is_the_only_row_there() {
+    for (rated, expect) in [("low", "high"), ("critical", "critical")] {
+        let mut corpus = camerata_rules::RuleSet::default();
+        for mut rule in corpus_of(RuleKind::DecisionWithFloor).iter().cloned() {
+            rule.options[1].directive = "Check it. It is high for a payment, low otherwise.".into();
+            rule.max_severity = Some("high".into());
+            corpus.push(rule);
+        }
+        corpus.push(camerata_rules::bare_rule("SEC-TWO-1", "universal"));
+        let mut p = problem(1, "src/a.rs", 6, rated, "fn item_6() { run(6); }");
+        p["title"] = json!("Anyone can cancel an order");
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![p],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "problems", "problems": [1],
+                       "options": a_mix_with_a_fault()}),
+                json!({"rule": "SEC-TWO-1", "answer": "problems", "problems": [1]}),
+            ],
+        ));
+        let rules = [
+            AuditRule::new(RULE, "Check the login the central way."),
+            AuditRule::new("SEC-TWO-1", "Check the caller."),
+        ];
+        let rows = run_with(&agent, &repo_files(), &rules, &corpus, &options())
+            .await
+            .0;
+        let there: Vec<_> = rows.iter().filter(|f| f.line == 6).collect();
+        assert_eq!(there.len(), 1, "{rated}: {there:?}");
+        assert_eq!(there[0].rule_id, "SEC-TWO-1", "{rated}: {there:?}");
+        assert_eq!(there[0].severity, expect, "{rated}: {there:?}");
+        assert!(!there[0].needs_review, "{rated}: {there:?}");
+        assert!(there[0].detail.contains("Anyone can cancel an order"));
+        assert!(there[0].also_matches.contains(&RULE.to_string()));
+    }
+}
+
 /// A rule with one right way and exceptions is no choice: its default is what the library says is
 /// right, so a place that does it otherwise keeps its row.
 #[tokio::test]

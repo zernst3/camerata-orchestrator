@@ -37,8 +37,13 @@
     highest severity that the rule's text names now, as far as the rule's maximum allows, and it is held for a person,
     because the engine can't know which case of the text it is (the owner's decision of December 27, 2026: rather too
     high than too low when in doubt). A row stays low when the text names no severity and in a report saved before
-    this. What the AI reports keeps its own severity.
+    this. What the AI reports under the rule keeps its own severity. The row stays under every ruling on the accepted
+    ways, and it gives way to a row that already reports the place: that one stays asserted and takes the higher
+    severity.
 11. This branch holds `feat/audit-report-export` and the cases of `claude/next-rules-cases` now.
+12. A problem that was cited to several rules is filed under the one that makes it most severe, within the minimum and
+    maximum of each. So a medium problem stays high under SUPABASE-AUTH-MFA-PRIVILEGED-1, whose minimum and maximum
+    are both high, also when it was cited to a rule without limits.
 
 **Which tests are red**
 

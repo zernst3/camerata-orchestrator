@@ -8687,10 +8687,25 @@ fault as a whole.
 
 Whether a row stands at such a way is decided in one place, `conventions::is_at_a_wrong_way`. The engine's
 own row there, made from the counts, starts at the highest severity that the rule's text names, as far as
-the rule's maximum allows, and waits for a person (`rate_wrong_way`): the engine doesn't know which case of
-the text the place is. The severity is worked out at the scan (`rated_text::wrong_way_severity`) and kept
+the rule's maximum allows, and waits for a person (`wrong_ways::make_wrong`): the engine doesn't know which
+case of the text the place is. The severity is worked out at the scan (`rated_text::wrong_way_severity`) and kept
 in the record as `wrong_way_severity`, so a later choice of the reviewer makes the same rows. Without that
-field, in a report saved before it or for a text that names no severity, the row stays low.
+field, in a report saved before it or for a text that names no severity, the row stays low. The row says
+that the place is wrong in every app, not what most of the code does.
+
+Such a place has its row whatever the standard is (`conventions/wrong_ways.rs`): in a split without a
+standard, after a reviewer accepted a way, after the choice was left to the client and after a ruling was
+changed. A ruling only answers which accepted way the app uses. There are two exceptions: a rule that only
+notes the app's way, and a wrong way that is what the app does, which one row reports for the whole app.
+
+One fault gets one row. When a problem that stands under another rule was cited to this one and its place
+uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
+severity at which the engine's row would have started, when that is higher (`give_way`, at the scan only).
+When the other rule's own maximum would take that severity away again, the problem moves to this rule, unless
+this rule is only the library's own policy. When a check reports the same line under the same rule, the
+engine's row is collapsed into the check's (`gives_way_to`): the higher severity counts and the row stays
+asserted. Two rows stay when they say different things: a problem that wasn't cited to the rule, one about
+another way and a fault that the rule's text names.
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
@@ -8707,7 +8722,7 @@ Two problems on one line under one rule stay two rows when the finder wrote them
 a title each (`are_two_problems`, section 6l).
 
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
-place departs. It gets none when the finder listed the place under the standard: that row could only say
+place departs to another accepted way. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
 that such a problem was cited to (`has_departing_finder_row`). The engine's row and a named fault are
 never one row, wherever they stand, because the row is a deviation and would cap the fault at medium.

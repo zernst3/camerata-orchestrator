@@ -24,6 +24,9 @@ use crate::ai_audit::agent_finder::reply::{
 };
 use crate::onboard::Finding;
 
+mod wrong_ways;
+pub(crate) use wrong_ways::{give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way_row};
+
 /// The capture an engine departure row carries: the option id of the place it stands for. A
 /// remainder row (places that were counted but not listed) carries `option~K`. A bookkeeping key
 /// (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`) and an overlay key
@@ -201,36 +204,6 @@ pub fn row_status(c: &RuleConvention, s: &StandardState, row: &Finding) -> Place
         };
     }
     finder_status(c, s, option.as_deref())
-}
-
-/// Whether the place of `row` uses a way that the rule calls always wrong. Such a place is wrong in
-/// every app, so a row there is a fault and never a mere difference in style (owner's decision of
-/// December 26, 2026). This is the one place that decides it: the finder asks here whether a problem
-/// stays under the rule, and [`tag`] which kind a row gets.
-///
-/// The engine's own row names its way. For any other row it is each way with a place inside the
-/// row's lines or, when no way lists one, the only other way in use ([`option_of_row`]). A row whose
-/// way is not known names none.
-pub(crate) fn is_at_a_wrong_way(row: &Finding, c: &RuleConvention) -> bool {
-    let is_wrong =
-        |o: &OptionCensus| crate::choice_rules::is_fault(&c.rule_id, &o.option_id, o.violates);
-    let names_wrong = |id: &str| c.options.iter().any(|o| o.option_id == id && is_wrong(o));
-    if let Some((option, _)) = place_capture(row) {
-        return names_wrong(option);
-    }
-    let (lo, hi) = row_range(row);
-    let path = plain_path(&row.path);
-    let is_listed = c
-        .options
-        .iter()
-        .filter(|o| is_wrong(o))
-        .flat_map(|o| &o.places)
-        .any(|p| plain_path(&p.path) == path && (lo..=hi).contains(&p.line));
-    is_listed
-        || match option_of_row(row, c) {
-            (Some(option), OptionBasis::OnlyOther) => names_wrong(&option),
-            _ => false,
-        }
 }
 
 /// Whether the row reports a fault that the text of `rule` names itself, and stays under it for
@@ -431,22 +404,21 @@ fn has_held_place_row(
 }
 
 /// A held question for every listed place that could not be checked and whose option departs from
-/// the standard of `c`, unless `rows` already hold it. A place that cannot be checked has no code
-/// to show, so it cannot be a departure row: it is a question for the reviewer, and it is made
-/// from the standard in force (not only at scan time), so a place that only departs once the
-/// reviewer rules on the rule is never left out (no open violations). `title` is the rule's title,
-/// or empty.
+/// the standard of `c` or is always wrong, unless `rows` already hold it. A place that cannot be
+/// checked has no code to show, so it cannot be a departure row: it is a question for the reviewer,
+/// and it is made from the standard in force (not only at scan time), so a place that only departs
+/// once the reviewer rules on the rule is never left out (no open violations). `title` is the
+/// rule's title, or empty.
 pub fn held_place_rows(
     c: &RuleConvention,
     rows: &[Finding],
     title: &str,
 ) -> Vec<(String, Finding)> {
     let mut out = Vec::new();
-    if c.standard.option_id.is_none() {
-        return out;
-    }
     for o in &c.options {
-        if option_status(c, &c.standard, &o.option_id) != PlaceStatus::Departs {
+        if option_status(c, &c.standard, &o.option_id) != PlaceStatus::Departs
+            && !wrong_ways::stands_alone(c, rows, o)
+        {
             continue;
         }
         for p in o.places.iter().filter(|p| !p.checked) {
@@ -623,13 +595,19 @@ fn option_of_departure(f: &Finding, c: &RuleConvention) -> Option<String> {
 }
 
 /// The departure rows the standard of `c` asks for, given the rows now in the report
-/// (section 3). Deterministic order: option, path, line.
+/// (section 3), and the rows about places that are always wrong, which no standard is asked for
+/// ([`wrong_ways`]). Deterministic order: option, path, line.
 pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
-    let Some(standard) = usable_standard(c) else {
-        return Vec::new();
-    };
-    let standard_label = standard.label.clone();
+    let standard = usable_standard(c);
+    let standard_label = standard.map(|o| o.label.clone()).unwrap_or_default();
     let s = &c.standard;
+    let departs = |o: &OptionCensus| {
+        standard.is_some() && option_status(c, s, &o.option_id) == PlaceStatus::Departs
+    };
+    // A wrong way whose places have rows here, with or without a standard.
+    let is_wrong = |o: &OptionCensus| {
+        wrong_ways::is_wrong_way(c, o) && (departs(o) || wrong_ways::stands_alone(c, rows, o))
+    };
     let citing: Vec<&Finding> = rows
         .iter()
         .filter(|r| is_finder_row(r) && r.repo == c.repo && cites_rule(r, &c.rule_id))
@@ -639,7 +617,9 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
     let mut finder_by_option: BTreeMap<String, usize> = BTreeMap::new();
     for row in &citing {
         let (option, _) = option_for_standard(row, c, s);
-        if row_status(c, s, row) != PlaceStatus::Departs {
+        let at_wrong = (c.options.iter()).any(|o| is_wrong(o) && wrong_ways::tells_of(c, row, o));
+        let row_departs = standard.is_some() && row_status(c, s, row) == PlaceStatus::Departs;
+        if !row_departs && !at_wrong {
             continue;
         }
         if let Some(o) = &option {
@@ -659,8 +639,10 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
         }
         // The agent listed the place under the standard, so it is no other way of doing it. What the
         // row reports stands in the row itself, under the rule it is keyed to.
-        let uses_the_standard = option.as_deref() == Some(standard.option_id.as_str());
-        if !same_rule(&row.rule_id, &c.rule_id) && !uses_the_standard {
+        let uses_the_standard =
+            standard.is_some_and(|o| option.as_deref() == Some(o.option_id.as_str()));
+        // At a place that is always wrong the problem itself reports the fault ([`give_way`]).
+        if !same_rule(&row.rule_id, &c.rule_id) && !uses_the_standard && !at_wrong {
             let f = departure_row_at_finder(c, row, option.as_deref(), &standard_label);
             out.push((
                 option.clone().unwrap_or_default(),
@@ -670,9 +652,10 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
             ));
         }
     }
-    // Recorded places that depart and no finder row covers.
+    // Recorded places that depart or are always wrong and that no other row covers.
     for o in &c.options {
-        if option_status(c, s, &o.option_id) != PlaceStatus::Departs {
+        let is_wrong = is_wrong(o);
+        if !departs(o) && !is_wrong {
             continue;
         }
         for p in &o.places {
@@ -685,16 +668,18 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
             // rule cover a place that is no accepted way, when all it says under the rule is that
             // other way: that row may go again ([`only_differs_from_default`]).
             let is_accepted = is_accepted_way(c, o);
-            let covered = citing.iter().any(|r| {
-                let (lo, hi) = row_range(r);
-                plain_path(&r.path) == plain_path(&p.path)
-                    && p.line >= lo
-                    && p.line <= hi
-                    && row_status(c, s, r) == PlaceStatus::Departs
-                    && (is_accepted
-                        || same_rule(&r.rule_id, &c.rule_id)
-                        || option_for_standard(r, c, s).0.as_deref() == Some(&o.option_id))
-            });
+            let reported = is_wrong && rows.iter().any(|r| wrong_ways::reports_place(c, o, p, r));
+            let covered = reported
+                || citing.iter().any(|r| {
+                    let (lo, hi) = row_range(r);
+                    plain_path(&r.path) == plain_path(&p.path)
+                        && p.line >= lo
+                        && p.line <= hi
+                        && row_status(c, s, r) == PlaceStatus::Departs
+                        && (is_accepted
+                            || same_rule(&r.rule_id, &c.rule_id)
+                            || option_for_standard(r, c, s).0.as_deref() == Some(&o.option_id))
+                });
             if covered {
                 continue;
             }
@@ -724,35 +709,9 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
     out.sort_by(|a, b| (&a.0, &a.1, a.2, &a.3.snippet).cmp(&(&b.0, &b.1, b.2, &b.3.snippet)));
     let mut made: Vec<Finding> = out.into_iter().map(|(_, _, _, f)| f).collect();
     for f in &mut made {
-        rate_wrong_way(f, c);
+        wrong_ways::make_wrong(f, c);
     }
     made
-}
-
-/// Why the engine's own row at a place of a way that is always wrong waits for a person.
-const WRONG_WAY_HELD: &str =
-    "The inspection found this place by the way it uses. That way is always \
-    wrong, but how serious it is here was not looked at, so the problem starts at the highest \
-    severity that the rule names. Check whether that severity fits this place.";
-
-/// Start the engine's own row at a place of a way that is always wrong at the highest severity that
-/// the rule's text names, and hold it for a person. The engine only counts the ways. It doesn't know
-/// which case of the text a place is, and in doubt a severity is rather too high than too low
-/// (owner's decision of December 27, 2026). A rule that names no severity, and a report from before
-/// the record held one, leave the row low.
-fn rate_wrong_way(f: &mut Finding, c: &RuleConvention) {
-    let Some(severity) = &c.wrong_way_severity else {
-        return;
-    };
-    if !is_at_a_wrong_way(f, c) {
-        return;
-    }
-    f.severity.clone_from(severity);
-    f.needs_review = true;
-    f.captures.insert(
-        FINDER_UNSURE_WHY_CAPTURE.to_string(),
-        WRONG_WAY_HELD.to_string(),
-    );
 }
 
 /// Set the kinds, counts and place statuses of every rule's rows from its standard. The scan and
@@ -953,7 +912,9 @@ fn standard_of_ruling(c: &RuleConvention, ruling: &StandardRuling) -> Option<Sta
 
 /// Apply the reviewer's rulings to the rows. Only a rule that has a ruling is touched. For each:
 /// set the standard, remove the engine's departure rows and information rows for the rule, add
-/// the departure rows and the information row the new standard asks for, then tag.
+/// the departure rows and the information row the new standard asks for, then tag. A ruling is about
+/// the accepted ways only, so the rows about places that are always wrong are written again under
+/// each one ([`wrong_ways`]).
 pub fn resolve(
     rows: &mut Vec<Finding>,
     conventions: &mut [RuleConvention],

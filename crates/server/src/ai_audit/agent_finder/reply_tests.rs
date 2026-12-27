@@ -838,6 +838,36 @@ fn of_two_cited_rules_with_a_maximum_the_higher_one_is_first() {
     assert_eq!(first("B-NARROW-1", "D-HIGH-1"), "B-NARROW-1");
 }
 
+/// The problem is filed where it ends up most severe. A rule whose text says that its problems are
+/// high (minimum and maximum) keeps one that was rated lower, also beside a rule without bounds, and
+/// a critical problem still goes to the rule that allows critical.
+#[test]
+fn a_problem_is_filed_under_the_rule_that_makes_it_most_severe() {
+    let checklist = super::checklist::Checklist {
+        rules: vec![
+            bounded_rule("A-ALWAYS-HIGH-1", Some("high"), Some("high")),
+            bounded_rule("B-PLAIN-1", None, None),
+            bounded_rule("C-WIDE-1", Some("medium"), Some("critical")),
+        ],
+        rule_index: false,
+    };
+    for (severity, other, expect) in [
+        ("low", "B-PLAIN-1", "A-ALWAYS-HIGH-1"),
+        ("medium", "B-PLAIN-1", "A-ALWAYS-HIGH-1"),
+        ("medium", "C-WIDE-1", "A-ALWAYS-HIGH-1"),
+        ("critical", "B-PLAIN-1", "B-PLAIN-1"),
+        ("critical", "C-WIDE-1", "C-WIDE-1"),
+    ] {
+        let mut problem = problem_for(1, "x y");
+        problem.severity = severity.to_string();
+        for order in [["A-ALWAYS-HIGH-1", other], [other, "A-ALWAYS-HIGH-1"]] {
+            let cited = order.map(|r| cite(1, r));
+            let map = citation_map(&checklist, &cited, std::slice::from_ref(&problem));
+            assert_eq!(map[&1][0], expect, "{severity} beside {other}");
+        }
+    }
+}
+
 /// A rule that is only our own opinion never takes a place from another rule, whatever maximum or
 /// minimum the two have (#1642).
 #[test]

@@ -405,9 +405,6 @@ pub(super) fn departure_and_held_rows(
                 .into_iter()
                 .filter(|f| !(is_choice && crate::conventions::only_differs_from_default(c, f))),
         );
-        if c.standard.option_id.is_none() {
-            continue;
-        }
         let title = rule.map_or_else(|| c.rule_id.clone(), |r| r.title.clone());
         for (option, row) in crate::conventions::held_place_rows(c, rows, &title) {
             notes.push(format!(

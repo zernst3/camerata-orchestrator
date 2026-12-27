@@ -1554,6 +1554,9 @@ pub async fn find_repo(
         crate::engine_discard::reason_of(f) == Some(crate::engine_discard::ACCEPTED_WAY)
     });
     let mut rows = kept;
+    for c in &conv.records {
+        crate::conventions::give_way(&mut rows, c, corpus);
+    }
     let (departures, held_places, place_notes) =
         conventions::departure_and_held_rows(&conv.records, &rows, corpus);
     extras.notes.extend(place_notes);
@@ -1634,7 +1637,8 @@ pub async fn find_repo(
     );
 
     // A rule with no convention emits no per-site problems: any stray problem under it is set
-    // aside, and exactly one information row stands for the rule.
+    // aside, and exactly one information row stands for the rule. A place that is always wrong is no
+    // stray problem: it keeps its row whatever the convention is.
     let recs = conv.recommendations;
     // Nothing that reports a fault is left under a rule that only notes, and nothing that was
     // filed there is set aside with the rows of an unsettled convention.
@@ -1652,6 +1656,7 @@ pub async fn find_repo(
             // An agent problem is never set aside (it was moved off the rule above).
             if no_convention.contains(&bare)
                 && !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
+                && !crate::conventions::is_wrong_way_row(f)
                 && !crate::engine_discard::is_discarded(f)
             {
                 crate::engine_discard::mark(f, crate::engine_discard::NO_CONVENTION);
