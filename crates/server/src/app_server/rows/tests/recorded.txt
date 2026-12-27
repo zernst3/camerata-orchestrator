@@ -786,6 +786,8 @@ _camerata/context/tree.txt
    125	    8  });
    126	```
 
+=== checkpoint finder_app-server.jsonl
+"compare:2943d7166d34dcf36e0f88ad#failed"
 === saved block
 {
   "format": 1,

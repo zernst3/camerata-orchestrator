@@ -8,7 +8,7 @@ use regex::Regex;
 
 use crate::onboard::files::{
     has_code_ext, is_not_inspected_type, is_regular_file_inside, is_smart_contract_type,
-    MAX_FILE_BYTES,
+    ExtractedRepo, MAX_FILE_BYTES, MAX_SECRET_SCAN_BYTES,
 };
 
 /// The languages the inspection does not read yet in which a server may be written.
@@ -85,30 +85,74 @@ pub(crate) const A_CLIENT: &str = "a client that a tool wrote, so its calls are 
 
 /// How many files left out for their name may hold an address, and how many are only a client.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct LeftOut {
-    pub(crate) servers: usize,
-    pub(crate) clients: usize,
+struct LeftOut {
+    servers: usize,
+    clients: usize,
 }
 
 /// Look into the files of `root` that the inspection leaves out for their name (`src/build/`,
 /// `api.gen.go`). They are read here only to see whether an address may stand in them.
-pub(crate) fn left_out_by_name(root: &Path, paths: &[String]) -> LeftOut {
+fn left_out_by_name(root: &Path, paths: &[String]) -> LeftOut {
     let mut out = LeftOut::default();
     for path in paths.iter().filter(|p| may_answer(p) && !of_others(p)) {
-        let full = root.join(path);
-        if !is_regular_file_inside(root, &full) {
+        if !is_regular_file_inside(root, &root.join(path)) {
             continue;
         }
-        let small = std::fs::metadata(&full).is_ok_and(|m| m.len() <= MAX_FILE_BYTES as u64);
-        let text = small.then(|| std::fs::read(&full).ok()).flatten();
-        match text.map(|bytes| kind_of(&String::from_utf8_lossy(&bytes))) {
-            // It cannot be read, so nobody can say.
-            None | Some(Kind::Server) => out.servers += 1,
-            Some(Kind::Client) => out.clients += 1,
-            Some(Kind::Neither) => {}
+        match kind_on_disk(root, path, MAX_FILE_BYTES) {
+            Kind::Server => out.servers += 1,
+            Kind::Client => out.clients += 1,
+            Kind::Neither => {}
         }
     }
     out
+}
+
+/// What a file that is left out holds. One that cannot be opened, or is larger than `most`, counts
+/// as a server: nobody can say.
+fn kind_on_disk(root: &Path, path: &str, most: usize) -> Kind {
+    let full = root.join(path);
+    let small = std::fs::metadata(&full).is_ok_and(|m| m.len() <= most as u64);
+    let text = small.then(|| std::fs::read(&full).ok()).flatten();
+    text.map_or(Kind::Server, |bytes| {
+        kind_of(&String::from_utf8_lossy(&bytes))
+    })
+}
+
+/// Whether a server may stand in a file that the inspection of `root` leaves out. A file excluded by
+/// agreement is not opened, so its name decides, and so it does for one that nobody can open.
+pub(crate) fn may_hold_a_server(root: &Path, found: &ExtractedRepo) -> bool {
+    let by_name = [
+        &found.excluded_by_agreement,
+        &found.skipped_unreadable,
+        &found.not_inspected,
+        &found.names_not_text,
+        &found.symlinks,
+    ];
+    let to_open = [
+        &found.generated,
+        &found.skipped_oversize,
+        &found.skipped_beyond_cap,
+        &found.skipped_long_line,
+        &found.skipped_too_deep,
+        &found.too_deep_on_disk,
+    ];
+    let counts = |path: &&String| may_answer(path) && !of_others(path);
+    !(found.submodules.is_empty() && found.excluded_submodules.is_empty())
+        || found.unrecognized.iter().any(|path| holds_routes(path))
+        || by_name.into_iter().flatten().any(|path| counts(&path))
+        || to_open.into_iter().flatten().filter(counts).any(|path| {
+            matches!(
+                kind_on_disk(root, path, MAX_SECRET_SCAN_BYTES),
+                Kind::Server
+            )
+        })
+        || left_out_by_name(root, &found.excluded_noise_paths).servers > 0
+}
+
+/// Whether a file of a type nobody knows is known to hold addresses: `conf/routes`.
+fn holds_routes(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name == "routes" || name.ends_with(".routes")
 }
 
 /// Whether a path stands among what others wrote or a tool made. `vendor` is the usual folder of
@@ -166,12 +210,38 @@ fn kind_of(text: &str) -> Kind {
 pub(crate) struct NotListed(Vec<(usize, &'static str)>);
 
 impl NotListed {
+    /// The files of a walk of `root` that no agent will list.
+    pub(crate) fn of_walk(root: &Path, found: &ExtractedRepo) -> Self {
+        let mut out = Self::default();
+        for (why, paths) in [
+            ("too large to read", &found.skipped_oversize),
+            (
+                "over the limit on the number of files",
+                &found.skipped_beyond_cap,
+            ),
+            ("they could not be read as text", &found.skipped_unreadable),
+            ("a line in them is too long", &found.skipped_long_line),
+            ("too deeply nested to read", &found.skipped_too_deep),
+            ("too deeply nested to read", &found.too_deep_on_disk),
+            ("excluded by agreement", &found.excluded_by_agreement),
+            ("they say that they are generated", &found.generated),
+            (
+                "a type the inspection does not read yet",
+                &found.not_inspected,
+            ),
+            ("their name cannot be read", &found.names_not_text),
+            ("links are not followed", &found.symlinks),
+        ] {
+            out.add(why, paths);
+        }
+        out.add_left_out(left_out_by_name(root, &found.excluded_noise_paths));
+        out.add_unknown(&found.unrecognized);
+        out.count("a submodule that was not fetched", found.submodules.len());
+        out
+    }
+
     /// Count the files among `paths` that may hold an address.
-    pub(crate) fn add<'p>(
-        &mut self,
-        why: &'static str,
-        paths: impl IntoIterator<Item = &'p String>,
-    ) {
+    fn add<'p>(&mut self, why: &'static str, paths: impl IntoIterator<Item = &'p String>) {
         self.count(why, paths.into_iter().filter(|p| may_answer(p)).count());
     }
 
@@ -183,18 +253,14 @@ impl NotListed {
     }
 
     /// Count what [`left_out_by_name`] found.
-    pub(crate) fn add_left_out(&mut self, left: LeftOut) {
+    fn add_left_out(&mut self, left: LeftOut) {
         self.count(BY_NAME, left.servers);
         self.count(A_CLIENT, left.clients);
     }
 
     /// Count the files of a type nobody knows that are known to hold addresses: `conf/routes`.
-    pub(crate) fn add_unknown(&mut self, paths: &[String]) {
-        let holds = |path: &&String| {
-            let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-            name == "routes" || name.ends_with(".routes")
-        };
-        let files = paths.iter().filter(holds).count();
+    fn add_unknown(&mut self, paths: &[String]) {
+        let files = paths.iter().filter(|path| holds_routes(path)).count();
         self.count("a type the inspection does not read", files);
     }
 
@@ -210,7 +276,7 @@ fn has_ending(path: &str, types: &[&str]) -> bool {
 }
 
 /// Whether a file of a type the inspection does not read may hold a server.
-pub(super) fn may_be_a_server_not_read(path: &str) -> bool {
+fn may_be_a_server_not_read(path: &str) -> bool {
     is_not_inspected_type(path)
         && !is_smart_contract_type(path)
         && has_ending(path, NOT_READ_SERVERS)

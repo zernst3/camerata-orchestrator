@@ -225,7 +225,13 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
             },
         ),
         ("rule index", on(m.finder_rule_index)),
-        ("app and server compared", on(m.compare_app_and_server)),
+        (
+            "app and server compared",
+            match m.app_and_server_nothing_to_compare {
+                true => Recorded::Is("nothing to compare".to_string()),
+                false => on(m.compare_app_and_server),
+            },
+        ),
         ("app and database compared", on(m.compare_app_and_database)),
         ("other comparisons", list(record.more_ends.names(), "none")),
         ("audit model", word(&m.audit)),

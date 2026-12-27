@@ -2919,11 +2919,13 @@ pub async fn audit_repos_with_llm_controlled(
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
     // Before the first repository is reviewed, because its agents are asked for the lists. An app
     // without a server, or without any call, has nothing to compare and pays for no list.
+    let mut nothing_to_compare = false;
     if run_ai_review && controls.compares_app_and_server() {
         let signs = crate::app_server::Signs::of_sources(sources, &controls.scope).await;
         if !signs.both() {
+            nothing_to_compare = true;
             controls.compare_app_and_server = false;
-            let why = crate::app_server::NOTHING_TO_COMPARE.to_string();
+            let why = format!("{}.", crate::app_server::NOTHING_TO_COMPARE);
             controls.operator_lines.add("App and server", vec![why]);
         }
     }
@@ -3115,9 +3117,9 @@ pub async fn audit_repos_with_llm_controlled(
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
                 // Opened for stack detection only (#370): never read, billed or counted.
                 let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
-                // #1776: files left out for their name that may still hold an address.
-                let left_out = if compares_app_and_server {
-                    crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
+                // #1776: the files no agent will list, each a gap in the server's addresses.
+                let not_listed = if compares_app_and_server {
+                    crate::app_server::NotListed::of_walk(&dir, &extracted)
                 } else {
                     Default::default()
                 };
@@ -3125,7 +3127,14 @@ pub async fn audit_repos_with_llm_controlled(
                 // #1808: what the other comparisons of two ends see.
                 let ends =
                     (!more_ends.is_off()).then(|| crate::more_ends::Repo::read(&dir, &extracted));
-                (extracted, noise_lines, ai_manifests, left_out, names, ends)
+                (
+                    extracted,
+                    noise_lines,
+                    ai_manifests,
+                    not_listed,
+                    names,
+                    ends,
+                )
             })
         })
         .await
@@ -3177,7 +3186,7 @@ pub async fn audit_repos_with_llm_controlled(
                 },
                 noise_lines,
                 ai_manifests,
-                left_out,
+                mut not_listed,
                 names_left_out,
                 ends,
             )) => {
@@ -3196,24 +3205,6 @@ pub async fn audit_repos_with_llm_controlled(
                     + unrecognized.len()
                     + names_not_text.len()
                     + symlinks.len();
-                // #1776: the same files as a gap in the list of the server's addresses.
-                let mut not_listed = crate::app_server::NotListed::default();
-                if app_server.is_some() {
-                    not_listed.add("too large to read", &skipped_oversize);
-                    not_listed.add("over the limit on the number of files", &skipped_beyond_cap);
-                    not_listed.add("they could not be read as text", &skipped_unreadable);
-                    not_listed.add("a line in them is too long", &skipped_long_line);
-                    not_listed.add("too deeply nested to read", &skipped_too_deep);
-                    not_listed.add("too deeply nested to read", &too_deep_on_disk);
-                    not_listed.add("excluded by agreement", &excluded_by_agreement);
-                    not_listed.add("they say that they are generated", &generated);
-                    not_listed.add("a type the inspection does not read yet", &not_inspected);
-                    not_listed.add("their name cannot be read", &names_not_text);
-                    not_listed.add("links are not followed", &symlinks);
-                    not_listed.add_left_out(left_out);
-                    not_listed.add_unknown(&unrecognized);
-                    not_listed.count("a submodule that was not fetched", submodules.len());
-                }
                 if let Some(both) = &mut app_database {
                     let left_out = crate::app_database::LeftOut {
                         files: [
@@ -4983,6 +4974,9 @@ pub async fn audit_repos_with_llm_controlled(
     }
     pipeline_ledger.record_key_values(key_values.into_record());
     report.ledger = pipeline_ledger;
+    if nothing_to_compare {
+        crate::app_server::stage::note_nothing_to_compare(&mut report);
+    }
     report.ledger.record_parked_rules(parked_rules);
     report.ledger.record_conventions(conventions_block);
     if let Some(carry) = incremental_carry.finish() {

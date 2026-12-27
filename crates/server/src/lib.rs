@@ -4008,6 +4008,9 @@ pub(crate) async fn start_audit_job(
                     store.add_note(&line);
                 }
             }
+            if let Some(store) = &run_store {
+                store.note_app_and_server_compared(&report);
+            }
             // The same for the app and its database.
             for line in crate::app_database::note_in_scan(&mut report) {
                 if let Some(store) = &run_store {

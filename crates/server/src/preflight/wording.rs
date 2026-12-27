@@ -991,6 +991,7 @@ mod tests {
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
             left_out: Default::default(),
+            left_out_may_answer: false,
             matched_patterns: Vec::new(),
         }
     }
@@ -1430,6 +1431,7 @@ mod tests {
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
             left_out: Default::default(),
+            left_out_may_answer: false,
             matched_patterns: Vec::new(),
         }
     }
@@ -1552,7 +1554,16 @@ mod tests {
         };
         // An app whose server is not there has nothing to compare, so it costs nothing more.
         repos[0].files[0].1.push_str("fetch('/orders');\n");
-        assert_eq!(price(&repos, true).text, price(&repos, false).text);
+        for (path, _) in &mut repos[0].files {
+            *path = path.replace(".rs", ".ts");
+        }
+        let app = &repos[..1];
+        assert_eq!(price(app, true).text, price(app, false).text);
+        // Unless its server may stand in a file that is left out.
+        repos[0].left_out_may_answer = true;
+        let app = &repos[..1];
+        assert!(price(app, true).estimate_usd > price(app, false).estimate_usd);
+        repos[0].left_out_may_answer = false;
         repos[1].files[0].0 = "src/server.js".to_string();
         let route = "app.get('/orders', (req, res) => res.json([]));\n";
         repos[1].files[0].1.push_str(route);

@@ -138,10 +138,34 @@ pub enum Ended<D> {
 pub mod reasons {
     pub const DID_NOT_RUN: &str = "the check of this difference did not run";
     pub const FAILED: &str = "the check of this difference failed";
+    pub const REFUSED_AGAIN: &str =
+        "the model refused to check this difference, and refused again \
+                                     when the inspection was resumed";
+    pub const FAILED_AGAIN: &str =
+        "the check of this difference failed, and failed again when the \
+                                    inspection was resumed";
     pub const NO_RULE: &str = "the rule is not part of the inspection of this repository";
     pub const CONTRADICTS_ITSELF: &str =
         "the reviewer's answer does not follow from what it read in the code";
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
+}
+
+/// The end of a sentence about differences that nobody confirmed: why a resume does not help. Empty
+/// when no check was given up.
+pub fn given_up<'a>(whys: impl IntoIterator<Item = &'a str>) -> &'static str {
+    let mut words = "";
+    for why in whys {
+        match why {
+            reasons::REFUSED_AGAIN => {
+                return ", because the model refused the check, also when the inspection was resumed"
+            }
+            reasons::FAILED_AGAIN => {
+                words = ", because the check failed, also when the inspection was resumed"
+            }
+            _ => {}
+        }
+    }
+    words
 }
 
 /// The severity the reviewer gives. With a `doubt` it is at most `medium`.

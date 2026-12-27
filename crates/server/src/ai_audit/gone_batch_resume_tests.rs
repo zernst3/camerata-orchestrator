@@ -295,6 +295,7 @@ fn new_run(repo: &tempfile::TempDir) -> Arc<RunStore> {
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey {

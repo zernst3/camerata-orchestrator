@@ -52,6 +52,8 @@ pub struct RepoScanFacts {
     pub general_rules_only: Vec<String>,
     /// The files the finder's rooms name and do not show.
     pub left_out: crate::onboard::left_out_names::LeftOutNames,
+    /// Whether a server may stand in a file the run leaves out (#1776), so the run compares.
+    pub left_out_may_answer: bool,
 }
 
 /// Read each source the way the scan does and count what the AI tier will be given. A source
@@ -90,11 +92,12 @@ pub async fn gather_scan_facts(
                     &dir,
                     &extracted.ai_detection_only,
                 );
-                (extracted, generated_lines, ai_manifests)
+                let may_answer = crate::app_server::may_hold_a_server(&dir, &extracted);
+                (extracted, generated_lines, ai_manifests, may_answer)
             })
         })
         .await;
-        let (extracted, generated_lines, ai_manifests) = match read {
+        let (extracted, generated_lines, ai_manifests, left_out_may_answer) = match read {
             Ok(Ok(read)) => read,
             Ok(Err(e)) => {
                 out.push(unreadable(spec, &e.to_string()));
@@ -148,6 +151,7 @@ pub async fn gather_scan_facts(
             unrecognized_paths,
             general_rules_only,
             left_out,
+            left_out_may_answer,
         });
     }
     out
@@ -341,6 +345,7 @@ fn unreadable(spec: &str, why: &str) -> RepoScanFacts {
         unrecognized_paths: Vec::new(),
         general_rules_only: Vec::new(),
         left_out: Default::default(),
+        left_out_may_answer: false,
     }
 }
 
@@ -711,7 +716,7 @@ impl Compares {
         let shows_both = || {
             let mut signs = crate::app_server::Signs::default();
             for repo in facts {
-                signs.add(&repo.files, &repo.not_inspected_paths);
+                signs.add(&repo.files, repo.left_out_may_answer);
             }
             signs.both()
         };

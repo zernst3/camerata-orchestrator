@@ -896,13 +896,30 @@ fn the_comparison_adds_its_own_block_to_a_saved_inspection_and_nothing_else() {
     })
 }
 
+/// Take the Rust of the fixture away: it may be a server, and this app has none.
+fn only_the_app(args: &mut InspectArgs) {
+    for own in ["src/client.rs", "src/lib.rs", "src/config.rs", "src/db.rs"] {
+        std::fs::remove_file(args.repo.join(own)).unwrap();
+    }
+    std::fs::remove_file(args.repo.join("Cargo.toml")).unwrap();
+    let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
+        .current_dir(&args.repo)
+        .args(["commit", "-q", "-a", "-m", "only the app"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
 /// The comparison is on without its variable. An app that calls a server which is not part of the
-/// inspection has nothing to compare: its agent is asked for no list, the report is the one of a
-/// run with the comparison off, and no rule reads as open for it.
+/// inspection has nothing to compare: its agent is asked for no list and makes no call more. The
+/// rule says that nothing was compared, and never reads as clean.
 #[test]
 #[serial_test::serial(process_env)]
-fn an_app_without_its_server_pays_for_no_comparison_and_reads_as_before() {
+fn an_app_without_its_server_pays_for_no_comparison_and_says_so() {
     const VARIABLE: &str = "CAMERATA_FEATURE_COMPARE_APP_AND_SERVER";
+    const NOTHING: &str =
+        "there was nothing to compare: no call to a server of this inspection was seen";
     on_a_big_stack(async {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
         let call = ("src/a.js", "export const a = () => fetch('/a');\n");
@@ -925,10 +942,10 @@ fn an_app_without_its_server_pays_for_no_comparison_and_reads_as_before() {
                 false => camerata_test_env::EnvGuard::set(VARIABLE, "false"),
             };
             let agent = Arc::new(SeesTheRoom {
-                inner: Reviewer::new(vec![real_problem()]),
+                inner: Reviewer::new(Vec::new()),
                 seen: Mutex::default(),
             });
-            drop(run_agent_beside(files, agent.clone(), false, |_| {}).await);
+            drop(run_agent_beside(files, agent.clone(), false, only_the_app).await);
             let seen = agent.seen.lock().unwrap();
             let asked = seen
                 .iter()
@@ -936,14 +953,22 @@ fn an_app_without_its_server_pays_for_no_comparison_and_reads_as_before() {
             let mut reports: Vec<PathBuf> = walk(state.path());
             reports.retain(|p| p.to_string_lossy().ends_with("report.json"));
             let report = std::fs::read_to_string(&reports[0]).unwrap();
-            saved.push((asked, report.contains("app_server"), seen.len()));
+            let run = std::fs::read_to_string(reports[0].with_file_name("run.json")).unwrap();
+            let run: Value = serde_json::from_str(&run).unwrap();
+            saved.push((
+                asked,
+                report.contains("\"app_server\""),
+                report.contains(NOTHING),
+                run["models"]["compare_app_and_server"] == true,
+                seen.len(),
+            ));
         }
-        assert_eq!(saved[0], (false, false, saved[0].2));
-        assert_eq!(
-            saved[1], saved[0],
-            "no list, no word of it and no call more"
-        );
-        assert!(saved[2].0 && saved[2].1, "both ends are there: {saved:?}");
+        let calls = saved[0].4;
+        assert_eq!(saved[0], (false, false, false, false, calls));
+        assert_eq!(saved[1], (false, false, true, false, calls));
+        // This agent lists no call, which is no proof that there is none.
+        let (asked, lists, nothing, ..) = saved[2];
+        assert!(asked && lists && !nothing, "both ends are there: {saved:?}");
     })
 }
 

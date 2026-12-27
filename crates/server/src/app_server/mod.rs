@@ -26,7 +26,7 @@ mod signs;
 pub mod stage;
 mod target;
 
-pub(crate) use not_listed::{left_out_by_name, NotListed};
+pub(crate) use not_listed::{may_hold_a_server, NotListed};
 pub(crate) use signs::{Signs, NOTHING_TO_COMPARE};
 
 use camerata_api_types::app_server::{Gap, RepoLists, Saved};

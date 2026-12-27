@@ -2,22 +2,31 @@
 //! server that answers one. Without both there is nothing to compare, and asking the agents for the
 //! lists would only cost.
 //!
-//! The signs are read by code and are set wide: one too many costs a list, one too few leaves an app
-//! uncompared. A client's own page routing is no sign of a server.
+//! The signs are read by code, and in doubt they say yes: one too many costs a list, one too few
+//! leaves an app uncompared. In a language that servers are written in, code counts as a server
+//! unless nothing in it can answer ([`cannot_answer`]). In the languages of apps a server needs a
+//! sign of its own, because a client's page routing is none. A file that is left out and may hold a
+//! server counts too ([`super::not_listed::may_hold_a_server`]).
 
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::not_listed::{holds_no_code, may_be_a_server_not_read};
+use super::not_listed::{holds_no_code, may_hold_a_server};
 use crate::onboard::files::read_local_repo_files;
 use crate::onboard::scope::ScanScope;
 
-/// What the operator reads when a run shows only one end, after "App and server: ".
+mod patterns;
+use patterns::{
+    pattern, CALL, DESCRIPTION, OTHER_SERVER, SCRIPT_MAY_ANSWER, SCRIPT_SERVER,
+    SERVER_IN_AN_APP_LANGUAGE, SERVER_PACKAGES,
+};
+
+/// What the report says of the rule when nothing was compared. It is no fault of the app, and it is
+/// never read as clean.
 pub(crate) const NOTHING_TO_COMPARE: &str =
-    "nothing to compare, because the code that was read does not show both a call of an app and a \
-     server that answers it.";
+    "there was nothing to compare: no call to a server of this inspection was seen";
 
 /// The ends the code read so far shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,16 +40,17 @@ impl Signs {
         self.calls && self.answers
     }
 
-    /// Read one repository. `not_read` are its files of a type the inspection does not read: a
-    /// server may be written in one.
-    pub(crate) fn add(&mut self, files: &[(String, String)], not_read: &[String]) {
-        self.answers |= not_read.iter().any(|p| may_be_a_server_not_read(p));
+    /// Read one repository. `left_out_may_answer` says whether a server may stand in a file of it
+    /// that the inspection leaves out.
+    pub(crate) fn add(&mut self, files: &[(String, String)], left_out_may_answer: bool) {
+        self.answers |= left_out_may_answer;
+        let phone = phone_modules(files);
         for (path, text) in files.iter().filter(|(path, _)| !holds_no_code(path)) {
             if self.both() {
                 return;
             }
             self.calls = self.calls || CALL.is_match(text);
-            self.answers = self.answers || shows_a_server(path, text);
+            self.answers = self.answers || may_answer(path, text, &phone);
         }
     }
 
@@ -50,9 +60,14 @@ impl Signs {
         let mut signs = Self::default();
         for (repo, root) in sources {
             let (root, scope) = (root.clone(), scope.for_repo(repo.trim()));
-            let read = tokio::task::spawn_blocking(move || read_local_repo_files(&root, &scope));
-            if let Ok(Ok(read)) = read.await {
-                signs.add(&read.files, &read.not_inspected);
+            let read = tokio::task::spawn_blocking(move || {
+                read_local_repo_files(&root, &scope).map(|found| {
+                    let left_out = may_hold_a_server(&root, &found);
+                    (found.files, left_out)
+                })
+            });
+            if let Ok(Ok((files, left_out))) = read.await {
+                signs.add(&files, left_out);
             }
             if signs.both() {
                 break;
@@ -62,90 +77,24 @@ impl Signs {
     }
 }
 
-fn pattern(text: &str) -> Regex {
-    Regex::new(text).expect("a pattern of this file")
-}
-
-/// A request to a server, in the ways the common clients write it.
-static CALL: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?x)
-        \bfetch\s*[(<] | axios | XMLHttpRequest | HttpClient | \bky\b | superagent | \bgot\s*[.(]
-        | \$http\b | \$fetch\b | use(?:Fetch|SWR|Query|Mutation)\b | createApi\b | EventSource
-        | WebSocket | sendBeacon | \$\.(?:ajax|get|post|getJSON)\b | \brequest\s*[<(]
-        | \bhttp\.(?:get|post|put|patch|delete|request|Get|Post|NewRequest)\b
-        | \bhttpx\b | \brequests\.(?:get|post|put|patch|delete|request|Session)\b | urllib
-        | \baiohttp\b | URLSession | Alamofire | Retrofit | OkHttp | \bDio\b | RestTemplate
-        | WebClient | Faraday | Net::HTTP | HTTParty | Guzzle | curl_init | reqwest
-        | functions\.invoke | httpsCallable | (?i:trpc|graphql) | gql` | ApolloClient
-        | \bhx-(?:get|post|put|patch|delete)\b | <form\b[^>]*\baction\s*=
-        # A helper of the app: `api.get('/orders')`, `callApi('/orders')`.
-        | (?:^|[^@\w.])\w*(?:[Aa]pi|API|[Cc]lient|[Hh]ttp)\w*\s*(?:\.\s*\w+\s*)?(?:<[^>\n]*>)?\(\s*["'`]/
-        "#,
-    )
-});
-
-/// A server in JavaScript or TypeScript, where the word "route" alone also stands in every app
-/// with pages.
-static SCRIPT_SERVER: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?x)
-        ["'](?:express|fastify|koa|hono|restify|polka|elysia|h3|hapi|micro|sails|itty-router
-              |koa-router|@koa/router|@hapi/hapi|graphql-yoga|type-graphql|aws-lambda|@vercel/node
-              |@azure/functions|next/server|(?:@nestjs|@hono|@feathersjs|@loopback|@adonisjs)/[\w./-]+
-              |@trpc/server[\w/-]*|@apollo/server[\w/-]*|apollo-server[\w-]*
-              |firebase-functions[\w/]*|convex/server|encore\.dev/api)["']
-        | \bcreateServer\s*\( | \b(?:Deno|Bun)\.serve\b | \bserve\s*\( | \bNextApiRe(?:quest|sponse)\b
-        | \bexport\s+(?:async\s+)?(?:function|const)\s+(?:GET|POST|PUT|PATCH|DELETE)\b
-        | \breq(?:uest)?\b\s*(?::[^,()]{1,80})?,\s*_?(?:res|response|reply)\b
-        | \bdefineEventHandler\b | \bexports\.handler\b | \bexport\s+const\s+handler\b
-        | addEventListener\(\s*["']fetch["'] | \bResponse\.json\s*\( | \bnew\s+Response\s*\(
-        | \b(?:app|server|fastify|\w*[Rr]outer|routes?)\s*\.\s*
-          (?:get|post|put|patch|delete|all|route)\s*\(\s*["'`]/
-        "#,
-    )
-});
-
-/// A server in another language the inspection reads.
-static OTHER_SERVER: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?x)
-        [Rr]out(?:e|er|es|ing)\b | Router | Controller | Handle(?:r|Func)\b | urlpatterns | Blueprint
-        | FastAPI | Flask | [Ss]inatra | \bHttp(?:Get|Post|Put|Patch|Delete)\b
-        | \bMap(?:Get|Post|Put|Patch|Delete)\b | @(?:Get|Post|Put|Patch|Delete|Request)Mapping
-        | HttpServlet | \$_(?:GET|POST|REQUEST|SERVER)\b | php://input
-        | \#\[(?:get|post|put|patch|delete)\( | ResponseWriter | ListenAndServe
-        | \.(?:get|post|put|patch|delete)\(\s*["']/
-        "#,
-    )
-});
-
-/// A server in a language that is mostly used for apps with a screen, where "controller" is a word
-/// of the screen.
-static SERVER_IN_AN_APP_LANGUAGE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?x)
-        @(?:Get|Post|Put|Patch|Delete|Request)Mapping | @RestController | \brouting\s*\{
-        | io\.ktor\.server | \bimport\s+Vapor\b | package:shelf
-        "#,
-    )
-});
-
-/// A file that describes the addresses of a server.
-static DESCRIPTION: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"(?m)^\s*\{?\s*"?(?:openapi|swagger)"?\s*:"#));
-
 const SCRIPT: &[&str] = &[
     "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "astro", "html",
 ];
 const APP_LANGUAGES: &[&str] = &["swift", "kt", "kts", "dart", "m", "mm"];
+const SERVER_LANGUAGES: &[&str] = &["go", "java", "py", "php", "rb", "rs", "cs", "scala"];
 const DATA: &[&str] = &["json", "jsonc", "json5", "yaml", "yml", "toml", "xml"];
 
-fn shows_a_server(path: &str, text: &str) -> bool {
+fn ending(path: &str) -> String {
     let ending = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    let is = |list: &[&str]| ending.as_deref().is_some_and(|e| list.contains(&e));
-    if is(DATA) {
-        DESCRIPTION.is_match(text)
+    ending.unwrap_or_default()
+}
+
+/// Whether the file shows a server: not only that it may be one.
+pub(super) fn shows_a_server(path: &str, text: &str) -> bool {
+    let ending = ending(path);
+    let is = |list: &[&str]| list.contains(&ending.as_str());
+    if is(DATA) || holds_no_code(path) {
+        false
     } else if is(SCRIPT) {
         SCRIPT_SERVER.is_match(text)
     } else if is(APP_LANGUAGES) {
@@ -155,137 +104,85 @@ fn shows_a_server(path: &str, text: &str) -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn signs(files: &[(&str, &str)]) -> Signs {
-        let files = files.iter().map(|(p, t)| (p.to_string(), t.to_string()));
-        let mut signs = Signs::default();
-        signs.add(&files.collect::<Vec<_>>(), &[]);
-        signs
+/// Whether a server may stand in the file. `phone` are the folders of Android apps.
+fn may_answer(path: &str, text: &str, phone: &[&str]) -> bool {
+    let ending = ending(path);
+    let is = |list: &[&str]| list.contains(&ending.as_str());
+    if is(DATA) {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        return name.starts_with("serverless.")
+            || DESCRIPTION.is_match(text)
+            || (name == "package.json" && SERVER_PACKAGES.is_match(text));
     }
-
-    #[test]
-    fn an_app_with_pages_and_no_server_shows_only_its_calls() {
-        let app = signs(&[
-            (
-                "src/App.tsx",
-                "import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom';\n\
-                 export const App = () => <Routes><Route path=\"/orders\" element={<Orders />} /></Routes>;\n",
-            ),
-            (
-                "src/router/index.ts",
-                "export const router = createRouter({ routes: [{ path: '/orders' }] });\n\
-                 router.push('/orders');\n",
-            ),
-            ("src/api.ts", "export const list = () => fetch('/api/orders');\n"),
-            ("ios/OrdersViewController.swift", "class OrdersViewController {}\n"),
-            ("README.md", "app.get('/orders', (req, res) => res.json([]));\n"),
-        ]);
-        assert_eq!((app.calls, app.answers), (true, false));
+    if is(SCRIPT) && (SERVER_FOLDER.is_match(path) || SCRIPT_MAY_ANSWER.is_match(text)) {
+        return true;
     }
-
-    #[test]
-    fn a_server_that_nobody_calls_shows_no_call() {
-        for (path, text) in [
-            (
-                "server.js",
-                "const app = express();\napp.get('/a', (req, res) => res.json({}));\n",
-            ),
-            (
-                "main.py",
-                "api = FastAPI()\n@api.get(\"/a\")\ndef a(): return {}\n",
-            ),
-            (
-                "supabase/functions/a/index.ts",
-                "Deno.serve(() => new Response('ok'));\n",
-            ),
-        ] {
-            let server = signs(&[(path, text)]);
-            assert_eq!((server.calls, server.answers), (false, true), "{path}");
-        }
-    }
-
-    #[test]
-    fn servers_are_seen_in_the_ways_they_are_written() {
-        for (path, text) in [
-            (
-                "app/api/orders/route.ts",
-                "export async function GET() { return list(); }\n",
-            ),
-            (
-                "pages/api/a.ts",
-                "export default function a(req: NextApiRequest, res: NextApiResponse) {}\n",
-            ),
-            (
-                "src/orders.controller.ts",
-                "import { Controller, Get } from '@nestjs/common';\n",
-            ),
-            (
-                "routes/orders.js",
-                "module.exports = (router) => { router.get('/orders', list); };\n",
-            ),
-            (
-                "config/routes.rb",
-                "Rails.application.routes.draw do\nend\n",
-            ),
-            ("cmd/main.go", "mux.HandleFunc(\"/orders\", list)\n"),
-            ("routes/web.php", "Route::get('/orders', 'Orders@index');\n"),
-            (
-                "Orders.java",
-                "@GetMapping(\"/orders\")\nList<Order> all() {}\n",
-            ),
-            ("Program.cs", "app.MapGet(\"/orders\", () => 1);\n"),
-            ("src/main.rs", "#[get(\"/orders\")]\nfn all() {}\n"),
-            ("src/Server.kt", "routing { get(\"/orders\") { } }\n"),
-            ("openapi.yaml", "openapi: 3.0.0\npaths: {}\n"),
-        ] {
-            assert!(signs(&[(path, text)]).answers, "{path}");
-        }
-        let mut other = Signs::default();
-        other.add(&[], &["lib/shop_web/router.ex".to_string()]);
-        assert!(other.answers, "a language the inspection does not read");
-        let mut contract = Signs::default();
-        contract.add(&[], &["contracts/Token.sol".to_string()]);
-        assert!(!contract.answers);
-    }
-
-    #[test]
-    fn calls_are_seen_in_the_ways_they_are_written() {
-        for (path, text) in [
-            ("a.ts", "const r = await fetch(`${BASE}/orders`);\n"),
-            ("a.ts", "export const all = () => api.get('/orders');\n"),
-            ("a.ts", "callApi<Order[]>('/orders');\n"),
-            ("a.ts", "axios.post(url, body);\n"),
-            ("a.vue", "const { data } = useFetch('/orders');\n"),
-            ("a.html", "<form method=\"post\" action=\"/orders\">\n"),
-            ("a.dart", "await http.get(Uri.parse('$base/orders'));\n"),
-            ("A.swift", "URLSession.shared.dataTask(with: url)\n"),
-            ("a.py", "requests.get(f\"{BASE}/orders\")\n"),
-        ] {
-            assert!(signs(&[(path, text)]).calls, "{text}");
-        }
-        assert!(!signs(&[("a.ts", "export const total = (a, b) => a + b;\n")]).calls);
-    }
-
-    /// The two ends may stand in two repositories, whichever is read first.
-    #[tokio::test]
-    async fn the_ends_of_all_sources_count_together() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut sources = Vec::new();
-        for (repo, text) in [
-            ("acme/api", "app.get('/a', (req, res) => res.json({}));\n"),
-            ("acme/web", "export const a = () => fetch('/a');\n"),
-        ] {
-            let root = folder.path().join(repo);
-            std::fs::create_dir_all(&root).unwrap();
-            std::fs::write(root.join("index.js"), text).unwrap();
-            sources.push((repo.to_string(), root));
-        }
-        let scope = ScanScope::default();
-        assert!(Signs::of_sources(&sources, &scope).await.both());
-        assert!(!Signs::of_sources(&sources[..1], &scope).await.both());
-        assert!(!Signs::of_sources(&sources[1..], &scope).await.both());
-    }
+    shows_a_server(path, text) || (is(SERVER_LANGUAGES) && !cannot_answer(path, text, phone))
 }
+
+/// Folders and files that a host or a framework runs as a server, whatever stands in them.
+static SERVER_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x)
+        (?:^|/)(?:server|backend|lambdas?)/ | (?:^|/)\+(?:server|page\.server|layout\.server)\.
+        | (?:^|/)pages/api/ | (?:^|/)app/(?:[^/]+/)*route\.[cm]?[jt]s$
+        | (?:^|/)(?:netlify|supabase|firebase)/functions/
+        | ^(?:(?:apps|packages|services)/[^/]+/)?(?:api|functions)/",
+    )
+});
+
+/// The proof that code in a server's language is none: it holds nothing that runs, it is part of an
+/// app on a phone or a desktop, or it is a tool beside the app and shows no sign of a server
+/// ([`OTHER_SERVER`], asked before).
+fn cannot_answer(path: &str, text: &str, phone: &[&str]) -> bool {
+    static HELPER: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?xi)
+            (?:^|/)(?:scripts?|tools?|tooling|ci|hack|bin|tests?|__tests__|specs?|e2e|fixtures?
+                     |testdata|migrations?|alembic|docs?|examples?|benchmarks?|fastlane|formula
+                     |src-tauri|\.[^/]+)/
+            | (?:^|/)(?:setup|conftest|noxfile|fabfile|build)\.(?:py|rs)$
+            | (?:^|/)test_[^/]*\.py$ | [_.-](?:test|tests|spec)\.\w+$ | Tests?\.(?:java|cs|scala)$",
+        )
+    });
+    static APP_WITH_A_SCREEN: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?mx)
+            ^\s*import\s+(?:static\s+)?(?:android|androidx|com\.facebook\.react|io\.flutter|javafx)\.
+            | ^\s*using\s+(?:UnityEngine|UnityEditor|Xamarin|Microsoft\.Maui|System\.Windows)\b
+            | ^\s*(?:import|from)\s+(?:tkinter|PyQt\d|PySide\d|kivy)\b",
+        )
+    });
+    phone.iter().any(|module| path.starts_with(module))
+        || HELPER.is_match(path)
+        || APP_WITH_A_SCREEN.is_match(text)
+        || runs_nothing(text)
+}
+
+/// Whether a file holds only empty lines, comments, a package line and imports (`__init__.py`).
+fn runs_nothing(text: &str) -> bool {
+    const NOTHING: &[&str] = &[
+        "#", "//", "/*", "*", "\"\"\"", "package ", "import ", "from ", "using ",
+    ];
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    // An attribute of Rust and of PHP begins like a comment.
+    lines.all(|l| {
+        l == "<?php" || (!l.starts_with("#[") && NOTHING.iter().any(|start| l.starts_with(start)))
+    })
+}
+
+/// The folders of the Android apps in a repository: Java there runs on a phone.
+fn phone_modules(files: &[(String, String)]) -> Vec<&str> {
+    let manifests = files
+        .iter()
+        .filter_map(|(path, _)| path.strip_suffix("AndroidManifest.xml"));
+    let modules = manifests.map(|folder| match folder.rfind("src/") {
+        Some(at) => &folder[..at],
+        None => folder,
+    });
+    // A manifest at the top would call the whole repository a phone app.
+    modules.filter(|folder| !folder.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests;

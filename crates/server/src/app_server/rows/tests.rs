@@ -634,3 +634,72 @@ async fn a_repair_turn_that_fails_takes_no_settled_answer_away() {
     assert_eq!(after.failed.len(), 1, "a resume asks again");
     assert!(after.failed[0].reason.contains("cut off"));
 }
+
+/// A step that breaks makes the inspection incomplete once, so a resume asks again. When it breaks
+/// there too, no resume helps: the differences stay not confirmed and nothing holds the export.
+#[tokio::test]
+async fn a_step_that_breaks_again_on_a_resume_is_given_up_without_a_failed_part() {
+    let refused = AgentStop::Refused("no".to_string());
+    let broken = AgentStop::Failed("cut off".to_string());
+    for (stop, why) in [
+        (refused, crate::two_ends::reasons::REFUSED_AGAIN),
+        (broken, crate::two_ends::reasons::FAILED_AGAIN),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |agent| {
+            let dir = Some(dir.path().to_path_buf());
+            crate::checkpoint::with_run_checkpoints(dir, run(agent, Vec::new(), |_, _| {}))
+        };
+        let breaks = || ScriptedAgent::new(Vec::new()).with_stop(stop.clone());
+        assert_eq!(
+            at(breaks()).await.failed.len(),
+            1,
+            "a resume may still help"
+        );
+        let again = at(breaks()).await;
+        assert!(again.failed.is_empty(), "{:?}", again.failed);
+        assert!(again.findings.is_empty());
+        let look = again.done().second_look.as_ref().unwrap();
+        assert_eq!((look.left_open, look.not_confirmed.len()), (4, 4));
+        assert!(look.not_confirmed.iter().all(|n| n.why == why), "{look:?}");
+        // A later attempt that works is still taken.
+        assert_eq!(at(reviewer(&right_answers())).await.findings.len(), 4);
+    }
+}
+
+/// An outage is no answer: however often it happens, the next resume may finish the step.
+#[tokio::test]
+async fn an_outage_is_never_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    for _ in 0..3 {
+        let whole = crate::cost_cap::RunControls::default();
+        let one = run_over(
+            code(""),
+            Arc::new(GivenUp),
+            Vec::new(),
+            |_, _| {},
+            &[WEB, API],
+            whole,
+            0.0,
+        );
+        let after =
+            crate::checkpoint::with_run_checkpoints(Some(dir.path().to_path_buf()), one).await;
+        assert_eq!(after.failed.len(), 1);
+    }
+}
+
+/// The lists hold no address of a server and its code is there: the calls stay open.
+#[tokio::test]
+async fn an_empty_list_beside_the_code_of_a_server_leaves_its_calls_open() {
+    let no_routes = |_: &mut Vec<Value>, api: &mut Vec<Value>| api.clear();
+    let after = run(reviewer(&right_answers()), Vec::new(), no_routes).await;
+    let left = &after.done().not_compared;
+    assert!(!left.is_empty());
+    for one in left {
+        assert_ne!(
+            one.reason,
+            super::super::pair::reasons::NO_SERVER,
+            "{one:?}"
+        );
+    }
+}

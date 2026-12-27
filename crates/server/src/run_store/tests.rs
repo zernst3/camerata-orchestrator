@@ -122,6 +122,7 @@ fn models() -> ModelsRecord {
         scan_exclusions: Vec::new(),
         finder_rule_index: false,
         compare_app_and_server: false,
+        app_and_server_nothing_to_compare: false,
         compare_app_and_database: false,
     }
 }
@@ -4561,6 +4562,60 @@ fn a_resume_keeps_the_comparison_of_app_and_server_the_run_started_with() {
     assert!(!engine.compare_app_and_server);
     let mut c = controls(FinderChoice::Engine, true);
     assert_eq!(engine.hold_compare_app_and_server(&mut c), None);
+}
+
+/// #1776: a run that found nothing to compare does not say that it compared, and a resume still
+/// looks, as the run was started.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_that_compared_nothing_does_not_say_that_it_compared() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let controls = |on| crate::cost_cap::RunControls {
+        finder: FinderChoice::Agent,
+        compare_app_and_server: on,
+        ..Default::default()
+    };
+    for on in [true, false] {
+        let store = RunStore::create(NewRun {
+            pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+            rules: None,
+            project_key: "proj-1".to_string(),
+            repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
+            models: ModelsRecord::from_picks(None, None, &controls(on), "api", "parallel"),
+            ai_scan_key: key(),
+            args: serde_json::json!({"client": "x"}),
+            estimate_usd: None,
+            include_alternatives: true,
+            origin: RunOrigin::Cli,
+            restarted_from: None,
+            project_id: None,
+        })
+        .unwrap();
+        let mut report = crate::onboard::ScanReport::gated(&["acme/api".to_string()]);
+        store.note_app_and_server_compared(&report);
+        let saved = read_record(&store.run_id()).unwrap().models;
+        assert!(!saved.compare_app_and_server);
+        assert_eq!(saved.app_and_server_nothing_to_compare, on);
+        let mut c = controls(!on);
+        saved.hold_compare_app_and_server(&mut c);
+        assert_eq!(c.compare_app_and_server, on);
+        report.app_server = Some(camerata_api_types::app_server::AppServer {
+            comparison: Some(camerata_api_types::app_server::Saved::Read(
+                camerata_api_types::app_server::Comparison {
+                    calls: 1,
+                    compared: 1,
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        });
+        store.note_app_and_server_compared(&report);
+        let saved = store.record().models;
+        assert_eq!(saved.compare_app_and_server, on);
+        assert!(!saved.app_and_server_nothing_to_compare);
+    }
 }
 
 /// #1776: the same for the app and its database, on either finder.
