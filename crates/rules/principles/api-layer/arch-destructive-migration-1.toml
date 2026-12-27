@@ -1,5 +1,5 @@
 id = "ARCH-DESTRUCTIVE-MIGRATION-1"
-version = 3
+version = 4
 title = "A database change keeps the data that is already there and fits the rows that exist"
 domain = "api-layer"
 layer = "universal"
@@ -8,6 +8,9 @@ kind = "default_with_exceptions"
 inspectable = true
 min_severity = "medium"
 max_severity = "high"
+# The text says high when data of payments, orders, users, files or messages is lost.
+# Without this limit a departure stops at medium.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
 applies_to = { paths = ["**/*.sql", "**/*.prisma", "**/*.ts", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py", "**/*.rb", "**/*.cs", "**/*.rs", "**/*.java", "**/*.kt", "**/*.go"] }

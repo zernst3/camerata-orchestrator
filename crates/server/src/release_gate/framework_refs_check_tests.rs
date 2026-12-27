@@ -128,6 +128,7 @@ pub(in crate::release_gate) fn decision(
         invented_id: id.to_string(),
         outcome,
         rule_id: rule.to_string(),
+        proposed: String::new(),
         reason: "the judge's reason".to_string(),
         by: FitBy::Model,
         model: "claude-sonnet-5-5".to_string(),
@@ -150,7 +151,7 @@ fn report() -> ScanReport {
     block.set(decision(FINDER_NAMED_ID, FitOutcome::NoFit, ""));
     block.calls = 1;
     block.model = "claude-sonnet-5-5".to_string();
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     report
 }
 

@@ -16,11 +16,17 @@ fn asked(n: usize) -> Vec<JudgeItem> {
                 categories: BTreeSet::new(),
                 left_rules: BTreeSet::new(),
                 samples: Vec::new(),
+                places: Vec::new(),
             },
             rules: ["ACME-ONE-1", "ACME-TWO-1"]
                 .into_iter()
-                .map(|r| (r.to_string(), "A title".to_string(), String::new()))
+                .map(|r| ListedRule {
+                    id: r.to_string(),
+                    title: "A title".to_string(),
+                    ..ListedRule::default()
+                })
                 .collect(),
+            proposed: None,
         })
         .collect()
 }
@@ -156,12 +162,16 @@ fn an_answer_quoted_inside_a_damaged_item_is_not_taken() {
 fn a_rule_that_was_not_listed_costs_only_its_item() {
     let odd = r#"{"n": 2, "rule": "ACME-OTHER-1", "reason": "close enough"}"#;
     let read = read_reply(&reply(&[ONE, odd, THREE]), &asked(3));
-    assert_eq!(open(&read), [2]);
-    let ItemAnswer::Open(why) = &read.answers[1] else {
-        panic!("{read:?}");
-    };
+    assert_eq!(
+        read.answers[1],
+        ItemAnswer::Unlisted("ACME-OTHER-1".to_string())
+    );
+    let why = read.answers[1].left().unwrap();
     assert!(why.contains("not one of the rules listed"), "{why}");
     assert_eq!(judged(&read), 2);
+    // It says something, so the reply is kept: the next one is read beside it.
+    let read = read_reply(&reply(&[odd]), &asked(2));
+    assert_eq!(read.settles_nothing(), None);
 }
 
 /// An item with a number nobody asked about is left out and named; it never reaches an item that
@@ -181,12 +191,27 @@ fn an_unknown_number_is_ignored_and_named() {
     assert_eq!(open(&read), [2]);
 }
 
-/// Two answers for one item are no answer, the same twice, two different ones and a damaged one
-/// beside a good one alike. The first is never quietly taken.
+/// Two answers that decide the same count as one, whatever reasons they give.
 #[test]
-fn two_answers_for_one_item_are_none() {
+fn two_equal_answers_for_one_item_are_one() {
     for second in [
         ONE,
+        r#"{"n": 1, "rule": "acme-one-1", "reason": "in other words"}"#,
+    ] {
+        let read = read_reply(&reply(&[ONE, TWO, second]), &asked(2));
+        assert_eq!(read.answers, [fit("ACME-ONE-1"), no_fit()], "{second}");
+    }
+    // A draft and then the answer proper: two lists.
+    let text = format!("{}\nCorrected:\n{}", reply(&[ONE, TWO]), reply(&[ONE]));
+    let read = read_reply(&text, &asked(2));
+    assert_eq!(read.answers, [fit("ACME-ONE-1"), no_fit()]);
+}
+
+/// Two answers that do not agree are none, a damaged one beside a good one included. The first is
+/// never quietly taken, and a third does not decide.
+#[test]
+fn two_different_answers_for_one_item_are_none() {
+    for second in [
         r#"{"n": 1, "rule": null, "reason": "on second thought"}"#,
         r#"{"n": 1, "rule": "ACME-OTHER-1", "reason": "x"}"#,
         r#"{"n": 1, "rule": null, "reason": "a "raw" one"}"#,
@@ -195,10 +220,9 @@ fn two_answers_for_one_item_are_none() {
         let read = read_reply(&text, &asked(2));
         assert_eq!(read.answers, [ItemAnswer::Twice, no_fit()], "{text}");
     }
-    // A draft and then the answer proper: two lists, two answers.
-    let text = format!("{}\nCorrected:\n{}", reply(&[ONE, TWO]), reply(&[ONE]));
-    let read = read_reply(&text, &asked(2));
-    assert_eq!(read.answers, [ItemAnswer::Twice, no_fit()]);
+    let other = r#"{"n": 1, "rule": null, "reason": "no"}"#;
+    let read = read_reply(&reply(&[ONE, other, other]), &asked(1));
+    assert_eq!(read.answers, [ItemAnswer::Twice]);
 }
 
 #[test]
@@ -225,10 +249,11 @@ fn an_empty_reply_or_one_that_is_not_json_answers_nothing() {
     }
 }
 
-/// A reply settles nothing when it leaves the very list it was asked about: all open or all
-/// answered twice. Anything else leaves a shorter list, and is kept.
+/// A reply settles nothing when every item is open or has two answers that do not agree. Anything
+/// else is kept.
 #[test]
 fn a_reply_settles_nothing_only_when_it_leaves_the_whole_list() {
+    const OTHER: &str = r#"{"n": 1, "rule": null, "reason": "no"}"#;
     let settles = |items: &[&str], n: usize| {
         read_reply(&reply(items), &asked(n))
             .settles_nothing()
@@ -236,8 +261,118 @@ fn a_reply_settles_nothing_only_when_it_leaves_the_whole_list() {
     };
     assert!(settles(&[ONE, TWO], 2));
     assert!(settles(&[ONE], 2));
-    assert!(settles(&[ONE, ONE], 2), "one twice, one open");
-    assert!(!settles(&[ONE, ONE], 1));
-    assert!(!settles(&[ONE, TWO, ONE, TWO], 2));
+    assert!(settles(&[ONE, ONE], 2));
+    assert!(!settles(&[ONE, OTHER], 1));
+    assert!(!settles(&[ONE, OTHER], 2), "one twice, one open");
     assert!(!settles(&[THREE], 2));
+}
+
+// ── The check of a proposed rule ───────────────────────────────────────────────────────────
+
+/// `n` proposals of `ACME-ONE-1`; the finder answered clean for the rule at the place of `clean`.
+fn proposals(n: usize, clean: &[usize]) -> Vec<Proposal> {
+    asked(n)
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| Proposal {
+            rule: ListedRule {
+                text: "A list endpoint has a limit. It is no fault when the table has a fixed, \
+                       small number of rows."
+                    .to_string(),
+                answered_clean: if clean.contains(&(i + 1)) {
+                    vec![1]
+                } else {
+                    Vec::new()
+                },
+                ..item.rules[0].clone()
+            },
+            item,
+        })
+        .collect()
+}
+
+fn check(n: usize, verdict: &str, words: &str) -> String {
+    format!(r#"{{"n": {n}, "verdict": "{verdict}", "words": "{words}", "reason": "it says so"}}"#)
+}
+
+fn files_under(answer: &ItemAnswer) -> Option<&str> {
+    match answer {
+        ItemAnswer::Judged { rule, .. } => rule.as_deref(),
+        other => panic!("no answer: {other:?}"),
+    }
+}
+
+/// Only "covered" files the item under the rule. Every other answer is a decision too: the item
+/// keeps its own name, with the reason.
+#[test]
+fn only_a_covered_check_files_the_item_under_the_rule() {
+    let items = [
+        check(1, "covered", ""),
+        check(2, "correct", "no fault when the table has a fixed"),
+        check(3, "not_covered", ""),
+        check(4, "unsure", ""),
+        check(5, "Not Covered", ""),
+    ];
+    let items: Vec<&str> = items.iter().map(String::as_str).collect();
+    let read = read_check(&reply(&items), &proposals(5, &[]));
+    let filed: Vec<Option<&str>> = read.answers.iter().map(files_under).collect();
+    assert_eq!(filed, [Some("ACME-ONE-1"), None, None, None, None]);
+    for (answer, says) in read.answers[1..].iter().zip([
+        "names this as correct",
+        "does not cover this",
+        "not certain",
+        "does not cover this",
+    ]) {
+        let ItemAnswer::Judged { reason, .. } = answer else {
+            unreachable!()
+        };
+        assert!(
+            reason.contains(says) && reason.contains("ACME-ONE-1") && reason.contains("it says so"),
+            "{reason}"
+        );
+    }
+}
+
+/// Where the finder answered clean for the rule, "covered" needs words that are in the rule's
+/// text: none, too few and invented ones leave the item under its own name.
+#[test]
+fn a_place_answered_clean_needs_words_of_the_rule() {
+    let answers = |words: &str| {
+        let one = check(1, "covered", words);
+        let two = check(2, "covered", words);
+        let read = read_check(&reply(&[&one, &two]), &proposals(2, &[1]));
+        assert_eq!(files_under(&read.answers[1]), Some("ACME-ONE-1"), "{words}");
+        files_under(&read.answers[0]).is_some()
+    };
+    assert!(!answers(""));
+    assert!(!answers("a limit"));
+    assert!(!answers("every list endpoint must have pagination"));
+    assert!(answers("A list endpoint has a limit."));
+    assert!(answers("a LIST  endpoint `has` a limit"));
+}
+
+/// A check is read item by item like a proposal, and the two shapes never pass for each other.
+#[test]
+fn a_damaged_check_costs_only_its_item() {
+    let one = check(1, "covered", "");
+    let three = check(3, "not_covered", "");
+    for damaged in [
+        r#"{"n": 2, "verdict": "covered", "reason": "it uses "raw" text"}"#,
+        r#"{"n": 2, "verdict": "maybe", "reason": "x"}"#,
+        r#"{"n": 2, "reason": "x"}"#,
+        r#"{"n": 2, "rule": "ACME-ONE-1", "reason": "x"}"#,
+    ] {
+        let text = reply(&[&one, damaged, &three]);
+        let read = read_check(&text, &proposals(3, &[]));
+        assert_eq!(open(&read), [2], "{text}\n{read:?}");
+        assert_eq!(judged(&read), 2);
+        assert!(holds_an_answer(&text));
+    }
+    let read = read_check(&reply(&[ONE, TWO]), &proposals(2, &[]));
+    assert_eq!(open(&read), [1, 2]);
+    let read = read_reply(&reply(&[&one]), &asked(1));
+    assert_eq!(open(&read), [1]);
+    let covered_and_not = [one.as_str(), &check(1, "correct", "")];
+    let read = read_check(&reply(&covered_and_not), &proposals(1, &[]));
+    assert_eq!(read.answers, [ItemAnswer::Twice]);
 }

@@ -20,7 +20,7 @@ impl ReviewComposer<'_> {
     /// The rule's floor and ceilings and the bound that changed `f`'s shown severity, or `None`
     /// when the rule sets none and no bound moved it.
     pub(super) fn severity_bounds(&self, f: &Finding) -> Option<SeverityBoundsView> {
-        let rule = corpus_rule_for(&f.rule_id, self.inputs.corpus);
+        let rule = corpus_rule_for(crate::rule_fit::grouping_rule_id(f), self.inputs.corpus);
         let authored = |v: Option<&String>| v.map(|s| normalize_severity(s));
         // Where a rule's minimum is only guidance it never raises the row, so showing it as a floor
         // would say the opposite of what the row got.

@@ -739,6 +739,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Pydantic) and a `build.sbt` naming Spring shows **Spring**. They are read for the stack only:
    not inspected, billed or counted, and Coverage lists them as before.
 
+   **Database libraries of JavaScript apps.** Prisma (also a `.prisma` schema alone, and Prisma 8),
+   Drizzle, TypeORM, Sequelize, Knex, Kysely, MikroORM, node-postgres, Postgres.js, mysql, mysql2 and
+   better-sqlite3 show as a chip and bring the database rules, with no SQL file needed. Mongoose, the
+   MongoDB driver, Firestore and Prisma or MikroORM on MongoDB bring only the rules that make sense
+   without tables. The library has to be a dependency of the app or be used in its code: a comment, a
+   lock file, anything in a test folder or a development dependency that no code uses is not enough.
+
+   A `.prisma` file is read like code. It counts as lines, so it is part of the price, and it is
+   searched for secrets.
+
+   A project saved before keeps its choices. When it holds none of the rules that such a library
+   brings, the inspection says so in one line: "this app uses Prisma, and 15 database rules for it are
+   not part of this inspection", with their IDs. To run them, choose them in **Rules**. Once one of
+   them is chosen, the line stays away.
+
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
    example "Blockchain client (ethers)". The libraries are `ethers`, `viem`, `web3`, `wagmi`,
@@ -967,7 +982,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    and Coverage says so: "2 files were not searched for secrets: 1 over 20 MB, 1 past the 200 MB
    search budget for one run". A file excluded by agreement is never opened, so it is named there too ("3 excluded by
    agreement"). A hand-written file of a type the inspection does not read yet (Razor views,
-   project and solution files, schemas, some scripts and templates) is never silent either: it is not read, billed or
+   project and solution files, GraphQL and Protobuf schemas, some scripts and templates) is never silent either: it is not read, billed or
    searched for secrets, and `camerata count`, the start warning and Coverage list it as "this file type is not
    inspected yet" ("not billed" in Coverage). `camerata count` tallies them by type ("300 .cshtml, 12 .csproj")
    beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package
@@ -2642,7 +2657,8 @@ command line's pre-flight prints the whole figure ("finder: agent. Estimated cos
 The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
 $0.40, the rule fit judge about $0.30, the duplicate check about $0.50, the fix stage about
 $0.60"). It prices the rule fit judge and the duplicate check from the problems a run of that size
-usually finds, one invented id for the rule fit judge per problem and, for the duplicate check, what
+usually finds, one invented id for the rule fit judge per problem (with the check of the rules it
+names and a small share of second calls) and, for the duplicate check, what
 recorded inspections needed, at each stage's own model. Its range is the finder stage's. The
 finder stage is priced for the Finder
 model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
@@ -2717,7 +2733,7 @@ automatically.
 | **Group review (stage 2)** | The group reviewer above. Note: "one call per rule, in real time". | Claude Opus 5.5 | no |
 | **Fix model** | Writes the fix for each problem after review. | Claude Haiku 5.5 (or the calibration model when the `fix_on_haiku` measure is off) | yes |
 | **Finder model** | The agent finder's model. Note: "used when the finder is agent". | Claude Opus 5.5 | yes: "not set: Claude Opus 5.5" |
-| **Rule fit model** | The rule fit judge: for each finding the finder named itself, is it what one library rule describes? A fit moves the finding under that rule; no fit leaves it as found and lists its name as a rule candidate (§11a, "Findings the finder named itself: rule fit and rule candidates"). Effort is fixed at medium. | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
+| **Rule fit model** | The rule fit judge: for each finding the finder named itself, is it what one library rule describes? It names a rule, then checks that rule's full text. A fit moves the finding under that rule; no fit leaves it as found and lists its name as a rule candidate (§11a, "Findings the finder named itself: rule fit and rule candidates"). Effort is fixed at medium. | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
 | **Duplicate check** | The model that checks each candidate pair of problems for the Possible duplicate hint (is it the same flaw written twice?). | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
 | **Clone judge** | The duplicate-code checker, which judges code the clone rules flagged. It runs only when a clone rule is selected. | The project's fast model band (Claude Haiku 5.5 unless changed) | yes: "not set: the project's fast tier model" |
 | **Chat model** | The in-app assistant while this project is open (§8), including **Ask** on a row. The chat box's model select shows this row and a pick there saves it here. **Router (picks a model per question)** is a choice of its own: the chat asks the router and does not use the app's chat model. In a client engagement it must be an Anthropic model like every other row. | The app's **Chat assistant model**, else Claude Sonnet 5.5 | yes: "not set: the app's chat model" |
@@ -5295,7 +5311,14 @@ to `ARCH-NO-RETRY-LOOP-1`; the judge decides them). `MISSING` alone fits a rule 
 the inspection checked the repository for is never matched by name alone. Then the **rule fit judge**, a model (the **Rule fit model** row of the
 Inspection settings, Claude Sonnet 5.5 unless set, or `--rule-fit-model`): it is shown the name, a few
 of its findings and a short list of library rules, ten names a call, and answers with one of those
-rules or none. Rules on the repository's own checklist are on that list too. When the judge fits a
+rules or none. That answer is only a proposal, because it was made from the rule's title. A second
+call shows the judge the rule's **full text** beside every finding of the name and their code, and the
+findings are filed under the rule only when the text covers all of them. When the text names such a
+case as correct, does not cover it, or the judge is not certain, the findings stay under their own
+name, with the reason on the run. No finding is dropped or lowered by this. When the finder had
+reviewed the same place with that rule and found nothing wrong, the judge is told so, and must then
+point to the words of the rule that say otherwise. Once a finding is filed under a library rule, that
+rule's severity limits hold for it, and a severity that changed says why. Rules on the repository's own checklist are on that list too. When the judge fits a
 finding to one of them, the Rules checked sheet shows that rule with what it found ("Found 1 place"),
 never "Clean". Every answer is saved on the run, so a name is asked about once. The judge's model is
 fixed when the run starts: a resume or a recheck uses the same model, whatever the project names now.
@@ -5304,9 +5327,11 @@ the model it asks on, and every later recheck uses it.
 
 In a new inspection both steps run on their own, before the group reviewer. The judge's answer is
 read name by name. When part of it is damaged, cut off or missing, the good answers are kept and the
-judge is asked once more about the other names only; both calls count toward the cost and the spend
-limit. A name that still has no answer, that got two answers, or whose call failed is marked **not
-judged**: nothing is guessed, the findings stay as found, and the run lists the name. A name not judged holds the run, however it came about (a failed call, a recheck
+judge is asked once more about the other names only; every call counts toward the cost and the spend
+limit. The same answer given twice counts as one, and two different ones are asked again. A judge that
+twice names a rule that was not on its list has said that no listed rule fits, and the run notes the
+name and the rule. A name that still has no answer, whose rule was not checked before the run
+stopped, or whose call failed is marked **not judged**: nothing is guessed, the findings stay as found, and the run lists the name. A name not judged holds the run, however it came about (a failed call, a recheck
 without the flag, a run saved before rule fit existed, an inspection stored in the app before rule
 fit, a run with no rule library): a name with no decision at all counts as not judged. A name that
 is left only as a place merged into another finding is compared too, and once it fits, that place
@@ -6263,7 +6288,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   It may become a library rule later; that is the owner's decision. Listed for the operator by
   `camerata run rule-candidates`, never in a client package. Not the same as a proposed rule.
 - **Rule fit**: the step that moves a finding the finder named itself under a library rule when that
-  rule genuinely describes it, and leaves it as found when none does.
+  rule's full text covers it, and leaves it as found when none does.
 - **Area**: the part of the system a rule belongs to, one of nine: Security, Sign-in and permissions,
   Database, API and server, Architecture, AI, Interface, Tests, Build and delivery. **Other** holds what
   none of them fits.
