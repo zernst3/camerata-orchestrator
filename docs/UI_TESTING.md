@@ -840,6 +840,10 @@ delay the answer it depends on. What the ones found so far had in common:
 - **A scroll by script is not a person's.** After "Continue where you left off" the app keeps the
   page at the table until the wheel, a key or the pointer is used, and takes a scroll by script
   back. `T.bring(element)` scrolls as a person does; every press uses it.
+- **A press right after a jump.** A row that a jump or a door has brought is not decided in its
+  first `HANDED_OVER_MS`. A test waits for that moment to pass: `stack.look_at_the_next_row()` in a
+  click-through, `pump(HANDED_OVER_MS + 50)` in a click test. To find the ones that pass by luck,
+  run once with the constant five times as large.
 - **An old screen that is whole in itself.** After a resume the page still shows the last report and
   its table, all rows read. Wait until the screen agrees with what the server has now.
 - **A gap between two changes of the server.** The app asks again at once after an unanswered
