@@ -164,7 +164,7 @@ const KEYS: [&str; 3] = [
 /// The brief and the limits of the first part. Both runs below go through the same code, so a
 /// change there shows only against a fixed text. When a brief or a limit is changed on purpose,
 /// this changes with it.
-const FIRST_BRIEF: (usize, &str) = (0, "");
+const FIRST_BRIEF: (usize, &str) = (3911, "cd89540727531d59");
 const FIRST_LIMITS: &str =
     "PieceLimits { max_turns: 60, max_turn_tokens: 32000, ceiling_usd: 13.3569695904 }";
 
