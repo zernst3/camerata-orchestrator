@@ -96,12 +96,11 @@ fn by_use(
     left: usize,
 ) -> Option<Need> {
     let found = goes_on(program, at, converted, left)?;
-    let module = program.module(at.file)?;
-    // `limit > 0 ? limit : 10`: without the value the other way is taken.
-    if found > Need::Compared && is_behind_comparison(program, module, at) {
-        return Some(Need::Compared);
+    if found == Need::Copes {
+        return Some(found);
     }
-    Some(found)
+    let behind = behind_comparison(program, program.module(at.file)?, at);
+    Some(behind.map_or(found, |behind| behind.min(found)))
 }
 
 fn goes_on(
@@ -127,7 +126,8 @@ fn goes_on(
         let field = tree.field(node);
         // The code asks whether it is there. A converted text always is.
         let asked = match converted {
-            _ if is_compared => Need::Compared,
+            // Without another way nothing is done, and nobody can tell whether that is right.
+            _ if is_compared => Need::HandedOn,
             Some(Converted::Text) => Need::HandedOn,
             _ => Need::Copes,
         };
@@ -155,15 +155,22 @@ fn goes_on(
                 };
                 let fails = (is_missing && throws("consequence"))
                     || (is_compared && !is_missing && throws("alternative"));
-                return Some(if fails { Need::Needed } else { asked });
+                let has_other = is_compared && tree.child(up, "alternative").is_some();
+                return Some(match (fails, has_other) {
+                    (true, _) => Need::Needed,
+                    (_, true) => Need::Compared,
+                    _ => asked,
+                });
             }
             "while_statement" | "do_statement" => return Some(asked),
-            "ternary_expression" if field == "condition" => return Some(asked),
+            "ternary_expression" if field == "condition" => {
+                return Some(if is_compared { Need::Compared } else { asked });
+            }
             "ternary_expression" => {}
             "binary_expression" => {
                 let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
                 match operator {
-                    "&&" | "||" if is_missing => {}
+                    "&&" | "||" if is_missing || is_compared => {}
                     "??" if field == "left" && converted.is_some() => return Some(Need::HandedOn),
                     "??" | "||" | "&&" if field == "left" => return Some(asked),
                     "??" | "||" | "&&" => {}
@@ -236,7 +243,7 @@ fn goes_on(
         node = up;
     }
     Some(match (is_tested, is_compared) {
-        (_, true) => Need::Compared,
+        (_, true) => Need::HandedOn,
         (true, _) => Need::Copes,
         _ => ends(converted),
     })
@@ -288,37 +295,40 @@ fn by_name(
     needs.into_iter().max().unwrap_or(Need::HandedOn)
 }
 
-/// Whether the place runs only when a comparison of the same value holds, and something else is
-/// done when it does not: `limit > 0 ? limit : 10`.
-fn is_behind_comparison(program: &Program<'_>, module: &Module<'_>, at: At) -> bool {
+/// The need of a value at a place that runs only when a comparison of the same value holds.
+/// `limit > 0 ? limit : 10` takes the other way without it. With no other way nothing is done, and
+/// nobody can tell whether that is right.
+fn behind_comparison(program: &Program<'_>, module: &Module<'_>, at: At) -> Option<Need> {
     let tree = &module.tree;
     let value = tree.text(at.node);
     let mut node = at.node;
     for _ in 0..MAX_UP {
         let up = tree.parent(node);
         let field = tree.field(node);
-        let condition = match tree.kind(up) {
+        let (condition, need) = match tree.kind(up) {
             "if_statement" | "ternary_expression" if field == "consequence" => {
-                let throws = tree
-                    .child(up, "alternative")
-                    .is_some_and(|other| always_throws(program, at.file, other));
-                tree.child(up, "condition").filter(|_| !throws)
+                let need = match tree.child(up, "alternative") {
+                    Some(other) if always_throws(program, at.file, other) => Need::Needed,
+                    Some(_) => Need::Compared,
+                    None => Need::HandedOn,
+                };
+                (tree.child(up, "condition"), need)
             }
             "binary_expression" if field == "right" => {
                 let is_and = tree.child(up, "operator").map(|o| tree.text(o)) == Some("&&");
-                tree.child(up, "left").filter(|_| is_and)
+                (tree.child(up, "left").filter(|_| is_and), Need::HandedOn)
             }
-            _ => None,
+            _ => (None, Need::HandedOn),
         };
         if condition.is_some_and(|c| compares(module, c, value, MAX_FUNCTIONS)) {
-            return true;
+            return Some(need);
         }
         if up == node || is_function(tree.kind(up)) {
-            return false;
+            return None;
         }
         node = up;
     }
-    false
+    None
 }
 
 /// Whether the condition holds only when `value` is larger or smaller than something.

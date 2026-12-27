@@ -79,6 +79,12 @@ fn a_default_behind_a_conversion_is_a_default() {
         ("load(args.order_id, args.limit > 0 ? args.limit : 10);", '<'),
         ("load(args.order_id, Number(args.limit) > 0 ? Number(args.limit) : 10);", '<'),
         ("if (args.limit > 0) load(args.limit); else load(10); load(args.order_id);", '<'),
+        ("load(args.order_id, args.limit > 0 && args.limit < 99 ? args.limit : 10);", '<'),
+        // Without it nothing is done. Nobody can tell whether that is right.
+        ("if (args.limit > 0) load(args.limit); load(args.order_id);", '~'),
+        ("if (args.limit > 0 && user) load(args.limit); load(args.order_id);", '~'),
+        ("args.limit > 0 && load(args.limit); load(args.order_id);", '~'),
+        ("const many = args.limit > 0; load(args.order_id, many);", '~'),
         // `??` does not replace what is not a number, and `||` not the text "undefined".
         ("load(args.order_id, Number(args.limit) ?? 10);", '~'),
         ("load(args.order_id, String(args.limit) || \"10\");", '~'),

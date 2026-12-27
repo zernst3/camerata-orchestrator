@@ -63,7 +63,8 @@ One small **reader** for each library fills the form. The comparison sees only t
 | A tool with a provider's own type, or of an MCP server | Run elsewhere |
 | A tool that only shapes the answer | Nobody runs it |
 | `args.get("x")`, `a ?? b`, a default | The code copes without the field |
-| `{...args, userId}` | The code adds the field |
+| `parseInt(args.limit, 10) \|\| 10`, `args.limit > 0 ? args.limit : 10` | A default behind a conversion or a comparison is one too |
+| `{...args, userId}`, `args.userId = user.id` before the field is read | The code adds the field |
 | A tool that is run and not described, a described field nobody reads | At most a leftover: a note for the operator |
 | A key of a library or login service | Other owner, from a list with sources |
 | An old format read on purpose | The new key is written *and* read. `v1` and `v2` never count as spelling |
@@ -257,3 +258,31 @@ The columns show the newest round of each set. No round has a wrong certain diff
 - `sendInvoice` is taken for `send_invoice` when only one tool has these words, also where nothing converts the name (V16, with a wrong answer).
 - The key that is called is checked for objects, not for classes.
 - V17 (a class with a description inside) and V19 (a Python file loaded by its name) stay "can't tell".
+
+## 12. After the review of the code on feat (2026-12-27)
+
+**Who gives a field.** What counts is what has run before the place that reads it:
+
+| The code | The field that is read then |
+|---|---|
+| Sets it on every way that leads there | The code's own |
+| Sets it only on some ways (`if (open) args.user = user`) | "Can't tell": the line says that the code sets it only on some ways. If the description has it, all is well |
+| Sets it later, or in another branch | The model's |
+| Sets it from itself (`args.id = args.id.trim()`) | Read before it is set, so the model's |
+| `args.lang \|\|= "en"`, `args.setdefault("lang", "en")` | Read with a default |
+
+A name that gets several values counts with the fields of each value that can reach the place. A second round of a loop counts as "on some ways", unless the name gets a new value in that loop.
+
+**Whether the code copes without a field.** A conversion to a number or a text is followed to what is done with its result. `||` replaces a number made from nothing, `??` does not, and nothing replaces the text "undefined": these two are "can't tell". A value that is only compared (`>`, `<`) is no need when the code has another way for it. Without one nothing is done, and that is "can't tell". In Python, `all(k in args for k in (...))` before the read and `suppress(KeyError)` are a default. A list of missing keys is "can't tell", unless the code raises an error for it: then the field is needed.
+
+**Time.** What gets to a place is worked out once per file. 200 tools in one `switch` or one `elif` chain take about a second in a test build, where 100 took 8 to 14 seconds in a release build before.
+
+**Many keys that are stored.** At most 1,000 pairs of loose ends are listed, those that look alike first. The first line counts the others.
+
+**Adding a tool, another provider or a language.** A provider is a row in `LIBRARIES` in `tool_ends/words.rs`, **and its package name goes into `is_sdk` in the same file**. A language is a folder beside `tool_ends/ecma` and a line in `tool_ends/mod.rs`.
+
+**Open**
+
+- Fields inside a field are not compared: `filter.status` described and `args.filter.state` read stays silent.
+- "Can't tell" although the code shows it: `const { order_id, ...rest } = args`, and a tool of the provider (`web_search_preview`) beside a function in one list.
+- The `ai` package with `tool({ execute })` holds both ends in one object and is still named as not read. `@ai-sdk/openai` gets a second line, though it holds no tools.
