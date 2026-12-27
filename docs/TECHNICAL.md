@@ -11668,7 +11668,8 @@ findings, may.
 So `AI-RAW-SQL-CONCAT` fits `SEC-NO-RAW-SQL-CONCAT-1`, and `AI-SQL-CONCAT`, `AI-CONCAT-SQL-RAW` and
 `AI-ERROR-HANDLING` (against `RUST-ERROR-HANDLING-1`) do not. The reason recorded reads
 "invented id AI-RAW-SQL-CONCAT matches library rule SEC-NO-RAW-SQL-CONCAT-1: id words {raw, sql,
-concat}, same category (injection)". Anything looser is left to the judge.
+concat}, same category (injection)". Anything looser is left to the judge. A match of this step is by
+name alone: no model reads the rule's text for it, so the check of step 2 does not run on it.
 
 **Step 2, the rule fit judge** (`rule_fit::judge`, stage `rule-fit`). For each id the engine did not
 settle, a model is shown the id, its category, up to 3 of its findings (headline 200 characters,
@@ -11747,8 +11748,9 @@ a bad list is not a fit, and that `null` is always safe.
 * **A resume pays only for what was not judged.** A reply that answered at least one item is kept, by
   the stage checkpoint and as a good reply in the run's journal (`journal::reply_is_good`), and a
   failed rule fit part does not set it aside. The resume first reads every kept reply, those of the
-  second calls included, then asks once about the items none of them answered (and sends the checks
-  that follow from them), and once more about what that reply leaves open. A second call whose batch was still running
+  second calls included, then asks once about the items none of them answered (and
+  sends the checks that follow from them), and once more about what that reply leaves open. A second
+  call whose batch was still running
   is polled, not sent again. The resume estimate counts a kept reply that left items open as one call
   owed (`resume_cost`).
 * **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
