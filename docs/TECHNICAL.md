@@ -13502,7 +13502,8 @@ job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
 
 Kept on purpose: the
 review draft and the inspection, both of which hold finding excerpts that are part of the delivered
-product. Everything checked and found to hold no client code is listed in
+product. The inspection also holds the lines of code that it lists for each way of a rule (at most ten
+for a way), and the record names them. Everything checked and found to hold no client code is listed in
 `storage::DATA_DIR_ENTRIES`; a test proves it covers every store `AppState` opens.
 
 **Stays deleted.** No route may bring a deleted repo's folder back as a side effect. Beyond the scope
@@ -13521,8 +13522,8 @@ on a question or review still counts) is attributed to the repo by its story id,
 item, or the repos in its UoW's intake scope. The gated-write jail's denial of a vanished worktree
 stays as defense in depth.
 
-**Residual sentences.** Every record carries what deletion cannot cover: backups and the kept
-excerpts always; recorded sessions removed; on the Cli backend, a sentence for inspections whose
+**Residual sentences.** Every record carries what deletion cannot cover: backups, the kept excerpts
+and the lines listed for each way of a rule always; recorded sessions removed; on the Cli backend, a sentence for inspections whose
 session ids were never recorded (`InspectionEntry::sessions_unrecorded`: no ids and not cleared;
 `forget_model_sessions` sets `model_sessions_cleared` so a project whose ids were removed with an
 earlier repo is not mistaken for one that never recorded them) and one for chat-assistant and
@@ -14352,11 +14353,15 @@ read as clean.
   counts are not used.
 - **The way chosen** (`onboard/one_way/chosen.rs`). `ScanManifest.recommendations` holds what the
   earlier inspection chose for each rule. `EarlierWays::recommendations` makes it anew from the joined
-  counts, so the sheet "Rules checked" keeps the way and its evidence. Deleting a repository's source
-  removes both this and the counts from the cache.
+  counts, so the sheet "Rules checked" keeps the way and its evidence. The evidence goes with every file
+  that its text names (`one_way/named_files.rs`), also when a person chose the way. Deleting a
+  repository's source removes both this and the counts from the cache.
+- **Ways that are always wrong** (`onboard/one_way/wrong_ways.rs`). A full inspection reports them in one
+  row for the whole app or in a row for each place. The rows change with the joined counts, and no place
+  is without a row in between.
 - **Files checked** (`earlier_rules::note_files_checked`). `ScopeCoverage` counts all files of the
   repository for a rule that the earlier inspection checked, and the changed files alone for another
-  (`changed_files_only`).
+  (`changed_files_only`), also for one whose earlier result nobody recorded.
 - **Nothing to read.** `ScanReport::ai_review_ran_or_had_no_file_to_read` is the one test for "the AI
   review reviewed something": a model was asked, or no file changed and every file was carried on.
   `coverage_gaps::repos_without_ai_review` and the next rescan (`rescan.rs`, `ai_covered`) use it.

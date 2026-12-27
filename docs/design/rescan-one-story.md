@@ -59,6 +59,24 @@ Choices:
 9. **A row that says a check had no file to look at is no place.** It neither departs from the way
    nor speaks against it.
 
+### Ways that are always wrong, and rules that only note
+
+A full inspection reports a way that a rule calls always wrong in one of two forms: one row for the
+whole app when the app takes that way, and else a row for each place. A rescan can change which of the
+two it is (`onboard/one_way/wrong_ways.rs`):
+
+- **The one row stands at one place.** When that file is mended or deleted and the app still takes the
+  wrong way, the row goes to another of its places, with the counts of today.
+- **The app does not take the wrong way any more.** Each place that is left gets its own row, at the
+  highest severity that the rule's text names, and waits for a person.
+- **Only the files read again take the wrong way.** Nothing is said of the whole app. Each of their
+  places gets its own row.
+- **An earlier inspection from before such places had rows of their own** gets them with the first
+  rescan. A row that was a difference in style is a fault then.
+
+A rule that only notes the way (`note_only`) keeps the words of such a rule. Nothing departs under it.
+A listed place that could not be checked is a question of its own and is not counted as checked.
+
 ### The way chosen, on the sheet "Rules checked"
 
 The sheet gives the way chosen for each rule with the place that shows it
@@ -66,9 +84,14 @@ The sheet gives the way chosen for each rule with the place that shows it
 rescan makes it from the joined counts, with the sentence of a full inspection
 (`onboard/one_way/chosen.rs`).
 
-- The place stays while its file is as it was. Else another listed place of the way is given.
+- The place stays while every file that it names is as it was: the evidence is text of the review, so
+  it can name a second file, give no line or put the path in backticks
+  (`onboard/one_way/named_files.rs`). Else another listed place of the way is given. A word that looks
+  like a file and is none ("v2.config") counts as a file that is gone: then the way stands without
+  that text, and no text about code that is not there is given to a client. A text that names no file
+  stays.
 - A way the code does not follow any more is not given, and "no single way" is.
-- What a person chose stays.
+- What a person chose stays. Its place goes with its files like any other.
 - An inspection that recorded no places: what it said stays as "In the earlier inspection: ...",
   without its numbers and without a place whose file changed.
 - Evidence in the files read again that the rule is not met is never replaced, because a problem is
@@ -132,7 +155,8 @@ higher of the two severities and a note.
 
 - "Checked 17 of 19 files" counts all files of the repository, since the rule was checked in the files
   that did not change too. Of a rule that the earlier inspection did not check, only the changed files
-  are counted, and the sheet says "files changed since the earlier inspection".
+  are counted, and the sheet says "files changed since the earlier inspection". The same holds while
+  nobody recorded what came of the rule in the other files, however many rescans follow.
 
 ## A rescan that has no file to read
 
@@ -165,3 +189,8 @@ group, so no decision moves.
    them. "Rescan changes" says in its notes how many are missing and which inspection has them. After
    a second rescan it says only that the last full inspection may have them. An incremental run of the
    command line does not say it.
+6. **A way chosen by a person stays on the sheet while the rows are judged by another.** When somebody
+   chose B for a rule and most of the code follows A, the sheet "Rules checked" says that B was applied,
+   and a row says of a place with B that "most of the code follows A". A full inspection can do that
+   too. A rescan keeps it, because both are what the earlier inspection said. To settle it, somebody has
+   to decide which of the two the rows are judged by.
