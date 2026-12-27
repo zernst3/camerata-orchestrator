@@ -103,7 +103,8 @@ Input, floor rule: places 1 to 3 `services`, 4 and 5 `components`, 6 `none` (alw
 of `SEC-TWO-1`, medium, "The routes are long", spans lines 4 to 6 and is also cited to the choice rule.
 
 - Base: that problem, and a row of the choice rule at line 4.
-- Head: only that problem. Nothing in the report says that line 6 uses a way that is always wrong.
+- Head: only that problem. No row says that line 6 uses a way that is always wrong; the place is left
+  only in the convention record.
 
 Place: `departing_listed_option` (`conventions.rs:161`) takes the first departing option in the order of
 the options, here the accepted `components`. The row made for it is then dropped by
@@ -139,7 +140,8 @@ check, choice rules, conventions, day of the inspection, workbook). All stayed g
   in the rule would hold better than a list of phrases.
 - Guards without a test that are small: the end of the lines named by the finding in `locate`
   (`is_close(p, named.1)`), the departure row of a way with a limit under a rule's default (no rule of the
-  library reaches it today), and the `has_trace` check in `mixes_of_accepted_ways`.
+  library reaches it today), the `has_trace` check in `mixes_of_accepted_ways`, and in
+  `mark_named_faults` the checks for a discarded finding and for a rule that is no open choice.
 - `standard_note` (`xlsx_export.rs:2165`): "N more places do it another way" is everything that neither
   follows nor departs. That also counts places that a reviewer ruled out and always wrong places that
   could not be checked.
@@ -162,7 +164,22 @@ check, choice rules, conventions, day of the inspection, workbook). All stayed g
 - The day comes from the start that the run saved, also after a resume. A record that cannot be read
   names no day.
 - 8,000 to 60,000 random texts and quotes: no panic.
-- 31 more guards were switched off one at a time, and each has a test that fails without it: among them
+- 30 more guards were switched off one at a time, and each has a test that fails without it: among them
   the end of a part at `;` and at `}`, the closeness to the named lines, comments of dots, the day, the
   filter on accepted ways with its kind and source, the "mix" rows and most of `mark_named_faults`.
 
+## Tests run
+
+On the unchanged head, for the two crates the branch touches (`camerata-server` and `camerata`):
+
+| what | passed | failed | ignored |
+| --- | --- | --- | --- |
+| unit tests of `camerata-server`, one process per test | 10,383 | 4 | 6 |
+| unit tests of `camerata`, integration tests of both (185 test programs) | 1,524 | 0 | 7 |
+| doc tests of both | 4 | 0 | 0 |
+
+The 4 failures come from the container of this review and are the same on the base: the checkout lies
+under `/tmp` (1), the tests run as root with `/root` as home (1), and a process id that the test expects
+to be gone counts as running (2). They are in `cli_agent_tests.rs`, `operator_path_tests.rs` and
+`delete_tests.rs`, which the branch does not change. `cargo fmt --all --check` is clean. Clippy was not
+run. No model was called.
