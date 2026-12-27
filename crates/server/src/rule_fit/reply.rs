@@ -1,31 +1,62 @@
-//! Reading the rule fit judge's reply item by item.
+//! Reading the rule fit judge's replies item by item.
 //!
-//! The judge answers for up to ten numbered items in one JSON object. Each item is read on its
-//! own: a damaged one, one cut off at the end or one that names a rule it was not shown costs
-//! that item alone, never its neighbours. Nothing is guessed: an item with no usable answer is
-//! [`ItemAnswer::Open`] and one with two is [`ItemAnswer::Twice`], and the caller leaves both not
-//! judged unless a later answer settles the open one.
+//! The judge answers for up to ten numbered items in one JSON object, when it proposes a rule for
+//! each ([`read_reply`]) and when it checks a proposed rule against the rule's full text
+//! ([`read_check`]). Each item is read on its own: a damaged one, one cut off at the end or one
+//! that names a rule it was not shown costs that item alone, never its neighbours. Nothing is
+//! guessed: an item with no usable answer is [`ItemAnswer::Open`], one that names a rule it was
+//! not shown is [`ItemAnswer::Unlisted`] and one with two answers that do not agree is
+//! [`ItemAnswer::Twice`]. The caller asks about all three once more.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Deserialize;
 
-use super::JudgeItem;
+use super::judge::Proposal;
+use super::{JudgeItem, ListedRule};
 
 /// What a reply says about one item it was asked about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ItemAnswer {
     /// One usable answer: a rule listed under the item, spelled as listed, or `None` for no fit.
+    /// Of a check, the rule when its text covers the findings, else `None`.
     Judged {
         rule: Option<String>,
         reason: String,
     },
-    /// No usable answer, with why in plain words: damaged, cut off, left out, or a rule the item
-    /// was not shown.
+    /// The item names this rule, which was not listed under it.
+    Unlisted(String),
+    /// No usable answer, with why in plain words: damaged, cut off or left out.
     Open(String),
-    /// More than one answer for the item, so none is taken.
+    /// Two answers for the item that do not agree, so none is taken.
     Twice,
+}
+
+impl ItemAnswer {
+    /// Why the item has no usable answer, in plain words. `None` for one that has.
+    pub(crate) fn left(&self) -> Option<String> {
+        match self {
+            Self::Judged { .. } => None,
+            Self::Unlisted(rule) => Some(format!(
+                "it names the rule `{rule}`, which is not one of the rules listed under it"
+            )),
+            Self::Open(why) => Some(why.clone()),
+            Self::Twice => Some("the reply holds two answers for it that do not agree".to_string()),
+        }
+    }
+
+    /// Whether `self` and `other` say the same about one item, whatever reasons they give. Two
+    /// that cannot be used say the same: nothing.
+    fn agrees_with(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Judged { rule: a, .. }, Self::Judged { rule: b, .. }) => a == b,
+            (Self::Unlisted(a), Self::Unlisted(b)) => a.eq_ignore_ascii_case(b),
+            (Self::Open(_), Self::Open(_)) => true,
+            _ => false,
+        }
+    }
 }
 
 /// One reply, read.
@@ -35,27 +66,33 @@ pub(crate) struct ReadReply {
     pub answers: Vec<ItemAnswer>,
     /// The numbers the reply answered that nobody asked about, as they came.
     pub unasked: Vec<u64>,
+    /// The unlisted rule an item named although it was told before that it is not listed, by id.
+    /// Whoever knows the reply before fills it in.
+    pub named_again: BTreeMap<String, String>,
 }
 
 impl ReadReply {
-    /// Why nothing at all is settled: every item is open, or every item has two answers. `None`
-    /// when the reply sorts its items, so that what it leaves is a shorter list than it was asked.
+    /// Why the reply is of no use at all: every item is open or has two answers that do not agree.
+    /// `None` when it settles an item, and when it names a rule that was not listed: that says
+    /// something, and the next reply is read beside it.
     pub(crate) fn settles_nothing(&self) -> Option<String> {
-        if self.answers.iter().all(|a| *a == ItemAnswer::Twice) {
-            return Some("every item has two answers".to_string());
+        if self
+            .answers
+            .iter()
+            .any(|a| !matches!(a, ItemAnswer::Open(_) | ItemAnswer::Twice))
+        {
+            return None;
         }
-        let mut first = None;
-        for answer in &self.answers {
-            let ItemAnswer::Open(why) = answer else {
-                return None;
-            };
-            first.get_or_insert(why);
-        }
-        first.cloned()
+        self.answers.first().and_then(ItemAnswer::left)
     }
 }
 
-/// One item as the judge writes it. `rule` has to be there: an item without it does not say "no
+/// One item of a reply.
+trait Numbered: serde::de::DeserializeOwned {
+    fn n(&self) -> u64;
+}
+
+/// One item as the judge writes it when it proposes a rule. `rule` has to be there: an item without it does not say "no
 /// rule fits", it says nothing.
 #[derive(Deserialize)]
 struct ReplyItem {
@@ -66,14 +103,38 @@ struct ReplyItem {
     reason: Option<String>,
 }
 
+impl Numbered for ReplyItem {
+    fn n(&self) -> u64 {
+        self.n
+    }
+}
+
+/// One item as the judge writes it when it checks a proposed rule.
+#[derive(Deserialize)]
+struct CheckReplyItem {
+    n: u64,
+    verdict: String,
+    /// The words of the rule's text that decide, copied.
+    #[serde(default)]
+    words: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl Numbered for CheckReplyItem {
+    fn n(&self) -> u64 {
+        self.n
+    }
+}
+
 /// An optional value whose key is not optional.
 fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Option::deserialize(d)
 }
 
 /// One piece of the reply's list.
-enum Piece {
-    Item(ReplyItem),
+enum Piece<T> {
+    Item(T),
     /// Not a usable item: its number, when that much is legible, and what is wrong with it.
     Damaged(Option<u64>, String),
 }
@@ -95,7 +156,7 @@ static NEXT_ITEM: LazyLock<Regex> =
 
 /// Every piece of every list in `text`, in order, and whether the last list came to its end.
 /// `None` when the text holds no list of answers.
-fn pieces(text: &str) -> Option<(Vec<Piece>, bool)> {
+fn pieces<T: Numbered>(text: &str) -> Option<(Vec<Piece<T>>, bool)> {
     let mut at = LIST_START.find(text)?.end();
     let mut out = Vec::new();
     loop {
@@ -156,12 +217,30 @@ fn number_of(item: &str) -> Option<u64> {
 /// Whether `text` holds at least one sound item, for whoever stores a reply without knowing what
 /// was asked.
 pub(crate) fn holds_an_answer(text: &str) -> bool {
-    pieces(text).is_some_and(|(pieces, _)| pieces.iter().any(|p| matches!(p, Piece::Item(_))))
+    fn any<T: Numbered>(text: &str) -> bool {
+        pieces::<T>(text)
+            .is_some_and(|(pieces, _)| pieces.iter().any(|p| matches!(p, Piece::Item(_))))
+    }
+    any::<ReplyItem>(text) || any::<CheckReplyItem>(text)
 }
 
-/// Read `text` as the answer to `asked`.
+/// Read `text` as the rules proposed for `asked`.
 pub(crate) fn read_reply(text: &str, asked: &[JudgeItem]) -> ReadReply {
-    let Some((pieces, ended)) = pieces(text) else {
+    read_items(text, asked, answer_of)
+}
+
+/// Read `text` as the check of `asked`.
+pub(crate) fn read_check(text: &str, asked: &[Proposal]) -> ReadReply {
+    read_items(text, asked, checked)
+}
+
+/// Read `text` as one answer for each of `asked`; `answer` says what a sound item means.
+fn read_items<T: Numbered, Q>(
+    text: &str,
+    asked: &[Q],
+    answer: impl Fn(T, &Q) -> ItemAnswer,
+) -> ReadReply {
+    let Some((pieces, ended)) = pieces::<T>(text) else {
         let why = if text.trim().is_empty() {
             "the reply is empty"
         } else {
@@ -170,13 +249,14 @@ pub(crate) fn read_reply(text: &str, asked: &[JudgeItem]) -> ReadReply {
         return ReadReply {
             answers: vec![ItemAnswer::Open(why.to_string()); asked.len()],
             unasked: Vec::new(),
+            named_again: BTreeMap::new(),
         };
     };
     let mut answers: Vec<Option<ItemAnswer>> = vec![None; asked.len()];
     let mut unasked = Vec::new();
     for piece in pieces {
         let n = match &piece {
-            Piece::Item(item) => item.n,
+            Piece::Item(item) => item.n(),
             Piece::Damaged(Some(n), _) => *n,
             Piece::Damaged(None, _) => continue,
         };
@@ -188,10 +268,14 @@ pub(crate) fn read_reply(text: &str, asked: &[JudgeItem]) -> ReadReply {
             unasked.push(n);
             continue;
         };
-        answers[slot] = Some(match piece {
-            _ if answers[slot].is_some() => ItemAnswer::Twice,
+        let new = match piece {
             Piece::Damaged(_, why) => ItemAnswer::Open(format!("item {n} of the reply {why}")),
-            Piece::Item(item) => answer_of(item, &asked[slot]),
+            Piece::Item(item) => answer(item, &asked[slot]),
+        };
+        answers[slot] = Some(match answers[slot].take() {
+            None => new,
+            Some(first) if first.agrees_with(&new) => first,
+            Some(_) => ItemAnswer::Twice,
         });
     }
     let missing = |n: usize| {
@@ -208,6 +292,7 @@ pub(crate) fn read_reply(text: &str, asked: &[JudgeItem]) -> ReadReply {
             .map(|(i, a)| a.unwrap_or_else(|| missing(i + 1)))
             .collect(),
         unasked,
+        named_again: BTreeMap::new(),
     }
 }
 
@@ -222,7 +307,7 @@ fn answer_of(item: ReplyItem, asked: &JudgeItem) -> ItemAnswer {
         None => None,
         Some(named) => match listed(asked, named) {
             Some(rule) => Some(rule),
-            None => return ItemAnswer::Open(not_listed(item.n, named)),
+            None => return ItemAnswer::Unlisted(named.to_string()),
         },
     };
     ItemAnswer::Judged {
@@ -235,12 +320,80 @@ fn answer_of(item: ReplyItem, asked: &JudgeItem) -> ItemAnswer {
 fn listed(item: &JudgeItem, named: &str) -> Option<String> {
     item.rules
         .iter()
-        .find(|(rule_id, _, _)| rule_id.eq_ignore_ascii_case(named))
-        .map(|(rule_id, _, _)| rule_id.clone())
+        .find(|rule| rule.id.eq_ignore_ascii_case(named))
+        .map(|rule| rule.id.clone())
 }
 
-fn not_listed(n: u64, named: &str) -> String {
-    format!("item {n} names the rule `{named}`, which is not one of the rules listed under it")
+// ── The check of a proposed rule ───────────────────────────────────────────────────────────
+
+/// The rule's text describes the fault of every finding of the item.
+pub(super) const COVERED: &str = "covered";
+/// The rule's text names a case like this as correct.
+pub(super) const CORRECT: &str = "correct";
+/// The rule's text is about something else, or covers only some of the findings.
+pub(super) const NOT_COVERED: &str = "not_covered";
+/// The check cannot tell.
+pub(super) const UNSURE: &str = "unsure";
+
+/// The fewest words a quote of the rule's text must have to be a reason.
+const MIN_QUOTED_WORDS: usize = 3;
+
+/// What a sound item says about the proposal it checks. Only `covered` files the findings under
+/// the rule, and where the finder had reviewed that code with this rule and found it right, only
+/// with words that really are in the rule's text.
+fn checked(item: CheckReplyItem, asked: &Proposal) -> ItemAnswer {
+    let rule = asked.rule.id.clone();
+    let reason = item.reason.unwrap_or_default();
+    let kept = |why: String| ItemAnswer::Judged {
+        rule: None,
+        reason: if reason.trim().is_empty() {
+            why
+        } else {
+            format!("{why}: {}", reason.trim())
+        },
+    };
+    let verdict = item.verdict.trim().to_ascii_lowercase().replace(' ', "_");
+    match verdict.as_str() {
+        COVERED => {
+            if !asked.rule.answered_clean.is_empty()
+                && !quotes(&asked.rule, item.words.as_deref().unwrap_or_default())
+            {
+                return kept(format!(
+                    "the finder answered that this code follows {rule}, and the check named no \
+                     words of the rule's text against that"
+                ));
+            }
+            ItemAnswer::Judged {
+                rule: Some(rule),
+                reason,
+            }
+        }
+        CORRECT => kept(format!("the text of {rule} names this as correct")),
+        NOT_COVERED => kept(format!("the text of {rule} does not cover this")),
+        UNSURE => kept(format!(
+            "it is not certain that the text of {rule} covers this"
+        )),
+        _ => ItemAnswer::Open(format!(
+            "item {} gives `{}`, which is none of the four answers",
+            item.n,
+            item.verdict.trim()
+        )),
+    }
+}
+
+/// Whether `words` are words of `rule`'s text, whatever the case, the punctuation and the spaces.
+fn quotes(rule: &ListedRule, words: &str) -> bool {
+    let plain = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let words = plain(words);
+    words.len() >= MIN_QUOTED_WORDS
+        && plain(&rule.text)
+            .windows(words.len())
+            .any(|part| part == words)
 }
 
 #[cfg(test)]

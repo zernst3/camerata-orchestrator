@@ -262,7 +262,7 @@ impl CallOwner {
 
 /// The report-wide check a request belongs to, from its system prompt.
 fn report_check_of(req: &LlmRequest) -> Option<ReportCheck> {
-    static HEADS: OnceLock<[(ReportCheck, String); 2]> = OnceLock::new();
+    static HEADS: OnceLock<[(ReportCheck, String); 3]> = OnceLock::new();
     let system = req.system.as_deref()?;
     if system.starts_with(crate::onboard::clone_advisory::prompt::JUDGE_SYSTEM_PREFIX) {
         return Some(ReportCheck::CloneJudge);
@@ -273,6 +273,10 @@ fn report_check_of(req: &LlmRequest) -> Option<ReportCheck> {
                 (
                     ReportCheck::RuleFit,
                     head(crate::rule_fit::judge::system_prompt()),
+                ),
+                (
+                    ReportCheck::RuleFit,
+                    head(crate::rule_fit::judge::check_system_prompt()),
                 ),
                 (
                     ReportCheck::DuplicateCheck,

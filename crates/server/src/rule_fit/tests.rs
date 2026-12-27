@@ -92,9 +92,13 @@ impl Scripted {
         }
     }
 
-    /// Answers every item with `rule` when the item lists it, else null.
+    /// Answers every item with `rule` when the item lists it, else null, and finds the rule's text
+    /// covers it.
     fn fitting(rule: &'static str) -> Self {
         Self::with(move |req| {
+            if super::judge::is_check_request(req) {
+                return super::judge::every_check(&req.prompt, "covered");
+            }
             let mut items = Vec::new();
             let mut current: Option<(usize, bool)> = None;
             for line in req.prompt.lines() {
@@ -379,7 +383,11 @@ async fn a_rule_the_repository_was_checked_for_outside_the_selection_is_not_matc
     );
     let llm = Scripted::fitting("SEC-NO-RAW-SQL-CONCAT-1");
     judge(&mut report, &llm, &corpus, &[]).await;
-    assert_eq!(llm.calls(), 1, "the judge was asked");
+    assert_eq!(
+        llm.calls(),
+        2,
+        "the judge was asked, and its answer checked"
+    );
     let d = decision(&report, "AI-RAW-SQL-CONCAT");
     assert_eq!((d.outcome, d.by), (FitOutcome::Fit, FitBy::Model));
 }
@@ -442,7 +450,7 @@ async fn a_checklist_rule_is_offered_to_the_judge_and_a_fit_joins_its_found_coun
     );
     let llm = Scripted::fitting("SEC-NO-RAW-SQL-CONCAT-1");
     judge(&mut report, &llm, &corpus, &checklist).await;
-    assert_eq!(llm.calls(), 1, "the checklist rule was shown to the judge");
+    assert_eq!(llm.calls(), 2, "the checklist rule was shown to the judge");
     let d = decision(&report, "AI-RAW-SQL-CONCAT");
     assert_eq!(
         (d.outcome, d.by, d.rule_id.as_str()),
@@ -646,6 +654,9 @@ fn judged_rows() -> Vec<Finding> {
 async fn the_judge_fits_what_the_engine_could_not_and_records_reason_model_and_effort() {
     let mut report = report_of(judged_rows());
     let llm = Scripted::with(|req| {
+        if super::judge::is_check_request(req) {
+            return super::judge::every_check(&req.prompt, "covered");
+        }
         assert!(super::judge::is_judge_request(req));
         assert_eq!(req.effort.as_deref(), Some("medium"));
         // Item 1 is AI-PAGINATION-ABSENT (ids are asked in order); item 2 the logging one.
@@ -656,17 +667,18 @@ async fn the_judge_fits_what_the_engine_could_not_and_records_reason_model_and_e
         .to_string()
     });
     let summary = judge(&mut report, &llm, &standard_library(), &[]).await;
-    assert_eq!(llm.calls(), 1, "two ids, one call");
-    assert_eq!(summary.calls, 1);
+    assert_eq!(
+        llm.calls(),
+        2,
+        "two ids, one call, and the check of the fit"
+    );
+    assert_eq!(summary.calls, 2);
     let fit = decision(&report, "AI-PAGINATION-ABSENT");
     assert_eq!(
         (fit.outcome, fit.by, fit.rule_id.as_str()),
         (FitOutcome::Fit, FitBy::Model, "ARCH-UNBOUNDED-QUERY-1")
     );
-    assert_eq!(
-        fit.reason,
-        "a list query with no limit is what the rule describes"
-    );
+    assert_eq!(fit.reason, "the text says so", "the check's own reason");
     assert_eq!(fit.model, "claude-sonnet-5-5");
     assert_eq!(fit.effort, "medium");
     let none = decision(&report, "AI-QUERY-LOGGING-NOISE");
@@ -674,7 +686,7 @@ async fn the_judge_fits_what_the_engine_could_not_and_records_reason_model_and_e
     let block = report.ledger.rule_fit();
     assert_eq!(
         (block.calls, block.model.as_str(), block.effort.as_str()),
-        (1, "claude-sonnet-5-5", "medium")
+        (2, "claude-sonnet-5-5", "medium")
     );
     let moved = report
         .findings
@@ -731,7 +743,7 @@ async fn the_judge_adds_its_model_to_the_runs_model_stages() {
     let fit = recorded
         .stage(crate::stage_telemetry::Stage::RuleFit)
         .expect("the rule fit judge is recorded");
-    assert_eq!(fit.models.get("claude-sonnet-5-5").copied(), Some(1));
+    assert_eq!(fit.models.get("claude-sonnet-5-5").copied(), Some(2));
     assert!(recorded
         .stage(crate::stage_telemetry::Stage::ScanPass)
         .is_some());
@@ -750,7 +762,7 @@ async fn the_judge_on_an_older_run_starts_a_partial_record() {
         recorded
             .stage(crate::stage_telemetry::Stage::RuleFit)
             .map(|s| s.models.get("claude-sonnet-5-5").copied()),
-        Some(Some(1))
+        Some(Some(2))
     );
 }
 
@@ -760,7 +772,7 @@ async fn recorded_decisions_are_reused_with_zero_calls() {
     let mut report = report_of(judged_rows());
     let llm = Scripted::fitting("ARCH-UNBOUNDED-QUERY-1");
     judge(&mut report, &llm, &standard_library(), &[]).await;
-    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.calls(), 2);
     let recorded = report.ledger.rule_fit().clone();
     // The run is saved and read back, as a recheck reads it.
     let mut again: ScanReport =
@@ -834,7 +846,7 @@ async fn a_failed_judge_call_leaves_its_ids_not_judged_and_a_later_run_retries()
     // part is gone and the run is whole.
     let llm = Scripted::fitting("ARCH-UNBOUNDED-QUERY-1");
     judge(&mut report, &llm, &standard_library(), &[]).await;
-    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.calls(), 2);
     assert_eq!(
         decision(&report, "AI-PAGINATION-ABSENT").outcome,
         FitOutcome::Fit
@@ -903,7 +915,7 @@ async fn a_resumed_app_run_ends_with_the_hold_cleared_and_every_id_judged() {
     let llm = Scripted::fitting("ARCH-UNBOUNDED-QUERY-1");
     judge(&mut report, &llm, &standard_library(), &[]).await;
     mark_app_run(&mut report);
-    assert_eq!(llm.calls(), 1, "the resume asks the judge again");
+    assert_eq!(llm.calls(), 2, "the resume asks the judge again");
     assert!(not_judged_ids(&report).is_empty());
     assert_eq!(report.ledger.rule_fit().tally().2, 0);
     assert!(
@@ -965,7 +977,8 @@ async fn a_retry_asks_only_about_the_ids_left_not_judged() {
     assert!(report.failed_passes.is_empty());
 }
 
-/// A reply naming a rule the item was not shown is turned down, not used.
+/// A reply naming a rule the item was not shown is not used. Named again when asked once more, it
+/// says that none of the listed rules fits, and the run notes the id and the rule.
 #[tokio::test]
 async fn a_rule_the_item_was_not_shown_is_never_accepted() {
     let mut report = report_of(judged_rows());
@@ -978,10 +991,13 @@ async fn a_rule_the_item_was_not_shown_is_never_accepted() {
     });
     judge(&mut report, &llm, &standard_library(), &[]).await;
     assert_eq!(llm.calls(), 2, "asked once more, naming the reason");
-    assert_eq!(
-        decision(&report, "AI-PAGINATION-ABSENT").outcome,
-        FitOutcome::NotJudged
-    );
+    let d = decision(&report, "AI-PAGINATION-ABSENT");
+    assert_eq!(d.outcome, FitOutcome::NoFit);
+    assert!(d.reason.contains("SEC-SOMETHING-ELSE-1"), "{d:?}");
+    assert!(report.ledger.runner_notes().iter().any(|n| {
+        n.contains("AI-PAGINATION-ABSENT (named SEC-SOMETHING-ELSE-1)")
+            && n.contains("no listed rule fits")
+    }));
     assert!(report.findings.iter().all(|f| fitted_rule(f).is_none()));
 }
 
