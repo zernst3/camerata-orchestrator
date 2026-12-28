@@ -408,3 +408,19 @@ fn a_problem_between_two_parts_that_is_still_seen_is_open() {
         .answer("p1", 0, Verdict::StillPresent, NEW);
     assert_eq!(case.only().status, FixStatus::StillOpen);
 }
+
+/// The file of one end was deleted. Nobody looked at the other end, so that is no fix by itself.
+#[test]
+fn a_deleted_file_settles_no_problem_between_two_parts_of_the_app() {
+    let of = |rule: &str| {
+        Case::new()
+            .row(row("p1", Severity::High, rule, ("src/a.ts", 10), SQL))
+            .removed_file("src/a.ts")
+            .only()
+    };
+    assert_eq!(of(RULE).status, FixStatus::Fixed);
+    assert_eq!(
+        why(&of("ARCH-APP-SERVER-AGREE-1")),
+        Why::OtherEndNotCompared
+    );
+}
