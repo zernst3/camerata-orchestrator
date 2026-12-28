@@ -311,6 +311,7 @@ pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
             .chain(c.finder_rows.iter().map(|r| r.path.as_str()))
     });
     let checked = report.ledger.audited_dependency_files().iter();
+    let left_out = report.ledger.left_out_for_time().iter();
     let not_read = report.ledger.input().skipped_files.iter();
     let in_notes = report
         .coverage_notes
@@ -319,6 +320,7 @@ pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
     ClientPaths::of(
         rows.chain(places)
             .chain(checked.map(|f| f.path.as_str()))
+            .chain(left_out.map(|f| f.path.as_str()))
             .chain(not_read.map(|f| f.path.as_str()))
             .chain(in_notes),
     )

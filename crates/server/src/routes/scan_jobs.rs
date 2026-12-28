@@ -957,7 +957,7 @@ pub async fn merge_scan_preview(
                 // for a tool that never ran. This repo is not in `tools_attempted` (none of its
                 // results were merged, whatever it started), so its rules read "did not run", as
                 // do those of every repo after it.
-                let (previews, mut notes, attempted) = match ran {
+                let (previews, mut notes, attempted, left_out) = match ran {
                     Ok(outcome) => outcome,
                     Err(stop) => {
                         mirror.finish().await;
@@ -980,6 +980,7 @@ pub async fn merge_scan_preview(
                         return Err(stop);
                     }
                 };
+                report.ledger.record_left_out_for_time(spec, left_out);
                 // A tool's message must not name the private copy's folder.
                 for note in &mut notes {
                     note.message =

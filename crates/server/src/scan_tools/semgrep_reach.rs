@@ -43,31 +43,36 @@ pub(super) fn let_our_lists_decide(dir: &Path) -> std::io::Result<()> {
     std::fs::write(ours, NOTHING_IGNORED)
 }
 
-/// Where Semgrep writes its record for a run on `dir`.
+/// Where Semgrep writes for a run on `dir`.
 pub(super) struct RecordFile {
     pub path: PathBuf,
+    /// The folder for its temporary files. One of them lists the paths of the client's files, and a
+    /// run that was ended leaves it behind.
+    pub temp: PathBuf,
     /// The folder it is in, when that is no part of the private copy. Removed with this value.
     _folder: Option<tempfile::TempDir>,
 }
 
-/// A place for the record outside `dir`. For the private copy it is the folder beside it that is
+/// A place for the record and the temporary files outside `dir`. For the private copy it is the folder beside it that is
 /// removed with it, also after a run that was killed.
 pub(super) fn record_file(dir: &Path) -> std::io::Result<RecordFile> {
-    const NAME: &str = "semgrep-record.json";
+    let within = |place: &Path, folder| {
+        let temp = place.join("semgrep-temp");
+        std::fs::create_dir_all(&temp)?;
+        Ok(RecordFile {
+            path: place.join("semgrep-record.json"),
+            temp,
+            _folder: folder,
+        })
+    };
     if let Some(beside) = crate::scan_mirror::cargo_target_dir_for(dir) {
-        std::fs::create_dir_all(&beside)?;
-        return Ok(RecordFile {
-            path: beside.join(NAME),
-            _folder: None,
-        });
+        return within(&beside, None);
     }
     let folder = tempfile::Builder::new()
         .prefix("camerata-semgrep-")
         .tempdir()?;
-    Ok(RecordFile {
-        path: folder.path().join(NAME),
-        _folder: Some(folder),
-    })
+    let place = folder.path().to_path_buf();
+    within(&place, Some(folder))
 }
 
 /// The parts of Semgrep's JSON output that are read here. Each must be there: without one of them
@@ -99,7 +104,7 @@ struct Span {
     end: Position,
 }
 
-/// Both count from one.
+/// Both count from one, and the column counts bytes, also after a sign of several.
 #[derive(Deserialize)]
 struct Position {
     line: usize,
@@ -121,9 +126,14 @@ impl Record {
     /// The files in `dir` that Semgrep opened and could read nothing of. Its list of files read holds
     /// them too. A trouble with a file that is not about one check stopped it before the checks, but
     /// for the kind `PartialParsing`, where Semgrep read around some parts. When the parts are all of
-    /// the file, it read nothing there either.
+    /// the file, it read nothing there either. Nor does it in UTF-16, of which it often says no word:
+    /// it looks for the words of its checks in the bytes first, and finds none.
     pub(super) fn not_read_at_all(&self, dir: &Path) -> BTreeSet<String> {
-        let mut files = BTreeSet::new();
+        let scanned = self.paths.scanned.iter();
+        let mut files: BTreeSet<String> = scanned
+            .filter(|file| is_utf_16(&dir.join(file)))
+            .cloned()
+            .collect();
         for trouble in self.errors.iter().filter(|e| e.rule_id.is_none()) {
             let Some(file) = &trouble.path else {
                 continue;
@@ -141,27 +151,68 @@ impl Record {
     }
 }
 
-/// Whether `text` holds more than blanks and lines of comment outside of `spans`.
+/// Whether the file starts with the mark of UTF-16.
+fn is_utf_16(file: &Path) -> bool {
+    use std::io::Read;
+    let mut start = [0; 2];
+    std::fs::File::open(file)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| matches!(start, [0xFF, 0xFE] | [0xFE, 0xFF]))
+}
+
+/// The mark that some editors write at the start of a file. Semgrep's columns count its bytes, and
+/// no part holds them.
+const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
+
+/// Whether `text` holds more than blanks and comments outside of `spans`.
 fn has_code_beside(text: &[u8], spans: &[Span]) -> bool {
-    text.split(|byte| *byte == b'\n').zip(1..).any(|(line, n)| {
+    let mark = if text.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK.len()
+    } else {
+        0
+    };
+    let mut left = Vec::new();
+    for (line, n) in text.split(|byte| *byte == b'\n').zip(1..) {
         let is_missing = |col: usize| {
-            spans.iter().any(|span| {
-                (span.start.line, span.start.col) <= (n, col)
-                    && (n, col) < (span.end.line, span.end.col)
-            })
+            (n == 1 && col <= mark)
+                || spans.iter().any(|span| {
+                    (span.start.line, span.start.col) <= (n, col)
+                        && (n, col) < (span.end.line, span.end.col)
+                })
         };
-        let left: Vec<u8> = line
-            .iter()
-            .zip(1..)
-            .filter(|(_, col)| !is_missing(*col))
-            .map(|(byte, _)| *byte)
-            .collect();
-        let left = left.trim_ascii();
-        !left.is_empty()
-            && !["#", "//", "/*", "*"]
-                .iter()
-                .any(|c| left.starts_with(c.as_bytes()))
-    })
+        let bytes = line.iter().zip(1..);
+        left.extend(bytes.filter(|(_, col)| !is_missing(*col)).map(|(b, _)| *b));
+        left.push(b'\n');
+    }
+    has_code(&left)
+}
+
+/// Whether `text` goes on after the blanks and comments at its start. A text in triple quotes that
+/// stands there by itself is Python's way to write one.
+fn has_code(mut text: &[u8]) -> bool {
+    const BLOCKS: [(&str, &str); 4] = [
+        ("/*", "*/"),
+        ("=begin", "=end"),
+        ("\"\"\"", "\"\"\""),
+        ("'''", "'''"),
+    ];
+    const LINES: [&str; 3] = ["#", "//", "*"];
+    let is_at = |text: &[u8], sign: &str| text.starts_with(sign.as_bytes());
+    loop {
+        text = text.trim_ascii_start();
+        let end = if let Some((start, end)) = BLOCKS.iter().find(|(start, _)| is_at(text, start)) {
+            text = &text[start.len()..];
+            end
+        } else if LINES.iter().any(|sign| is_at(text, sign)) {
+            "\n"
+        } else {
+            return !text.is_empty();
+        };
+        let Some(at) = text.windows(end.len()).position(|w| w == end.as_bytes()) else {
+            return false;
+        };
+        text = &text[at + end.len()..];
+    }
 }
 
 #[derive(Deserialize)]
@@ -250,16 +301,24 @@ fn bundled_checks() -> Vec<Check> {
     checks
 }
 
+/// What Semgrep did not look at.
+pub(super) struct NotLookedAt {
+    /// One note for each set of checks. It names the first files.
+    pub notes: Vec<CoverageNote>,
+    /// Every file that was left out after a run that took too long.
+    pub left_out: BTreeSet<String>,
+}
+
 /// What `record` says was not looked at in `dir`, in a run that was given the files of up to
-/// `read_up_to` bytes: one note for each set of checks, with the files. `is_reported` as for
-/// [`super::semgrep_gaps::unfinished_checks`].
+/// `read_up_to` bytes. `is_reported` as for [`super::semgrep_gaps::unfinished_checks`].
 pub(super) fn not_looked_at(
     dir: &Path,
     record: &Record,
     read_up_to: u64,
     is_reported: impl Fn(&str) -> bool,
-) -> Vec<CoverageNote> {
+) -> NotLookedAt {
     let checks = bundled_checks();
+    let mut left_out = BTreeSet::new();
     let mut gaps: BTreeMap<Gap, BTreeSet<String>> = BTreeMap::new();
     for (file, size) in code_in(dir) {
         if record.paths.scanned.contains(&file) || !is_reported(&file) {
@@ -267,6 +326,7 @@ pub(super) fn not_looked_at(
         }
         let of_it = checks_for(&checks, &file);
         let gap = if size > read_up_to {
+            left_out.insert(file.clone());
             Gap::LeftOut(of_it)
         } else {
             Gap::NotOpened(of_it)
@@ -284,7 +344,10 @@ pub(super) fn not_looked_at(
             gaps.entry(gap).or_default().extend(file);
         }
     }
-    notes_of(&gaps)
+    NotLookedAt {
+        notes: notes_of(&gaps),
+        left_out,
+    }
 }
 
 /// The checks for the language of `file`. For a file whose name does not say it (Semgrep reads a
@@ -308,8 +371,9 @@ fn speaks(check: &Check, language: Option<&str>) -> bool {
     language.is_some_and(|l| check.languages.iter().any(|of| of == l))
 }
 
-/// The files with code in `dir` that Semgrep had to read, with their sizes. A larger one than the inspection reads is
-/// not here: Coverage names it, for every check. Links are not followed, by Semgrep neither.
+/// The files with code in `dir` that Semgrep had to read, with their sizes. A larger one than the
+/// inspection reads is not here: Coverage names it, for every check. Links are not followed, by
+/// Semgrep neither.
 pub(super) fn code_in(dir: &Path) -> BTreeMap<String, u64> {
     let mut files = BTreeMap::new();
     let mut folders = vec![dir.to_path_buf()];
