@@ -67,6 +67,8 @@ const NOT_CAMERATA: &[(&str, &str)] = &[
     // The browser the visual tests drive (its version check, and its launch for the screenshots).
     ("visual.rs", "&chrome"),
     ("capture.rs", "chrome"),
+    // The same browser for the click-throughs (`clickthrough/support.rs`).
+    ("support.rs", "chrome"),
     // Inside a fixture string continued over lines (the scan cannot see the opening quote).
     ("anthropic_key_resolution.rs", "p"),
 ];
