@@ -1,8 +1,8 @@
 # Round 3 of the rule changes: proposals
 
 December 28, 2026. Nothing here is in the library yet. Each changed text waits as a patch in `round-3/library/` and each new
-test case in `round-3/cases/`. The four changes to the engine are commits of their own on this branch, and each can be left
-out.
+test case in `round-3/cases/`. The four changes to the engine are commits of their own on this branch. For each a patch in
+`round-3/leave-out/` takes it out again.
 
 ## For the owner
 
@@ -44,7 +44,8 @@ out.
 
 **Look at three of them first:**
 
-1. **The redirect on an open route (point 6).** It narrows a decision you made earlier. Without a yes, leave commit 20b6a4ae1 out.
+1. **The redirect on an open route (point 6).** It narrows a decision you made earlier. Without a yes, take commit 20b6a4ae1 out with
+   `round-3/leave-out/point-6-open-route.patch`.
 2. **The maximum for return addresses (point 6).** It takes critical away. The text names nothing above high.
 3. **The Supabase client in Python (point 1).** It takes high away where the client has its long default time limit.
 
@@ -539,7 +540,21 @@ version 2 to 3
 
 ## After your yes
 
-Delete the patches and the cases you don't want, then run this from the root of the repository:
+**The engine.** The four changes are on this branch already. To take one out, apply its patch. They work in any order and
+together, and with all four the code of the engine is as it was before:
+
+| Commit | Patch in `round-3/leave-out/` |
+| --- | --- |
+| 3dd5d2f50 | `point-3-account.patch` |
+| da6fa8201 | `point-3-any-account.patch` |
+| 41e620128 | `point-4-own-rules.patch` |
+| 20b6a4ae1 | `point-6-open-route.patch` |
+
+```bash
+git apply docs/design/next-rules/round-3/leave-out/point-6-open-route.patch
+```
+
+**The rule texts and the cases.** Delete the patches and the cases you don't want, then run this from the root of the repository:
 
 ```bash
 git apply docs/design/next-rules/round-3/library/*.patch
@@ -585,6 +600,10 @@ On this branch, with the library as it is:
 | Free check of the cases of `prove-rule` in the library | 18 of 18 pass |
 | `cargo clippy --workspace --all-targets` with `RUSTFLAGS="-D warnings"` | No warning |
 | `scripts/ci-script-tests.sh` | 32 of 32 pass |
+
+After these runs only the tests of the four engine changes moved to other places in their file. The tests on severity and the
+search for warnings ran again after that and pass. Each of the four patches in `leave-out` was also tried alone: the code
+builds without a warning.
 
 With all 24 patches and ten cases in place, in a copy that isn't on the branch:
 

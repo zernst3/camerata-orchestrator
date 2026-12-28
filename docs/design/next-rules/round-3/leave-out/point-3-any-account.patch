@@ -1,0 +1,84 @@
+diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
+index 0125af453..16fdf8bd8 100644
+--- a/crates/server/src/ai_audit/severity_rules.rs
++++ b/crates/server/src/ai_audit/severity_rules.rs
+@@ -38,17 +38,9 @@ pub(super) const UNAUTHENTICATED_OR_FULL_COMPROMISE_PHRASES: &[&str] = &[
+     "complete account compromise",
+     "account takeover",
+     "take over any account",
+-    "takes over any account",
+-    "taking over any account",
+     "take over any user's account",
+-    "takes over any user's account",
+-    "taking over any user's account",
+     "impersonate any user",
+-    "impersonates any user",
+-    "impersonating any user",
+     "assume any user's identity",
+-    "assumes any user's identity",
+-    "assuming any user's identity",
+ ];
+ 
+ /// Phrases marking an AUTHENTICATED cross-tenant/cross-user READ — the plan's "High by default"
+@@ -95,17 +87,9 @@ const FULL_COMPROMISE_PHRASES: &[&str] = &[
+     "complete account compromise",
+     "account takeover",
+     "take over any account",
+-    "takes over any account",
+-    "taking over any account",
+     "take over any user's account",
+-    "takes over any user's account",
+-    "taking over any user's account",
+     "impersonate any user",
+-    "impersonates any user",
+-    "impersonating any user",
+     "assume any user's identity",
+-    "assumes any user's identity",
+-    "assuming any user's identity",
+ ];
+ 
+ /// Owner ruling R-8: an agent finder problem (it carries the `finder-problem` capture) that only
+diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
+index ded7467a2..22dc4a4ac 100644
+--- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
++++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
+@@ -1450,39 +1450,6 @@ fn the_word_unauthenticated_in_a_convention_rows_message_does_not_floor_it_to_cr
+     assert_eq!(out.calibration_rationale, None);
+ }
+ 
+-/// A full compromise counts in every form of its verb: "takes over any account" says what "take over
+-/// any account" says.
+-#[test]
+-fn severity_floor_reads_a_full_compromise_in_every_form_of_its_verb() {
+-    for effect in [
+-        "Whoever sends the request can take over any account.",
+-        "Whoever sends the request takes over any account.",
+-        "It allows taking over any user's account.",
+-        "Whoever sends the request takes over any user's account.",
+-        "Whoever sends the request impersonates any user.",
+-        "It allows impersonating any user.",
+-        "Whoever sends the request assumes any user's identity.",
+-    ] {
+-        let f = finding_with_detail("AI-RESET-1", "medium", effect);
+-        let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+-        assert_eq!(out.severity, "critical", "{effect}");
+-    }
+-    // "Assuming" also opens a condition ("assuming the attacker knows ..."), and a condition stops at
+-    // high.
+-    let f = finding_with_detail(
+-        "AI-RESET-3",
+-        "medium",
+-        "It allows assuming any user's identity.",
+-    );
+-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+-    assert_eq!(out.severity, "high");
+-    // One account is no full compromise, so the rating stays with whoever gave it.
+-    let one = "Whoever finds the phone takes over the account that is signed in on it.";
+-    let f = finding_with_detail("AI-RESET-2", "medium", one);
+-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+-    assert_eq!(out.severity, "medium");
+-}
+-
+ /// Every row of a non-security corpus rule is left alone, whatever its message says.
+ #[test]
+ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {

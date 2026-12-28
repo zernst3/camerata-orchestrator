@@ -1,0 +1,230 @@
+diff --git a/crates/server/src/ai_audit/agent_finder/run.rs b/crates/server/src/ai_audit/agent_finder/run.rs
+index 252469b0e..b1d31045b 100644
+--- a/crates/server/src/ai_audit/agent_finder/run.rs
++++ b/crates/server/src/ai_audit/agent_finder/run.rs
+@@ -1873,9 +1873,8 @@ pub async fn find_repo(
+     }
+ 
+     // The wording floors and ceilings, which run after the agent's own rating.
+-    rows = crate::ai_audit::apply_severity_ceiling_rules_with(
++    rows = crate::ai_audit::apply_severity_ceiling_rules(
+         crate::ai_audit::apply_severity_calibration_rules(rows),
+-        &crate::scan_routing::rule_pairs(&selected),
+     );
+ 
+     // A rule with no convention emits no per-site problems: any stray problem under it is set
+diff --git a/crates/server/src/ai_audit/calibration.rs b/crates/server/src/ai_audit/calibration.rs
+index 4f7e088f9..25c1572c8 100644
+--- a/crates/server/src/ai_audit/calibration.rs
++++ b/crates/server/src/ai_audit/calibration.rs
+@@ -1405,10 +1405,7 @@ pub async fn verify_findings(
+     // exactly as available when every call failed as when one succeeded.
+     // D6: the severity ceiling (R1/R2) runs immediately after, over the SAME set, for the same
+     // reason: both are text-derived and safe regardless of whether calibration ran.
+-    let calibrated = apply_severity_ceiling_rules_with(
+-        apply_severity_calibration_rules(calibrated),
+-        inputs.rules,
+-    );
++    let calibrated = apply_severity_ceiling_rules(apply_severity_calibration_rules(calibrated));
+     (calibrated, estimation_failed_passes)
+ }
+ 
+diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
+index 0125af453..3fdaeefd6 100644
+--- a/crates/server/src/ai_audit/severity_rules.rs
++++ b/crates/server/src/ai_audit/severity_rules.rs
+@@ -906,14 +906,8 @@ pub(super) fn mentions_client_only_privilege_gate(text: &str) -> bool {
+ /// finding's prose, and must never demote it). R3 is a full bidirectional clamp like R2; R4 is
+ /// cap-only like R1. R1 is checked last.
+ pub(crate) fn apply_severity_ceiling_rule(f: Finding) -> Finding {
+-    ceiling_with_own_rules(f, &[])
+-}
+-
+-/// [`apply_severity_ceiling_rule`] with the texts of the rules this inspection holds the code
+-/// against (`(rule id, text)`), for R3: see [`severities_of_the_customers_rule`].
+-fn ceiling_with_own_rules(f: Finding, rules: &[(String, String)]) -> Finding {
+     let before = f.severity.clone();
+-    let mut out = apply_severity_ceiling_rule_inner(f, rules);
++    let mut out = apply_severity_ceiling_rule_inner(f);
+     if out.severity != before {
+         let why = out
+             .calibration_rationale
+@@ -1032,35 +1026,7 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
+     f.calibration_rationale = Some(rationale.to_string());
+ }
+ 
+-/// What a rule that the customer wrote says about the severity of `f`, for the limit on redirects:
+-/// the severities its text names, most serious first, as places in
+-/// [`crate::rated_text::SEVERITIES`]. Empty for a rule of the library, for a rule whose text names
+-/// none and for an id with no rule behind it.
+-fn severities_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> Vec<usize> {
+-    if camerata_rules::rule_names::library().has_rule(&f.rule_id) {
+-        return Vec::new();
+-    }
+-    let Some((_, text)) = rules
+-        .iter()
+-        .find(|(id, _)| id.trim().eq_ignore_ascii_case(f.rule_id.trim()))
+-    else {
+-        return Vec::new();
+-    };
+-    // People write their own rules, so a severity may start with a capital letter.
+-    let words: Vec<String> = text
+-        .split_whitespace()
+-        .map(str::to_ascii_lowercase)
+-        .collect();
+-    let text = words.join(" ");
+-    (0..crate::rated_text::SEVERITIES.len())
+-        .filter(|i| crate::rated_text::names(&text, crate::rated_text::SEVERITIES[*i]))
+-        .collect()
+-}
+-
+-pub(super) fn apply_severity_ceiling_rule_inner(
+-    mut f: Finding,
+-    rules: &[(String, String)],
+-) -> Finding {
++pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
+     // W31 — checked FIRST, and cap-only.
+     //
+     // A row the engine flagged as possibly deliberate cannot be told apart from a deliberate
+@@ -1209,34 +1175,6 @@ pub(super) fn apply_severity_ceiling_rule_inner(
+         && !camerata_rules::rule_names::library().has_rule(&f.rule_id)
+         && !hides_a_worse_effect
+     {
+-        // A rule that the customer wrote rates its fault too. A severity that its text names stays,
+-        // and the limit is never below the highest one it names. A text without a severity changes
+-        // nothing.
+-        let named = severities_of_the_customers_rule(&f, rules);
+-        if named
+-            .iter()
+-            .any(|i| crate::rated_text::SEVERITIES[*i] == f.severity)
+-        {
+-            return f;
+-        }
+-        let highest = named
+-            .first()
+-            .map(|i| crate::rated_text::SEVERITIES[*i])
+-            .filter(|s| severity_rank(s) > severity_rank(redirect_target));
+-        if let Some(highest) = highest {
+-            if severity_rank(&f.severity) > severity_rank(highest) {
+-                clamp_to(
+-                    &mut f,
+-                    highest,
+-                    "Severity ceiling: the text of the project's own rule names no higher \
+-                     severity for this redirect.",
+-                );
+-                return f;
+-            }
+-            if severity_rank(&f.severity) > severity_rank(redirect_target) {
+-                return f;
+-            }
+-        }
+         if redirect_target == "high" {
+             clamp_to(
+                 &mut f,
+@@ -1301,15 +1239,3 @@ pub fn apply_severity_ceiling_rules(findings: Vec<Finding>) -> Vec<Finding> {
+         .map(apply_severity_ceiling_rule)
+         .collect()
+ }
+-
+-/// [`apply_severity_ceiling_rules`] with the texts of the rules this inspection holds the code
+-/// against, so that the limit on redirects takes nothing from what a customer's own rule says.
+-pub(crate) fn apply_severity_ceiling_rules_with(
+-    findings: Vec<Finding>,
+-    rules: &[(String, String)],
+-) -> Vec<Finding> {
+-    findings
+-        .into_iter()
+-        .map(|f| ceiling_with_own_rules(f, rules))
+-        .collect()
+-}
+diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
+index ded7467a2..c469dbc90 100644
+--- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
++++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
+@@ -998,86 +998,6 @@ fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
+     }
+ }
+ 
+-/// A rule that the customer wrote rates its redirect like a rule of the library, but only with the
+-/// severities that its own text names. Whoever wrote it may start them with a capital letter, and the
+-/// model may repeat its name in other letters.
+-#[test]
+-fn severity_ceiling_open_redirect_follows_the_customers_own_rule() {
+-    let rules = |text: &str| vec![("CUSTOM-exact-targets".to_string(), text.to_string())];
+-    let rated = |id: &str, severity: &str, detail: &str, text: &str| {
+-        let f = finding_with_detail(id, severity, detail);
+-        apply_severity_ceiling_rules_with(vec![f], &rules(text))
+-            .remove(0)
+-            .severity
+-    };
+-    let high = "Redirects go only to pages of our shop. A target from the request is High.";
+-    let all =
+-        "A target from the request is critical on the payment page, and low in the help pages.";
+-    let silent = "Redirects go only to pages of our shop.";
+-    let id = "CUSTOM-exact-targets";
+-    for (text, given, expect) in [
+-        // What the text names stays, up and down.
+-        (high, "high", "high"),
+-        (all, "critical", "critical"),
+-        (all, "low", "low"),
+-        // Between the redirect's own severity and the highest one named, nothing is taken away.
+-        (all, "high", "high"),
+-        // Above the highest one named, the limit is that one and no longer the redirect's.
+-        (high, "critical", "high"),
+-        // Below the redirect's own severity it is lifted as before, unless the text names it.
+-        (high, "low", "medium"),
+-        // A text without a severity changes nothing.
+-        (silent, "critical", "medium"),
+-        (silent, "low", "medium"),
+-        ("We have a high-volume shop.", "high", "medium"),
+-    ] {
+-        assert_eq!(
+-            rated(id, given, OPEN_REDIRECT_TEXT, text),
+-            expect,
+-            "{given}: {text}"
+-        );
+-    }
+-    assert_eq!(
+-        rated("custom-EXACT-targets", "high", OPEN_REDIRECT_TEXT, high),
+-        "high"
+-    );
+-    // With a credential sent along the redirect's own severity is high, as before.
+-    assert_eq!(rated(id, "low", CHAINED_REDIRECT_TEXT, high), "high");
+-    assert_eq!(rated(id, "critical", CHAINED_REDIRECT_TEXT, silent), "high");
+-    // The text of one rule says nothing about a finding of another, or of an id a model made up.
+-    for other in [
+-        "AI-EXACT-TARGETS-1",
+-        "CUSTOM-exact",
+-        "semgrep.express-open-redirect",
+-    ] {
+-        assert_eq!(
+-            rated(other, "high", OPEN_REDIRECT_TEXT, high),
+-            "medium",
+-            "{other}"
+-        );
+-    }
+-}
+-
+-/// The severity check hands the rules of the inspection on to the ceiling.
+-#[tokio::test]
+-async fn the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redirect() {
+-    let llm = StubCompleter {
+-        text: r#"{"severity":"high","real":"yes","effort":"low","reason":"stub verdict"}"#
+-            .to_string(),
+-    };
+-    let id = "CUSTOM-exact-targets";
+-    let findings = || vec![finding_with_detail(id, "high", OPEN_REDIRECT_TEXT)];
+-    let rules = [(
+-        id.to_string(),
+-        "A target from the request is high.".to_string(),
+-    )];
+-    for (rules, expect) in [(&rules[..], "high"), (&[], "medium")] {
+-        let inputs = Stage1Inputs::new("This repository has 1 code files.").with_rules(rules);
+-        let (out, _) = verify_findings(&llm, "me/api", findings(), None, None, None, &inputs).await;
+-        assert_eq!(out[0].severity, expect);
+-    }
+-}
+-
+ /// A finding that names a second, worse effect beside the redirect keeps its severity. The ceiling
+ /// may still lift one that is rated below a mere redirect.
+ #[test]
