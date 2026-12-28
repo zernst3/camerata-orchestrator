@@ -578,15 +578,16 @@ pub(super) fn strip_authoring_token(why: &str) -> String {
 pub(crate) const JUDGED_TO_FOLLOW: &str = "This codebase was judged to follow ";
 
 /// The engine's one row that says for the whole app that it takes `option`, a way that is always
-/// wrong: what [`apply_alternative_decision`] writes for it.
+/// wrong: what [`apply_alternative_decision`] writes for it. `options` are all ways of the rule.
 pub(crate) fn wrong_way_of_the_app(
     repo: &str,
     rule_id: &str,
+    options: &[RuleOptionView],
     option: &RuleOptionView,
     reasoning: &str,
     evidence: Option<&str>,
 ) -> Option<Finding> {
-    apply_alternative_decision(&mut [], repo, rule_id, option, reasoning, evidence)
+    apply_alternative_decision(&mut [], repo, rule_id, options, option, reasoning, evidence)
 }
 
 /// Pass-1 W2 (A5.4, the audit findings tracker): decide what happens

@@ -66,6 +66,16 @@ pub(super) fn say_the_way_of(f: &mut Finding, all: &RuleConvention) {
     }
 }
 
+/// `f`, the row of a place that departs, names the standard of `all`, whoever set it.
+pub(super) fn name_the_way_of(f: &mut Finding, all: &RuleConvention) {
+    if let Some(way) = conventions::usable_standard(all) {
+        let is = conventions::way_sentence(all, &way.label);
+        if !replace_the_way(f, all, &is) && conventions::is_engine_departure(f) {
+            f.detail = f.detail.replace(NO_SINGLE_WAY, &is);
+        }
+    }
+}
+
 /// Put `is` in place of the sentence that names a way of `all`. Whether there was one.
 fn replace_the_way(f: &mut Finding, all: &RuleConvention, is: &str) -> bool {
     if !conventions::is_engine_departure(f) {

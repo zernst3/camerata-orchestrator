@@ -7,6 +7,10 @@ use super::*;
 use crate::ai_audit::{no_convention_findings, RuleRecommendation};
 use crate::conventions::followed_row;
 
+#[path = "one_way/compared_tests.rs"]
+mod compared_tests;
+#[path = "one_way/departures_tests.rs"]
+mod departures_tests;
 #[path = "one_way/wrong_ways_tests.rs"]
 mod wrong_ways_tests;
 
@@ -99,7 +103,8 @@ fn the_app_is_wrong(c: &RuleConvention) -> Option<Finding> {
         o.label
     );
     let at = o.places.first().map(|p| format!("{}:{}", p.path, p.line));
-    crate::ai_audit::wrong_way_of_the_app(REPO, RULE, &view, &said, at.as_deref())
+    let views = std::slice::from_ref(&view);
+    crate::ai_audit::wrong_way_of_the_app(REPO, RULE, views, &view, &said, at.as_deref())
         .filter(|_| o.violates)
 }
 
@@ -306,11 +311,23 @@ fn a_way_that_lost_its_majority_becomes_no_single_way() {
     assert_eq!(after.record().standard.option_id, None);
     assert!(after.record().finder_rows.is_empty());
 
-    // Every file that did it the old way changed.
+    // Every file that did it the old way changed, so B is left and every place of it is known.
     let after = rescan(&before, Some(&now), &["5"], &["6", "7", "8"], true);
     let way = after.way().unwrap();
-    assert!(is_no_single_way(way), "a full inspection decides: {way:?}");
-    assert_eq!(way.snippet, "way b (4 sites)");
+    let said = "The codebase consistently follows \"way b\"";
+    assert!(way.detail.starts_with(said), "{:?}", after.texts());
+    assert_eq!(after.rows.len(), 1, "{:?}", after.texts());
+    assert_eq!(after.record().standard.option_id.as_deref(), Some("b"));
+
+    // Not when a place that nobody listed can be among those that changed.
+    let mut unlisted = before.clone();
+    unlisted.options[1].count = Some(2);
+    let after = rescan(&unlisted, Some(&now), &["5"], &["6", "7", "8"], true);
+    assert!(
+        is_no_single_way(after.way().unwrap()),
+        "{:?}",
+        after.texts()
+    );
 }
 
 /// A place that only counts is taken off with its file, so a fixed place is not counted on.

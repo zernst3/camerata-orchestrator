@@ -17,7 +17,7 @@ mod plan;
 mod rating;
 mod second_attempt;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -3,7 +3,7 @@
 //! place otherwise. When the files read again change which of the two it is, the rows change with it.
 //! A place never loses its row in between.
 
-use camerata_api_types::audit::{OptionCensus, RuleConvention};
+use camerata_api_types::audit::{OptionCensus, RuleConvention, StandardState};
 use camerata_rules::{Rule, RuleSet};
 
 use super::{is_of, words, Rows};
@@ -42,6 +42,7 @@ pub(super) fn rows_of_wrong_ways(
     halves: &Halves<'_>,
     rows: &mut Rows<'_>,
 ) {
+    drop_rows_of_mended_ways(all, rows);
     if all.note_only {
         return;
     }
@@ -50,6 +51,11 @@ pub(super) fn rows_of_wrong_ways(
     if severity_then.is_some_and(|then| *then != all.wrong_way_severity) {
         for f in rows.earlier_mut().filter(|f| is_of(f, &all.rule_id)) {
             conventions::make_wrong(f, all);
+            if conventions::is_wrong_way_row(f) {
+                // The note of an earlier cap speaks of the severity of then.
+                f.calibration_rationale = None;
+                *f = rated(vec![std::mem::take(f)]).remove(0);
+            }
         }
     }
     // Saved before such a place was a fault with a severity of its own.
@@ -61,6 +67,7 @@ pub(super) fn rows_of_wrong_ways(
         let way = o.option_id.as_str();
         if is_the_way_of(all, way) {
             one_row_for_the_app(rule, all, o, halves, rows);
+            one_row_and_none_for_its_places(all, o, rows);
             continue;
         }
         let was_the_way = halves.before.is_some_and(|c| is_the_way_of(c, way));
@@ -76,6 +83,51 @@ pub(super) fn rows_of_wrong_ways(
             a_row_for_each_place(rule, all, way, [from_kept, from_now], rows);
         }
     }
+}
+
+/// `rows`, which a rescan makes, with the severity that a full inspection gives them: the floors and the
+/// ceilings of the wording, and the one of a test file.
+pub(super) fn rated(rows: Vec<Finding>) -> Vec<Finding> {
+    crate::ai_audit::apply_severity_ceiling_rules(
+        crate::ai_audit::apply_severity_calibration_rules(rows),
+    )
+}
+
+/// Take away the row for the whole app of each way that has no place any more. When it names no file,
+/// no change of a file takes it along.
+pub(super) fn drop_rows_of_mended_ways(all: &RuleConvention, rows: &mut Rows<'_>) {
+    for o in all.options.iter().filter(|o| o.count == Some(0)) {
+        rows.drop_rows_for_the_app(&all.rule_id, &o.option_id);
+    }
+}
+
+/// When one row says for the whole app that it takes the wrong way `o`, its places have none of their
+/// own. A file read again can have some, because the file alone does not follow that way.
+fn one_row_and_none_for_its_places(all: &RuleConvention, o: &OptionCensus, rows: &mut Rows<'_>) {
+    let way = o.option_id.as_str();
+    if !(rows.all()).any(|f| is_of(f, &all.rule_id) && is_row_for_the_app(f, way)) {
+        return;
+    }
+    let mut on_its_own = all.clone();
+    on_its_own.observed_option_id = None;
+    on_its_own.standard = StandardState::default();
+    let questions: Vec<Finding> = conventions::held_place_rows(&on_its_own, &[], "")
+        .into_iter()
+        .filter(|(label, _)| *label == o.label)
+        .map(|(_, f)| f)
+        .collect();
+    let is_its_place = |f: &Finding| {
+        let is_row = is_of(f, &all.rule_id)
+            && conventions::is_wrong_way_row(f)
+            && conventions::place_capture(f).is_some_and(|(option, _)| option == way);
+        let is_question = questions.iter().any(|q| {
+            (&q.rule_id, &q.path, q.line, &q.snippet) == (&f.rule_id, &f.path, f.line, &f.snippet)
+        });
+        is_row || is_question
+    };
+    rows.fresh.retain(|f| !is_its_place(f));
+    rows.kept.retain(|f| !is_its_place(f));
+    rows.about_the_repo.retain(|f| !is_its_place(f));
 }
 
 /// Whether `f` is the engine's row that says for the whole app that it takes the wrong way `way`.
@@ -131,11 +183,12 @@ fn one_row_for_the_app(
     rows.fresh.retain(|f| !is_said(f));
     let place = o.places.iter().find(|p| p.checked);
     let evidence = place.map(|p| format!("{}:{}", p.path.trim_start_matches("./"), p.line));
-    let view = view_of(rule, o);
+    let views: Vec<RuleOptionView> = all.options.iter().map(|o| view_of(rule, o)).collect();
     let row = crate::ai_audit::wrong_way_of_the_app(
         &all.repo,
         &all.rule_id,
-        &view,
+        &views,
+        &view_of(rule, o),
         &is,
         evidence.as_deref(),
     );
@@ -151,7 +204,7 @@ fn view_of(rule: Option<&Rule>, o: &OptionCensus) -> RuleOptionView {
         label: o.label.clone(),
         directive: written.map_or_else(String::new, |x| x.directive.clone()),
         why: written.map_or_else(String::new, |x| x.why.clone()),
-        violates: true,
+        violates: o.violates,
     }
 }
 
@@ -204,6 +257,6 @@ fn a_row_for_each_place(
     let label = label.map_or("", |o| o.label.as_str());
     let held = conventions::held_place_rows(&part, &here, title);
     let held = held.into_iter().filter(|(of, _)| of == label);
-    rows.fresh.extend(made);
-    rows.fresh.extend(held.map(|(_, f)| f));
+    made.extend(held.map(|(_, f)| f));
+    rows.fresh.extend(rated(made));
 }

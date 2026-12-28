@@ -8,6 +8,8 @@ use camerata_api_types::audit::{
     StandardSource, StandardState,
 };
 
+use camerata_rules::{Rule, RuleKind, RuleSet};
+
 use crate::conventions;
 use crate::onboard::Finding;
 
@@ -67,19 +69,78 @@ pub(super) fn one_way_is_left(c: &mut RuleConvention) -> bool {
         return false;
     }
     let id = way.option_id.clone();
+    c.observed_option_id = Some(id.clone());
+    c.standard = standard_of(c, id, StandardSource::Observed);
+    true
+}
+
+fn standard_of(c: &RuleConvention, id: String, source: StandardSource) -> StandardState {
     let default = c.default_option_id.as_ref().filter(|d| **d != id);
     let differs_from_default = default.map(|d| {
         let option = c.options.iter().find(|o| &o.option_id == d);
         option.map_or_else(|| d.clone(), |o| o.label.clone())
     });
-    c.observed_option_id = Some(id.clone());
-    c.standard = StandardState {
+    StandardState {
         option_id: Some(id),
-        source: StandardSource::Observed,
+        source,
         differs_from_default,
         ..StandardState::default()
+    }
+}
+
+/// Whether `rule` has a correct answer of its own, which `c` goes by now that the code follows no
+/// way: the project's choice, else the rule's default, else the way with the most places. A full
+/// inspection says "no single way" of a pure decision only (`conventions_from_answers`).
+pub(super) fn goes_by_its_own_answer(c: &mut RuleConvention, rule: Option<&Rule>) -> bool {
+    let Some(rule) = rule.filter(|r| r.kind() != Some(RuleKind::Decision)) else {
+        return false;
     };
+    let default_then = std::mem::replace(&mut c.default_option_id, rule.default_option.clone());
+    let chosen = c.judged_option_id.clone().filter(|j| {
+        let is_an_option = rule.options.iter().any(|o| o.id == *j);
+        is_an_option && Some(j) != default_then.as_ref()
+    });
+    let most_common = || {
+        // A number that can be too high does not say which way has the most places.
+        let counted = c.options.iter().filter(|_| !c.counted_earlier);
+        counted
+            .filter_map(|o| Some((o.count.filter(|n| *n > 0)?, &o.option_id)))
+            .max_by_key(|(n, id)| (*n, std::cmp::Reverse(*id)))
+            .map(|(_, id)| id.clone())
+    };
+    let (id, source) = match (chosen, &c.default_option_id) {
+        (Some(id), default) if default.as_ref() != Some(&id) => (id, StandardSource::EarlierChoice),
+        (_, Some(default)) => (default.clone(), StandardSource::RuleDefault),
+        _ => match most_common() {
+            Some(id) => (id, StandardSource::MostCommon),
+            None => return false,
+        },
+    };
+    // A record made from rows has the ways that the rows name.
+    for o in &rule.options {
+        if !c.options.iter().any(|known| known.option_id == o.id) {
+            c.options.push(OptionCensus {
+                option_id: o.id.clone(),
+                label: o.label.clone(),
+                violates: o.violates,
+                count: Some(0),
+                ..OptionCensus::default()
+            });
+        }
+    }
+    c.observed_option_id = None;
+    c.standard = standard_of(c, id, source);
     true
+}
+
+/// Whether the rule of `c` describes a choice, nobody chose its standard and another way is in use. A
+/// place that uses one is right then, so where no row says anything else the ways are said.
+pub(super) fn is_a_mix_of_accepted_ways(c: &RuleConvention, corpus: Option<&RuleSet>) -> bool {
+    let rule = corpus.and_then(|corpus| corpus.get_by_id(&c.rule_id));
+    let standard = c.standard.option_id.as_ref();
+    rule.is_some_and(crate::choice_rules::is_choice)
+        && conventions::nobody_chose(&c.standard)
+        && (c.options.iter()).any(|o| Some(&o.option_id) != standard && o.count.unwrap_or(0) > 0)
 }
 
 /// `earlier` with the places of `now` added. The way stays that of `earlier`.

@@ -278,6 +278,7 @@ mod start_day;
 mod switch;
 mod vocabulary;
 mod waiting_rules;
+pub(crate) mod whole_inspection;
 
 pub(super) fn kinds_of(rows: &[crate::onboard::Finding], rule: &str) -> Vec<&'static str> {
     rows.iter()

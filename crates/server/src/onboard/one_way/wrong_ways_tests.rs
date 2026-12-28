@@ -3,6 +3,7 @@
 
 use camerata_rules::{RuleKind, RuleOption};
 
+use super::wrong_ways::rated;
 use super::*;
 use crate::ai_audit::{agent_finder::reply::FINDER_PROBLEM_CAPTURE, OPEN_QUESTION_RULE};
 
@@ -289,4 +290,142 @@ fn a_place_that_could_not_be_checked_is_not_counted_as_checked() {
     let mut loaded = after.rows.clone();
     conventions::complete_observed_rows(&mut loaded, &after.records);
     assert_eq!(loaded, after.rows);
+}
+
+/// A file read again that is mended in part does not follow the wrong way on its own, so its review
+/// made a row for the wrong place that is left. One row speaks for the whole app, so that place has
+/// none beside it, and neither has one that an earlier rescan left there.
+#[test]
+fn a_file_mended_in_part_adds_no_row_beside_the_one_for_the_app() {
+    let before = b_is_wrong(&[], &["1", "1", "2", "2", "3", "3"]);
+    let mut now = b_is_wrong(&["3"], &["3"]);
+    now.options[1].places.push(CensusPlace {
+        path: "3".to_string(),
+        line: 99,
+        ..CensusPlace::default()
+    });
+    assert_eq!(wrong_places(&rows_of(&now)), ["3"]);
+    let after = rescan(&before, Some(&now), &["1", "2"], &["3"], true);
+    assert_eq!(for_the_app(&after.rows).len(), 1, "{:?}", after.texts());
+    assert_eq!(after.rows.len(), 1, "{:?}", after.texts());
+
+    let mut left = After {
+        records: after.records,
+        rows: after.rows,
+    };
+    let of_its_own = b_is_wrong(&["1", "1", "1"], &["2"]);
+    left.rows.extend(rows_of(&of_its_own));
+    let again = next(&left, None, &["1", "2", "3"], &[]);
+    assert_eq!(for_the_app(&again.rows).len(), 1, "{:?}", again.texts());
+    assert_eq!(again.rows.len(), 1, "{:?}", again.texts());
+}
+
+/// A problem of the agent under the rule takes the place of the row for the whole app. The wrong place
+/// of a file read again keeps its own row then.
+#[test]
+fn a_wrong_place_keeps_its_row_where_no_row_speaks_for_the_app() {
+    let before = b_is_wrong(&[], &["1", "1", "2", "2", "3", "3"]);
+    let mut prior = ScanManifest::default();
+    prior.conventions.insert(REPO.to_string(), vec![before]);
+    let mut problem = a_problem("1");
+    problem
+        .captures
+        .insert(FINDER_PROBLEM_CAPTURE.to_string(), "1".to_string());
+    let now = b_is_wrong(&["3"], &["3"]);
+    let after = after(
+        &prior,
+        Some(&now),
+        &["1", "2"],
+        &["3"],
+        vec![problem],
+        vec![],
+    );
+    assert!(for_the_app(&after.rows).is_empty(), "{:?}", after.texts());
+    assert_eq!(wrong_places(&after.rows), ["3"], "{:?}", after.texts());
+}
+
+/// The reviewer named a line that is not in the file, so the row for the whole app names no file and
+/// no change of a file takes it along. It goes with the last place of its way.
+#[test]
+fn the_row_for_the_app_goes_with_the_last_wrong_place() {
+    let mut before = b_is_wrong(&[], &["1"]);
+    before.options[1].places[0].checked = false;
+    let mut rows = rows_of(&before);
+    for f in &mut rows {
+        (f.path, f.line, f.located) = (String::new(), 0, false);
+    }
+    assert_eq!(for_the_app(&rows).len(), 1);
+    let mended = b_is_wrong(&["1"], &[]);
+    let nothing = b_is_wrong(&[], &[]);
+    for (now, changed) in [
+        (Some(&mended), &["1"][..]),
+        (Some(&nothing), &["1"][..]),
+        (None, &[][..]),
+    ] {
+        let mut prior = ScanManifest::default();
+        prior
+            .conventions
+            .insert(REPO.to_string(), vec![before.clone()]);
+        let after = after(&prior, now, &["2"], changed, vec![], rows.clone());
+        assert!(for_the_app(&after.rows).is_empty(), "{:?}", after.texts());
+        let again = next(&after, None, &["1", "2"], &[]);
+        assert!(for_the_app(&again.rows).is_empty(), "{:?}", again.texts());
+    }
+}
+
+const IN_A_TEST: &str = "src/c.test.ts";
+
+/// The rows that a rescan makes for the places of a wrong way have the severity of a full inspection,
+/// which rates a place in a test file low and says that it is one.
+#[test]
+fn a_wrong_place_in_a_test_file_is_low() {
+    let mut before = b_is_wrong(&[], &["1", "2", IN_A_TEST, "4"]);
+    let severities = |rows: &[Finding]| -> Vec<(String, String, bool)> {
+        let wrong = rows.iter().filter(|f| conventions::is_wrong_way_row(f));
+        let mut all: Vec<_> = wrong
+            .map(|f| (f.path.clone(), f.severity.clone(), f.in_test))
+            .collect();
+        all.sort();
+        all
+    };
+    let of =
+        |path: &str, severity: &str, in_test| (path.to_string(), severity.to_string(), in_test);
+    let should = [of("4", "high", false), of(IN_A_TEST, "low", true)];
+    let now = b_is_wrong(&["1", "2"], &[]);
+    let after = rescan(&before, Some(&now), &[IN_A_TEST, "4"], &["1", "2"], true);
+    assert_eq!(severities(&after.rows), should, "{:?}", after.texts());
+    let again = next(&after, None, &["1", "2", IN_A_TEST, "4"], &[]);
+    assert_eq!(severities(&again.rows), should);
+
+    // The files read again have the way of the app, which is not theirs.
+    let right = b_is_wrong(&["1", "2", "5", "6", "7", "8"], &[]);
+    let wrong = b_is_wrong(&[], &[IN_A_TEST, "4"]);
+    let unchanged = ["1", "2", "5", "6", "7", "8"];
+    let after = rescan(&right, Some(&wrong), &unchanged, &[IN_A_TEST, "4"], true);
+    assert_eq!(severities(&after.rows), should, "{:?}", after.texts());
+
+    // The rule names another severity today.
+    before = b_is_wrong(&["1", "2", "3"], &[IN_A_TEST]);
+    before.wrong_way_severity = Some("medium".to_string());
+    let mut kept = rated(rows_of(&before));
+    let mut prior = ScanManifest::default();
+    prior.conventions.insert(REPO.to_string(), vec![before]);
+    let there = files(&["1", "2", "3", IN_A_TEST, "new"]);
+    let part = Partition {
+        changed: files(&["new"]),
+        unchanged_count: 4,
+        ..Partition::default()
+    };
+    let ways = EarlierWays::of(Some(&prior), REPO, &there, &part).unwrap();
+    let rows = Rows {
+        fresh: &mut Vec::new(),
+        kept: &mut kept,
+        about_the_repo: &mut Vec::new(),
+    };
+    ways.join(
+        Some(&the_rule(false)),
+        vec![b_is_wrong(&["new"], &[])],
+        rows,
+    );
+    assert_eq!(severities(&kept), [of(IN_A_TEST, "low", true)]);
 }

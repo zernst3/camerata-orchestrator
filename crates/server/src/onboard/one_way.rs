@@ -12,8 +12,9 @@
 //!   is left of them;
 //! - the way most of the code followed stays while two thirds of all counted places follow it. The
 //!   places of another way in the files read again then depart from it;
-//! - where they do not any more, the rule has no single way. A rescan never makes another way the
-//!   way of the repository;
+//! - where they do not any more, a rule with a correct answer of its own goes by the project's choice
+//!   or its default, as in a full inspection, and any other rule has no single way. A rescan never
+//!   makes another way the way of the repository, unless it is the only one left;
 //! - "consistently" and "zero violations" are never said beside a row of the same rule that shows
 //!   something else;
 //! - a count that can be too high is given as the earlier inspection's, never as "n of m";
@@ -34,6 +35,7 @@ use crate::scan_cache::{Partition, ScanManifest};
 
 mod chosen;
 mod counts;
+mod departures;
 mod named_files;
 mod words;
 mod wrong_ways;
@@ -297,6 +299,7 @@ impl EarlierWays {
         if on_record && all.assessed_places == Some(0) {
             // Every counted place is gone: nothing is known of the way, and the ledger says so.
             rows.drop_ways(rule, |_| true);
+            wrong_ways::drop_rows_of_mended_ways(&all, rows);
             return None;
         }
         if had_no_single_way && on_record && counts::one_way_is_left(&mut all) {
@@ -311,19 +314,28 @@ impl EarlierWays {
         // Two parts of the code that nobody counted, each with a way of its own.
         let parts_differ =
             earlier.read_again_only && all.assessed_places.is_none() && other_way_now();
-        let splits = !had_no_single_way && (follows_no_way_now(&all) || parts_differ);
+        let lost_its_way = !had_no_single_way && (follows_no_way_now(&all) || parts_differ);
+        let by_the_rule = |all: &mut RuleConvention| {
+            (on_record && counts::one_way_is_left(all))
+                || counts::goes_by_its_own_answer(all, corpus.and_then(|c| c.get_by_id(rule)))
+        };
+        let has_another_standard = lost_its_way && by_the_rule(&mut all);
+        let splits = lost_its_way && !has_another_standard;
         if splits {
             counts::has_no_standard(&mut all);
         }
+        if let Some(now) = now.as_ref().filter(|_| all.standard.option_id.is_some()) {
+            departures::of_the_files_read_again(corpus, &all, now, rows.fresh);
+        }
         // A way that is the rule's own defect is no measure for a place.
-        if conventions::usable_standard(&all).is_some() {
-            if let Some(now) = &now {
-                depart_from_the_way_of_the_repository(corpus, &all, now, rows.fresh);
-            }
-        } else {
+        if conventions::usable_standard(&all).is_none() {
             for f in rows.all_mut().filter(|f| is_of(f, rule)) {
                 words::say_no_single_way(f, &all);
             }
+        }
+        if has_another_standard {
+            let way_before = earlier.standard.option_id.as_deref();
+            departures::of_the_files_that_stayed(corpus, &all, &earlier, way_before, rows);
         }
         let halves = wrong_ways::Halves {
             before: Self::record(&self.before, rule),
@@ -350,6 +362,9 @@ impl EarlierWays {
         } else if rows.speak_against(&all) {
             // As a full inspection: the rows of the places say which way the code follows.
             rows.drop_ways(rule, |_| true);
+        } else if has_another_standard && counts::is_a_mix_of_accepted_ways(&all, corpus) {
+            rows.drop_ways(rule, |_| true);
+            rows.fresh.push(words::no_single_way_row(&earlier, &all));
         } else {
             self.one_followed_way(rule, &all, on_record, rows);
         }
@@ -435,45 +450,6 @@ impl EarlierWays {
             ..c
         })
     }
-}
-
-/// Make the departure rows of the files read again for the way of the whole repository (`all`),
-/// where their own count (`now`) said another one.
-fn depart_from_the_way_of_the_repository(
-    corpus: Option<&RuleSet>,
-    all: &RuleConvention,
-    now: &RuleConvention,
-    fresh: &mut Vec<Finding>,
-) {
-    let same = now.standard.option_id == all.standard.option_id
-        && now.standard.source == all.standard.source;
-    if same {
-        return;
-    }
-    let mut part = RuleConvention {
-        standard: all.standard.clone(),
-        judged_option_id: all.judged_option_id.clone(),
-        default_option_id: all.default_option_id.clone(),
-        ..now.clone()
-    };
-    for o in &all.options {
-        if !part.options.iter().any(|p| p.option_id == o.option_id) {
-            part.options.push(camerata_api_types::audit::OptionCensus {
-                count: Some(0),
-                places: Vec::new(),
-                ..o.clone()
-            });
-        }
-    }
-    fresh.retain(|f| !(is_of(f, &all.rule_id) && conventions::is_engine_departure(f)));
-    let rule = corpus.and_then(|c| c.get_by_id(&all.rule_id));
-    let is_choice = rule.is_some_and(crate::choice_rules::is_choice);
-    let title = rule.map_or("", |r| r.title.as_str());
-    let mut made = conventions::departure_rows(&part, fresh);
-    made.retain(|f| !(is_choice && conventions::only_differs_from_default(&part, f)));
-    let held = conventions::held_place_rows(&part, fresh, title);
-    fresh.extend(made);
-    fresh.extend(held.into_iter().map(|(_, f)| f));
 }
 
 #[cfg(test)]
