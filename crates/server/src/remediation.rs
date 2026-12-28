@@ -989,7 +989,7 @@ fn only_asks_about_earlier(f: &Finding) -> bool {
 /// fix. A finding in a repository the retest did not cover is neither resolved nor open. When
 /// the retest's AI review did not finish, an absent semantic-tier finding is not rechecked
 /// rather than resolved. A finding that the retest only asks about ([`only_asks_about_earlier`]),
-/// at its place, in another file or on a line written anew, is not rechecked either. `made_from` are the
+/// wherever the question stands now, is not rechecked either. `made_from` are the
 /// findings of the inspection that the unit was made from, or none when it is not saved any more.
 pub(crate) fn retest_verdict(
     source: &FindingsSource,
@@ -997,6 +997,7 @@ pub(crate) fn retest_verdict(
     report: &ScanReport,
     covered_repos: &[String],
 ) -> Verdict {
+    use crate::app_server::earlier::asks_about;
     let mut verdict = Verdict {
         ai_incomplete: ai_review_incomplete(report),
         ..Verdict::default()
@@ -1028,26 +1029,34 @@ pub(crate) fn retest_verdict(
                 && o.path == path
         })
     };
-    // Whether the inspection of the unit had the difference of the question `f` at this line of the file.
-    let is_known = |f: &Finding| {
-        let quoted = fingerprint(&f.rule_id, &f.snippet);
-        made_from.iter().any(|o| {
-            o.repo.eq_ignore_ascii_case(&f.repo)
-                && o.path == f.path
-                && camerata_rules::merged_ids::same_rule(&o.rule_id, &f.rule_id)
-                && fingerprint(&f.rule_id, &o.snippet) == quoted
-        })
+    let is_own = |o: &Finding, sf: &SourceFinding| {
+        o.repo.eq_ignore_ascii_case(&sf.repo)
+            && o.path == sf.path
+            && camerata_rules::merged_ids::same_rule(&o.rule_id, &sf.rule_id)
+            && fingerprint(&sf.rule_id, &o.snippet) == sf.fingerprint
     };
-    // The question about `sf`, or one on another line of its file that is about none of the others.
-    // What the words of a line show doesn't decide: an address can be put together from parts.
+    // Whether `f` is the question about `sf`. It holds the words of the row that it comes from, and the
+    // inspection of the unit says which one that is. The line where it stands can be another's. One
+    // problem with several places has a row for each, all in the same words: the file tells them apart.
+    // When that inspection doesn't know the question or the finding, any one in the file can be about it.
     let is_asked = |sf: &SourceFinding| {
+        let is_known = made_from.iter().any(|o| is_own(o, sf));
         questions.iter().any(|f| {
-            f.repo.eq_ignore_ascii_case(&sf.repo)
-                && (matches_rule(f, sf)
-                    || f.path == sf.path
-                        && camerata_rules::merged_ids::same_rule(&f.rule_id, &sf.rule_id)
-                        && !is_known(f)
-                        && !source.findings.iter().any(|o| matches_rule(f, o)))
+            if !f.repo.eq_ignore_ascii_case(&sf.repo) {
+                return false;
+            }
+            let from: Vec<&Finding> = made_from.iter().filter(|o| asks_about(f, o)).collect();
+            let is_here = from.iter().any(|o| o.path == f.path);
+            matches_rule(f, sf)
+                || match is_known && !from.is_empty() {
+                    false => {
+                        f.path == sf.path
+                            && camerata_rules::merged_ids::same_rule(&f.rule_id, &sf.rule_id)
+                    }
+                    true => from
+                        .iter()
+                        .any(|o| is_own(o, sf) && (o.path == f.path || !is_here)),
+                }
         })
     };
     for sf in &source.findings {
@@ -1468,8 +1477,17 @@ mod tests {
         };
         use crate::ai_audit::agent_finder::run::compare::PIECE;
         use crate::app_server::{earlier::UNSURE_WHY, stage::RULE};
-        let asked = |path: &str, line: &str| {
+        let found = |path: &str, line: &str, called: &str| {
             let mut f = finding(RULE, path, 7, line);
+            f.detail = format!("The app calls `{called}`. It is not there.");
+            f
+        };
+        let made_from = [
+            found("src/api.ts", "post(a)", "POST /a"),
+            found("src/api.ts", "post(b)", "POST /b"),
+        ];
+        let asked = |path: &str, line: &str, called: &str| {
+            let mut f = found(path, line, called);
             for (name, value) in [
                 (FINDER_PIECE_CAPTURE, PIECE),
                 (FINDER_UNSURE_WHY_CAPTURE, UNSURE_WHY),
@@ -1482,7 +1500,8 @@ mod tests {
         let other = sf(RULE, "src/api.ts", 9, "post(b)");
         let of = |unit: &[&SourceFinding], rows: Vec<Finding>| {
             let source = source_with(unit.iter().map(|&f| f.clone()).collect(), &[RULE]);
-            let v = retest_verdict(&source, &[], &report_with(rows), &["acme/api".to_string()]);
+            let report = report_with(rows);
+            let v = retest_verdict(&source, &made_from, &report, &["acme/api".to_string()]);
             assert!(v.moved.is_empty(), "{:?}", v.moved);
             (v.resolved, v.still_open, v.not_rechecked)
         };
@@ -1492,15 +1511,24 @@ mod tests {
             ("src/api.ts", "post(a)"),
             ("src/api.ts", "post(a, {})"),
             ("src/calls.ts", "post(a)"),
+            ("src/calls.ts", "post(a, {})"),
+            // At the line of the other call.
+            ("src/api.ts", "post(b)"),
         ] {
-            let got = of(&[&call], vec![asked(path, line)]);
+            let got = of(&[&call], vec![asked(path, line, "POST /a")]);
             assert_eq!(got, (none(), none(), fp(&call)), "{path} {line}");
         }
-        let got = of(&[&call, &other], vec![asked("src/api.ts", "post(b)")]);
+        let got = of(
+            &[&call, &other],
+            vec![asked("src/api.ts", "post(b)", "POST /b")],
+        );
         assert_eq!(got, (fp(&call), none(), fp(&other)));
         // The retest found it itself: that is no question.
-        let found = finding(RULE, "src/api.ts", 7, "post(a)");
-        let got = of(&[&call], vec![found, asked("src/calls.ts", "post(a)")]);
+        let again = found("src/api.ts", "post(a)", "POST /a");
+        let got = of(
+            &[&call],
+            vec![again, asked("src/calls.ts", "post(a)", "POST /a")],
+        );
         assert_eq!(got, (none(), fp(&call), none()));
     }
 

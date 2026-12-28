@@ -28,18 +28,18 @@ const SERVER: &str = "app.get(\"/api/orders\", list);\n";
 const SAYS: &str = "The app calls an address the server does not have";
 const ASKS: &str = "The app may call an address the server does not have";
 
-fn agent() -> Arc<StandIn> {
+pub(super) fn agent() -> Arc<StandIn> {
     Arc::new(StandIn::default().and_listing_both_ends())
 }
 
 /// The rows of the comparison.
-fn rows(report: &ScanReport) -> Vec<&Finding> {
+pub(super) fn rows(report: &ScanReport) -> Vec<&Finding> {
     let rows = report.findings.iter();
     rows.filter(|f| f.rule_id == RULE).collect()
 }
 
 /// The file, the line, the title and whether it waits for a person.
-fn told(report: &ScanReport) -> Vec<(&str, usize, &str, bool)> {
+pub(super) fn told(report: &ScanReport) -> Vec<(&str, usize, &str, bool)> {
     let rows = rows(report).into_iter();
     rows.map(|f| {
         let title = title_and_explanation(f).0;
@@ -121,7 +121,7 @@ async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
 
 /// Let the reviewer of the groups answer. When it doesn't, the review has a failed part, and a unit
 /// reads "not rechecked" for each finding that is not there.
-fn let_the_groups_be_read(rig: &Rig) {
+pub(super) fn let_the_groups_be_read(rig: &Rig) {
     rig.answer(
         "'Rule group node: '",
         &serde_json::json!({
