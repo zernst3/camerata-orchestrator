@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::rescan_judgment_tests::*;
 use super::rescan_not_read_tests::cells_of;
 use super::rescan_one_story_tests::*;
+use super::rescan_stopped_tests::a_unit_of;
 use super::rescan_tests::{inspect_in_full, rig, Rig};
 use crate::ai_audit::agent_finder::run::with_agent_override;
 use crate::ai_audit::title_and_explanation;
@@ -141,4 +142,37 @@ async fn a_difference_whose_call_is_gone_is_not_asked_about() {
     std::fs::remove_file(rig.fx.checkout.join("src/api.ts")).unwrap();
     let after = rescan_of(&rig, "src/more.ts", "export const a = 1;\n").await;
     assert_eq!(told(&after), []);
+}
+
+/// A unit made of such a row. The rescan only asks about it, so the unit says that nobody looked:
+/// when the server got the address, which is the fix, and when the call is still there in other words
+/// or in another file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_unit_does_not_claim_what_the_rescan_only_asks() {
+    let mended = format!("{SERVER}app.post(\"/api/orders/remind\", remind);\n");
+    let other_words = APP.replace("/api/orders/remind\")", "/api/orders/remind\", {})");
+    for (path, text, is_moved) in [
+        ("src/server.js", mended.as_str(), false),
+        ("src/api.ts", other_words.as_str(), false),
+        ("src/calls.ts", APP, true),
+    ] {
+        let rig = inspected().await;
+        let (state, project) = (&rig.fx.state, &rig.fx.project_id);
+        let base = state.inspections.latest(project).unwrap();
+        let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
+        if is_moved {
+            std::fs::remove_file(rig.fx.checkout.join("src/api.ts")).unwrap();
+        }
+        let after = rescan_of(&rig, path, text).await;
+        assert_eq!(told(&after)[0].2, ASKS);
+        let result = state.uow.get(&unit).unwrap().retests.remove(0);
+        let counts = (
+            result.resolved.len(),
+            result.still_open.len(),
+            result.not_rechecked.len(),
+            result.moved.len(),
+        );
+        assert_eq!(counts, (0, 0, 1, 0), "{path}: {result:?}");
+    }
 }

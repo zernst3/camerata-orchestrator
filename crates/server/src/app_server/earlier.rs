@@ -28,7 +28,8 @@ const FOUND_THEN: &str = "An earlier inspection compared the app with its server
 const NOT_AGAIN: &str =
     "This inspection read only the files that changed and did not compare these \
                          two places again. Check whether it is still so, or run a full inspection.";
-const UNSURE_WHY: &str = "An earlier inspection found it, and this one read only the files that \
+pub(crate) const UNSURE_WHY: &str =
+    "An earlier inspection found it, and this one read only the files that \
                           changed. It did not compare the app with its server here again.";
 
 /// The earlier rows of one repository, with its files as they are now.

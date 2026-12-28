@@ -14689,6 +14689,9 @@ read as clean.
   that a row of a check took in, and a rescan carries them on. The diagnostic bundle leaves them out.
 - **A repository with no readable file** records every rule of the AI review as not run
   (`scan_ledger::NO_READABLE_FILE_REASON`).
+- **The unit of a difference between the app and its server** (`remediation::retest_verdict`). A rescan
+  only asks whether such an earlier difference is still so. The unit then says "not rechecked", neither
+  "still present" nor "gone", also when the call stands in another file or on a line written anew.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 
