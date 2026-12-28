@@ -187,6 +187,23 @@ impl Mounted {
         self.send_key(region, pressed, false, Modifiers::empty());
     }
 
+    /// Press `pressed` in the most recently drawn field marked `mark`.
+    pub(crate) fn press_in(&self, mark: &str, pressed: Key) {
+        let id = {
+            let marks = self.marks.borrow();
+            let all = self.listeners.borrow();
+            let mut fields = all
+                .iter()
+                .rev()
+                .filter(|(n, id)| n == "keydown" && marks.get(id).is_some_and(|m| m == mark));
+            let field = fields.next();
+            field
+                .unwrap_or_else(|| panic!("no field {mark}: {marks:?}"))
+                .1
+        };
+        self.press_key(id, pressed);
+    }
+
     /// The same with Shift held down.
     pub(crate) fn press_shift_and(&self, region: ElementId, pressed: Key) {
         self.send_key(region, pressed, false, Modifiers::SHIFT);

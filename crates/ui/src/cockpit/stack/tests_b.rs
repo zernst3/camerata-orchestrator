@@ -499,7 +499,7 @@ pub(super) fn shaped(line: usize, snippet: &str) -> FindingView {
 }
 
 /// The same, as a deviation (so a bulk-bar group and a stack exist for it).
-fn shaped_deviation(line: usize, snippet: &str) -> FindingView {
+pub(super) fn shaped_deviation(line: usize, snippet: &str) -> FindingView {
     let mut f = deviation(line);
     f.snippet = snippet.to_string();
     keyed_by_line(f)

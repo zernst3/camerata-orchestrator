@@ -84,6 +84,9 @@ pub(in crate::cockpit) fn CodeViewer(
     #[props(default)] on_prompt_reason: Callback<String>,
     #[props(default)] on_prompt_commit: Callback<()>,
     #[props(default)] on_prompt_cancel: Callback<()>,
+    /// Esc in the reason prompt: it closes and keeps its text.
+    #[props(default)]
+    on_prompt_esc: Callback<()>,
     #[props(default)] on_mark: Callback<String>,
     #[props(default)] on_line: Callback<usize>,
     #[props(default)] on_open_modal: Callback<()>,
@@ -304,7 +307,7 @@ pub(in crate::cockpit) fn CodeViewer(
                                 // viewer's handler, and `viewer_command` refuses them anyway.
                                 e.stop_propagation();
                                 match e.key() {
-                                    Key::Escape => on_prompt_cancel.call(()),
+                                    Key::Escape => on_prompt_esc.call(()),
                                     Key::Enter if !e.modifiers().contains(Modifiers::SHIFT) => {
                                         e.prevent_default();
                                         on_prompt_commit.call(());
@@ -397,7 +400,7 @@ pub(in crate::cockpit) fn CodeViewer(
                     } else if focus == ViewerFocus::RuleHub {
                         "The Rule Hub is open. Esc closes it and returns here."
                     } else {
-                        "Keys are off while you type. Enter commits, Esc cancels."
+                        "Keys are off while you type. Enter commits, Esc closes."
                     }
                 }
             }

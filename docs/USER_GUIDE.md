@@ -1359,7 +1359,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      between 1 MB and 4 MB are loaded 800 lines at a time and the next page loads as the operator scrolls.
    - **Deciding without leaving the code.** `C`, `T`, `I` and `F` do exactly what they do in the pane:
      `C` and `T` apply at once with the five-second Undo (shown at the bottom of the viewer), and `I`
-     and `F` ask for a reason first (Enter commits, Esc cancels and a blank reason is refused). After
+     and `F` ask for a reason first (Enter commits, Esc closes it and keeps your text, and a blank reason is refused). After
      a decision the viewer moves to the next undecided finding in the same file, and when the file is
      finished to the next row of the Queue.
    - **One cursor.** The viewer does not keep its own current finding. Moving in the viewer moves the
@@ -1467,7 +1467,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | `Space` | Check or uncheck the focused card |
    | `C` | Confirm the checked cards (applied at once) |
    | `T` | Save the checked cards as tech debt (applied at once) |
-   | `F` `I` | False positive, ignore: ONE reason prompt for all the checked cards (Enter commits, Esc cancels, a blank reason is refused and the prompt stays open) |
+   | `F` `I` | False positive, ignore: ONE reason prompt for all the checked cards (Enter commits, Esc closes it and keeps your text, a blank reason is refused and the prompt stays open) |
    | `Enter` | Open the focused card in the code viewer; `Esc` there comes back to the stack on the same card |
    | `>` `<` | Next or previous page (see below) |
    | `Esc` | Close the stack and go back to where it was opened from (the detail pane, or the header's button), with the Queue's cursor on the card the operator was on |
@@ -1874,6 +1874,14 @@ home, and come back: the rules you ticked, the options you picked, your decision
 and what you typed for the client package are there. A rule you added or removed on the **Rules**
 screen meanwhile is ticked or unticked here too.
 
+**The table and half a reason stay too.** The search, the filters, the open groups, the row you were
+on and the scroll are as you left them. A reason you began to type is kept without asking: when you
+leave the screen, and when you close the prompt with Esc. Open the same decision on the same place
+again and your text is there, also in the next inspection when that place still has a finding. **Cancel** throws it away, and so
+does saving the decision. A reason for several findings comes back only for exactly the same ones. If the place is
+gone from the new inspection, open the earlier one: it lists what you began to type there, with a
+**Copy** button. These texts are kept until you close the app.
+
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
 asked where to save the package when it is ready. If it is refused, a message says so and the reasons
@@ -2116,7 +2124,7 @@ and unsure rows on the screen. If one is not, the first press decides nothing: i
 **Critical first** show no groups, so a group is decided in the order **Area first** only. Pressing one first reads the sites ("Reading the
 sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) and asks for a
 **reason**. A group decision always needs a reason, Confirm included ("A group decision needs a
-reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
+reason."). Commit with **Commit →** or Enter, throw it away with **Cancel** or close it with Esc. What a batch leaves out:
 
 - **Outliers** are left out unless the operator ticks them first (the checkbox on the row, or Space
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
@@ -6365,7 +6373,7 @@ Rules that hold everywhere:
 | Engine Check, "What was wrong?" | `Up` `Down` then `Enter` | Pick by cursor |
 | Engine Check, correction form | `Enter` / `Esc` | Commit the correction / leave it uncorrected |
 | Settings, a number field | `Enter` / `Esc` | Apply or save / put the field back to what is saved |
-| Any reason prompt | `Enter` / `Esc` | Commit / cancel (a blank reason is refused) |
+| Any reason prompt | `Enter` / `Esc` | Commit / close and keep the text (a blank reason is refused) |
 | In-app assistant | `Enter` / `Shift+Enter` | Send / new line |
 | Guided inspection | `Esc` | Exit the walkthrough (not while typing or while a dialog is open) |
 | Any text field (macOS) | `Cmd+C` `Cmd+X` `Cmd+V` `Cmd+A` `Cmd+Z` | Copy, cut, paste, select all, undo (the Edit menu; paste goes through a clipboard bridge) |

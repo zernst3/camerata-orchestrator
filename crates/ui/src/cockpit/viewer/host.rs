@@ -505,6 +505,13 @@ pub(in crate::cockpit) fn CodeViewerHost(
     let mut goto_error = use_signal(|| Option::<String>::None);
     let mut prompt = use_signal(|| Option::<TriageState>::None);
     let mut prompt_reason = use_signal(String::new);
+    // What is typed for this finding stays when the prompt, the viewer or the page goes.
+    let texts = crate::cockpit::kept_texts::use_texts(&project_id);
+    let text_of = {
+        let key = key.clone();
+        move |state: TriageState| TextOf::decision(key.clone(), state)
+    };
+    let text_place = format!("{}:{}", finding.path, finding.line);
     let mut around = use_signal(|| Option::<usize>::None);
     // The debounce for paging a windowed file; neither is read in render.
     let mut page_target = use_signal(|| Option::<usize>::None);
@@ -1005,18 +1012,23 @@ pub(in crate::cockpit) fn CodeViewerHost(
         }
     });
 
-    // CANCEL THE VIEWER'S REASON PROMPT: Esc, and an undo. An undo moves the Queue's cursor to the
+    // CLOSE THE VIEWER'S REASON PROMPT: Cancel, Esc, and an undo. Only Cancel ends its text. An undo moves the Queue's cursor to the
     // restored row, and a prompt left open (possibly pre-filled by decision memory) would then be
     // one Enter from writing its reason onto whichever finding the viewer ends up on. One helper
     // so the two cannot differ.
-    let cancel_prompt = use_callback(move |()| {
-        prompt.set(None);
-        prompt_reason.set(String::new());
-        focus_viewer();
+    let close_prompt = use_callback({
+        let text_of = text_of.clone();
+        move |how: Closed| {
+            let of = (*prompt.peek()).map(&text_of);
+            texts.closed(how, of);
+            prompt.set(None);
+            prompt_reason.set(String::new());
+            focus_viewer();
+        }
     });
     let undo_here = use_callback(move |()| {
         if prompt.peek().is_some() {
-            cancel_prompt.call(());
+            close_prompt.call(Closed::ByEsc);
         }
         on_undo.call(());
     });
@@ -1026,6 +1038,7 @@ pub(in crate::cockpit) fn CodeViewerHost(
         let finding = finding.clone();
         let all_for_keys = all_findings.clone();
         let loaded_view = loaded_view.clone();
+        let text_of = text_of.clone();
         move |(k, m): (String, KeyMods)| {
             let focus = viewer_focus(OpenSurfaces {
                 reason_prompt: prompt.peek().is_some(),
@@ -1086,7 +1099,8 @@ pub(in crate::cockpit) fn CodeViewerHost(
                     // Enter, and what is stored is whatever the field holds then.
                     let prior = prior_decisions(&all_for_keys, &dispositions.peek(), &finding);
                     prompt.set(Some(state));
-                    prompt_reason.set(prefill_reason(prior.as_ref(), state));
+                    let filled_in = prefill_reason(prior.as_ref(), state);
+                    prompt_reason.set(texts.reason_or(&text_of(state), filled_in));
                 }
                 ViewerCommand::MoveRow(dir) => {
                     let next = cursor.peek().moved(&visible_keys.peek(), dir);
@@ -1465,7 +1479,16 @@ pub(in crate::cockpit) fn CodeViewerHost(
             on_popover_goto: Callback::new(move |target: String| {
                 goto_finding.call(target);
             }),
-            on_prompt_reason: Callback::new(move |v: String| prompt_reason.set(v)),
+            on_prompt_reason: Callback::new({
+                let text_of = text_of.clone();
+                move |v: String| {
+                    if let Some(state) = *prompt.peek() {
+                        let typed = HalfTyped::reason(v.clone());
+                        texts.note(text_of(state), typed, &text_place);
+                    }
+                    prompt_reason.set(v);
+                }
+            }),
             on_prompt_commit: Callback::new(move |()| {
                 if let Some(state) = *prompt.peek() {
                     dispose.call((
@@ -1475,7 +1498,8 @@ pub(in crate::cockpit) fn CodeViewerHost(
                     ));
                 }
             }),
-            on_prompt_cancel: cancel_prompt,
+            on_prompt_cancel: move |()| close_prompt.call(Closed::ByCancel),
+            on_prompt_esc: move |()| close_prompt.call(Closed::ByEsc),
             on_mark: Callback::new(move |t: String| {
                 guard.chosen();
                 goto_finding.call(t);

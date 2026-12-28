@@ -11,13 +11,16 @@
 //! - [`ReviewPage`]: what is above and beside the table of an inspection (its settings, the
 //!   Engine Check sample), between the review shell and the table.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::ReviewShellView;
 use camerata_api_types::review_view::{QueueRow, QueueView, TreeView};
 use camerata_ui::review_io::WaitingDecisions;
+use camerata_ui_core::edits::{DetailMode, DetailUndo};
+use camerata_ui_core::engine_check::Phase;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
 use camerata_ui_core::queue::{
     budget_line, has_needed_me_box, needed_me_checked, needed_me_enabled, needed_places_line,
@@ -28,9 +31,10 @@ use camerata_ui_core::tree::batch::TreeUndo;
 use camerata_ui_core::tree::facets::TableTotals;
 use camerata_ui_core::tree::jump::JumpOrigin;
 use camerata_ui_core::tree::left_open::{LastLook, LeftOpen};
-use camerata_ui_core::tree::state::TreeState;
+use camerata_ui_core::tree::state::{TreeRef, TreeState};
 use camerata_ui_core::tree::views::ViewState;
 use camerata_ui_core::triage::KindSurface;
+use dioxus::core::ScopeId;
 use dioxus::prelude::*;
 
 use super::scan::RuleHubRequest;
@@ -92,29 +96,45 @@ pub(crate) struct KeptTable {
     shell: Signal<Option<(String, ReviewShellView)>>,
     /// The project and inspection the state is of.
     of: Signal<Option<String>>,
+    /// The form open on a row (an edit, a merge, a finding of the reviewer's own) with what is
+    /// typed in it, its undo, and what was in hand when it opened.
+    pub form: Signal<DetailMode>,
+    pub form_undo: Signal<Option<DetailUndo>>,
+    pub form_of: Signal<Option<TreeRef>>,
+    /// The Engine Check card with half an answer: its row, and the step it is in.
+    pub card: Signal<Option<(String, Phase)>>,
 }
 
 impl KeptTable {
     /// For a component that is about to provide it, or a table that keeps its own.
     pub fn new() -> Self {
+        Self::new_in(dioxus::core::current_scope_id())
+    }
+
+    /// The same, for as long as `scope` is there.
+    fn new_in(scope: ScopeId) -> Self {
         Self {
-            tree: Signal::new(None),
-            state: Signal::new(TreeState::default()),
-            prompt: Signal::new(None),
-            undo: Signal::new(None),
-            kept_offer: Signal::new(None),
-            left_open: Signal::new(None),
-            last_look: Signal::new(None),
-            jump_origin: Signal::new(None),
-            saving: Signal::new(Saving::default()),
-            wants_keyboard: Signal::new(false),
-            mounted: Signal::new(false),
-            answered: Signal::new(None),
-            reads: Signal::new(0),
+            tree: Signal::new_in_scope(None, scope),
+            state: Signal::new_in_scope(TreeState::default(), scope),
+            prompt: Signal::new_in_scope(None, scope),
+            undo: Signal::new_in_scope(None, scope),
+            kept_offer: Signal::new_in_scope(None, scope),
+            left_open: Signal::new_in_scope(None, scope),
+            last_look: Signal::new_in_scope(None, scope),
+            jump_origin: Signal::new_in_scope(None, scope),
+            saving: Signal::new_in_scope(Saving::default(), scope),
+            wants_keyboard: Signal::new_in_scope(false, scope),
+            mounted: Signal::new_in_scope(false, scope),
+            answered: Signal::new_in_scope(None, scope),
+            reads: Signal::new_in_scope(0, scope),
             epoch: std::time::Instant::now(),
-            scroll: Signal::new((0.0, 0.0)),
-            shell: Signal::new(None),
-            of: Signal::new(None),
+            scroll: Signal::new_in_scope((0.0, 0.0), scope),
+            shell: Signal::new_in_scope(None, scope),
+            of: Signal::new_in_scope(None, scope),
+            form: Signal::new_in_scope(DetailMode::default(), scope),
+            form_undo: Signal::new_in_scope(None, scope),
+            form_of: Signal::new_in_scope(None, scope),
+            card: Signal::new_in_scope(None, scope),
         }
     }
 
@@ -163,6 +183,10 @@ impl KeptTable {
             self.saving.set(Saving::default());
             self.answered.set(None);
             self.scroll.set((0.0, 0.0));
+            self.form.set(DetailMode::default());
+            self.form_undo.set(None);
+            self.form_of.set(None);
+            self.card.set(None);
             self.of.set(Some(of.to_string()));
         }
         self.state.write().view.surface = surface;
@@ -183,6 +207,57 @@ impl KeptTable {
         };
         self.state.write().set_view(view);
     }
+}
+
+/// The table of every project and inspection that was open in this window (decision 6 of the
+/// navigation plan). They are above the page, so another screen or another inspection takes none
+/// of them away.
+#[derive(Clone)]
+pub(crate) struct KeptTables {
+    scope: ScopeId,
+    kept: Rc<RefCell<HashMap<String, KeptTable>>>,
+}
+
+impl Default for KeptTables {
+    fn default() -> Self {
+        Self {
+            scope: dioxus::core::current_scope_id(),
+            kept: Rc::default(),
+        }
+    }
+}
+
+impl KeptTables {
+    /// The table of `of`, a project and an inspection ([`shown_inspection`]).
+    pub fn of(&self, of: &str) -> KeptTable {
+        let mut kept = self.kept.borrow_mut();
+        *kept
+            .entry(of.to_string())
+            .or_insert_with(|| KeptTable::new_in(self.scope))
+    }
+
+    /// The inspection of `project` was set up anew: its next table starts afresh. The earlier
+    /// inspections keep theirs.
+    pub fn start_anew(&self, project: &str) {
+        self.kept
+            .borrow_mut()
+            .remove(&shown_inspection(project, None));
+    }
+}
+
+/// The name a table is kept under: the project and the inspection, `None` for the latest.
+pub(crate) fn shown_inspection(project_id: &str, inspection: Option<&str>) -> String {
+    format!("{project_id}\0{}", inspection.unwrap_or("latest"))
+}
+
+/// The table of `project`'s latest inspection for the page: the window's, or the page's own.
+pub(crate) fn use_latest_table(project: Option<&str>) -> KeptTable {
+    use_context_provider(|| match (try_consume_context::<KeptTables>(), project) {
+        (Some(all), Some(project)) if !project.is_empty() => {
+            all.of(&shown_inspection(project, None))
+        }
+        _ => KeptTable::new(),
+    })
 }
 
 /// What the review shell and its one table share on the Inspection page.

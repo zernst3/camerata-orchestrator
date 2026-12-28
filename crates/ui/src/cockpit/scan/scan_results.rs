@@ -461,7 +461,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     use_context_provider(|| kept.view_control());
     // The one table's search, filters, open groups, ticks, cursor and scroll: held here, so
     // another button and back finds the table as it was.
-    let kept_table = use_context_provider(super::one_table::KeptTable::new);
+    let kept_table = super::one_table::use_latest_table(project_here.peek().as_deref());
     // The old screens' Review button. The page has none, and this stays off there.
     let mut review_open = use_signal(|| false);
     let door = review_now.door;

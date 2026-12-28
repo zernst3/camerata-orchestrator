@@ -265,6 +265,10 @@ mod edited_text;
 #[path = "clickthrough/no_decision_lost.rs"]
 mod no_decision_lost;
 
+/// Story B4 of the navigation plan: the table and half a reason after another screen.
+#[path = "clickthrough/review_state_kept.rs"]
+mod review_state_kept;
+
 /// #559 with #1730: a client export is refused while a decision waits to be stored.
 #[path = "clickthrough/recheck_unsent.rs"]
 mod recheck_unsent;

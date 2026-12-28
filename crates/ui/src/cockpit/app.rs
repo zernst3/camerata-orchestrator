@@ -106,6 +106,8 @@ pub fn CockpitShell() -> Element {
     use_context_provider(crate::cockpit::scan::RunSessions::default);
     // What was decided, ticked and typed on the results of each project.
     use_context_provider(crate::cockpit::scan::ReviewSessions::default);
+    use_context_provider(crate::cockpit::kept_texts::TextSessions::default);
+    use_context_provider(crate::cockpit::one_table::KeptTables::default);
     // The exports go on too, and the texts typed for the next package stay.
     use_context_provider(crate::cockpit::scan::Exports::default);
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the

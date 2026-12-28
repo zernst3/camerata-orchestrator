@@ -890,7 +890,7 @@ mod kept_own {
                 on_prompt_reason: Callback::new(|_: String| {}),
                 on_prompt_text: Callback::new(|_: String| {}),
                 on_prompt_commit: Callback::new(|()| {}),
-                on_prompt_cancel: Callback::new(|()| {}),
+                on_prompt_cancel: Callback::new(|_| {}),
                 on_apply_kept: Callback::new(|id: String| APPLIED.with(|a| a.borrow_mut().push(id))),
             }
         }

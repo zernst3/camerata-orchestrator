@@ -620,7 +620,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                         if armed {
                             "Keys: C confirm \u{b7} I ignore \u{b7} T tech debt \u{b7} F false positive \u{b7} \u{2191}\u{2193} move \u{b7} O code \u{b7} B stack"
                         } else if prompt.is_some() {
-                            "Keys are off while you type a reason. Enter commits, Esc cancels."
+                            "Keys are off while you type a reason. Enter commits, Esc closes."
                         } else {
                             "Keys are off. Click this panel (or Tab into it) to arm C / I / T / F."
                         }

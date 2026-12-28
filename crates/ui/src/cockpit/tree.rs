@@ -34,6 +34,7 @@ use camerata_api_types::review_view::{SiteRow, TreeNodeView, SITES_PAGE_SIZE};
 use camerata_ui_core::decide_now::{MayDecide, NEXT_ROW_JUST_CAME};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::kept_text::{HalfTyped, TextOf};
 use camerata_ui_core::palette::PaletteAction;
 use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{
@@ -54,8 +55,9 @@ use camerata_ui_core::triage::{FocusMove, KeyMods, PaneCommand, PaneFocus, Triag
 use dioxus::prelude::*;
 
 use super::decide_guard::{is_held_to_decide, use_decide_guard};
+use super::kept_texts::{use_texts, Closed, ProjectTexts};
 use super::site_detail::code_bridge::use_code_bridge;
-use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
+use super::site_detail::{use_detail_in, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 use camerata_ui::review_source::ReviewSourceError;
 
@@ -187,6 +189,53 @@ impl TreePrompt {
         }
     }
 
+    /// What its text is for; `None` while there is no field.
+    fn text_of(&self) -> Option<TextOf> {
+        match self {
+            Self::Planning { .. } | Self::PlanFailed { .. } => None,
+            Self::Batch { state, plan, .. } => Some(TextOf::batch(plan, *state)),
+            Self::Summary { node, .. } => Some(TextOf::summary(node)),
+            Self::Why { node, field, .. } => Some(TextOf::why(node, *field)),
+            Self::Site { key, state, .. } => Some(TextOf::decision(key, *state)),
+        }
+    }
+
+    /// The same prompt with what was typed in it before and never stored.
+    fn with_kept(mut self, texts: ProjectTexts) -> Self {
+        let Some(typed) = self.text_of().and_then(|of| texts.typed(&of)) else {
+            return self;
+        };
+        match &mut self {
+            Self::Batch { reason, .. } | Self::Site { reason, .. } => *reason = typed.reason,
+            Self::Summary { text, reason, .. } | Self::Why { text, reason, .. } => {
+                *text = typed.text;
+                *reason = typed.reason;
+            }
+            Self::Planning { .. } | Self::PlanFailed { .. } => {}
+        }
+        self
+    }
+
+    /// Keep what is typed in it now; a prompt with nothing typed has no text.
+    fn keep_typed(&self, texts: ProjectTexts, index: &TreeIndex, state: &TreeState) {
+        let Some(of) = self.text_of() else {
+            return;
+        };
+        if self.is_untouched(index) {
+            texts.end(&of);
+            return;
+        }
+        let typed = match self {
+            Self::Summary { text, reason, .. } | Self::Why { text, reason, .. } => HalfTyped {
+                text: text.clone(),
+                reason: reason.clone(),
+            },
+            Self::Batch { reason, .. } | Self::Site { reason, .. } => HalfTyped::reason(reason),
+            Self::Planning { .. } | Self::PlanFailed { .. } => return,
+        };
+        texts.note(of, typed, &prompt_label(index, state, self));
+    }
+
     /// What a write from the prompt is about: the row of a site's, the node of every other.
     fn about(&self) -> &str {
         match self {
@@ -315,7 +364,7 @@ pub(crate) fn TreeScreen(
     #[props(default)] on_prompt_reason: Callback<String>,
     #[props(default)] on_prompt_text: Callback<String>,
     #[props(default)] on_prompt_commit: Callback<()>,
-    #[props(default)] on_prompt_cancel: Callback<()>,
+    #[props(default)] on_prompt_cancel: Callback<Closed>,
     #[props(default)] on_prompt_scope: Callback<bool>,
     #[props(default)] on_undo: Callback<()>,
     /// Apply the group decision with this id to the rows that kept their own decision.
@@ -636,7 +685,7 @@ fn NodeSide(
     on_prompt_reason: Callback<String>,
     on_prompt_text: Callback<String>,
     on_prompt_commit: Callback<()>,
-    on_prompt_cancel: Callback<()>,
+    on_prompt_cancel: Callback<Closed>,
     on_apply_kept: Callback<String>,
     /// The outliers of this group that the table shows, each a jump to its row (#1137).
     #[props(default)]
@@ -843,6 +892,7 @@ pub(crate) const GROUP_UNRESOLVED: &str = "node-unresolved";
 pub(crate) const PROMPT_TEXT: &str = "prompt-text";
 pub(crate) const PROMPT_REASON: &str = "prompt-reason";
 pub(crate) const PROMPT_COMMIT: &str = "prompt-commit";
+pub(crate) const PROMPT_CANCEL: &str = "prompt-cancel";
 
 /// The element ids of the apply buttons, so a test can press the real ones.
 pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
@@ -1028,7 +1078,7 @@ fn TreePromptView(
     on_reason: Callback<String>,
     on_text: Callback<String>,
     on_commit: Callback<()>,
-    on_cancel: Callback<()>,
+    on_cancel: Callback<Closed>,
     /// An answer to "What are you ruling out?": `true` is the whole place.
     #[props(default)]
     on_scope: Callback<bool>,
@@ -1040,7 +1090,7 @@ fn TreePromptView(
                     "Reading the sites to plan the batch: {thousands(read)} of {thousands(total)}."
                 }
                 div { class: "queue-prompt-actions",
-                    button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(()), "Cancel" }
+                    button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(Closed::ByCancel), "Cancel" }
                 }
             }
         },
@@ -1048,7 +1098,7 @@ fn TreePromptView(
             div { class: "queue-reason-prompt",
                 p { class: "batch-error", role: "alert", "{message}" }
                 div { class: "queue-prompt-actions",
-                    button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(()), "Close" }
+                    button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(Closed::ByCancel), "Close" }
                 }
             }
         },
@@ -1101,7 +1151,7 @@ fn TreePromptView(
                     onkeydown: move |e: KeyboardEvent| {
                         e.stop_propagation();
                         if e.key() == Key::Escape {
-                            on_cancel.call(());
+                            on_cancel.call(Closed::ByEsc);
                         }
                     },
                 }
@@ -1131,7 +1181,7 @@ fn TreePromptView(
                     onkeydown: move |e: KeyboardEvent| {
                         e.stop_propagation();
                         if e.key() == Key::Escape {
-                            on_cancel.call(());
+                            on_cancel.call(Closed::ByEsc);
                         }
                     },
                 }
@@ -1184,7 +1234,7 @@ fn MajorRows(rows: Vec<camerata_ui_core::tree::unshown::MajorRow>) -> Element {
     }
 }
 
-/// The reason field: pre-focused, Enter commits, Esc cancels, and a letter typed here is never
+/// The reason field: pre-focused, Enter commits, Esc closes and keeps the text, and a letter typed here is never
 /// read as a decision.
 #[component]
 fn ReasonField(
@@ -1192,7 +1242,7 @@ fn ReasonField(
     placeholder: String,
     on_reason: Callback<String>,
     on_commit: Callback<()>,
-    on_cancel: Callback<()>,
+    on_cancel: Callback<Closed>,
 ) -> Element {
     rsx! {
         textarea {
@@ -1210,7 +1260,7 @@ fn ReasonField(
             onkeydown: move |e: KeyboardEvent| {
                 e.stop_propagation();
                 match e.key() {
-                    Key::Escape => on_cancel.call(()),
+                    Key::Escape => on_cancel.call(Closed::ByEsc),
                     Key::Enter if !e.modifiers().contains(Modifiers::SHIFT) => {
                         e.prevent_default();
                         on_commit.call(());
@@ -1226,7 +1276,7 @@ fn ReasonField(
 fn PromptButtons(
     commit_disabled: bool,
     on_commit: Callback<()>,
-    on_cancel: Callback<()>,
+    on_cancel: Callback<Closed>,
 ) -> Element {
     rsx! {
         div { class: "queue-prompt-actions",
@@ -1237,7 +1287,12 @@ fn PromptButtons(
                 onclick: move |_| on_commit.call(()),
                 "Commit \u{2192}"
             }
-            button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(()), "Cancel" }
+            button {
+                class: "btn-edit-sm queue-prompt-cancel",
+                "data-control": PROMPT_CANCEL,
+                onclick: move |_| on_cancel.call(Closed::ByCancel),
+                "Cancel"
+            }
         }
     }
 }
@@ -1417,6 +1472,11 @@ pub(crate) fn TreeHost(
     let sample = page::use_sample(api.clone(), Some(refresh), page);
     let escalation = page::use_escalation(api.clone(), Some(refresh), page, state);
     let waiting = try_use_context::<super::one_table::Waiting>();
+    // Half a reason is kept above the page, by its place and not by its inspection (decision 6).
+    let texts = {
+        let project = try_use_context::<camerata_ui::review_io::ReviewProject>();
+        use_texts(&project.map(|p| p.0).unwrap_or_default())
+    };
     let page_writes = writes::PageWrites {
         kept,
         of,
@@ -1424,7 +1484,18 @@ pub(crate) fn TreeHost(
         toasts,
         review: review.clone(),
         waiting: waiting.clone(),
+        texts,
     };
+    let keep_typed = use_callback(move |()| {
+        if let Some(prompt) = prompt.peek().as_ref() {
+            prompt.keep_typed(texts, &index.peek(), &state.peek());
+        }
+    });
+    use_effect(move || {
+        if let Some(tree) = loaded_tree.read().as_ref() {
+            texts.typed_from_here_in(&tree.run_id);
+        }
+    });
     let has_rows = use_memo(move || !drawn.read().is_empty());
     page::use_kept_scroll(kept.scroll, has_rows);
     use_effect(move || {
@@ -1654,7 +1725,12 @@ pub(crate) fn TreeHost(
             }
         }
     });
-    let detail = use_detail(
+    let detail = use_detail_in(
+        super::site_detail::KeptForm {
+            mode: kept.form,
+            undo: kept.form_undo,
+            epoch,
+        },
         after_write,
         Callback::new(move |()| super::viewer::focus_unless_typing(TREE_REGION_ID)),
     )
@@ -1668,7 +1744,12 @@ pub(crate) fn TreeHost(
     let cursor_now = use_memo(move || state.read().in_hand(&drawn.read()).cloned());
     use_effect(move || {
         let in_hand = cursor_now();
-        detail.reset();
+        // Back from another screen it is the same one, with the form as it was left.
+        let mut form_of = kept.form_of;
+        if *form_of.peek() != in_hand {
+            form_of.set(in_hand.clone());
+            detail.reset();
+        }
         // The same for a decision's form, unless something is typed in it: that one stays, and says
         // what it is for.
         let left = prompt.peek().as_ref().is_some_and(|p| {
@@ -1985,6 +2066,9 @@ pub(crate) fn TreeHost(
                 if writes.here() {
                     saving.write().done(&key);
                 }
+                if answer.is_ok() {
+                    texts.end(&TextOf::decision(&key, st));
+                }
                 match answer {
                     Ok((decision, note)) if writes.here() => {
                         // The row says so now, and leaves a tab it is not under any more, so the
@@ -2055,6 +2139,20 @@ pub(crate) fn TreeHost(
                 if writes.here() {
                     for (_, key) in &with_rows {
                         saving.write().done(key);
+                    }
+                }
+                // The reason stays for the cards it was not stored on.
+                let all = with_rows.iter().map(|(_, key)| key.clone());
+                let of_all = TextOf::decisions(all.clone(), st, false);
+                if !done.decided_keys.is_empty() && texts.typed(&of_all).is_some() {
+                    texts.end(&of_all);
+                    let left: Vec<String> =
+                        all.filter(|key| !done.decided_keys.contains(key)).collect();
+                    if !left.is_empty() {
+                        let first = with_rows.iter().find(|(_, key)| left.contains(key));
+                        let place = row_place(first.and_then(|(row, _)| row.as_ref()));
+                        let of = TextOf::decisions(left, st, false);
+                        texts.note(of, HalfTyped::reason(&reason), &place);
                     }
                 }
                 // The checked cards are one decision event: its time is split across them.
@@ -2230,14 +2328,17 @@ pub(crate) fn TreeHost(
                     Err(message) => Err(message),
                 };
                 match planned {
-                    Ok(plan) => prompt.set(Some(TreePrompt::Batch {
-                        node,
-                        state: st,
-                        plan,
-                        reason: String::new(),
-                        error: None,
-                        ruling: None,
-                    })),
+                    Ok(plan) => prompt.set(Some(
+                        TreePrompt::Batch {
+                            node,
+                            state: st,
+                            plan,
+                            reason: String::new(),
+                            error: None,
+                            ruling: None,
+                        }
+                        .with_kept(texts),
+                    )),
                     Err(message) => prompt.set(Some(TreePrompt::PlanFailed { node, message })),
                 }
             });
@@ -2276,14 +2377,17 @@ pub(crate) fn TreeHost(
                 place,
                 &view,
             );
-            prompt.set(Some(TreePrompt::Batch {
-                node: plan.node.clone(),
-                state: st,
-                plan,
-                reason: String::new(),
-                error: None,
-                ruling,
-            }));
+            prompt.set(Some(
+                TreePrompt::Batch {
+                    node: plan.node.clone(),
+                    state: st,
+                    plan,
+                    reason: String::new(),
+                    error: None,
+                    ruling,
+                }
+                .with_kept(texts),
+            ));
         };
         // The rows of the place, to say how many of them the view hides. With every row shown
         // nothing is hidden, and nothing has to be read.
@@ -2383,6 +2487,9 @@ pub(crate) fn TreeHost(
                     let writes = page_writes.clone();
                     page_writes.run(async move {
                         let done = commit_batch_partial(&*api.writes, &plan, &reason, &run).await;
+                        if done.is_ok() {
+                            texts.end(&TextOf::batch(&plan, st));
+                        }
                         if !writes.here() {
                             writes.changed();
                             if let Err(failure) = done {
@@ -2505,6 +2612,7 @@ pub(crate) fn TreeHost(
                         let saved = commit_summary(&*api.writes, &view, &text, &reason, &run).await;
                         writes.text_saved(
                             &node,
+                            TextOf::summary(&node),
                             &view.label,
                             saved,
                             "Summary saved. It replaces the model's summary in the review and the exports.",
@@ -2540,6 +2648,7 @@ pub(crate) fn TreeHost(
                         writes
                             .text_saved(
                                 &node,
+                                TextOf::why(&node, field),
                                 &view.label,
                                 sent,
                                 "Saved. The client workbook reads your text.",
@@ -2591,13 +2700,16 @@ pub(crate) fn TreeHost(
             return;
         }
         if st.requires_reason() {
-            prompt.set(Some(TreePrompt::Site {
-                node,
-                key,
-                state: st,
-                reason: String::new(),
-                error: None,
-            }));
+            prompt.set(Some(
+                TreePrompt::Site {
+                    node,
+                    key,
+                    state: st,
+                    reason: String::new(),
+                    error: None,
+                }
+                .with_kept(texts),
+            ));
         } else {
             decide_site.call((yes, node, key, st, String::new()));
         }
@@ -2661,7 +2773,7 @@ pub(crate) fn TreeHost(
             }
             TreeCommand::EditSummary => {
                 if let Some(id) = group_in_hand.call(()) {
-                    open_summary(&idx, &id, prompt);
+                    open_summary(&idx, &id, prompt, texts);
                 }
             }
             TreeCommand::Detail(_) if *checking.peek() => {
@@ -3446,7 +3558,7 @@ pub(crate) fn TreeHost(
                 drop_the_jump.call(());
                 if let Some(id) = group_in_hand.call(()) {
                     let idx = index.peek().clone();
-                    open_summary(&idx, &id, prompt);
+                    open_summary(&idx, &id, prompt, texts);
                 }
             },
             on_edit_why: move |field: camerata_api_types::edits::EditField| {
@@ -3460,7 +3572,8 @@ pub(crate) fn TreeHost(
                             text: camerata_ui_core::tree::batch::why_text(view, field).to_string(),
                             reason: String::new(),
                             error: None,
-                        }));
+                        }
+                        .with_kept(texts)));
                     }
                 }
             },
@@ -3474,6 +3587,7 @@ pub(crate) fn TreeHost(
                 {
                     *reason = text;
                 }
+                keep_typed.call(());
             },
             on_prompt_text: move |text: String| {
                 if let Some(
@@ -3482,9 +3596,14 @@ pub(crate) fn TreeHost(
                 {
                     *t = text;
                 }
+                keep_typed.call(());
             },
             on_prompt_commit: move |()| commit.call(()),
             on_prompt_scope: move |whole_place: bool| {
+                // The text goes with the reviewer to the rows it is for now.
+                if let Some(of) = prompt.peek().as_ref().and_then(TreePrompt::text_of) {
+                    texts.end(&of);
+                }
                 if let Some(TreePrompt::Batch {
                     plan,
                     ruling: Some(r),
@@ -3493,8 +3612,13 @@ pub(crate) fn TreeHost(
                 {
                     r.pick(plan, whole_place);
                 }
+                keep_typed.call(());
             },
-            on_prompt_cancel: move |()| prompt.set(None),
+            on_prompt_cancel: move |how: Closed| {
+                let of = prompt.peek().as_ref().and_then(TreePrompt::text_of);
+                texts.closed(how, of);
+                prompt.set(None);
+            },
             on_undo,
         }
     }
@@ -3531,16 +3655,24 @@ fn open_timer_group(
     }
 }
 
-fn open_summary(index: &TreeIndex, node: &str, mut prompt: Signal<Option<TreePrompt>>) {
+fn open_summary(
+    index: &TreeIndex,
+    node: &str,
+    mut prompt: Signal<Option<TreePrompt>>,
+    texts: ProjectTexts,
+) {
     let Some(view) = index.node(node) else {
         return;
     };
-    prompt.set(Some(TreePrompt::Summary {
-        node: node.to_string(),
-        text: summary_text(view).to_string(),
-        reason: String::new(),
-        error: None,
-    }));
+    prompt.set(Some(
+        TreePrompt::Summary {
+            node: node.to_string(),
+            text: summary_text(view).to_string(),
+            reason: String::new(),
+            error: None,
+        }
+        .with_kept(texts),
+    ));
 }
 
 /// What a batch decision of `decision` at `node` would write. Reads every page of the node (500

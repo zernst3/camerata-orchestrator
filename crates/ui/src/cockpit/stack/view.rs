@@ -45,6 +45,9 @@ pub(in crate::cockpit) fn StackView(
     on_reason: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
+    /// Esc in the reason field: the prompt closes and keeps its text.
+    #[props(default)]
+    on_prompt_esc: Callback<()>,
 ) -> Element {
     let strip = key_strip();
     // One derivation for the keys, the claim test above and every mouse door: while a reason
@@ -219,6 +222,7 @@ pub(in crate::cockpit) fn StackView(
                         on_reason,
                         on_commit,
                         on_cancel,
+                        on_esc: on_prompt_esc,
                         input_id: STACK_REASON_ID.to_string(),
                     }
                 }

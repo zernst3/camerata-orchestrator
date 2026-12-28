@@ -15,10 +15,12 @@ use std::time::Duration;
 
 use camerata_ui::review_io::ReviewProject;
 use camerata_ui::review_source::{ReviewSource, ReviewSourceError};
+use camerata_ui_core::kept_text::TextOf;
 use camerata_ui_core::review_timer::RowRef;
 use camerata_ui_core::tree::after_decision::GroupSent;
 use dioxus::prelude::*;
 
+use super::super::kept_texts::ProjectTexts;
 use super::super::one_table::{KeptTable, Waiting};
 use super::super::review::ReviewHandle;
 use super::super::scan::DECISION_RETRY;
@@ -169,6 +171,7 @@ pub(super) struct PageWrites {
     pub toasts: Option<Signal<Vec<Toast>>>,
     pub review: Option<ReviewHandle>,
     pub waiting: Option<Waiting>,
+    pub texts: ProjectTexts,
 }
 
 impl PageWrites {
@@ -296,6 +299,7 @@ impl PageWrites {
     pub async fn text_saved(
         &self,
         node: &str,
+        of: TextOf,
         place: &str,
         saved: Result<(), ReviewSourceError>,
         done: &str,
@@ -307,6 +311,7 @@ impl PageWrites {
         }
         match saved {
             Ok(()) => {
+                self.texts.end(&of);
                 if self.here() {
                     self.close_prompt(node);
                 }

@@ -41,6 +41,9 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
     });
     let mut prompt = use_signal(|| Option::<ToolbarReasonPrompt>::None);
     let mut reason = use_signal(String::new);
+    // One reason for all the checked cards: it stays for exactly those when the prompt, the stack
+    // or the page goes.
+    let texts = crate::cockpit::kept_texts::use_texts(&link.project_id);
     let mut windows = use_signal(HashMap::<String, PaneContext>::new);
     // The pages whose code has been asked for, so a page visited twice is asked once.
     let mut asked = use_signal(HashSet::<usize>::new);
@@ -138,16 +141,18 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
         // card without a prior, or with a different one, leaves it empty. It is a starting text:
         // nothing is decided until the reviewer presses Enter, and what is stored is what the
         // field holds then.
-        reason.set(shared_prefill(
+        let filled_in = shared_prefill(
             &rows,
             &all_findings.peek(),
             &dispositions_sig.peek(),
             decided,
-        ));
-        prompt.set(Some(ToolbarReasonPrompt {
+        );
+        let asked = ToolbarReasonPrompt {
             state: decided,
             rows,
-        }));
+        };
+        reason.set(texts.reason_or(&text_of(&asked), filled_in));
+        prompt.set(Some(asked));
     };
     let mut toggle_cursor = move || {
         if !armed() {
@@ -207,7 +212,9 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
             focus_element(STACK_ID);
         }
     });
-    let on_cancel = Callback::new(move |()| {
+    let close_prompt = Callback::new(move |how: Closed| {
+        let of = prompt.peek().as_ref().map(text_of);
+        texts.closed(how, of);
         prompt.set(None);
         reason.set(String::new());
         focus_element(STACK_ID);
@@ -271,9 +278,30 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
             on_page: Callback::new(move |dir: FocusMove| turn_page(dir)),
             on_close: Callback::new(move |()| close()),
             on_undo: link.on_undo,
-            on_reason: Callback::new(move |r: String| reason.set(r)),
+            on_reason: Callback::new(move |r: String| {
+                if let Some(p) = prompt.peek().as_ref() {
+                    texts.note(text_of(p), HalfTyped::reason(r.clone()), &place_of(p));
+                }
+                reason.set(r);
+            }),
             on_commit,
-            on_cancel,
+            on_cancel: move |()| close_prompt.call(Closed::ByCancel),
+            on_prompt_esc: move |()| close_prompt.call(Closed::ByEsc),
         }
+    }
+}
+
+/// What the reason of `prompt` is for: its cards, and the decision.
+fn text_of(prompt: &ToolbarReasonPrompt) -> TextOf {
+    TextOf::decisions(prompt.rows.iter().map(finding_key), prompt.state, false)
+}
+
+/// Where that is, in words.
+fn place_of(prompt: &ToolbarReasonPrompt) -> String {
+    let first = prompt.rows.first();
+    let first = first.map_or_else(String::new, |f| format!("{}:{}", f.path, f.line));
+    match prompt.rows.len() {
+        0 | 1 => first,
+        n => format!("{first} and {} more", n - 1),
     }
 }

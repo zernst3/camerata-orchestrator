@@ -927,6 +927,9 @@ pub(in crate::cockpit) fn QueueReasonPrompt(
     on_reason: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
+    /// Esc in the field, where it does something else than **Cancel**.
+    #[props(default)]
+    on_esc: Option<Callback<()>>,
     /// The DOM id of the reason field, so a refused command can put the keyboard back in it. Each
     /// place that mounts the prompt gives its own, because the stacked view's prompt can be up
     /// while the Queue's is.
@@ -960,7 +963,7 @@ pub(in crate::cockpit) fn QueueReasonPrompt(
                     // not depend on where in the tree this happens to be mounted today.
                     e.stop_propagation();
                     match e.key() {
-                        Key::Escape => { on_cancel.call(()); }
+                        Key::Escape => on_esc.unwrap_or(on_cancel).call(()),
                         Key::Enter if !e.modifiers().contains(Modifiers::SHIFT) => {
                             e.prevent_default();
                             on_commit.call(());

@@ -849,7 +849,7 @@ pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     if armed {
         "Keys: \u{2191}\u{2193} move \u{b7} Enter open in the tree \u{b7} C I F T decide \u{b7} N needed me \u{b7} G go to the node \u{b7} S settings \u{b7} Shift \u{2193} show more"
     } else if prompt_open {
-        "Keys are off while you type. Enter commits, Esc cancels."
+        "Keys are off while you type. Enter commits, Esc closes."
     } else {
         "Keys are off. Click the queue (or Tab into it) to arm them."
     }

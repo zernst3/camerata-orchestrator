@@ -773,12 +773,26 @@ pub(crate) async fn commit_correction(
 /// waits for it, and a refusal is said wherever the reviewer is by then.
 fn write_card(
     card: &EngineCheckCard,
+    kept: Option<super::one_table::KeptTable>,
     write: impl std::future::Future<Output = Result<(), String>> + 'static,
     here: impl FnOnce(Result<(), String>) + 'static,
 ) {
     let left = super::tree::LeftBehind::here();
     let place = format!("Engine Check, {}", file_line(&card.site));
-    super::tree::run_to_the_end(write, here, move |answer| left.hear(&place, answer));
+    let key = card.site.site_key.clone();
+    super::tree::run_to_the_end(write, here, move |answer| {
+        // The form is still kept for the way back: one that was stored is not offered again.
+        if let Some(mut kept) = kept.filter(|_| answer.is_ok()) {
+            let same = kept
+                .card
+                .try_peek()
+                .is_ok_and(|c| c.as_ref().is_some_and(|c| c.0 == key));
+            if same {
+                kept.card.set(None);
+            }
+        }
+        left.hear(&place, answer);
+    });
 }
 
 /// The answer was not stored: the card stays and says why, so the one the table asked for meanwhile
@@ -831,6 +845,7 @@ pub(crate) fn EngineHost() -> Element {
     let page = try_use_context::<super::one_table::ReviewPage>();
     let control = try_use_context::<super::one_table::ViewControl>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let kept = try_use_context::<super::one_table::KeptTable>();
 
     let mut lane = use_signal(|| Option::<EngineCheckLane>::None);
     let mut error = use_signal(|| Option::<String>::None);
@@ -919,6 +934,37 @@ pub(crate) fn EngineHost() -> Element {
         }
     });
 
+    // Half an answer to a card is there again after another screen, on its card.
+    let mut back = use_signal(|| false);
+    use_effect(move || {
+        let (Some(mut kept), Some(l)) = (kept, lane.read().as_ref().map(|l| l.cards.clone()))
+        else {
+            return;
+        };
+        if !*back.peek() {
+            back.set(true);
+            let was = kept.card.peek().clone();
+            let at = was.and_then(|(key, phase)| {
+                let at = l.iter().position(|c| c.site.site_key == key)?;
+                Some((at, phase))
+            });
+            if let Some((at, phase)) = at {
+                let mut s = ls.write();
+                s.card = at;
+                s.phase = phase;
+            }
+        }
+        let now = {
+            let s = ls.read();
+            let half = s.phase != Phase::Viewing;
+            let card = l.get(s.card).filter(|_| half);
+            card.map(|c| (c.site.site_key.clone(), s.phase.clone()))
+        };
+        if *kept.card.peek() != now {
+            kept.card.set(now);
+        }
+    });
+
     let run_id = move || {
         lane.peek()
             .as_ref()
@@ -973,6 +1019,7 @@ pub(crate) fn EngineHost() -> Element {
             };
             write_card(
                 &card,
+                kept,
                 {
                     let key = card.site.site_key.clone();
                     async move { store_pending_no(&*writes, &key, error_kind).await }
@@ -1083,6 +1130,7 @@ pub(crate) fn EngineHost() -> Element {
             ls.write().busy = true;
             write_card(
                 &card,
+                kept,
                 async move {
                     let stored = writes.post_engine_verdict(&key, yes_request()).await;
                     stored.map(|_| ()).map_err(|e| e.message)
@@ -1175,6 +1223,7 @@ pub(crate) fn EngineHost() -> Element {
             let sent = sent.clone();
             write_card(
                 &card,
+                kept,
                 async move { commit_correction(&*writes, &correction, &corrected, &run, &sent).await },
                 move |stored| match stored {
                     Ok(()) => {

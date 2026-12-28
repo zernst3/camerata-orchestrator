@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use camerata_ui_core::decision_memory::shared_prefill;
+use camerata_ui_core::kept_text::{HalfTyped, TextOf};
 use camerata_ui_core::pane_context::{ContextTarget, PaneContext};
 use camerata_ui_core::stack::{
     stack_command, stack_focus, stack_keys_armed, StackFocus, StackOrigin, StackState,
@@ -47,6 +48,7 @@ use camerata_ui_core::viewer::{severity_class, ViewerCache};
 use dioxus::prelude::*;
 
 use super::decide_guard::is_held_to_decide;
+use super::kept_texts::Closed;
 use super::scan::{context_rows, QueueReasonPrompt, ToolbarReasonPrompt};
 use super::viewer::{dom_key, focus_element, follow_selected, ViewerUndoBar};
 
@@ -71,3 +73,5 @@ mod tests_b;
 mod tests_c;
 #[cfg(test)]
 mod tests_header;
+#[cfg(test)]
+mod tests_texts;

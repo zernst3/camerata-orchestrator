@@ -33,6 +33,7 @@ use crate::cockpit::stack::StackSlot;
 mod around;
 mod cards;
 mod in_hand;
+mod other_screens;
 mod palette;
 mod scroll;
 

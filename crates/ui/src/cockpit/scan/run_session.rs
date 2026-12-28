@@ -191,6 +191,7 @@ impl RunSession {
 pub(crate) struct KeptAbovePage {
     runs: Option<RunSessions>,
     reviews: Option<ReviewSessions>,
+    tables: Option<crate::cockpit::one_table::KeptTables>,
 }
 
 /// What the window keeps, for a control that sets an inspection up anew.
@@ -198,6 +199,7 @@ pub(crate) fn use_kept_above() -> KeptAbovePage {
     use_hook(|| KeptAbovePage {
         runs: try_consume_context(),
         reviews: try_consume_context(),
+        tables: try_consume_context(),
     })
 }
 
@@ -205,6 +207,9 @@ impl KeptAbovePage {
     /// The saved draft of `project` was thrown away, or the project itself: the next results start
     /// with nothing of the ones before. A run that goes on is still followed.
     pub(crate) fn start_anew(&self, project: &str) {
+        if let Some(tables) = &self.tables {
+            tables.start_anew(project);
+        }
         let project = ProjectId::new(project);
         if let Some(run) = self.runs.as_ref().and_then(|all| all.known(&project)) {
             run.start_anew();

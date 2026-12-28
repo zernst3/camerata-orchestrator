@@ -112,6 +112,7 @@ fn app() -> Element {
             move |r: RuleHubRequest| hub.set(Some(r))
         }),
     };
+    use_context_provider(crate::cockpit::kept_texts::TextSessions::default);
     let slot = use_context_provider(|| ViewerSlot(Signal::new(Some(link))));
     // What the results root does beside the hub.
     use_hub_focus_return(hub, Some(slot));
@@ -1284,4 +1285,71 @@ async fn a_key_held_down_or_pressed_twice_decides_one_finding() {
         settle(&mut vdom, &mut seen).await;
         assert_eq!(*probe.decisions.peek(), 2, "held {held}");
     }
+}
+
+/// What the open reason prompt holds.
+fn reason(vdom: &VirtualDom) -> Option<String> {
+    let page = html(vdom);
+    let field = page.split("pane-reason-input\"").nth(1)?;
+    let value = field.split('>').next()?.split("value=\"").nth(1)?;
+    Some(value.split('"').next()?.to_string())
+}
+
+/// Esc closes the reason prompt and decides nothing, as before, and what was typed is there when
+/// the same prompt opens again: at once, and after a look at another finding. **Cancel** ends it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn esc_in_the_code_viewers_prompt_keeps_its_text() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let server = serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    PROJECT.with(|p| *p.borrow_mut() = "p1".to_string());
+    let mut vdom = VirtualDom::new(app);
+    let mut seen = Listeners::default();
+    seen.take(&vdom.rebuild_to_vec());
+    settle(&mut vdom, &mut seen).await;
+    let probe = PROBE.with(|p| p.borrow().expect("probe"));
+    let first = data_key(&html(&vdom));
+    let look = std::time::Duration::from_millis(camerata_ui_core::decide_now::HANDED_OVER_MS + 50);
+    tokio::time::sleep(look).await;
+
+    let panel = seen.last("keydown");
+    keydown(&vdom, panel, "i", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+    assert_eq!(reason(&vdom).as_deref(), Some(""));
+    input(&vdom, seen.last("input"), "called by refl");
+    settle(&mut vdom, &mut seen).await;
+    keydown(&vdom, seen.last("keydown"), "Escape", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+    assert_eq!(reason(&vdom), None, "closed");
+    assert_eq!(*probe.decisions.peek(), 0, "and nothing decided");
+
+    // Another kind of decision has none of it.
+    keydown(&vdom, panel, "f", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+    assert_eq!(reason(&vdom).as_deref(), Some(""));
+    keydown(&vdom, seen.last("keydown"), "Escape", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+    keydown(&vdom, panel, "i", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+    assert_eq!(reason(&vdom).as_deref(), Some("called by refl"));
+    keydown(&vdom, seen.last("keydown"), "Escape", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+
+    // The next finding and back: another viewer, the same text.
+    let mut cursor = probe.cursor;
+    vdom.in_scope(ScopeId::APP, || {
+        cursor.set(RowCursor::focused_on(finding_key(&finding(9))));
+    });
+    settle(&mut vdom, &mut seen).await;
+    assert_ne!(data_key(&html(&vdom)), first);
+    vdom.in_scope(ScopeId::APP, || {
+        cursor.set(RowCursor::focused_on(first.clone()));
+    });
+    settle(&mut vdom, &mut seen).await;
+    tokio::time::sleep(look).await;
+    keydown(&vdom, seen.last("keydown"), "i", Modifiers::empty());
+    settle(&mut vdom, &mut seen).await;
+    assert_eq!(reason(&vdom).as_deref(), Some("called by refl"));
+    PROJECT.with(|p| p.borrow_mut().clear());
 }

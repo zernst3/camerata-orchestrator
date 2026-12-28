@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use camerata_ui_core::decide_now::{MayDecide, NEXT_FINDING_JUST_CAME};
 use camerata_ui_core::decision_memory::{prefill_reason, prior_decisions};
+use camerata_ui_core::kept_text::{HalfTyped, TextOf};
 use camerata_ui_core::triage::{
     finding_key, finding_state, Disposition, FindingView, KeyMods, RowCursor, TriageState,
     UndoEntry,
@@ -56,6 +57,7 @@ use chorale_dioxus::UseTableHandle;
 use dioxus::prelude::*;
 
 use super::decide_guard::{is_held_to_decide, use_decide_guard, DecideGuard};
+use super::kept_texts::Closed;
 use super::scan::{kind_chip_parts, undo_banner_of, RuleHubRequest};
 
 /// The DOM id of the viewer's focusable root. The keydown handler lives here.

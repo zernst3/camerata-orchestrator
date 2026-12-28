@@ -36,6 +36,7 @@ pub mod inspection_history;
 pub mod inspection_settings;
 pub mod inspection_strip;
 pub mod inspection_views;
+pub mod kept_text;
 pub mod latest_read;
 pub mod lenient;
 pub mod models;

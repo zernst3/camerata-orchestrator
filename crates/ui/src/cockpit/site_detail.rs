@@ -1484,12 +1484,33 @@ pub(crate) enum DetailTimed {
 /// succeeds, and after a refusal that says the row was out of date (#798); `on_closed` runs when
 /// a form closes, so the lane can focus its region again.
 pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> DetailCtl {
+    let kept = KeptForm {
+        mode: use_signal(DetailMode::default),
+        undo: use_signal(|| Option::<DetailUndo>::None),
+        epoch: use_hook(std::time::Instant::now),
+    };
+    use_detail_in(kept, on_changed, on_closed)
+}
+
+/// The open form and its undo, held by who outlives the pane.
+#[derive(Clone, Copy)]
+pub(crate) struct KeptForm {
+    pub mode: Signal<DetailMode>,
+    pub undo: Signal<Option<DetailUndo>>,
+    /// The start of the undo's clock.
+    pub epoch: std::time::Instant,
+}
+
+/// [`use_detail`] over a form that is kept while another screen shows.
+pub(crate) fn use_detail_in(
+    kept: KeptForm,
+    on_changed: Callback<()>,
+    on_closed: Callback<()>,
+) -> DetailCtl {
+    let KeptForm { mode, undo, epoch } = kept;
     let from_context = use_context::<ReviewApi>();
     let left = use_hook(LeftBehind::here);
     let api = use_signal(|| from_context.clone());
-    let epoch = use_hook(std::time::Instant::now);
-    let mode = use_signal(DetailMode::default);
-    let undo = use_signal(|| Option::<DetailUndo>::None);
     let notice = use_signal(|| Option::<DetailNotice>::None);
     let room = use_hook(PaneRoom::new);
     let timed_undo = use_signal(|| Option::<(u64, String)>::None);
@@ -1724,7 +1745,18 @@ impl DetailCtl {
                 }
             }
         };
-        let gone = move |answer: Result<Posted, String>| this.left.hear(&place, answer.map(|_| ()));
+        // The form is still kept: what was stored is not offered again, and what was not says why.
+        let gone = move |answer: Result<Posted, String>| {
+            let mut mode = this.mode;
+            let shown = mode.try_peek().ok().map(|m| m.clone());
+            if let Some(shown) = shown.filter(|shown| *shown == current) {
+                mode.set(match &answer {
+                    Ok(_) => DetailMode::Viewing,
+                    Err(why) => shown.with_error(why.clone()),
+                });
+            }
+            this.left.hear(&place, answer.map(|_| ()));
+        };
         run_to_the_end(async move { run_write(&*writes, sent).await }, here, gone);
     }
 

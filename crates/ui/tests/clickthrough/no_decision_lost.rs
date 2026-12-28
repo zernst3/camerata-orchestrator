@@ -21,7 +21,7 @@ const GROUP_REASON: &str = "one fix for every one of them";
 /// A row of the same group that a decision on the group covers (`FILE` is an outlier in it).
 const COVERED: &str = "src/reports/weekly.rs";
 
-const SAVED: Seed = Seed::Base.then(save_the_inspection);
+pub(super) const SAVED: Seed = Seed::Base.then(save_the_inspection);
 /// Every row that holds an export is decided, and the row in `COVERED` is not.
 const ALMOST_DECIDED: Seed = Seed::Clean.then(save_with_one_row_undecided);
 const MERGED: Seed = Seed::Base.then(save_with_the_row_merged);
@@ -71,7 +71,7 @@ fn save_with_the_row_merged(project: &SeededProject) {
     );
 }
 
-fn open(seed: Seed) -> Stack {
+pub(super) fn open(seed: Seed) -> Stack {
     let stack = Stack::open_app(seed);
     reach(&stack);
     stack
@@ -122,7 +122,7 @@ fn false_positive_elsewhere(stack: &Stack, row: &Row) {
     assert_eq!(status, 200, "{body}");
 }
 
-fn go_to_the_row(stack: &Stack) {
+pub(super) fn go_to_the_row(stack: &Stack) {
     let (category, rule, sub, rows) = node_path_of(stack, RULE, FILE, LINE);
     open_subgroup(stack, &category, &rule, &sub, rows);
     stack.click(".site-row .col-loc", &format!("{FILE}:{LINE}"));

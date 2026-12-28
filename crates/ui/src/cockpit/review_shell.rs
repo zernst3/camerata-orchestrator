@@ -324,6 +324,7 @@ fn ShellOnInspection(
     children: Element,
 ) -> Element {
     let folder = use_app_folder();
+    let project_of_texts = project_id.clone();
     let api = use_context_provider(|| {
         ReviewApi::http_keeping(
             &crate::bff_base(),
@@ -353,12 +354,17 @@ fn ShellOnInspection(
     // What the Settings lane last applied, for the queue's "Budget is now ..." banner.
     let mut applied = use_signal(|| Option::<EscalationBudgetOutcome>::None);
     use_context_provider(|| AppliedBudget(applied));
-    let of = format!(
-        "{project_id}\0{}",
-        inspection.as_deref().unwrap_or("latest")
-    );
+    let of = super::one_table::shown_inspection(&project_id, inspection.as_deref());
     // Another button and back draws the numbers as they were last read, until they are read again.
-    let kept = try_use_context::<super::one_table::KeptTable>();
+    // The window keeps a table for each inspection; without a window the page has its own.
+    let kept = use_hook(|| {
+        use super::one_table::{KeptTable, KeptTables};
+        let of_page = try_consume_context::<KeptTable>().filter(|_| inspection.is_none());
+        of_page.or_else(|| {
+            let all = try_consume_context::<KeptTables>()?;
+            Some(provide_context(all.of(&of)))
+        })
+    });
     let mut shell = use_signal(|| match kept.and_then(|k| k.shell_of(&of)) {
         Some(view) => ViewStatus::Ready(view),
         None => ViewStatus::Loading,
@@ -631,6 +637,11 @@ fn ShellOnInspection(
     }
 
     let active = lane();
+    let earlier_run = {
+        let read = shell.read();
+        let earlier = read.ready().filter(|v| v.read_only);
+        earlier.map(|v| v.run_id.clone())
+    };
     // The commit each repo was inspected at, for the code viewer and the stack the tree opens.
     let audited_shas = shell
         .read()
@@ -688,6 +699,9 @@ fn ShellOnInspection(
                 }
                 if settings_open() {
                     SettingsPanel { on_close: close_settings }
+                }
+                if let Some(run) = earlier_run {
+                    super::kept_texts::HalfTypedHere { project_id: project_of_texts, inspection: run }
                 }
                 {lane_body(active, &children, audited_shas)}
             }
