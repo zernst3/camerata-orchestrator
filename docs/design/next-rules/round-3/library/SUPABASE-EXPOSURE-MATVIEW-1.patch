@@ -36,3 +36,15 @@ index 18e7adaf8..4d107d37e 100644
  """
  effort = "medium"
  why = "With no Row Level Security to rely on, the right to select is the only thing that decides who sees the rows."
+diff --git a/crates/rules/tests/corpus_fixes_supabase_firebase.rs b/crates/rules/tests/corpus_fixes_supabase_firebase.rs
+--- a/crates/rules/tests/corpus_fixes_supabase_firebase.rs
++++ b/crates/rules/tests/corpus_fixes_supabase_firebase.rs
+@@ -196,7 +196,7 @@
+     assert_says(
+         &fix(&rule),
+         &[
+-            "from <matview> where user_id = (select auth.uid());",
++            "from public.totals where user_id = (select auth.uid());",
+             "with `revoke all` on that view from `public`, `anon` and `authenticated`",
+             "Don't set `security_invoker` on this view",
+         ],

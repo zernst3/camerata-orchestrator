@@ -65,3 +65,15 @@ index 18e099131..f7287d033 100644
  """
  effort = "medium"
  why = "The field arrives in the browser of every receiver, where it can be read in the network view or by a changed client. Leaving it out on the screen or with the client's own `select` option doesn't take it out of what others can ask for."
+diff --git a/crates/rules/tests/corpus_fixes_supabase_firebase.rs b/crates/rules/tests/corpus_fixes_supabase_firebase.rs
+--- a/crates/rules/tests/corpus_fixes_supabase_firebase.rs
++++ b/crates/rules/tests/corpus_fixes_supabase_firebase.rs
+@@ -327,7 +327,7 @@
+     );
+     assert_says(
+         &fix(&rule),
+-        &["(`revoke select` on the table, then `grant select (<columns>)`)"],
++        &["(`revoke select` on the table, then `grant select (id, status)` with the columns that may be read)"],
+     );
+     // Unsafe: only the client's own option.
+     assert_says(&text, &[
