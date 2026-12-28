@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use super::full_app::{DOCS, INSPECTION};
-use super::support::{js_str, Seed, Stack};
+use super::support::{js_str, Seed, Stack, PREFLIGHT_START, RUN_INSPECTION};
 
 const FIELD: &str = "#inspection-spend-limit";
 const PLAN: &str = "/api/onboard/plan";
@@ -84,6 +84,7 @@ fn a_deleted_spend_limit_stays_deleted() {
     let how = Delete::SelectAll;
     stack.enter(FIELD, "70");
     empty_the_field(&stack, how);
+    // read at once: it presses Inspect and waits for the pre-flight that answers
     inspect_and_expect_no_limit(&stack, &when(how, "before a pre-flight"));
 
     // After a pre-flight with the limit.
@@ -92,6 +93,7 @@ fn a_deleted_spend_limit_stays_deleted() {
     stack.press_inspect();
     field_is(&stack, "70");
     empty_the_field(&stack, how);
+    // read at once: it presses Inspect and waits for the pre-flight that answers
     inspect_and_expect_no_limit(&stack, &when(how, "after a pre-flight"));
 
     // While the pre-flight with the limit is being worked out.
@@ -102,6 +104,7 @@ fn a_deleted_spend_limit_stays_deleted() {
     stack.wait_text("#inspection-preflight", "Working out the pre-flight");
     empty_the_field(&stack, how);
     drop(held);
+    // read at once: it presses Inspect and waits for the pre-flight that answers
     inspect_and_expect_no_limit(&stack, &when(how, "while a pre-flight is worked out"));
 
     // After a look at another screen.
@@ -114,6 +117,7 @@ fn a_deleted_spend_limit_stays_deleted() {
         "the field",
         &format!("!!document.querySelector({})", js_str(FIELD)),
     );
+    // read at once: it presses Inspect and waits for the pre-flight that answers
     inspect_and_expect_no_limit(&stack, &when(how, "before a look at another screen"));
     assert!(stack.app_server().screen.limits_sent_to(START).is_empty());
     stack.assert_no_model_calls();
@@ -135,6 +139,7 @@ fn a_deleted_spend_limit_stays_deleted_on_a_slow_screen() {
         stack.enter(FIELD, "70");
         std::thread::sleep(Duration::from_millis(wait_ms));
         empty_the_field(&stack, how);
+        // read at once: it presses Inspect and waits for the pre-flight that answers
         inspect_and_expect_no_limit(&stack, &format!("deleted by {how:?} {wait_ms} ms later"));
     }
     stack.assert_no_model_calls();
@@ -149,7 +154,7 @@ fn keys_the_press_overtakes(stack: &Stack, select: &str, keys: &[&str]) -> Strin
          const pressed = {keys}.map(k => new KeyboardEvent('keydown', \
            {{ key: k, bubbles: true, cancelable: true }})); \
          await new Promise(r => setTimeout(r, 30)); \
-         const other = document.querySelector(\"[data-tour='run-inspection']\"); \
+         const other = document.querySelector({inspect}); \
          other.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); \
          other.focus(); \
          const focus = []; \
@@ -157,6 +162,7 @@ fn keys_the_press_overtakes(stack: &Stack, select: &str, keys: &[&str]) -> Strin
            focus.push(document.activeElement === other); }} \
          return f.value + '|' + focus.every(x => x); }})()",
         field = js_str(FIELD),
+        inspect = js_str(RUN_INSPECTION),
         keys = serde_json::to_string(keys).expect("the keys encode"),
     ))
 }
@@ -187,13 +193,14 @@ fn a_key_pressed_before_the_press_on_inspect_still_reaches_the_field() {
     // A key pressed after it is the button's own.
     stack.enter(FIELD, "70");
     let shown = stack.js_string(&format!(
-        "(() => {{ const f = document.querySelector({}); f.focus(); \
-         const other = document.querySelector(\"[data-tour='run-inspection']\"); \
+        "(() => {{ const f = document.querySelector({field}); f.focus(); \
+         const other = document.querySelector({inspect}); \
          other.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); other.focus(); \
          const until = performance.now() + 20; while (performance.now() < until) {{}} \
          other.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Backspace', bubbles: true }})); \
          return f.value; }})()",
-        js_str(FIELD)
+        field = js_str(FIELD),
+        inspect = js_str(RUN_INSPECTION),
     ));
     assert_eq!(shown, "70");
     stack.assert_no_model_calls();
@@ -233,9 +240,10 @@ fn a_changed_limit_is_worked_out_again_from_the_preflight() {
     stack.click(AGAIN, "Work out the pre-flight again");
     stack.wait_text("#preflight-loading", "Start is off until it is ready.");
     assert_eq!(
-        stack.js_string(
-            "document.getElementById('preflight-start').getAttribute('aria-describedby')"
-        ),
+        stack.js_string(&format!(
+            "document.querySelector({}).getAttribute('aria-describedby')",
+            js_str(PREFLIGHT_START)
+        )),
         "preflight-loading"
     );
     stack.enter(FIELD, "800");

@@ -2280,7 +2280,8 @@ impl Stack {
     }
 
     /// Press **Inspect code against selected rules** and wait for the pre-flight to show its
-    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]).
+    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]). The figures of a
+    /// pre-flight that a changed choice made old do not count.
     #[allow(dead_code)]
     pub fn press_inspect(&self) {
         self.click(
@@ -2289,7 +2290,8 @@ impl Stack {
         );
         self.wait_for(
             "the pre-flight to show its figures",
-            "T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
+            "!document.querySelector('#preflight-changed') && \
+             T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
         );
     }
 
