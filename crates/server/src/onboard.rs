@@ -4896,6 +4896,7 @@ pub async fn audit_repos_with_llm_controlled(
                 soc2_enabled,
             )
             .await;
+            all_failed_passes.extend(dr.failed_passes(spec));
             per_repo.push(dr);
         }
         Some(merge_deep_reports(per_repo))

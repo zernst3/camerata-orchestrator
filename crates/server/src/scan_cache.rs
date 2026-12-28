@@ -213,8 +213,9 @@ pub struct ScanManifest {
     #[serde(default)]
     pub recommendations: BTreeMap<String, Vec<RuleRecommendation>>,
     /// The repositories a file is gone from since, where [`Self::files`] cannot tell: "Rescan
-    /// changes" lists the unchanged files only.
-    #[serde(skip)]
+    /// changes" lists the unchanged files only. Saved, because **Run what remains** reads the
+    /// baseline back from the run's folder. `serde(default)` and additive.
+    #[serde(default)]
     pub files_gone: std::collections::BTreeSet<String>,
 }
 
@@ -1281,6 +1282,23 @@ mod tests {
             m.rules_fingerprint, "abc123",
             "other fields still parse normally"
         );
+    }
+
+    /// Only this field says that files are gone, so a run that is finished later has to find it. A
+    /// baseline from before it was saved loads as it did.
+    #[test]
+    fn a_saved_baseline_keeps_that_files_are_gone_and_one_without_the_field_loads() {
+        let builder = ManifestBuilder::new().with_rules_fingerprint("RULES-V1".to_string());
+        let mut m = builder.finish();
+        m.files_gone.insert("me/api".to_string());
+        let mut json = serde_json::to_value(&m).unwrap();
+        let back: ScanManifest = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back.files_gone, m.files_gone);
+
+        json.as_object_mut().unwrap().remove("files_gone");
+        let older: ScanManifest = serde_json::from_value(json).unwrap();
+        assert!(older.files_gone.is_empty());
+        assert_eq!(older.rules_fingerprint, "RULES-V1");
     }
 
     #[test]

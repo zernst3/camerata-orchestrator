@@ -28,7 +28,7 @@ use axum::extract::{Path as AxPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use camerata_api_types::audit::RuleConvention;
-use camerata_api_types::rescan::RescanRules;
+use camerata_api_types::rescan::{RescanRules, NOTHING_CHANGED};
 use camerata_rules::rule_names::carries_made_up_mark;
 
 use super::git::{self, commit_exists, head_sha};
@@ -557,6 +557,30 @@ pub async fn rescan_changes_with(
         .jobs
         .claim_start(Some(project.id.clone()))
         .map_err(|there| running(Some(there.job_id)))?;
+    let mut claim = Some(claim);
+    let answer = start_delta(state, project, repo, entry, importer_limit, &mut claim).await;
+    // Nothing was started. Another window may show the job of this rescan by now, and it says there
+    // what the rescan answers here.
+    if let Some(claim) = claim {
+        claim.refuse(match &answer {
+            Ok(RescanOutcome::RulesDiffer(rules)) => rules.message.clone(),
+            Ok(_) => NOTHING_CHANGED.to_string(),
+            Err(refusal) => refusal.message.clone(),
+        });
+    }
+    answer
+}
+
+/// Find out what changed since `entry` and start the inspection of it, which takes `claim`. The
+/// claim stays when nothing was started.
+async fn start_delta(
+    state: &AppState,
+    project: crate::project::Project,
+    repo: String,
+    entry: crate::inspections::InspectionEntry,
+    importer_limit: Option<u64>,
+    claim: &mut Option<crate::jobs::StartClaim>,
+) -> Result<RescanOutcome, Refusal> {
     // #816: a rule library that did not load in full starts no inspection, so the rescan checks it
     // first, before it claims the repository, reads a file or lists a change: a refused start
     // changes nothing. `start_audit_job` checks again at the start itself.
@@ -787,18 +811,18 @@ pub async fn rescan_changes_with(
         crate::AuditJobOptions {
             project_id: Some(project.id.clone()),
             prior_override: Some(prior),
-            extra_notes: notes.clone(),
             delta: Some(crate::DeltaRetest {
                 base_inspection_id: entry.id.clone(),
                 from_sha: from_sha.clone(),
                 to_sha: to_sha.clone(),
                 importers_read: importers_read.as_ref().map_or(0, |read| read.files),
+                notes: notes.clone(),
             }),
             resume_run: None,
             // The delta rescan carries no spend limit of its own yet (a follow-up of #564).
             spend_checks: false,
             restarted_from: None,
-            claim: Some(claim),
+            claim: claim.take(),
         },
     )
     .await;

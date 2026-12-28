@@ -464,9 +464,11 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
   When the project's inspection is complete, Continue opens the page at the review table.
-  Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
-  saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
-  your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  Start over throws away the unfinished draft: the rules you ticked, the option you chose for a rule,
+  your own rules that are not saved yet (a rule of your own is saved when you complete the
+  onboarding) and the time the review timer counted. Saved inspections and your decisions stay, also a
+  decision that the server refused or did not answer. The exception is one that could not be saved before
+  Camerata was last closed: only the draft has it, so continue first to keep it. The button stands apart from the other one and asks once more (**Confirm:
   clear and start over**). While an inspection runs the dialog is called **An inspection is running**
   and still names an earlier one that can be opened. It is called **This project has an inspection**
   when one can be opened, and **Onboarding in progress** otherwise.
@@ -1645,8 +1647,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
    visible while the inspection is running; the operator does not have to wait for a stall to stop
-   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. When
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. If
+   every step was done by then and nothing is missing, it ends as a finished inspection instead. When
    it could not be stopped, the reason is beside the button and the inspection goes on: press it again.
+   When it had just ended as you pressed, its result is kept and shown. What a stopped inspection found
+   never replaces an earlier finished inspection: the finished one stays the latest and the stopped one is
+   in the list of inspections, where you can open it.
 
    **An inspection stays with its project.** You can open another project while an inspection runs. The
    Inspection screen then says which project is being inspected, how far it is, and has its own **Stop
@@ -1657,7 +1663,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Start until the inspection shows. The screen then says "Camerata is starting the inspection…", and Start
    is off on every screen until the inspection ends. When another window started one, or a rescan runs, a
    start here is refused with "An inspection of this project is already running", and the screen shows that
-   inspection with its **Stop inspection**. Another project can be inspected at the same time.
+   inspection with its **Stop inspection**. Another project can be inspected at the same time. The check of a
+   unit's fixes (**Rescan changes for** a repository) counts as an inspection too and has its own **Stop
+   inspection** in the unit. When the app's server does not answer a start for 10 minutes, the screen says
+   so and names what to press again. For a first start that is **Inspect code against selected rules** and
+   then **Start inspection**.
 
    **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
    take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its
@@ -2588,6 +2598,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
    piece is a failed part. The report then keeps the problems of the attempt that named more of them,
    or of the first when both named as many, and says how many the other one had named.
+   When the second attempt named a path outside its room, only that is said, because nothing of it is
+   used.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -2639,7 +2651,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
     request would fill more than 90 percent of the model's context window). A piece that hits one
     fails and is retried by **Run what remains**; a piece that stopped for a cause that would repeat
     (the turn limit, its own ceiling, a reply cut off twice, a full context window, a request too large
-    or a provider that did not answer in time) is run again in two halves. Paid turns are always counted: a failure after a request was sent still
+    or a provider that did not answer in time) is run again in two halves, and so is a piece the model
+    refused. A single file the model refused is asked for once more at each press. Paid turns are always counted: a failure after a request was sent still
     records what that request cost.
 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,
@@ -5135,15 +5148,15 @@ release gate refused the export; decide the held rows in the app, then export th
 client package was already released from. It takes the newest run below them. When every run with
 work left is one of those, it says so and names each run and what to do instead.
 
-A resume first prints what remains and what it should cost (only the remaining work, as an upper
-estimate), then sends only the model calls that were not stored as good and builds the report and
+A resume first prints what remains and what it should cost (only the remaining work, as an
+estimate that the work can go over), then sends only the model calls that were not stored as good and builds the report and
 the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
 a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
 the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
 again; 2 to run". Only finished pieces count. A piece the model refused (or one that stopped in a
 way that repeats) runs again as two halves. A finished half counts as half a piece ("1.5
 piece(s) stored"). Work that nothing prices is named after "not priced:" and the figure then reads "at
-least" (or "not known"); only a resume with no model work left reads "up to $0.00". An estimate that
+least" (or "not known"); only a resume with no model work left reads "$0.00". An estimate that
 is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
 The run stops if it reaches your spend limit." The limit is checked before every model call of the
 resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored

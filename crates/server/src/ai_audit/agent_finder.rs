@@ -172,7 +172,8 @@ pub struct AgentRun {
     pub trace: Vec<ToolEvent>,
     /// The files the agent wrote under `_camerata/out/`: path (as written) to text.
     pub outputs: BTreeMap<String, String>,
-    /// One entry for each model turn.
+    /// One entry for each model turn, and one for each call without a usable reply that may have
+    /// been billed ([`TurnUsage::unanswered`]).
     pub usage: Vec<TurnUsage>,
     pub stop: AgentStop,
     /// Piece files whose whole text the transport put in a message to the model in a turn that
@@ -185,6 +186,20 @@ pub struct AgentRun {
 }
 
 impl TurnUsage {
+    /// The entry of a call that brought no usable reply and may have been billed all the same: the
+    /// most it can have cost, and no tokens, because the provider's own count never arrived.
+    pub(crate) fn unanswered(cost_usd: f64) -> Self {
+        Self {
+            cost_usd: Some(cost_usd),
+            ..Self::default()
+        }
+    }
+
+    /// Whether this is a turn of the model, and not the cost of a call without a usable reply.
+    pub(crate) fn was_answered(&self) -> bool {
+        self.input_tokens + self.output_tokens > 0
+    }
+
     /// Whether this turn missed the prompt cache, given the turn before it in the same
     /// conversation: it did not read back all that the previous request had read or written. The
     /// system block has its own breakpoint, so a turn that misses the conversation still reads

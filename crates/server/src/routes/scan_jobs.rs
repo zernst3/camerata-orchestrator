@@ -2069,6 +2069,8 @@ pub(crate) async fn run_resume_start(
         AuditJobOptions {
             claim: Some(claim),
             resume_run: Some(id),
+            // Without it a rescan would end as a full inspection, and no unit would hear of it.
+            delta: record.rescan,
             ..AuditJobOptions::default()
         },
     )
@@ -2339,10 +2341,8 @@ pub(crate) struct AuditJobOptions {
     /// delta rescan builds one from `git diff` so only the files changed since the inspected
     /// commit are re-audited.
     pub prior_override: Option<crate::scan_cache::ScanManifest>,
-    /// Notes to show with the result (for example "the inspection ran on a dirty tree").
-    pub extra_notes: Vec<String>,
     /// Set for a delta retest: the finished report is recorded as a `DeltaRetest` inspection
-    /// entry instead of a full one.
+    /// entry instead of a full one. With `resume_run`, what the run's record says of its rescan.
     pub delta: Option<DeltaRetest>,
     /// The saved run to resume instead of starting a new one ("Run what remains"). The job then
     /// runs only the parts that are not done, through [`crate::run_store::open_for_resume`].
@@ -2361,15 +2361,29 @@ pub(crate) struct AuditJobOptions {
     pub claim: Option<crate::jobs::StartClaim>,
 }
 
-/// The commits a delta retest ran between.
-#[derive(Clone)]
-pub(crate) struct DeltaRetest {
+/// The commits a delta retest ran between. Kept in the record of its run
+/// ([`crate::run_store::RunRecord::rescan`]), so a resume ends as the rescan it is.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeltaRetest {
     pub base_inspection_id: String,
     pub from_sha: String,
     pub to_sha: String,
     /// #791: files that did not change and were read because they import a changed file (0 when
     /// **Also read files that import a changed file** was not ticked). Stated on the cover.
     pub importers_read: usize,
+    /// Notes to show with the result (for example "the inspection ran on a dirty tree").
+    pub notes: Vec<String>,
+}
+
+impl DeltaRetest {
+    /// The kind of inspection the retest is recorded as.
+    pub(crate) fn kind(&self) -> crate::inspections::InspectionKind {
+        crate::inspections::InspectionKind::DeltaRetest {
+            base_inspection_id: self.base_inspection_id.clone(),
+            from_sha: self.from_sha.clone(),
+            to_sha: self.to_sha.clone(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 //! canned result, so the tests can assert exactly which file bodies reached it.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use camerata_test_env::EnvGuard;
@@ -54,6 +55,29 @@ impl Rig {
     pub(super) fn answer(&self, trigger: &str, answer: &serde_json::Value) {
         let no_fix = serde_json::json!({ "fixes": [] });
         install_fake_claude(self.tools.path(), trigger, answer, &no_fix);
+    }
+
+    /// Let every call of the model wait from now on, or let go of those: they fail, and the next ones
+    /// are answered.
+    pub(super) fn hang(&self, on: bool) {
+        let flag = |name: &str| self.tools.path().join(name);
+        if on {
+            let _ = std::fs::remove_file(flag("hanging"));
+            std::fs::write(flag("hang"), "").unwrap();
+        } else {
+            std::fs::remove_file(flag("hang")).unwrap();
+        }
+    }
+
+    /// Until a call of the model waits.
+    pub(super) async fn until_a_call_hangs(&self) {
+        for _ in 0..1_200 {
+            if self.tools.path().join("hanging").exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no call of the model came");
     }
 
     pub(super) fn forget_prompts(&self) {
@@ -400,6 +424,15 @@ async fn rescan_changes_nothing_changed_returns_without_a_job() {
         .jobs
         .has_running_for_project(&rig.fx.project_id);
     assert!(!jobs_before);
+    // Another window may show the rescan's job: it must not read as an inspection that was lost.
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let hook = {
+        let said = said.clone();
+        Arc::new(move |_: &str, job: &crate::jobs::JobState| {
+            said.lock().unwrap().push(job.message.clone());
+        })
+    };
+    let _hook = rig.fx.state.jobs.on_end_for_tests(hook);
 
     let outcome = rescan_changes(&rig.fx.state, &rig.fx.project_id, REPO)
         .await
@@ -414,6 +447,8 @@ async fn rescan_changes_nothing_changed_returns_without_a_job() {
         1,
         "no new entry"
     );
+    let nothing_changed = camerata_api_types::rescan::NOTHING_CHANGED;
+    assert_eq!(*said.lock().unwrap(), [Some(nothing_changed.to_string())]);
 }
 
 #[tokio::test]
