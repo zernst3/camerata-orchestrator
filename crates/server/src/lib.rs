@@ -4179,8 +4179,14 @@ pub(crate) async fn start_audit_job(
             // context can surface this scan even if the active project changed since the
             // scan was submitted (or no project was active at submission time).
             report.assign_site_keys();
+            // The report is asked too and not only the press: a stop that held nothing back left a
+            // finished inspection, with the evidence a rescan has for its units.
+            let stopped = stopped
+                && !(scan_state.missed_nothing(project_id.as_deref(), &report)
+                    && body_jobs.finishes_all_the_same(&body_jid));
             match (&project_id, &delta) {
-                // The person stopped it: saved, and never in the place of a finished inspection.
+                // The person stopped it, and something is missing: saved, and never in the place of
+                // a finished inspection.
                 (Some(id), delta) if stopped => {
                     let kind = delta.as_ref().map(DeltaRetest::kind).unwrap_or_default();
                     scan_state.set_stopped_scan(id, report.clone(), kind);

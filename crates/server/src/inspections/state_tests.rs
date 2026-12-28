@@ -308,7 +308,30 @@ fn a_stopped_inspection_never_takes_the_place_of_a_finished_one() {
         let stopped = state.inspections().find_run("r4").unwrap();
         assert_eq!(stopped.recorded_at, finished.recorded_at);
     }
+    // What a stop came too late for takes its place as any finished one, unless a newer finished
+    // one is there.
+    let missed_nothing = |report| state.missed_nothing(Some("p"), &report);
+    assert!(missed_nothing(report("r6", three, false)));
+    assert!(!missed_nothing(report("r6", three, true)));
+    assert!(!missed_nothing(report("r6", one, false)));
     // The next finished one is the latest again, stopped or not.
     state.set_stopped_scan("p", report("r6", three, false), InspectionKind::Full);
     assert_eq!(shown(&state), "r6");
+}
+
+/// Without a folder to write to, an inspection has no saved run and so no run id. Two of them are
+/// still two inspections.
+#[test]
+fn a_stopped_inspection_without_a_saved_run_is_not_taken_for_the_finished_one() {
+    let state = AppState::from_data_dir(TempDir::new().unwrap().path());
+    let finished = real_report("a/b", "abc", "2026-10-24T10:00:00Z");
+    assert!(finished.run_id.is_none());
+    state.set_last_scan("p".to_string(), finished);
+    let mut stopped = real_report("a/b", "abc", "2026-10-25T10:00:00Z");
+    stopped.ai_error = Some("the inspection was stopped".to_string());
+    state.set_stopped_scan("p", stopped, InspectionKind::Full);
+    assert_eq!(state.inspections().list("p").len(), 2);
+    let shown = state.get_last_scan("p").unwrap();
+    assert_eq!(shown.provenance.started_at, "2026-10-24T10:00:00Z");
+    assert!(shown.ai_error.is_none());
 }

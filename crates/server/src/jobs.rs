@@ -57,6 +57,8 @@ mod stop;
 
 pub use provider_wait::{ProviderWait, ProviderWaitGuard, ProviderWaitReason};
 pub(crate) use start_claim::{AlreadyRunning, StartClaim};
+#[cfg(test)]
+pub(crate) use stop::late_press::LatePress;
 pub(crate) use stop::Stopped;
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
@@ -684,6 +686,7 @@ impl JobStore {
     ///
     /// No-op if the job was already `cancelled`: cancellation is terminal, so a late completion
     /// from a worker that hadn't yet observed the cancel flag must not resurrect it to `done`.
+    /// The one exception is a report that misses nothing ([`Self::finishes_all_the_same`]).
     pub fn finish(&self, id: &str, report: ScanReport) {
         let Some(end_hold::HeldEnd::Finish(report)) =
             self.keep_if_held(id, end_hold::HeldEnd::Finish(Box::new(report)))
@@ -693,7 +696,7 @@ impl JobStore {
         let report = *report;
         let now_ms = now_epoch_ms();
         self.with(id, |j| {
-            if j.status != "cancelled" {
+            if !self.stays_stopped(id, j) {
                 j.status = "done".to_string();
                 j.report = Some(report);
                 j.batch_id = None; // batch completed — id no longer informative
@@ -719,7 +722,7 @@ impl JobStore {
             return;
         };
         self.with(id, |j| {
-            if j.status != "cancelled" {
+            if !self.stays_stopped(id, j) {
                 j.status = "failed".to_string();
                 j.message = Some(message);
             }

@@ -336,15 +336,17 @@ impl InspectionStore {
     /// recorded. Returns the stored entry. A persistence failure is returned as `Err` AFTER the
     /// in-memory copy is updated, so the running app keeps working; the caller logs it.
     pub fn append(&self, entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
-        self.insert(entry, |_| false)
+        let (entry, written) = self.insert(entry, |_| false);
+        written.map(|()| entry)
     }
 
-    /// Store `entry`, as the latest one unless the latest one there is `stays`.
+    /// Store `entry`, as the latest one unless the latest one there is `stays`. Gives the entry as
+    /// it is in memory, and whether it could be written.
     fn insert(
         &self,
         mut entry: InspectionEntry,
         stays: impl Fn(&InspectionEntry) -> bool,
-    ) -> Result<InspectionEntry, std::io::Error> {
+    ) -> (InspectionEntry, Result<(), std::io::Error>) {
         entry.report.normalize_loaded();
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
@@ -352,7 +354,9 @@ impl InspectionStore {
         entry.id = unique_id(&entry, list);
         match list.pop() {
             Some(latest) if stays(&latest) => {
-                // It never was the latest, so it was replaced at the moment the latest came.
+                // It never was the latest, so it was replaced at the moment the latest came. An
+                // older Camerata kept no such moment, and then it is not known here either:
+                // `AsOf::of_entry` looks past this entry then.
                 entry.recorded_at = latest.recorded_at.clone();
                 list.extend([entry.clone(), latest]);
             }
@@ -364,8 +368,8 @@ impl InspectionStore {
                 list.push(entry.clone());
             }
         }
-        let result = self.persist_locked(&entry.project_id, list);
-        result.map(|()| entry)
+        let written = self.persist_locked(&entry.project_id, list);
+        (entry, written)
     }
 
     /// Give the entry `entry_id` another recorded moment, or none (an entry saved before the

@@ -2,12 +2,14 @@
 //!
 //! A stop lands at any moment, also while the job ends. One of the two comes first, and both sides
 //! act on the same answer: a stop that comes first makes the job `cancelled`, and one that comes
-//! after the work was done changes nothing, so the result is saved and shown.
+//! after the work was done changes nothing, so the result is saved and shown. A stop can also come
+//! first and still find nothing left to do: then the report misses nothing, and the job ends as any
+//! finished one ([`JobStore::finishes_all_the_same`]).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use super::JobStore;
+use super::{JobState, JobStore};
 
 /// What a stop found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,14 +30,19 @@ impl JobStore {
         let Some(job) = jobs.get_mut(id) else {
             return Stopped::NoSuchJob;
         };
-        match job.status.as_str() {
-            "cancelled" => return Stopped::Yes,
-            "running" => {}
-            _ => return Stopped::WasOver,
+        if !matches!(job.status.as_str(), "cancelled" | "running") {
+            return Stopped::WasOver;
         }
         let mut metas = self.job_meta.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(meta) = metas.get_mut(id) {
-            if meta.saving || meta.held_end.is_some() {
+        let meta = metas.get_mut(id);
+        if meta.as_ref().is_some_and(|meta| meta.saving) {
+            return Stopped::WasOver;
+        }
+        if job.status == "cancelled" {
+            return Stopped::Yes;
+        }
+        if let Some(meta) = meta {
+            if meta.held_end.is_some() {
                 return Stopped::WasOver;
             }
             meta.cancel_requested.store(true, Ordering::SeqCst);
@@ -50,6 +57,8 @@ impl JobStore {
     /// The work of job `id` is done and what is left is to save its result: from here on a stop
     /// comes too late. `false` when one came before.
     pub(crate) fn close_to_stops(&self, id: &str) -> bool {
+        #[cfg(test)]
+        late_press::press(self, id);
         let jobs = self.lock_jobs();
         if jobs.get(id).is_none_or(|job| job.status == "cancelled") {
             return false;
@@ -61,6 +70,30 @@ impl JobStore {
         let stopped = meta.cancel_requested.load(Ordering::SeqCst);
         meta.saving = !stopped;
         !stopped
+    }
+
+    /// Job `id` was stopped, and its report misses nothing all the same: the stop came when no step
+    /// was left that it could hold back. From here on the job ends as one nobody stopped. `false`
+    /// when it is gone, which only happens to a job that stays stopped.
+    pub(crate) fn finishes_all_the_same(&self, id: &str) -> bool {
+        let jobs = self.lock_jobs();
+        if !jobs.contains_key(id) {
+            return false;
+        }
+        let mut metas = self.job_meta.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(meta) = metas.get_mut(id) else {
+            return false;
+        };
+        meta.saving = true;
+        meta.cancel_requested.store(false, Ordering::SeqCst);
+        true
+    }
+
+    /// Whether `job`, stored under `id`, was stopped for good: no end changes it any more. Called
+    /// with the jobs locked.
+    pub(super) fn stays_stopped(&self, id: &str, job: &JobState) -> bool {
+        let metas = self.job_meta.lock().unwrap_or_else(PoisonError::into_inner);
+        job.status == "cancelled" && !metas.get(id).is_some_and(|meta| meta.saving)
     }
 }
 
@@ -76,6 +109,41 @@ pub(super) fn store_mark() -> Arc<str> {
             .unwrap_or(mark);
     }
     format!("{:08x}", u32::from_be_bytes(mark)).into()
+}
+
+/// A Stop pressed when the last step of a job is over, right before what is left is to save.
+#[cfg(test)]
+pub(crate) mod late_press {
+    use super::{JobStore, PoisonError};
+
+    /// The job stores in which every job is stopped at that moment.
+    static PRESSED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+    /// Presses Stop in every job of one store until it is dropped.
+    pub(crate) struct LatePress(usize);
+
+    impl LatePress {
+        pub(crate) fn of(jobs: &JobStore) -> Self {
+            let key = jobs.store_key();
+            let mut pressed = PRESSED.lock().unwrap_or_else(PoisonError::into_inner);
+            pressed.push(key);
+            Self(key)
+        }
+    }
+
+    impl Drop for LatePress {
+        fn drop(&mut self) {
+            let mut pressed = PRESSED.lock().unwrap_or_else(PoisonError::into_inner);
+            pressed.retain(|key| *key != self.0);
+        }
+    }
+
+    pub(super) fn press(jobs: &JobStore, id: &str) {
+        let pressed = PRESSED.lock().unwrap_or_else(PoisonError::into_inner);
+        if pressed.contains(&jobs.store_key()) {
+            assert_eq!(jobs.cancel(id), super::Stopped::Yes);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +204,29 @@ mod tests {
         jobs.finish(&late, report());
         assert_eq!(status(&jobs, &late), "done");
         assert_eq!(jobs.cancel("job-0"), Stopped::NoSuchJob);
+    }
+
+    /// The stop came first, and the work left nothing out.
+    #[test]
+    fn a_stopped_job_whose_report_misses_nothing_ends_as_done() {
+        let jobs = JobStore::new();
+        let id = jobs.create("scan", Some("a".to_string()));
+        jobs.hold_end(&id);
+        jobs.cancel(&id);
+        assert!(!jobs.close_to_stops(&id));
+        assert!(jobs.finishes_all_the_same(&id));
+        assert_eq!(jobs.cancel(&id), Stopped::WasOver, "a press after that");
+        assert!(!jobs.is_cancel_requested(&id));
+        jobs.finish(&id, report());
+        jobs.release_end(&id);
+        assert_eq!(status(&jobs, &id), "done");
+        assert!(jobs.get(&id).unwrap().report.is_some());
+
+        // One that was stopped and removed stays away.
+        let gone = jobs.create("scan", Some("b".to_string()));
+        jobs.cancel(&gone);
+        jobs.remove_finished_for_project("b");
+        assert!(!jobs.finishes_all_the_same(&gone));
     }
 
     /// Deleting the source or the project takes stopped jobs away, also while the plan of one is

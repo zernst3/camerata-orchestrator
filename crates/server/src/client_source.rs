@@ -97,6 +97,8 @@ mod rescan_judgment_tests;
 #[cfg(test)]
 mod rescan_rules_tests;
 #[cfg(test)]
+mod rescan_stopped_tests;
+#[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
