@@ -7,9 +7,9 @@
 //! Deliberately thin: every heavy-lifting call goes straight into `camerata_server`'s own
 //! functions —
 //! - [`camerata_server::onboard::scan_repos`] (stack detection + rule proposal),
-//! - [`camerata_server::split_scannable_rules`] / [`camerata_server::merge_scan_preview`] (the
-//!   same rule-tiering + scan-time mechanical-preview pass the app's scan job
-//!   (`start_audit_job`) runs),
+//! - [`camerata_server::split_scannable_rules`] / [`camerata_server::tool_phase::run_tools`] (the
+//!   same rule-tiering and the same external tools, the dependency scan included, that the app's
+//!   scan job (`start_audit_job`) runs before the first model call),
 //! - [`camerata_server::onboard::audit_repos`] (the two-tier scan: the deterministic floor +
 //!   the AI review, calibration, and per-rule alternative recommendation whenever a corpus is
 //!   supplied — see that function's own doc comment on `corpus`/`chosen_options`),
@@ -1821,6 +1821,24 @@ async fn run_inspect_pipeline_as(
         )
         .map_err(InspectError::Failed)?
     };
+    // ── The external tools, before the first model call: the SAME phase the app's scan job runs
+    // (`camerata_server::tool_phase`), with no time limit on the dependency scan. A tool that
+    // cannot be provisioned stops the run here (#587, the run-integrity rule of #582): no report
+    // is written, nothing was paid for, and the stop is never a coverage note.
+    let tools_found = Box::pin(camerata_server::tool_phase::run_tools(
+        camerata_server::tool_phase::ToolInputs {
+            sources: &sources,
+            preview_rules: &preview_rules,
+            corpus: corpus.as_ref(),
+            scope: &controls.scope,
+            tooling: args.client_tooling(),
+            tools,
+            job: None,
+            dep_audit_limit: None,
+        },
+    ))
+    .await
+    .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     let no_chosen_options: HashMap<String, String> = HashMap::new();
     let (mut report, manifest) = {
         // Every layer is boxed from the inside out: a future built by value inside another is
@@ -1872,76 +1890,9 @@ async fn run_inspect_pipeline_as(
     };
     report.excluded_mechanical_rules = excluded_mechanical;
 
-    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes the app's scan job runs
-    // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
-    // of #582): no report is written, and the stop is never a coverage note.
-    // Each deterministic stage below is boxed, as in the app's scan job (#738): awaited by value,
-    // a stage's state would sit in this function's future and in every poll frame that holds it,
-    // and the two paths would spend their stack differently (`stage_boxing_parity` pins it).
-    Box::pin(camerata_server::merge_scan_preview(
-        &mut report,
-        &sources,
-        &preview_rules,
-        corpus.as_ref(),
-        None,
-        args.client_tooling(),
-        &controls.scope,
-        tools,
-    ))
-    .await
-    .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
-    // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
-    // the app's scan job (`start_audit_job` in `camerata_server::lib`) exactly (see
-    // `camerata_server::scan_ledger::record_addition_stage`'s doc comment).
-    // Runtime and framework end of life and known runtime vulnerabilities, before the dependency
-    // pass so that the KEV / EPSS enrichment below covers these rows too.
-    let runtime_rows_in = report.findings.len();
-    Box::pin(camerata_server::runtime_audit::run_runtime_audit(
-        &mut report,
-        &sources,
-        &controls.scope,
-    ))
-    .await;
-    let dep_audit_rows_in = report.findings.len();
-    let mut osv_runs: Vec<camerata_server::vuln_intel::OsvRun> = Vec::new();
-    for (spec, dir) in camerata_server::dep_audit::sources_to_audit(&mut report, &sources) {
-        let (dep_findings, dep_note, dep_files) =
-            Box::pin(camerata_server::dep_audit::run_dep_audit_listed(
-                spec,
-                dir,
-                &controls.scope.for_repo(spec),
-                tools,
-            ))
-            .await
-            .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
-        osv_runs.push(camerata_server::vuln_intel::OsvRun::from_note(
-            spec,
-            dep_note.as_ref(),
-        ));
-        camerata_server::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
-        if !dep_findings.is_empty() {
-            report.findings.extend(dep_findings);
-        }
-        if let Some(note) = dep_note {
-            report.coverage_notes.push(note);
-        }
-    }
-    // KEV / EPSS enrichment and the "vulnerability data as of" stamp: the SAME single
-    // implementation the app's scan job calls, once per run over the rows the loop above added.
-    // ORDER: before `apply_scan_severity_bounds` below, never after (see `vuln_intel::apply`).
-    Box::pin(camerata_server::vuln_intel::enrich_dependency_findings(
-        &mut report,
-        runtime_rows_in,
-        &osv_runs,
-    ))
-    .await;
-    camerata_server::scan_ledger::record_addition_stage(
-        &mut report.ledger,
-        "dependency-audit-merge",
-        dep_audit_rows_in,
-        report.findings.len(),
-        "dep_audit_findings",
-    );
+    // ── Phase 4: what the tools found joins the reviewed report, as in the app's scan job: before
+    // the evidence gate, the severity bounds and the group review, which all read every row.
+    tools_found.join(&mut report, &sources, corpus.as_ref());
 
     // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ──────────
     // Mirrors the call site in `start_audit_job` (`camerata_server::lib`)
@@ -2071,7 +2022,7 @@ async fn run_inspect_pipeline_as(
     }
 
     // The ledger summary is rendered from `report.ledger`/`report.failed_passes` AS THEY STAND
-    // right here — after `audit_repos` (Phase 3), `merge_scan_preview` (Phase 4, which runs
+    // right here — after `audit_repos` (Phase 3), the tools' results joining it (Phase 4, which runs
     // `reconcile_external_tool_ledger` and is the LAST thing that corrects the ledger's
     // `ExternalTool` entries from speculative to real; see that function's own doc comment), the
     // dependency audit, and the evidence gate — i.e. after every row-adding pass this pipeline

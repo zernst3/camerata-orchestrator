@@ -1428,6 +1428,7 @@ fn the_recheck_code_names_no_provisioning_or_tool_run() {
             "provision_run_tools",
             "provision_tool_set",
             "merge_scan_preview",
+            "tool_phase",
             "run_scan_tools",
             "run_dep_audit",
             "pinned_tools",
