@@ -609,11 +609,13 @@ pub(super) fn strip_authoring_token(why: &str) -> String {
 ///   design, so `located = false` there, and the pipeline's own unlocated-above-informational
 ///   safety net (`report_export::downgrade_unlocated_above_informational`) correctly demotes
 ///   that one shape to `info` rather than asserting an unverifiable "high" with nothing to
-///   point at.
+///   point at. When the texts of the rule's `options` name more than one severity, the row waits for
+///   a person: nobody looked at how serious the places are.
 pub(super) fn apply_alternative_decision(
     effective_selected: &mut [crate::scan_routing::AuditRule],
     repo: &str,
     rule_id: &str,
+    options: &[RuleOptionView],
     option: &RuleOptionView,
     recommendation_reasoning: &str,
     evidence: Option<&str>,
@@ -668,10 +670,23 @@ pub(super) fn apply_alternative_decision(
         kind: Some(camerata_api_types::audit::FindingKind::Defect),
         ..Finding::default()
     };
+    if crate::rated_text::names_several(options.iter().map(|o| o.directive.as_str())) {
+        finding.needs_review = true;
+        finding.captures.insert(
+            super::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE.to_string(),
+            WHOLE_APP_HELD.to_string(),
+        );
+    }
     // `evidence` and the reasoning are model text.
     crate::onboard::redact::redact_finding(&mut finding);
     Some(finding)
 }
+
+/// Why the row that speaks for the whole app waits for a person.
+const WHOLE_APP_HELD: &str =
+    "The inspection found that the app does it this way, and that way is always wrong. How serious \
+     the places are was not looked at, and the rule names more than one severity. Check whether \
+     this severity fits them.";
 
 /// Pass-1 W3 (A5.6/A5.2): reclassify every finding judged under a multi-option rule's
 /// DECIDED, non-`violates` option as a [`FindingKind::Deviation`] — a consistency violation
