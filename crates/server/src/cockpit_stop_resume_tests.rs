@@ -40,6 +40,8 @@ pub(crate) struct StandIn {
     /// The problem it reports on each line with this text, and the rules it cites it to, each with
     /// whether the rule's own text names the fault.
     problem: Option<(&'static str, Vec<(&'static str, bool)>)>,
+    /// Whether it lists the calls and the addresses, and answers what the comparison of the two asks.
+    lists_both_ends: bool,
     credit_out_for: Arc<Mutex<Option<String>>>,
 }
 
@@ -77,6 +79,80 @@ impl StandIn {
     ) -> Self {
         self.problem = Some((line, rules.to_vec()));
         self
+    }
+
+    /// And that lists each `api.post("/address")` as a call of the app and each
+    /// `app.post("/address")` as an address of its server.
+    pub(crate) fn and_listing_both_ends(mut self) -> Self {
+        self.lists_both_ends = true;
+        self
+    }
+
+    /// The entries of the lists in the files of the room, and whether each is a call.
+    fn both_ends(room: &Room) -> Vec<(bool, serde_json::Value)> {
+        let mut found = Vec::new();
+        for (path, lines) in room.piece_line_counts() {
+            let text = room.read(&path, 1, lines).map(|r| r.text);
+            for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                for (object, is_call) in [("api.", true), ("app.", false)] {
+                    let Some((_, said)) = line.split_once(object) else {
+                        continue;
+                    };
+                    let Some((method, said)) = said.split_once("(\"/") else {
+                        continue;
+                    };
+                    let address = said.split('"').next().unwrap_or_default();
+                    let none = serde_json::json!({"names": [], "all": true});
+                    let mut entry = serde_json::json!({
+                        "method": method.to_uppercase(), "address": format!("/{address}"),
+                        "path": path, "line": i + 1, "end_line": i + 1,
+                    });
+                    let more = match is_call {
+                        true => serde_json::json!({
+                            "kind": "call", "base": "same_origin", "sends": none, "reads": none,
+                        }),
+                        false => serde_json::json!({
+                            "kind": "route", "on": "server", "needs": none, "gives": none,
+                        }),
+                    };
+                    let more = more.as_object().unwrap().clone();
+                    entry.as_object_mut().unwrap().extend(more);
+                    found.push((is_call, entry));
+                }
+            }
+        }
+        found
+    }
+
+    /// The second look at the one call that no address answers.
+    fn second_look(room: &Room) -> Vec<ScriptStep> {
+        let (calls, routes): (Vec<_>, Vec<_>) =
+            Self::both_ends(room).into_iter().partition(|(is, _)| *is);
+        let is_answered = |call: &serde_json::Value| {
+            let mut routes = routes.iter();
+            routes
+                .any(|(_, r)| (&r["method"], &r["address"]) == (&call["method"], &call["address"]))
+        };
+        let call = calls.iter().find(|(_, call)| !is_answered(call));
+        let call = &call.expect("a call without an address").1;
+        let word = call["address"].as_str().unwrap().rsplit('/').next();
+        let answer = serde_json::json!([{
+            "n": 1, "call": {"method": call["method"], "address": call["address"]},
+            "server": routes[0].1, "answer": "differ", "why": "no address answers the call",
+            "severity": "medium",
+        }]);
+        vec![
+            ScriptStep::Read {
+                path: crate::two_ends::sheet::SHEET_PATH.to_string(),
+                first_line: 1,
+                count: 1_000,
+            },
+            ScriptStep::Grep(word.unwrap().to_string()),
+            ScriptStep::Write {
+                path: "_camerata/out/answers-1.json".to_string(),
+                text: answer.to_string(),
+            },
+        ]
     }
 
     /// The problems of the room's files, and what they are cited to.
@@ -163,6 +239,10 @@ impl StandIn {
             path: format!("_camerata/out/{file}"),
             text,
         };
+        let asked = crate::two_ends::sheet::SHEET_PATH;
+        if room.extra_files().iter().any(|path| *path == asked) {
+            return (Self::second_look(room), JOINTS_USD);
+        }
         if !room.extra_files().is_empty() {
             return (
                 vec![
@@ -214,6 +294,11 @@ impl StandIn {
             "Entry points: none. It trusts its callers.".to_string(),
         ));
         steps.push(out("unread.json", "[]".to_string()));
+        if self.lists_both_ends {
+            let lists = Self::both_ends(room).into_iter().map(|(_, entry)| entry);
+            let lists = serde_json::Value::Array(lists.collect());
+            steps.push(out("app-server-1.json", lists.to_string()));
+        }
         (steps, PIECE_USD)
     }
 }

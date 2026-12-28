@@ -3002,6 +3002,8 @@ pub async fn audit_repos_with_llm_controlled(
     // H11: what the incremental run re-audited and carried forward, summed over every repo, for
     // the one `IncrementalCarry` record the exporters read.
     let mut incremental_carry = crate::scan_cache::CarryTally::default();
+    // #1839: what the earlier inspection found between an app and its server, for a rescan to ask.
+    let mut earlier_differences: Vec<crate::app_server::earlier::Earlier> = Vec::new();
     // Producer and carried-from marks held aside while the merge stages run (see
     // [`BookkeepingCaptures`]), restored once the whole scan's rows are final.
     let mut bookkeeping = BookkeepingCaptures::default();
@@ -4125,9 +4127,21 @@ pub async fn audit_repos_with_llm_controlled(
                     incremental_carry.add_repo(
                         part.changed.len(),
                         part.unchanged_count,
-                        carried.len(),
-                        prior_commit,
+                        carried.len() + part.compared.len(),
+                        prior_commit.clone(),
                     );
+                    if !part.compared.is_empty() {
+                        let mut rows = part.compared.clone();
+                        crate::scan_cache::mark_carried(&mut rows, prior_commit.as_deref());
+                        earlier_differences.push(crate::app_server::earlier::Earlier {
+                            repo: crate::two_ends::in_scan::Inspected {
+                                repo: spec.to_string(),
+                                files: files.clone(),
+                                root: repo_root_for_history.clone(),
+                            },
+                            rows,
+                        });
+                    }
                     ai_for_repo = carried.clone();
                     // #1798: the rows that name no file, and what was made of each rule.
                     let mut about_the_repo = part.about_the_repo.clone();
@@ -4894,7 +4908,11 @@ pub async fn audit_repos_with_llm_controlled(
     // The app against its server and its database (#1776), once every repository was reviewed. Like
     // every stage that spans repositories the reviewer does not start while a part is missing: what
     // stands there would be reported as not in the code.
-    if app_server.is_some() || app_database.is_some() {
+    // When every file was read again, the comparison has seen all there is.
+    if !incremental_carry.is_partial() {
+        earlier_differences.clear();
+    }
+    if app_server.is_some() || app_database.is_some() || !earlier_differences.is_empty() {
         let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
         so_far.failed_passes.clone_from(&all_failed_passes);
         so_far.repos_not_inspected.clone_from(&repos_not_inspected);
@@ -4938,6 +4956,7 @@ pub async fn audit_repos_with_llm_controlled(
                 .await;
             }
         }
+        crate::app_server::earlier::add(earlier_differences, &mut in_scan);
     }
     if more_ends.messages {
         let all_read = repos_not_inspected.is_empty();

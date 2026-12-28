@@ -187,7 +187,8 @@ pub(super) struct RepoDelta {
     /// How many files did not change and are read again all the same ([`joined_with_the_reviewer`]),
     /// while others are not.
     pub(super) read_again: usize,
-    /// The inspection's AI findings for the files in `unchanged`.
+    /// The inspection's AI findings for the files in `unchanged`, and all that the comparison of the
+    /// app with its server made.
     pub(super) carried: Vec<Finding>,
 }
 
@@ -237,8 +238,9 @@ pub(super) fn repo_delta(
         .findings
         .iter()
         .filter(|f| {
+            // A row about an app and its server is about two places, so the engine decides it.
             f.repo.eq_ignore_ascii_case(repo)
-                && is_kept(&f.path)
+                && (is_kept(&f.path) || crate::app_server::earlier::is_of_the_comparison(f))
                 && is_ai_advisory(f, &entry.report)
         })
         .cloned()

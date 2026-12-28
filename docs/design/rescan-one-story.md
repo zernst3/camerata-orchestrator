@@ -195,6 +195,28 @@ review did not run, and the next rescan reads the changes alone. A run whose AI 
 blocked or failed carries nothing on, so it still says so. So does a run that read one of several
 repositories in full without asking a model.
 
+## A difference between the app and its server
+
+Such a row is about two places, and a rescan reads only the changed files, so it can't compare all calls
+with all addresses. The row used to stay when the server had been repaired, and it went when another line
+of the call's file had changed.
+
+Now each earlier row of this comparison becomes a question in every rescan (`app_server/earlier.rs`). Its
+title says "may", and its text says that an earlier inspection found it, that these two places were not
+compared again and that somebody has to check it or run a full inspection. The severity stays, and so
+does the row when a further rescan comes.
+
+- **The file of the call changed.** The question stays while the file still has the line that the row
+  quotes, or a line with the last word of the address (`/remind`). It moves to that line. In doubt it
+  stays.
+- **The file of the call was renamed.** The question moves to the changed file that holds the quoted line.
+- **The call is gone.** Then there is nothing to ask.
+- **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
+- **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
+
+This holds also when neither side of the row changed: the row is a question then too, because the change can
+be in a file that puts a prefix in front of the address. A full inspection says nothing new of all this.
+
 ## Two groups with one name
 
 Moving a place to a group by a name that another group of the rule prints puts it into that group
@@ -253,3 +275,11 @@ group, so no decision moves.
     does not follow ...". The problem itself is right.
 14. **A way whose only place could not be checked has no row** after a rescan. The sheet "Rules checked"
     names it.
+15. **A rescan can't settle a difference between the app and its server.** It only asks. Saving the lists
+    of both sides with the inspection, and letting them stand in for the unchanged files, would settle it:
+    the rows could then be made anew in every rescan. Until then:
+    - A question stays until the next full inspection, also when the server has been repaired.
+    - "Compared with" names the server's line of the earlier inspection, which can have moved.
+    - When the file of a call was renamed and its line written anew in the same step, the question goes, and
+      the rule reads as not fully checked.
+    - The comparison with the database still carries its rows as they are.

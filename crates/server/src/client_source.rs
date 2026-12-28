@@ -87,6 +87,8 @@ mod refetch_no_git_tests;
 #[cfg(test)]
 mod refetch_tests;
 #[cfg(test)]
+mod rescan_app_server_tests;
+#[cfg(test)]
 mod rescan_diff_tests;
 #[cfg(test)]
 mod rescan_hidden_index_tests;

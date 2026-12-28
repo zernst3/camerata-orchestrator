@@ -8583,6 +8583,13 @@ rows name each other, so the person at triage sees them together and merges them
 can't be read is left out and the answer still counts. Only two calls on one line share a row; the second
 is in `second_look.already_reported`.
 
+**In a rescan** (`earlier.rs`, #1839) every row that an earlier comparison made becomes a question: "The
+app may call an address the server does not have". It says that an earlier inspection found it and that
+nobody compared the two places again, whether its own file changed or not (`scan_cache::Partition::compared`).
+In a changed file it moves along with the line it quotes, or to one that names the address, and in a renamed
+one with the quoted line (`where_it_stands`). It goes when the call is gone, when the rescan finds the same difference itself, and with a full inspection. A
+problem that a review agent wrote under the rule is carried on like any other.
+
 **What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
 never as clean. A call to a server that is not part of the inspection is counted and leaves nothing open,
