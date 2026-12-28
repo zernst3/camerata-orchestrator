@@ -4,9 +4,19 @@ use super::*;
 use camerata_api_types::limits::ImportedLimits;
 use camerata_api_types::project_inspections::InspectionsByProject;
 use camerata_ui_core::project_inspection::{self, DraftDialog, InspectionStand};
+use camerata_ui_core::project_search;
 
 /// The `data-control` mark of the Create App name box, which the click test types into.
 pub(super) const MARK_CREATE_APP_NAME: &str = "create-app-name";
+
+/// The search box over the project list, by its id and its `data-control` mark.
+pub(super) const PROJECT_SEARCH: &str = "project-search";
+pub(super) const CLEAR_PROJECT_SEARCH: &str = "project-search-clear";
+
+/// What is in the search box. It is above the home, so it is there after a project was open; a
+/// restart begins with an empty box.
+#[derive(Clone, Copy)]
+pub(super) struct ProjectSearch(pub Signal<String>);
 
 /// Which surface the projects-home navbar is showing. The home screen exposes only the
 /// project-INDEPENDENT surfaces (Docs + global Settings) alongside the project list, so docs and
@@ -394,6 +404,12 @@ pub(super) fn ProjectsHome() -> Element {
         let _ = refresh();
         read_inspections()
     });
+    let own_search = use_signal(String::new);
+    let mut search = try_use_context::<ProjectSearch>().map_or(own_search, |kept| kept.0);
+    let mut clear_search = move || {
+        search.set(String::new());
+        super::viewer::focus_element_in_place(PROJECT_SEARCH);
+    };
     let mut new_name = use_signal(String::new);
     let mut new_app_name = use_signal(String::new);
     // The delivery notice under Create App, cleared on the next click (#1097).
@@ -433,6 +449,10 @@ pub(super) fn ProjectsHome() -> Element {
     // on launch while the resource is pending.
     let loading = projects.read().is_none();
     let list = projects.read().clone().flatten().unwrap_or_default();
+    let found: Vec<&ProjectView> = list
+        .iter()
+        .filter(|p| project_search::matches(&p.name, &search.read()))
+        .collect();
 
     rsx! {
         // Overwrite-confirm modal — shown when an import collides with an existing name.
@@ -574,8 +594,40 @@ pub(super) fn ProjectsHome() -> Element {
                 } else if list.is_empty() {
                     p { class: "pg-empty", "No projects yet. Create one below to begin." }
                 } else {
+                    p { class: "pg-count", role: "status", "data-test": "project-count",
+                        {project_search::count_line(found.len(), list.len())}
+                    }
+                    input {
+                        id: PROJECT_SEARCH,
+                        class: "addressee-input pg-search",
+                        "data-control": PROJECT_SEARCH,
+                        r#type: "text",
+                        placeholder: "Search projects",
+                        "aria-label": "Search projects",
+                        value: "{search}",
+                        oninput: move |e| search.set(e.value()),
+                        onkeydown: move |e| {
+                            // An empty box has no use for Esc and leaves it to what is around it.
+                            if e.key() == Key::Escape && !search.peek().is_empty() {
+                                e.prevent_default();
+                                e.stop_propagation();
+                                clear_search();
+                            }
+                        },
+                    }
+                    if found.is_empty() {
+                        div { class: "pg-no-match",
+                            p { class: "pg-empty", {project_search::no_match(&search.read())} }
+                            button {
+                                class: "pg-btn-secondary",
+                                "data-control": CLEAR_PROJECT_SEARCH,
+                                onclick: move |_| clear_search(),
+                                "Clear search"
+                            }
+                        }
+                    }
                     div { class: "pg-list",
-                        for p in list.iter() {
+                        for p in found {
                             {
                                 let id_export = p.id.clone();
                                 let name_export = p.name.clone();

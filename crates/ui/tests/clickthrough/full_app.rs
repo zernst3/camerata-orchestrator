@@ -67,6 +67,20 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
     let stack = Stack::open_app(Seed::Inspect);
     stack.wait_text(".pg-card-name", "Acme Portal");
 
+    // The search box over the list (#1252): part of the name leaves the one card, and a name nobody
+    // has leaves the sentence and the way back.
+    let box_ = "[data-control='project-search']";
+    stack.type_into(box_, "", "nobody");
+    stack.wait_text(".pg-no-match", "No projects match \"nobody\".");
+    stack.click("[data-control='project-search-clear']", "Clear search");
+    stack.wait_for(
+        "the box empty, with the keyboard in it",
+        "document.activeElement?.id === 'project-search' && document.activeElement.value === ''",
+    );
+    stack.type_into(box_, "", " acme po");
+    stack.wait_for("the one card", "T.count('.pg-card') === 1");
+    stack.wait_text(".pg-count", "project");
+
     // The seeded project opens on its Inspection tab (nothing is onboarded yet).
     stack.open_project("Acme Portal", &INSPECTION);
     stack.wait_for_consoles(&IN_PROJECT.map(|s| s.tab));

@@ -526,3 +526,5 @@ async fn the_draft_dialog_never_shows_an_older_state() {
     }
     assert!(!said.is_empty(), "the dialog never opened");
 }
+
+mod search;

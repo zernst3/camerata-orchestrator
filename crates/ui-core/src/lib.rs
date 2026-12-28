@@ -49,6 +49,7 @@ pub mod product_export;
 pub mod progress;
 pub mod project_inspection;
 pub mod project_menu;
+pub mod project_search;
 pub mod propose_failure;
 pub mod provider_safety;
 pub mod queue;

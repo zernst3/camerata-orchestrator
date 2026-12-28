@@ -512,7 +512,9 @@ Inside a project the nav shows, left to right: **← Projects** (back to the Pro
 **Inspection · Governed Development · Rules · Routines · Repository Workspace · Design Canvas ·
 Docs · Settings**. On the right of the nav row sit the token usage meter (§16) and the in-app
 assistant bubble (§8). Before any project is open, the Projects home has its own small nav:
-**Projects · Docs · Settings**.
+**Projects · Docs · Settings**. The projects list says how many projects there are and can be
+searched by name: type a part of the name into **Search projects**. The text stays while you open a
+project and come back. Esc or **Clear search** empties it.
 - **Inspection**: bring a repo under governance and inspect it (§3).
 - **Governed Development**: the work control surface: pull work items from a tracker (or author a new
   story from a blank UoW with AI), create a Unit of Work (UoW) from one, then run governed development
