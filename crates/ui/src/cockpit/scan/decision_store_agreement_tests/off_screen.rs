@@ -47,6 +47,9 @@ async fn export_is_offered(screen: &mut Mounted) {
     screen.pump(200).await;
 }
 
+/// Something goes wrong at the server, or is over.
+type Fault = fn(&mut Held, bool);
+
 const NOT_READ: &str = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
 const NOT_OPEN: &str = camerata_ui_core::export_panel::PROJECT_NOT_OPEN;
 
@@ -123,7 +126,7 @@ async fn after_a_restart_an_export_there_knows_what_waits_in_the_saved_draft() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_export_there_does_not_go_out_when_nobody_can_say_what_waits() {
-    let faults: [(fn(&mut Held, bool), &str); 4] = [
+    let faults: [(Fault, &str); 4] = [
         (|held, on| held.draft_gone = on, NOT_READ),
         (
             |held, on| held.active = if on { "p2" } else { "p1" }.to_string(),
