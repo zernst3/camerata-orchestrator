@@ -357,6 +357,32 @@ async fn attempts_that_came_to_nothing_are_named_by_the_start_that_made_them() {
     assert_eq!(second.owed(), [TWO[1]]);
 }
 
+/// A part of one file that is stopped again and again has one line for all of it: every file it
+/// opened and every cost, each once.
+#[tokio::test]
+async fn a_part_that_is_stopped_twice_names_what_it_opened_both_times() {
+    const CONTEXT: [&str; 2] = ["src/part1/f12.rs", "src/part2/f25.rs"];
+    let project = Project::of_forty();
+    let dir = tempfile::tempdir().unwrap();
+    let ask = ask(&project, &dir);
+    for context in CONTEXT {
+        let limit = AgentStop::TurnLimit("60 turns".to_string());
+        let stopping = Arc::new(Reviewer {
+            opens: vec![context.to_string()],
+            stops: Some((TWO[1].to_string(), limit)),
+            ..paid(1.0)
+        });
+        assert!(!ask.run(&stopping).await.unwrap().is_complete());
+    }
+    let whole = ask.run(&Arc::new(paid(1.0))).await.unwrap();
+    assert!(whole.is_complete(), "{:?}", whole.failed);
+    let stopped: Vec<_> = whole.parts.iter().filter(|p| !p.finished).collect();
+    assert_eq!(stopped.len(), 1, "{:?}", whole.parts);
+    assert_eq!(stopped[0].opened, [CONTEXT[0], CONTEXT[1], TWO[1]]);
+    // Two stopped conversations, the two parts and the look between them.
+    assert!((conversations(&whole).1 - 5.0).abs() < 1e-9);
+}
+
 /// A run without the switch for chosen files writes what it always wrote.
 #[tokio::test]
 async fn a_full_inspection_stores_nothing_about_its_discarded_attempts() {
