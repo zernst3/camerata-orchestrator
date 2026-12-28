@@ -235,6 +235,7 @@ fn seed(
     // A saved run of the project, with a finder room and a trace inside it.
     let run_dir = cli.join("runs").join(format!("run-{tag}"));
     let record = RunRecord {
+        rescan: None,
         more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: format!("run-{tag}"),
@@ -1584,6 +1585,7 @@ pub(super) fn put_run_covering(
     let cli = fx.roots().cli_state_dir.unwrap();
     let run_dir = cli.join("runs").join(run_id);
     let record = RunRecord {
+        rescan: None,
         more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: run_id.to_string(),

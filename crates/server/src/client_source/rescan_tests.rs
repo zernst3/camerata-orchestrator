@@ -57,6 +57,29 @@ impl Rig {
         install_fake_claude(self.tools.path(), trigger, answer, &no_fix);
     }
 
+    /// Let every call of the model wait from now on, or let go of those: they fail, and the next ones
+    /// are answered.
+    pub(super) fn hang(&self, on: bool) {
+        let flag = |name: &str| self.tools.path().join(name);
+        if on {
+            let _ = std::fs::remove_file(flag("hanging"));
+            std::fs::write(flag("hang"), "").unwrap();
+        } else {
+            std::fs::remove_file(flag("hang")).unwrap();
+        }
+    }
+
+    /// Until a call of the model waits.
+    pub(super) async fn until_a_call_hangs(&self) {
+        for _ in 0..1_200 {
+            if self.tools.path().join("hanging").exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no call of the model came");
+    }
+
     pub(super) fn forget_prompts(&self) {
         let _ = std::fs::remove_file(self.tools.path().join("prompts.log"));
     }

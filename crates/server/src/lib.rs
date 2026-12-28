@@ -3133,8 +3133,8 @@ pub(crate) async fn start_audit_job(
     }
     // A pattern that matches only files never read is a warning the run goes ahead with.
     notes.extend(start_warnings);
-    notes.extend(options.extra_notes);
     let delta = options.delta;
+    notes.extend(delta.iter().flat_map(|d| d.notes.iter().cloned()));
     let client_tooling = project_client_tooling(active_project.as_ref());
     // Moved into the spawned task, which records the engagement in the scan's ledger.
     let engagement_project = active_project.clone();
@@ -3142,10 +3142,10 @@ pub(crate) async fn start_audit_job(
     // The plan is made and the work starts: only now may a silent job be taken for a stalled one.
     state.jobs.touch_activity(&job_id);
     // Looked for once the job is registered, so a branch switch that starts now sees the job. The
-    // delta rescan holds the claim itself.
+    // delta rescan holds the claim itself, and a resume of one does not.
     let busy = project_id
         .as_deref()
-        .filter(|_| delta.is_none())
+        .filter(|_| delta.is_none() || options.resume_run.is_some())
         .and_then(|id| crate::client_source::guard::tree_busy_refusal(&state, id, &repos));
     if let Some(why) = busy {
         return claim.refuse(why);
@@ -3630,6 +3630,7 @@ pub(crate) async fn start_audit_job(
                     rules: corpus.as_ref(),
                 })
                 .and_then(|store| {
+                    store.start_rescan(delta.as_ref())?;
                     store
                         .start_more_ends(run_controls.more_ends)
                         .map(|()| store)

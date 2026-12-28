@@ -731,12 +731,12 @@ async fn start_delta(
         crate::AuditJobOptions {
             project_id: Some(project.id.clone()),
             prior_override: Some(prior),
-            extra_notes: notes.clone(),
             delta: Some(crate::DeltaRetest {
                 base_inspection_id: entry.id.clone(),
                 from_sha: from_sha.clone(),
                 to_sha: to_sha.clone(),
                 importers_read: importers_read.as_ref().map_or(0, |read| read.files),
+                notes: notes.clone(),
             }),
             resume_run: None,
             // The delta rescan carries no spend limit of its own yet (a follow-up of #564).
