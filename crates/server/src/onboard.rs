@@ -4956,7 +4956,7 @@ pub async fn audit_repos_with_llm_controlled(
                 .await;
             }
         }
-        crate::app_server::earlier::add(earlier_differences, &mut in_scan);
+        crate::app_server::earlier::add(earlier_differences, app_server.as_ref(), &mut in_scan);
     }
     if more_ends.messages {
         let all_read = repos_not_inspected.is_empty();

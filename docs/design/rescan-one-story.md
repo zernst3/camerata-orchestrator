@@ -211,6 +211,13 @@ does the row when a further rescan comes.
   stays.
 - **The file of the call was renamed.** The question moves to the changed file that holds the quoted line.
 - **The call is gone.** Then there is nothing to ask.
+- **The rescan compared the call itself.** One commit often mends both sides, and the rescan reads both files.
+  When its list of the file has the call with the same method and address and the comparison left nothing
+  open there, nobody is asked. Either the two places fit now, or the difference has a row of its own. Open
+  is a call that was not compared or not in all its names, and one with a difference that nobody
+  confirmed. **A call to an address outside the app is open too** (choice made: the question stays). When the
+  app calls its own server by its public name and only the app's file was read, the comparison takes that
+  server for somebody else's.
 - **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
 - **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
 
@@ -275,10 +282,10 @@ group, so no decision moves.
     does not follow ...". The problem itself is right.
 14. **A way whose only place could not be checked has no row** after a rescan. The sheet "Rules checked"
     names it.
-15. **A rescan can't settle a difference between the app and its server.** It only asks. Saving the lists
-    of both sides with the inspection, and letting them stand in for the unchanged files, would settle it:
-    the rows could then be made anew in every rescan. Until then:
-    - A question stays until the next full inspection, also when the server has been repaired.
+15. **A rescan settles a difference between the app and its server only when it read both files.** Else it
+    asks. Saving the lists of both sides with the inspection, and letting them stand in for the unchanged
+    files, would settle all: the rows could then be made anew in every rescan. Until then:
+    - A question can stay until the next full inspection, also when the server has been repaired.
     - "Compared with" names the server's line of the earlier inspection, which can have moved.
     - When the file of a call was renamed and its line written anew in the same step, the question goes, and
       the rule reads as not fully checked.

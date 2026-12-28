@@ -4,11 +4,14 @@
 //! that an address is missing. Such a row is about two places, and either can change without the
 //! other: the server gets the address, and the file of the call stays as it was. So an earlier row is
 //! no claim any more and doesn't go away either. It becomes a question that says where it comes from
-//! ([`add`]). It goes when no file holds the call any more ([`where_it_stands`]), when the
-//! rescan finds the same difference itself, and with a full inspection.
+//! ([`add`]). It goes when no file holds the call any more ([`where_it_stands`]), when the rescan
+//! compared the call itself ([`Compared`]): then it fits, or the difference has a row of its own. And it
+//! goes with a full inspection.
 //!
 //! Only the rows that the comparison made are meant. A problem that a review agent wrote under the rule
 //! is carried on like any other one.
+
+use camerata_api_types::app_server::{AppServer, Entry, Place, RepoLists, Saved};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
@@ -20,7 +23,7 @@ use crate::two_ends::in_scan::{InScan, Inspected};
 
 use super::rows::{about, asking_title};
 use super::stage::RULE;
-use super::{address, fit};
+use super::{address, fit, pair};
 
 /// What the explanation of such a row begins with.
 const FOUND_THEN: &str = "An earlier inspection compared the app with its server and found this:";
@@ -143,16 +146,87 @@ fn is_found_again(f: &Finding, findings: &[Finding]) -> bool {
     })
 }
 
+/// What this rescan compared itself.
+struct Compared<'a> {
+    lists: &'a AppServer,
+    /// The calls that the comparison left open, by repository. It says of each in one of its lists that
+    /// it was not compared, or not all of it, or that nobody confirmed what differs. A call that goes
+    /// outside the app is only counted there. It is open too: the app's own server under its public name
+    /// is outside when its file was not read again.
+    open: Vec<(String, Place)>,
+}
+
+impl<'a> Compared<'a> {
+    /// `None` when the lists were not compared.
+    fn of(lists: &'a AppServer) -> Option<Self> {
+        let done = lists.comparison.as_ref().and_then(Saved::read)?;
+        let left = done.not_compared.iter().chain(&done.fields_not_compared);
+        let mut open: Vec<_> = left.map(|n| (n.repo.clone(), n.place.clone())).collect();
+        let look = done.second_look.as_ref();
+        let differs = look
+            .into_iter()
+            .flat_map(|look| &look.not_confirmed)
+            .map(|n| &n.difference)
+            // Without a second look nothing is confirmed, and no difference has a row.
+            .chain(done.differences.iter().filter(|_| look.is_none()));
+        open.extend(differs.map(|d| (d.repo.clone(), d.place.clone())));
+        open.extend(pair::outside(&lists.repos));
+        Some(Compared { lists, open })
+    }
+
+    /// Whether this rescan compared the call that `f` names: the list of its file has a call with the
+    /// same method and address, and none of these is open.
+    fn has_settled(&self, f: &Finding) -> bool {
+        let Some((method, address)) = called_by(f) else {
+            return false;
+        };
+        let entries = |lists: &'a RepoLists| lists.entries.iter();
+        let list = self.lists.repos.get(&f.repo).and_then(Saved::read);
+        let same = list.into_iter().flat_map(entries).filter_map(|e| match e {
+            Entry::Call(call) => Some(call).filter(|c| {
+                c.place.path == f.path
+                    && c.method.get().is_some_and(|m| m == method)
+                    && c.address.get().is_some_and(|a| a == address)
+            }),
+            _ => None,
+        });
+        let is_open = |place: &Place| {
+            self.open
+                .iter()
+                .any(|(repo, p)| *repo == f.repo && p == place)
+        };
+        let mut same = same.peekable();
+        same.peek().is_some() && !same.any(|call| is_open(&call.place))
+    }
+}
+
+/// The method and the address that the text of a row says the app calls ([`super::rows::as_problem`]).
+/// `None` when it names no method.
+fn called_by(f: &Finding) -> Option<(&str, &str)> {
+    let (_, called) = title_and_explanation(f).1.split_once("The app calls `")?;
+    called.split_once('`')?.0.split_once(' ')
+}
+
 /// Add the `earlier` rows of all repositories to the report as questions, after the comparison of this
-/// rescan. One that it found itself is not asked about a second time.
-pub(crate) fn add(earlier: Vec<Earlier>, scan: &mut InScan<'_>) {
+/// rescan, whose lists are `now`. One that it settled or found itself is not asked about. Says how many
+/// were added.
+pub(crate) fn add(earlier: Vec<Earlier>, now: Option<&AppServer>, scan: &mut InScan<'_>) -> usize {
+    if earlier.is_empty() {
+        return 0;
+    }
+    let now = now.and_then(Compared::of);
+    let is_settled = |f: &Finding| now.as_ref().is_some_and(|now| now.has_settled(f));
+    let mut added = 0;
     for Earlier { repo, rows } in earlier {
-        let mut rows: Vec<Finding> = rows.into_iter().map(as_question).collect();
+        let rows = rows.into_iter().filter(|f| !is_settled(f));
+        let mut rows: Vec<Finding> = rows.map(as_question).collect();
         rows.retain(|f| !is_found_again(f, scan.findings));
+        added += rows.len();
         if !rows.is_empty() {
             scan.add_rows(&super::in_scan::STEP, &repo, rows);
         }
     }
+    added
 }
 
 #[cfg(test)]

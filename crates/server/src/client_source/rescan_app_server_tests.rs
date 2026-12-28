@@ -118,6 +118,38 @@ async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
     }
 }
 
+/// One commit mends the server and changes another line of the app's file. The rescan compared the two
+/// places itself, so it neither asks nor says that nobody compared them.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_that_the_rescan_compared_and_that_is_gone_is_not_asked_about() {
+    let rig = inspected().await;
+    let mended = format!("{SERVER}app.post(\"/api/orders/remind\", remind);\n");
+    write_file(&rig.fx.checkout, "src/server.js", &mended);
+    let after = rescan_of(&rig, "src/api.ts", &format!("// Another line.\n{APP}")).await;
+    assert_eq!(told(&after), []);
+    let cells = cells_of(&after, RULE).await;
+    assert!(!cells.iter().any(|c| c.contains("clean")), "{cells:?}");
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), []);
+}
+
+/// The same commit without the mended address. A rescan can't say that an address is missing, so the
+/// question stays.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_real_difference_is_not_dropped_when_both_files_change() {
+    let rig = inspected().await;
+    let other = format!("{SERVER}app.get(\"/api/orders/late\", late);\n");
+    write_file(&rig.fx.checkout, "src/server.js", &other);
+    let after = rescan_of(&rig, "src/api.ts", &format!("// Another line.\n{APP}")).await;
+    assert_eq!(told(&after), [("src/api.ts", 8, ASKS, true)]);
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), [("src/api.ts", 8, SAYS, false)]);
+}
+
 /// The file of the call gets another name. The question goes with the call.
 #[tokio::test]
 #[serial_test::serial(process_env)]
