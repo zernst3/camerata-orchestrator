@@ -515,7 +515,10 @@ fn calibration_doubt(f: &Finding) -> bool {
 /// gap structurally: a hedge is a hedge regardless of severity, and `informational` stays
 /// reserved for the three genuinely low-stakes signals `is_informational` still owns.
 pub(crate) fn is_held_for_review(finding: &Finding, disposition: Disposition) -> bool {
-    disposition == Disposition::Unresolved && row_has_a_hold_of_its_own(finding)
+    // An open question that nobody decided waits, whatever marks it carries.
+    (disposition == Disposition::Unresolved && row_has_a_hold_of_its_own(finding))
+        || (crate::review_tree::questions::is_question(&finding.rule_id)
+            && !is_decided(finding, disposition))
 }
 
 /// Whether somebody decided the row: it has a decision (or a baseline record or a waiver carries

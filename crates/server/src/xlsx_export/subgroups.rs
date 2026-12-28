@@ -302,26 +302,29 @@ fn subgroup_facts_with(
         .iter()
         .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
     {
-        // A rule group with rows in several repositories is in one Fix for each (#612): the group
-        // is read once for each, over the rows of that repository.
-        let variants: Vec<(Option<String>, String)> = match fixes.fixes_of_subgroup(&node.id) {
-            [] => vec![(None, String::new())],
-            list => list.to_vec(),
+        // A rule group with rows in several repositories is in one Fix for each (#612), and a group
+        // of open questions in one for each question. The rows know their Fix, so the group is read
+        // once for each Fix, over the rows of that Fix.
+        let own_rows = rows_of.get(node.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let own_deps = deps_of.get(node.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let rows_of_fix = by_group(own_rows, |r| &r.facts.fix_id);
+        let deps_of_fix = by_group(own_deps, |d| &d.facts.fix_id);
+        let variants: Vec<String> = match fixes.fixes_of_subgroup(&node.id) {
+            [] => vec![String::new()],
+            list => list.iter().map(|(_, id)| id.clone()).collect(),
         };
-        for (fix_repo, fix_id) in variants {
-            let in_group: Vec<&FindingRow> = rows_of
-                .get(node.id.as_str())
+        for fix_id in variants {
+            let in_group: Vec<&FindingRow> = rows_of_fix
+                .get(fix_id.as_str())
                 .into_iter()
                 .flatten()
-                .copied()
-                .filter(|r| fix_repo.as_ref().is_none_or(|x| r.repo == *x))
+                .map(|r| **r)
                 .collect();
-            let dep_in_group: Vec<&DepRow> = deps_of
-                .get(node.id.as_str())
+            let dep_in_group: Vec<&DepRow> = deps_of_fix
+                .get(fix_id.as_str())
                 .into_iter()
                 .flatten()
-                .copied()
-                .filter(|d| fix_repo.as_ref().is_none_or(|x| d.repo == *x))
+                .map(|d| **d)
                 .collect();
             let label = super::fix_lead::client_label(node);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
@@ -571,16 +574,25 @@ fn subgroup_facts_with(
             };
             let mut sites: Vec<SiteFact> = to_do.iter().map(site_of).collect();
             sites.sort_by(by_place);
+            // A question has no group: what the review wrote of all questions together is not its
+            // text. It is called by its own headline, and says nothing of a cause or of a reason
+            // that is not its own.
+            let asked = crate::review_tree::questions::is_question(&primary.rule_id);
+            let own = |text: String| if asked { String::new() } else { text };
             let mut live_sites: Vec<SiteFact> = live.iter().map(site_of).collect();
             live_sites.sort_by(by_place);
             out.push(SubgroupFacts {
                 id: node.id.clone(),
                 fix_id,
-                label,
-                cause: cause.text,
-                summary: summary.text,
-                why_business: why_business.text,
-                why_technical: why_technical.text,
+                label: if asked {
+                    client_text("label", &primary.headline).text
+                } else {
+                    label
+                },
+                cause: own(cause.text),
+                summary: own(summary.text),
+                why_business: own(why_business.text),
+                why_technical: own(why_technical.text),
                 rule_id: primary.counted_rule_id().to_string(),
                 rule_title: own_name(primary.counted_rule_id(), corpus).0,
                 citation: counted_citation(primary, corpus),
@@ -598,9 +610,17 @@ fn subgroup_facts_with(
                 to_do: sites,
                 live: live_sites,
                 effort,
-                fix: primary.fix.clone().unwrap_or_default(),
+                fix: if asked && primary.fix.is_none() && primary.fix_specific.is_none() {
+                    vocabulary::NO_FIX_WRITTEN.to_string()
+                } else {
+                    primary.fix.clone().unwrap_or_default()
+                },
                 worked_example: primary.fix_specific.clone().unwrap_or_default(),
-                fix_raw: primary.fix_raw.clone().unwrap_or_default(),
+                fix_raw: if asked && primary.fix.is_none() && primary.fix_specific.is_none() {
+                    vocabulary::NO_FIX_WRITTEN.to_string()
+                } else {
+                    primary.fix_raw.clone().unwrap_or_default()
+                },
                 worked_example_raw: primary.fix_specific_raw.clone().unwrap_or_default(),
                 example_place: crate::report_export::heading_fix::place_name(
                     &primary.repo,
@@ -1312,10 +1332,9 @@ pub(crate) fn fix_facts(
     let name_of = |id: &str| {
         named.get(id).cloned().unwrap_or_else(|| {
             // A Fix the list leaves out, for nothing is left to do there, has its name too.
-            let name = leads.get(id).map(|lead| {
-                let label = super::fix_lead::client_label(lead.group);
-                vocabulary::name_of_fix(&label, &lead.rule_title)
-            });
+            let name = leads
+                .get(id)
+                .map(|lead| lead.name(&super::fix_lead::client_label(lead.group)));
             vocabulary::fix_named(&name.unwrap_or_default(), id)
         })
     };

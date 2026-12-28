@@ -1348,6 +1348,9 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
 pub(crate) mod tests;
 
 #[cfg(test)]
+mod package_fixes_tests;
+
+#[cfg(test)]
 mod package_layout_tests;
 
 #[cfg(test)]

@@ -635,6 +635,10 @@ fn row_places(
             Standing::RuledOut
         } else if suppressed || disposition.is_some_and(Disposition::is_accepted) {
             Standing::Accepted
+        } else if crate::review_tree::questions::is_question(&f.rule_id)
+            && disposition.is_some_and(|d| crate::report_export::is_held_for_review(f, d))
+        {
+            Standing::Question
         } else {
             Standing::ToDo
         },
@@ -1818,9 +1822,11 @@ pub(crate) fn counting_view(
     // The Fixes with problems and nothing left to do, without folding them: the Fixes of the
     // review tree with a problem row or an advisory and none still to change. This is the gate's
     // own reading (`release_gate::counts_check`), over the same Fix list inspection.json carries.
+    // An open question nobody settled is neither to do nor accepted, so its Fix is in no count.
     let has_problem: std::collections::HashSet<String> = all_rows
         .iter()
         .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
+        .filter(|r| !sheets::is_unsettled_question(r))
         .map(|r| r.facts.fix_id.clone())
         .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
         .filter(|id| !id.is_empty())

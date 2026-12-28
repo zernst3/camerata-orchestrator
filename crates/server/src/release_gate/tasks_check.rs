@@ -323,10 +323,7 @@ pub(super) fn problems(
     };
     let is_to_do = |r: &&Value| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
-            && !matches!(
-                text(r, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            )
+            && super::counts_check::is_change(r)
     };
     let to_do_rows: Vec<&Value> = live.iter().filter(is_to_do).collect();
     let to_do_deps: Vec<&Value> = deps.iter().filter(|d| !is_suppressed_row(d)).collect();

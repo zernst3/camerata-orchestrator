@@ -30,7 +30,7 @@
 //!    whose main rule is the same rule are one Task named for the rule, whether they are in one
 //!    repository or in several, with no limit on how many. Each repository's Fix is beneath it,
 //!    and the Task names every repository it touches. The Task's own wording is the rule's, never
-//!    one Fix's. A Fix with no rule id is never gathered.
+//!    one Fix's. A Fix with no rule id is never gathered, nor is a confirmed open question.
 //! 4. **Anything else: one Task for each Fix.**
 //!
 //! Each rule is one small function (`rule_1_dependency_upgrades`, `rule_2_tool_fixable_lint`,
@@ -389,9 +389,11 @@ fn rule_2_tool_fixable_lint(g: &FixFacts, _: &PlanFacts) -> Option<TaskKind> {
 }
 
 /// Rule 3: a Fix whose main rule is the main rule of another Fix too belongs to that rule's Task.
-/// A Fix with no rule id is never gathered: nothing says two such Fixes are the same thing.
+/// A Fix with no rule id is never gathered: nothing says two such Fixes are the same thing. Nor is
+/// one of a confirmed open question: that id only says who asked.
 fn rule_3_same_rule(g: &FixFacts, plan: &PlanFacts) -> Option<TaskKind> {
     let shared = !g.rule_id.is_empty()
+        && !crate::review_tree::questions::is_question(&g.rule_id)
         && plan
             .fixes_of_rule
             .get(g.rule_id.as_str())

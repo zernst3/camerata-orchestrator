@@ -126,10 +126,17 @@ pub(super) fn place_classes(
 /// reviewer, baseline record or waiver has accepted it (not the same as open, which only says no
 /// closing ruling stands on the row; see `review_tree/places.rs`, "Open and to do"). A place that
 /// waits for a decision is still a change to make (it is marked as needing a decision on the
-/// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). The release
-/// gate mirrors it once, from the rows.
+/// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). An open
+/// question that nobody settled is the exception: it names no change yet
+/// ([`is_unsettled_question`]). The release gate mirrors it once, from the rows.
 pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
-    !row.disposition_kind.is_some_and(Disposition::is_accepted)
+    !row.disposition_kind.is_some_and(Disposition::is_accepted) && !is_unsettled_question(row)
+}
+
+/// Whether the row is an open question nobody settled. It is no change to make, so no Fix, Task or
+/// ticket holds it: it is listed on Needs a decision and counted there.
+pub(super) fn is_unsettled_question(row: &FindingRow) -> bool {
+    crate::review_tree::questions::is_unsettled(&row.rule_id, row.bucket)
 }
 
 /// [`row_is_to_do`] for a dependency advisory (#1691): its upgrade is still to make while no

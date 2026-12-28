@@ -666,11 +666,12 @@ pub fn apply_overlay_under_rules(
                 r.ledger.record_place_merge(places);
             }
         }
-        // A tree stored before the split by repository (#612) holds a Fix over several repositories.
-        // The Fixes are worked out again here, so the app (which reads this overlay) and the export
-        // agree: one Fix for each repository.
+        // A tree stored before the split by repository (#612) holds a Fix over several repositories,
+        // and one stored before each open question was a Fix of its own holds several in one. The
+        // Fixes are worked out again here, so the app (which reads this overlay) and the export
+        // agree.
         if let Some(tree) = r.tree.as_mut() {
-            if tree.fixes_span_repos() {
+            if tree.fixes_are_stale() {
                 let block = tree.refresh_fixes(&r.findings);
                 r.ledger.record_fix_merge(block);
                 let places = tree.refresh_places(&r.findings);
@@ -837,7 +838,7 @@ fn compute_levels(
                             .as_ref()
                             .filter(|t| t.is_split_origin(node))
                             .zip(f.group_path.get(2))
-                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo))
+                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo, &f.site_key))
                             .map(|fx| fx.node_id());
                         Some(ReviewLevel::ReviewedAsPattern(
                             now.unwrap_or_else(|| (*node).to_string()),

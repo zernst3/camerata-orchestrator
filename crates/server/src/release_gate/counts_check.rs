@@ -88,6 +88,21 @@ pub(super) fn is_suppressed_row(row: &Value) -> bool {
         )
 }
 
+/// Whether the row is an open question that still waits for a decision: the gate's own reading of
+/// the row's rule and bucket.
+fn is_unsettled_question(row: &Value) -> bool {
+    text(row, "rule_id") == "AI-OPEN-QUESTION" && text(row, "bucket") == "held"
+}
+
+/// Whether a problem row is a change still to make: no reviewer, baseline record or waiver
+/// accepted it, and it is no open question that waits for a decision.
+pub(super) fn is_change(row: &Value) -> bool {
+    !matches!(
+        text(row, "disposition_kind").as_str(),
+        "Ignored" | "BaselineAccepted" | "WaivedInline"
+    ) && !is_unsettled_question(row)
+}
+
 /// Whether the files say of the row that nobody decided it, in the one wording for that.
 fn is_undecided(row: &Value) -> bool {
     v::is_undecided(&text(row, "disposition_label"))
@@ -296,12 +311,7 @@ pub(super) fn recount(
     let to_do: BTreeSet<String> = problem_rows
         .iter()
         .copied()
-        .filter(|r| {
-            !matches!(
-                text(r, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            )
-        })
+        .filter(|r| is_change(r))
         .chain(deps.iter().filter(|d| !is_suppressed_row(d)))
         .map(|r| text(r, "fix_id"))
         .filter(|id| !id.is_empty())
@@ -335,11 +345,9 @@ pub(super) fn recount(
         let held = by_fix.entry(id).or_default();
         worse(&mut held.live, severity_slot(&text(r, "severity")));
         if is_problem(&r) {
-            held.has_problem = true;
-            if !matches!(
-                text(r, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            ) {
+            // A question nobody settled is neither work nor an accepted risk.
+            held.has_problem |= !is_unsettled_question(r);
+            if is_change(r) {
                 worse(&mut held.to_do, severity_slot(&text(r, "severity")));
             }
         }
@@ -1477,12 +1485,7 @@ pub(super) fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<Str
         let buckets: Vec<String> = members.iter().map(|m| text(m, "bucket")).collect();
         let rank = place_rank(&buckets);
         // A row a reviewer, a baseline record or a waiver accepted is not a change of its Fix.
-        for m in members.iter().filter(|m| {
-            !matches!(
-                text(m, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            )
-        }) {
+        for m in members.iter().filter(|m| is_change(m)) {
             note(text(m, "fix_id"), rank);
         }
     }

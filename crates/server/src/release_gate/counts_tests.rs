@@ -2200,7 +2200,7 @@ fn a_row_decided_with_the_former_fix_is_reviewed_as_a_pattern_of_its_own_repos_f
     let tree = reviewed.report().tree.clone().unwrap();
     for f in &reviewed.report().findings {
         let fix = tree
-            .fix_of_row(f.group_path.get(2).unwrap(), &f.repo)
+            .fix_of_row(f.group_path.get(2).unwrap(), &f.repo, &f.site_key)
             .unwrap();
         let wire = reviewed
             .review_level(f)
