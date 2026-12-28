@@ -163,13 +163,12 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                 "data-tour": camerata_ui_core::walkthrough::target::SPEND_LIMIT,
                 label { class: "audit-model-label", r#for: SPEND_LIMIT_ID, "Spend limit (USD)" }
                 div { class: "audit-run-control",
-                    input {
+                    crate::own_text_field::OwnTextField {
                         id: SPEND_LIMIT_ID,
-                        r#type: "text",
                         placeholder: "no limit",
-                        value: "{props.spend_limit}",
+                        text: props.spend_limit.clone(),
                         disabled: props.busy,
-                        oninput: move |e| on_spend.call(e.value()),
+                        on_text: on_spend,
                     }
                     HelpButton { topic: help_text::spend_limit_topic() }
                 }

@@ -55,9 +55,8 @@ fn empty_the_field(stack: &Stack, how: Delete) {
 
 /// Press Inspect, read the pre-flight that comes, and hold it to "no limit".
 fn inspect_and_expect_no_limit(stack: &Stack, when: &str) {
+    // Its figures are the last thing drawn, so an old text that came late is in the field by now.
     stack.press_inspect();
-    // Longer than every late redraw, so an old text that comes last is seen.
-    std::thread::sleep(Duration::from_millis(600));
     let shown = stack.js_string(&format!("document.querySelector({}).value", js_str(FIELD)));
     assert_eq!(shown, "", "the field after Inspect, {when}");
     let sent = stack.app_server().screen.limits_sent_to(PLAN);
@@ -147,19 +146,22 @@ fn a_deleted_spend_limit_stays_deleted_on_a_slow_screen() {
 
 /// Dispatch `keys` on whatever has the focus after a press on Inspect, though each was pressed before
 /// it: the desktop window delivers them that way when the page is busy, because keys wait for their
-/// turn and a press does not. The limit field had the focus and `select` says what was selected.
-fn keys_the_press_overtakes(stack: &Stack, select: &str, keys: &[&str]) -> String {
+/// turn and a press does not. The page is done with one key `gap_ms` after it got it. The limit field
+/// had the focus and `select` says what was selected.
+fn keys_the_press_overtakes(stack: &Stack, select: &str, keys: &[&str], gap_ms: u32) -> String {
     stack.js_string(&format!(
         "(async () => {{ const f = document.querySelector({field}); f.focus(); {select}; \
          const pressed = {keys}.map(k => new KeyboardEvent('keydown', \
-           {{ key: k, bubbles: true, cancelable: true }})); \
+           {{ key: k.replace('Meta+', ''), metaKey: k.startsWith('Meta+'), \
+              bubbles: true, cancelable: true }})); \
          await new Promise(r => setTimeout(r, 30)); \
          const other = document.querySelector({inspect}); \
          other.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); \
          other.focus(); \
          const focus = []; \
          for (const e of pressed) {{ document.activeElement.dispatchEvent(e); \
-           focus.push(document.activeElement === other); }} \
+           focus.push(document.activeElement === other); \
+           if ({gap_ms}) await new Promise(r => setTimeout(r, {gap_ms})); }} \
          return f.value + '|' + focus.every(x => x); }})()",
         field = js_str(FIELD),
         inspect = js_str(RUN_INSPECTION),
@@ -168,27 +170,45 @@ fn keys_the_press_overtakes(stack: &Stack, select: &str, keys: &[&str]) -> Strin
 }
 
 /// Found on the real desktop window: with 70 in the field, Backspace, Backspace and a quick press on
-/// Inspect left the 7 there and the pre-flight was made with it.
+/// Inspect left the 7 there and the pre-flight was made with it. A key may get lost. The field and the
+/// pre-flight never hold a number nobody typed: with a key that can't be given to the field (an arrow,
+/// Tab, a paste) the ones after it are lost too, or they would land in the wrong place.
 #[test]
 fn a_key_pressed_before_the_press_on_inspect_still_reaches_the_field() {
     const END: &str = "f.setSelectionRange(f.value.length, f.value.length)";
+    const BACK: &str = "Backspace";
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
     stack.propose_rules();
-    for (select, keys, left) in [
-        (END, &["Backspace", "Backspace"][..], ""),
-        ("f.select()", &["Delete"][..], ""),
-        (END, &["Backspace", "5"][..], "75"),
-        (END, &["ArrowLeft"][..], "70"),
+    for (typed, select, keys, gap_ms, left) in [
+        ("70", END, &[BACK, BACK][..], 0, ""),
+        ("70", "f.select()", &["Delete"][..], 0, ""),
+        ("70", END, &[BACK, "5"][..], 0, "75"),
+        ("70", END, &["ArrowLeft"][..], 0, "70"),
+        // The page draws between two keys.
+        ("700", END, &[BACK, BACK, BACK][..], 100, ""),
+        ("7000", END, &[BACK, BACK, BACK, BACK][..], 50, ""),
+        ("", END, &["2", "5", "0"][..], 70, "250"),
+        // Keys that can't be given to the field, and the ones after them.
+        ("70", END, &["ArrowLeft", "5"][..], 0, "70"),
+        ("70", END, &["Shift", "Home", "5"][..], 0, "70"),
+        ("7", END, &["Tab", "9"][..], 0, "7"),
+        ("70", END, &["Meta+a", "Meta+v", "0"][..], 0, "70"),
     ] {
-        stack.enter(FIELD, "70");
-        let after = keys_the_press_overtakes(&stack, select, keys);
-        assert_eq!(after, format!("{left}|true"), "{keys:?} on 70");
+        let when = format!("{keys:?} on {typed:?}, {gap_ms} ms apart");
+        if typed.is_empty() {
+            empty_the_field(&stack, Delete::SelectAll);
+        } else {
+            stack.enter(FIELD, typed);
+        }
+        let after = keys_the_press_overtakes(&stack, select, keys, gap_ms);
+        assert_eq!(after, format!("{left}|true"), "{when}");
         // The app holds the same text, and the button that was pressed keeps the focus.
         stack.press_inspect();
         let want: Option<f64> = left.parse().ok();
         let sent = stack.app_server().screen.limits_sent_to(PLAN);
-        assert_eq!(sent.last(), Some(&want), "{keys:?} on 70: {sent:?}");
+        assert_eq!(sent.last(), Some(&want), "{when}: {sent:?}");
+        field_is(&stack, left);
     }
     // A key pressed after it is the button's own.
     stack.enter(FIELD, "70");
@@ -248,13 +268,34 @@ fn a_changed_limit_is_worked_out_again_from_the_preflight() {
     );
     stack.enter(FIELD, "800");
     stack.wait_text("#preflight-changed", LIMIT_CHANGED);
+    // From here on the page notes the plan on screen each time Start is on, until the plan of the new
+    // limit is there. The late one is answered in between.
+    stack.js(&format!(
+        "(() => {{ window.__startOnWith = []; const look = () => {{ \
+         const s = document.querySelector({}); if (!s || s.disabled) return; \
+         window.__startOnWith.push(document.querySelector('#inspection-preflight').textContent); }}; \
+         new MutationObserver(look).observe(document.body, \
+         {{ subtree: true, childList: true, characterData: true, attributes: true }}); look(); }})()",
+        js_str(PREFLIGHT_START)
+    ));
     drop(held);
-    std::thread::sleep(Duration::from_millis(1_500));
-    assert!(!stack.start_is_on(), "a late plan can't be started");
+    stack.wait_on_state(
+        "the late pre-flight to be answered",
+        || stack.app_server().screen.plans_answered() == 2,
+        || stack.page_text(),
+    );
     assert!(stack.js_bool("T.has('#preflight-changed', '')"));
 
     stack.click(AGAIN, "Work out the pre-flight again");
     stack.wait_for_start_on();
+    assert!(
+        stack.js_bool(
+            "window.__startOnWith.length > 0 && \
+             window.__startOnWith.every(t => t.includes('Spend limit: $800.00'))"
+        ),
+        "a late plan can't be started: {}",
+        stack.js_string("JSON.stringify(window.__startOnWith)")
+    );
     let lines = stack.preflight_figures();
     assert!(
         lines.iter().any(|l| l == "Spend limit: $800.00"),

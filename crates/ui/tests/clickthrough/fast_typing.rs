@@ -153,3 +153,35 @@ fn a_field_the_app_empties_after_enter_or_a_press_is_empty() {
         assert_eq!(value, shown, "after {between:?}");
     }
 }
+
+/// Several redraws of one text can be on their way, and one can bring the text the field held before
+/// the first key. None of them undoes a key, also not between two keys that a press outside the field
+/// has overtaken and that are given to the field one by one.
+#[test]
+fn no_late_redraw_brings_back_an_older_text() {
+    const TWICE: &str =
+        "back(); redraw('70'); redraw('70'); back(); redraw('70'); redraw('7'); redraw('7');";
+    const OVERTAKEN: &str = "const keys = [0, 1].map(() => new KeyboardEvent('keydown', \
+         { key: 'Backspace', bubbles: true, cancelable: true })); \
+         const until = performance.now() + 5; while (performance.now() < until) {} \
+         const b = document.body.appendChild(document.createElement('button')); \
+         b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.focus(); \
+         for (const k of keys) { b.dispatchEvent(k); redraw('70'); redraw('70'); } \
+         redraw('7'); redraw('7'); b.remove();";
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.wait_text(".pg-card-name", "Acme Portal");
+    for (what, keys) in [("typed", TWICE), ("overtaken", OVERTAKEN)] {
+        let shown = stack.js_string(&format!(
+            "(() => {{ const page = window.interpreter; \
+             const f = document.body.appendChild(document.createElement('input')); \
+             let app = ''; \
+             window.interpreter = {{ run_from_bytes() {{ if (f.value !== app) f.value = app; }} }}; \
+             const redraw = (text) => {{ app = text; window.interpreter.run_from_bytes(); }}; \
+             const back = () => document.execCommand('delete'); \
+             redraw('70'); f.focus(); f.setSelectionRange(2, 2); \
+             {keys} \
+             const shown = f.value; f.remove(); window.interpreter = page; return shown; }})()",
+        ));
+        assert_eq!(shown, "", "two Backspaces on 70, {what}");
+    }
+}

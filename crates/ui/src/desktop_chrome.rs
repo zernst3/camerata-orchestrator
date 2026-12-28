@@ -493,6 +493,11 @@ mod tests {
             said.push(field.text, document.activeElement === other);
             start(); press(30, inspect);
             said.push(key(50, 'Backspace'), key(20, 'Backspace', { altKey: true }), field.text);
+            // A key that can't be given to the field ends it until the next press; Shift alone doesn't.
+            start(); press(30, inspect); key(10, 'ArrowLeft'); key(20, '5');
+            said.push(field.text);
+            press(40, inspect); field.focus(); press(60, inspect); key(50, 'Shift'); key(55, '5');
+            said.push(field.text);
             console.log(JSON.stringify(said));
             "#
         );
@@ -507,7 +512,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).trim(),
-            r#"["",true,"","7",true,false,false,"70"]"#
+            r#"["",true,"","7",true,false,false,"70","70","705"]"#
         );
     }
 
