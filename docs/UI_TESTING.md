@@ -185,11 +185,14 @@ The run's Chrome is **replaceable**. A stack asks for its page through `open_pag
 longer answers on its browser link (it crashed, hung or lost the link) it is stopped and a new one
 started with a profile folder of its own, and the report names the test that last had a page in the
 old one, so a failure is not left to look like the next test's
-(`shared_chrome::a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens`). The report, and any
-"JS failed", also says whether Chrome still runs or how it ended (exit status or signal) and its last
-words. A context whose disposal failed is said aloud when it fails, and the next stack lists the
-contexts before it makes its own and disposes of any that is left (a page left in one could reach the next test's server on
-a reused port); if one will not go, Chrome is replaced
+(`shared_chrome::a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens`). The report, and
+every failed call to the page (a script, a press, typing, a load, a new window size), also says
+whether Chrome still runs or how it ended (exit status or signal) and its last words; it waits up to
+two seconds for a Chrome that is just ending
+(`shared_chrome::a_page_whose_chrome_died_fails_naming_the_signal`). A context whose disposal failed
+is said aloud when it fails, and the next stack lists the contexts before it makes its own and
+disposes of any that is left (a page left in one could reach the next test's server on a reused
+port); if one will not go, Chrome is replaced
 (`shared_chrome::a_context_left_open_is_cleared_before_the_next_stack_gets_its_own`).
 
 A page that went away with "it is still running" is a **connection that was closed, not a Chrome that
@@ -199,6 +202,9 @@ takes that for the end of its connection. So the harness starts Chrome itself an
 with SIGCHLD blocked in its threads (`crates/ui/tests/common/chrome_process.rs`,
 `shared_chrome::the_connection_of_the_pages_outlives_processes_that_end`). A test's own socket read
 with a time limit has to go on after `ErrorKind::Interrupted`.
+Known and left: a run that is **paused** and goes on (Ctrl-Z and `fg`) loses its connection all the
+same, because then a read is cut short whatever is blocked. Only `headless_chrome` can mend that, by
+going on after `Interrupted`. Start such a run again.
 
 Tests still run **one at a time** inside a binary: a stack holds `support::serial()`, and so does a
 test that seeds on its own or runs the test binary as a child (`cleanup::`, which look for what a

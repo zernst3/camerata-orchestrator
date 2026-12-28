@@ -1962,8 +1962,7 @@ impl Stack {
     /// lane tabs, or the Projects home) and has settled (see [`Self::settle`]).
     fn load_page(&self) {
         let before = self.mark();
-        self.tab.navigate_to(&self.page).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
+        self.go_to(&self.page);
         self.install_helpers();
         match self.mount {
             Mount::Review => {
@@ -2337,9 +2336,25 @@ impl Stack {
     /// awaited: the test waits on what it expects the page to show.
     pub fn load_page_with(&self, query: &str) {
         let url = format!("{}/?{query}", self.page.trim_end_matches('/'));
-        self.tab.navigate_to(&url).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
+        self.go_to(&url);
         self.install_helpers();
+    }
+
+    fn go_to(&self, url: &str) {
+        self.tab
+            .navigate_to(url)
+            .and_then(|tab| tab.wait_until_navigated())
+            .unwrap_or_else(|e| {
+                panic!("{}", self.with_chrome(format!("loading {url} failed: {e}")))
+            });
+    }
+
+    /// `failure`, and how the run's Chrome is or how it ended: for a call to the page that failed.
+    fn with_chrome(&self, failure: String) -> String {
+        format!(
+            "{failure}\nChrome: {}",
+            self._context.chrome.process.state()
+        )
     }
 
     /// The page's own helper functions (`T.*`), installed after every navigation.
@@ -2514,7 +2529,12 @@ impl Stack {
                 display_feature: None,
                 device_posture: None,
             })
-            .unwrap_or_else(|e| panic!("sizing the window to {width}x{height} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("sizing the window to {width}x{height} failed: {e}"))
+                )
+            });
         self.wait_for(
             &format!("the window to be {width}x{height}"),
             &format!("window.innerWidth === {width} && window.innerHeight === {height}"),
@@ -2525,10 +2545,10 @@ impl Stack {
     /// `Null`: a script that has to have done something says so itself, and the test checks that
     /// ([`Self::pick_order`]).
     pub fn js(&self, expr: &str) -> Value {
-        let obj = self.tab.evaluate(expr, true).unwrap_or_else(|e| {
-            let chrome = &self._context.chrome;
-            panic!("JS failed: {e}\n{expr}\nChrome: {}", chrome.process.state())
-        });
+        let obj = self
+            .tab
+            .evaluate(expr, true)
+            .unwrap_or_else(|e| panic!("{}", self.with_chrome(format!("JS failed: {e}\n{expr}"))));
         obj.value.unwrap_or(Value::Null)
     }
 
@@ -2780,7 +2800,8 @@ impl Stack {
                     let retry = text.contains("detached")
                         || text.contains("No node")
                         || text.contains("No element found");
-                    (format!("the marked element is gone: {text}"), retry)
+                    let gone = format!("the marked element is gone: {text}");
+                    (if retry { gone } else { self.with_chrome(gone) }, retry)
                 }
                 Ok(_) => {
                     if let Some(hook) = between.take() {
@@ -2853,9 +2874,12 @@ impl Stack {
 
     /// Press one key (a name from the US keyboard layout: `ArrowDown`, `Enter`, `a`, `Escape`).
     pub fn key(&self, key: &str) {
-        self.tab
-            .press_key(key)
-            .unwrap_or_else(|e| panic!("pressing {key} failed: {e}"));
+        self.tab.press_key(key).unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                self.with_chrome(format!("pressing {key} failed: {e}"))
+            )
+        });
     }
 
     /// A real mouse press at the page point (`x`, `y`), with no scroll-into-view wait and no
@@ -2865,14 +2889,24 @@ impl Stack {
     pub fn press_at(&self, x: f64, y: f64) {
         self.tab
             .click_point(headless_chrome::browser::tab::point::Point { x, y })
-            .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("pressing at ({x}, {y}) failed: {e}"))
+                )
+            });
     }
 
     /// Press a key with Control held.
     pub fn ctrl_key(&self, key: &str) {
         self.tab
             .press_key_with_modifiers(key, Some(&[ModifierKey::Ctrl]))
-            .unwrap_or_else(|e| panic!("pressing Ctrl+{key} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("pressing Ctrl+{key} failed: {e}"))
+                )
+            });
     }
 
     /// Focus the first element matching `selector` (that contains `text`) and type `value`
@@ -2882,9 +2916,12 @@ impl Stack {
             &format!("{selector} {text:?} to type into"),
             &format!("T.focus({}, {})", js_str(selector), js_str(text)),
         );
-        self.tab
-            .send_character(value)
-            .unwrap_or_else(|e| panic!("typing into {selector} failed: {e}"));
+        self.tab.send_character(value).unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                self.with_chrome(format!("typing into {selector} failed: {e}"))
+            )
+        });
     }
 
     // ── What the shell says ──

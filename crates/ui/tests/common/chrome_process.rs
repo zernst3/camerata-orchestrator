@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 use headless_chrome::Browser;
 use nix::sys::signal::{SigSet, SigmaskHow, Signal};
 
+/// How long after its connection closed a Chrome may take to be seen to have ended (21 ms was the
+/// longest of 40 that were killed).
+const ENDS_WITHIN: Duration = Duration::from_secs(2);
+
 /// A Chrome process, killed and reaped on drop, and the file its error output goes to.
 pub struct ChromeProcess {
     child: Mutex<Child>,
@@ -54,8 +58,18 @@ impl ChromeProcess {
     }
 
     /// Whether Chrome runs, or how it ended (its exit status or the signal), with its last words.
+    ///
+    /// Asked when something went wrong with it. The connection of a Chrome that dies closes a few
+    /// milliseconds before its process can be collected, so "still running" is only believed once
+    /// it has stayed the answer for [`ENDS_WITHIN`].
     pub fn state(&self) -> String {
-        let how = match self.child().try_wait() {
+        let start = Instant::now();
+        let mut asked = self.child().try_wait();
+        while matches!(asked, Ok(None)) && start.elapsed() < ENDS_WITHIN {
+            std::thread::sleep(Duration::from_millis(5));
+            asked = self.child().try_wait();
+        }
+        let how = match asked {
             Ok(None) => "it is still running".to_string(),
             Ok(Some(status)) => format!("it has ended: {status}"),
             Err(e) => format!("how it is could not be asked: {e}"),
@@ -120,6 +134,9 @@ impl Drop for ChromeProcess {
 /// thread both have their signals blocked (each does while it starts a process or a thread) the
 /// kernel picks another thread of the program. The app server of a whole-app click-through runs
 /// `git` in this very program. A thread that blocks SIGCHLD is never picked.
+///
+/// One thing is left: a program that is paused and goes on (Ctrl-Z and `fg`, SIGSTOP and SIGCONT)
+/// gets EINTR whatever is blocked, and the connection is closed. Only the client can mend that.
 ///
 /// The Chrome must have been started before, outside of this: a process inherits blocked signals.
 pub fn connect(url: &str, idle: Duration) -> Result<Browser, String> {

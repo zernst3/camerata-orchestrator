@@ -38,6 +38,34 @@ fn a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens() {
     );
 }
 
+/// What `call` says when it fails.
+fn failure_of(call: impl FnOnce()) -> String {
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
+        .expect_err("a call to the page of a dead Chrome fails");
+    *failed.downcast::<String>().expect("it says why")
+}
+
+/// The connection of a Chrome that dies closes a few milliseconds before its process can be
+/// collected: asked at once, it was still "running".
+#[test]
+#[serial_test::serial(process_env)]
+fn a_page_whose_chrome_died_fails_naming_the_signal() {
+    let _replacing = replacing_chrome();
+    let stack = Stack::open(Seed::Base);
+    kill_9(shared_chrome().pid());
+    // The first failure after the kill: the later ones have had more time.
+    let script = failure_of(|| {
+        for _ in 0..10_000 {
+            stack.js("1 + 1");
+        }
+    });
+    assert!(script.contains("JS failed"), "{script}");
+    assert!(script.contains("it has ended: signal: 9"), "{script}");
+    let key = failure_of(|| stack.key("Enter"));
+    assert!(key.contains("pressing Enter failed"), "{key}");
+    assert!(key.contains("it has ended: signal: 9"), "{key}");
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn a_context_left_open_is_cleared_before_the_next_stack_gets_its_own() {
