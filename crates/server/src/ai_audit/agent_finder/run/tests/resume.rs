@@ -256,34 +256,96 @@ async fn a_refused_piece_is_retried_in_two_halves_on_a_resume() {
     );
 }
 
+/// The refusals of `src/b.rs` in `failed`, and how often the model was asked for it.
+fn refusal(failed: &[crate::ai_audit::FailedPass], agent: &ByPiece) -> (String, usize) {
+    let of_b = |f: &&crate::ai_audit::FailedPass| f.files == ["src/b.rs"];
+    let reasons: Vec<&str> = failed
+        .iter()
+        .filter(of_b)
+        .map(|f| f.reason.as_str())
+        .collect();
+    let seen = agent.seen.lock().unwrap();
+    let asked = seen.iter().filter(|k| *k == "src/b.rs").count();
+    (reasons.join(" | "), asked)
+}
+
+/// Such a part can't be cut in two. Each resume asks once more for it, says what happened and
+/// counts what every attempt cost, and the part is done as soon as the model answers.
 #[tokio::test]
-async fn a_single_file_the_model_refused_is_disclosed_and_not_tried_a_third_time() {
+async fn a_single_file_the_model_refused_is_asked_for_once_more_on_every_resume() {
     let dir = tempfile::tempdir().unwrap();
     let refused = || {
+        let b = ScriptedAgent::new(vec![])
+            .with_stop(AgentStop::Refused("declined".into()))
+            .with_usage(usage(0.2));
         ByPiece::new(vec![
             ("src/a.rs", part("src/a.rs", 6, 1.0)),
-            (
-                "src/b.rs",
-                ScriptedAgent::new(vec![]).with_stop(AgentStop::Refused("declined".into())),
-            ),
+            ("src/b.rs", b),
             ("joints", joints_agent()),
         ])
     };
-    let meter = UsageMeter::default();
-    let _ = in_run(dir.path(), go(&refused(), &meter)).await;
-    let again = refused();
-    let meter2 = UsageMeter::default();
-    let (_, _, _, failed, _, _) = in_run(dir.path(), go(&again, &meter2)).await;
+    // What the resume replays: part one, and every refusal before it.
+    for (attempt, replayed) in [(1, 0.0), (2, 1.2), (3, 1.4)] {
+        let (agent, meter) = (refused(), UsageMeter::default());
+        let (_, _, _, failed, _, _) = in_run(dir.path(), go(&agent, &meter)).await;
+        let (why, asked) = refusal(&failed, &agent);
+        assert_eq!(asked, 1, "attempt {attempt}");
+        assert!(
+            why.contains("refused to review this part: declined"),
+            "{why}"
+        );
+        let before = why.contains("refused this file on an earlier attempt too");
+        assert_eq!(before, attempt > 1, "attempt {attempt}: {why}");
+        assert!(!why.contains("on its own"), "it was never cut out: {why}");
+        let resumed = meter.snapshot().resumed_cost_usd;
+        assert!(
+            (resumed - replayed).abs() < 1e-9,
+            "attempt {attempt}: {resumed}"
+        );
+    }
+
+    let (agent, meter) = (agent_set(), UsageMeter::default());
+    let (_, _, _, failed, _, _) = in_run(dir.path(), go(&agent, &meter)).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    // One more look at the finished run: nothing is asked, and all that was paid is counted.
+    let (agent, meter) = (agent_set(), UsageMeter::default());
+    let (_, _, _, failed, _, _) = in_run(dir.path(), go(&agent, &meter)).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(agent.runs.load(Ordering::SeqCst), 0);
+    let resumed = meter.snapshot().resumed_cost_usd;
     assert!(
-        failed
-            .iter()
-            .any(|f| f.files == vec!["src/b.rs".to_string()]),
-        "{failed:?}"
+        (resumed - 3.1).abs() < 1e-9,
+        "1 + 1 + 0.5 and three refusals: {resumed}"
     );
-    assert!(
-        !again.seen.lock().unwrap().contains(&"src/b.rs".to_string()),
-        "the refused file is not sent a third time"
-    );
+}
+
+/// Only a file that was cut out of a larger part was refused "on its own".
+#[tokio::test]
+async fn a_file_refused_in_a_larger_part_and_alone_says_so() {
+    let mut files = repo_files();
+    files.push(("src/c.rs".to_string(), rust_file(3)));
+    let dir = tempfile::tempdir().unwrap();
+    let refused = || ScriptedAgent::new(vec![]).with_stop(AgentStop::Refused("declined".into()));
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        let agent = ByPiece::new(vec![
+            ("src/a.rs", part("src/a.rs", 6, 1.0)),
+            ("src/b.rs", refused()),
+            ("src/c.rs", part("src/c.rs", 3, 1.0)),
+            ("joints", joints_agent()),
+        ]);
+        let (rules, corpus, controls) = (rules(), corpus(), RunControls::default());
+        let options = two_pieces();
+        let run = find_repo(
+            &agent, REPO, &files, &rules, &corpus, &controls, &options, None,
+        );
+        let (_, _, _, failed, _, _) = in_run(dir.path(), run).await.unwrap();
+        said.push(refusal(&failed, &agent).0);
+    }
+    let alone = "on an earlier attempt too, when it was already reviewed on its own";
+    assert!(said[0].is_empty(), "both files were in the part: {said:?}");
+    assert!(!said[1].contains("earlier attempt"), "{said:?}");
+    assert!(said[2].contains(alone), "{said:?}");
 }
 
 #[tokio::test]

@@ -1660,7 +1660,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    inspection with its **Stop inspection**. Another project can be inspected at the same time. The check of a
    unit's fixes (**Rescan changes for** a repository) counts as an inspection too and has its own **Stop
    inspection** in the unit. When the app's server does not answer a start for 10 minutes, the screen says
-   so and Start is on again.
+   so, names the button to press again, and that button is on again.
 
    **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
    take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its
@@ -2642,7 +2642,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
     request would fill more than 90 percent of the model's context window). A piece that hits one
     fails and is retried by **Run what remains**; a piece that stopped for a cause that would repeat
     (the turn limit, its own ceiling, a reply cut off twice, a full context window, a request too large
-    or a provider that did not answer in time) is run again in two halves. Paid turns are always counted: a failure after a request was sent still
+    or a provider that did not answer in time) is run again in two halves, and so is a piece the model
+    refused. A single file the model refused is asked for once more at each press. Paid turns are always counted: a failure after a request was sent still
     records what that request cost.
 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,

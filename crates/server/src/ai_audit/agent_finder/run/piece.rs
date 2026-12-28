@@ -867,6 +867,21 @@ pub(super) fn stop_reason(stop: &AgentStop) -> String {
     }
 }
 
+/// Say in the refusal of a one-file part, its first failure, that the model had refused the file
+/// before. `alone` when it was cut out of a larger part and so refused on its own.
+pub(super) fn refused_again(failures: &mut [FailedPass], alone: bool) {
+    let when = if alone {
+        ", when it was already reviewed on its own"
+    } else {
+        ""
+    };
+    if let Some(failure) = failures.first_mut() {
+        let reason = failure.reason.trim_end_matches('.');
+        failure.reason =
+            format!("{reason}. It had refused this file on an earlier attempt too{when}");
+    }
+}
+
 /// The failure of a part with files its room could not serve. Every attempt at the part has it.
 const FILES_NOT_SERVED: &str = "files not served";
 

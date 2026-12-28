@@ -224,7 +224,9 @@ When you run `cargo run -p camerata-ui`:
    before the stop came (`Stopped`). A job closes to stops right before its report is saved, so a stop
    either ends the run or leaves its result alone. A stopped run's part of a report never takes the
    place of a finished inspection that is saved (`InspectionStore::append_stopped`): it stands beside
-   it in the list. A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
+   it in the list. A stop that held nothing back leaves a report with nothing missing. That is a finished
+   inspection like any other, with the evidence of a rescan for its units and a job that ends as `done`
+   (`AppState::missed_nothing`, `JobStore::finishes_all_the_same`). A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
    It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
    `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
    (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
@@ -9150,8 +9152,9 @@ the joints call is `joints:<digest of its input>`) holding the recorded conversa
 replays a stored piece through exactly the code a fresh piece goes through, so the output is the
 same. It records the stored turns as resumed spend. A piece that failed stores nothing, so a resume
 starts it again. Its paid turns are recorded as wasted. A piece the model refused is stored under
-`<key>#refused`; a resume runs it in two halves by path order, and a single file the model refused on
-an earlier attempt and again alone is not tried again and stays a failed part. A piece that stopped for
+`<key>#refused`; a resume runs it in two halves by path order. A single file the model refused can't be
+cut, so each resume asks once more for it, and the line keeps what all its refused attempts cost: left
+out, it would keep the run incomplete for good. A piece that stopped for
 a cause that would repeat if it were run whole again is stored under `<key>#split` instead
 (`splits_on_resume`, `run/piece.rs`), and a resume cuts it in two halves the same way. The causes that
 split: the turn limit; the piece's own spend ceiling (not the run's spend limit); a reply cut off twice;
@@ -9819,8 +9822,8 @@ other, so a model judges each candidate.
 * **What it never does:** hide, drop, merge, lower or reorder anything a client sees. It changes no
   count, severity, kind, escalation or decision and never holds an export. A client package carries none of
   it. A failed, skipped or stopped check never fails the run: it leaves no hints and one operator
-  note (a run note on the ledger), and a resume tries again, replaying what an earlier try already
-  read at no cost. A run with no candidate pair makes no call. A row the engine threw out, or one
+  note (a run note on the ledger). A run that is resumed because another part is missing tries it
+  again, replaying what an earlier try already read at no cost. A run with no candidate pair makes no call. A row the engine threw out, or one
   merged into another, is never a candidate.
 
 ### Ruling out a flagged row needs a reason
@@ -18261,7 +18264,8 @@ the next newer entry, which `InspectionStore::append` stamps: until then the ear
 latest and the reviewer rules on it, and an imported run can be recorded days after it finished. An
 entry saved before the field existed has none. Then the export goes on only when nothing was ruled,
 edited, added, revoked or discarded after that entry's `finished_at`, and is refused with a sentence
-otherwise. A decision or edit stamped after it is left out; one revoked or discarded after
+otherwise. A stopped inspection can stand between the two with an end of its own that is much later, so
+the earliest `finished_at` of the newer entries counts, up to the first one that has a `recorded_at`. A decision or edit stamped after it is left out; one revoked or discarded after
 it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
 A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
 guess. A client export then checks the evidence again at the earlier commit ("The export re-check"). The stamps are checked when the cutoff is read and again when the export filters the

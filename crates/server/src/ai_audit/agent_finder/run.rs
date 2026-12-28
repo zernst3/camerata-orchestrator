@@ -282,18 +282,19 @@ pub fn refuse_unsupported_finder_settings(
     Ok(())
 }
 
-/// One unit of work: a piece to run, a piece to replay or a piece that cannot be tried again.
+/// One unit of work: a piece to run or a piece to replay.
 enum Work {
-    Fresh(Piece),
+    /// With the stored line of an earlier attempt, when the piece is one file the model refused.
+    /// Such a piece can't be cut in two, so every resume asks once more for it: left out, it would
+    /// keep the run incomplete for good.
+    Fresh(Piece, Option<AbsorbedLine>),
     Stored(Piece, StoredPiece),
-    /// A single file the model refused on an earlier attempt and again after the split.
-    RefusedFinal(Piece, AbsorbedLine),
 }
 
 impl Work {
     fn piece(&self) -> &Piece {
         match self {
-            Work::Fresh(p) | Work::Stored(p, _) | Work::RefusedFinal(p, _) => p,
+            Work::Fresh(p, _) | Work::Stored(p, _) => p,
         }
     }
 }
@@ -308,9 +309,9 @@ fn split_key(key: &str) -> String {
 }
 
 /// Expand a planned piece against the stored lines of an earlier attempt: a finished piece is
-/// replayed, a refused piece is run in two halves (by path order), and anything else runs.
-/// The stored line of each refused piece that was split into halves goes to `split_parents`: its
-/// cost was paid, so the resume replays it as resumed.
+/// replayed, a refused piece is run in two halves (by path order), and anything else runs, a refused
+/// single file too. The stored line of each refused piece that is not run itself goes to
+/// `split_parents`: its cost was paid, so the resume replays it as resumed.
 fn expand(
     piece: Piece,
     lines: &HashMap<String, AbsorbedLine>,
@@ -320,6 +321,8 @@ fn expand(
 ) {
     if let Some(line) = lines.get(&piece.key) {
         if let Ok(stored) = serde_json::from_str::<StoredPiece>(&line.text) {
+            // It may have been refused before that: paid for too.
+            split_parents.extend(lines.get(&refused_key(&piece.key)).cloned());
             out.push(Work::Stored(piece, stored));
             return;
         }
@@ -343,7 +346,7 @@ fn expand(
                 );
             }
         } else {
-            out.push(Work::RefusedFinal(piece, line.clone()));
+            out.push(Work::Fresh(piece, Some(line.clone())));
         }
         return;
     }
@@ -370,7 +373,7 @@ fn expand(
         // One file cannot be halved: it runs again whole and, if it ends the same way, stays a
         // named failed part.
     }
-    out.push(Work::Fresh(piece));
+    out.push(Work::Fresh(piece, None));
 }
 
 /// The checkpoint line of a finished piece (or of a refused one, under its `#refused` key).
@@ -496,27 +499,11 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             report.replayed = true;
             report
         }
-        Work::RefusedFinal(_, line) => {
-            if let Some(m) = shared.meter {
-                let usage = line_usage(&line);
+        Work::Fresh(_, refused_before) => {
+            if let (Some(m), Some(line)) = (shared.meter, &refused_before) {
+                let usage = line_usage(line);
                 m.record_resumed(Stage::Finder, &piece::response_of(shared.options, &usage));
             }
-            let mut report = piece::unstarted_report(
-                shared,
-                index,
-                &piece,
-                &list,
-                FailureClass::Content,
-                "the model refused to review this file on an earlier attempt and again when the \
-                 file was reviewed on its own, so it was not tried again"
-                    .to_string(),
-                Vec::new(),
-            );
-            report.refused = true;
-            report.replayed = true;
-            report
-        }
-        Work::Fresh(_) => {
             let not_run = |m: &UsageMeter| {
                 m.record_not_run(crate::cost_cap::NotRunPass {
                     repo: shared.repo.to_string(),
@@ -709,12 +696,19 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     );
                 }
                 if report.refused {
+                    // One line for the piece, so it holds what every refused attempt cost.
+                    let mut usage = report.usage.clone();
+                    if let Some(line) = &refused_before {
+                        usage.push(line_usage(line));
+                        let alone = shared.halves.contains(&piece.key);
+                        piece::refused_again(&mut report.failures, alone);
+                    }
                     store(
                         shared,
                         &checkpoint_line(
                             shared.options,
                             refused_key(&piece.key),
-                            &report.usage,
+                            &usage,
                             String::from("refused"),
                         ),
                     );
@@ -1299,7 +1293,7 @@ pub async fn find_repo(
     if let Some(m) = meter {
         let held = works
             .iter()
-            .filter(|w| !matches!(w, Work::Fresh(_)))
+            .filter(|w| !matches!(w, Work::Fresh(..)))
             .count();
         m.begin_pieces(works.len(), held);
         // The halves among the works, and the ones a stored attempt holds.
@@ -1308,7 +1302,7 @@ pub async fn find_repo(
             works.iter().filter(|w| is_half(w)).count(),
             works
                 .iter()
-                .filter(|w| is_half(w) && !matches!(w, Work::Fresh(_)))
+                .filter(|w| is_half(w) && !matches!(w, Work::Fresh(..)))
                 .count(),
         );
     }

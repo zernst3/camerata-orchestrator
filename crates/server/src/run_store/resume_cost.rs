@@ -167,7 +167,7 @@ pub(crate) struct StoredFinder {
     pub pieces_usd: f64,
     /// What the marker lines cost: a piece the model refused (`<key>#refused`) or that ended on a
     /// stop that repeats (`<key>#split`). It was paid for, so it is in the stored figure, but a
-    /// resume runs that piece again in halves, so it is not the cost of a finished piece.
+    /// resume runs that piece again, so it is not the cost of a finished piece.
     pub markers_usd: f64,
     /// What the joints calls cost (one per repository whose pieces all finished).
     pub joints_usd: f64,
@@ -188,7 +188,7 @@ enum FinderLine {
     Joints,
     /// A marker, not a finished piece: `<key>#refused` or `<key>#split`. A resume runs the piece
     /// again as two halves, `<key>/a` and `<key>/b` (a one-file piece cannot be halved and runs
-    /// again whole, or, refused, stays a named failed part).
+    /// again whole).
     Marker,
     /// A finished piece, as the share of a planned piece it stands for: 1 for a whole piece, a
     /// half for each `/a` or `/b` cut.
@@ -237,10 +237,8 @@ pub(super) fn line_problems(text: &str) -> Option<usize> {
 /// are not added: their replies are already under `calls/` or `batches/`.
 ///
 /// Only finished pieces are counted as pieces ([`finder_line`]): a refused or split marker was
-/// paid for, so its cost is in the stored figure, but its piece runs again in halves and its cost
-/// stays out of the cost of one piece. A refused one-file piece is not run again, and nothing
-/// here can tell it from a longer one, so it is counted as still to run: the estimate is then a
-/// little high, never low.
+/// paid for, so its cost is in the stored figure, but its piece runs again (in halves, or whole when
+/// it is one file) and its cost stays out of the cost of one piece.
 pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
     let mut out = StoredFinder::default();
     let mut problems_sum = 0usize;

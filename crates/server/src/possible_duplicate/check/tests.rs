@@ -249,6 +249,9 @@ async fn a_second_malformed_reply_leaves_no_hints_and_one_note_and_fails_nothing
         "one operator note: {:?}",
         r.ledger.runner_notes()
     );
+    // Nothing else is missing, so there is nothing to resume: the note promises none.
+    assert!(!notes[0].contains("resume"), "{}", notes[0]);
+    assert!(notes[0].contains("no finding is missing because of it"));
     assert!(r.ledger.duplicate_checks().not_run.is_some());
     assert_eq!(r.failed_passes.len(), failed_before, "no failed part");
     assert_eq!(
