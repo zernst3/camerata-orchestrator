@@ -406,10 +406,31 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
     }
 }
 
+/// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
+const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
+
+/// Whether `f` is a plain open redirect under the rule that rates it: its wording or its code says
+/// "redirect". A redirect takes nobody past a sign-in, so that its route asks for none doesn't lift it
+/// above the severity of the rule's text.
+/// Anything worse in the wording still does: a credential or personal data, a write, a full
+/// compromise or an effect of its own such as script.
+fn is_a_plain_redirect_of_its_rule(f: &Finding, text: &str) -> bool {
+    f.rule_id == OPEN_REDIRECT_RULE
+        && text.contains("redirect")
+        && !mentions_escalating_data_class(text)
+        && !mentions_worse_effect_than_a_redirect(text)
+        && !FULL_COMPROMISE_PHRASES
+            .iter()
+            .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
+            .any(|p| contains_phrase_as_word(text, p))
+}
+
 /// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
 /// Critical when the wording hits sensitive data, a write or a full compromise.
 fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static str, String)> {
-    if !mentions_unauthenticated_or_full_compromise(text) {
+    if !mentions_unauthenticated_or_full_compromise(text)
+        || is_a_plain_redirect_of_its_rule(f, text)
+    {
         return None;
     }
     if finder_unauthenticated_is_only_high(f, text) {
@@ -449,7 +470,9 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
     if is_agent_finder_row(f) {
         return agent_row_unauthenticated_floor(f, &text);
     }
-    let mut floor = if mentions_unauthenticated_or_full_compromise(&text) {
+    let mut floor = if is_a_plain_redirect_of_its_rule(f, &text) {
+        None
+    } else if mentions_unauthenticated_or_full_compromise(&text) {
         if finder_unauthenticated_is_only_high(f, &text) {
             Some((
                 "high",

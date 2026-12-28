@@ -1175,6 +1175,52 @@ async fn the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redir
     }
 }
 
+/// SEC-NO-OPEN-REDIRECT-1 says "An open redirect is medium, also after a sign-in", so that its route
+/// needs no sign-in is no reason to lift it. What makes the redirect worse still does.
+#[test]
+fn severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule() {
+    let own = "SEC-NO-OPEN-REDIRECT-1";
+    let plain = "The route redirects the browser to any address in `to`, without authentication.";
+    let rated = |id: &str, severity: &str, text: &str, by_the_agent: bool| {
+        let mut f = finding_with_detail(id, severity, text);
+        if by_the_agent {
+            let capture = crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
+            f.captures.insert(capture.to_string(), "1".to_string());
+        }
+        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+    };
+    for by_the_agent in [true, false] {
+        assert_eq!(rated(own, "medium", plain, by_the_agent), "medium");
+        // The agent's own higher rating is not taken away.
+        assert_eq!(rated(own, "high", plain, by_the_agent), "high");
+        for worse in [
+            "The session token goes along in the address.",
+            "A `javascript:` address passes too.",
+            "Whoever follows it loses the account: a full account takeover.",
+            "The same request can delete the entry.",
+        ] {
+            let text = format!("{plain} {worse}");
+            let out = rated(own, "medium", &text, by_the_agent);
+            assert!(
+                ["high", "critical"].contains(&out.as_str()),
+                "{out}: {worse}"
+            );
+        }
+        // A row filed there that is about something else is lifted as before.
+        let other = "The route can be reached without authentication and lists every order.";
+        assert_ne!(rated(own, "medium", other, by_the_agent), "medium");
+        // Only the rule whose text names the severity.
+        for other in ["SUPABASE-STORAGE-OBJECT-POLICY-1", "AI-REDIRECT-1"] {
+            let text = "The list can be read without authentication.";
+            assert_ne!(
+                rated(other, "medium", text, by_the_agent),
+                "medium",
+                "{other}"
+            );
+        }
+    }
+}
+
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
 /// inflation failure) must cap at High, not stay Critical.
 #[test]
