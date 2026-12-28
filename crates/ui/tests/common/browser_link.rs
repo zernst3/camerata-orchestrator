@@ -3,6 +3,7 @@
 //! session ("Not allowed"), so the capture opens this one for exactly that: making a browser
 //! context for each shot, listing the contexts, and disposing of one.
 
+use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -54,9 +55,13 @@ impl BrowserLink {
                     self.patience
                 ));
             }
-            let message = socket
-                .read()
-                .map_err(|e| format!("{method} got no answer: {e}"))?;
+            let message = match socket.read() {
+                Ok(message) => message,
+                // Cut short by a signal of the program (`chrome_process::connect` says when):
+                // the connection is as it was, and the answer is still to come.
+                Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("{method} got no answer: {e}")),
+            };
             let Message::Text(text) = message else {
                 continue;
             };

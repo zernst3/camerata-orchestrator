@@ -1073,7 +1073,7 @@ fn req_pass2_10_a_confirmed_finding_is_distinguishable_from_an_unopened_one_in_t
         "the confirmed row says so in words; got {confirmed_label:?}"
     );
     assert!(
-        unopened_label.starts_with("Open ("),
+        unopened_label.starts_with("Reported by the inspection, not individually reviewed ("),
         "and the unopened row still reads as open; got {unopened_label:?}"
     );
 }
@@ -1570,7 +1570,7 @@ fn shipped_template_signoff_is_gated_on_the_same_is_draft_signal_as_the_draft_ba
     // The reviewed branch (only) still pairs the preparer name with a date.
     let reviewed_branch_end = template.len().min(signoff_pos + 200);
     let reviewed_branch = &template[signoff_pos..reviewed_branch_end];
-    assert!(reviewed_branch.contains("d.cover.version_dated"));
+    assert!(reviewed_branch.contains("d.cover.package_made_on"));
 }
 
 /// Contract test: no CLIENT-FACING string in the shipped template says "audit"/"Audit".

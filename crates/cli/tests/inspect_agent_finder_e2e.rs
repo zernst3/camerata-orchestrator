@@ -838,7 +838,12 @@ fn the_comparison_adds_its_own_block_to_a_saved_inspection_and_nothing_else() {
     use camerata_server::onboard::ScanReport;
     on_a_big_stack(async {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
-        let made = [("src/made.js", "// @generated\napp.get('/made', list);\n")];
+        let ends =
+            "app.get('/a', (req, res) => res.json({}));\nexport const a = () => fetch('/a');\n";
+        let made = [
+            ("src/made.js", "// @generated\napp.get('/made', list);\n"),
+            ("src/ends.js", ends),
+        ];
         let mut saved = Vec::new();
         for on in ["false", "true"] {
             let state = tempfile::tempdir().unwrap();
@@ -891,6 +896,82 @@ fn the_comparison_adds_its_own_block_to_a_saved_inspection_and_nothing_else() {
     })
 }
 
+/// Take the Rust of the fixture away: it may be a server, and this app has none.
+fn only_the_app(args: &mut InspectArgs) {
+    for own in ["src/client.rs", "src/lib.rs", "src/config.rs", "src/db.rs"] {
+        std::fs::remove_file(args.repo.join(own)).unwrap();
+    }
+    std::fs::remove_file(args.repo.join("Cargo.toml")).unwrap();
+    let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
+        .current_dir(&args.repo)
+        .args(["commit", "-q", "-a", "-m", "only the app"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// The comparison is on without its variable. An app that calls a server which is not part of the
+/// inspection has nothing to compare: its agent is asked for no list and makes no call more. The
+/// rule says that nothing was compared, and never reads as clean.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_app_without_its_server_pays_for_no_comparison_and_says_so() {
+    const VARIABLE: &str = "CAMERATA_FEATURE_COMPARE_APP_AND_SERVER";
+    const NOTHING: &str =
+        "there was nothing to compare: no call to a server of this inspection was seen";
+    on_a_big_stack(async {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+        let call = ("src/a.js", "export const a = () => fetch('/a');\n");
+        let answer = (
+            "src/server.js",
+            "app.get('/a', (req, res) => res.json({}));\n",
+        );
+        let app = [call];
+        let with_its_server = [call, answer];
+        let mut saved = Vec::new();
+        for (files, on) in [
+            (&app[..], false),
+            (&app[..], true),
+            (&with_its_server[..], true),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+            let _switch = match on {
+                true => camerata_test_env::EnvGuard::remove(VARIABLE),
+                false => camerata_test_env::EnvGuard::set(VARIABLE, "false"),
+            };
+            let agent = Arc::new(SeesTheRoom {
+                inner: Reviewer::new(Vec::new()),
+                seen: Mutex::default(),
+            });
+            drop(run_agent_beside(files, agent.clone(), false, only_the_app).await);
+            let seen = agent.seen.lock().unwrap();
+            let asked = seen
+                .iter()
+                .any(|(brief, ..)| brief.contains("app-server-1.json"));
+            let mut reports: Vec<PathBuf> = walk(state.path());
+            reports.retain(|p| p.to_string_lossy().ends_with("report.json"));
+            let report = std::fs::read_to_string(&reports[0]).unwrap();
+            let run = std::fs::read_to_string(reports[0].with_file_name("run.json")).unwrap();
+            let run: Value = serde_json::from_str(&run).unwrap();
+            saved.push((
+                asked,
+                report.contains("\"app_server\""),
+                report.contains(NOTHING),
+                run["models"]["compare_app_and_server"] == true,
+                seen.len(),
+            ));
+        }
+        let calls = saved[0].4;
+        assert_eq!(saved[0], (false, false, false, false, calls));
+        assert_eq!(saved[1], (false, false, true, false, calls));
+        // This agent lists no call, which is no proof that there is none.
+        let (asked, lists, nothing, ..) = saved[2];
+        assert!(asked && lists && !nothing, "both ends are there: {saved:?}");
+    })
+}
+
 /// The keys at which two saved values differ, with both values.
 fn differences(a: &Value, b: &Value, at: &str, out: &mut Vec<String>) {
     match (a, b) {
@@ -924,4 +1005,107 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Where the room names the files it does not show.
+const NOT_SHOWN: &str = "_camerata/context/not-shown.txt";
+
+/// The brief, then the names of the files not shown as the room and as the folder on disk hold them.
+type SeenRoom = (String, Option<String>, Option<String>);
+
+/// The [`Reviewer`], keeping its brief and the names of the files not shown as each transport
+/// hands them over: the API one from the room, the command line one from the folder on disk.
+struct SeesTheRoom {
+    inner: Reviewer,
+    seen: Mutex<Vec<SeenRoom>>,
+}
+
+#[async_trait]
+impl PieceAgent for SeesTheRoom {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        let folder = tempfile::tempdir()?;
+        room.materialize_under_code(folder.path())?;
+        self.seen.lock().unwrap().push((
+            brief.to_string(),
+            room.read(NOT_SHOWN, 1, 10_000).ok().map(|page| page.text),
+            std::fs::read_to_string(folder.path().join(NOT_SHOWN)).ok(),
+        ));
+        self.inner.run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.inner.follow_up(room, prior, turn, limits).await
+    }
+}
+
+/// What the finder of a whole inspection was given, with `more_files` in the repository, of which
+/// those in `legacy/` are excluded by agreement (each call has one: a pattern must match).
+async fn room_seen(more_files: &[(&str, &str)], backend: ProjectBackend) -> SeenRoom {
+    let state = tempfile::tempdir().unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let agent = Arc::new(SeesTheRoom {
+        inner: Reviewer::new(vec![real_problem()]),
+        seen: Mutex::default(),
+    });
+    // Whether the package can be written is not the question here: the finder ran before it.
+    let _ = run_agent_beside(more_files, agent.clone(), false, |a| {
+        a.backend = backend;
+        a.exclude = vec!["**/legacy/**".to_string()];
+    })
+    .await;
+    let mut seen = agent.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "one piece, one agent call");
+    seen.remove(0)
+}
+
+/// The finder once called a lockfile missing that the repository has: the walk keeps lockfiles
+/// out of the review, and nothing said so.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_finder_is_told_which_lockfiles_the_repository_holds_on_both_transports() {
+    on_a_big_stack(async {
+        let files = [
+            ("web/package.json", "{\"name\": \"example\"}\n"),
+            ("web/package-lock.json", "{\"text-of-the-lockfile\": 1}\n"),
+            ("jobs/uv.lock", "version = 1\n"),
+            ("legacy/yarn.lock", "# old\n"),
+        ];
+        for backend in [ProjectBackend::Api, ProjectBackend::Cli] {
+            let (brief, room, disk) = room_seen(&files, backend).await;
+            assert!(brief.contains(NOT_SHOWN), "{brief}");
+            assert!(brief.contains("never report one of them as missing"));
+            for text in [room.expect("in the room"), disk.expect("on disk")] {
+                assert!(text.contains("Never report one of them as missing, and never state anything about what is in it."), "{text}");
+                assert!(text.contains("web/package-lock.json"), "{text}");
+                assert!(text.contains("jobs/uv.lock"), "{text}");
+                assert!(!text.contains("text-of-the-lockfile"), "{text}");
+                assert!(!text.contains("legacy"), "excluded by agreement: {text}");
+            }
+        }
+    })
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn without_a_lockfile_the_finder_is_told_of_none() {
+    on_a_big_stack(async {
+        // The one it has is excluded by agreement, so nothing may name it.
+        let files = [("legacy/yarn.lock", "# old\n")];
+        let (brief, room, disk) = room_seen(&files, ProjectBackend::Api).await;
+        for text in [Some(brief), room, disk].into_iter().flatten() {
+            assert!(!text.to_lowercase().contains("lockfile"), "{text}");
+        }
+    })
 }

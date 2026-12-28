@@ -89,6 +89,23 @@ pub fn blocked_line(rows: usize, in_review: usize, groups: usize, group_sites: u
     line
 }
 
+/// What the panel asks when the chosen folder is in a repository of the project: the line and why.
+pub fn in_a_repository(folder: &str, repository: &str) -> (String, &'static str) {
+    (
+        format!("{folder} is inside the repository {repository}. Nothing is saved yet."),
+        "The package would lie among the client\u{2019}s code and could be committed with it.",
+    )
+}
+
+/// A package that the disk did not take.
+pub const NOT_WRITTEN: &str = "The package could not be written there. Export it again and choose \
+     another folder.";
+
+/// What is said of a package that waits for its place when its panel is not on the screen.
+pub const NOT_SAVED_YET: &str =
+    "The package is ready but not saved: the folder you chose is inside \
+     a repository. Open the inspection\u{2019}s export again to decide where it goes.";
+
 /// The title of the window that lists the texts that sound like a certificate.
 pub const WORDS_TITLE: &str = "Texts that sound like a certificate";
 
@@ -162,6 +179,17 @@ pub fn marked<'a>(text: &'a str, word: &str) -> Vec<(&'a str, bool)> {
 pub const STILL_SAVING: &str =
     "A decision is still being saved. Nothing was exported. Look in the \
      Queue that it is there, then export again.";
+
+/// Why nothing was exported when the stored decisions could not be read just before it.
+pub const DECISIONS_NOT_READ: &str =
+    "The stored decisions could not be read just now, so nobody can say whether the package would \
+     hold the right ones. Nothing was exported. Export again in a moment.";
+
+/// Why nothing was exported when the server has another project open, or none, and what still waits
+/// for this one was never read: only opening it again helps.
+pub const PROJECT_NOT_OPEN: &str =
+    "Another project was opened since, so nobody can say whether a decision on this one still waits \
+     to be stored. Nothing was exported. Open this project again, then export.";
 
 /// The short message of a refused export. The whole answer stands under the button.
 pub const REFUSED_TOAST: &str = "The export was refused. The reasons are under the export button.";

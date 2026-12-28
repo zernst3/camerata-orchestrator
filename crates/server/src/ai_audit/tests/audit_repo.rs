@@ -161,7 +161,7 @@ impl LlmPort for CapturingCompleter {
             reported_model: None,
             cli_cost_usd: None,
             elapsed_ms: None,
-            text: "{}".to_string(),
+            text: r#"{"real":"yes"}"#.to_string(),
             model: "stub".to_string(),
             backend: "stub".to_string(),
             cost_usd: None,
@@ -178,7 +178,7 @@ impl LlmPort for CapturingCompleter {
         req: LlmRequest,
         on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> anyhow::Result<LlmResponse> {
-        on_delta("{}");
+        on_delta(r#"{"real":"yes"}"#);
         self.complete(req).await
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1669,6 +1669,7 @@ fn req_a5_4_violates_option_does_not_rewrite_directive_and_emits_a_finding() {
         &mut effective_selected,
         "me/api",
         "MULTI-RULE-1",
+        &alt.options,
         opt_b,
         "the repo consistently does it the B way",
         Some("src/lib.rs:42 - does it the B way with no exception handling"),
@@ -1784,6 +1785,7 @@ async fn req_w12_corpus_security_rule_reports_its_rejected_option_instead_of_rec
         &mut effective_selected,
         "client/app",
         RULE_ID,
+        std::slice::from_ref(&rejected_view),
         &rejected_view,
         "every upload call site passes file.name straight through as the object key",
         Some("src/upload.ts:31 - uses file.name as the storage path after stripping '../'"),
@@ -1867,6 +1869,7 @@ fn req_a5_4_non_violates_option_rewrites_directive_and_emits_no_defect() {
         &mut effective_selected,
         "me/api",
         "MULTI-RULE-1",
+        &alt.options,
         opt_b,
         "the repo consistently does it the B way",
         Some("src/lib.rs:42 - does it the B way"),

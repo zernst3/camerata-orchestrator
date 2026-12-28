@@ -17,6 +17,8 @@
 //! (the lane owns the decision keys and the undo of a decision); the detail draws the buttons,
 //! reports a press as [`DetailEvent::Decide`] and draws the lane's prompt as its `children`.
 
+use std::collections::BTreeSet;
+
 use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::PossibleFalsePositive;
@@ -87,6 +89,14 @@ pub(crate) enum DetailEvent {
     BackToUnresolved,
     /// Tech debt to resolve now (`true`) or later: the lane records the other bucket.
     DebtNow(bool),
+}
+
+impl DetailEvent {
+    /// A press that writes something about the row in hand with no form in between, among the
+    /// events that are the detail's own.
+    pub(crate) fn writes_at_once(&self) -> bool {
+        matches!(self, Self::StaleEdit(..) | Self::StaleDecision(_))
+    }
 }
 
 /// The undo bar as drawn.
@@ -321,7 +331,7 @@ pub(crate) fn SiteDetailView(
                 }
             }
             div { class: "site-detail-head",
-                span { class: "pane-rule", "{row.rule_id}" }
+                super::one_table::PaneRuleId { repo: row.repo.clone(), rule_id: row.rule_id.clone() }
                 span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
                 for chip in chips {
                     span { key: "{chip.class}-{chip.label}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
@@ -645,6 +655,7 @@ pub(crate) fn SiteDetailView(
                             id: "{decide_button_id(state)}",
                             "data-control": "{decide_button_id(state)}",
                             class: "btn-edit-sm pane-dispose",
+                            "data-one-click": "true",
                             onclick: move |_| on_event.call(DetailEvent::Decide(state)),
                             "{state.label()}"
                         }
@@ -662,6 +673,7 @@ pub(crate) fn SiteDetailView(
                         button {
                             class: "btn-edit-sm",
                             "data-control": MOVE_TO_UNRESOLVED,
+                            "data-one-click": "true",
                             title: "Take the decision on this row back, whenever it was made. It stays in the record.",
                             onclick: move |_| on_event.call(DetailEvent::BackToUnresolved),
                             "Move to Unresolved"
@@ -1434,6 +1446,9 @@ pub(crate) struct DetailCtl {
     /// The row the undo bar's decision was written on, with the moment the bar was armed, so its
     /// undo can take the row out of the timer's log.
     timed_undo: Signal<Option<(u64, String)>>,
+    /// The rows, by site key, with a form or a stale line that is being saved: a second press
+    /// sends nothing.
+    sending: Signal<BTreeSet<String>>,
 }
 
 /// What a write the detail posted tells the review timer: the row, when the write is a decision
@@ -1478,6 +1493,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let notice = use_signal(|| Option::<DetailNotice>::None);
     let room = use_hook(PaneRoom::new);
     let timed_undo = use_signal(|| Option::<(u64, String)>::None);
+    let sending = use_signal(BTreeSet::new);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1507,6 +1523,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         room,
         on_timed: None,
         timed_undo,
+        sending,
     }
 }
 
@@ -1532,6 +1549,11 @@ impl DetailCtl {
     /// The pane waits for a field letter (so the lane's keys go to [`Self::chord`] first).
     pub(crate) fn is_picking(&self) -> bool {
         *self.mode.peek() == DetailMode::PickField
+    }
+
+    /// A form is open, with what the reviewer has written in it.
+    pub(crate) fn is_writing(&self) -> bool {
+        self.mode.peek().is_form()
     }
 
     /// Forget the open form and the notice: another site was focused.
@@ -1627,7 +1649,7 @@ impl DetailCtl {
                 self.on_closed.call(());
             }
             DetailEvent::Commit => self.commit(row, ctx, run_id),
-            DetailEvent::StaleEdit(id, action) => self.stale_edit(&id, action),
+            DetailEvent::StaleEdit(id, action) => self.stale_edit(row, &id, action),
             DetailEvent::StaleDecision(action) => self.stale_decision(row, action, run_id),
             DetailEvent::Undo => self.undo_now(),
             DetailEvent::LoadSnippet => self.load_snippet(),
@@ -1657,11 +1679,15 @@ impl DetailCtl {
             }
         };
         let this = *self;
+        if !this.begins(&row.site_key) {
+            return;
+        }
         let before = row.clone();
         let place = format!("{}:{}", row.path, row.line);
         let writes = self.api.peek().writes.clone();
         let sent = write.clone();
         let here = move |answer: Result<Posted, String>| {
+            this.ended(&before.site_key);
             match answer {
                 Ok(posted) => {
                     let mut outcome = after_write(&write, &posted);
@@ -1702,10 +1728,22 @@ impl DetailCtl {
         run_to_the_end(async move { run_write(&*writes, sent).await }, here, gone);
     }
 
-    fn stale_edit(&self, edit_id: &str, action: LineAction) {
+    /// `false` while the last form or stale line of the row is still being saved.
+    fn begins(&self, key: &str) -> bool {
+        let mut sending = self.sending;
+        let first = sending.write().insert(key.to_string());
+        first
+    }
+
+    fn ended(&self, key: &str) {
+        let mut sending = self.sending;
+        sending.write().remove(key);
+    }
+
+    fn stale_edit(&self, row: &SiteRow, edit_id: &str, action: LineAction) {
         let id = edit_id.to_string();
         let writes = self.api.peek().writes.clone();
-        self.run_line("The earlier edit", async move {
+        self.run_line(row, "The earlier edit", async move {
             match action {
                 LineAction::Reapply => reapply_stale_edit(&*writes, &id).await,
                 LineAction::Discard => discard_stale_edit(&*writes, &id).await,
@@ -1715,10 +1753,11 @@ impl DetailCtl {
 
     fn stale_decision(&self, row: &SiteRow, action: LineAction, run_id: &str) {
         let place = format!("{}:{}", row.path, row.line);
+        let of = row;
         let row = row.clone();
         let run = run_id.to_string();
         let writes = self.api.peek().writes.clone();
-        self.run_line(&place, async move {
+        self.run_line(of, &place, async move {
             match action {
                 LineAction::Reapply => reapply_stale_decision(&*writes, &row, &run).await,
                 LineAction::Discard => discard_stale_decision(&*writes, &row).await,
@@ -1728,14 +1767,22 @@ impl DetailCtl {
 
     fn run_line(
         &self,
+        row: &SiteRow,
         place: &str,
         write: impl std::future::Future<Output = Result<Outcome, String>> + 'static,
     ) {
         let this = *self;
+        let key = row.site_key.clone();
+        if !this.begins(&key) {
+            return;
+        }
         let place = place.to_string();
         run_to_the_end(
             write,
-            move |answer| this.finish(answer),
+            move |answer| {
+                this.ended(&key);
+                this.finish(answer);
+            },
             move |answer| this.left.hear(&place, answer.map(|_| ())),
         );
     }
@@ -1919,7 +1966,10 @@ pub(crate) async fn post_ruling(
         None => {
             let decision = camerata_ui_core::tree::batch::decision_state_for(state)
                 .ok_or_else(|| "That is not a ruling.".to_string())?;
-            camerata_ui_core::tree::batch::site_decision_request(key, decision, reason, run_id)
+            // The lane never loaded the row, so it shows none of its decisions: when it has one the
+            // server says so and nothing is written over.
+            let seen = camerata_api_types::decisions::SeenMember::undecided(key, false);
+            camerata_ui_core::tree::batch::site_decision_request(&seen, decision, reason, run_id)
         }
     };
     let done = writes.post_decision(req).await.map_err(|e| e.message)?;

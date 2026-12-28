@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "PYTHON-TESTING-FIXTURES-CONFTEST-1"
 
-# The rule's text names no severity, so the key states none (the rule's own limit is medium). The fault
-# is "tests change a module-level object, [...] nothing puts it back and other tests use it."
+# The rule's text: "tests change a module-level object, [...] nothing puts it back and other tests
+# use it." "It is medium when the result of another test depends on what stays behind". The parcel
+# test depends on the limit.
 [[case]]
 id = "lowered-limit-stays-for-the-next-test"
 rule = "PYTHON-TESTING-FIXTURES-CONFTEST-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "One test lowers the limit for free postage in the shared config and never puts it back. The parcel test fails when it runs after it."
 places = [{ file = "plume-seed-packets/tests/test_basket.py", marker = "def test_the_office_can_lower_the_limit_for_free_postage():", span = 4 }]
 twin = [{ file = "plume-seed-packets/tests/test_basket.py", marker = "monkeypatch.setattr(config, \"free_postage_from_cents\", 1500)" }]

@@ -109,6 +109,8 @@ pub(crate) fn scan_report() -> ScanReport {
 pub(crate) fn client_options() -> ReportOptions {
     ReportOptions {
         client_name: "Example Client Ltd".to_string(),
+        // Two packages of one test are made at the same time, whatever the clock says.
+        package_made_on: "2026-12-27 09:30 UTC".to_string(),
         ..ReportOptions::default()
     }
 }
@@ -454,6 +456,7 @@ fn release_passes_a_clean_package_and_reports_sixteen_checks() {
             "reviewer decision on split-out problems",
             "reviewer correction on flagged findings",
             "reviewer decision on major and unsure findings",
+            "severity as reviewed",
             "confidentiality marking",
             "manifest",
             "provenance",
@@ -481,8 +484,8 @@ fn the_readme_and_manifest_state_the_release_checks_that_ran() {
              kind counts, finding content, reviewer decision on unverified evidence, \
              decision records behind merged rows, reviewer decision on restored findings, \
              reviewer decision on split-out problems, reviewer correction on flagged findings, \
-             reviewer decision on major and unsure findings, confidentiality marking, manifest, \
-             provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
+             reviewer decision on major and unsure findings, severity as reviewed, \
+             confidentiality marking, manifest, provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
              row, framework reference parity, client text style, framework claim words, internal \
              notes kept out, operator paths kept out (all passed)"
         ),
@@ -840,7 +843,7 @@ fn provenance_check_flags_a_readme_manifest_mismatch() {
     // names another build than its `package_built_with`.
     assert!(readme.contains("Scanned with: not recorded\n"), "{readme}");
     let wrong_build = readme.replace(
-        "Package built with: Camerata ",
+        "Package built with: Camerata",
         "Package built with: Camerata 9",
     );
     assert_ne!(wrong_build, readme, "the tamper applies");
@@ -1097,7 +1100,7 @@ fn the_assembly_checks_and_holds_before_it_compiles() {
     // `gated_release(` pins the routes; this pins the order inside the one assembly.
     let source = production_part(include_str!("../release_gate.rs"));
     let start = source
-        .find("pub async fn build_product_package_with_stem(")
+        .find("async fn assemble_checked_and_compile(")
         .expect("the assembly");
     let body = &source[start..];
     let body = &body[..body.find("\n}\n").expect("the end of the assembly")];
@@ -1280,7 +1283,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
              finding content, reviewer decision on unverified evidence, decision records behind \
              merged rows, reviewer decision on restored findings, reviewer decision on split-out problems, reviewer correction on \
              flagged findings, reviewer decision on major and unsure findings, \
-             confidentiality marking, manifest, provenance, unsynced \
+             severity as reviewed, confidentiality marking, manifest, provenance, unsynced \
              reviewer changes, reviewer decision on split rules, one fix per row, framework \
              reference parity, client text style, framework claim words, internal notes kept \
              out, operator paths kept out"
@@ -1786,6 +1789,7 @@ fn mixed_scan_report() -> ScanReport {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             })),
         ),

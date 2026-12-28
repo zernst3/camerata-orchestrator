@@ -615,6 +615,36 @@ async fn an_edit_that_would_break_json_is_refused_and_the_stored_run_replays_to_
     );
 }
 
+/// With an API key the room answers every call itself: a path it does not have gets an answer, the
+/// agent goes on, and the part is not lost to it.
+#[tokio::test]
+async fn a_path_outside_the_room_never_ends_a_run_with_an_api_key() {
+    let calls = [
+        (
+            "Grep",
+            json!({"pattern": "ARCH", "path": "/state/checklist.md"}),
+        ),
+        ("Grep", json!({"pattern": "ARCH", "glob": "../**"})),
+        ("Glob", json!({"pattern": "/state/*.md"})),
+        ("LS", json!({"path": "/state"})),
+        ("Read", json!({"file_path": "/state/checklist.md"})),
+        (
+            "Write",
+            json!({"file_path": "/state/x.json", "content": "[]"}),
+        ),
+    ];
+    let blocks = calls
+        .iter()
+        .enumerate()
+        .map(|(i, (name, input))| call(&format!("c{i}"), name, input.clone()))
+        .collect();
+    let wire = ScriptedWire::new(vec![tools_reply(blocks), text_reply("done")]);
+    let run = run_ok(&agent(&wire), &room(), &limits()).await;
+    assert_eq!(run.stop, AgentStop::Finished);
+    assert_eq!(tool_results(&wire.bodies()[1], 2).len(), calls.len());
+    assert!(run.outputs.is_empty(), "{:?}", run.outputs);
+}
+
 #[tokio::test]
 async fn a_read_outside_the_room_says_no_such_file() {
     let manifest = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
@@ -653,6 +683,28 @@ async fn a_read_outside_the_room_says_no_such_file() {
             *lines_returned, 0,
             "a read that found nothing covers nothing"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_the_names_not_shown_answers_with_them() {
+    let all = [f("src/a.rs", ""), f("web/package-lock.json", "")];
+    let names =
+        crate::onboard::left_out_names::LeftOutNames::default().and_unchanged(&all, &all[..1]);
+    let blocks = vec![
+        call(
+            "r1",
+            "Read",
+            json!({"file_path": "_camerata/context/not-shown.txt"}),
+        ),
+        call("g1", "Grep", json!({"pattern": "package-lock"})),
+    ];
+    let wire = ScriptedWire::new(vec![tools_reply(blocks), text_reply("done")]);
+    run_ok(&agent(&wire), &room().with_left_out(&names), &limits()).await;
+    let results = tool_results(&wire.bodies()[1], 2);
+    assert!(results[0].1.contains("Never report one of them as missing"));
+    for (id, text) in &results {
+        assert!(text.contains("web/package-lock.json"), "{id}: {text}");
     }
 }
 

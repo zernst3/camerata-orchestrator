@@ -34,8 +34,38 @@ pub(crate) fn pick_next(folder: &str) {
     });
 }
 
+/// The turns a test gives a page: at least one, for the time asked, and then until the page has
+/// nothing left to do by itself. On a busy machine the time can be over before the first turn, or
+/// between a redraw and the effects that follow it; a press that was not handled yet then looks
+/// like a press that did nothing. An answer still on its way from a server is no work of the page:
+/// a test waits for what it shows.
+pub(crate) struct PageTurns {
+    until: tokio::time::Instant,
+    idle: bool,
+}
+
+impl PageTurns {
+    pub(crate) fn over(time: Duration) -> Self {
+        Self {
+            until: tokio::time::Instant::now() + time,
+            idle: false,
+        }
+    }
+
+    /// Wait for the page's next work, which the caller then draws. False when the turns are over.
+    pub(crate) async fn next(&mut self, vdom: &mut VirtualDom) -> bool {
+        if self.idle && tokio::time::Instant::now() >= self.until {
+            return false;
+        }
+        let work = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+        self.idle = work.is_err();
+        true
+    }
+}
+
 /// A mounted component and what it drew: its click listeners and its `data-control` and `data-test`
-/// marks, and `tab:<name>` and `chip:<name>` for its `data-tab` and `data-chip`.
+/// marks, and `tab:<name>`, `chip:<name>` and `area:<name>` for its `data-tab`, `data-chip` and
+/// `data-area`.
 pub(crate) struct Mounted {
     pub(crate) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
@@ -59,6 +89,15 @@ impl Mounted {
     fn take(&self, m: &Mutations) {
         for edit in &m.edits {
             match edit {
+                // The id of an element that has gone is given to a new one, which has neither its
+                // mark nor its listeners: a click on the old mark would press the new element.
+                Mutation::LoadTemplate { id, .. }
+                | Mutation::AssignId { id, .. }
+                | Mutation::CreatePlaceholder { id }
+                | Mutation::CreateTextNode { id, .. } => {
+                    self.marks.borrow_mut().remove(id);
+                    self.listeners.borrow_mut().retain(|(_, at)| at != id);
+                }
                 Mutation::SetAttribute {
                     name: "data-control" | "data-test",
                     value: AttributeValue::Text(text),
@@ -70,7 +109,7 @@ impl Mounted {
                 // A status and a filter can have one name: `tab:<name>` and `chip:<name>`. A
                 // group's head is `node:<token>`.
                 Mutation::SetAttribute {
-                    name: name @ ("data-chip" | "data-tab" | "data-node"),
+                    name: name @ ("data-chip" | "data-tab" | "data-area" | "data-node"),
                     value: AttributeValue::Text(text),
                     id,
                     ..
@@ -88,11 +127,10 @@ impl Mounted {
         }
     }
 
+    /// Let the page work for `ms` ([`PageTurns`]).
     pub(crate) async fn pump(&mut self, ms: u64) {
-        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-        while tokio::time::Instant::now() < until {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
+        let mut turns = PageTurns::over(Duration::from_millis(ms));
+        while turns.next(&mut self.vdom).await {
             let edits = self.vdom.render_immediate_to_vec();
             self.take(&edits);
         }
@@ -146,12 +184,26 @@ impl Mounted {
 
     /// Give `region` the focus and press `pressed` in it.
     pub(crate) fn press_key(&self, region: ElementId, pressed: Key) {
+        self.send_key(region, pressed, false, Modifiers::empty());
+    }
+
+    /// The same with Shift held down.
+    pub(crate) fn press_shift_and(&self, region: ElementId, pressed: Key) {
+        self.send_key(region, pressed, false, Modifiers::SHIFT);
+    }
+
+    /// The press the keyboard sends by itself while `held` is held down in `region`.
+    pub(crate) fn repeat_key(&self, region: ElementId, held: Key) {
+        self.send_key(region, held, true, Modifiers::empty());
+    }
+
+    fn send_key(&self, region: ElementId, pressed: Key, repeats: bool, with: Modifiers) {
         let key = dioxus::html::SerializedKeyboardData::new(
             pressed,
             Code::Unidentified,
             dioxus::html::Location::Standard,
-            false,
-            Modifiers::empty(),
+            repeats,
+            with,
             false,
         );
         let focus: Box<dyn std::any::Any> = Box::new(dioxus::html::SerializedFocusData::default());
@@ -167,13 +219,19 @@ impl Mounted {
 
     /// Click the most recently drawn element with the mark `mark`.
     pub(crate) fn click(&self, mark: &str) {
+        self.click_nth_last(mark, 0);
+    }
+
+    /// Click the element with the mark `mark` that was drawn `before` others with it.
+    pub(crate) fn click_nth_last(&self, mark: &str, before: usize) {
         let marks = self.marks.borrow();
         let id = self
             .listeners
             .borrow()
             .iter()
             .rev()
-            .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
+            .filter(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
+            .nth(before)
             .map(|(_, id)| *id)
             .unwrap_or_else(|| panic!("no clickable {mark}: {marks:?}"));
         let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(

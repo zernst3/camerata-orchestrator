@@ -8,6 +8,7 @@ export const pool = new pg.Pool({
   statement_timeout: 60_000,
 });
 
+// `any` as in pg: only the text of a query says which columns come back.
 export async function many(sql: string, params: unknown[] = []): Promise<any[]> {
   return (await pool.query(sql, params)).rows;
 }

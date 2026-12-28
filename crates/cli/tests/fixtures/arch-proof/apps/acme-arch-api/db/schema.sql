@@ -15,6 +15,18 @@ create table users (
   created_at timestamptz not null default now()
 );
 
+create index users_account_name on users (account_id, name);
+
+-- Who gave whom which role, and when. Rows are only ever added.
+create table role_changes (
+  id bigserial primary key,
+  user_id uuid not null references users (id),
+  changed_by uuid not null references users (id),
+  old_role text not null check (old_role in ('agent', 'admin')),
+  new_role text not null check (new_role in ('agent', 'admin')),
+  changed_at timestamptz not null default now()
+);
+
 create table customers (
   id uuid primary key default gen_random_uuid(),
   account_id uuid not null references accounts (id),
@@ -52,6 +64,8 @@ create table ticket_comments (
   created_at timestamptz not null default now()
 );
 
+create index ticket_comments_ticket on ticket_comments (ticket_id, created_at desc);
+
 create table ticket_events (
   id bigserial primary key,
   ticket_id uuid not null references tickets (id) on delete cascade,
@@ -60,6 +74,8 @@ create table ticket_events (
   detail jsonb not null default '{}',
   created_at timestamptz not null default now()
 );
+
+create index ticket_events_ticket on ticket_events (ticket_id, created_at desc);
 
 create table ticket_watchers (
   ticket_id uuid not null references tickets (id) on delete cascade,
@@ -87,3 +103,5 @@ create table invoice_lines (
   quantity integer not null,
   unit_cents integer not null
 );
+
+create index invoice_lines_invoice on invoice_lines (invoice_id, position);

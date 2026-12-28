@@ -21,16 +21,6 @@ pub(in crate::cockpit) async fn save_text(default_name: &str, content: String) -
     }
 }
 
-/// Byte-based sibling of `save_csv` — same native-save-dialog idiom, but for raw bytes
-/// (the audit-report PDF export; `save_csv`'s `String` param can't carry PDF bytes, which
-/// aren't valid UTF-8 in general).
-pub(in crate::cockpit) async fn save_bytes(default_name: &str, content: Vec<u8>) -> bool {
-    camerata_ui::platform::current()
-        .save_file(default_name, &content)
-        .await
-        == camerata_ui::platform::SaveOutcome::Saved
-}
-
 /// Build CSV for the audit findings table.
 pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
     // Flat + lossless: one row per finding, every column. NOT grouped/merged — a machine
@@ -796,6 +786,7 @@ pub(in crate::cockpit) async fn post_ruling(
     repo: &str,
     rule_id: &str,
     action: &super::queue_table::RulingAction,
+    seen: Option<String>,
 ) -> Result<(), String> {
     use super::queue_table::RulingAction;
     use camerata_api_types::decisions::{PostStandardReq, StandardChoice};
@@ -819,6 +810,7 @@ pub(in crate::cockpit) async fn post_ruling(
                     rule_id: rule_id.to_string(),
                     choice,
                     reason: String::new(),
+                    seen_ruling: seen,
                 })
         }
     };
@@ -877,6 +869,13 @@ pub(in crate::cockpit) struct OnboardingDraft {
         deserialize_with = "camerata_ui_core::lenient::deserialize_or_default"
     )]
     pub unanswered: std::collections::HashMap<String, Vec<camerata_ui_core::decisions::Unanswered>>,
+    /// Requests to the decision store that wait as they were sent: a group decision, a merge, a row
+    /// put back, the undo of a decision with another one under it. Read leniently as well.
+    #[serde(
+        default,
+        deserialize_with = "camerata_ui_core::lenient::deserialize_or_default"
+    )]
+    pub waiting_asks: Vec<camerata_ui_core::decision_queue::WaitingAsk>,
     #[serde(default)]
     pub viewed_repo: String,
     // Read leniently: a view setting a newer build wrote must not fail the whole draft.
@@ -894,6 +893,19 @@ pub(in crate::cockpit) struct OnboardingDraft {
     /// this build does not know reads as an empty log, so the scan and the dispositions still load.
     #[serde(default)]
     pub review_log: camerata_ui_core::review_timer::SavedReviewLog,
+}
+
+impl OnboardingDraft {
+    /// What it keeps of the decisions on their way to the store.
+    pub(super) fn waiting(&self) -> camerata_ui_core::decisions::DraftQueue {
+        camerata_ui_core::decisions::DraftQueue {
+            pending: self.dispositions.clone(),
+            last_known: self.last_known.clone(),
+            stamps: self.pending_stamps.clone(),
+            unanswered: self.unanswered.clone(),
+            asks: self.waiting_asks.clone(),
+        }
+    }
 }
 
 /// Why the saved onboarding draft could not be loaded, in words for the operator.
@@ -1045,6 +1057,13 @@ pub(super) async fn refusal_of(
 ) -> camerata_ui_core::decision_sync::OpError {
     use camerata_ui_core::decision_sync::OpError;
     let status = resp.status();
+    if status == reqwest::StatusCode::INTERNAL_SERVER_ERROR {
+        // It is there and failed at this one, in its own words when it has any.
+        let body = resp.json::<serde_json::Value>().await.unwrap_or_default();
+        let words = body["message"].as_str().filter(|m| !m.trim().is_empty());
+        let answered = || format!("the server answered {status}");
+        return OpError::Failed(words.map_or_else(answered, str::to_string));
+    }
     if status.is_server_error() {
         return OpError::Unreachable(format!("the server answered {status}"));
     }
@@ -1052,11 +1071,14 @@ pub(super) async fn refusal_of(
         .json::<camerata_api_types::decisions::DecisionError>()
         .await
         .ok();
+    use camerata_api_types::decisions::{ALREADY_TAKEN_BACK_CODE, DECISION_CHANGED_CODE};
+    // Decided elsewhere since, or taken back since: what is there now stands.
+    let changed = [DECISION_CHANGED_CODE, ALREADY_TAKEN_BACK_CODE];
     if body
         .as_ref()
-        .is_some_and(|e| e.code == camerata_api_types::decisions::DECISION_CHANGED_CODE)
+        .is_some_and(|e| changed.contains(&e.code.as_str()))
     {
-        return OpError::Changed;
+        return OpError::Changed(body.map(|e| e.message).unwrap_or_default());
     }
     // Not this app's server: the decision waits for its own.
     if let Some(e) = body.as_ref().filter(|e| e.code == OTHER_DATA_FOLDER) {
@@ -1124,9 +1146,33 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     async fn revoke(
         &self,
         decision_id: &str,
+        whole_row: bool,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
+        use camerata_ui_core::decision_sync::OpError;
         let revoke = self.url(&format!("/{decision_id}/revoke"));
-        let resp = self.sent(Self::client().post(revoke)).await?;
+        let req = camerata_api_types::decisions::RevokeReq {
+            whole_row,
+            ..Default::default()
+        };
+        let resp = self.sent(Self::client().post(revoke).json(&req)).await?;
+        if !resp.status().is_success() {
+            return Err(refusal_of(resp).await);
+        }
+        let done: Option<camerata_api_types::decisions::RevokeResp> = resp.json().await.ok();
+        let since = done.map(|d| d.decided_since).unwrap_or_default();
+        match camerata_api_types::decisions::decided_since_words(&since) {
+            Some(words) => Err(OpError::Changed(words)),
+            None => Ok(()),
+        }
+    }
+
+    async fn apply(
+        &self,
+        decision_id: &str,
+        req: &camerata_api_types::decisions::ApplyKeptReq,
+    ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
+        let apply = self.url(&format!("/{decision_id}/apply-to-kept"));
+        let resp = self.sent(Self::client().post(apply).json(req)).await?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -1194,7 +1240,20 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
             "no active project".to_string(),
         ))
     }
-    async fn revoke(&self, _: &str) -> Result<(), camerata_ui_core::decision_sync::OpError> {
+    async fn apply(
+        &self,
+        _: &str,
+        _: &camerata_api_types::decisions::ApplyKeptReq,
+    ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
+        Err(camerata_ui_core::decision_sync::OpError::Unreachable(
+            "no active project".to_string(),
+        ))
+    }
+    async fn revoke(
+        &self,
+        _: &str,
+        _: bool,
+    ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
         Err(camerata_ui_core::decision_sync::OpError::Unreachable(
             "no active project".to_string(),
         ))

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { recordOfficeAction } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { NEXT_STATUSES, ORDER_STATUSES, type OrderStatus } from "@/lib/orders";
@@ -30,6 +31,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (!cancelled) {
       return NextResponse.json({ error: "Only a pending order can be cancelled; refund a paid one" }, { status: 409 });
     }
+    await recordOfficeAction(admin.id, "order.status", { order_id: id, status: "cancelled" });
     return NextResponse.json({ id, status: "cancelled" });
   }
 
@@ -49,5 +51,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: `The order cannot move to ${next} from where it is` }, { status: 409 });
   }
 
+  await recordOfficeAction(admin.id, "order.status", { order_id: data.id, status: data.status });
   return NextResponse.json(data);
 }

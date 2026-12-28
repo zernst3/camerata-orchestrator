@@ -713,7 +713,7 @@ impl PreflightInputs<'_> {
             repo,
             force_pieces,
             Some(finder_model),
-            self.compares,
+            self.compares.for_code(self.repos),
         )
     }
 }
@@ -990,6 +990,8 @@ mod tests {
             not_inspected_paths: Vec::new(),
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
+            left_out: Default::default(),
+            left_out_may_answer: false,
             matched_patterns: Vec::new(),
         }
     }
@@ -1428,6 +1430,8 @@ mod tests {
             not_inspected_paths: Vec::new(),
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
+            left_out: Default::default(),
+            left_out_may_answer: false,
             matched_patterns: Vec::new(),
         }
     }
@@ -1514,6 +1518,7 @@ mod tests {
         let figures = crate::ai_audit::agent_finder::run::piece_figures(
             &repo.repo,
             &repo.files,
+            &repo.left_out,
             &selected,
             &corpus,
             None,
@@ -1536,16 +1541,33 @@ mod tests {
     /// Without it the text is as before.
     #[test]
     fn the_comparison_of_app_and_server_is_priced_and_said_only_when_it_is_on() {
-        let repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
-        let off = build_agent_finder(&inputs(&repos, None), None, FINDER);
-        let with = PreflightInputs {
-            compares: crate::preflight::Compares {
-                app_and_server: true,
-                ..Default::default()
-            },
-            ..inputs(&repos, None)
+        let mut repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
+        let price = |repos: &[RepoScanFacts], on: bool| {
+            let with = PreflightInputs {
+                compares: crate::preflight::Compares {
+                    app_and_server: on,
+                    ..Default::default()
+                },
+                ..inputs(repos, None)
+            };
+            build_agent_finder(&with, None, FINDER)
         };
-        let on = build_agent_finder(&with, None, FINDER);
+        // An app whose server is not there has nothing to compare, so it costs nothing more.
+        repos[0].files[0].1.push_str("fetch('/orders');\n");
+        for (path, _) in &mut repos[0].files {
+            *path = path.replace(".rs", ".ts");
+        }
+        let app = &repos[..1];
+        assert_eq!(price(app, true).text, price(app, false).text);
+        // Unless its server may stand in a file that is left out.
+        repos[0].left_out_may_answer = true;
+        let app = &repos[..1];
+        assert!(price(app, true).estimate_usd > price(app, false).estimate_usd);
+        repos[0].left_out_may_answer = false;
+        repos[1].files[0].0 = "src/server.js".to_string();
+        let route = "app.get('/orders', (req, res) => res.json([]));\n";
+        repos[1].files[0].1.push_str(route);
+        let (off, on) = (price(&repos, false), price(&repos, true));
         assert!(on.estimate_usd.unwrap() > off.estimate_usd.unwrap());
         let said = "comparing the app with its server is in the finder stage";
         assert!(!off.text.contains(said), "{}", off.text);
@@ -1876,26 +1898,25 @@ mod tests {
             / 1_000_000.0
     }
 
+    /// Each judge call, the check of the rules it names, and five more of each in a hundred for
+    /// the second calls about items a reply left open.
+    fn rule_fit_cost(calls: usize, model: &str) -> f64 {
+        1.05 * (stage_cost(calls, 11_000.0, 1_000.0, model)
+            + stage_cost(calls, 14_000.0, 1_400.0, model))
+    }
+
     /// The pre-flight estimate prices the rule fit judge from the assumed problems, at the model
     /// the stage calls and the tokens its calls use, and names its share in the text.
     #[test]
     fn the_estimate_prices_the_rule_fit_judge_from_assumed_problems() {
-        use camerata_ui_core::scan::{
-            DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-        };
+        use camerata_ui_core::scan::{DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL};
         let repos = [repo(26_544, 20)];
         let pf_inputs = agent_inputs(&repos, None);
         let p = build_agent_finder(&pf_inputs, None, FINDER);
         let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
         assert!(problems > 0, "the assumed problems: {problems}");
         let calls = problems.div_ceil(RULE_FIT_IDS_PER_CALL);
-        let want = stage_cost(
-            calls,
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-            &pf_inputs.rule_fit_model,
-        );
+        let want = rule_fit_cost(calls, &pf_inputs.rule_fit_model);
         let dup = stage_cost(
             DUPLICATE_CHECK_FIT.calls(problems),
             DUPLICATE_CHECK_FIT.input_tokens_per_call,
@@ -1921,12 +1942,7 @@ mod tests {
         let mut dear = agent_inputs(&repos, None);
         dear.rule_fit_model = "claude-opus-5-5".into();
         let dear_p = build_agent_finder(&dear, None, FINDER);
-        let dear_want = stage_cost(
-            calls,
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-            "claude-opus-5-5",
-        );
+        let dear_want = rule_fit_cost(calls, "claude-opus-5-5");
         assert!(dear_want > want);
         assert!(
             dear_p
@@ -1942,12 +1958,7 @@ mod tests {
         let (_, _, more_problems) = later_of(&bigger_inputs, &bigger[0]);
         assert!(more_problems > problems);
         let more_calls = more_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
-        let more_want = stage_cost(
-            more_calls,
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-            &bigger_inputs.rule_fit_model,
-        );
+        let more_want = rule_fit_cost(more_calls, &bigger_inputs.rule_fit_model);
         assert!(more_want > want);
         let bigger_p = build_agent_finder(&bigger_inputs, None, FINDER);
         assert!(
@@ -1969,10 +1980,7 @@ mod tests {
     /// the stage calls and the tokens its calls use, and names its share in the text.
     #[test]
     fn the_estimate_prices_the_duplicate_check_from_assumed_problems() {
-        use camerata_ui_core::scan::{
-            DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-        };
+        use camerata_ui_core::scan::{DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL};
         let repos = [repo(26_544, 20)];
         let pf_inputs = agent_inputs(&repos, None);
         let p = build_agent_finder(&pf_inputs, None, FINDER);
@@ -1984,10 +1992,8 @@ mod tests {
             DUPLICATE_CHECK_FIT.output_tokens_per_call,
             &pf_inputs.duplicate_check_model,
         );
-        let rule_fit = stage_cost(
+        let rule_fit = rule_fit_cost(
             problems.div_ceil(RULE_FIT_IDS_PER_CALL),
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
             &pf_inputs.rule_fit_model,
         );
         let finder =

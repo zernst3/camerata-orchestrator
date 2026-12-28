@@ -7,6 +7,8 @@
 //! `inspection_screen_tests` mounts it: once with rules proposed and an inspection the server lists
 //! as interrupted, once with the rules proposed and no such inspection.
 
+use std::time::Duration;
+
 use dioxus::prelude::*;
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -98,22 +100,31 @@ async fn the_stop_button_of_a_running_inspection_reads_stop_inspection() {
 
 /// A restored draft whose last result is an incomplete one (a failed pass, saved as run `r1`).
 async fn draft_with_an_incomplete_result(server: &MockServer) {
+    late_draft_with_an_incomplete_result(server, Duration::ZERO).await;
+}
+
+/// The same, answered `late`.
+async fn late_draft_with_an_incomplete_result(server: &MockServer, late: Duration) {
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "scan": {
-                "repos": ["me/api"], "files_scanned": 1, "findings": [],
-                "proposed_rules": [], "gated": false
-            },
-            "audit": {
-                "repos": ["me/api"], "files_scanned": 1, "findings": [],
-                "proposed_rules": [], "gated": false, "run_id": "r1",
-                "failed_passes": [{
-                    "repo": "me/api", "pass": "fix-specific generation",
-                    "reason": "the run stopped", "class": "spend_limit"
-                }]
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(late)
+                .set_body_json(json!({
+                    "scan": {
+                        "repos": ["me/api"], "files_scanned": 1, "findings": [],
+                        "proposed_rules": [], "gated": false
+                    },
+                    "audit": {
+                        "repos": ["me/api"], "files_scanned": 1, "findings": [],
+                        "proposed_rules": [], "gated": false, "run_id": "r1",
+                        "failed_passes": [{
+                            "repo": "me/api", "pass": "fix-specific generation",
+                            "reason": "the run stopped", "class": "spend_limit"
+                        }]
+                    }
+                })),
+        )
         .mount(server)
         .await;
     Mock::given(method("POST"))
@@ -149,6 +160,61 @@ async fn an_incomplete_result_on_screen_and_an_unfinished_saved_run_draw_one_run
         1,
         "exactly one Run what remains button: {html}"
     );
+}
+
+/// The offer is there before the restored draft is read, and its result then takes the offer's
+/// place, with its own **Run what remains**. A press on the first one brought its plan to a place
+/// that was gone, and nothing happened on the screen.
+async fn the_plan_is_on_screen_after_the_result_came(plan_late: Duration) {
+    let server = MockServer::start().await;
+    listing(&server, "interrupted").await;
+    late_draft_with_an_incomplete_result(&server, Duration::from_secs(3)).await;
+    Mock::given(method("GET"))
+        .and(path("/api/inspections/r1/plan"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(plan_late)
+                .set_body_json(json!({"text": "Two parts remain."})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    until(&mut screen, "saved-inspection-offer").await;
+    screen.click_control(super::banners_panels::RUN_WHAT_REMAINS_CONTROL);
+    let html = until(&mut screen, "the run stopped").await;
+    assert!(!html.contains("saved-inspection-offer"), "{html}");
+    let html = until(&mut screen, "Two parts remain.").await;
+    assert_eq!(html.matches("scan-resume-confirm").count(), 1, "{html}");
+}
+
+/// Let the screen work until it says `words`.
+async fn until(screen: &mut Screen, words: &str) -> String {
+    let limit = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let html = screen.html();
+        if html.contains(words) {
+            return html;
+        }
+        assert!(
+            tokio::time::Instant::now() < limit,
+            "never said {words}: {html}"
+        );
+        screen.pump(20).await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_plan_asked_for_before_the_result_came_is_shown_under_it() {
+    the_plan_is_on_screen_after_the_result_came(Duration::ZERO).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_plan_that_comes_after_the_result_is_shown_under_it() {
+    the_plan_is_on_screen_after_the_result_came(Duration::from_secs(5)).await;
 }
 
 /// After a Stop the worker still holds the run's lock for a moment, so the first listing shows the

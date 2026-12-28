@@ -13,7 +13,7 @@ use super::{finish_export, start_export, workbook_text};
 
 /// The Saved inspections screen of a project: the list under the Inspection tab (the future
 /// sub-screen of #1178 mounts the same component).
-const SAVED_INSPECTIONS: Screen = Screen {
+pub(super) const SAVED_INSPECTIONS: Screen = Screen {
     tab: "Inspection",
     shows: (
         ".saved-inspections-screen .history-heading",
@@ -27,7 +27,7 @@ const READ_ONLY: &str = "This is an earlier inspection. It is read only.";
 /// Open the project when the app holds an unfinished onboarding of it: the app asks "Continue
 /// where you left off" or "Start over", with neither chosen for the operator. Start over asks once
 /// more, clears the saved draft and shows the Inspection screen with nothing on it but the list.
-fn open_project_start_over(stack: &Stack, landing: &Screen) {
+pub(super) fn open_project_start_over(stack: &Stack, landing: &Screen) {
     let before = stack.mark();
     stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
     stack.click(".onboard-leave-actions button", "Start over");
@@ -106,7 +106,7 @@ fn saved_row(stack: &Stack, id: &str) -> Value {
         .clone()
 }
 
-fn open_row(stack: &Stack, id: &str) {
+pub(super) fn open_row(stack: &Stack, id: &str) {
     stack.click(
         &format!(".history-row[data-inspection='{id}'] .history-open"),
         "",
@@ -196,7 +196,7 @@ fn two_inspections_are_listed_after_a_restart_opened_read_only_and_the_older_one
         .collect();
     assert_eq!(sent.len(), 1, "one export: {sent:?}");
     assert!(
-        sent[0].ends_with(&format!("inspection={older}")),
+        sent[0].contains(&format!("?inspection={older}&export=")),
         "the export named the inspection on screen: {sent:?}"
     );
     assert!(

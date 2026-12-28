@@ -77,6 +77,7 @@ fn sealed_with(rows: Vec<Finding>, sha: Option<&str>, dirty: bool) -> SealedRepo
         invented_id: "AI-RAW-SQL".to_string(),
         outcome: crate::rule_fit::FitOutcome::NoFit,
         rule_id: String::new(),
+        proposed: String::new(),
         reason: "no listed rule fits (test fixture)".to_string(),
         by: crate::rule_fit::FitBy::Engine,
         model: String::new(),
@@ -1992,6 +1993,7 @@ async fn a_dependency_a_runtime_and_a_convention_row_on_a_missing_file_are_held(
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     for row in [

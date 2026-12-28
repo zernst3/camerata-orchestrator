@@ -13,8 +13,16 @@ mod ai_detect_tests;
 mod ai_reader_tests;
 #[cfg(test)]
 mod ai_signal_tests;
+mod db_libraries;
+#[cfg(test)]
+mod db_library_inspection_tests;
+#[cfg(test)]
+mod db_library_tests;
 #[cfg(test)]
 mod general_rules_tests;
+mod platform_files;
+#[cfg(test)]
+mod rule_apps_tests;
 #[cfg(test)]
 mod rule_reach_tests;
 
@@ -23,8 +31,8 @@ pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
         "rs" => "Rust",
-        "ts" | "tsx" => "TypeScript",
-        "js" | "jsx" => "JavaScript",
+        "ts" | "tsx" | "mts" | "cts" => "TypeScript",
+        "js" | "jsx" | "mjs" | "cjs" => "JavaScript",
         "py" => "Python",
         "go" => "Go",
         "cs" => "C#",
@@ -79,6 +87,9 @@ pub(crate) fn detect_frameworks(
     out: &mut std::collections::BTreeSet<String>,
 ) {
     detect_frameworks_and_ai(path, content, out, &mut Vec::new());
+    let mut databases = db_libraries::DbEvidence::default();
+    databases.read(path, content);
+    out.extend(databases.labels().into_iter().map(String::from));
 }
 
 /// [`detect_frameworks`], also keeping the AI evidence (#370, #723) the file gave in `ai`.
@@ -101,7 +112,8 @@ fn detect_frameworks_and_ai(
             if lc.contains("\"react\"") {
                 add("React");
             }
-            if lc.contains("\"vue\"") {
+            // Nuxt is Vue; its package brings Vue along, so an app may not name it.
+            if lc.contains("\"vue\"") || lc.contains("\"nuxt\"") {
                 add("Vue");
             }
             if lc.contains("\"@angular/core\"") {
@@ -160,7 +172,7 @@ fn detect_frameworks_and_ai(
                 add("Firebase");
             }
         }
-        "requirements.txt" | "pyproject.toml" | "Pipfile" => {
+        _ if platform_files::is_python_manifest(file) => {
             if lc.contains("django") {
                 add("Django");
             }
@@ -343,6 +355,11 @@ fn detect_frameworks_and_ai(
     {
         add("Firebase");
     }
+    // Hosting settings, compose files, more CI systems, the settings of AI agents and the other
+    // ways to use Supabase.
+    for label in platform_files::labels(path, file, &lc) {
+        add(label);
+    }
     // CI/CD → `ci-cd`:
     if path.contains(".github/workflows/") {
         add("GitHub Actions");
@@ -436,7 +453,11 @@ pub fn detect_stack_with_ai_manifests(
     let mut ai_signals = Vec::new();
     let mut chain_libraries: std::collections::BTreeSet<&'static str> =
         std::collections::BTreeSet::new();
+    // The JavaScript database libraries (#1735), judged over all files: which database Prisma
+    // talks to can stand in another file than its package.
+    let mut databases = db_libraries::DbEvidence::default();
     for (path, content) in files {
+        databases.read(path, content);
         if let Some(lang) = lang_for_ext(path) {
             languages.insert(lang.to_string());
         }
@@ -469,6 +490,7 @@ pub fn detect_stack_with_ai_manifests(
             chain_libraries.extend(chain);
         }
     }
+    frameworks.extend(databases.labels().into_iter().map(String::from));
     // The order the inspection setup lists them in: by kind (dependencies first), then file,
     // then library; one entry for each.
     ai_signals.sort_by(|a, b| (a.kind, &a.file, &a.library).cmp(&(b.kind, &b.file, &b.library)));
@@ -680,6 +702,28 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     ("Svelte", &["ui", "fullstack"]),
     ("Express", &["javascript:express", "api-layer"]),
     ("NestJS", &["javascript:nest", "api-layer"]),
+    // Database libraries (#1735), found by `db_libraries`: the ones over tables get the database
+    // rules, as SeaORM, SQLAlchemy and GORM do. A document database gets only the rules that make
+    // sense without tables.
+    ("Prisma", &["sql"]),
+    ("Drizzle", &["sql"]),
+    ("TypeORM", &["sql"]),
+    ("Sequelize", &["sql"]),
+    ("Knex", &["sql"]),
+    ("Kysely", &["sql"]),
+    ("MikroORM", &["sql"]),
+    ("node-postgres", &["sql"]),
+    ("Postgres.js", &["sql"]),
+    ("mysql", &["sql"]),
+    ("mysql2", &["sql"]),
+    ("better-sqlite3", &["sql"]),
+    ("Prisma on MongoDB", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("MikroORM on MongoDB", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("Mongoose", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("MongoDB driver", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("Firestore", &[db_libraries::DOCUMENT_DOMAIN]),
+    // No rules yet, so Coverage names it.
+    ("Neo4j driver", &[]),
     // ── Python ──────────────────────────────────────────────────────────────────────────────
     // Each web framework maps to its `python:*` child domain (which pulls in the `python`
     // baseline via the child → parent expansion) plus the cross-language `api-layer` rules.
@@ -735,23 +779,38 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     // `ai-app` rules are about AI features in the client's own product code, so they apply to no
     // other repo.
     ("AI app", &["ai-app"]),
+    // `.mcp.json`, `.claude/settings.json` and their like, in any repository.
+    (
+        "AI agent settings",
+        &[platform_files::AGENT_SETTINGS_DOMAIN],
+    ),
     // ── Infrastructure-as-code → `iac` ──────────────────────────────────────────────────────
-    // The eight Terraform security rules live in `iac:terraform`, so a Bicep, Pulumi or
+    // The one general rule on infrastructure files also covers CI workflows, so the CI platforms
+    // below name `iac` too. The eight Terraform security rules live in `iac:terraform`, so a Bicep, Pulumi or
     // CloudFormation repo never selects (or counts) them.
     ("Terraform", &["iac", "iac:terraform"]),
     ("Terragrunt", &["iac", "iac:terraform"]),
     ("Bicep", &["iac"]),
     ("Pulumi", &["iac"]),
     ("CloudFormation", &["iac"]),
+    ("AWS CDK", &["iac"]),
+    ("Kubernetes", &["iac"]),
+    ("Docker Compose", &["iac"]),
+    // `fly.toml`, `render.yaml`, `vercel.json`, `supabase/config.toml` and their like.
+    ("Hosting settings", &["iac"]),
     // ── CI/CD platforms → `ci-cd` ───────────────────────────────────────────────────────────
-    ("GitHub Actions", &["ci-cd"]),
-    ("GitLab CI", &["ci-cd"]),
-    ("CircleCI", &["ci-cd"]),
-    ("Azure Pipelines", &["ci-cd"]),
-    ("Travis CI", &["ci-cd"]),
-    ("Bitbucket Pipelines", &["ci-cd"]),
-    ("Drone CI", &["ci-cd"]),
-    ("Jenkins", &["ci-cd"]),
+    ("GitHub Actions", &["ci-cd", "iac"]),
+    ("GitLab CI", &["ci-cd", "iac"]),
+    ("CircleCI", &["ci-cd", "iac"]),
+    ("Azure Pipelines", &["ci-cd", "iac"]),
+    ("Travis CI", &["ci-cd", "iac"]),
+    ("Bitbucket Pipelines", &["ci-cd", "iac"]),
+    ("Drone CI", &["ci-cd", "iac"]),
+    ("Jenkins", &["ci-cd", "iac"]),
+    ("Gitea Actions", &["ci-cd", "iac"]),
+    ("Forgejo Actions", &["ci-cd", "iac"]),
+    ("Buildkite", &["ci-cd", "iac"]),
+    ("Woodpecker CI", &["ci-cd", "iac"]),
 ];
 
 /// The PARENT of every namespaced domain in `domains`, added in place. A child domain ALWAYS
@@ -962,6 +1021,61 @@ pub fn domains_for_stack(s: &RepoStack) -> Vec<String> {
     domains.extend(ALWAYS_ON_DOMAINS.iter().copied());
     expand_parent_domains(&mut domains);
     domains.into_iter().map(String::from).collect()
+}
+
+/// One line for the operator when a JavaScript database library brings `stack` rules and
+/// `selected` (upper-case rule ids) holds none of them (#1735). A project saved before the library
+/// was recognized keeps its choices, so without this line nothing would say that rules are missing.
+///
+/// `None` when a rule that only the library brings is selected: then the project was offered them,
+/// and leaving one out was the operator's own choice. The same when the repository was offered the
+/// group before (it holds SQL files, say). Nothing saved says what a project was offered, so an
+/// operator who took out every one of them reads the line too. Its words are true for both.
+pub(crate) fn newly_offered_database_rules(
+    stack: &RepoStack,
+    selected: &std::collections::BTreeSet<String>,
+    corpus: &camerata_rules::RuleSet,
+) -> Option<String> {
+    let (found, others): (Vec<String>, Vec<String>) = stack
+        .frameworks
+        .iter()
+        .cloned()
+        .partition(|f| db_libraries::is_db_library(f));
+    let before = domains_for_stack(&RepoStack {
+        frameworks: others,
+        ..stack.clone()
+    });
+    let now = domains_for_stack(stack);
+    let mut brought: Vec<&str> = corpus
+        .iter()
+        .filter(|r| r.is_auto_recommended() && !r.is_opt_in_only() && r.is_inspectable())
+        .filter(|r| {
+            let reached_by = |domains: &[String]| {
+                r.domain == "universal"
+                    || domains.contains(&r.domain)
+                    || r.extra_domains.iter().any(|d| domains.contains(d))
+            };
+            reached_by(&now) && !reached_by(&before)
+        })
+        .map(|r| r.id.0.as_str())
+        .collect();
+    if brought.is_empty() || brought.iter().any(|id| selected.contains(*id)) {
+        return None;
+    }
+    brought.sort_unstable();
+    let (rules, are, them) = if brought.len() == 1 {
+        ("rule", "is", "it")
+    } else {
+        ("rules", "are", "them")
+    };
+    Some(format!(
+        "{}: this app uses {}, and {} database {rules} for it {are} not part of this inspection: \
+         {}. The saved choices of the project are unchanged. To run {them}, choose {them} in Rules.",
+        stack.repo,
+        found.join(" and "),
+        brought.len(),
+        brought.join(", "),
+    ))
 }
 
 /// Propose the starter ruleset from the audit, classified at ALL levels so
@@ -1871,10 +1985,113 @@ mod tests {
         ),
         ("Drone CI", ".drone.yml", "kind: pipeline\n"),
         ("Jenkins", "Jenkinsfile", "pipeline { agent any }\n"),
+        ("Gitea Actions", ".gitea/workflows/test.yml", "on: push\n"),
+        (
+            "Forgejo Actions",
+            ".forgejo/workflows/test.yml",
+            "on: push\n",
+        ),
+        ("Buildkite", ".buildkite/pipeline.yml", "steps: []\n"),
+        ("Woodpecker CI", ".woodpecker.yml", "steps: []\n"),
+        ("AWS CDK", "cdk.json", "{ \"app\": \"node bin/app.js\" }"),
+        (
+            "Kubernetes",
+            "deploy/web.yaml",
+            "apiVersion: apps/v1\nkind: Deployment\n",
+        ),
+        ("Docker Compose", "compose.yaml", "services: {}\n"),
+        ("Hosting settings", "fly.toml", "app = \"orders\"\n"),
+        ("AI agent settings", ".mcp.json", "{ \"mcpServers\": {} }"),
         (
             "AI app",
             "package.json",
             r#"{"dependencies":{"openai":"4.0.0"}}"#,
+        ),
+        (
+            "Prisma",
+            "prisma/schema.prisma",
+            "datasource db {\n  provider = \"sqlite\"\n}\n",
+        ),
+        (
+            "Prisma on MongoDB",
+            "prisma/schema.prisma",
+            "datasource db {\n  provider = \"mongodb\"\n}\n",
+        ),
+        (
+            "Drizzle",
+            "package.json",
+            r#"{"dependencies":{"drizzle-orm":"0.45.0"}}"#,
+        ),
+        (
+            "TypeORM",
+            "package.json",
+            r#"{"dependencies":{"typeorm":"0.3.0"}}"#,
+        ),
+        (
+            "Sequelize",
+            "package.json",
+            r#"{"dependencies":{"sequelize":"6.0.0"}}"#,
+        ),
+        (
+            "Knex",
+            "package.json",
+            r#"{"dependencies":{"knex":"3.0.0"}}"#,
+        ),
+        (
+            "Kysely",
+            "package.json",
+            r#"{"dependencies":{"kysely":"0.28.0"}}"#,
+        ),
+        (
+            "MikroORM",
+            "package.json",
+            r#"{"dependencies":{"@mikro-orm/mysql":"6.0.0"}}"#,
+        ),
+        (
+            "MikroORM on MongoDB",
+            "package.json",
+            r#"{"dependencies":{"@mikro-orm/mongodb":"6.0.0"}}"#,
+        ),
+        (
+            "Mongoose",
+            "package.json",
+            r#"{"dependencies":{"mongoose":"8.0.0"}}"#,
+        ),
+        (
+            "MongoDB driver",
+            "package.json",
+            r#"{"dependencies":{"mongodb":"7.0.0"}}"#,
+        ),
+        (
+            "node-postgres",
+            "package.json",
+            r#"{"dependencies":{"pg":"8.0.0"}}"#,
+        ),
+        (
+            "Postgres.js",
+            "package.json",
+            r#"{"dependencies":{"postgres":"3.0.0"}}"#,
+        ),
+        (
+            "mysql",
+            "package.json",
+            r#"{"dependencies":{"mysql":"2.18.1"}}"#,
+        ),
+        ("Firestore", "firestore.rules", "rules_version = '2';\n"),
+        (
+            "mysql2",
+            "package.json",
+            r#"{"dependencies":{"mysql2":"3.0.0"}}"#,
+        ),
+        (
+            "better-sqlite3",
+            "package.json",
+            r#"{"dependencies":{"better-sqlite3":"12.0.0"}}"#,
+        ),
+        (
+            "Neo4j driver",
+            "package.json",
+            r#"{"dependencies":{"neo4j-driver":"6.0.0"}}"#,
         ),
     ];
 

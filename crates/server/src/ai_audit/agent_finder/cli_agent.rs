@@ -24,7 +24,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::room::{CODE_DIR, MAX_GREP_HITS, OUT_DIR, RESERVED_DIR};
+use super::own_files::{ClaudeFolders, ScratchNotes};
+use super::room::{CHECKLIST_PATH, CODE_DIR, MAX_GREP_HITS, NOTES_PATH, OUT_DIR, RESERVED_DIR};
 use super::{
     AgentRun, AgentStop, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room, ToolEvent,
     TurnUsage,
@@ -45,6 +46,34 @@ const PROGRESS_TICK: Duration = Duration::from_secs(15);
 
 /// What the agent is told about the layout, after the brief or the follow-up message.
 const LAYOUT_NOTE: &str = "The files of this part are in the folder `code/`. Every path in these instructions (in `_camerata/context/tree.txt`, `neighbours.md` and `context-files.txt`, and the `path` of a problem, a lead and `unread.json`) is relative to `code/`, so the file `src/a.rs` is `code/src/a.rs` on disk. The `_camerata/` folder is beside `code/`, not inside it.";
+
+/// What a call on the room at `dir` is asked: the rule on paths and notes, `prompt`, then
+/// [`LAYOUT_NOTE`]. Agents have named a checklist one folder too high, and with a large part they
+/// keep notes nearly every time, in the scratch folder Claude Code advises them to use. Each time the
+/// whole part was lost, so the rule comes first and says that the advice does not hold here. The
+/// paths are new for every call: this text is no part of the brief or of a stored answer's key.
+fn asked(prompt: &str, dir: &Path, has_checklist: bool) -> String {
+    let dir = dir.display();
+    let checklist = if has_checklist {
+        format!(" The checklist is `{dir}/{CHECKLIST_PATH}`.")
+    } else {
+        String::new()
+    };
+    format!(
+        "Before you start, one rule on files. Your folder is `{dir}`.{checklist} Read, search and \
+         write only inside your folder. One path outside it, even a mistyped one, makes this whole \
+         part worthless and all its work is thrown away. If you want to keep notes or track your \
+         progress, the only place for it is `{dir}/{NOTES_PATH}`. You may also have been told of a \
+         scratchpad directory or another folder for temporary files: that advice does not hold for \
+         this task, so never use that folder. Nobody reads your notes, so what you are asked to \
+         write still belongs in its own file.\n\n{prompt}\n\n{LAYOUT_NOTE} Notes of your own go to \
+         `{NOTES_PATH}` and nowhere else."
+    )
+}
+
+/// What the stop of a call begins with when the agent named a path outside its review room. The run
+/// starts such a part again once (`run/second_attempt.rs`).
+pub(super) const OUTSIDE_ROOM_PREFIX: &str = "the agent used a path outside the review room ";
 
 /// Whose work the call is. The command line backend is for internal runs only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,7 +306,8 @@ impl CliPieceAgent {
         if let Some(ActivityClock(meter)) = &self.clock {
             llm = llm.with_turn_progress(meter.turn_progress());
         }
-        let request = LlmRequest::new(format!("{prompt}\n\n{LAYOUT_NOTE}"))
+        let has_checklist = room.paths().iter().any(|p| p == CHECKLIST_PATH);
+        let request = LlmRequest::new(asked(&prompt, &resolved, has_checklist))
             .with_model(self.model.clone())
             .with_repo_read(&resolved)
             .with_room_output(&resolved, self.program.clone())
@@ -405,8 +435,7 @@ impl CliPieceAgent {
         if stop.is_finished() {
             if !outside.is_empty() {
                 stop = AgentStop::Failed(format!(
-                    "the agent used a path outside the review room ({}), so the piece cannot be \
-                     counted as reviewed",
+                    "{OUTSIDE_ROOM_PREFIX}({}), so the piece cannot be counted as reviewed",
                     outside.join(", ")
                 ));
             } else if parsed
@@ -760,50 +789,12 @@ fn saved_result_path(text: &str, id: &str) -> Option<String> {
     (name.strip_suffix(".txt") == Some(id)).then(|| path.to_string())
 }
 
-/// Whether a Read or a Grep names, exactly, a file Claude Code announced in this call's stream as
-/// the saved copy of one of its tool results, and that file is of the shape
-/// `<home>/.claude/projects/<this room's project folder>/<session>/tool-results/<file>`. The
-/// project folder is the room's absolute path with every character that is not a letter or digit
-/// replaced by `-`; the part before `.claude` is Claude Code's own state folder (`CLAUDE_CONFIG_DIR`
-/// or the home folder). The stream's own session id is not the folder's name, so the announcement
-/// stands in for the session check: each attempt is parsed alone, so it knows only its own.
-/// A symbolic link at the file or at a folder of this room above it is refused. A file that is
-/// gone by now passes: the agent has no tool that makes or removes a link.
-fn is_own_saved_result(path: &str, saved: &[String], roots: &[PathBuf], claude_dir: &Path) -> bool {
-    if !saved.iter().any(|s| s == path) {
-        return false;
-    }
-    // `<claude dir>/projects/<project dir>/<session>/tool-results/<file>`, nothing else.
-    let Ok(rest) = Path::new(path).strip_prefix(claude_dir) else {
-        return false;
-    };
-    let tail: Vec<&str> = rest
-        .components()
-        .map(|c| match c {
-            Component::Normal(n) => n.to_str().unwrap_or(""),
-            _ => "",
-        })
-        .collect();
-    if tail.len() != 5 || tail[0] != "projects" || tail[3] != "tool-results" {
-        return false;
-    }
-    if tail.iter().any(|p| p.is_empty()) {
-        return false;
-    }
-    let of_this_room = roots.iter().any(|root| {
-        let derived: String = root
-            .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        derived == tail[1]
-    });
-    let mut at = claude_dir.join(tail[0]);
-    let linked = tail[1..].iter().any(|part| {
-        at.push(part);
-        at.is_symlink()
-    });
-    of_this_room && !linked
+/// Whether the record of a tool result says that the call made a file that was not there before
+/// (Claude Code's own account beside the text, not a text the agent can shape).
+fn made_a_new_file(record: &Value) -> bool {
+    ["toolUseResult", "tool_use_result"]
+        .iter()
+        .any(|key| record[*key]["type"] == "create")
 }
 
 /// How many lines a tool result returned: the tool's own count when the record carries it, else
@@ -847,26 +838,16 @@ pub(crate) fn parse_session(
     roots: &[PathBuf],
     long_lines: &BTreeMap<String, Vec<usize>>,
 ) -> ParsedSession {
-    parse_session_in(text, roots, long_lines, &claude_config_dir())
+    parse_session_in(text, long_lines, &ClaudeFolders::of_this_machine(roots))
 }
 
-/// Where Claude Code keeps its state: `CLAUDE_CONFIG_DIR` when set, else `<home>/.claude`.
-fn claude_config_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join(".claude"))
-        .unwrap_or_default()
-}
-
-/// [`parse_session`] with the Claude Code state folder given.
+/// [`parse_session`] with the folders of the call given.
 pub(crate) fn parse_session_in(
     text: &str,
-    roots: &[PathBuf],
     long_lines: &BTreeMap<String, Vec<usize>>,
-    claude_dir: &Path,
+    folders: &ClaudeFolders,
 ) -> ParsedSession {
+    let roots = &folders.roots[..];
     struct Use {
         name: String,
         input: Value,
@@ -883,6 +864,9 @@ pub(crate) fn parse_session_in(
     let mut assistant_records = 0usize;
     // Files Claude Code saved for a large result of this call's own tools.
     let mut saved: Vec<String> = Vec::new();
+    // The first record of the call, and the Write calls Claude Code says made a new file.
+    let mut init = Value::Null;
+    let mut created: HashSet<String> = HashSet::new();
     for line in text.lines() {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -892,6 +876,9 @@ pub(crate) fn parse_session_in(
             .cloned()
             .unwrap_or_default();
         match record["type"].as_str() {
+            Some("system") if record["subtype"].as_str() == Some("init") => {
+                init = record.clone();
+            }
             Some("system") if record["subtype"].as_str() == Some("compact_boundary") => {
                 compacted_at = uses.len();
             }
@@ -961,12 +948,17 @@ pub(crate) fn parse_session_in(
                 }
             }
             Some("user") => {
+                // Claude Code's own account of the result belongs to the one result of its record.
+                let one = blocks.iter().filter(|b| b["type"] == "tool_result").count() == 1;
                 for b in &blocks {
                     if b["type"] == "tool_result" {
                         let body = result_text(b);
                         if let Some(id) = b["tool_use_id"].as_str() {
                             saved.extend(saved_result_path(&body, id));
                             let failed = b["is_error"].as_bool() == Some(true);
+                            if !failed && one && made_a_new_file(&record) {
+                                created.insert(id.to_string());
+                            }
                             // A result that came back as a saved preview showed the model only
                             // the start of the output: it covers no lines.
                             let lines = if failed || is_persisted_output(&body) {
@@ -984,6 +976,7 @@ pub(crate) fn parse_session_in(
     }
     let mut trace = Vec::new();
     let mut outside: Vec<String> = Vec::new();
+    let mut notes = ScratchNotes::new(folders, &init, &saved);
     for (index, (id, u)) in uses.iter().enumerate() {
         let (failed, returned) = results.get(id).copied().unwrap_or((false, 0));
         let text_of = |key: &str| u.input[key].as_str().unwrap_or("").to_string();
@@ -1008,11 +1001,12 @@ pub(crate) fn parse_session_in(
         match u.name.as_str() {
             "Read" => {
                 // Claude Code's own saved copy of an earlier result of this call: not outside,
-                // and it covers no room file.
-                if is_own_saved_result(&text_of("file_path"), &saved, roots, claude_dir) {
+                // and it covers no room file. Nor does a note the agent keeps for itself.
+                let named = text_of("file_path");
+                if folders.is_own_saved_result(&named, &saved) || notes.is_own_note(&named) {
                     continue;
                 }
-                let Some(path) = place(text_of("file_path"), false) else {
+                let Some(path) = place(named, false) else {
                     continue;
                 };
                 // Reads before the last compaction were dropped from the agent's context (the
@@ -1062,8 +1056,9 @@ pub(crate) fn parse_session_in(
                     place(glob_arg.clone(), true);
                 }
                 // A search in the saved copy of an earlier result of this call: not outside, and
-                // not a search of the room. The search that found the lines is in the trace.
-                if is_own_saved_result(&path_arg, &saved, roots, claude_dir) {
+                // not a search of the room. The search that found the lines is in the trace. A
+                // search in the agent's own note is neither.
+                if folders.is_own_saved_result(&path_arg, &saved) || notes.is_own_note(&path_arg) {
                     continue;
                 }
                 let folder = if path_arg.is_empty() {
@@ -1094,6 +1089,14 @@ pub(crate) fn parse_session_in(
             "Write" => {
                 let raw = text_of("file_path");
                 let went_through = !failed;
+                let own_note = if failed {
+                    notes.is_refused_note(&raw)
+                } else {
+                    notes.write(&raw, created.contains(id))
+                };
+                if own_note {
+                    continue;
+                }
                 if let Some(path) = place(raw.clone(), false) {
                     if went_through {
                         if !in_out_folder(&raw, roots) {
@@ -1112,6 +1115,10 @@ pub(crate) fn parse_session_in(
                     "file_path"
                 };
                 let raw = text_of(key);
+                let own_note = notes.is_own_note(&raw) || (failed && notes.is_refused_note(&raw));
+                if u.name == "Edit" && own_note {
+                    continue;
+                }
                 if place(raw.clone(), false).is_some() && !failed && !in_out_folder(&raw, roots) {
                     outside.push(format!("a write to {raw}"));
                 }

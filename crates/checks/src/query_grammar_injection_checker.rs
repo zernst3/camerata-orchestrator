@@ -39,20 +39,46 @@
 //! it has MORE THAN ONE top-level argument. A call whose single string argument is fully STATIC
 //! is spared too.
 //!
+//! # Whose `filter` it is ([`receiver`])
+//!
+//! Arrays, streams, data frames and page libraries have a `filter` as well, and a `+` in one is
+//! ordinary code: `items.filter((x) => x.price + x.tax > 10)`. A function, a comparison, a named
+//! argument of a model and a selector of jQuery are no query text. An expression with branches is
+//! read branch by branch. A receiver that the file does not explain stays reported. So does a text
+//! for a data frame, because Spark reads it as a condition in SQL.
+//!
+//! # How a language puts a value into a text
+//!
+//! JavaScript and TypeScript: a template and a sum. Python ([`python_text`], #1741): an f-string,
+//! `.format(...)`, `%`, a sum, and texts side by side. An f-string and its relatives are silent
+//! when everything in them is written in the file or is a number the code made
+//! ([`origin::is_fixed`]). Every other language: a sum.
+//!
 //! # What this deliberately does NOT do
 //!
 //! No cross-file tracking and no call that spans lines: the call itself has to stand on one line.
 //! A missed fault there is preferred over a false one from a more aggressive parser.
+//!
+//! These forms are not read either, so silence says nothing about them:
+//! - a second argument beside the text (`.or_(f"...", reference_table="b")`)
+//! - a list that is joined, `.concat(...)`, `string.Template`
+//! - a text in a name (`q.or_(text)`), in another call, or with a method behind it
+//! - SQL in an f-string, `.format(...)` or `%`: SEC-NO-RAW-SQL-CONCAT-1 reads those
+//! - an LDAP filter that is an argument of its own (`conn.search(base, f"(uid={uid})")`)
+//! - Ruby's `"#{...}"`, `%`, `format(...)` and `<<`, and Java's `String.format(...)`
+//! - every call in Go and C#, whose methods start with a capital letter (`db.Query(...)`)
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 mod guard;
 mod origin;
+mod python_text;
+mod receiver;
 mod scope;
 pub(crate) mod text;
 
 use origin::{Grammar, Origin, Place};
-use text::{operands, split_top_level};
+use text::{split_top_level, ways};
 
 pub const RULE_QUERY_GRAMMAR_INJECTION: &str = "SEC-NO-QUERY-GRAMMAR-INJECTION-1";
 
@@ -237,51 +263,93 @@ fn mechanism_for(shape: ExprShape) -> &'static str {
     }
 }
 
-/// The calls of `needles` on a line whose first argument is a built string. `picks` says which of
-/// them count.
-fn calls_with_a_built_string(
-    code: &str,
-    needles: &[&'static str],
-    picks: impl Fn(&[String]) -> bool,
-) -> Vec<Hit> {
-    let mut hits = Vec::new();
+/// How `expr` puts a value into a text, or `None` when it is no such text: a function, a
+/// comparison, a fixed text. An expression with branches is one when any of them is.
+fn built(place: Place<'_>, expr: &str) -> Option<&'static str> {
+    if place.is_python() {
+        first_built(expr, |way| python_text::read(way).map(|text| text.how))
+    } else {
+        first_built(expr, template_or_sum)
+    }
+}
+
+fn first_built(expr: &str, read: impl Fn(&str) -> Option<&'static str>) -> Option<&'static str> {
+    if receiver::is_function(expr) {
+        return None;
+    }
+    ways(expr)
+        .iter()
+        .filter(|way| !receiver::is_function(way) && !receiver::is_comparison(way))
+        .find_map(|way| read(way))
+}
+
+fn template_or_sum(expr: &str) -> Option<&'static str> {
+    let shape = classify_expr(expr);
+    matches!(
+        shape,
+        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
+    )
+    .then(|| mechanism_for(shape))
+}
+
+/// Each call of one of the `needles` in line `idx` with what stands between its brackets: the
+/// needle, the byte where it starts and the arguments. The search goes on inside a call, for a
+/// function that is passed on may hold a query of its own.
+fn calls(code: &str, needles: &[&'static str]) -> Vec<(&'static str, usize, Vec<String>)> {
+    let mut found = Vec::new();
     let mut from = 0;
     while let Some((needle, pos)) = find_first_needle(code, needles, from) {
         from = pos + needle.len();
-        let Some((args, _)) = call_arguments(code, from - 1) else {
-            continue;
-        };
-        let shape = classify_expr(&args[0]);
-        let is_built = matches!(
-            shape,
-            ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-        );
-        if is_built && picks(&args) {
-            hits.push(Hit {
-                api: needle,
-                expr: args[0].clone(),
-                mechanism: mechanism_for(shape),
-            });
+        if let Some((args, _)) = call_arguments(code, from - 1) {
+            found.push((needle, pos, args));
         }
     }
-    hits
+    found
 }
 
 /// PostgREST `.or()`/`.or_()`/`.filter()` with a SINGLE string argument built via interpolation
 /// or concatenation. A call with more than one top-level argument is the BOUND form
 /// (`.filter(column, operator, value)`) and is never flagged, regardless of content.
-fn postgrest_hits(code: &str) -> Vec<Hit> {
-    calls_with_a_built_string(code, POSTGREST_NEEDLES, |args| {
-        args.len() == 1 || (args.len() == 2 && args[1].is_empty())
-    })
+fn postgrest_hits(place: Place<'_>, idx: usize) -> Vec<Hit> {
+    let single = |(needle, pos, args): (&'static str, usize, Vec<String>)| {
+        let is_single = args.len() == 1 || (args.len() == 2 && args[1].is_empty());
+        let mut expr = args.first().filter(|_| is_single)?.as_str();
+        let chain = || receiver::chain_before(place.code, idx, pos);
+        if place.path.ends_with(".py") {
+            if let Some((name, value)) = receiver::named_argument(expr) {
+                if needle == ".filter(" && receiver::is_bound_to_a_column(name, &chain()) {
+                    return None;
+                }
+                expr = value;
+            }
+        }
+        let mechanism = built(place, expr)?;
+        (!receiver::takes_no_query(place, needle, expr, &chain())).then(|| Hit {
+            api: needle,
+            expr: expr.to_string(),
+            mechanism,
+        })
+    };
+    let calls = calls(&place.code[idx], POSTGREST_NEEDLES);
+    calls.into_iter().filter_map(single).collect()
 }
 
 /// SQL text issued via `.query(`/`.execute(`/`.raw(` whose first argument is built. A
-/// parameterized call (`.query("SELECT ... WHERE id = $1", [id])`) has a static first argument.
+/// parameterized call (`.query("SELECT ... WHERE id = $1", [id])`) has a static first argument. In
+/// Python only a sum is read here: SEC-NO-RAW-SQL-CONCAT-1 reads the f-string and its relatives.
 fn sql_text_hits(code: &str) -> Vec<Hit> {
-    calls_with_a_built_string(code, RAW_QUERY_NEEDLES, |args| {
-        starts_with_sql_keyword(&args[0])
-    })
+    let sends_sql = |(needle, _, args): (&'static str, usize, Vec<String>)| {
+        let first = args
+            .first()
+            .filter(|first| starts_with_sql_keyword(first))?;
+        first_built(first, template_or_sum).map(|mechanism| Hit {
+            api: needle,
+            expr: first.clone(),
+            mechanism,
+        })
+    };
+    let calls = calls(code, RAW_QUERY_NEEDLES);
+    calls.into_iter().filter_map(sends_sql).collect()
 }
 
 fn starts_with_sql_keyword(expr: &str) -> bool {
@@ -314,24 +382,16 @@ fn extract_property_value(s: &str) -> String {
 /// whose value is interpolated or concatenated. Scans the whole line for the `$where:` literal
 /// rather than requiring a specific enclosing call name — `$where` is a rare, unambiguous
 /// token that only ever appears as this Mongo property key.
-fn mongo_where_violation(code: &str) -> Option<Hit> {
+fn mongo_where_violation(place: Place<'_>, code: &str) -> Option<Hit> {
     let idx = code.find("$where")?;
     let rest = &code[idx + "$where".len()..];
     let colon_rel = rest.find(':')?;
     let value = extract_property_value(rest[colon_rel + 1..].trim_start());
-    let shape = classify_expr(&value);
-    if matches!(
-        shape,
-        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-    ) {
-        Some(Hit {
-            api: "$where",
-            expr: value,
-            mechanism: mechanism_for(shape),
-        })
-    } else {
-        None
-    }
+    built(place, &value).map(|mechanism| Hit {
+        api: "$where",
+        expr: value.clone(),
+        mechanism,
+    })
 }
 
 /// A loose LDAP-filter shape check: a parenthesized `(attr=value)` expression — the LDAP filter
@@ -347,7 +407,7 @@ fn looks_like_ldap_filter(expr: &str) -> bool {
 /// concatenation, whose value looks like an LDAP filter expression. Gated on `.search(`
 /// appearing on the same line so the common English word "filter" doesn't fire on unrelated
 /// object literals.
-fn ldap_filter_violation(code: &str) -> Option<Hit> {
+fn ldap_filter_violation(place: Place<'_>, code: &str) -> Option<Hit> {
     if !code.contains(".search(") {
         return None;
     }
@@ -355,20 +415,12 @@ fn ldap_filter_violation(code: &str) -> Option<Hit> {
     let after = &code[idx..];
     let colon_rel = after.find(':')?;
     let value = extract_property_value(after[colon_rel + 1..].trim_start());
-    let shape = classify_expr(&value);
-    if matches!(
-        shape,
-        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-    ) && looks_like_ldap_filter(&value)
-    {
-        Some(Hit {
-            api: "filter",
-            expr: value,
-            mechanism: mechanism_for(shape),
-        })
-    } else {
-        None
-    }
+    let mechanism = built(place, &value).filter(|_| looks_like_ldap_filter(&value))?;
+    Some(Hit {
+        api: "filter",
+        expr: value,
+        mechanism,
+    })
 }
 
 fn message_for(hit: &Hit) -> String {
@@ -447,22 +499,43 @@ fn sql_message_for(hit: &Hit) -> String {
     )
 }
 
+/// Whether an f-string, a `.format(...)` or a `%` text of Python holds nothing but what the file
+/// writes itself. A sum keeps its row, as in every language: it is held and says why it is correct.
+fn is_written_here(place: Place<'_>, idx: usize, hit: &Hit) -> bool {
+    place.is_python()
+        && !RAW_QUERY_NEEDLES.contains(&hit.api)
+        && ways(&hit.expr)
+            .iter()
+            .filter_map(|way| python_text::read(way))
+            .all(|text| !text.is_a_sum())
+        && place
+            .operands(&hit.expr)
+            .iter()
+            .all(|(value, _)| origin::is_fixed(place, idx, value))
+}
+
 fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     let hash_comments = is_hash_comment_language(path);
     let mut in_block_comment = false;
     let mut code: Vec<String> = Vec::new();
-    for raw_line in content.lines() {
-        let (line, next_in_block) = strip_comments(raw_line, in_block_comment, hash_comments);
-        in_block_comment = next_in_block;
-        code.push(line);
+    if path.ends_with(".py") {
+        code = python_text::code_lines(content);
+    } else {
+        for raw_line in content.lines() {
+            let (line, next_in_block) = strip_comments(raw_line, in_block_comment, hash_comments);
+            in_block_comment = next_in_block;
+            code.push(line);
+        }
     }
 
     let mut violations = Vec::new();
+    let place = Place { path, code: &code };
     for (idx, line) in code.iter().enumerate() {
-        let mut hits = postgrest_hits(line);
+        let mut hits = postgrest_hits(place, idx);
         hits.extend(sql_text_hits(line));
-        hits.extend(mongo_where_violation(line));
-        hits.extend(ldap_filter_violation(line));
+        hits.extend(mongo_where_violation(place, line));
+        hits.extend(ldap_filter_violation(place, line));
+        hits.retain(|hit| !is_written_here(place, idx, hit));
         for hit in hits {
             let is_sql = RAW_QUERY_NEEDLES.contains(&hit.api);
             let grammar = if POSTGREST_NEEDLES.contains(&hit.api) {
@@ -472,8 +545,8 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
             } else {
                 Grammar::Other
             };
-            let place = Place { path, code: &code };
-            let worst = operands(&hit.expr)
+            let worst = place
+                .operands(&hit.expr)
                 .iter()
                 .map(|(value, before)| origin::of(place, idx, value, before, grammar))
                 .max()
@@ -510,5 +583,9 @@ mod complete_shapes_tests;
 mod correct_code_tests;
 #[cfg(test)]
 mod hostile_tests;
+#[cfg(test)]
+mod python_text_tests;
+#[cfg(test)]
+mod receiver_tests;
 #[cfg(test)]
 mod tests;

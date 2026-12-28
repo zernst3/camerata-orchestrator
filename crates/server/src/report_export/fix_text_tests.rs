@@ -1054,7 +1054,8 @@ const LIBRARY_TEXT_WITH_A_TEMPLATE: &str = r#".or(`name.ilike."%${v}%",email.ili
 /// 12 of the database rules, whose fault option now has its own fix.
 /// 738 since version 1 of the library: the marked fault of nearly every rule has its own fix.
 /// 860 since the agreed corrections of 2026-12-23: more faults have their own fix.
-const EXPECTED_CORPUS_TEXTS: usize = 860;
+/// 872 since the six new rules of 2026-12-26.
+const EXPECTED_CORPUS_TEXTS: usize = 872;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).
@@ -1063,7 +1064,10 @@ const EXPECTED_CORPUS_TEXTS: usize = 860;
 /// 33 since #1579: `body_limit_tests.rs` holds one (500 characters, to weigh a heavy finding).
 /// 34 since the texts that sound like a certificate: `client_wording_tests.rs` holds one ("Fix
 /// problem 4 first.").
-const EXPECTED_FIXTURE_TEXTS: usize = 34;
+/// 35 since the patched version of a dependency: `dep_audit/fixed_version_tests.rs` holds one.
+/// 36 since the client wording of saved texts: one more test row carries a fix text.
+/// 37 since the package was held to the table: `tests/package_row_parity.rs` holds one.
+const EXPECTED_FIXTURE_TEXTS: usize = 37;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the
@@ -1277,4 +1281,27 @@ fn wrapped_templates_with_punctuation_go_literal() {
     .map(|raw| format!("{raw} -> {:?}", fix_text::plain(raw)))
     .collect();
     assert!(bad.is_empty(), "not literal: {bad:?}");
+}
+
+/// What to do about a critical or high problem is printed to its end, whatever its length. Any
+/// other text is cut as before.
+#[test]
+fn what_to_do_about_a_serious_problem_is_never_cut() {
+    let raw = format!(
+        "Bind the value in `db.query(sql)`.\n{} Then deploy it to every region.",
+        "Look for the same pattern in the export. ".repeat(20)
+    );
+    for severity in ["critical", "high", "High"] {
+        let said = fix_text::join_plain(&crate::report_export::what_to_do_runs(
+            &raw, severity, 1, 240,
+        ));
+        assert!(said.starts_with("Bind the value in db.query(sql). Look"));
+        assert!(said.ends_with("Then deploy it to every region."), "{said}");
+    }
+    for severity in ["medium", "low", ""] {
+        let said = fix_text::join_plain(&crate::report_export::what_to_do_runs(
+            &raw, severity, 1, 240,
+        ));
+        assert_eq!(said, "Bind the value in db.query(sql).", "{severity}");
+    }
 }

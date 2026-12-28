@@ -147,7 +147,13 @@ jobs:
       - name: Install system packages
         run: ./grader/scripts/ci-apt-deps.sh
       - name: Install typst (pinned)
+        timeout-minutes: 6
         run: ./grader/scripts/ci-install-typst.sh
+      # The server's `live_semgrep` tests fail under CI without it. A base from before the script
+      # has none of them.
+      - name: Install semgrep (pinned)
+        if: hashFiles('grader/scripts/ci-install-semgrep.sh') != ''
+        run: ./grader/scripts/ci-install-semgrep.sh
       - name: Read the pinned toolchain
         id: toolchain
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"

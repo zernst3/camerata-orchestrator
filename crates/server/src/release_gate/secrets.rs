@@ -11,7 +11,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::archive::{xlsx_cells, xlsx_extra_texts, xlsx_header_footers, xlsx_strings};
+use super::archive::{cells_of, extra_texts_of, header_footers_of, strings_of};
+use super::reading::{csv_of, json_of, nothing_in, Search};
 use super::report::Problem;
 
 /// One problem per secret in `text`, located by `location` (and by line when `with_line`).
@@ -78,6 +79,26 @@ fn scan_text_except(
         }
     }
     problems
+}
+
+/// Whether [`scan_text`] finds nothing in `text`, searched once in a pass of the gate however many
+/// files it stands in.
+fn is_clean(text: &str) -> bool {
+    nothing_in(Search::Secrets, text, || {
+        scan_text("", "", text, false).is_empty()
+    })
+}
+
+/// Whether every string and every object key of `value` is clean ([`is_clean`]).
+fn is_clean_json(value: &Value) -> bool {
+    match value {
+        Value::String(text) => is_clean(text),
+        Value::Array(items) => items.iter().all(is_clean_json),
+        Value::Object(map) => map
+            .iter()
+            .all(|(key, item)| is_clean(key) && is_clean_json(item)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => true,
+    }
 }
 
 /// The problem's message: the shape named, and for a published documentation key that it is one
@@ -184,6 +205,11 @@ fn close_split_key_spaces(text: &str) -> String {
 /// given, with zero-width characters stripped, and with the spaces that split a key closed up (the last
 /// for the shapes with a fixed vendor prefix only, as in [`scan_text_except`]).
 pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
+    // The three readings of a string here are the three of [`scan_text`], so a document of clean
+    // strings has no problem. One that has any is searched in full.
+    if is_clean_json(value) {
+        return Vec::new();
+    }
     let mut stripped = value.clone();
     map_json_strings(&mut stripped, &|s| {
         crate::report_export::strip_zero_width(s).into_owned()
@@ -223,7 +249,7 @@ pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
 /// A JSON file's bytes. A file that does not parse is scanned as text instead, so an unparseable
 /// export is never a way around the check.
 pub fn json_bytes_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
-    match serde_json::from_slice::<Value>(bytes) {
+    match json_of(bytes) {
         Ok(value) => json_problems(file, &value),
         Err(_) => unparseable_json_problems(file, &String::from_utf8_lossy(bytes)),
     }
@@ -317,8 +343,8 @@ pub(super) fn decode_json_escapes(text: &str) -> String {
 
 /// A CSV file's bytes: every header and every cell, located by row and column name.
 pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
-    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let Ok(headers) = reader.headers().cloned() else {
+    let csv = csv_of(bytes);
+    let Some(headers) = csv.headers.as_ref().filter(|_| csv.whole) else {
         return text_problems(file, &String::from_utf8_lossy(bytes));
     };
     let mut problems = Vec::new();
@@ -330,14 +356,15 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
             false,
         ));
     }
-    for (i, record) in reader.records().enumerate() {
-        let Ok(record) = record else {
-            return text_problems(file, &String::from_utf8_lossy(bytes));
-        };
+    for (i, record) in csv.rows.iter().enumerate() {
         for (c, cell) in record.iter().enumerate() {
+            let nested = nested_json_cell(cell);
+            if is_clean(cell) && nested.as_ref().is_none_or(is_clean_json) {
+                continue;
+            }
             let column = headers.get(c).unwrap_or("?");
             let at = format!("row {}, column {column:?}", i + 1);
-            match nested_json_cell(cell) {
+            match nested {
                 // A nested list or object (the `also_locations` column) is JSON text. It is
                 // scanned BOTH ways, and the union is reported, so the check is never weaker
                 // than scanning the cell as one string was:
@@ -513,9 +540,9 @@ fn nested_json_cell(cell: &str) -> Option<Value> {
 /// string no cell currently points at is still seen).
 pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
     let mut problems = Vec::new();
-    match xlsx_cells(bytes) {
+    match cells_of(bytes) {
         Ok(cells) => {
-            for cell in cells {
+            for cell in cells.iter().filter(|cell| !is_clean(&cell.text)) {
                 problems.extend(scan_text(
                     file,
                     &format!("sheet {:?} cell {}", cell.sheet, cell.reference),
@@ -533,9 +560,9 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
     }
     // Sheet headers and footers (the confidentiality line) live in each sheet's XML, not in a
     // cell or the shared-strings table, so they are read separately.
-    match xlsx_header_footers(bytes) {
+    match header_footers_of(bytes) {
         Ok(parts) => {
-            for hf in parts {
+            for hf in parts.iter() {
                 for text in hf.sections() {
                     problems.extend(scan_text(
                         file,
@@ -558,11 +585,11 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
     // Parts a reader can open that are neither a cell nor a header: cell comments, the document
     // properties (title, author, keywords), drawings and charts. Their text is scanned both as
     // runs joined and as runs apart, so a key split across two runs is still one key.
-    match xlsx_extra_texts(bytes) {
+    match extra_texts_of(bytes) {
         Ok(parts) => {
-            for (part, joined, apart) in parts {
+            for (part, joined, apart) in parts.iter() {
                 let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
-                for text in [&joined, &apart] {
+                for text in [joined, apart] {
                     for p in scan_text(file, &format!("workbook part {part}"), text, false) {
                         if seen.insert((p.message.clone(), p.evidence.clone())) {
                             problems.push(p);
@@ -580,13 +607,16 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
             None,
         )),
     }
-    match xlsx_strings(bytes) {
+    match strings_of(bytes) {
         Ok(strings) => {
             let already: HashSet<(String, Option<String>)> = problems
                 .iter()
                 .map(|p| (p.message.clone(), p.evidence.clone()))
                 .collect();
             for (i, text) in strings.iter().enumerate() {
+                if is_clean(text) {
+                    continue;
+                }
                 for p in scan_text(file, &format!("shared string #{i}"), text, false) {
                     if !already.contains(&(p.message.clone(), p.evidence.clone())) {
                         problems.push(p);

@@ -96,8 +96,6 @@ fn a_check_that_this_file_does_not_show_whole_is_a_defect() {
             ("a.ts", "const status = req.query.status;\nif (!STATUSES.includes(status)) return bad();\nq.or(`status.eq.${status},open.eq.true`);\n"),
             ("a.ts", "q.or(`${COLUMNS[req.query.sort]}.eq.1`);\n"),
             ("a.ts", "const id = isUuid(req.query.id) ? req.query.id : null;\nq.or(`a.eq.${id}`);\n"),
-            // The filter of another library.
-            ("a.ts", "$('li').filter(`.${req.query.tab}`);\n"),
         ],
     );
 }

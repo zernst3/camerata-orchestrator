@@ -8,9 +8,12 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use super::Piece;
+use crate::onboard::left_out_names::LeftOutNames;
 
 /// Where the agent writes its output files.
 pub const OUT_DIR: &str = "_camerata/out/";
+/// Where the agent may keep notes of its own. Nobody reads them ([`super::reply`]).
+pub(super) const NOTES_PATH: &str = "_camerata/out/notes.md";
 /// The most lines one Read returns.
 pub const MAX_READ_LINES: usize = 2_000;
 /// The share of the piece's bytes that context files may take, in percent.
@@ -143,6 +146,9 @@ pub(super) fn is_engine_text_path(path: &str) -> bool {
 
 /// The tree file: every file of the repository, grouped by folder (see [`group_tree`]).
 const TREE_PATH: &str = "_camerata/context/tree.txt";
+/// The names of the files the repository holds and the room does not show, when there are any
+/// ([`Room::with_left_out`]).
+pub(super) const NOT_SHOWN_PATH: &str = "_camerata/context/not-shown.txt";
 const NEIGHBOURS_PATH: &str = "_camerata/context/neighbours.md";
 const CONTEXT_LIST_PATH: &str = "_camerata/context/context-files.txt";
 pub(crate) const CHECKLIST_PATH: &str = "_camerata/checklist.md";
@@ -164,6 +170,17 @@ pub(super) fn normalize(path: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+/// Whether a repository's `path` is one the room keeps for its own files. Compared without regard
+/// to case: on a case-insensitive disk a client folder `_Camerata/` is the room's own `_camerata/`
+/// folder.
+pub(crate) fn is_room_path(path: &str) -> bool {
+    path.eq_ignore_ascii_case(RESERVED_DIR)
+        || (path.len() > RESERVED_DIR.len()
+            && path.is_char_boundary(RESERVED_DIR.len())
+            && path[..RESERVED_DIR.len()].eq_ignore_ascii_case(RESERVED_DIR)
+            && path.as_bytes()[RESERVED_DIR.len()] == b'/')
 }
 
 /// The first line of the tree file: it tells the reader how to read the rest.
@@ -233,21 +250,12 @@ impl Room {
     /// the rendered checklist text. The files are redacted once more here, so a room built from
     /// raw text still serves no credential value.
     pub fn build(piece: &Piece, repo_files: &[(String, String)], checklist_md: &str) -> BuiltRoom {
-        // Compared without regard to case: on a case-insensitive disk a client folder `_Camerata/`
-        // is the room's own `_camerata/` folder.
-        let reserved = |p: &str| {
-            p.eq_ignore_ascii_case(RESERVED_DIR)
-                || (p.len() > RESERVED_DIR.len()
-                    && p.is_char_boundary(RESERVED_DIR.len())
-                    && p[..RESERVED_DIR.len()].eq_ignore_ascii_case(RESERVED_DIR)
-                    && p.as_bytes()[RESERVED_DIR.len()] == b'/')
-        };
         // A repository file named like the room's own files is left out of the room entirely: it
         // is neither served nor listed, so it cannot shadow a room file. A piece file among them
         // stays owed and is reported below.
         let repo: Vec<(String, String)> = crate::onboard::redact::files_for_model(repo_files)
             .into_iter()
-            .filter(|(p, _)| !reserved(p))
+            .filter(|(p, _)| !is_room_path(p))
             .collect();
         let by_path: HashMap<String, usize> = repo
             .iter()
@@ -261,7 +269,7 @@ impl Room {
         for path in &piece.files {
             if let Some(&i) = by_path.get(path) {
                 piece_idx.push(i);
-            } else if reserved(path) {
+            } else if is_room_path(path) {
                 not_served.push(NotServed {
                     path: path.clone(),
                     reason: format!(
@@ -404,6 +412,17 @@ impl Room {
         Ok(self)
     }
 
+    /// Name the files the repository holds and the tree leaves out, beside the tree
+    /// ([`NOT_SHOWN_PATH`]). With none, the room stays as it is.
+    #[must_use]
+    pub fn with_left_out(mut self, left_out: &LeftOutNames) -> Room {
+        if !left_out.is_empty() {
+            self.files
+                .insert(NOT_SHOWN_PATH.to_string(), left_out.text());
+        }
+        self
+    }
+
     /// The extra read-only files, sorted.
     pub fn extra_files(&self) -> &[String] {
         &self.extra_files
@@ -517,6 +536,11 @@ impl Room {
             rule_files: self.rule_files.clone(),
             out: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// The same room with nothing written in it, for an attempt from the start.
+    pub(super) fn fresh(&self) -> Room {
+        self.only(&self.piece_files)
     }
 
     /// The piece's own files: the ones the agent owes a full read.

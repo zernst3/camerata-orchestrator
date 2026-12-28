@@ -3,6 +3,7 @@
 
 use super::tests::package;
 use super::*;
+use crate::client_text::ClientPaths;
 
 /// Bytes that look like a real compiled PDF (a header, a body, a trailer) and are not one.
 fn a_real_looking_pdf_that_cannot_be_read() -> Vec<u8> {
@@ -14,8 +15,11 @@ fn a_real_looking_pdf_that_cannot_be_read() -> Vec<u8> {
 
 #[test]
 fn an_unreadable_real_pdf_is_a_problem_with_a_clear_reason() {
-    let problems =
-        text_style::pdf_problems("report.pdf", &a_real_looking_pdf_that_cannot_be_read());
+    let problems = text_style::pdf_problems(
+        "report.pdf",
+        &a_real_looking_pdf_that_cannot_be_read(),
+        &ClientPaths::default(),
+    );
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].file, "report.pdf");
     assert!(
@@ -29,9 +33,21 @@ fn an_unreadable_real_pdf_is_a_problem_with_a_clear_reason() {
 fn a_stand_in_and_a_file_that_is_not_a_pdf_are_not_this_checks_to_judge() {
     // The stand-in the assembly zips before the PDF is compiled, and the dataset-set check owns
     // "this member is not a PDF".
-    assert!(text_style::pdf_problems("r.pdf", b"%PDF-1.7\n% not compiled yet\n").is_empty());
-    assert!(text_style::pdf_problems("r.pdf", b"%PDF-1.7 stand-in for the gate tests").is_empty());
-    assert!(text_style::pdf_problems("r.pdf", b"not a pdf at all").is_empty());
+    assert!(text_style::pdf_problems(
+        "r.pdf",
+        b"%PDF-1.7\n% not compiled yet\n",
+        &ClientPaths::default()
+    )
+    .is_empty());
+    assert!(text_style::pdf_problems(
+        "r.pdf",
+        b"%PDF-1.7 stand-in for the gate tests",
+        &ClientPaths::default()
+    )
+    .is_empty());
+    assert!(
+        text_style::pdf_problems("r.pdf", b"not a pdf at all", &ClientPaths::default()).is_empty()
+    );
 }
 
 #[test]

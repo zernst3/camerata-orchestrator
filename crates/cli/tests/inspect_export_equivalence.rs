@@ -36,6 +36,9 @@
 //!      embeds the real clock at second precision.
 //!   4. `rust_xlsxwriter` writes `dcterms:created` / `dcterms:modified` into the workbook's
 //!      `docProps/core.xml` at second precision, with no document properties set to pin them.
+//!   5. The report states when the package was made, to the minute, and in the PDF that text is
+//!      compressed, so no pattern can blank it. The pair is made again when the minute changed
+//!      between the two.
 //!
 //! Sources 3 and 4 were UNHANDLED until 2026-10-11, and this comment previously asserted the
 //! opposite — that nothing but the two cases above varied call-to-call. Both fired: Pass 3's
@@ -328,16 +331,30 @@ async fn cli_export_assembly_matches_the_server_product_export_path_byte_for_byt
         clone.path().to_path_buf(),
     )]);
 
-    let (cli_stem, cli_zip) = build_product_export_bytes(
-        &report.clone().seal(),
-        None,
-        &Default::default(),
-        CLIENT,
-        &clones,
-    )
-    .await
-    .expect("the CLI's export assembly must succeed");
-    let (server_stem, server_zip) = server_path_export(&report).await;
+    // The package states the minute it was made, compressed inside the PDF, and each path reads the
+    // clock itself. Two packages of two different minutes say nothing about the paths, so the pair is
+    // made again when the minute changed meanwhile.
+    let minute = || chrono::Utc::now().timestamp() / 60;
+    let mut pair = None;
+    for _ in 0..3 {
+        let begun = minute();
+        let of_the_cli = build_product_export_bytes(
+            &report.clone().seal(),
+            None,
+            &Default::default(),
+            CLIENT,
+            &clones,
+        )
+        .await
+        .expect("the CLI's export assembly must succeed");
+        let of_the_server = server_path_export(&report).await;
+        if minute() == begun {
+            pair = Some((of_the_cli, of_the_server));
+            break;
+        }
+    }
+    let ((cli_stem, cli_zip), (server_stem, server_zip)) =
+        pair.expect("three pairs in a row took over a minute boundary");
 
     assert_eq!(
         cli_stem, server_stem,
@@ -536,6 +553,7 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
         invented_id: "AI-UNGROUNDED-DEFECT-1".to_string(),
         outcome: camerata_server::rule_fit::FitOutcome::NoFit,
         rule_id: String::new(),
+        proposed: String::new(),
         reason: "no listed rule fits (test fixture)".to_string(),
         by: camerata_server::rule_fit::FitBy::Engine,
         model: String::new(),

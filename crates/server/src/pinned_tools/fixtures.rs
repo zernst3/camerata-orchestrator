@@ -214,13 +214,20 @@ echo '{"results":[]}'
 "#
 );
 
-/// The fake semgrep a fake `pip install` writes into the venv.
+/// The fake semgrep a fake `pip install` writes into the venv. Its record says that it read every
+/// file.
 const FAKE_SEMGREP: &str = concat!(
     "#!/bin/sh\n",
     record_fn!(),
     r#"
 echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "1.185.0"; exit 0; fi
+for a in "$@"; do case "$a" in --json-output=*) record="${a#--json-output=}";; esac; done
+if [ -n "$record" ]; then {
+  printf "{\"paths\":{\"scanned\":["
+  find . -type f | while read -r f; do printf "%s\"%s\"" "$sep" "${f#./}"; sep=,; done
+  printf "]},\"errors\":[],\"time\":{\"fixpoint_timeouts\":[]}}"
+} > "$record"; fi
 echo "{\"version\":\"2.1.0\",\"runs\":[{\"results\":[]}]}"
 "#
 );
@@ -384,13 +391,102 @@ impl FakeTools {
         Self::with_tool_script(Artifact::Ruff, &ruff_with_findings(every, seed))
     }
 
+    /// Fakes whose semgrep reports `sarif` (one JSON text) for every folder it is run on. The
+    /// fake Python that writes it holds it between single quotes.
+    pub fn with_semgrep_sarif(sarif: &str) -> Self {
+        Self::with_semgrep_sarif_where(".", sarif)
+    }
+
+    /// [`Self::with_semgrep_sarif`] for the folders that hold `path`. In every other one semgrep
+    /// finds nothing.
+    pub fn with_semgrep_sarif_where(path: &str, sarif: &str) -> Self {
+        assert!(!sarif.contains(['\'', '\n', '$', '`', '\\']), "{sarif}");
+        const NOTHING: &str = r#"echo "{\"version\":\"2.1.0\",\"runs\":[{\"results\":[]}]}""#;
+        let python = fake_python();
+        assert!(python.contains(NOTHING));
+        let sarif = sarif.replace('"', "\\\"");
+        Self::with_tool_script(
+            Artifact::Python,
+            &python.replace(
+                NOTHING,
+                &format!("if [ -e {path} ]; then echo \"{sarif}\"; else {NOTHING}; fi"),
+            ),
+        )
+    }
+
+    /// Fakes whose semgrep finds nothing and leaves a record in which no file named `unread` was
+    /// read and the functions of `given_up` (a JSON list) were not followed to the end.
+    pub fn with_semgrep_record(unread: &str, given_up: &str) -> Self {
+        assert!(
+            !given_up.contains(['\'', '\n', '$', '`', '\\', '%']),
+            "{given_up}"
+        );
+        const READ: &str = "find . -type f |";
+        const GIVEN_UP: &str = r#"\"fixpoint_timeouts\":[]"#;
+        let python = fake_python();
+        assert!(python.contains(READ) && python.contains(GIVEN_UP));
+        let given_up = given_up.replace('"', "\\\"");
+        Self::with_tool_script(
+            Artifact::Python,
+            &python
+                .replace(READ, &format!("find . -type f ! -name \"{unread}\" |"))
+                .replace(GIVEN_UP, &format!("\\\"fixpoint_timeouts\\\":{given_up}")),
+        )
+    }
+
+    /// Fakes whose semgrep finds nothing and leaves a record with `errors` (a JSON list).
+    pub fn with_semgrep_errors(errors: &str) -> Self {
+        assert!(
+            !errors.contains(['\'', '\n', '$', '`', '\\', '%']),
+            "{errors}"
+        );
+        const ERRORS: &str = r#"\"errors\":[]"#;
+        let python = fake_python();
+        assert!(python.contains(ERRORS));
+        let errors = errors.replace('"', "\\\"");
+        Self::with_tool_script(
+            Artifact::Python,
+            &python.replace(ERRORS, &format!("\\\"errors\\\":{errors}")),
+        )
+    }
+
+    /// Fakes whose semgrep is never done where `case` (a pattern of the shell) fits its arguments.
+    /// Its record names only files under 64 KB as read.
+    pub fn with_semgrep_never_done(case: &str) -> Self {
+        assert!(!case.contains(['\'', '$', '`', '\\']), "{case}");
+        const ANSWER: &str = "for a in \"$@\"; do case";
+        const READ: &str = "find . -type f |";
+        let python = fake_python();
+        assert!(python.contains(ANSWER) && python.contains(READ));
+        let wait = format!("case \"$*\" in {case}) sleep 600;; esac\n{ANSWER}");
+        Self::with_tool_script(
+            Artifact::Python,
+            &python
+                .replace(ANSWER, &wait)
+                .replace(READ, "find . -type f -size -65k |"),
+        )
+    }
+
+    /// Fakes whose semgrep is the real `program`: every step around it is the product's own.
+    pub fn with_semgrep_program(program: &std::path::Path) -> Self {
+        const ANSWER: &str = "for a in \"$@\"; do case";
+        let program = program.to_str().expect("UTF-8");
+        assert!(!program.contains(['\'', '"', '$', '`', '\\']), "{program}");
+        let python = fake_python();
+        assert!(python.contains(ANSWER));
+        Self::with_tool_script(
+            Artifact::Python,
+            &python.replace(ANSWER, &format!("exec \"{program}\" \"$@\"\n{ANSWER}")),
+        )
+    }
+
     /// Fakes where osv-scanner is `script` (a test that needs it to report something).
     pub fn with_osv_script(script: &str) -> Self {
         Self::with_tool_script(Artifact::OsvScanner, script)
     }
 
-    /// Fakes where the single-program tool `artifact` (ruff or osv-scanner) is `script`, packed
-    /// the way its release is (a tar archive for ruff, a bare binary for osv-scanner).
+    /// Fakes where the single-program tool `artifact` (ruff, osv-scanner or CPython) is `script`,
+    /// packed the way its release is (a bare binary for osv-scanner, else a tar archive).
     pub fn with_tool_script(artifact: Artifact, script: &str) -> Self {
         let platform = Platform::current().unwrap_or(Platform::LinuxX64);
         let real = pins::pins(artifact);

@@ -1,0 +1,81 @@
+=== STORED GOOD 01 an older key is read once and moved
+--- cart.ts
+type Cart = { items: string[] };
+export function load(): Cart {
+  const now = localStorage.getItem("cart:v2");
+  if (now) return JSON.parse(now);
+  const old = localStorage.getItem("cart");
+  const cart = { items: old ? JSON.parse(old) : [] };
+  save(cart);
+  return cart;
+}
+export const save = (cart: Cart) => localStorage.setItem("cart:v2", JSON.stringify(cart));
+=== STORED GOOD 02 a schema fills in what older data lacks
+--- settings.ts
+import { z } from "zod";
+const Settings = z.object({ theme: z.string(), density: z.string().default("normal") });
+export const save = (theme: string) => localStorage.setItem("settings", JSON.stringify({ theme }));
+export const load = () => Settings.parse(JSON.parse(localStorage.getItem("settings") ?? '{"theme":"light"}'));
+=== STORED GOOD 03 the old field is read beside the new one
+--- cart.js
+export const save = (qty) => localStorage.setItem("line", JSON.stringify({ quantity: qty }));
+export const load = () => { const l = JSON.parse(localStorage.getItem("line") ?? "{}"); return l.quantity ?? l.qty ?? 1; };
+=== STORED GOOD 04 a login service writes the cookie
+--- middleware.ts
+export function middleware(req) { return req.cookies.get("__session") ? next() : login(); }
+=== STORED GOOD 05 a package writes the key, a script in the page reads it
+--- app.tsx
+import { ThemeProvider } from "next-themes";
+export const App = ({ children }) => <ThemeProvider storageKey="ui-theme">{children}</ThemeProvider>;
+--- boot.js
+document.documentElement.className = localStorage.getItem("ui-theme") ?? "light";
+=== STORED GOOD 06 a key made by a function
+--- cache.py
+def key(shop, id): return f"shop:{shop}:order:{id}"
+def put(r, shop, order): r.set(key(shop, order["id"]), json.dumps({"total": order["total"]}))
+def total(r, shop, id): return json.loads(r.get(key(shop, id)))["total"]
+=== STORED GOOD 07 each part of the page writes its own field
+--- prefs.js
+const load = () => JSON.parse(localStorage.getItem("prefs") ?? "{}");
+export const setTheme = (theme) => localStorage.setItem("prefs", JSON.stringify({ ...load(), theme }));
+export const setPrefs = (more) => localStorage.setItem("prefs", JSON.stringify({ ...load(), ...more }));
+export const language = () => load().language.toLowerCase();
+=== STORED GOOD 08 two keys that differ in spelling only, each in its own store
+--- theme.js
+export const forServer = (t) => { document.cookie = `theme_mode=${t}; path=/`; };
+export const fromOldApp = () => localStorage.getItem("themeMode");
+=== STORED BAD 01 cart-items written, cartItems read
+--- cart.js
+export const save = (c) => localStorage.setItem("cart-items", JSON.stringify(c));
+export const load = () => JSON.parse(localStorage.getItem("cartItems") ?? "[]");
+=== STORED BAD 02 the key was renamed at one end
+--- cart.js
+export const save = (c) => localStorage.setItem("basket", JSON.stringify(c));
+export const load = () => JSON.parse(localStorage.getItem("cart") ?? "[]");
+=== STORED BAD 03 qty written, quantity read
+--- cart.js
+export const save = (qty) => localStorage.setItem("line", JSON.stringify({ qty }));
+export const load = () => JSON.parse(localStorage.getItem("line")).quantity.toFixed(0);
+=== STORED BAD 04 written to one store, read from the other
+--- cart.js
+export const save = (c) => sessionStorage.setItem("cart", JSON.stringify(c));
+export const load = () => JSON.parse(localStorage.getItem("cart") ?? "[]");
+=== STORED BAD 05 the default of a schema hides the renamed field
+--- settings.ts
+import { z } from "zod";
+const Settings = z.object({ currency: z.string().default("EUR") });
+export const save = (code: string) => localStorage.setItem("settings", JSON.stringify({ currency_code: code }));
+export const load = () => Settings.parse(JSON.parse(localStorage.getItem("settings") ?? "{}")).currency;
+=== STORED BAD 06 the cookie is written with a prefix and read without it
+--- session.ts
+export const start = (res, id) => res.cookies.set("__Host-session", id);
+export const read = (req) => req.cookies.get("session")?.value;
+=== STORED BAD 07 the parts of the key stand in another order
+--- cache.py
+def put(r, user, cart): r.set(f"cart:{user}", json.dumps(cart))
+def get(r, user): return r.get(f"{user}:cart")
+=== STORED BAD 08 logging out removes another key than the one that is written
+--- session.js
+export const start = (t) => localStorage.setItem("access_token", t);
+export const token = () => localStorage.getItem("access_token");
+export const end = () => localStorage.removeItem("accessToken");

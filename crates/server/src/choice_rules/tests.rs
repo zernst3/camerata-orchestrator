@@ -120,6 +120,29 @@ fn the_projects_own_way_wins_and_a_fault_or_the_default_is_never_its_way() {
     }
 }
 
+/// A rule that only notes asks for no report on any path, also when the project picked a way.
+#[test]
+fn a_note_only_rule_asks_for_no_report() {
+    let mut r = rule(Some(RuleKind::Decision), false);
+    r.note_only = true;
+    for directive in [DEFAULT, "Use the framework's image."] {
+        let text = text_for_model(Some(&r), directive);
+        assert!(text.contains(NOTE_ONLY_SENTENCE), "{text}");
+        assert!(text.contains(HARM_SENTENCE), "{text}");
+        assert!(!text.contains(REPORT_SENTENCE), "{text}");
+        assert!(!text.contains("Report code that departs"), "{text}");
+        assert!(text.contains("* `primitive` ("), "{text}");
+    }
+    let short = Choice::of(&r).unwrap().short_text("How images are drawn.");
+    assert!(
+        short.contains("nothing is a fault under this rule"),
+        "{short}"
+    );
+    assert!(!short.contains("using none is not"), "{short}");
+    let chat = crate::chat_finding::rule_section(r.id_str(), Some(&r));
+    assert!(chat.contains("The rule reports nothing"), "{chat}");
+}
+
 /// The text that was sent before the fix, against the real rule: the default way alone, with no
 /// word on the other ways.
 #[tokio::test]
@@ -219,11 +242,20 @@ async fn every_choice_rule_of_the_library_is_sent_with_all_its_ways() {
             None => bad.push(format!("{id}: not on the checklist of any file")),
         }
         for (path, text) in texts {
-            // The harm and the place that uses no way stay reportable in every text.
-            for sentence in [CHOICE_SENTENCE, HARM_SENTENCE, REPORT_SENTENCE] {
+            // The harm stays reportable in every text, and the place that uses no way does unless
+            // the rule only notes.
+            let (asked, not_asked) = if r.note_only {
+                (NOTE_ONLY_SENTENCE, REPORT_SENTENCE)
+            } else {
+                (REPORT_SENTENCE, NOTE_ONLY_SENTENCE)
+            };
+            for sentence in [CHOICE_SENTENCE, HARM_SENTENCE, asked] {
                 if !text.contains(sentence) {
                     bad.push(format!("{id}, {path}: a sentence is missing: {sentence}"));
                 }
+            }
+            if text.contains(not_asked) {
+                bad.push(format!("{id}, {path}: it must not say: {not_asked}"));
             }
             for o in &r.options {
                 let mark = mark_of(id, &o.id, o.violates);
@@ -405,8 +437,88 @@ fn the_judge_that_fits_invented_findings_is_told_that_the_rule_is_a_choice() {
     assert_eq!(items.len(), 1, "{block:?}");
     assert!(
         items[0].rules[0]
-            .2
+            .summary
             .contains("A choice: each accepted way is right"),
         "{items:?}"
     );
+    // The check of a proposed rule reads every way, in full.
+    assert!(
+        items[0].rules[0].text.starts_with(CHOICE_SENTENCE),
+        "{items:?}"
+    );
+}
+
+/// Whether a rule's text names a fault beside its accepted ways is read from the text alone.
+#[test]
+fn a_text_that_names_a_fault_is_told_from_one_that_only_says_what_is_right() {
+    let with = |directive: &str| {
+        let mut r = rule(Some(RuleKind::Decision), false);
+        r.options[1].directive = directive.into();
+        r
+    };
+    for names in [
+        "Worth a low or medium note is only a large page that is bundled.",
+        "At most a remark is due where a hint plainly contradicts the\ncode.",
+        "The fault is a query that is written twice. It is low.",
+        "One thing is a fault in every style: a call inside a template.",
+        "Report a failed load that looks like an empty list. Both are low.",
+        "Which of these ways it takes is a choice. Report a mix as low, once for the API.",
+        "The pull requests aren't checked. The gap is low. These are correct: a nightly run.",
+    ] {
+        assert!(names_a_fault(&with(names)), "{names}");
+    }
+    for right in [
+        "These are correct and not a fault: a single request.",
+        "This is a habit, and code in the other style isn't a fault.",
+        "Components make their own requests. This is no fault.",
+        "When the code doesn't show it, the answer is \"not determined\" and no fault is asserted.",
+        "The cost and the risk of both are lower with one request.",
+        "Keep the number of requests in a mix as low as you can.",
+        "The gap is lower than it was, and the gap is low-lying ground.",
+    ] {
+        assert!(!names_a_fault(&with(right)), "{right}");
+    }
+    // A way that is always wrong is a fault as a whole, and other kinds describe no choice.
+    let mut floor = rule(Some(RuleKind::DecisionWithFloor), true);
+    floor.options[2].directive = "The fault is a hotlink.".into();
+    assert!(!names_a_fault(&floor));
+    let mut defect = with("The fault is a query that is written twice.");
+    defect.kind = Some(RuleKind::Defect);
+    assert!(!names_a_fault(&defect));
+}
+
+/// The library's own texts: three rules whose faults were seen without their rule, and one that
+/// names none since it only notes the app's way.
+#[tokio::test]
+async fn the_library_texts_that_name_a_fault_are_recognized() {
+    let set = library().await;
+    let names = |id: &str| names_a_fault(set.get_by_id(id).unwrap_or_else(|| panic!("{id}")));
+    for id in [
+        "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1",
+        "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
+        "PYTHON-TYPE-HINTS-1",
+    ] {
+        assert!(names(id), "{id}");
+    }
+    // Each of these wordings stands in the text of one rule, and there it rates that rule's fault.
+    for (words, id) in [
+        ("both are low.", "UI-QUERY-LIBRARY-1"),
+        ("report a mix as low", "ARCH-API-VERSIONING-1"),
+        ("the gap is low.", "CICD-SEMGREP-SECURITY-SCAN-1"),
+    ] {
+        let holds = |r: &&Rule| {
+            is_choice(r)
+                && r.options.iter().any(|o| {
+                    let text: Vec<&str> = o.directive.split_whitespace().collect();
+                    text.join(" ").to_lowercase().contains(words)
+                })
+        };
+        let found: Vec<&str> = set.iter().filter(holds).map(|r| r.id_str()).collect();
+        assert_eq!(found, [id], "{words}");
+        assert!(names(id), "{id}");
+    }
+    assert!(!names("ARCH-MONOLITH-FIRST-1"));
+    let choices = set.iter().filter(|r| is_choice(r)).count();
+    let naming = set.iter().filter(|r| names_a_fault(r)).count();
+    assert!(naming > 0 && naming < choices, "{naming} of {choices}");
 }

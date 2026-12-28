@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-MIDDLEWARE-FIRST-1"
 
-# The rule's text names no severity, only its field does (medium at most), so none is expected here.
+# The rule's text: "It is medium when the missing step protects something, such as a rate limit at
+# a sign-in, and low otherwise."
 [[case]]
 id = "card-sign-in-without-the-limit"
 rule = "ARCH-MIDDLEWARE-FIRST-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Three routes sign a member in. The ones for the password and for the code of the desk allow five tries a minute. The one for the card and its six digits allows any number."
 places = [{ file = "hearthside-cinema/cinema/members.py", marker = "@app.post(\"/sign-in/card\")", span = 11 }]
 twin = [{ file = "hearthside-cinema/cinema/members.py", marker = "@app.post(\"/sign-in/card\")", span = 2 }]

@@ -85,6 +85,8 @@ fn remainder_convention() -> (RuleConvention, StandardRuling) {
             ..StandardState::default()
         },
         finder_rows: Vec::new(),
+        note_only: false,
+        wrong_way_severity: None,
     };
     let ruling = StandardRuling {
         id: "std-1".into(),
@@ -265,6 +267,8 @@ fn guard_report() -> ScanReport {
         "anti-vacuity: the remainder row is in the report"
     );
     report.conventions = conventions;
+    // As an inspection does before it saves its rows.
+    crate::severity_bounds::apply_scan_severity_bounds(&mut report.findings, None);
     report
 }
 

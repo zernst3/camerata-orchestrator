@@ -294,11 +294,13 @@ impl InspectionStore {
                 }
             }
         }
-        Self {
+        let store = Self {
             dir: Some(Arc::new(dir)),
             mem: Arc::new(Stamped::new(mem)),
             snapshots: Arc::default(),
-        }
+        };
+        store.settle_loaded();
+        store
     }
 
     /// The directory the store persists into, if any.
@@ -337,6 +339,7 @@ impl InspectionStore {
         entry.report.normalize_loaded();
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
+        self.settle_after(&mut entry, list.iter().rev().map(|e| &e.report));
         entry.id = unique_id(&entry, list);
         // Whole seconds, as the decisions and edits it is compared with are stamped.
         entry.recorded_at =
@@ -403,7 +406,8 @@ impl InspectionStore {
                     entry.model_sessions.push(session.clone());
                 }
             }
-            entry.report = report;
+            let earlier = std::mem::replace(&mut entry.report, report);
+            self.settle_after(entry, [&earlier]);
             let project_id = project_id.clone();
             return self.persist_locked(&project_id, list).map(|()| true);
         }
@@ -516,8 +520,9 @@ impl InspectionStore {
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
         self.update_latest(project_id, |e| {
-            e.report = report;
+            let earlier = std::mem::replace(&mut e.report, report);
             e.amended = true;
+            self.settle_after(e, [&earlier]);
         })
     }
 
@@ -565,6 +570,8 @@ impl InspectionStore {
 
     /// Record the client package generated from the latest entry. A package already recorded
     /// on it is never overwritten (#646): it moves to [`InspectionEntry::earlier_packages`].
+    /// An export takes a while and another entry can be the latest by its end, so it records with
+    /// [`Self::set_package_of`] (#1715).
     pub fn set_package(
         &self,
         project_id: &str,
@@ -711,6 +718,7 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
 }
 
 mod rule_snapshots;
+mod settled_severities;
 
 #[cfg(test)]
 mod state_tests;

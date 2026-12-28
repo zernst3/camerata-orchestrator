@@ -20,7 +20,7 @@ mod comparison;
 mod map_check;
 pub use comparison::{
     Agrees, AlreadyReported, Comparison, Corrected, Difference, NotCompared, NotConfirmed,
-    ReportRow, SecondLook, ServerPlace, What,
+    OtherLevel, ReportRow, SecondLook, ServerPlace, What,
 };
 pub use map_check::{Checked, MapCheck, ReadOnce, ReadTwice, Said};
 

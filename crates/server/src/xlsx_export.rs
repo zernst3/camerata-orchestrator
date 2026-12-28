@@ -81,14 +81,61 @@ use serde::Serialize;
 
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::ScanReport;
+use crate::release_gate::side_by_side::{side_by_side, Work};
 use crate::report_export::{
     category_for_finding, citation_for_finding, classify, client_headline_and_detail,
     effort_hours_bounds, finding_key, hedge_confidence, is_hedged, normalize_severity,
     provenance_tier_rank, resolve_citation, resolve_effort, sanitize_report_findings,
     title_for_finding, Disposition, ReportOptions, ReviewedReport,
 };
+use crate::report_export::{ToolNote, ToolNoteKind};
 
 // ── Row model (the intermediate shape shared by every findings-style sheet) ────────
+
+/// A row's `disposition_kind` in the files for tools: the decision by its name, or the words for a
+/// row nobody decided, which differ for one the reviewer edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum DispositionInFiles {
+    Kind(Disposition),
+    Words(&'static str),
+}
+
+impl DispositionInFiles {
+    fn of(kind: Option<Disposition>, label: &str) -> Option<Self> {
+        kind.map(|kind| {
+            if kind == Disposition::Unresolved && vocabulary::is_edited_not_decided(label) {
+                Self::Words(vocabulary::EDITED_NOT_DECIDED)
+            } else {
+                Self::Kind(kind)
+            }
+        })
+    }
+}
+
+/// A source that was collapsed into a row ([`crate::review_tree::FlaggedBy`]), as the files carry
+/// it. It is named by its [`crate::report_export::site_id`], as every row is: the key itself holds
+/// our own name of the repository and is never printed.
+#[derive(Debug, Clone, Serialize)]
+struct CollapsedSource {
+    rule_id: String,
+    tool: Option<String>,
+    site_id: String,
+    path: String,
+    line: usize,
+}
+
+impl CollapsedSource {
+    fn of(source: &crate::review_tree::FlaggedBy) -> Self {
+        Self {
+            rule_id: source.rule_id.clone(),
+            tool: source.tool.clone(),
+            site_id: crate::report_export::site_id(&source.site_key),
+            path: source.path.clone(),
+            line: source.line,
+        }
+    }
+}
 
 /// One row of the "All Findings" / per-category / "False Positives" sheets — the ~21-column
 /// spec from the design doc, PLUS the Fix-specific and Recommended-Fix columns (approved
@@ -135,8 +182,12 @@ pub struct FindingRow {
     /// The classified [`Disposition`] this session, or `None` for a false-positive row
     /// (`classify` must never be called on an FP-dispositioned finding — see
     /// `report_export::classify`'s doc comment). Drives the Index sheet's disposition
-    /// summary line and each category sheet's tab color / worst-open-severity ranking.
+    /// summary line and each category sheet's tab color / worst-open-severity ranking. The files
+    /// for tools carry it as [`Self::disposition_in_files`].
+    #[serde(skip)]
     disposition_kind: Option<Disposition>,
+    #[serde(rename = "disposition_kind")]
+    disposition_in_files: Option<DispositionInFiles>,
     disposition_label: String,
     effort: String,
     est_hours: String,
@@ -269,7 +320,7 @@ pub struct FindingRow {
     /// (`Finding::flagged_by`), each with its OWN path and line (amendment A1): a collapse never
     /// loses a location. Serialized into `json/inspection.json` and listed in the workbook's "Also found
     /// at" column when the source cited another line.
-    flagged_by: Vec<crate::review_tree::FlaggedBy>,
+    flagged_by: Vec<CollapsedSource>,
     /// The library rule each made-up id merged into this row (an absorbed site, a collapsed
     /// source or a demoted match) was fitted to, by made-up id (#742). Such a place counts under
     /// the library rule, as the made-up id's own rows do. Not exported: `json/inspection.json`
@@ -375,6 +426,11 @@ struct DepRow {
     repo: String,
     /// W33: the patched version OSV reports, if any. `None` ⇒ no fix is available yet.
     fixed_version: Option<String>,
+    /// Whether a patched version exists and is not known, as in an inspection saved by an earlier
+    /// build. The Fixed in column then sends the reader to the advisory, as `action` does in the
+    /// machine files.
+    #[serde(skip)]
+    fixed_unknown: bool,
     /// W33 ownership tag: `client_owned` when a patch exists (upgrade is the fix) or
     /// `external_dependency` when none does (not-yet-fixable — the "outside your control" class).
     ownership: String,
@@ -391,8 +447,10 @@ struct DepRow {
     status: String,
     /// What the reviewer decided about the advisory and the words for it (#1691), as the All
     /// problems rows carry them. Left out while nobody has decided, like `status`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     disposition_kind: Option<Disposition>,
+    #[serde(rename = "disposition_kind", skip_serializing_if = "Option::is_none")]
+    disposition_in_files: Option<DispositionInFiles>,
     #[serde(skip_serializing_if = "String::is_empty")]
     disposition_label: String,
     /// The advisory's id (`GHSA-...`), to count an advisory found in two lockfiles once. Not
@@ -643,6 +701,11 @@ fn partition_rows_for(
         crate::onboard::credential_cross_ref::CredentialIndex::default()
     };
 
+    // The package upgrade each advisory row asks for: one version for all advisories of a package.
+    let versions_for_all =
+        crate::dep_upgrade_groups::upgrade_version_of_rows(report.findings.iter().filter(|f| {
+            dispositions.get(&finding_key(f)).map(|d| d.state.as_str()) != Some("FalsePositive")
+        }));
     for f in &report.findings {
         let wire = dispositions.get(&finding_key(f));
         let is_fp = wire.map(|d| d.state.as_str()) == Some("FalsePositive");
@@ -654,7 +717,13 @@ fn partition_rows_for(
             let override_upgrade = crate::dep_upgrade_groups::OverrideUpgrade::of(f);
             let action = match crate::ownership::ownership_action(ownership) {
                 Some(a) => a.to_string(),
-                None => crate::dep_upgrade_groups::row_action_text(f).unwrap_or_default(),
+                None => crate::dep_upgrade_groups::row_action_text(f)
+                    .or_else(|| {
+                        versions_for_all
+                            .get(&f.site_key)
+                            .map(|v| format!("Upgrade to >= {v}."))
+                    })
+                    .unwrap_or_default(),
             };
             let (disposition_kind, disposition_label) =
                 crate::report_export::advisory_decision(f, wire).unzip();
@@ -672,11 +741,17 @@ fn partition_rows_for(
                 advisory: f.detail.clone(),
                 severity: normalize_severity(&f.severity),
                 repo: f.repo.clone(),
-                fixed_version: f.captures.get("osv_fixed_version").cloned(),
+                fixed_version: crate::dep_audit::fixed_version::stated_version(f),
+                fixed_unknown: crate::dep_audit::fixed_version::stated(f)
+                    == crate::dep_audit::fixed_version::FixedVersion::Unknown,
                 ownership: ownership.tag().to_string(),
                 action,
                 status: f.status.clone(),
                 disposition_kind,
+                disposition_in_files: DispositionInFiles::of(
+                    disposition_kind,
+                    disposition_label.as_deref().unwrap_or_default(),
+                ),
                 disposition_label: disposition_label.unwrap_or_default(),
                 advisory_id: crate::dep_upgrade_groups::advisory_id(f),
                 parent_upgrade,
@@ -832,6 +907,7 @@ fn partition_rows_for(
             category,
             bucket,
             disposition_kind,
+            disposition_in_files: DispositionInFiles::of(disposition_kind, &disposition_label_str),
             disposition_label: disposition_label_str,
             effort: resolved_effort.unwrap_or_default(),
             est_hours,
@@ -918,7 +994,7 @@ fn partition_rows_for(
             review_flags: crate::review_flags::flags_of(f).join(", "),
             held: held_reasons(f),
             also_locations: f.also_locations.clone(),
-            flagged_by: f.flagged_by.clone(),
+            flagged_by: f.flagged_by.iter().map(CollapsedSource::of).collect(),
             absorbed_fits: crate::rule_fit::absorbed_fits(f, &fits),
             site_count: places.at.len(),
             places,
@@ -1642,6 +1718,12 @@ pub(crate) struct CountRow {
     pub escalated: bool,
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
+    /// Nobody decided this row: the package says so in one wording.
+    pub undecided: bool,
+    /// The reviewer edited this row and decided nothing ([`Self::undecided`] is true too).
+    pub edited: bool,
+    /// The package calls the row unsure: it marks it `needs_review`, or lists it as waiting.
+    pub unsure: bool,
     pub rule_id: String,
     /// The library rule the row was fitted to (#696), empty for any other row: see
     /// [`Self::counted_rule_id`]. The place key keeps the row's own `rule_id`.
@@ -1689,6 +1771,10 @@ impl crate::review_tree::PlaceRow for CountRow {
 pub(crate) struct CountingView {
     pub rows: Vec<CountRow>,
     pub dependency_rows: usize,
+    /// Of those, the advisories nobody decided or edited.
+    pub dependencies_undecided: usize,
+    /// Of those, the advisories the reviewer edited and did not decide.
+    pub dependencies_edited: usize,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
@@ -1774,6 +1860,9 @@ pub(crate) fn counting_view(
             tool_preview: r.provenance.starts_with("Preview:"),
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
+            undecided: !r.is_fp && vocabulary::is_undecided(&r.disposition_label),
+            edited: !r.is_fp && vocabulary::is_edited_not_decided(&r.disposition_label),
+            unsure: r.needs_review || r.bucket == "held",
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
             place_subject: r.place_subject.clone(),
@@ -1783,6 +1872,15 @@ pub(crate) fn counting_view(
         open_beside_ruled_out: open_beside_ruled_out(reviewed),
         rows,
         dependency_rows: dep_rows.len(),
+        dependencies_undecided: dep_rows
+            .iter()
+            .filter(|d| vocabulary::is_undecided(&d.disposition_label))
+            .filter(|d| !vocabulary::is_edited_not_decided(&d.disposition_label))
+            .count(),
+        dependencies_edited: dep_rows
+            .iter()
+            .filter(|d| vocabulary::is_edited_not_decided(&d.disposition_label))
+            .count(),
         fix_ids_to_do,
         fix_severities_to_do,
         fixes_accepted,
@@ -1794,6 +1892,12 @@ pub(crate) fn counting_view(
 #[cfg(test)]
 pub(crate) fn reset_fix_folds() {
     subgroups::FIX_FOLDS.with(|n| n.set(0));
+}
+
+/// Count `folds` more on this thread, made by a thread that helped it (tests only).
+#[cfg(test)]
+pub(crate) fn add_fix_folds(folds: usize) {
+    subgroups::FIX_FOLDS.with(|n| n.set(n.get() + folds));
 }
 
 /// How many times this thread folded the Fixes since [`reset_fix_folds`] (tests only).
@@ -2036,8 +2140,19 @@ fn restate_the_places_departing(rows: &mut [FindingRow]) {
 /// first, then most-deviating-sites, then rule id, so the sheet is deterministic and diffable.
 fn build_deviation_groups(
     rows: &[&FindingRow],
+    report: Option<&ScanReport>,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<DeviationGroupRow> {
+    // A group of a project with one repo names none ([`departs_from`]).
+    let done_another_way = |rule: &str, repo: &str| -> usize {
+        report.map_or(0, |report| {
+            (report.conventions.iter())
+                .filter(|c| c.rule_id.eq_ignore_ascii_case(rule))
+                .filter(|c| repo.is_empty() || c.repo == repo)
+                .map(|c| crate::conventions::places_done_another_way(c, &report.findings))
+                .sum()
+        })
+    };
     let mut out: Vec<DeviationGroupRow> = departures_by_rule(rows.iter().copied())
         .into_iter()
         .map(|((rule_id, repo), group)| {
@@ -2075,6 +2190,7 @@ fn build_deviation_groups(
                 source,
                 &convention_label,
                 deviating_sites,
+                done_another_way(&rule_id, &repo),
                 assessed_sites.map(|a| a.max(deviating_sites)),
                 following,
                 differs.as_deref(),
@@ -2143,11 +2259,14 @@ fn n_places(n: usize) -> String {
     }
 }
 
-/// The sentence a Departures row states about where its convention came from (section 7).
+/// The sentence a Departures row states about where its convention came from (section 7). `others`
+/// are the places with another accepted way and no row
+/// ([`crate::conventions::places_done_another_way`]).
 fn standard_note(
     source: Option<camerata_api_types::audit::StandardSource>,
     label: &str,
     departing: usize,
+    others: usize,
     assessed: Option<usize>,
     following: Option<usize>,
     differs: Option<&str>,
@@ -2158,12 +2277,19 @@ fn standard_note(
     } else {
         format!("{departing} places depart.")
     };
+    // Under a standard that nobody chose, a place that uses another way the rule accepts has no row
+    // of its own, so it is not among the departures: say that it is there.
+    let others = match others {
+        0 => String::new(),
+        1 => " 1 more place does it another way.".to_string(),
+        n => format!(" {n} more places do it another way."),
+    };
     match source {
         Some(StandardSource::Reviewer) => {
             format!("Convention set by the reviewer: {label}. {departs}")
         }
         Some(StandardSource::RuleDefault) => {
-            format!("Convention taken from the rule's default: {label}. {departs}")
+            format!("Convention taken from the rule's default: {label}. {departs}{others}")
         }
         Some(StandardSource::EarlierChoice) => {
             format!(
@@ -2171,7 +2297,9 @@ fn standard_note(
             )
         }
         Some(StandardSource::MostCommon) => {
-            format!("Convention taken from the option most places follow: {label}. {departs}")
+            format!(
+                "Convention taken from the option most places follow: {label}. {departs}{others}"
+            )
         }
         _ => {
             // "N of M" counts the places of the standard's own option: a place of a third option,
@@ -2210,7 +2338,7 @@ pub(crate) fn pdf_conventions_of(
         .filter(|r| kind_sheet(r) == KindSheet::Findings)
         .collect();
     let convention_rows = build_convention_rows(&conventions, corpus);
-    let departures = build_deviation_groups(&others, corpus);
+    let departures = build_deviation_groups(&others, None, corpus);
     let (mostly, followed): (Vec<&ConventionRow>, Vec<&ConventionRow>) = convention_rows
         .iter()
         .filter(|c| c.rank == 0)
@@ -2375,6 +2503,8 @@ struct ConventionRow {
     /// workbook, so moving these rows off the findings sheet obliges this column to exist.
     headline: String,
     detail: String,
+    /// What the reviewer decided about the convention, or that nobody did.
+    decision: String,
     sites: usize,
     also_found_at: String,
     /// The same sites as `also_found_at`, one per entry, so the workbook can cap the cell and
@@ -2408,7 +2538,7 @@ fn build_convention_rows(
             let (rank, status, convention_label, patterns_in_use) = match &row.kind.0 {
                 Some(FindingKind::ConventionObserved(c)) => (
                     0u8,
-                    if c.other_places > 0 {
+                    if c.other_places + c.open_places > 0 {
                         CONVENTION_STATUS_FOLLOWED_MOSTLY.to_string()
                     } else if c.standard_source
                         == Some(camerata_api_types::audit::StandardSource::Reviewer)
@@ -2512,6 +2642,7 @@ fn build_convention_rows(
                 patterns_in_use,
                 headline: row.headline.clone(),
                 detail: row.detail.clone(),
+                decision: sheets::decision_cell(row),
                 sites: places_looked_at(row),
                 also_found_at: also_found_items.join("\n"),
                 also_found_items,
@@ -2949,7 +3080,7 @@ pub fn build_workbook_with_counts(
         .copied()
         .filter(|r| kind_sheet(r) == KindSheet::Coverage)
         .collect();
-    let deviation_groups = build_deviation_groups(&findings_rows, corpus);
+    let deviation_groups = build_deviation_groups(&findings_rows, Some(report), corpus);
     let convention_rows = build_convention_rows(&convention_sheet_rows, corpus);
     let not_assessed_rows = build_not_assessed_rows(&coverage_kind_rows, corpus);
 
@@ -2962,10 +3093,16 @@ pub fn build_workbook_with_counts(
     let sorted_deps = sheets::sorted_deps(&dep_rows);
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
-    let mut tool_coverage_notes =
+    let mut tool_coverage_notes: Vec<ToolNote> =
         crate::report_export::tool_not_run::ToolLines::of(&report.failed_passes, &report.ledger)
-            .print();
-    tool_coverage_notes.extend(crate::report_export::tool_coverage_disclosures_for(
+            .print()
+            .into_iter()
+            .map(|text| ToolNote {
+                kind: ToolNoteKind::DidNotRun,
+                text,
+            })
+            .collect();
+    tool_coverage_notes.extend(crate::report_export::tool_coverage_notes_for(
         report,
         &report.ledger,
     ));
@@ -3115,6 +3252,10 @@ pub fn build_workbook_with_counts(
         opts.internal,
     ));
 
+    for table in &mut tables {
+        table.leave_out_unused();
+    }
+
     // What Start here says each sheet holds.
     let mut counts: Vec<(String, usize)> = vec![
         (v::START_HERE.to_string(), 0),
@@ -3193,6 +3334,7 @@ pub fn build_workbook_with_counts(
             advisories: scorecard::advisory_counts(&dep_rows),
             counts,
             totals: report_counts,
+            package_made_on: opts.package_made_on(),
             coverage_summary: coverage_summary_line(
                 reviewed.rule_outcomes().tally().unwrap_or_else(|| {
                     crate::report_export::rule_results::ResultTally::of(
@@ -3279,6 +3421,15 @@ pub struct FindingsExport {
     /// H4: what the scan did not review (failed AI passes, files skipped for size or past the
     /// file cap), by path. Reused verbatim from `report_json.coverage_gaps`, like `provenance`.
     pub coverage: crate::report_export::CoverageGapsJson,
+    /// The dependency files that were checked (repo, path, vendored or not), as the PDF and the
+    /// workbook list them; absent when there were none. No row names a file without an advisory,
+    /// and the release gate takes the names of the client's files from this document.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependency_files_checked: Vec<crate::report_export::AuditedDependencyFileJson>,
+    /// Every file that Semgrep did not read because it took too long; absent when there were none.
+    /// The notes and the workbook name only the first of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files_left_out_for_time: Vec<crate::scan_ledger::LeftOutFile>,
     /// Where the services of a multi-repo project differ on a rule, reused verbatim from
     /// `report_json.patterns_across_services`. An observation: it is never inside `findings`,
     /// carries no severity and is in no count. The key is absent for a one-repo project.
@@ -3525,7 +3676,11 @@ pub(crate) mod framework_item_builds {
     thread_local!(static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
     pub(super) fn count() {
-        BUILDS.with(|b| b.set(b.get() + 1));
+        add(1);
+    }
+
+    pub(crate) fn add(builds: usize) {
+        BUILDS.with(|b| b.set(b.get() + builds));
     }
 
     pub(crate) fn taken() -> usize {
@@ -3571,6 +3726,8 @@ pub fn build_findings_export(
         counts: report_json.counts.clone(),
         findings,
         coverage: report_json.coverage_gaps.clone(),
+        dependency_files_checked: report_json.dependency_snapshot.audited_files.clone(),
+        files_left_out_for_time: reviewed.report().ledger.left_out_for_time().to_vec(),
         patterns_across_services: report_json.patterns_across_services.clone(),
         tree: TreeJson {
             nodes: crate::report_export::tree_view::tree_view(reviewed, report_json.internal),
@@ -3638,7 +3795,7 @@ pub fn build_json_exports(
         .filter(|r| kind_sheet(r) == KindSheet::Coverage)
         .collect();
 
-    let deviation_groups = build_deviation_groups(&findings_rows, corpus);
+    let deviation_groups = build_deviation_groups(&findings_rows, Some(report), corpus);
     let convention_rows = build_convention_rows(&convention_sheet_rows, corpus);
     let not_assessed_rows = build_not_assessed_rows(&coverage_kind_rows, corpus);
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
@@ -3761,25 +3918,57 @@ pub fn build_csv_exports(
     corpus: Option<&camerata_rules::RuleSet>,
     opts: &ReportOptions,
 ) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
-    let json = build_json_exports(reviewed, corpus, opts)?;
-    let mut csv: Vec<(String, Vec<u8>)> = json
-        .into_iter()
-        .map(|(path, bytes)| {
+    csv_exports_of(
+        &build_json_exports(reviewed, corpus, opts)?,
+        reviewed,
+        corpus,
+        opts,
+    )
+}
+
+/// [`build_csv_exports`] of the `json` tables that are already built.
+fn csv_exports_of(
+    json: &[(String, Vec<u8>)],
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    opts: &ReportOptions,
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
+    type File = (String, Vec<u8>);
+    let mut files: Vec<Work<'_, anyhow::Result<File>>> = vec![Box::new(|| {
+        let tickets = tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?;
+        Ok((tickets::TICKETS_CSV.to_string(), tickets))
+    })];
+    for (path, bytes) in json {
+        files.push(Box::new(|| {
             // json/foo.json -> csv/foo.csv
             let name = path
                 .strip_prefix(JSON_DIR)
                 .and_then(|s| s.strip_suffix(".json"))
-                .unwrap_or(&path);
-            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                .unwrap_or(path);
+            let value: serde_json::Value = serde_json::from_slice(bytes)?;
             Ok((csv_path(name), json_array_to_csv(name, &value)?))
-        })
+        }));
+    }
+    let mut csv: Vec<_> = side_by_side(files)
+        .into_iter()
         .collect::<anyhow::Result<_>>()?;
-    // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
-    csv.push((
-        tickets::TICKETS_CSV.to_string(),
-        tickets::tickets_csv(reviewed, corpus, &opts.chosen_options)?,
-    ));
+    // The tickets are the last file of the folder.
+    csv.rotate_left(1);
     Ok(csv)
+}
+
+/// Every table of the package: [`build_csv_exports`], then [`build_json_exports`], with the JSON
+/// tables built once for both.
+pub(crate) fn build_table_exports(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    opts: &ReportOptions,
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    let json = build_json_exports(reviewed, corpus, opts)?;
+    let mut tables = csv_exports_of(&json, reviewed, corpus, opts)?;
+    tables.extend(json);
+    Ok(tables)
 }
 
 pub(crate) mod fix_lead;
@@ -3807,6 +3996,10 @@ mod coverage_not_read_tests;
 
 #[cfg(test)]
 mod listed_cell_tests;
+
+/// Columns without a value are left out, and the places of one review level are one number.
+#[cfg(test)]
+mod empty_columns_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5032,6 +5225,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             })),
             Some(FindingKind::NoConvention(NoConventionKind {
@@ -5099,6 +5293,7 @@ mod tests {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 0,
+                    open_places: 0,
                     checked_places: None,
                 }),
             ),
@@ -6864,6 +7059,15 @@ mod tests {
         assert_eq!(sources[0]["line"], 12, "the source keeps its own line");
         assert_eq!(sources[0]["tool"], "semgrep");
         assert_eq!(
+            sources[0]["site_id"],
+            crate::report_export::site_id(&report.findings[0].flagged_by[0].site_key),
+            "the source is named as a row is"
+        );
+        assert!(
+            sources[0].get("site_key").is_none(),
+            "a key is never printed: {row}"
+        );
+        assert_eq!(
             row["site_count"], 2,
             "the source's line is another place: {row}"
         );
@@ -7281,6 +7485,7 @@ mod tests {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 0,
+                    open_places: 0,
                     checked_places: None,
                 }),
             ),
@@ -7557,7 +7762,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let groups = build_deviation_groups(&live, None);
+        let groups = build_deviation_groups(&live, None, None);
         assert_eq!(groups.len(), 1);
         assert_eq!(
             groups[0].deviating_sites, 1,
@@ -7615,7 +7820,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let groups = build_deviation_groups(&live, None);
+        let groups = build_deviation_groups(&live, None, None);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].deviating_sites, 4);
         assert_eq!(
@@ -7651,7 +7856,10 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        assert_eq!(build_deviation_groups(&live, None)[0].assessed_sites, None);
+        assert_eq!(
+            build_deviation_groups(&live, None, None)[0].assessed_sites,
+            None
+        );
     }
 
     /// R1-3 (ii): a group whose chosen option has no authored remediation (`parse-in-handler` in
@@ -7710,7 +7918,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let groups = build_deviation_groups(&live, Some(&corpus));
+        let groups = build_deviation_groups(&live, None, Some(&corpus));
         assert_eq!(groups.len(), 1);
         assert!(
             !groups[0].recommended_fix.is_empty(),
@@ -7771,7 +7979,7 @@ mod tests {
             &HashMap::new(),
         );
         let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-        let workbook_fix = build_deviation_groups(&live, Some(&corpus))[0]
+        let workbook_fix = build_deviation_groups(&live, None, Some(&corpus))[0]
             .recommended_fix
             .clone();
         assert!(!workbook_fix.is_empty());
@@ -8324,6 +8532,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                open_places: 0,
                 checked_places: None,
             }),
         );

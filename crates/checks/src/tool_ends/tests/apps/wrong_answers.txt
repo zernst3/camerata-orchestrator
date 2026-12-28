@@ -1,0 +1,69 @@
+##### BAD V18 0
+TOOL list_backups
+PICKED AT src/tools/index.js:6
+CALLED AT src/ops.js:19
+NOT CONVERTED
+READS site needed AT src/tools/index.js:10
+
+TOOL restore_backup
+PICKED AT src/tools/index.js:14
+CALLED AT src/ops.js:19
+NOT CONVERTED
+READS site needed AT src/tools/index.js:18
+READS backup_id needed AT src/tools/index.js:18
+##### BAD V22 0
+TOOL arm_alarm
+PICKED AT src/alarm.js:4
+CALLED AT src/hub.js:7
+NOT CONVERTED
+READS zone needed AT src/alarm.js:5
+
+TOOL pause_alarm
+PICKED AT src/alarm.js:9
+CALLED AT src/hub.js:7
+NOT CONVERTED
+READS minutes needed AT src/alarm.js:10
+##### BAD V24 0
+TOOL locate_truck
+PICKED AT src/handlers.ts:4
+CALLED AT src/dispatcher.ts:20
+NOT CONVERTED
+READS truck_id needed AT src/handlers.ts:4
+
+TOOL assign_driver
+PICKED AT src/handlers.ts:5
+CALLED AT src/dispatcher.ts:20
+NOT CONVERTED
+READS truck_id needed AT src/handlers.ts:5
+READS driver_id needed AT src/handlers.ts:5
+##### BAD V20 0
+TOOL disk_usage
+PICKED AT tools/disk_usage.py:4
+CALLED AT admin.py:15
+NOT CONVERTED
+READS path optional AT tools/disk_usage.py:4
+
+TOOL restart_service
+PICKED AT tools/restart_service.py:4
+CALLED AT admin.py:15
+NOT CONVERTED
+READS service needed AT tools/restart_service.py:4
+##### BAD V16 0
+TOOL find_member
+PICKED AT src/functions.js:3
+CALLED AT src/chat.js:17
+NOT CONVERTED
+READS email needed AT src/functions.js:3
+
+TOOL extend_membership
+PICKED AT src/functions.js:7
+CALLED AT src/chat.js:17
+NOT CONVERTED
+READS member_id needed AT src/functions.js:7
+READS months needed AT src/functions.js:7
+
+TOOL send_invoice
+PICKED AT src/functions.js:15
+CALLED AT src/chat.js:17
+NOT CONVERTED
+READS member_id needed AT src/functions.js:15

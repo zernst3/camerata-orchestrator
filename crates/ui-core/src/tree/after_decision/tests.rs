@@ -55,8 +55,8 @@ fn sites(idx: &TreeIndex, st: &TreeState) -> Vec<(String, String)> {
         .collect()
 }
 
-fn press(st: &TreeState, key: &str) -> Option<TreeCommand> {
-    tree_command(PaneFocus::Cursor, key, KeyMods::none(), st.cursor_kind())
+fn press(idx: &TreeIndex, st: &TreeState, key: &str) -> Option<TreeCommand> {
+    tree_command(PaneFocus::Cursor, key, KeyMods::none(), st.cursor_kind(idx))
 }
 
 #[test]
@@ -78,16 +78,20 @@ fn a_decision_key_after_the_row_left_decides_nothing_under_each_tab_in_both_orde
             tabs_with_rows += 1;
             st.focus_site(&node, &key);
             assert!(!st.cursor_row_left());
-            assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+            assert!(matches!(press(&idx, &st, "t"), Some(TreeCommand::Site(_))));
 
             st.row_decided(&key, &saved(&key, to));
             assert!(st.cursor_row_left(), "{tab:?}: the row has left");
             assert_eq!(st.why_no_key(), ROW_LEFT);
             for k in ["c", "i", "f", "t", "C", "e", "m", "a", "u"] {
-                assert_eq!(press(&st, k), Some(TreeCommand::RowLeft), "{tab:?}: {k}");
+                assert_eq!(
+                    press(&idx, &st, k),
+                    Some(TreeCommand::RowLeft),
+                    "{tab:?}: {k}"
+                );
             }
             for k in [" ", "o", "b", "Enter"] {
-                assert_eq!(press(&st, k), None, "{tab:?}: {k}");
+                assert_eq!(press(&idx, &st, k), None, "{tab:?}: {k}");
             }
             // Down goes to the next row, and a key decides that one.
             if let Some((next_node, next)) = shown.get(1) {
@@ -97,7 +101,7 @@ fn a_decision_key_after_the_row_left_decides_nothing_under_each_tab_in_both_orde
                 }
                 assert!(!st.cursor_row_left());
                 assert_ne!(st.cursor_site().map(|r| r.site_key.clone()), Some(key));
-                assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+                assert!(matches!(press(&idx, &st, "t"), Some(TreeCommand::Site(_))));
             }
         }
         assert!(tabs_with_rows >= 2, "{order:?}: {tabs_with_rows} tabs");
@@ -119,7 +123,7 @@ fn under_all_a_decided_row_can_be_decided_again() {
         Some(DecisionState::Confirmed),
         "the row says so before the next page lands"
     );
-    assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+    assert!(matches!(press(&idx, &st, "t"), Some(TreeCommand::Site(_))));
 }
 
 /// Whether a decision releases a held row, or takes a mark off a row, is the server's to say: the
@@ -134,11 +138,15 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
             ..ViewState::default()
         });
         let (node, key) = sites(&idx, &st).first().expect("a row").clone();
-        let decidable = |st: &TreeState| matches!(press(st, "t"), Some(TreeCommand::Site(_)));
+        let decidable = |st: &TreeState| matches!(press(&idx, st, "t"), Some(TreeCommand::Site(_)));
         st.focus_site(&node, &key);
         assert!(decidable(&st));
         st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
-        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "held {held}");
+        assert_eq!(
+            press(&idx, &st, "t"),
+            Some(TreeCommand::RowLeft),
+            "held {held}"
+        );
         assert_eq!(st.why_no_key(), ROW_SAVED);
 
         // Another group's page says nothing about the row; its own page does, whatever it says.
@@ -147,7 +155,7 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
             .find(|(n, _)| *n != node)
             .expect("another group");
         st.apply_page(&data().sites_page(&other, None, 500).expect("a page"));
-        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
+        assert_eq!(press(&idx, &st, "t"), Some(TreeCommand::RowLeft));
         let mut read_failed = st.clone();
         st.apply_page(&data().sites_page(&node, None, 500).expect("a page"));
         assert!(decidable(&st), "held {held}: read again and still here");
@@ -183,7 +191,7 @@ fn a_ticked_outlier_a_decision_hides_is_unticked_and_one_still_shown_keeps_its_t
 fn a_cursor_on_nothing_or_on_a_group_has_not_left() {
     let mut st = TreeState::default();
     assert!(!st.cursor_row_left());
-    assert_eq!(st.cursor_kind(), CursorKind::None);
+    assert_eq!(st.cursor_kind(&TreeIndex::default()), CursorKind::None);
     let key = dataset_base().rows[0].site_key.clone();
     st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
     let (idx, mut st) = table(StateTab::Unresolved, ReviewOrder::default());
@@ -333,7 +341,7 @@ fn a_page_read_before_the_second_decision_does_not_take_it_off_the_screen() {
     let decided = |st: &TreeState, key: &str| st.site(&group, key).unwrap().decision.is_some();
     assert!(decided(&st, &b), "the row keeps its saved decision");
     assert!(!sites(&idx2, &st).iter().any(|(_, k)| *k == b), "not back");
-    assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
+    assert_eq!(press(&idx2, &st, "t"), Some(TreeCommand::RowLeft));
     assert!(st.rereading(), "the lane asks for what is still to be read");
 
     // The group is read once more, and that page is the whole truth.
@@ -537,4 +545,40 @@ fn a_row_that_waits_no_longer_is_read_again_and_shows_nothing_the_store_does_not
     assert_eq!(group.rows[at].decision, None, "taken back: it goes at once");
     assert!(group.stale);
     assert!(st.waiting.is_empty());
+}
+
+/// #1805: a merged row names the row it went into only while the merge stands. A decision that
+/// waits over the merge does not link there.
+#[test]
+fn a_decision_that_waits_over_a_merge_does_not_point_to_its_target() {
+    let base = dataset_base();
+    let is_merged = |r: &&SiteRow| r.merged_into.is_some() && r.decision.is_some();
+    let mut row = base.rows.iter().find(is_merged).expect("one").clone();
+    let merge = row.decision.clone();
+    let into = row.merged_into.clone();
+    put_waiting(&mut row, &merge);
+    assert_eq!(row.merged_into, into, "the merge itself");
+
+    let mut confirmed = merge;
+    confirmed.as_mut().expect("it").state = DecisionState::Confirmed;
+    put_waiting(&mut row, &confirmed);
+    assert_eq!(crate::tree::decision_cell(&row).label, "Confirmed");
+    assert_eq!(crate::edits::merged_into_jump(&row), None);
+}
+
+/// A row that waits with a group's decision is not decided on the row itself, so the next group
+/// decision covers it; one that waits with its own is.
+#[test]
+fn a_row_a_group_decided_is_not_decided_alone() {
+    let (idx, st) = table(StateTab::All, ReviewOrder::default());
+    let first = &sites(&idx, &st)[0];
+    let mut row = st.site(&first.0, &first.1).expect("a row").clone();
+    row.decided_alone = false;
+    let mut waits = view_of(&saved(&row.site_key, DecisionState::Confirmed));
+    waits.inherited_from = Some("waiting:area:auth".to_string());
+    put_waiting(&mut row, &Some(waits.clone()));
+    assert!(!row.decided_alone);
+    waits.inherited_from = None;
+    put_waiting(&mut row, &Some(waits));
+    assert!(row.decided_alone);
 }

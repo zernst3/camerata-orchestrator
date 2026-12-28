@@ -158,13 +158,15 @@ pub fn ai_rules() -> BTreeMap<String, AiRule> {
 /// The AI rules that no check answers in version 1. The AI reviewer alone judges them by their text
 /// (#369), so they can't be planted in a sample app that only checks read. Each one has a faulty and
 /// a correct piece of code in the rule library's tests instead.
-pub const JUDGED_BY_THE_REVIEWER: [&str; 13] = [
+pub const JUDGED_BY_THE_REVIEWER: [&str; 15] = [
+    "AI-APP-ANSWER-FITS-APP-DATA-1",
     "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
     "AI-APP-ENDPOINT-CALLER-CHECK-1",
     "AI-APP-FAILURE-HANDLED-1",
     "AI-APP-MODEL-OUTPUT-CHECKED-1",
     "AI-APP-MODEL-USE-BOUNDED-1",
     "AI-APP-NO-DANGEROUS-SETTINGS-1",
+    "AI-APP-ONE-EMBEDDING-MODEL-1",
     "AI-APP-OUTSIDE-TEXT-IS-DATA-1",
     "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
     "AI-APP-PROMPT-DATA-MINIMAL-1",

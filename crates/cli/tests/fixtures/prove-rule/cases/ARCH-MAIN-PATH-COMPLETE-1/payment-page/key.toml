@@ -14,6 +14,7 @@ rule = "ARCH-MAIN-PATH-COMPLETE-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The form for a booking sends the customer on to /bookings/:id/payment. The route is /bookings/:bookingId/pay, so the page for unknown addresses comes up, and nobody can pay for a class."
 places = [
     { file = "kiln-and-clay/src/pages/booking.tsx", marker = "/payment`)" },

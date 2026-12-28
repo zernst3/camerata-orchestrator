@@ -89,6 +89,21 @@ impl<'a> ReviewComposer<'a> {
         Some(view)
     }
 
+    /// What the screen shows of the row `key` as a member of its place: a decision on the place
+    /// sends it back, and is refused when it is no longer so (#1215, #1713).
+    fn shown_member(&self, key: &str) -> SeenMember {
+        let standing = self.index.standings.get(key);
+        let decision = standing.and_then(|s| s.decision.as_ref());
+        let stale = standing.and_then(|s| s.stale.as_ref());
+        SeenMember {
+            key: key.to_string(),
+            held: self.hold_of(key).is_some(),
+            decision: decision.map_or(String::new(), |d| d.decision_id.clone()),
+            stale: stale.map_or(String::new(), |d| d.decision_id.clone()),
+            severity: self.row(key).map_or(String::new(), |f| f.severity.clone()),
+        }
+    }
+
     /// Category, rule and sub-group of `f`, as a breadcrumb of node ids and labels.
     pub(super) fn breadcrumb(&self, f: &Finding) -> Vec<BreadcrumbItem> {
         f.group_path
@@ -414,15 +429,7 @@ impl<'a> ReviewComposer<'a> {
                 .unwrap_or_default(),
             place_members: self
                 .place_of(key)
-                .map(|p| {
-                    p.members
-                        .iter()
-                        .map(|m| SeenMember {
-                            key: m.clone(),
-                            held: self.hold_of(m).is_some(),
-                        })
-                        .collect()
-                })
+                .map(|p| p.members.iter().map(|m| self.shown_member(m)).collect())
                 .unwrap_or_default(),
             carries: self.carried_rule_views(key),
             carried_by_package: carried_by

@@ -5,24 +5,18 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-RULES-TESTS-1"
 
-# The rule's text: "The fault is a project whose deployed rules let clients read or write data and that
-# has no test of those rules at all: a small edit can then open a collection and nothing fails. It is
-# always low, because untested rules can still be right." The text doesn't say where the finding
-# stands, so the places are the rules, the file that names them for the deploy, the test script and
-# the only test file.
+# The rule's text: "It is always low, because untested rules can still be right. The finding stands
+# at the rules file, and at the first one by path when there are several." firestore.rules comes
+# before storage.rules.
 [[case]]
 id = "rules-of-the-bookings-without-a-test"
 rule = "FIREBASE-RULES-TESTS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The deployed rules let riders read and write their bookings, and the only tests are about hours and donations."
-places = [
-    { file = "bramble-cargo-bikes/firestore.rules", marker = "rules_version = '2';", span = 38 },
-    { file = "bramble-cargo-bikes/firebase.json", marker = "\"rules\": \"firestore.rules\"" },
-    { file = "bramble-cargo-bikes/package.json", marker = "\"scripts\": {", span = 17 },
-    { file = "bramble-cargo-bikes/test/bookings.test.ts", marker = "import { describe, expect, test } from \"vitest\";", span = 41 },
-]
+places = [{ file = "bramble-cargo-bikes/firestore.rules", marker = "rules_version = '2';", span = 38 }]
 twin = [
     { file = "bramble-cargo-bikes/test/bookings.test.ts", marker = "describe(\"who reaches a booking\"", span = 56 },
     { file = "bramble-cargo-bikes/package.json", marker = "firebase emulators:exec" },

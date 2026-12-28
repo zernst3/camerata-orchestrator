@@ -6,8 +6,8 @@ twin = "right"
 id = "ARCH-ONE-IMPORT-PATH-1"
 
 # The rule's text: "Reported, always at low severity: a symbol that such code imports by both paths
-# with no visible reason." and "Make one finding for each symbol, with its places", so the re-export
-# and the definition of the symbol count as places too.
+# with no visible reason." and "Make one finding for each symbol, with the imports by both paths as
+# its places and not the definition."
 [[case]]
 id = "days-late-by-two-paths"
 rule = "ARCH-ONE-IMPORT-PATH-1"
@@ -19,8 +19,6 @@ note = "letters.ts takes daysLate from the file that defines it, server.ts takes
 places = [
     { file = "fettle-tool-library/src/letters.ts", marker = "import { type LateLoan, lateFeeCents, lateLoans, today }", span = 2 },
     { file = "fettle-tool-library/src/server.ts", marker = "import { daysLate, lend, openLoansOf, takeBack, today }" },
-    { file = "fettle-tool-library/src/loans/index.ts", marker = "export { daysLate, lateFeeCents, today } from" },
-    { file = "fettle-tool-library/src/loans/terms.ts", marker = "export function daysLate(dueOn: Day, on: Day): number {" },
 ]
 twin = [{ file = "fettle-tool-library/src/letters.ts", marker = "import { type LateLoan, daysLate, lateFeeCents, lateLoans, today }" }]
 

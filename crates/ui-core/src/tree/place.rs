@@ -164,18 +164,33 @@ pub fn place_plan(
         major_kept: Vec::new(),
         on_another_list: Vec::new(),
         seen: if carrier.place_members.is_empty() {
-            std::iter::once(SeenMember {
-                key: carrier.site_key.clone(),
-                held: carrier.held.is_some(),
-            })
-            .chain(carrier.carries.iter().map(|c| SeenMember {
-                key: c.site_key.clone(),
-                held: c.held.is_some(),
-            }))
-            .collect()
+            std::iter::once(super::batch::seen_member(carrier))
+                .chain(carrier.carries.iter().map(|c| SeenMember {
+                    decision: c.decision.as_ref().map_or(String::new(), |d| d.id.clone()),
+                    ..SeenMember::undecided(&c.site_key, c.held.is_some())
+                }))
+                .collect()
         } else {
             carrier.place_members.clone()
         },
+        // The members the server names too: one that was ruled out by name is carried by nothing,
+        // and **Apply to them too** can still offer it.
+        severities: carrier
+            .place_members
+            .iter()
+            .filter(|m| !m.severity.is_empty())
+            .map(|m| (m.key.clone(), m.severity.clone()))
+            .chain(std::iter::once((
+                carrier.site_key.clone(),
+                carrier.severity.clone(),
+            )))
+            .chain(
+                carrier
+                    .carries
+                    .iter()
+                    .map(|c| (c.site_key.clone(), c.severity.clone())),
+            )
+            .collect(),
         // A place is one spot in one file, so every rule it carries is in the carrier's repo.
         groups: std::iter::once((carrier.site_key.clone(), carrier.rule_id.clone()))
             .chain(
@@ -758,10 +773,7 @@ mod tests {
     fn a_place_plan_sends_the_servers_member_list_for_the_place() {
         let mut c = carrier();
         c.carries[0].held = Some(HoldReason::EvidenceUnverified);
-        let seen = |key: &str, held: bool| SeenMember {
-            key: key.to_string(),
-            held,
-        };
+        let seen = |key: &str, held: bool| SeenMember::undecided(key, held);
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(
             plan.seen,
@@ -781,6 +793,56 @@ mod tests {
         assert_eq!(plan.seen, c.place_members);
         let req = crate::tree::batch::decision_request(&plan, "reviewed", "run-1").unwrap();
         assert_eq!(req.seen_members, Some(c.place_members.clone()));
+    }
+
+    /// Third look at #1713, Later 2. A member that was ruled out by name is carried by nothing once
+    /// another row heads the place, and the server still counts it. **Apply to them too** says how
+    /// severe each row it offers was shown, so a raise since is noticed.
+    #[test]
+    fn a_place_never_offers_a_row_without_its_severity() {
+        let mut c = carrier();
+        let member = |key: &str, severity: &str| SeenMember {
+            decision: format!("dec-{key}"),
+            severity: severity.to_string(),
+            ..SeenMember::undecided(key, false)
+        };
+        c.place_members = vec![member("ruled-out", "medium"), member("key0", "low")];
+        c.place_members
+            .extend(c.carries.iter().map(|r| member(&r.site_key, "low")));
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        let offered = ["ruled-out", "key1"].map(str::to_string);
+        let kept = crate::tree::batch::kept_as_seen(&plan, &offered);
+        assert_eq!(kept[0].decision, "dec-ruled-out");
+        assert_eq!(kept[0].severity, "medium");
+        assert_eq!(kept[1].severity, c.carries[0].severity, "as its row says");
+    }
+
+    /// The same on what the server really answers for a place whose first row was ruled out by name,
+    /// as its own test records it (`review_view::promoted_tests`): the plan knows the severity of
+    /// every row the server counts, whichever of them it offers after the decision.
+    #[test]
+    fn every_member_the_server_counts_at_a_place_has_its_severity_in_the_plan() {
+        let raw: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../server/tests/fixtures/promoted_place_queue.json"
+        ))
+        .unwrap();
+        let mut by_name_only = 0;
+        for at in ["before", "after"] {
+            let view: camerata_api_types::review_view::QueueView =
+                serde_json::from_value(raw[at].clone()).unwrap();
+            let rows = view.escalated.iter().chain(&view.below).map(|r| &r.site);
+            for head in rows.filter(|r| !r.place_members.is_empty()) {
+                let plan = place_plan(head, &DecisionState::Confirmed, &BTreeSet::new());
+                let members = head.place_members.iter().map(|m| m.key.clone());
+                let members: Vec<String> = members.collect();
+                for row in crate::tree::batch::kept_as_seen(&plan, &members) {
+                    assert_ne!(row.severity, "", "{at}: {}", row.key);
+                    let carried = head.carries.iter().any(|c| c.site_key == row.key);
+                    by_name_only += usize::from(!carried && row.key != head.site_key);
+                }
+            }
+        }
+        assert!(by_name_only > 0, "no row here is known by its name only");
     }
 
     #[test]

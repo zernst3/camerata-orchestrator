@@ -28,6 +28,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+pub mod left_out_names;
 mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
@@ -165,7 +166,30 @@ pub const HISTORY_STATUS_CAPTURE: &str = "history-status";
 /// move).
 #[derive(Debug, Default)]
 struct BookkeepingCaptures {
-    held: std::collections::HashMap<RowIdentity, Vec<(String, String)>>,
+    held: std::collections::HashMap<RowIdentity, Vec<HeldCapture>>,
+}
+
+/// One capture that is held aside, with the problem of the finder and the kind of row it was taken
+/// from.
+#[derive(Debug)]
+struct HeldCapture {
+    problem: Option<FinderProblem>,
+    speaks: SpeaksOf,
+    key: String,
+    value: String,
+}
+
+/// The piece and the number of a finder's problem. Two problems on one line under one rule can share
+/// a [`RowIdentity`], so what is held for one must not be put on the other.
+type FinderProblem = (Option<String>, String);
+
+/// What a row is about. The engine's note on a departing place and a problem of the finder stay two
+/// rows, and can share a [`RowIdentity`] too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpeaksOf {
+    Way,
+    Problem,
+    Neither,
 }
 
 /// What identifies a row across the merge stages: repo, path, rule id and snippet.
@@ -181,9 +205,27 @@ impl BookkeepingCaptures {
         )
     }
 
+    fn problem(f: &Finding) -> Option<FinderProblem> {
+        use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+        let number = f.captures.get(FINDER_PROBLEM_CAPTURE)?.clone();
+        Some((f.captures.get(FINDER_PIECE_CAPTURE).cloned(), number))
+    }
+
+    fn speaks(f: &Finding) -> SpeaksOf {
+        if crate::conventions::is_engine_departure(f) {
+            SpeaksOf::Way
+        } else if crate::conventions::is_the_finders_problem(f) {
+            SpeaksOf::Problem
+        } else {
+            SpeaksOf::Neither
+        }
+    }
+
     /// Remove the bookkeeping keys from `findings`, remembering them.
     fn take(&mut self, findings: &mut [Finding]) {
         for f in findings {
+            let speaks = Self::speaks(f);
+            let problem = Self::problem(f);
             let mut taken = Vec::new();
             for key in BOOKKEEPING_CAPTURE_KEYS {
                 // The review flags stay on the row: they are not identity (`object_captures`
@@ -231,8 +273,19 @@ impl BookkeepingCaptures {
                     continue;
                 }
 
+                // The mark of the engine's row about a departing place stays: the collapse reads it,
+                // so such a row takes in no problem of the finder.
+                if *key == crate::conventions::CONVENTION_PLACE_CAPTURE {
+                    continue;
+                }
+
                 if let Some(value) = f.captures.remove(*key) {
-                    taken.push(((*key).to_string(), value));
+                    taken.push(HeldCapture {
+                        problem: problem.clone(),
+                        speaks,
+                        key: (*key).to_string(),
+                        value,
+                    });
                 }
             }
             if !taken.is_empty() {
@@ -249,7 +302,25 @@ impl BookkeepingCaptures {
             let Some(held) = self.held.get(&Self::key(f)) else {
                 continue;
             };
-            for (key, value) in held {
+            let own = Self::problem(f);
+            let own_speaks = Self::speaks(f);
+            for HeldCapture {
+                problem,
+                speaks,
+                key,
+                value,
+            } in held
+            {
+                // A check's row takes what the finder said about its place, and the other way round.
+                if own.is_some() && problem.is_some() && own != *problem {
+                    continue;
+                }
+                if matches!(
+                    (own_speaks, speaks),
+                    (SpeaksOf::Way, SpeaksOf::Problem) | (SpeaksOf::Problem, SpeaksOf::Way)
+                ) {
+                    continue;
+                }
                 let slot = f.captures.entry(key.clone()).or_default();
                 if key == crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE {
                     let mut lines: Vec<String> = Vec::new();
@@ -265,6 +336,20 @@ impl BookkeepingCaptures {
             }
         }
     }
+}
+
+/// The last merge of an inspection over the rows of one repository, for the tests of what goes in.
+#[cfg(test)]
+pub(crate) fn merged_as_in_an_inspection(
+    mut rows: Vec<Finding>,
+    files: &[(String, String)],
+) -> Vec<Finding> {
+    let mut held = BookkeepingCaptures::default();
+    held.take(&mut rows);
+    let tools = crate::review_tree::ToolMap::builtin();
+    let mut rows = crate::review_tree::collapse_identical_in(rows, &tools, files).rows;
+    held.restore(&mut rows);
+    rows
 }
 
 /// One violation already present in the repo.
@@ -1131,7 +1216,10 @@ pub use crate::run_store::engine_pin::ScanBuild;
 /// SET of inter-related repos (e.g. a .NET API + a Python worker + a React app) as
 /// one unit: findings and the proposed ruleset aggregate across all of them, each
 /// finding tagged with its repo.
+///
+/// Reading a saved one corrects what an earlier build stored wrong: see the `Deserialize` below.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct ScanReport {
     /// The repos scanned (`owner/repo`).
     pub repos: Vec<String>,
@@ -1345,6 +1433,24 @@ pub struct ScanReport {
     /// model calls".
     #[serde(default)]
     pub ai_call_map: ai_call_map::AiCallMap,
+}
+
+impl Serialize for ScanReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // The writer `#[serde(remote = "Self")]` makes for the fields.
+        ScanReport::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ScanReport {
+    /// Every reader of a saved inspection comes through here, so the review screens, a recheck and
+    /// every export see the same corrected rows. The saved file is not written.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The reader `#[serde(remote = "Self")]` makes for the fields.
+        let mut report = ScanReport::deserialize(deserializer)?;
+        crate::dep_upgrade_groups::correct_saved_versions(&mut report);
+        Ok(report)
+    }
 }
 
 impl ScanReport {
@@ -2632,7 +2738,7 @@ pub async fn audit_repos_with_llm_controlled(
     // the recommendation prompt and as the fallback when the model's answer can't be trusted.
     chosen_options: &std::collections::HashMap<String, String>,
     // How this run executes: efficiency switches and the spend cap.
-    controls: crate::cost_cap::RunControls,
+    mut controls: crate::cost_cap::RunControls,
 ) -> (ScanReport, crate::scan_cache::ScanManifest) {
     // The live preview streams findings into the job as passes complete, BEFORE the final dedup,
     // calibration and bounds. Hand the job the corpus up front so every streamed batch (the
@@ -2811,6 +2917,18 @@ pub async fn audit_repos_with_llm_controlled(
     let mut repos_not_inspected: Vec<(String, String)> = Vec::new();
     // The convention records of every repo the agent finder judged.
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
+    // Before the first repository is reviewed, because its agents are asked for the lists. An app
+    // without a server, or without any call, has nothing to compare and pays for no list.
+    let mut nothing_to_compare = false;
+    if run_ai_review && controls.compares_app_and_server() {
+        let signs = crate::app_server::Signs::of_sources(sources, &controls.scope).await;
+        if !signs.both() {
+            nothing_to_compare = true;
+            controls.compare_app_and_server = false;
+            let why = format!("{}.", crate::app_server::NOTHING_TO_COMPARE);
+            controls.operator_lines.add("App and server", vec![why]);
+        }
+    }
     let mut app_server = (run_ai_review && controls.compares_app_and_server())
         .then(camerata_api_types::app_server::AppServer::default);
     // The code of every repository whose calls are compared: the reviewer reads it again there.
@@ -2820,6 +2938,9 @@ pub async fn audit_repos_with_llm_controlled(
     let mut app_database = (controls.compare_app_and_database)
         .then(camerata_api_types::app_database::AppDatabase::default);
     let mut app_database_code: Vec<crate::two_ends::in_scan::Inspected> = Vec::new();
+    // The repositories whose messages are compared, once all are read (#1808).
+    let mut message_code: Vec<(String, crate::more_ends::Repo)> = Vec::new();
+    let more_ends = controls.more_ends;
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -2996,13 +3117,24 @@ pub async fn audit_repos_with_llm_controlled(
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
                 // Opened for stack detection only (#370): never read, billed or counted.
                 let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
-                // #1776: files left out for their name that may still hold an address.
-                let left_out = if compares_app_and_server {
-                    crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
+                // #1776: the files no agent will list, each a gap in the server's addresses.
+                let not_listed = if compares_app_and_server {
+                    crate::app_server::NotListed::of_walk(&dir, &extracted)
                 } else {
                     Default::default()
                 };
-                (extracted, noise_lines, ai_manifests, left_out)
+                let names = left_out_names::LeftOutNames::of(&extracted);
+                // #1808: what the other comparisons of two ends see.
+                let ends =
+                    (!more_ends.is_off()).then(|| crate::more_ends::Repo::read(&dir, &extracted));
+                (
+                    extracted,
+                    noise_lines,
+                    ai_manifests,
+                    not_listed,
+                    names,
+                    ends,
+                )
             })
         })
         .await
@@ -3032,6 +3164,8 @@ pub async fn audit_repos_with_llm_controlled(
                     file_cap,
                     excluded_noise,
                     excluded_noise_paths: _,
+                    // Named for the finder in `names_left_out`.
+                    lockfiles: _,
                     excluded_by_agreement,
                     // The key-value check's too: Coverage lists them with the files.
                     excluded_submodules: _,
@@ -3052,7 +3186,9 @@ pub async fn audit_repos_with_llm_controlled(
                 },
                 noise_lines,
                 ai_manifests,
-                left_out,
+                mut not_listed,
+                names_left_out,
+                ends,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -3069,24 +3205,6 @@ pub async fn audit_repos_with_llm_controlled(
                     + unrecognized.len()
                     + names_not_text.len()
                     + symlinks.len();
-                // #1776: the same files as a gap in the list of the server's addresses.
-                let mut not_listed = crate::app_server::NotListed::default();
-                if app_server.is_some() {
-                    not_listed.add("too large to read", &skipped_oversize);
-                    not_listed.add("over the limit on the number of files", &skipped_beyond_cap);
-                    not_listed.add("they could not be read as text", &skipped_unreadable);
-                    not_listed.add("a line in them is too long", &skipped_long_line);
-                    not_listed.add("too deeply nested to read", &skipped_too_deep);
-                    not_listed.add("too deeply nested to read", &too_deep_on_disk);
-                    not_listed.add("excluded by agreement", &excluded_by_agreement);
-                    not_listed.add("they say that they are generated", &generated);
-                    not_listed.add("a type the inspection does not read yet", &not_inspected);
-                    not_listed.add("their name cannot be read", &names_not_text);
-                    not_listed.add("links are not followed", &symlinks);
-                    not_listed.add_left_out(left_out);
-                    not_listed.add_unknown(&unrecognized);
-                    not_listed.count("a submodule that was not fetched", submodules.len());
-                }
                 if let Some(both) = &mut app_database {
                     let left_out = crate::app_database::LeftOut {
                         files: [
@@ -3102,6 +3220,13 @@ pub async fn audit_repos_with_llm_controlled(
                     let read =
                         crate::app_database::of_repo(&files, &reference_files, &left_out).await;
                     both.repos.insert(spec.to_string(), read);
+                }
+                if let Some(ends) = ends {
+                    let budget = controls.highlight_budget();
+                    let lines = &controls.operator_lines;
+                    let kept =
+                        crate::more_ends::of_repo(more_ends, spec, ends, budget, lines).await;
+                    message_code.extend(kept.map(|repo| (spec.to_string(), repo)));
                 }
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
@@ -3476,6 +3601,19 @@ pub async fn audit_repos_with_llm_controlled(
                     walk_skipped_for_map,
                     controls.highlight_budget(),
                 ));
+                // Rules a database library brings that a project saved before does not hold (#1735).
+                if let Some(library) = corpus {
+                    let chosen = selected
+                        .iter()
+                        .filter(|r| r.repos.is_empty() || r.repos.iter().any(|x| x == spec))
+                        .map(|r| r.id.trim().to_ascii_uppercase())
+                        .collect();
+                    notes.extend(propose::newly_offered_database_rules(
+                        &repo_stack,
+                        &chosen,
+                        library,
+                    ));
+                }
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
                 // hardcoded secrets / raw-SQL concat are unsafe in any code repo. It is
@@ -4031,6 +4169,8 @@ pub async fn audit_repos_with_llm_controlled(
                         let mut finder_extras: Option<
                             crate::ai_audit::agent_finder::run::FinderExtras,
                         > = None;
+                        // On a rescan the unchanged files are not shown either.
+                        let names_left_out = names_left_out.and_unchanged(&files, &part.changed);
                         let audited = if controls.finder
                             == crate::ai_audit::agent_finder::FinderChoice::Agent
                         {
@@ -4047,6 +4187,7 @@ pub async fn audit_repos_with_llm_controlled(
                                         llm,
                                         spec,
                                         &part.changed,
+                                        &names_left_out,
                                         &audit_rules,
                                         corpus,
                                         &controls,
@@ -4262,7 +4403,10 @@ pub async fn audit_repos_with_llm_controlled(
                                 );
                                 for group in &route_plan.groups {
                                     let kind = match group.scope {
-                                        crate::scan_routing::Scope::Language(_) => "language",
+                                        crate::scan_routing::Scope::Language(_)
+                                        | crate::scan_routing::Scope::Languages { .. } => {
+                                            "language"
+                                        }
                                         crate::scan_routing::Scope::Declared { .. } => "declared",
                                         crate::scan_routing::Scope::All
                                         | crate::scan_routing::Scope::AllWith(_) => continue,
@@ -4725,6 +4869,10 @@ pub async fn audit_repos_with_llm_controlled(
             }
         }
     }
+    if more_ends.messages {
+        let all_read = repos_not_inspected.is_empty();
+        crate::more_ends::messages(message_code, all_read, &controls.operator_lines).await;
+    }
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;
     for (repo, message) in git_read_notes {
@@ -4826,6 +4974,9 @@ pub async fn audit_repos_with_llm_controlled(
     }
     pipeline_ledger.record_key_values(key_values.into_record());
     report.ledger = pipeline_ledger;
+    if nothing_to_compare {
+        crate::app_server::stage::note_nothing_to_compare(&mut report);
+    }
     report.ledger.record_parked_rules(parked_rules);
     report.ledger.record_conventions(conventions_block);
     if let Some(carry) = incremental_carry.finish() {
@@ -6010,6 +6161,87 @@ mod tests {
                  only tier that can evaluate it: {semantic:?}"
             );
         }
+    }
+
+    /// Two problems of the finder can stand on one line under one rule with the same quote. What
+    /// was held aside for one is never put on the other.
+    #[test]
+    fn two_problems_on_one_line_get_their_own_words_back() {
+        use crate::ai_audit::agent_finder::reply as f;
+        let row = |n: &str, fix: &str| {
+            let mut row = Finding {
+                repo: "acme/app".into(),
+                path: "src/a.rs".into(),
+                line: 2,
+                rule_id: "ACME-REQUESTS-1".into(),
+                snippet: "fn item_2() { run(2); }".into(),
+                ..Finding::default()
+            };
+            for (key, value) in [
+                (f::FINDER_PIECE_CAPTURE, "acme/app#1"),
+                (f::FINDER_PROBLEM_CAPTURE, n),
+                (f::FINDER_FIX_CAPTURE, fix),
+            ] {
+                row.captures.insert(key.to_string(), value.to_string());
+            }
+            row
+        };
+        let rows = vec![row("1", "Call the service."), row("2", "Filter by owner.")];
+        for order in [[0, 1], [1, 0]] {
+            let mut after: Vec<Finding> = order.map(|i| rows[i].clone()).to_vec();
+            let mut held = BookkeepingCaptures::default();
+            held.take(&mut after);
+            assert!(after
+                .iter()
+                .all(|r| !r.captures.contains_key(f::FINDER_FIX_CAPTURE)));
+            held.restore(&mut after);
+            assert_eq!(after, order.map(|i| rows[i].clone()).to_vec());
+        }
+        // The engine's note on the place beside a fault that the rule's text names.
+        let mut fault = row("1", "Call the service.");
+        let named = (f::FINDER_NAMED_FAULT_CAPTURE, "ACME-REQUESTS-1");
+        let mut note = row("1", "");
+        note.captures.clear();
+        let place = (crate::conventions::CONVENTION_PLACE_CAPTURE, "components");
+        let carried = (crate::report_export::CARRIED_FROM_CAPTURE, "abc123");
+        for (on, (key, value)) in [(&mut fault, named), (&mut note, place)] {
+            on.captures.insert(key.to_string(), value.to_string());
+        }
+        note.captures
+            .insert(carried.0.to_string(), carried.1.to_string());
+        // One whose fault the text does not name is a problem of its own just the same.
+        let unnamed = row("1", "Call the service.");
+        for before in [
+            vec![unnamed.clone(), note.clone()],
+            vec![note.clone(), unnamed],
+        ] {
+            let mut after = before.clone();
+            let mut held = BookkeepingCaptures::default();
+            held.take(&mut after);
+            held.restore(&mut after);
+            assert_eq!(after, before);
+        }
+        for before in [
+            vec![fault.clone(), note.clone()],
+            vec![note.clone(), fault.clone()],
+        ] {
+            let mut after = before.clone();
+            let mut held = BookkeepingCaptures::default();
+            held.take(&mut after);
+            // The two marks stay on the rows, because the merge between reads them.
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|r| r.captures.contains_key(named.0) || r.captures.contains_key(place.0))
+                    .count(),
+                2
+            );
+            held.restore(&mut after);
+            assert_eq!(after, before);
+        }
+        // The keys of the two rows differ, so a decision on one is not a decision on the other.
+        let keys = crate::inspections::site_keys_of(&rows);
+        assert_ne!(keys[0], keys[1]);
     }
 
     /// Which problem of which part a row is of stays on the row through the merge stages, so
@@ -9277,6 +9509,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
         }
     }
 
@@ -9333,6 +9566,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
         }
     }
 

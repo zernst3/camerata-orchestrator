@@ -553,7 +553,7 @@ fn unresolved_high_severity_low_effort_is_do_now() {
     assert_eq!(json.counts.fixes.to_do, 1, "unresolved is still work to do");
     assert_eq!(
         json.curated_findings[0].sites[0].disposition,
-        "Open (recommended: First)"
+        "Reported by the inspection, not individually reviewed (recommended: First)"
     );
 }
 
@@ -640,7 +640,7 @@ fn unresolved_disposition_label_names_its_bucket() {
     );
     assert_eq!(
         json.curated_findings[0].sites[0].disposition,
-        "Open (recommended: First)"
+        "Reported by the inspection, not individually reviewed (recommended: First)"
     );
 }
 
@@ -655,7 +655,7 @@ fn unresolved_disposition_label_names_plan_bucket() {
     );
     assert_eq!(
         json.curated_findings[0].sites[0].disposition,
-        "Open (recommended: Later)"
+        "Reported by the inspection, not individually reviewed (recommended: Later)"
     );
 }
 
@@ -1123,6 +1123,7 @@ fn req_w8_the_floor_never_applies_to_an_informational_kind() {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     assert_eq!(

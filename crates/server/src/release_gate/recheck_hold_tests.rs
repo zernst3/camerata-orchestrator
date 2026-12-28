@@ -199,7 +199,7 @@ fn json_reads(doc: &Value, file: &str) -> Reads {
     let row = rows.find(|r| r["path"] == file).unwrap();
     let waits = row["needs_review"] == true;
     let label = row["disposition_label"].as_str().unwrap();
-    assert_eq!(label.starts_with(v::NEEDS_A_DECISION), waits, "{label}");
+    assert_eq!(label.contains(v::NEEDS_A_DECISION), waits, "{label}");
     assert!(row["headline"].as_str().unwrap().contains(file), "{row}");
     Reads {
         waits,

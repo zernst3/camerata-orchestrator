@@ -174,3 +174,39 @@ fn an_unrelated_json_file_is_never_read_as_rtdb_rules() {
     let all = run(&f);
     assert!(findings(&all).is_empty(), "{all:#?}");
 }
+
+/// Whoever may write a role can make themselves an administrator, with or without an account.
+#[test]
+fn a_write_to_a_node_that_gives_rights_is_critical() {
+    for (node, rule, severity) in [
+        (
+            r#""admins": { "$uid": { ".write": true } }"#,
+            RULE_RTDB_OPEN,
+            SEVERITY_CRITICAL,
+        ),
+        (
+            r#""roles": { ".write": "auth != null" }"#,
+            RULE_AUTH_ONLY,
+            SEVERITY_CRITICAL,
+        ),
+        (
+            r#""admins": { "$uid": { "nickname": { ".write": true } } }"#,
+            RULE_RTDB_OPEN,
+            SEVERITY_HIGH,
+        ),
+    ] {
+        let all = run(&rtdb(&format!("{{ \"rules\": {{ {node} }} }}")));
+        let f = findings(&all);
+        assert_eq!(f.len(), 1, "{node}: {f:#?}");
+        assert_eq!((f[0].rule_id.as_str(), f[0].severity), (rule, severity));
+    }
+}
+
+/// An account reads everything: high, as when everyone does.
+#[test]
+fn a_root_read_for_every_account_stays_high() {
+    let all = run(&rtdb(r#"{ "rules": { ".read": "auth != null" } }"#));
+    let f = findings(&all);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert_eq!(f[0].severity, SEVERITY_HIGH);
+}

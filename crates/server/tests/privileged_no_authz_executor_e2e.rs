@@ -284,7 +284,8 @@ async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded(
     // effort is medium or high (owner ruling 2026-11-16), and a deterministic architectural
     // finding is never calibrated.
     assert_eq!(
-        site.disposition, "Open (recommended: First)",
+        site.disposition,
+        "Reported by the inspection, not individually reviewed (recommended: First)",
         "no disposition was supplied -> stays Open, recommending its computed matrix bucket"
     );
     assert_eq!(

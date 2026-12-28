@@ -6,7 +6,7 @@
 //! ([`super::evidence::undecided_unverified`], [`super::junk::undecided_junk`],
 //! [`super::held::undecided_restored`], [`super::held::undecided_split_out`], [`super::engine_check::uncorrected_no`] and
 //! [`super::engine_check::uncorrected_no_thrown_out`],
-//! [`super::needs_decision::undecided`], [`super::held::merge_is_backed`] and
+//! [`super::needs_decision::undecided`], [`super::held::Merges`] and
 //! [`super::held::group_decision_gaps`]) and turns its rows into [`super::Problem`]s. This module
 //! turns the same rows into an [`ExportGateView`], so the panel lists exactly what the gate
 //! refuses for the same reviewed report and cannot drift from it. It adds no rule of its own.
@@ -266,14 +266,13 @@ pub fn gate_holds_with_shown(
 
     // Merges and group decisions are checked against the decision records the package prints.
     let records = decision_rows(reviewed);
+    let merges = held::Merges::of(&records);
     let by_key: HashMap<&str, &Finding> =
         findings.iter().map(|f| (f.site_key.as_str(), f)).collect();
     let merged_without_decision: Vec<HeldRow> = findings
         .iter()
         .filter_map(|f| merged_target(f).map(|target| (f, target)))
-        .filter(|(f, target)| {
-            !held::merge_is_backed(&records, &site_id(&f.site_key), &site_id(target))
-        })
+        .filter(|(f, target)| !merges.back(&site_id(&f.site_key), &site_id(target)))
         .map(|(f, target)| {
             let label = by_key
                 .get(target)

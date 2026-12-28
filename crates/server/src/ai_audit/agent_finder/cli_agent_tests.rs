@@ -78,7 +78,8 @@ fn answer(id: &str, content: &str, lines: Option<usize>, is_error: bool) -> Stri
 }
 
 /// A replay: every line, joined. `@ROOM@` stands for the room folder the stand-in is run in, and
-/// `@SAVED@` for the folder Claude Code saves a large tool result of that call to.
+/// `@SAVED@` for the folder Claude Code saves a large tool result of that call to. `@SID@` is the
+/// call's session id and `@SCRATCH@` the scratch folder Claude Code offers that session.
 fn replay(lines: &[String]) -> String {
     let mut text = lines.join("\n");
     text.push('\n');
@@ -220,7 +221,12 @@ fi
 if [ -f "{d}/replay-$n.jsonl" ]; then
   project=$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')
   saved="${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects/$project/5e551011-0000/tool-results"
-  sed -e "s#@ROOM@#$(pwd -P)#g" -e "s#@SAVED@#$saved#g" "{d}/replay-$n.jsonl"
+  temp="${{TMPDIR:-/tmp}}"
+  if [ "$(uname)" = Darwin ]; then temp=/tmp; fi
+  temp="${{CLAUDE_CODE_TMPDIR:-$temp}}"
+  scratch="${{temp%/}}/claude-$(id -u)/$project/$sid/scratchpad"
+  sed -e "s#@ROOM@#$(pwd -P)#g" -e "s#@SAVED@#$saved#g" -e "s#@SCRATCH@#$scratch#g" \
+    -e "s#@SID@#$sid#g" "{d}/replay-$n.jsonl"
 fi
 if [ -f "{d}/sleep-$n" ]; then
   sleep "$(cat "{d}/sleep-$n")" </dev/null >/dev/null 2>&1
@@ -432,6 +438,25 @@ async fn the_room_folder_holds_redacted_text_only() {
     for (path, text) in &tree {
         assert!(!text.contains(&secret.text), "{path:?} holds the secret");
     }
+}
+
+#[tokio::test]
+async fn the_names_of_the_files_not_shown_are_on_disk_beside_the_tree() {
+    let rig = Rig::new().call(1, Some(full_replay()), &[], OK_RESULT);
+    let all = [f("src/a.rs", ""), f("web/package-lock.json", "")];
+    let names =
+        crate::onboard::left_out_names::LeftOutNames::default().and_unchanged(&all, &all[..1]);
+    let room = room_for(&["src/a.rs"], &repo()).with_left_out(&names);
+    rig.agent().run(&room, "b", &limits()).await.unwrap();
+    let mut tree = BTreeMap::new();
+    read_tree(&rig.path().join("work"), &mut tree);
+    let text = tree
+        .iter()
+        .find(|(p, _)| p.ends_with("_camerata/context/not-shown.txt"))
+        .map(|(_, text)| text)
+        .expect("the names are in the folder");
+    assert!(text.contains("Never report one of them as missing"));
+    assert!(text.contains("  web/package-lock.json\n"), "{text}");
 }
 
 #[tokio::test]
@@ -668,6 +693,7 @@ pub(crate) fn parity_checklist() -> Checklist {
             min_severity: None,
             max_severity: None,
             policy: false,
+            note_only: false,
             options: Vec::new(),
             applies_when: None,
             stacks: Vec::new(),
@@ -1055,6 +1081,128 @@ async fn a_read_outside_the_room_fails_the_piece() {
             "{name}: an outside path is not kept as written"
         );
     }
+}
+
+/// Found in two of our own inspections: the agent searched "<state folder>/checklist.md" in place of
+/// the file in its room, the call was refused, and the whole part was lost with it.
+#[tokio::test]
+async fn a_mistyped_path_costs_one_attempt_and_not_the_part() {
+    let rig = Rig::new()
+        .call(
+            1,
+            Some(one_call(
+                "Grep",
+                json!({"pattern": "ARCH", "path": "/Users/auditor/state/checklist.md"}),
+            )),
+            &[("problems-1.json", problems_json(1, "src/a.rs"))],
+            OK_RESULT,
+        )
+        .call(
+            2,
+            Some(full_replay()),
+            &[
+                ("problems-1.json", "[]".to_string()),
+                ("unread.json", "[]".to_string()),
+            ],
+            OK_RESULT,
+        );
+    let files = vec![f("src/a.rs", &numbered(3, "a"))];
+    let meter = crate::ai_audit::UsageMeter::default();
+    let (rows, _, _, failed, _, extras) = super::super::run::find_repo(
+        &rig.agent(),
+        "acme/app",
+        &files,
+        &[],
+        &camerata_rules::RuleSet::default(),
+        &crate::cost_cap::RunControls::default(),
+        &super::super::run::FinderOptions::new(MODEL),
+        Some(&meter),
+    )
+    .await
+    .unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(rows.is_empty(), "nothing of the first attempt: {rows:?}");
+    assert_ne!(
+        rig.log("cwd-1.txt"),
+        rig.log("cwd-2.txt"),
+        "each attempt has its own folder"
+    );
+    assert!(
+        !rig.log("files-2.txt").contains("problems-1.json"),
+        "nothing of the first attempt is in it"
+    );
+    assert_eq!(meter.snapshot().calls, 2, "both are counted");
+    assert!(
+        meter.spent_usd() > 0.0,
+        "{} {:?}",
+        meter.spent_usd(),
+        meter.snapshot()
+    );
+    assert!(
+        extras
+            .notes
+            .iter()
+            .any(|n| n.contains("was discarded because the agent used a path outside")),
+        "{:?}",
+        extras.notes
+    );
+}
+
+/// The whole way of a part whose agent kept its notes in the scratch folder of its own session: the
+/// part counts, and it needs no second attempt.
+#[tokio::test]
+async fn notes_in_the_scratch_folder_of_the_call_do_not_cost_the_part() {
+    let note = || json!({"file_path": "@SCRATCH@/notes.md", "content": "x"});
+    let made = answer("s1", "File created successfully", None, false);
+    let mut made: Value = serde_json::from_str(&made).unwrap();
+    made["tool_use_result"] = json!({"type": "create"});
+    let made = made.to_string();
+    let init = json!({"type": "system", "subtype": "init", "session_id": "@SID@"}).to_string();
+    for (lines, counts) in [
+        (vec![init, call("s1", "Write", note()), made.clone()], true),
+        // Claude Code refused it (the deny rule for that folder).
+        (
+            vec![
+                call("s1", "Write", note()),
+                answer("s1", "File is in a directory that is denied", None, true),
+            ],
+            true,
+        ),
+        // Without the session id nothing shows whose folder it is.
+        (vec![call("s1", "Write", note()), made], false),
+    ] {
+        let rig = Rig::new().call(1, Some(replay(&lines)), &[], OK_RESULT);
+        let room = room_for(&["src/a.rs"], &repo());
+        let run = rig.agent().run(&room, "b", &limits()).await.unwrap();
+        assert_eq!(run.stop.is_finished(), counts, "{:?}", run.stop);
+        assert!(run.trace.is_empty(), "{:?}", run.trace);
+    }
+}
+
+/// The agent is told, with full paths, where the checklist is and where its own notes go.
+#[tokio::test]
+async fn the_agent_is_told_its_folder_its_checklist_and_its_place_for_notes() {
+    let rig = Rig::new().call(1, Some(full_replay()), &[], OK_RESULT);
+    let room = room_for(&["src/a.rs"], &repo());
+    rig.agent()
+        .run(&room, "THE BRIEF", &limits())
+        .await
+        .unwrap();
+    let (asked, dir) = (rig.log("stdin-1.txt"), rig.log("cwd-1.txt"));
+    let dir = dir.trim();
+    for part in [
+        format!("Your folder is `{dir}`."),
+        format!("The checklist is `{dir}/_camerata/checklist.md`."),
+        format!("the only place for it is `{dir}/_camerata/out/notes.md`."),
+        "makes this whole part worthless".to_string(),
+        "that advice does not hold for this task".to_string(),
+    ] {
+        let at = asked
+            .find(&part)
+            .unwrap_or_else(|| panic!("{part} is not in {asked}"));
+        assert!(at < asked.find("THE BRIEF").unwrap(), "{part} comes first");
+    }
+    assert!(asked.contains("Notes of your own go to `_camerata/out/notes.md` and nowhere else."));
 }
 
 #[tokio::test]
@@ -1713,12 +1861,12 @@ fn parse_saved(stream: &str) -> super::ParsedSession {
 }
 
 fn parse_saved_in(stream: &str, claude_dir: &Path) -> super::ParsedSession {
-    super::parse_session_in(
-        stream,
-        &[PathBuf::from(SAVED_ROOM)],
-        &BTreeMap::new(),
-        claude_dir,
-    )
+    let folders = super::ClaudeFolders {
+        roots: vec![PathBuf::from(SAVED_ROOM)],
+        state: claude_dir.to_path_buf(),
+        temp: Vec::new(),
+    };
+    super::parse_session_in(stream, &BTreeMap::new(), &folders)
 }
 
 /// The two ways to read a saved result: a Read of it and a search in it.

@@ -943,6 +943,10 @@ role.
   (3.15). The rationale: a consistency deviation's cost is forward drift, not current risk,
   so it caps at medium by default; a rule whose decision domain genuinely compounds authors
   `deviation_ceiling = "high"` as the structured escape hatch.
+- **The text decides (owner decision, 2026-12-26).** When the rule's own text calls a fault high or
+  critical, the ceiling is the highest severity that the text names, so a finding rated as the
+  text asks keeps its rating. `crates/rules/tests/severities_in_texts.rs` fails on a text that
+  names a severity its limits make unreachable, and lists the exceptions with their reasons.
 - **Interaction with `max_severity`.** `max_severity` clamps every row of the rule INCLUDING
   deviations, so a `deviation_ceiling` ranking above `max_severity` can never bind; the
   ceiling gate rejects that pair at build time (`lib.rs:2457-2465`).
@@ -1226,7 +1230,7 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
 ### 3.25 `security`
 
 - **Type / default.** Boolean, absent -> `false`; anything but `true` or `false` stops the load.
-  139 of 494 rules on 2026-12-23. Write it only when it is true.
+  141 of 500 rules on 2026-12-26. Write it only when it is true.
 - **What it says.** The rule is about security: its fault lets somebody read, change or start what
   they must not.
 - **What the engine does with it.** A finding of a security rule leads when two rules report one
@@ -1393,9 +1397,10 @@ then never engages.
   (`report_export.rs:2117-2127`). Convention for `finding_detail`: one plain-language
   sentence first (what this means for a non-technical founder), then 1 to 2 sentences of
   what/where/impact (`lib.rs:816-823`).
-- **Never consulted for an AI-tier finding** in practice (invented rule ids never resolve in
-  the corpus), but the code degrades to `None` rather than assuming that
-  (`report_export.rs:2112-2118`).
+- **Never used for a row the agent finder wrote or the reviewer added**, also under a rule of the
+  library: the reviewer read that row's own title and explanation in the table, so the package
+  prints those. The function returns `None` for them, as it does for a rule id the corpus does not
+  know.
 - **The secret kind (`<secret-kind>`).** The secret-shaped floor rules fill a `secret-kind`
   capture (`onboard::audit::enrich_secret_context`, a bare noun phrase with no article; use
   `<a:secret-kind>` for one). `SEC-NO-HARDCODED-SECRETS-1` (version 5) opens its
@@ -1589,7 +1594,7 @@ marked points.
      `req_w8_q4_contains_phrase_as_word_unit_contract` (`ai_audit.rs:10285`, table at
      `:10287-10299`), with a must-STILL-match table for the inflections at `:10301-10316`.
 4. D6/D7/D8 ceiling rules (`apply_severity_ceiling_rules`, `ai_audit.rs:1692, 1795`):
-   self-hedged confirmations capped low + held; CORS clamped to exactly medium
+   self-hedged confirmations capped low + held; CORS clamped to exactly medium unless the finding's own rule rates it
    (bidirectional); `ARCH-OBSERVABILITY-*` forced to exactly low BY RULE ID (gotcha 7).
 5. The violates-option splice enters here with its anchored `"high"`
    (`ai_audit.rs:6312, 7160-7178`).

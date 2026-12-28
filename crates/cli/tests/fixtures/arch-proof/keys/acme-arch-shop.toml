@@ -250,7 +250,7 @@ severity = ["low", "medium"]
 [[rule]]
 id = "ARCH-REQUEST-LIMITS-1"
 story = 1791
-severity = ["low", "medium"]
+severity = ["low", "high"]
 
 [[rule]]
 id = "ARCH-GRACEFUL-SHUTDOWN-1"
@@ -261,6 +261,16 @@ severity = ["low", "medium"]
 id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
 story = 1791
 severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+story = 1663
+severity = ["medium", "medium"]
+
+[[rule]]
+id = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+story = 1663
+severity = ["medium", "high"]
 
 # ── Planted cases ───────────────────────────────────────────────────────────────────────────
 
@@ -1055,3 +1065,52 @@ rule = "UI-OPTIMISTIC-UNDO-1"
 expect = "no finding"
 note = "A failed quantity save says so and offers to try again."
 places = [{ file = "components/CartLineQuantity.tsx", marker = "setFailed(next);" }]
+
+# ── Versions of packages, and who gets a message ───────────────────────────────────────────
+
+[[case]]
+id = "packing-desk-passes-its-lock-file-by"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "finding"
+shape = "other names"
+note = "A comment says that the lock file decides, but the stage named pantry copies the manifest alone and installs from its ranges."
+places = [
+  { file = "services/packing-desk/Dockerfile", marker = "COPY package.json /app/" },
+  { file = "services/packing-desk/Dockerfile", marker = "RUN npm install --omit=dev" },
+]
+twin = [{ file = "services/packing-desk/Dockerfile", marker = "COPY package.json package-lock.json /app/" }]
+
+[[case]]
+id = "product-shared-with-any-text"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "finding"
+shape = "plain"
+note = "The route takes the address, the subject and the HTML from the request, and no sign-in is needed."
+places = [{ file = "app/api/products/[id]/share/route.ts", marker = "await sendEmail({ to, subject, html });" }]
+twin = [{ file = "app/api/products/[id]/share/route.ts", marker = "await sendEmail(sharedProductEmail(parsed.data.to, product.name));" }]
+
+[[case]]
+id = "question-with-its-recipient"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "finding"
+shape = "split over files"
+note = "The form always names the help desk, but the route sends to any address in the request, with any subject and text."
+places = [
+  { file = "app/api/questions/route.ts", marker = "await sendEmail({ to, subject, html: `<pre>${text.replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\")}</pre>` });" },
+  { file = "components/AskUs.tsx", marker = "to: \"help@acme-shop.example\"," },
+]
+twin = [{ file = "app/api/questions/route.ts", marker = "await sendEmail(questionEmail(HELP_DESK, email, question));" }]
+
+[[case]]
+id = "quiet-welcome-to-a-typed-address"
+rule = "ARCH-MESSAGE-RECIPIENT-FIXED-1"
+expect = "no finding"
+note = "The address is typed by a stranger, but the text is the shop's own."
+places = [{ file = "app/api/auth/signup/route.ts", marker = "await sendEmail(welcomeEmail(email, displayName));" }]
+
+[[case]]
+id = "quiet-shop-ranges-with-a-lock"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "no finding"
+note = "Ranges in the manifest, and the lock file beside it."
+places = [{ file = "package.json", marker = "\"@supabase/ssr\": \"^0.5.2\"," }]

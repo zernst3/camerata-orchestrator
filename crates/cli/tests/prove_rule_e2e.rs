@@ -28,6 +28,8 @@ use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
 use rehearsal::Spend;
 
 const RULE: &str = "PYTHON-NO-BLOCKING-IO-ASYNC-1";
+/// The case of [`RULE`] that these tests use, alone in the rule's folder ([`Cases::of`]).
+const CASE: &str = "price-from-another-company";
 const FILE: &str = "acme-parcels/parcels/main.py";
 /// The line of the planted fault.
 const FAULTY: &str = "price = carrier_price(parcel.postcode, parcel.weight_grams)";
@@ -78,6 +80,7 @@ fn answer(side: &str, code: &str, label: &str) -> Answer {
         why: "While it waits, the process answers nobody.".to_string(),
         business: "Customers see a slow site when the carrier is slow.".to_string(),
         fix: "Hand the call to a thread and await it.".to_string(),
+        ways: None,
     }
 }
 
@@ -90,7 +93,11 @@ impl Cases {
     }
     fn of(rule: &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for (name, bytes) in case::files_under(&case::cases_root().join(rule)).unwrap() {
+        let mut from = case::cases_root().join(rule);
+        if rule == RULE {
+            from.push(CASE);
+        }
+        for (name, bytes) in case::files_under(&from).unwrap() {
             let to = dir.path().join(rule).join(name);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::write(to, bytes).unwrap();
@@ -794,6 +801,7 @@ fn card((case, code): (&str, &str), severity: &str) -> Answer {
         why: "Whoever reads them can pay with the card.".to_string(),
         business: "The business has to answer for lost cards.".to_string(),
         fix: "Let the browser hand the card to Stripe and take a payment method id.".to_string(),
+        ways: None,
     }
 }
 
@@ -890,7 +898,8 @@ fn a_serious_case_rated_too_low_and_a_mild_one_rated_too_severe_fail() {
 fn the_severity_that_reaches_triage_counts_and_the_ais_own_stands_beside_it() {
     in_a_state_folder(|| async {
         let cases = Cases::of(CARD_RULE);
-        // The one raise the engine still makes for the finder: open to anybody, and card numbers.
+        // The engine raises an answer to the minimum of its rule, which is high here. This one goes
+        // further, because its reason says that anybody can read card numbers.
         let raised = Answer {
             why: "Anybody can read every card number without logging in.".to_string(),
             ..card(KEPT, "medium")
@@ -1036,6 +1045,7 @@ impl Quoted {
             why: "Each of them reads the entries of all the others.".to_string(),
             business: "The school has to report the leak.".to_string(),
             fix: "Let each user read only their own entries.".to_string(),
+            ways: None,
         }
     }
 }

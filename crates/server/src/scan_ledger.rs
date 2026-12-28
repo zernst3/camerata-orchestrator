@@ -199,6 +199,14 @@ pub struct RuleLedgerEntry {
     /// via [`ScanLedger::note_app_server_open`]. Written only when there is something open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_server_open: Option<String>,
+    /// A Semgrep check of the rule that ran out of time or stopped on a file of this repo: which
+    /// check and which files, one sentence for each check. The check ran on all the other files,
+    /// so this is no failed part and does not hold the release. But a problem in that file has no
+    /// row, so the rule is not checked in full there and never [`Self::verified_clean`]. Set via
+    /// [`ScanLedger::note_unfinished_check`]. Written only when a check did not finish, so a
+    /// ledger saved before it was kept reads as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished_check: Option<String>,
     /// On the merged view ([`ScanLedger::rule`]): the repos of a multi-repo scan this rule was
     /// NOT run for, though it ran for others (a repo whose whole AI review failed, a repo that
     /// could not be read). Derived from the per-repo entries, which is why it is also set on the
@@ -384,6 +392,11 @@ impl RuleLedgerEntry {
                 reason: why.clone(),
             };
         }
+        if let Some(why) = &self.unfinished_check {
+            return CellState::NotReviewed {
+                reason: why.clone(),
+            };
+        }
         if let Some(reason) = self.carried.as_ref().and_then(CarriedJudgment::sentence) {
             return CellState::NotReviewed { reason };
         }
@@ -433,6 +446,7 @@ impl RuleLedgerEntry {
     /// though it should have, or it ran on part of the code. Findings and rulings do not enter.
     pub(crate) fn not_checked_in_full(&self) -> bool {
         self.partial_reason.is_some()
+            || self.unfinished_check.is_some()
             || self.not_recorded_before()
             || (!self.ran
                 && !self.not_applicable
@@ -455,6 +469,7 @@ impl RuleLedgerEntry {
             && !self.judged_not_a_problem
             && self.partial_reason.is_none()
             && self.app_server_open.is_none()
+            && self.unfinished_check.is_none()
             && self.carried_open().is_none()
     }
 }
@@ -641,6 +656,14 @@ pub struct AuditedDependencyFile {
     pub vendored: bool,
 }
 
+/// One file that a tool did not read because it took too long.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutFile {
+    pub repo: String,
+    /// Repo-relative, `/`-separated.
+    pub path: String,
+}
+
 /// The scan-wide evaluation ledger: per-rule execution facts + per-stage row accounting,
 /// accumulated during a scan (see `onboard::audit_repos`, `ai_audit::audit_repo`) and carried
 /// into the report build (`report_export::build_report_json`). See the module doc comment.
@@ -820,6 +843,10 @@ pub struct ScanLedger {
     /// section of every export. `serde(default)` so an older ledger still loads.
     #[serde(default)]
     audited_dependency_files: Vec<AuditedDependencyFile>,
+    /// Every file that Semgrep was not given again after a run that took too long. The coverage
+    /// notes and the reasons of the rules name only the first of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left_out_for_time: Vec<LeftOutFile>,
     /// H11: set when this run re-audited only the files that changed since an earlier
     /// inspection and carried the rest of that inspection's findings forward. The exporters
     /// state it on the cover, so a reader never takes a partial re-audit for a full one.
@@ -929,6 +956,13 @@ pub struct FinderPieceCoverage {
     pub agent_list_matched: Option<bool>,
     /// The files left not reviewed or read only in part, in path order.
     pub not_reviewed_files: Vec<String>,
+    /// The files the piece owes, in path order. Empty in a ledger saved before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// The rules the agent answered "clean" for this piece, after the checks. Read by rule fit
+    /// ([`ScanLedger::finder_answered_clean`]). Empty in a ledger saved before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clean_rules: Vec<String>,
 }
 
 impl FinderPieceCoverage {
@@ -2481,6 +2515,21 @@ impl ScanLedger {
         &self.finder_coverage
     }
 
+    /// Whether the agent finder, in the piece of `repo` that holds `path`, answered that the code
+    /// follows `rule_id`. False when nothing says so (another finder, an older ledger).
+    pub fn finder_answered_clean(&self, repo: &str, path: &str, rule_id: &str) -> bool {
+        self.finder_coverage
+            .iter()
+            .filter(|r| r.repo == repo)
+            .flat_map(|r| &r.pieces)
+            .any(|p| {
+                p.files.iter().any(|f| f == path)
+                    && p.clean_rules
+                        .iter()
+                        .any(|r| r.eq_ignore_ascii_case(rule_id))
+            })
+    }
+
     /// Record the agent finder's rule index figures for one repository (replacing an earlier
     /// record of the same repository).
     pub fn record_finder_rule_index(&mut self, record: FinderRuleIndexRecord) {
@@ -2517,6 +2566,22 @@ impl ScanLedger {
     /// The dependency files the audit was given, across repos, in the order recorded.
     pub fn audited_dependency_files(&self) -> &[AuditedDependencyFile] {
         &self.audited_dependency_files
+    }
+
+    /// Record the files of `repo` that a tool did not read because it took too long, in the place of
+    /// what an earlier pass over it recorded.
+    pub fn record_left_out_for_time(&mut self, repo: &str, files: Vec<String>) {
+        self.left_out_for_time.retain(|f| f.repo != repo);
+        let files = files.into_iter().map(|path| LeftOutFile {
+            repo: repo.to_string(),
+            path,
+        });
+        self.left_out_for_time.extend(files);
+    }
+
+    /// The files that a tool did not read because it took too long, across repos.
+    pub fn left_out_for_time(&self) -> &[LeftOutFile] {
+        &self.left_out_for_time
     }
 
     /// Record the engagement this scan ran under. Overwrites: one scan, one record.
@@ -3106,6 +3171,7 @@ impl ScanLedger {
                 judged_not_a_problem,
                 partial_reason: None,
                 app_server_open: None,
+                unfinished_check: None,
                 repos_not_run: Vec::new(),
                 not_run_reason: None,
                 scope_coverage: None,
@@ -3163,6 +3229,23 @@ impl ScanLedger {
         let key = (rule_id.to_string(), repo.to_string());
         if let Some(entry) = self.rules.get_mut(&key) {
             entry.app_server_open = Some(why);
+            self.invalidate_merged();
+        }
+    }
+
+    /// Record which check of `rule_id` did not finish on `repo`, and on which files (see
+    /// [`RuleLedgerEntry::unfinished_check`]); a later call replaces it. An entry that names no
+    /// repo speaks for each of them. A rule the ledger has no entry for is ignored: it was not
+    /// part of the inspection, and the note of the check stands by itself.
+    pub fn note_unfinished_check(&mut self, rule_id: &str, repo: &str, why: String) {
+        let of = |repo: &str| (rule_id.to_string(), repo.to_string());
+        let key = if self.rules.contains_key(&of(repo)) {
+            of(repo)
+        } else {
+            of("")
+        };
+        if let Some(entry) = self.rules.get_mut(&key) {
+            entry.unfinished_check = Some(why);
             self.invalidate_merged();
         }
     }
@@ -3304,6 +3387,7 @@ impl ScanLedger {
                     judged_not_a_problem: false,
                     partial_reason: None,
                     app_server_open: None,
+                    unfinished_check: None,
                     repos_not_run: Vec::new(),
                     not_run_reason: None,
                     scope_coverage: None,
@@ -3558,6 +3642,7 @@ impl ScanLedger {
                 judged_not_a_problem,
                 partial_reason: None,
                 app_server_open: None,
+                unfinished_check: None,
                 repos_not_run: Vec::new(),
                 not_run_reason: None,
                 scope_coverage: None,
@@ -3707,7 +3792,12 @@ impl ScanLedger {
     pub fn excluded_rules(&self) -> Vec<(&str, &str)> {
         self.merged_rules()
             .values()
-            .filter(|r| !r.ran || r.partial_reason.is_some() || r.not_recorded_before())
+            .filter(|r| {
+                !r.ran
+                    || r.partial_reason.is_some()
+                    || r.unfinished_check.is_some()
+                    || r.not_recorded_before()
+            })
             .map(|r| {
                 (
                     r.rule_id.as_str(),
@@ -3715,6 +3805,7 @@ impl ScanLedger {
                     r.partial_reason
                         .as_deref()
                         .or(r.skip_reason.as_deref())
+                        .or(r.unfinished_check.as_deref())
                         .or(r.not_recorded_before().then_some(carried::NOT_RECORDED))
                         .unwrap_or(NOT_RUN_PLACEHOLDER),
                 )
@@ -4222,6 +4313,23 @@ pub(crate) const NOT_RUN_FOR: &str = "not run for ";
 /// Opens the repos where only a model worked on it.
 pub(crate) const IN_PART_ON: &str = "checked in part, by a model, on ";
 
+/// What each entry says in one of its fields, with its repo when there are `several`.
+fn of_every_repo(
+    entries: &[&RuleLedgerEntry],
+    several: bool,
+    said: impl Fn(&RuleLedgerEntry) -> Option<&str>,
+) -> Option<String> {
+    let all: Vec<String> = entries
+        .iter()
+        .filter_map(|e| Some((e, said(e)?)))
+        .map(|(e, why)| match several {
+            true => format!("{}: {why}", repo_label(&e.repo)),
+            false => why.to_string(),
+        })
+        .collect();
+    (!all.is_empty()).then(|| all.join("; "))
+}
+
 /// Merge one rule's per-repo entries into the entry the project-wide readers see.
 ///
 /// This is where "ran on one repo" stops reading as "ran". The merged entry is `ran` when any
@@ -4365,17 +4473,8 @@ fn merge_rule_entries(
         // verified clean: it is not checked and compliant everywhere.
         judged_not_a_problem: entries.iter().any(|e| e.judged_not_a_problem),
         partial_reason: (!parts.is_empty()).then(|| parts.join("; ")),
-        app_server_open: {
-            let open: Vec<String> = entries
-                .iter()
-                .filter_map(|e| Some((e, e.app_server_open.as_deref()?)))
-                .map(|(e, why)| match several {
-                    true => format!("{}: {why}", repo_label(&e.repo)),
-                    false => why.to_string(),
-                })
-                .collect();
-            (!open.is_empty()).then(|| open.join("; "))
-        },
+        app_server_open: of_every_repo(entries, several, |e| e.app_server_open.as_deref()),
+        unfinished_check: of_every_repo(entries, several, |e| e.unfinished_check.as_deref()),
         repos_not_run: gaps
             .iter()
             .filter(|e| !e.repo.is_empty())

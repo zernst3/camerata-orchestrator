@@ -36,6 +36,9 @@ pub struct ChecklistRule {
     /// (`verification = "policy"`). A problem cited to it and to any other rule is filed under the
     /// other one, whatever severity bounds the two have (#1642).
     pub policy: bool,
+    /// The rule never reports a fault, it only notes which way the app does it. Never written into
+    /// the checklist: its text says so, and the engine takes no severity or place from it.
+    pub note_only: bool,
     /// Empty for a rule with no options.
     pub options: Vec<ChecklistOption>,
     /// When the rule applies: the corpus rule's `qualifies` text, on one line. `None` when the
@@ -106,6 +109,9 @@ pub struct Citation {
     /// The severity the problem gets under this rule, rated after reading the rule. `None` when
     /// the agent wrote none: the problem keeps its first rating.
     pub severity: Option<String>,
+    /// The agent's own statement that the text of the rule names this very fault. False when it
+    /// said nothing.
+    pub named_fault: bool,
 }
 
 /// `checklist.json` as parsed.
@@ -274,6 +280,7 @@ pub fn build(
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
             policy: corpus_rule
                 .is_some_and(|r| r.verification() == camerata_rules::Verification::Policy),
+            note_only: corpus_rule.is_some_and(|r| r.note_only),
             options,
             applies_when,
             stacks: corpus_rule.map(stacks_of).unwrap_or_default(),
@@ -456,7 +463,10 @@ macro_rules! checklist_steps {
              record the problem's number, the rule id and the problem's `severity` under \
              `citations`. When the rule says how severe such a fault is, give the problem that \
              severity, also when you rated it differently before. When the rule leaves it open, \
-             keep your own. When you waver between two levels, take the higher one. A problem that \
+             keep your own. When you waver between two levels, take the higher one. When the rule's \
+             own text names the very fault you found, add `named_fault: true` to the citation. \
+             Leave `named_fault` out, and keep the problem, when all you can say is that the place is \
+             done another way than the rule's default or most of the code. A problem that \
              breaks no rule stays as it is. Never cite a rule for a place that the rule itself calls \
              correct. If you still want to report the place for a reason of your own, the problem \
              stays without a rule.\n\
@@ -488,8 +498,9 @@ macro_rules! checklist_steps {
              (step 1) and write no second problem. If the reason is different, it is a new \
              problem, even at the same place. When you are in doubt whether something is a \
              problem, write it with `sure: unsure`. A problem you add goes into a new problems \
-             file with that rule's id as its `label`. When the rule itself calls the place correct, \
-             use a label of your own instead. For a rule that describes a choice, a place \
+             file with that rule's id as its `label`, and you cite it like the others (step 1). When \
+             the rule itself calls the place correct, use a label of your own instead and cite \
+             nothing. For a rule that describes a choice, a place \
              that only uses another accepted way is no problem: write none. If you do write one and \
              see no harm at the place, add `only_another_way: true` to it. Never add it to a \
              problem that names a harm or a missing safeguard. When a rule says that a fault \
@@ -504,7 +515,8 @@ macro_rules! checklist_example {
     () => {
         "\n\n\
          `checklist.json` looks like this:\n\n\
-             {\"citations\": [{\"n\": 1, \"rule\": \"RULE-ID\", \"severity\": \"high\"}], \"answers\": [{\"rule\": \"RULE-ID\", \
+             {\"citations\": [{\"n\": 1, \"rule\": \"RULE-ID\", \"severity\": \"high\", \
+             \"named_fault\": true}, {\"n\": 2, \"rule\": \"RULE-ID\", \"severity\": \"medium\"}], \"answers\": [{\"rule\": \"RULE-ID\", \
              \"answer\": \"clean\", \"places\": [{\"path\": \"src/a.rs\", \"line\": 10}], \"options\": \
              [{\"id\": \"option-id\", \"count\": 3, \"places\": [\"src/a.rs:10\"]}]}, \
              {\"rule\": \"OTHER-ID\", \"answer\": \"not_a_problem_here\", \"place\": {\"path\": \

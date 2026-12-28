@@ -154,9 +154,8 @@ async fn scan_html() -> String {
 
     let mut vdom = VirtualDom::new(scan_results_screen);
     vdom.rebuild_in_place();
-    let until = tokio::time::Instant::now() + Duration::from_millis(1200);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(1200));
+    while turns.next(&mut vdom).await {
         let _ = vdom.render_immediate_to_vec();
     }
     dioxus_ssr::render(&vdom)

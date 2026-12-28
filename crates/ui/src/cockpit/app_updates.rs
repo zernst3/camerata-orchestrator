@@ -71,21 +71,65 @@ pub(super) async fn fetch_updates_check() -> Option<UpdatesCheckView> {
         .ok()
 }
 
+/// What the strip across the top says and what was dismissed there, held by the window: every view
+/// draws its own strip, and one that asked for itself came in late on each change of view and
+/// pushed the page down under the pointer.
+#[derive(Clone, Copy)]
+pub(super) struct HeldUpdates {
+    answer: Signal<Option<UpdatesCheckView>>,
+    release_dismissed: Signal<bool>,
+    freshness_dismissed: Signal<bool>,
+    /// Ask the server, unless it has answered or is being asked.
+    pub(super) ask: Callback<()>,
+}
+
+impl HeldUpdates {
+    /// Call it once, in a hook of the component that holds it: the question is that one's task and
+    /// goes on when the view that asked is gone.
+    pub(super) fn new() -> Self {
+        let mut answer = Signal::new(Option::<UpdatesCheckView>::None);
+        let mut asking = Signal::new(false);
+        let ask = Callback::new(move |()| {
+            if *asking.peek() || answer.peek().is_some() {
+                return;
+            }
+            asking.set(true);
+            spawn(async move {
+                let got = fetch_updates_check().await;
+                asking.set(false);
+                if got.is_some() {
+                    answer.set(got);
+                }
+            });
+        });
+        Self {
+            answer,
+            release_dismissed: Signal::new(false),
+            freshness_dismissed: Signal::new(false),
+            ask,
+        }
+    }
+}
+
 /// Update banner. Shown across the top of every cockpit tab: the app-update strip when the
 /// server reports a newer release, and the corpus-freshness line when any rule pack is overdue
 /// or due soon (or, quietly, never confirmed). Each is dismissible within the session (not
 /// persisted) and independent of the other.
 #[component]
 pub(super) fn AppUpdateBanner() -> Element {
-    let updates_res = use_resource(fetch_updates_check);
-    let mut dismissed = use_signal(|| false);
+    let held = use_hook(|| {
+        let held = try_consume_context::<HeldUpdates>().unwrap_or_else(HeldUpdates::new);
+        held.ask.call(());
+        held
+    });
+    let mut dismissed = held.release_dismissed;
 
-    let Some(updates) = updates_res.read().clone().flatten() else {
+    let Some(updates) = held.answer.read().clone() else {
         return rsx! {};
     };
     let freshness_line = updates.corpus_freshness.clone().map(|view| {
         rsx! {
-            freshness::CorpusFreshnessLine { view }
+            freshness::CorpusFreshnessLine { view, dismissed: held.freshness_dismissed }
         }
     });
     let release = updates

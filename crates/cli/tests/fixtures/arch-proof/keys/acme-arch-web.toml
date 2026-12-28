@@ -61,6 +61,11 @@ id = "ARCH-INSTANCE-STATE-1"
 story = 1667
 severity = ["medium", "high"]
 
+[[rule]]
+id = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+story = 1663
+severity = ["medium", "medium"]
+
 # ── The app against its server ─────────────────────────────────────────────────────────────
 
 [[case]]
@@ -281,3 +286,33 @@ shape = "behind a helper"
 note = "Sending an invoice waits on the mail service with no time limit, inside the request."
 places = [{ repo = "acme-arch-api", file = "src/lib/mailer.js", marker = "const response = await fetch(", span = 8 }]
 twin = [{ repo = "acme-arch-api-right", file = "src/lib/mailer.js", marker = "signal: AbortSignal.timeout(5000)," }]
+
+# ── Versions of packages, and who gets a message ───────────────────────────────────────────
+
+[[case]]
+id = "desk-api-open-ranges"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "finding"
+shape = "plain"
+note = "The server is started from this manifest, which holds ranges only. No lock file stands beside it."
+places = [{ repo = "acme-arch-api", file = "package.json", marker = "\"express\": \"^4.19.2\"," }]
+twin = [{ repo = "acme-arch-api-right", file = "package-lock.json", marker = "\"node_modules/express\": {" }]
+
+[[case]]
+id = "desk-loader-without-version"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "finding"
+shape = "behind a helper"
+note = "fromNet builds the address from a bare name. The bars on an invoice come through it."
+places = [
+  { file = "src/lib/fromNet.ts", marker = "return import(/* @vite-ignore */ `${NET}/${name}/+esm`) as Promise<T>;" },
+  { file = "src/components/Barcode.tsx", marker = "fromNet<Writer>(\"jsbarcode\")" },
+]
+twin = [{ file = "src/lib/fromNet.ts", marker = "return import(/* @vite-ignore */ `${NET}/${name}@${version}/+esm`) as Promise<T>;" }]
+
+[[case]]
+id = "desk-quiet-ranges-with-a-lock"
+rule = "ARCH-DEPENDENCY-VERSIONS-FIXED-1"
+expect = "no finding"
+note = "The manifest of the web app holds ranges too, but its lock file is in the repository."
+places = [{ file = "package.json", marker = "\"react-router-dom\": \"^6.26.0\"" }]

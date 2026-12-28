@@ -164,6 +164,7 @@ line, then one line for each source or place behind it, in this order:
 - **Convention:** the code mostly uses one option. Places that use another are Departures.
 - **Split:** the code has no single habit. The rule is split between options. The reviewer must rule on
   it once for that repo: accept one option as the convention, or leave the choice to the client.
+  A rule that only notes which way the app does it needs no ruling.
 - **How it relates:** a split is decided for a rule in a repo, never for a row.
 
 ### Decision

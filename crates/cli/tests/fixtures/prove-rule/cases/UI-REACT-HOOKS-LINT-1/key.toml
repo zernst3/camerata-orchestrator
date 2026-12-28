@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "UI-REACT-HOOKS-LINT-1"
 
-# The rule's text: "The fault, at low severity, is a React project whose setup turns on neither, or that
-# has no linter at all". It doesn't say at which file, so both files that the setup is made of count.
+# The rule's text: "The fault, at low severity, is a React project whose setup turns on neither, or
+# that has no linter at all". Its place is the configuration: "The finding stands at the lint
+# configuration, or at `package.json` when there is none."
 [[case]]
 id = "counter-lint-without-the-hook-checks"
 rule = "UI-REACT-HOOKS-LINT-1"
@@ -17,7 +18,6 @@ highest_severity = "low"
 note = "The setup of the counter app is complete and readable. It turns on the general checks and the ones for TypeScript, and neither of the two for hooks."
 places = [
     { file = "cinder-bakehouse/apps/counter/eslint.config.js", marker = "import js from", span = 18 },
-    { file = "cinder-bakehouse/apps/counter/package.json", marker = "\"name\": \"@cinder/counter\"", span = 26 },
 ]
 twin = [
     { file = "cinder-bakehouse/apps/counter/eslint.config.js", marker = "plugins: { \"react-hooks\": reactHooks },", span = 5 },

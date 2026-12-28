@@ -2,7 +2,7 @@
 //! only (`acme-*`); every key is a fake.
 
 use super::*;
-use crate::arch_checker::{ViolationGrade, SEVERITY_HIGH};
+use crate::arch_checker::{ViolationGrade, SEVERITY_CRITICAL};
 
 fn check(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {
     let files: Vec<(String, String)> = pairs
@@ -35,7 +35,7 @@ fn a_client_component_with_the_flag_is_caught_on_the_flag_line() {
     assert_eq!(v[0].rule_id, RULE_BROWSER_PROVIDER_CALLS);
     assert_eq!(v[0].file, "web/src/components/ChatBox.tsx");
     assert_eq!(v[0].line, 5);
-    assert_eq!(v[0].severity, SEVERITY_HIGH);
+    assert_eq!(v[0].severity, SEVERITY_CRITICAL);
     assert_eq!(v[0].grade, ViolationGrade::Defect);
     assert!(
         v[0].message.contains("dangerouslyAllowBrowser"),

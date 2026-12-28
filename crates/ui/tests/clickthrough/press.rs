@@ -65,14 +65,24 @@ impl Stack {
         let call = |kind, at: (f64, f64)| {
             self.tab
                 .call_method(mouse_event(kind, at))
-                .unwrap_or_else(|e| panic!("the mouse event at {at:?} failed: {e}"));
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{}",
+                        self.with_chrome(format!("the mouse event at {at:?} failed: {e}"))
+                    )
+                });
         };
         self.tab
             .move_mouse_to_point(Point {
                 x: from.0,
                 y: from.1,
             })
-            .unwrap_or_else(|e| panic!("moving to {from:?} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("moving to {from:?} failed: {e}"))
+                )
+            });
         call(Input::DispatchMouseEventTypeOption::MousePressed, from);
         let steps = 8;
         for i in 1..=steps {
@@ -94,7 +104,9 @@ impl Stack {
         for _ in 0..POINTER_MOVES {
             self.tab
                 .move_mouse_to_point(Point { x: at.0, y: at.1 })
-                .map_err(|e| Unpressed::Refused(format!("moving to {what} failed: {e}")))?;
+                .map_err(|e| {
+                    Unpressed::Refused(self.with_chrome(format!("moving to {what} failed: {e}")))
+                })?;
             let now = self.aim(what, true, Some(at))?;
             if now != at {
                 at = now;
@@ -109,9 +121,9 @@ impl Stack {
                 Input::DispatchMouseEventTypeOption::MousePressed,
                 Input::DispatchMouseEventTypeOption::MouseReleased,
             ] {
-                self.tab
-                    .call_method(mouse_event(kind, at))
-                    .map_err(|e| Unpressed::Refused(format!("pressing {what} failed: {e}")))?;
+                self.tab.call_method(mouse_event(kind, at)).map_err(|e| {
+                    Unpressed::Refused(self.with_chrome(format!("pressing {what} failed: {e}")))
+                })?;
             }
             return Ok(self.press_verdict());
         }

@@ -28,10 +28,15 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use camerata_api_types::decisions::DecisionState;
+use camerata_api_types::review_view::SiteRow;
+use camerata_ui_core::tree::views::surface_of_row;
+use camerata_ui_core::triage::KindSurface;
 use headless_chrome::browser::tab::ModifierKey;
+use headless_chrome::browser::DEFAULT_ARGS;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Target::CreateTarget;
-use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
+use headless_chrome::{Browser, Tab};
 use serde_json::{json, Value};
 
 use crate::app_server::AppServer;
@@ -57,6 +62,9 @@ use wait::wait_on;
 #[path = "../common/browser_link.rs"]
 mod browser_link;
 use browser_link::BrowserLink;
+#[path = "../common/chrome_process.rs"]
+mod chrome_process;
+use chrome_process::ChromeProcess;
 
 /// The fixture the seed command loads.
 pub fn fixture_dir() -> PathBuf {
@@ -69,6 +77,11 @@ fn workspace_root() -> PathBuf {
 
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long Chrome may leave one evaluation without an answer. A page that is busy answers in
+/// seconds; one that is gone never does, and its call would wait for as long as Chrome serves the
+/// run ([`SharedChrome::start`]).
+const ANSWER_LIMIT: Duration = Duration::from_secs(120);
 
 /// How often a wait looks at its condition.
 const POLL: Duration = Duration::from_millis(40);
@@ -413,10 +426,11 @@ pub(crate) fn kill_9(pid: u32) {
 /// test last had a page in the old one. The watchdog kills every Chrome (and removes the scratch
 /// folder with their profiles) once this process is gone, on every exit path.
 pub(crate) struct SharedChrome {
+    /// Dropped (and so killed) first, before the connections to it.
+    process: ChromeProcess,
     browser: Browser,
     /// The browser-level connection that makes and disposes of each test's context.
     link: BrowserLink,
-    pid: Option<u32>,
     _watch: Killed,
 }
 
@@ -504,15 +518,16 @@ fn replace_chrome(dead: &Arc<SharedChrome>, why: &str) -> Arc<SharedChrome> {
     fresh
 }
 
-/// Say which Chrome went and which test had it, then stop it for good (its processes too).
+/// Say which Chrome went, how it is or how it ended, and which test had it, then stop it for good.
 fn report_dead(chrome: &SharedChrome, why: &str, last_user: &str, asking: &str) {
     say!(
-        "click-through: the run's Chrome (process {:?}) is not usable ({why}). The last test to \
-         open a page in it was `{last_user}`: if that test failed with a page that went away, \
-         Chrome died there. `{asking}` gets a new Chrome.",
-        chrome.pid
+        "click-through: the run's Chrome (process {}) is not usable ({why}); {}. The last test to \
+         open a page in it was `{last_user}`: if that test failed with a page that went away, it \
+         went there. `{asking}` gets a new Chrome.",
+        chrome.pid(),
+        chrome.process.state()
     );
-    chrome.stop();
+    chrome.process.stop();
 }
 
 impl SharedChrome {
@@ -529,30 +544,36 @@ impl SharedChrome {
         // The scratch folder is what the watchdog removes; Chrome's profile is inside it.
         let scratch = run_scratch();
         let profile = scratch.join(format!("chrome-{n}"));
-        let options = LaunchOptionsBuilder::default()
-            .path(Some(chrome))
-            .headless(true)
-            .window_size(Some(WINDOW))
-            .user_data_dir(Some(profile.clone()))
+        // not a Camerata binary: Chrome.
+        let mut command = Command::new(chrome);
+        command
+            // A free port of Chrome's own choice, which it says on its error output.
+            .arg("--remote-debugging-port=0")
+            .args(["--verbose", "--log-level=0", "--no-first-run"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(DEFAULT_ARGS)
             // No background traffic: Chrome's update, sync and safe-browsing calls go nowhere
             // from a test machine, and each refused one costs startup time and noise.
-            .args(QUIET_CHROME.iter().map(std::ffi::OsStr::new).collect())
-            // Tests wait on servers for minutes at a time and Chrome serves the whole run.
-            .idle_browser_timeout(Duration::from_secs(24 * 3600))
-            .build()
-            .expect("launch options");
+            .args(QUIET_CHROME)
+            .arg(format!("--window-size={},{}", WINDOW.0, WINDOW.1))
+            .args(["--headless", "--disable-gpu"]);
         // The scratch folder's watchdog has been up since the folder was made: if this process
         // dies before Chrome's own watchdog, the profile folder still names every Chrome to kill.
-        let browser = Browser::new(options).expect("Chrome starts");
-        let pid = browser.get_process_id();
-        let pids: Vec<u32> = pid.into_iter().collect();
-        let watch = watchdog("click-through-watchdog", &pids, scratch);
-        let link = BrowserLink::open(&browser.get_ws_url(), PATIENCE)
+        let process = ChromeProcess::start(&mut command, &scratch.join(format!("chrome-{n}.log")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let watch = watchdog("click-through-watchdog", &[process.id()], scratch);
+        let url = process
+            .wait_for_devtools(PATIENCE)
+            .unwrap_or_else(|e| panic!("{e}"));
+        // Tests wait on servers for minutes at a time and Chrome serves the whole run.
+        let browser = chrome_process::connect(&url, Duration::from_secs(24 * 3600))
+            .unwrap_or_else(|e| panic!("{e}; {}", process.state()));
+        let link = BrowserLink::open(&url, PATIENCE)
             .unwrap_or_else(|e| panic!("the shared Chrome's browser link: {e}"));
         Self {
+            process,
             browser,
             link,
-            pid,
             _watch: watch,
         }
     }
@@ -563,17 +584,19 @@ impl SharedChrome {
         self.link.contexts().map(|_| ())
     }
 
-    /// Kill this Chrome's main process (its helpers go with it or with the run's watchdog).
-    fn stop(&self) {
-        if let Some(pid) = self.pid {
-            kill_9(pid);
-        }
+    /// The process id of this run's Chrome: the same for every test.
+    pub(crate) fn pid(&self) -> u32 {
+        self.process.id()
     }
 
-    /// The process id of this run's Chrome: the same for every test.
+    /// Ask Chrome for its version over the connection the pages use ([`Self::alive`] asks over the
+    /// other one).
     #[allow(dead_code)]
-    pub(crate) fn pid(&self) -> Option<u32> {
-        self.pid
+    pub(crate) fn answers_the_pages_client(&self) -> Result<(), String> {
+        self.browser
+            .get_version()
+            .map(|_| ())
+            .map_err(|e| format!("{e}; {}", self.process.state()))
     }
 
     /// A tab in a browser context of its own. The context is disposed of when the guard drops.
@@ -716,13 +739,13 @@ impl Drop for Context {
 
 // ── Small helpers ─────────────────────────────────────────────────────────────────────────
 
-/// A free port on 127.0.0.1 (found by binding and letting go; the window for a race is tiny).
-pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+/// A port on 127.0.0.1 that is this test program's until it ends, also while no server listens on
+/// it: before the first one starts, and between a quit of the app and its next start.
+pub fn own_port() -> u16 {
+    let own = camerata_test_env::net::OwnAddress::take();
+    let port = own.addr().port();
+    std::mem::forget(own);
+    port
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -915,6 +938,7 @@ impl Proxy {
                 let answer_lost = hooks.answer_lost.clone();
                 let inflight_down = inflight_all.clone();
                 let away = away_all.clone();
+                let away_down = away_all.clone();
                 std::thread::spawn(move || {
                     pump_requests(
                         (client_up, upstream),
@@ -939,6 +963,8 @@ impl Proxy {
                         );
                         std::thread::sleep(wait);
                         if answer_lost.load(Ordering::SeqCst) {
+                            // Before the connection ends: the app asks again at once.
+                            away_down.store(true, Ordering::SeqCst);
                             break;
                         }
                         if waiting.swap(false, Ordering::SeqCst) {
@@ -1412,6 +1438,13 @@ const PROPOSE_RULES: &str = ".onboard-cta";
 #[allow(dead_code)]
 pub const PREFLIGHT_START: &str = "#preflight-start";
 
+/// JavaScript: a function that takes the name of a button above the results' table ("Queue") and
+/// answers with the number on it, 0 when there is no such button.
+#[allow(dead_code)]
+pub const TABLE_BUTTON_NUMBER: &str = r#"(button) => [...document.querySelectorAll('.kind-tab')]
+    .map(e => e.textContent.trim().match(/^([A-Za-z ]*[a-z])\s*([\d,]+)$/))
+    .filter(m => m && m[1] === button).map(m => parseInt(m[2].replace(/,/g, ''), 10))[0] || 0"#;
+
 /// A switched-off Start is `disabled`, or `aria-disabled` when it must still say why on focus.
 fn start_is_on_js() -> String {
     format!("!!document.querySelector('{PREFLIGHT_START}:not([aria-disabled]):not([disabled])')")
@@ -1496,12 +1529,22 @@ impl Stack {
     /// Close every open undo window: the undo clock jumps past the five seconds. Until a test calls
     /// this, no window closes, however slow the machine is.
     pub fn close_undo_windows(&self) {
+        self.move_undo_clock(10_000);
+    }
+
+    /// The time it takes to look at the row that has come up by itself: a decision key is for that
+    /// row now. The undo windows stay open.
+    pub fn look_at_the_next_row(&self) {
+        self.move_undo_clock(400);
+    }
+
+    fn move_undo_clock(&self, ms: u64) {
         let file = self._logs.path().join("undo-clock");
         let now: u64 = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0);
-        std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
+        std::fs::write(&file, (now + ms).to_string()).expect("the undo clock file");
     }
 
     /// Move the review timer's clocks forward by `ms` (#1544): to the timer, `ms` of time pass at
@@ -1602,7 +1645,9 @@ impl Stack {
     }
 
     /// Lose the ANSWER of the next write to a path that ends with `ending`: the server does it and
-    /// the connection ends before the app hears of it.
+    /// the connection ends before the app hears of it. The server is away from that moment until
+    /// [`Self::server_away`] brings it back: an app that could ask again would learn what became
+    /// of the write, and how soon it asks is not the test's to know.
     pub fn lose_answer(&self, ending: &str) {
         *self
             ._proxy
@@ -1929,8 +1974,7 @@ impl Stack {
     /// lane tabs, or the Projects home) and has settled (see [`Self::settle`]).
     fn load_page(&self) {
         let before = self.mark();
-        self.tab.navigate_to(&self.page).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
+        self.go_to(&self.page);
         self.install_helpers();
         match self.mount {
             Mount::Review => {
@@ -2068,6 +2112,28 @@ impl Stack {
             self.click(ENGINE_CHIP, "");
         }
         self.wait_reads("the Engine Check filter", &pressed, on);
+    }
+
+    /// Pick `slug` in the **Order** select over the table. It is drawn with the table, after the
+    /// rest of the results, so it is waited for: a pick before that is a pick of nothing, which a
+    /// person cannot make.
+    #[allow(dead_code)]
+    pub fn pick_order(&self, slug: &str) {
+        const SELECT: &str = "[data-control=\"review-order\"]";
+        self.wait_for(
+            "the Order select",
+            &format!("T.count({}) === 1", js_str(SELECT)),
+        );
+        let picked = self.js_bool(&format!(
+            "(() => {{ const s = document.querySelector({}); s.value = {}; \
+             s.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()",
+            js_str(SELECT),
+            js_str(slug)
+        ));
+        assert!(
+            picked,
+            "the Order select went away before {slug} was picked"
+        );
     }
 
     /// Open the review settings with the gear and wait for their fields.
@@ -2282,19 +2348,35 @@ impl Stack {
     /// awaited: the test waits on what it expects the page to show.
     pub fn load_page_with(&self, query: &str) {
         let url = format!("{}/?{query}", self.page.trim_end_matches('/'));
-        self.tab.navigate_to(&url).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
+        self.go_to(&url);
         self.install_helpers();
+    }
+
+    fn go_to(&self, url: &str) {
+        self.tab
+            .navigate_to(url)
+            .and_then(|tab| tab.wait_until_navigated())
+            .unwrap_or_else(|e| {
+                panic!("{}", self.with_chrome(format!("loading {url} failed: {e}")))
+            });
+    }
+
+    /// `failure`, and how the run's Chrome is or how it ended: for a call to the page that failed.
+    fn with_chrome(&self, failure: String) -> String {
+        format!(
+            "{failure}\nChrome: {}",
+            self._context.chrome.process.state()
+        )
     }
 
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
-        self.tab
-            .evaluate(HELPERS_JS, false)
-            .expect("the helpers install");
-        self.tab
-            .evaluate(PRESS_JS, false)
-            .expect("the press helpers install");
+        for (helpers, script) in [("helpers", HELPERS_JS), ("press helpers", PRESS_JS)] {
+            self.tab.evaluate(script, false).unwrap_or_else(|e| {
+                let failure = format!("installing the page's {helpers} failed: {e}");
+                panic!("{}", self.with_chrome(failure))
+            });
+        }
     }
 
     // ── Reaching the inspection (#1509) ──
@@ -2459,18 +2541,43 @@ impl Stack {
                 display_feature: None,
                 device_posture: None,
             })
-            .unwrap_or_else(|e| panic!("sizing the window to {width}x{height} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("sizing the window to {width}x{height} failed: {e}"))
+                )
+            });
         self.wait_for(
             &format!("the window to be {width}x{height}"),
             &format!("window.innerWidth === {width} && window.innerHeight === {height}"),
         );
     }
 
+    /// What `expr` comes to in the page. An error it throws there is not reported and reads as
+    /// `Null`: a script that has to have done something says so itself, and the test checks that
+    /// ([`Self::pick_order`]).
     pub fn js(&self, expr: &str) -> Value {
-        let obj = self
-            .tab
-            .evaluate(expr, true)
-            .unwrap_or_else(|e| panic!("JS failed: {e}\n{expr}"));
+        self.js_within(expr, ANSWER_LIMIT)
+    }
+
+    /// [`Self::js`], failing when the page has not answered within `limit`.
+    pub fn js_within(&self, expr: &str, limit: Duration) -> Value {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let (tab, asked) = (self.tab.clone(), expr.to_string());
+        std::thread::spawn(move || {
+            let _ = answer.send(tab.evaluate(&asked, true));
+        });
+        let obj = answered
+            .recv_timeout(limit)
+            .unwrap_or_else(|_| {
+                let answers = self._context.chrome.alive();
+                let limit = limit.as_secs();
+                let failure = format!(
+                    "the page never answered within {limit}s (Chrome itself: {answers:?}):\n{expr}"
+                );
+                panic!("{}", self.with_chrome(failure))
+            })
+            .unwrap_or_else(|e| panic!("{}", self.with_chrome(format!("JS failed: {e}\n{expr}"))));
         obj.value.unwrap_or(Value::Null)
     }
 
@@ -2722,7 +2829,8 @@ impl Stack {
                     let retry = text.contains("detached")
                         || text.contains("No node")
                         || text.contains("No element found");
-                    (format!("the marked element is gone: {text}"), retry)
+                    let gone = format!("the marked element is gone: {text}");
+                    (if retry { gone } else { self.with_chrome(gone) }, retry)
                 }
                 Ok(_) => {
                     if let Some(hook) = between.take() {
@@ -2795,9 +2903,12 @@ impl Stack {
 
     /// Press one key (a name from the US keyboard layout: `ArrowDown`, `Enter`, `a`, `Escape`).
     pub fn key(&self, key: &str) {
-        self.tab
-            .press_key(key)
-            .unwrap_or_else(|e| panic!("pressing {key} failed: {e}"));
+        self.tab.press_key(key).unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                self.with_chrome(format!("pressing {key} failed: {e}"))
+            )
+        });
     }
 
     /// A real mouse press at the page point (`x`, `y`), with no scroll-into-view wait and no
@@ -2807,14 +2918,24 @@ impl Stack {
     pub fn press_at(&self, x: f64, y: f64) {
         self.tab
             .click_point(headless_chrome::browser::tab::point::Point { x, y })
-            .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("pressing at ({x}, {y}) failed: {e}"))
+                )
+            });
     }
 
     /// Press a key with Control held.
     pub fn ctrl_key(&self, key: &str) {
         self.tab
             .press_key_with_modifiers(key, Some(&[ModifierKey::Ctrl]))
-            .unwrap_or_else(|e| panic!("pressing Ctrl+{key} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("pressing Ctrl+{key} failed: {e}"))
+                )
+            });
     }
 
     /// Focus the first element matching `selector` (that contains `text`) and type `value`
@@ -2824,9 +2945,12 @@ impl Stack {
             &format!("{selector} {text:?} to type into"),
             &format!("T.focus({}, {})", js_str(selector), js_str(text)),
         );
-        self.tab
-            .send_character(value)
-            .unwrap_or_else(|e| panic!("typing into {selector} failed: {e}"));
+        self.tab.send_character(value).unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                self.with_chrome(format!("typing into {selector} failed: {e}"))
+            )
+        });
     }
 
     // ── What the shell says ──
@@ -2855,12 +2979,61 @@ impl Stack {
             );
         }
         // And the server agrees with the screen: the strip is the server's counts, not a copy
-        // of a stale read.
-        let truth = Strip::of_server(&get_json(&format!("{}/review", self.api)));
+        // of a stale read. Over the one table it counts the table's rows, so what the server has
+        // under the other buttons (a convention) comes off.
+        let mut truth = Strip::of_server(&get_json(&format!("{}/review", self.api)));
+        if self.js_bool("T.count('.kind-switch') > 0") {
+            for state in self.states_under_other_buttons() {
+                truth.total -= 1;
+                *truth.bucket(&state) -= 1;
+            }
+        }
         assert_eq!(
             &truth, expected,
             "the server's counts disagree with the strip"
         );
+    }
+
+    /// The decision ("" for none) of every row the server has that is not under **Queue**.
+    fn states_under_other_buttons(&self) -> Vec<String> {
+        let tree = get_json(&format!("{}/review/tree", self.api));
+        let nodes = tree["nodes"].as_array().expect("the tree");
+        let areas = nodes.iter().filter_map(|n| n["id"].as_str());
+        let mut out = Vec::new();
+        for area in areas.filter(|id| id.starts_with("cat:")) {
+            let mut after = String::new();
+            let mut next = Some(String::new());
+            while next.is_some() {
+                let page = get_json(&format!(
+                    "{}/review/sites?node={area}&limit=500{after}",
+                    self.api
+                ));
+                next = page["next_cursor"].as_str().map(str::to_string);
+                if let Some(cursor) = &next {
+                    let hex: String = cursor.bytes().map(|b| format!("%{b:02X}")).collect();
+                    after = format!("&cursor={hex}");
+                }
+                let rows: Vec<SiteRow> =
+                    serde_json::from_value(page["rows"].clone()).expect("the area's rows");
+                out.extend(
+                    rows.iter()
+                        .filter(|r| r.thrown_out_reason.is_none())
+                        .filter(|r| surface_of_row(r) != KindSurface::Queue)
+                        .map(|r| match r.decision.as_ref().map(|d| &d.state) {
+                            None | Some(DecisionState::EngineRestored) => "",
+                            Some(DecisionState::Confirmed) => "confirmed",
+                            Some(DecisionState::Ignored) => "ignored",
+                            Some(DecisionState::FalsePositive) => "false_positive",
+                            Some(DecisionState::TechDebtNow | DecisionState::TechDebtLater) => {
+                                "tech_debt_later"
+                            }
+                            Some(DecisionState::MergedInto(_)) => "merged",
+                        })
+                        .map(str::to_string),
+                );
+            }
+        }
+        out
     }
 
     /// Take the server away from the app, or bring it back. The test's own reads still reach it.
@@ -3143,7 +3316,7 @@ fn start_server_process(
         .join()
         .expect("the tooling folder is seeded");
     }
-    let server_port = free_port();
+    let server_port = own_port();
     let server_log = File::create(logs.path().join("server.log")).expect("a log file");
     let server_child = Command::new(server_bin)
         .env("CAMERATA_OFFLINE", "1")
@@ -3435,11 +3608,17 @@ window.T = {
   verdict: () => window.T.pressed ? 'landed'
     : window.T.blocked ? 'blocked:' + window.T.blocked
     : (window.T.lastVerdict || 'none'),
+  // Scroll to `e` as a person does. The app keeps an opened review at its table until the person
+  // does something: a scroll by script alone is taken back, under the press that follows it.
+  bring: (e) => {
+    e.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    e.scrollIntoView({ block: 'center' });
+  },
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     // A reviewer's press lands in a region that already has focus (they tabbed in or clicked
     // before). Give the region focus first, so the page does not re-draw between the press and
@@ -3456,7 +3635,7 @@ window.T = {
     const e = [...document.querySelectorAll(sel)].find(
       (x) => (x.textContent || '').trim() === text);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     return true;
   },
@@ -3466,7 +3645,7 @@ window.T = {
     const r = window.T.find(row, text);
     const e = r && r.querySelector(inner);
     if (!e) return false;
-    e.scrollIntoView({ block: 'center' });
+    window.T.bring(e);
     window.T.arm(e);
     const region = e.closest('[tabindex]');
     if (region && document.activeElement !== region) region.focus();

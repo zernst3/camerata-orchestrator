@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-RULES-OWNERSHIP-1"
 
-# The rule's text: "It is high when private data or other people's content can be taken over this way,
-# and medium otherwise." A repair holds a phone number and says who has the key to the flat.
+# The rule's text: "It is high, and medium only when the document holds nothing private, nothing that
+# somebody wrote or paid for and no right, such as a vote or a place in a shared list." A repair holds
+# a phone number, a text and who has the key to the flat.
 [[case]]
 id = "repair-taken-over"
 rule = "FIREBASE-RULES-OWNERSHIP-1"

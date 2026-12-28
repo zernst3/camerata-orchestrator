@@ -345,6 +345,10 @@ fn finish(mut found: Vec<String>) -> Vec<String> {
     found
 }
 
+/// What stands before and after the list of manifests in [`manifests_sentence`].
+pub(crate) const MANIFESTS_LIST_LEAD: &str = " (no lockfile): ";
+pub(crate) const MANIFESTS_LIST_END: &str = ". osv-scanner reads lockfiles";
+
 /// The sentence for [`crate::dep_audit::MANIFESTS_UNAUDITED`], or `None` when nothing is left
 /// out. Names the first [`NAMED_LIMIT`] manifests and counts the rest.
 pub fn manifests_sentence(manifests: &[String]) -> Option<String> {
@@ -362,8 +366,8 @@ pub fn manifests_sentence(manifests: &[String]) -> Option<String> {
         list.push_str(&format!(" and {more} more"));
     }
     Some(format!(
-        "{} (no lockfile): {list}. osv-scanner reads lockfiles, so the packages these declare \
-         were not checked for known vulnerabilities.",
+        "{}{MANIFESTS_LIST_LEAD}{list}{MANIFESTS_LIST_END}, so the packages these declare were \
+         not checked for known vulnerabilities.",
         crate::dep_audit::MANIFESTS_UNAUDITED
     ))
 }

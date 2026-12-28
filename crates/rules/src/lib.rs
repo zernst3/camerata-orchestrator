@@ -743,6 +743,10 @@ struct RuleToml {
     /// applies.
     #[serde(default)]
     deviation_ceiling: Option<String>,
+    /// `note_only = true`: the rule never reports a fault, it only notes which way the app does
+    /// it. See [`Rule::note_only`].
+    #[serde(default)]
+    note_only: bool,
     /// W32 (report credibility): external vulnerability-taxonomy codes this rule maps to, e.g.
     /// `cwe = ["CWE-89"]`. Lets a finding print a recognised anchor the client's own security
     /// team already tracks. Sourced from the rule's `[[sources]]` where they already cite a CWE
@@ -1204,6 +1208,14 @@ pub struct Rule {
     /// whose kind is `Deviation` — defects under the same rule are untouched by this field.
     /// Same free-form lowercase severity vocabulary as `max_severity`, for the same reason.
     pub deviation_ceiling: Option<String>,
+    /// This rule never reports a fault: it only notes which of its ways the app uses. The one
+    /// mark every reader of that decision goes by (the text the inspecting model is given, the
+    /// departures the engine makes on its own, the screens), so a further rule of this sort needs
+    /// this line in its file and no code. Only a [`RuleKind::Decision`] may carry it, see
+    /// [`rules_with_invalid_note_only`]. A real fault that is filed under such a rule is moved to
+    /// an id of its own, never dropped (`camerata_server::note_only`).
+    #[serde(default)]
+    pub note_only: bool,
     /// W32 (report credibility): external vulnerability-taxonomy codes, e.g. `["CWE-89"]`. A
     /// finding renders these as a recognised anchor beside the headline. Empty for most rules;
     /// authored on security rules, sourced from their `[[sources]]` CWE citations.
@@ -1657,6 +1669,7 @@ pub fn bare_rule(id: &str, domain: &str) -> Rule {
         max_severity: None,
         min_severity: None,
         deviation_ceiling: None,
+        note_only: false,
         cwe: Vec::new(),
         asvs: Vec::new(),
         superseded_since: None,
@@ -1723,6 +1736,7 @@ pub fn ruleset_with_unauthored_rule(rule_id: &str) -> RuleSet {
         max_severity: None,
         min_severity: None,
         deviation_ceiling: None,
+        note_only: false,
         cwe: Vec::new(),
         asvs: Vec::new(),
         superseded_since: None,
@@ -2002,6 +2016,7 @@ async fn load_one(path: &Path, corpus_dir: &Path) -> Result<Rule, RulesError> {
         max_severity: raw.max_severity.filter(|s| !s.trim().is_empty()),
         min_severity: raw.min_severity.filter(|s| !s.trim().is_empty()),
         deviation_ceiling: raw.deviation_ceiling.filter(|s| !s.trim().is_empty()),
+        note_only: raw.note_only,
         cwe: raw.cwe,
         asvs: raw.asvs,
         superseded_since: raw.superseded_since.filter(|s| !s.trim().is_empty()),
@@ -2401,6 +2416,7 @@ const RULE_LEVEL_FIELDS: &[&str] = &[
     "max_severity",
     "min_severity",
     "deviation_ceiling",
+    "note_only",
     // W32 (report credibility): external-taxonomy + supersession metadata.
     "cwe",
     "asvs",
@@ -2896,6 +2912,27 @@ pub fn rules_with_invalid_severity_ceiling(set: &RuleSet) -> Vec<String> {
                     r.max_severity.as_deref().unwrap_or_default(),
                 ));
             }
+        }
+    }
+    offenders.sort();
+    offenders
+}
+
+/// Every rule in `set` marked [`Rule::note_only`] whose other fields say that it reports faults
+/// after all, as `"<id>: <reason>"`. Sorted for stable output. A note-only rule is a plain choice:
+/// it has at least two ways, none of them a marked fault, and no severity floor.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn rules_with_invalid_note_only(set: &RuleSet) -> Vec<String> {
+    let mut offenders = Vec::new();
+    for r in set.iter().filter(|r| r.note_only) {
+        if r.kind != Some(RuleKind::Decision) {
+            offenders.push(format!("{}: only a `decision` can be note only", r.id.0));
+        }
+        if r.options.iter().any(|o| o.violates) {
+            offenders.push(format!("{}: one of its options is a marked fault", r.id.0));
+        }
+        if r.min_severity.is_some() {
+            offenders.push(format!("{}: it has a severity floor", r.id.0));
         }
     }
     offenders.sort();
@@ -3584,6 +3621,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
             cwe: Vec::new(),
             asvs: Vec::new(),
             superseded_since: None,
@@ -3693,6 +3731,7 @@ mod tests {
             max_severity: raw.max_severity.filter(|s| !s.trim().is_empty()),
             min_severity: raw.min_severity.filter(|s| !s.trim().is_empty()),
             deviation_ceiling: raw.deviation_ceiling.filter(|s| !s.trim().is_empty()),
+            note_only: raw.note_only,
             cwe: raw.cwe,
             asvs: raw.asvs,
             superseded_since: raw.superseded_since.filter(|s| !s.trim().is_empty()),
@@ -5643,13 +5682,13 @@ mod tests {
         assert_ids_unique_in_corpus(&set, &["SEC-NO-SENSITIVE-DATA-IN-LOGS-1"]);
     }
 
-    /// Camerata capability: under-logging / observability thoroughness (SEMANTIC, CAPPED
-    /// LOW). Three narrowly-scoped corpus rules — a swallowed error with no logging,
-    /// inconsistent unstructured logging alongside an adopted structured logger, and missing
-    /// correlation/request id propagation. Well-formedness only; the structural LOW-severity
-    /// cap and action-bucket exclusion are exercised by `camerata_server::ai_audit`'s and
-    /// `camerata_server::report_export`'s own test suites (that cap is implemented in the
-    /// server crate, not here — this crate only owns the corpus data).
+    /// Camerata capability: under-logging / observability thoroughness (SEMANTIC). Two rules on
+    /// how an app logs (unstructured logging alongside an adopted structured logger, a request id
+    /// that gets lost) are capped at low, and one on a swallowed error goes up to medium.
+    /// Well-formedness only; the cap and the exclusion from the action buckets of the two rules on
+    /// logging are exercised by `camerata_server::ai_audit`'s and
+    /// `camerata_server::report_export`'s own test suites (that cap is implemented in the server
+    /// crate, not here: this crate only owns the corpus data).
     #[tokio::test]
     async fn observability_convention_rules_are_well_formed_and_reachable() {
         let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
@@ -6370,20 +6409,22 @@ mod tests {
             ),
             // Sounds like ARCH-SERVICE-DI-1. All three options inject something through the
             // constructor; the axis is whether config arrives as a typed startup-validated POCO
-            // or as string-keyed reads. Matches W9's PYTHON-FASTAPI-DI-SESSION-1 reasoning.
+            // or as string-keyed reads. W9 reasoned the same way on PYTHON-FASTAPI-DI-SESSION-1.
             (
                 "CSHARP-ASPNETCORE-OPTIONS-PATTERN-1",
                 "config typing, not DI posture",
             ),
             // Sounds like ARCH-REPO-RETURNS-DOMAIN-1. Its directive and `why` are about the API
             // serialization boundary ("forces every API response through an explicit DTO plus
-            // mapper"), which is ARCH-API-DTOS-1's axis — and that spine rule has no ceiling.
+            // mapper"), which is ARCH-API-DTOS-1's axis, not a spine concept.
             (
                 "RUST-ENTITIES-2",
                 "HTTP/serialization boundary, not the repository boundary",
             ),
             // Same reason, and this is W8-Q2's ruling preserved: both of these guard the HTTP
-            // boundary, so they mirror ARCH-API-DTOS-1, which carries no ceiling.
+            // boundary, so they mirror ARCH-API-DTOS-1. Its ceiling comes from its own text (see the
+            // test below). These two need none: the first names no severity, and the second is a
+            // defect rule, whose findings never count as a departure.
             (
                 "JAVA-SPRING-DTO-BOUNDARY-1",
                 "HTTP boundary, not the repository boundary",
@@ -6405,15 +6446,14 @@ mod tests {
                 "JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1",
                 "component decomposition, not the data-access boundary",
             ),
-            // W9's two rulings, preserved. `default = false` on the C# one: it authors no
-            // default position, and BOTH its legitimate options already require layering.
+            // W9's ruling, preserved. `default = false`: it authors no default position, and BOTH
+            // its legitimate options already require layering. (W9's second ruling was on
+            // PYTHON-FASTAPI-DI-SESSION-1, which is about a resource's lifecycle and mirrors no
+            // spine rule either. It left this list with the owner's decision of December 25, 2026:
+            // its own text rates a session that requests share high, see the test below.)
             (
                 "CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1",
                 "routing style, not layering",
-            ),
-            (
-                "PYTHON-FASTAPI-DI-SESSION-1",
-                "resource lifecycle, not DI posture",
             ),
             // W8-Q2's ruling, preserved: these decide WHERE authorization is declared, while
             // ARCH-FETCH-THEN-AUTHORIZE-1 decides its ORDER relative to the fetch. An
@@ -6427,14 +6467,9 @@ mod tests {
                 "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1",
                 "where authz is declared, not fetch/authz order",
             ),
-            (
-                "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
-                "where authn is declared, not fetch/authz order",
-            ),
-            (
-                "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
-                "where authn is declared, not fetch/authz order",
-            ),
+            // JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1 and PYTHON-FASTAPI-AUTH-DEPENDENCY-1 mirror no
+            // spine rule for the same reason. They left this list with the owner's decision of
+            // December 26, 2026: their own texts name critical, see the test below.
             (
                 "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
                 "where authn is declared, not fetch/authz order",
@@ -6455,6 +6490,64 @@ mod tests {
                  {why_not}; a ceiling here means a later round matched by name or vibe instead \
                  of by the axis the rule actually decides"
             );
+        }
+
+        // The same near-miss (where authn is declared, not fetch/authz order), so these two inherit
+        // nothing either. Their ceiling comes from their own text, which calls private data that is
+        // open without a login critical (owner decision of 2026-12-26). The spine rules' "high" here
+        // would mean that somebody took them for mirrors.
+        for id in [
+            "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
+            "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
+        ] {
+            assert_eq!(
+                ceiling(id).as_deref(),
+                Some("critical"),
+                "{id} is no mirror; its ceiling is the highest severity its own text names"
+            );
+        }
+    }
+
+    /// A rule that mirrors no spine rule can still name high itself: requests that share one
+    /// database session save and undo each other's changes. Without its own ceiling such a row, once
+    /// it counts as a departure from the usual way, was cut to medium.
+    #[tokio::test]
+    async fn a_shared_database_session_can_be_high_as_its_text_says() {
+        let set = load_corpus(&corpus_path()).await.expect("corpus loads");
+        let rule = set
+            .get_by_id("PYTHON-FASTAPI-DI-SESSION-1")
+            .expect("the rule is in the library");
+        assert!(rule.options.iter().any(|o| o
+            .directive
+            .contains("It is high when requests share one session")));
+        assert_eq!(rule.deviation_ceiling.as_deref(), Some("high"));
+    }
+
+    /// The owner's decision of December 26, 2026: these rules mirror no spine rule. Their own text
+    /// names the severity, and a departure from the app's usual way can reach it.
+    #[tokio::test]
+    async fn twelve_rules_can_reach_the_severity_of_their_text_as_a_departure() {
+        let set = load_corpus(&corpus_path()).await.expect("corpus loads");
+        for (id, highest) in [
+            ("ARCH-API-DTOS-1", "high"),
+            ("ARCH-DESTRUCTIVE-MIGRATION-1", "high"),
+            ("ARCH-FILTER-IN-DATABASE-1", "high"),
+            ("ARCH-STATUS-TRANSITION-1", "high"),
+            ("ARCH-WEBHOOK-EVENT-DEDUP-1", "high"),
+            ("ARCH-WORKFLOW-ONE-PATH-1", "high"),
+            ("CICD-PRIVILEGED-DEPLOY-GATE-1", "high"),
+            ("JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1", "high"),
+            ("JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1", "critical"),
+            ("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1", "critical"),
+            ("PYTHON-FASTAPI-AUTH-DEPENDENCY-1", "critical"),
+            ("PYTHON-NO-BARE-EXCEPT-1", "high"),
+        ] {
+            let rule = set.get_by_id(id).expect("the rule is in the library");
+            assert!(
+                rule.options.iter().any(|o| o.directive.contains(highest)),
+                "{id}: the text names {highest}"
+            );
+            assert_eq!(rule.deviation_ceiling.as_deref(), Some(highest), "{id}");
         }
     }
 

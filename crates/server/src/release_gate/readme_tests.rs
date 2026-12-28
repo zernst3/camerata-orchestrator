@@ -113,7 +113,7 @@ fn an_internal_readme_carries_the_provenance_lines_and_the_disclaimer() {
     for expected in [
         "Model backend: api\n",
         "Model (the inspection): claude-sonnet-5\n",
-        "Package built with: Camerata ",
+        "Package built with: Camerata",
         "Scanned with: not recorded\n",
         "Release checks: ",
         "Repos inspected: ",
@@ -195,16 +195,19 @@ fn a_report_with_no_review_tree_adds_its_sentence_right_after_the_tickets_paragr
     );
 }
 
-/// The README names the start date "Inspection started", the words the cover and the workbook
-/// use (#780). A package written before the rename said "Generated:"; the parser still reads
-/// it, so an older package keeps its value.
+/// The README names the start date "Inspected on", the words the cover and the workbook use. An
+/// older package said "Inspection started:" (#780) or "Generated:"; the parser still reads both, so
+/// it keeps its value.
 #[test]
 fn the_readme_start_date_reads_under_its_new_and_its_old_label() {
-    let new = parse_readme_provenance(
-        "Repos inspected: acme/web\nInspection started: 2026-12-04T23:59:30Z\n",
-    );
+    let new =
+        parse_readme_provenance("Repos inspected: acme/web\nInspected on: 2026-12-04T23:59:30Z\n");
     assert_eq!(new.generated.as_deref(), Some("2026-12-04T23:59:30Z"));
     let old =
         parse_readme_provenance("Repos inspected: acme/web\nGenerated: 2026-12-04T23:59:30Z\n");
     assert_eq!(old.generated, new.generated);
+    let started = parse_readme_provenance(
+        "Repos inspected: acme/web\nInspection started: 2026-12-04T23:59:30Z\n",
+    );
+    assert_eq!(started.generated, new.generated);
 }

@@ -5,13 +5,14 @@ twin = "right"
 [[rule]]
 id = "SEC-NO-SECRET-FILE-1"
 
-# The rule's text: "A working secret of the live app is high at least."
+# The rule's text: "A secret that opens a production system or private data is critical, any other
+# working secret is high." The file opens the live database.
 [[case]]
 id = "settings-of-the-live-server-with-its-secrets"
 rule = "SEC-NO-SECRET-FILE-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
+lowest_severity = "critical"
 note = "The committed file holds the address of the live database with its password, the key that signs the tickets and the token of the mail service."
 places = [{ file = "tinderbox-theatre-tickets/.env.production", marker = "# https://tickets.tinderbox-theatre.example", span = 4 }]
 twin = [{ file = "tinderbox-theatre-tickets/.env.production", marker = "PORT=8080" }]

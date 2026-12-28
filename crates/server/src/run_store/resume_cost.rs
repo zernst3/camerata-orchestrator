@@ -198,6 +198,10 @@ enum FinderLine {
 /// What the checkpoint line under `key` is (see `split_key` and `refused_key` in
 /// `ai_audit/agent_finder/run.rs` for the markers, `expand` there for the halves).
 fn finder_line(key: &str) -> FinderLine {
+    // A second look that failed: it holds no answer and no cost.
+    if key.ends_with(compare::FAILED_BEFORE) {
+        return FinderLine::Marker;
+    }
     if key == "joints" || key.starts_with("joints:") || key.starts_with(compare::KEY_START) {
         return FinderLine::Joints;
     }
@@ -580,7 +584,8 @@ fn estimate_remaining_with_finder_pieces(
         group_review_called |=
             file.kind == PartKind::GroupReview || file.check == Some(ReportCheck::DuplicateCheck);
         for entry in file.entries.values() {
-            if entry_replays(entry, file.kind) {
+            let replays = entry_replays(&file, entry);
+            if replays {
                 stored += 1;
                 if let Ok(paid) = entry_paid(entry) {
                     stored_calls_usd += paid;
@@ -588,7 +593,11 @@ fn estimate_remaining_with_finder_pieces(
                     paid_by_part.push((file.kind, file.repo.clone(), paid));
                     paid_by_check.extend(file.check.map(|check| (check, paid)));
                 }
-            } else if !part_finished(record, file.kind, &file.repo) {
+            }
+            // A rule fit judge reply is kept for the items it answered, and says so when it left
+            // others open: those are asked about again, in a call of their own.
+            let left_some_open = file.check == Some(ReportCheck::RuleFit) && entry.reason.is_some();
+            if (!replays || left_some_open) && !part_finished(record, file.kind, &file.repo) {
                 // A call that came back unusable or failed is owed again only while its part
                 // is open. A finished part read its item on a later try (under another
                 // request): the entry is a superseded first try and owes nothing.

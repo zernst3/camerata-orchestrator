@@ -171,6 +171,20 @@ fn a_field_added_by_a_newer_build_reads_from_a_snapshot_without_it() {
     assert_eq!(camerata_rules::corpus_version(&back), digest);
 }
 
+/// The rules kept with an inspection from before `note_only` read back with the digest the run
+/// recorded, so an older inspection can still be opened, decided and exported.
+#[test]
+fn a_snapshot_from_before_the_note_only_mark_still_reads() {
+    let (digest, bytes) = encode(&rules());
+    let mut value: Value = serde_json::from_slice(&bytes).expect("json");
+    for rule in value["rules"].as_array_mut().expect("rules") {
+        let gone = rule.as_object_mut().expect("a rule").remove("note_only");
+        assert_eq!(gone, Some(Value::Bool(false)));
+    }
+    let back = decode(&serde_json::to_vec(&value).expect("json"), &digest).expect("it reads");
+    assert!(back.iter().all(|r| !r.note_only));
+}
+
 #[test]
 fn a_file_name_is_made_only_from_a_sha256_digest() {
     let digest = format!("sha256:{}", "ab".repeat(32));
@@ -261,6 +275,7 @@ fn new_run(
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey {

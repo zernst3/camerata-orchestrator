@@ -112,9 +112,8 @@ impl Wired {
 }
 
 async fn pump(vdom: &mut VirtualDom, w: &mut Wired, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+    while turns.next(vdom).await {
         w.take(&vdom.render_immediate_to_vec());
     }
 }
@@ -200,6 +199,9 @@ async fn continue_on_a_draft_that_got_its_review_back_lands_on_the_restored_revi
 
     w.click(&vdom, "continue-onboarding");
     pump(&mut vdom, &mut w, 1_500).await;
+    // No inspection of this project is complete, so the page opens at its top.
+    let at_table = vdom.in_scope(ScopeId::APP, || *super::tree::OPEN_AT_TABLE.peek());
+    assert!(!at_table);
 
     let html = dioxus_ssr::render(&vdom);
     assert!(

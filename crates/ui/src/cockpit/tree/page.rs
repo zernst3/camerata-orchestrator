@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{QueueView, SiteRow};
-use camerata_ui::review_io::{ReviewApi, ReviewWrites, WaitingDecisions};
-use camerata_ui::review_source::{ReviewSource, ReviewSourceError};
+use camerata_ui::review_io::{ReviewApi, ReviewWrites};
+use camerata_ui::review_source::ReviewSourceError;
 use camerata_ui_core::latest_read::LatestReads;
-use camerata_ui_core::tree::state::{TreeIndex, TreeState};
+use camerata_ui_core::tree::state::TreeState;
 use camerata_ui_core::tree::views::Chip;
 use dioxus::prelude::*;
 
@@ -55,23 +55,17 @@ pub(super) fn use_sample(
     sample
 }
 
-/// The Engine Check filter as the toolbar draws it: its number is the rows of the sample the
-/// table is over, and the engine's own number until the rows are read.
+/// The Engine Check filter as the toolbar draws it: its number is the rows of the sample it shows
+/// under the other filters that are on, and the engine's own number until the rows are read.
 pub(super) fn engine_chip(
     page: Option<ReviewPage>,
     sample: &Sample,
     state: &TreeState,
 ) -> Option<EngineChip> {
     let drawn = (*page?.sampled.read())?;
-    let count = match sample {
-        Some(keys) => state
-            .loaded
-            .values()
-            .flat_map(|l| l.rows.iter())
-            .filter(|r| state.view.is_over(r) && keys.contains(&r.site_key))
-            .count(),
-        None => drawn,
-    };
+    let count = sample.as_ref().map_or(drawn, |keys| {
+        camerata_ui_core::tree::facets::engine_check_rows(state, keys)
+    });
     Some(EngineChip {
         on: state.view.engine_check.is_some(),
         count,
@@ -119,8 +113,12 @@ pub(super) fn use_escalation(
 }
 
 /// Sends the two scroll offsets of the table (its own box's and the page's) whenever they rest,
-/// for as long as the table is on the page. The first line it gets back is where to scroll to: the
-/// rows are drawn after the table mounts, so it tries until the box is long enough and stays so.
+/// for as long as the table is on the page. It starts by scrolling to `__FROM__`: the rows are drawn
+/// after the table mounts, so it tries until the box is long enough and stays so.
+///
+/// The place is in the script and is not sent to it. `dioxus.recv()` of the liveview build looks for
+/// its message once, 50 ms after it is asked, and never stops looking: one that is later than that
+/// freezes the page for good.
 const SCROLL_JS: &str = r#"
 const REGION = '__REGION__';
 const inner = () => {
@@ -132,7 +130,7 @@ const inner = () => {
   }
   return null;
 };
-const [top, page] = await dioxus.recv();
+const [top, page] = __FROM__;
 // The page can be a moment behind the app that asks: the table's box is waited for.
 for (let i = 0; i < 100 && !document.getElementById(REGION); i += 1) await new Promise(r => setTimeout(r, 50));
 const outer = () => {
@@ -183,10 +181,10 @@ pub(super) fn use_kept_scroll(mut scroll: Signal<(f64, f64)>, drawn: Memo<bool>)
         }
         let from = *scroll.peek();
         spawn(async move {
-            let mut eval = dioxus::document::eval(&SCROLL_JS.replace("__REGION__", TREE_REGION_ID));
-            if eval.send([from.0, from.1]).is_err() {
-                return;
-            }
+            let script = SCROLL_JS
+                .replace("__REGION__", TREE_REGION_ID)
+                .replace("__FROM__", &format!("[{}, {}]", from.0, from.1));
+            let mut eval = dioxus::document::eval(&script);
             while let Ok(at) = eval.recv::<(f64, f64)>().await {
                 scroll.set(at);
             }
@@ -194,51 +192,21 @@ pub(super) fn use_kept_scroll(mut scroll: Signal<(f64, f64)>, drawn: Memo<bool>)
     });
 }
 
-/// How many live records of one row are taken back at most: a row decided again and again keeps
-/// every record it had.
-const RECORDS_AT_MOST: usize = 50;
-
 /// Move a decided row back to Unresolved: take back the record that decides it, and every earlier
-/// record that would decide it again once that one is gone. A record a group decision wrote on the
-/// row is taken back on this row only. Nothing is deleted: the records stay, marked.
+/// record that would decide it again once that one is gone, in one write. A record a group decision
+/// wrote on the row is taken back on this row only. Nothing is deleted: the records stay, marked.
 ///
-/// A decision that `waiting` still has is dropped there. An undo the server does not answer waits
-/// there too, and takes back what is on the row when it is sent.
+/// When the row was decided elsewhere since the table drew it, that decision stays and the answer
+/// says so (#1713).
 ///
 /// `Ok` holds how many records were taken back.
 pub(crate) async fn back_to_unresolved(
-    reads: &dyn ReviewSource,
     writes: &dyn ReviewWrites,
-    waiting: Option<&dyn WaitingDecisions>,
-    index: &TreeIndex,
     row: &SiteRow,
 ) -> Result<usize, ReviewSourceError> {
-    let waits = |key: &str| waiting.filter(|w| w.rows().rows.contains_key(key));
-    if let Some(waiting) = waits(&row.site_key) {
-        waiting.unresolve(&row.site_key);
-        return Ok(1);
-    }
-    let mut now = row.decision.clone();
-    let mut done = 0;
-    let mut last = None;
-    while let Some(decision) = now {
-        if last.as_ref() == Some(&decision.id) || done == RECORDS_AT_MOST {
-            return Err(ReviewSourceError::refused(format!(
-                "The decision on {}:{} could not be taken back. Read the page again and retry.",
-                row.path, row.line
-            )));
-        }
-        writes.revoke_decision(&decision.id).await?;
-        done += 1;
-        last = Some(decision.id);
-        if waits(&row.site_key).is_some() {
-            break;
-        }
-        let node = row.group_path.last().cloned().unwrap_or_default();
-        now = super::locate_site_row(reads, index, &node, &row.rule_id, &row.site_key)
-            .await
-            .map_err(ReviewSourceError::refused)?
-            .and_then(|r| r.decision);
-    }
-    Ok(done)
+    let Some(decision) = &row.decision else {
+        return Ok(0);
+    };
+    let done = writes.revoke_row(&decision.id).await?;
+    Ok(done.revoked.len())
 }

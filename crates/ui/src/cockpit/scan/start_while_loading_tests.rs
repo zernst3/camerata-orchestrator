@@ -485,6 +485,28 @@ async fn a_button_pressed_right_after_a_tick_sends_that_tick() {
     );
 }
 
+/// A tick and a change of repository in one go, with no redraw between them: the table with the tick
+/// goes away before the step that keeps its ticks has run. The tick is sent all the same.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_tick_made_right_before_another_repository_is_shown_is_kept() {
+    let server = server(no_draft(), no_decisions()).await;
+    let gated = Gated::new(&server, DRAFT).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &gated.base);
+    let mut screen = opened(two_repos, &gated).await;
+    screen.click_row_box("R-1");
+    screen.click_row_box("R-2");
+    screen.pick_from("me/api", "me/web");
+    until(&mut screen, "the other repository's rules", |s| {
+        s.html().contains("Expand all groups")
+    })
+    .await;
+    assert_eq!(
+        press(Button::Start, &mut screen, &server).await,
+        ["R-2", "R-4"]
+    );
+}
+
 /// Two repositories: the ticks changed in the first are kept when the second is shown, all before
 /// the read ends, and Start sends each repository its own.
 #[tokio::test(flavor = "current_thread")]

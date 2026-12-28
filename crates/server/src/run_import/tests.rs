@@ -1502,6 +1502,7 @@ fn a_standards_ruling_whose_option_is_gone_refuses_the_reimport() {
         .record_standard(
             &app.project_id,
             &camerata_api_types::decisions::PostStandardReq {
+                seen_ruling: None,
                 repo: REPO.to_string(),
                 rule_id: "SEC-CONV-1".to_string(),
                 choice: camerata_api_types::decisions::StandardChoice::Accept {
@@ -1867,6 +1868,7 @@ fn report_with_rule_fit() -> (ScanReport, crate::rule_fit::RuleFitBlock) {
         invented_id: "AI-RAW-SQL-CONCAT".to_string(),
         outcome: FitOutcome::Fit,
         rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+        proposed: String::new(),
         reason: "invented id AI-RAW-SQL-CONCAT matches library rule SEC-NO-RAW-SQL-CONCAT-1"
             .to_string(),
         by: FitBy::Engine,
@@ -1877,6 +1879,7 @@ fn report_with_rule_fit() -> (ScanReport, crate::rule_fit::RuleFitBlock) {
         invented_id: "AI-PAGINATION-ABSENT".to_string(),
         outcome: FitOutcome::NoFit,
         rule_id: String::new(),
+        proposed: String::new(),
         reason: "no listed rule is about this".to_string(),
         by: FitBy::Model,
         model: "claude-sonnet-5-5".to_string(),

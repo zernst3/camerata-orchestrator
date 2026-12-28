@@ -153,10 +153,13 @@ pub(crate) fn asserted_rank(f: &Finding) -> u8 {
 ///   make different statements (a fact the checker stands behind, and one it only flags for a
 ///   human), and fusing them either hides the asserted defect beneath a held primary or
 ///   launders the held one into an assertion. Firebase review, 2026-10-25 (owner call: an
-///   asserted finding is never fused into, or ranked beneath, a held row);
+///   asserted finding is never fused into, or ranked beneath, a held row). The one exception is the
+///   engine's own row about a place that is always wrong: it only asks because nobody looked at the
+///   place, so it gives way to an asserted row of the same rule on the same line, which stays
+///   asserted ([`crate::conventions::gives_way_to`]);
 /// - two actionable rows (Defect/Deviation/legacy-unspecified) otherwise merge exactly as before.
 pub(crate) fn kinds_merge_compatible(a: &Finding, b: &Finding) -> bool {
-    if is_held_row(a) != is_held_row(b) {
+    if is_held_row(a) != is_held_row(b) && !crate::conventions::gives_way_to(a, b) {
         return false;
     }
     let a_informational = kind_actionability_rank(a) == 0;
@@ -331,12 +334,16 @@ pub(super) fn snippet_holds_real_secret(snippet: &str) -> bool {
 
 /// Whether `f` is a secret row about a placeholder: a secret rule whose row cites no real value
 /// and either (a) sits in an example or sample file, or (b) whose value is wholly an unfilled
-/// template token wherever it sits. A placeholder word inside an otherwise secret-shaped value
-/// outside an example file keeps its rating: the word is not proof the value is fake.
+/// template token wherever it sits, or (c) that is the check's own row about one line of a document
+/// that holds a placeholder and nothing else ([`document_placeholder`](super::document_placeholder)).
+/// A placeholder word inside an otherwise secret-shaped value in any other file keeps its rating: the
+/// word is not proof the value is fake.
 pub(crate) fn is_placeholder_secret_row(f: &Finding) -> bool {
     is_secret_rule(&f.rule_id)
         && !snippet_holds_real_secret(&f.snippet)
-        && (is_example_file_path(&f.path) || snippet_value_is_template(&f.snippet))
+        && (is_example_file_path(&f.path)
+            || snippet_value_is_template(&f.snippet)
+            || super::document_placeholder::is_placeholder_in_a_document(f))
 }
 
 /// A placeholder row is never above [`PLACEHOLDER_SEVERITY_CEILING`], whether it stands alone,
@@ -494,9 +501,11 @@ pub(super) fn dedup_findings_keep_max_severity(findings: &mut Vec<Finding>) {
         let key = (f.path.clone(), f.line, f.rule_id.clone());
         let snip = dedup_snippet_key(&f.snippet);
         let entry = by_key.entry(key).or_default();
-        let same = entry
-            .iter()
-            .find(|(s, at)| same_snippet(s, &snip) && told_alike(&kept[*at], &f));
+        let same = entry.iter().find(|(s, at)| {
+            same_snippet(s, &snip)
+                && told_alike(&kept[*at], &f)
+                && !are_two_problems(&kept[*at], &f)
+        });
         match same {
             Some(&(_, at)) => {
                 super::note_sure_twin(&mut kept[at], &f);
@@ -591,6 +600,74 @@ pub(crate) fn told_line(f: &Finding) -> usize {
 pub(crate) fn told_alike(a: &Finding, b: &Finding) -> bool {
     let title = |f: &Finding| finding_headline(f).to_lowercase();
     told_line(a) == told_line(b) || (!title(a).is_empty() && title(a) == title(b))
+}
+
+/// Whether the finder itself wrote `a` and `b` as two problems: each has its own number and its own
+/// title. Then the line, the rule and the quote they share make them no repeat of one another, and
+/// one row in place of both would lose what the other says. The same title is the same problem,
+/// also with another full stop or other quote marks.
+///
+/// The engine's own row about a place that departs is no repeat of a problem of the finder either:
+/// it only says which way the place uses. One row in place of both would have the engine's text, a
+/// deviation's ceiling, and would go with a ruling on the standard
+/// ([`crate::conventions::resolve`]).
+pub(crate) fn are_two_problems(a: &Finding, b: &Finding) -> bool {
+    if is_note_beside_a_problem(a, b) || is_note_beside_a_problem(b, a) {
+        return true;
+    }
+    use super::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+    let of = |f: &Finding, key: &str| f.captures.get(key).cloned();
+    let number = |f: &Finding| Some((of(f, FINDER_PIECE_CAPTURE), of(f, FINDER_PROBLEM_CAPTURE)?));
+    let title = |f: &Finding| title_words(&finding_headline(f));
+    matches!((number(a), number(b)), (Some(a), Some(b)) if a != b) && title(a) != title(b)
+}
+
+/// Whether `note` is the engine's own departure row and `problem` one that the finder wrote. Where
+/// one rule of a group speaks for the others ([`crate::one_speaker`]) and it is the problem's, the
+/// problem's row is the one that stays, so the note may go into it.
+fn is_note_beside_a_problem(note: &Finding, problem: &Finding) -> bool {
+    use crate::one_speaker::speaker;
+    let speaks_for_the_note = || match (speaker(&problem.rule_id), speaker(&note.rule_id)) {
+        (Some(p), Some(n)) => p.group == n.group && p.position < n.position,
+        _ => false,
+    };
+    crate::conventions::is_engine_departure(note)
+        && crate::conventions::is_the_finders_problem(problem)
+        && !speaks_for_the_note()
+}
+
+/// The words of a title in lower case, without quote marks and the punctuation around a word. Signs
+/// that are code stay, so `role != admin` is not `role == admin`, and a word of nothing but signs
+/// stays whole: `'('` is not `')'`. Only its dashes and its quote marks are each written one way, and
+/// the punctuation behind a closing quote mark goes.
+fn title_words(title: &str) -> Vec<String> {
+    const END: [char; 14] = [
+        '.', ',', ';', ':', '!', '?', '\u{2026}', '\u{3002}', '\u{ff61}', '\u{ff0e}', '\u{ff0c}',
+        '\u{3001}', '\u{ff01}', '\u{ff1f}',
+    ];
+    let is_quote = |c: char| {
+        "'\"`\u{b4}\u{2018}\u{2019}\u{201a}\u{201c}\u{201d}\u{201e}\u{ab}\u{bb}".contains(c)
+    };
+    let signs = |word: &str| {
+        let bare = word.trim_end_matches(END);
+        let word = if bare.ends_with(is_quote) { bare } else { word };
+        word.replace(is_quote, "'")
+            .replace(['\u{2013}', '\u{2014}'], "-")
+    };
+    title
+        .to_lowercase()
+        .split_whitespace()
+        .map(|word| {
+            if !word.contains(char::is_alphanumeric) {
+                return signs(word);
+            }
+            word.replace(is_quote, "")
+                .trim_start_matches(['(', '[', '{'])
+                .trim_end_matches(|c| END.contains(&c) || matches!(c, ')' | ']' | '}'))
+                .to_string()
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 /// Minimum snippet length for a finding to be considered co-located with others. Below this a
@@ -887,6 +964,10 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // it inside `audit_repo`, before the cross-family merge; the same sentence on two findings
     // says the same bound applied, not that they are about the same object.
     crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE,
+    // When a saved row's severity was raised on loading it.
+    crate::severity_bounds::settle::RAISED_ON_LOAD_CAPTURE,
+    // Why the reviewer changed a severity.
+    crate::report_export::overlay::REVIEWER_SEVERITY_REASON_CAPTURE,
     // Why a severity is held for a decision (operator only), and the marker that a source nobody
     // doubted was folded into a row. Bookkeeping on the row, not objects it names.
     crate::follow_reviewers::SEVERITY_HOLD_DETAIL_CAPTURE,
@@ -960,6 +1041,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_START_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE,
+    crate::ai_audit::agent_finder::reply::FINDER_NAMED_FAULT_CAPTURE,
     // The note on a place unfolded from a ruled-out row: it names the host row's key.
     crate::report_export::unfold::UNFOLDED_FROM_CAPTURE,
     // The convention model's departure rows name the option of the place they stand for.
@@ -968,6 +1050,9 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // are not thereby one cause.
     crate::rule_fit::RULE_FIT_CAPTURE,
     crate::rule_fit::RULE_FIT_REASON_CAPTURE,
+    // The versions an advisory affects, and the mark that its patched version is not known.
+    crate::dep_audit::fixed_version::AFFECTED_CAPTURE,
+    crate::dep_audit::fixed_version::FIXED_UNKNOWN_CAPTURE,
 ];
 
 /// The captures that name an object: every capture except the bookkeeping keys.

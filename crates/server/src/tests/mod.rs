@@ -27,6 +27,7 @@ mod chat_ask_finding;
 mod chat_router_lock;
 pub(crate) mod client_package;
 mod credentials_engagement;
+mod exec_receivers;
 mod exports_context;
 mod governance_write;
 mod lint_merge_severity;
@@ -147,3 +148,8 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         ai_call_map: Default::default(),
     }
 }
+
+mod package_row_parity;
+/// The made-up triaged project the end to end tests of the package use too.
+#[path = "../../tests/common/triaged.rs"]
+mod triaged;

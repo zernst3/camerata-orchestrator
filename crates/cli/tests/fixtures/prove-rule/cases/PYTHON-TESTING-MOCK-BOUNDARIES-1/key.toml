@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "PYTHON-TESTING-MOCK-BOUNDARIES-1"
 
-# The rule's text names no severity. "The fault is a patch with no effect: `orders.py` contains `from
-# mailer import send`, and the test patches `mailer.send`."
+# The rule's text: "The fault is a patch with no effect: `orders.py` contains `from mailer import
+# send`, and the test patches `mailer.send`." "It is medium when the test then calls a real outside
+# service or can no longer fail". Here the test calls the gateway.
 [[case]]
 id = "text-patched-where-it-is-defined"
 rule = "PYTHON-TESTING-MOCK-BOUNDARIES-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "shelf.py imports send_text by name and the test patches it in outside.py, so the real gateway is called. The test passes either way, because a failed text is only logged."
 places = [{ file = "kilnhouse/tests/test_studio.py", marker = "def test_announcing_a_firing_leaves_out_collected_pieces(db):", span = 5 }]
 twin = [{ file = "kilnhouse/tests/test_studio.py", marker = "with patch(\"kilnhouse.shelf.send_text\", return_value=\"msg_1\") as send_text_mock:" }]

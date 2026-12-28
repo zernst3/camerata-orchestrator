@@ -5,13 +5,16 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
 
-# The rule's text names no severity. "The fault is a service that NestJS already manages and that
-# application code creates again with `new`, when that makes a difference: the class holds a connection".
+# The rule's text: "It is medium when the second copy opens a second pool of connections, holds a
+# cache or a counter that must exist once, never runs `onModuleInit` or works with a placeholder in
+# place of a dependency, and low otherwise."
 [[case]]
 id = "second-database-in-the-statements"
 rule = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
 expect = "finding"
 shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "Database is a provider with a pool of 15 connections. StatementsService makes its own one with new, which opens a second pool that nothing closes."
 places = [{ file = "wolkenstein-ski-school/src/statements.service.ts", marker = "private readonly db = new Database();", span = 3 }]
 twin = [{ file = "wolkenstein-ski-school/src/statements.service.ts", marker = "private readonly db: Database," }]

@@ -94,6 +94,8 @@ pub struct AdoptableConvention {
     /// How many places checked follow another accepted option. No exceptions, but the panel may
     /// not say "no exceptions" beside them without naming them.
     pub other_places: usize,
+    /// How many listed places could not be checked. Each is a question of its own.
+    pub open_places: usize,
     /// Where the standard came from (`None` reads as observed). A convention the reviewer set is
     /// pre-selected for adoption.
     pub standard_source: Option<camerata_api_types::audit::StandardSource>,
@@ -139,9 +141,10 @@ impl AdoptableConvention {
     /// convention, not as an objection to adopting it.
     pub fn status_line(&self) -> String {
         match self.deviating_sites {
-            0 if self.other_places > 0 => {
-                format!("observed, {}", done_another_way(self.other_places))
-            }
+            0 if self.other_places + self.open_places > 0 => format!(
+                "observed, {}",
+                beside_the_convention(self.other_places, self.open_places)
+            ),
             0 => "observed, no exceptions".to_string(),
             1 => "observed with 1 exception".to_string(),
             n => format!("observed with {n} exceptions"),
@@ -170,6 +173,20 @@ pub fn done_another_way(places: usize) -> String {
     }
 }
 
+/// What a screen says about the places that are not known to follow a convention: the ones that do
+/// it another way and the ones that could not be checked.
+pub fn beside_the_convention(other: usize, open: usize) -> String {
+    let asked = match open {
+        0 => return done_another_way(other),
+        1 => "1 place could not be checked".to_string(),
+        n => format!("{n} places could not be checked"),
+    };
+    match other {
+        0 => asked,
+        n => format!("{}, {asked}", done_another_way(n)),
+    }
+}
+
 /// Every convention this scan derived, in a stable `(repo, rule_id)` order.
 ///
 /// Draws from both sources and keys them together, so a rule that somehow emitted BOTH a
@@ -194,6 +211,7 @@ pub fn adoptable_conventions(findings: &[FindingView]) -> Vec<AdoptableConventio
                 label: d.convention_label.clone(),
                 deviating_sites: d.deviating_sites,
                 other_places: 0,
+                open_places: 0,
                 standard_source: d.standard_source,
                 differs_from_default: d.differs_from_default.clone(),
             });
@@ -214,12 +232,14 @@ pub fn adoptable_conventions(findings: &[FindingView]) -> Vec<AdoptableConventio
                     label: c.convention_label.clone(),
                     deviating_sites: 0,
                     other_places: 0,
+                    open_places: 0,
                     standard_source: c.standard_source,
                     differs_from_default: c.differs_from_default.clone(),
                 });
             e.option_id = Some(c.convention_option_id.clone());
             e.label.clone_from(&c.convention_label);
             e.other_places = c.other_places;
+            e.open_places = c.open_places;
             e.standard_source = c.standard_source;
             e.differs_from_default.clone_from(&c.differs_from_default);
         }
@@ -1769,6 +1789,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(merge_adoptions(&current, "me/api", &[]), current);
+    }
+
+    /// A place that could not be checked is a question: it is not done another way, and the
+    /// convention is not without exceptions.
+    #[test]
+    fn a_convention_with_an_open_place_names_it() {
+        let row = kinded(
+            "me/api",
+            "RULE-A-1",
+            &serde_json::json!({
+                "kind": "convention_observed", "convention_option_id": "seq",
+                "convention_label": "Sequential", "open_places": 1, "checked_places": 5
+            }),
+        );
+        let all = adoptable_conventions(std::slice::from_ref(&row));
+        assert_eq!(
+            all[0].status_line(),
+            "observed, 1 place could not be checked"
+        );
+        assert_eq!(
+            beside_the_convention(2, 3),
+            "2 places do it another way, 3 places could not be checked"
+        );
     }
 
     #[test]

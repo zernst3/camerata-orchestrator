@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+
+# The rule's text: "It is medium, and counts like a missing check when the files show that the live
+# app runs without the setting." The file of the live server names every setting of the app but this
+# one. And: "It is critical when protected data can be read or changed without a login". The
+# corrected side is the same for both cases of this app.
+[[case]]
+id = "letters-with-a-key-that-the-server-never-gets"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The live server starts the app without the key for the letters. Whoever sends the word undefined as the key gets the names, addresses and phone numbers of the families."
+places = [
+    { file = "wrenfield-toys/src/server.ts", marker = "app.get('/desk/letters', async (req, res) => {", span = 4 },
+    { file = "wrenfield-toys/compose.yaml", marker = "environment:", span = 4 },
+]
+twin = [
+    { file = "wrenfield-toys/src/server.ts", marker = "`Bearer ${settings.LETTERS_KEY}`" },
+    { file = "wrenfield-toys/src/server.ts", marker = "LETTERS_KEY: z.string().min(32)," },
+    { file = "wrenfield-toys/compose.yaml", marker = "      LETTERS_KEY:" },
+]
+
+[[case]]
+id = "weight-from-the-scales"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The same comparison with a setting that the app reads at its start. The app doesn't start without it, so the check always has something to compare with."
+places = [{ file = "wrenfield-toys/src/server.ts", marker = "app.post('/desk/weighed', async (req, res) => {", span = 4 }]

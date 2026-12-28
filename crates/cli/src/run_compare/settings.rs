@@ -7,7 +7,7 @@
 //!
 //! `RunRecord` in `server/src/run_store.rs`
 //! - compared: `origin` (only a run of the command line records its options), `pin`, `models`,
-//!   `args`, `reruns`, `raw_model_input`
+//!   `args`, `reruns`, `raw_model_input`, `more_ends`
 //! - refused before when it differs (`check`): `repos`, `status`, `plan`
 //! - not compared, the same is compared from the report: `rules_fingerprint`, `ai_scan_key`
 //! - not compared, it names the run or the place it is kept: `schema`, `run_id`, `created_at`,
@@ -21,7 +21,7 @@
 //! `ModelsRecord` in `server/src/run_store.rs`
 //! - compared: `audit`, `calibration`, `fix`, `backend`, `mode`, `group_review`, `finder`,
 //!   `finder_model`, `finder_rule_index`, `compare_app_and_server`,
-//!   `compare_app_and_database`
+//!   `app_and_server_nothing_to_compare`, `compare_app_and_database`
 //! - refused before when it differs (`check`): `scan_exclusions`
 //! - not compared, it says how the names are written and an empty name is unknown: `resolved`
 //!
@@ -68,7 +68,7 @@
 //!   `advisory_partial_pending`, `not_applicable_pending`, `not_a_problem_pending`,
 //!   `not_a_problem_notes`, `input`, `path_hygiene`, `evidence`, `content`, `discarded`,
 //!   `fix_merge`, `place_merge`, `conventions`, `group_review`, `stage_telemetry`,
-//!   `audited_dependency_files`, `client_suppressions_found`, `client_suppression_totals`,
+//!   `audited_dependency_files`, `left_out_for_time`, `client_suppressions_found`, `client_suppression_totals`,
 //!   `client_suppression_places`, `preview_tools_ran`, `rule_scopes`, `runner_notes`,
 //!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`
 //!
@@ -225,8 +225,15 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
             },
         ),
         ("rule index", on(m.finder_rule_index)),
-        ("app and server compared", on(m.compare_app_and_server)),
+        (
+            "app and server compared",
+            match m.app_and_server_nothing_to_compare {
+                true => Recorded::Is("nothing to compare".to_string()),
+                false => on(m.compare_app_and_server),
+            },
+        ),
         ("app and database compared", on(m.compare_app_and_database)),
+        ("other comparisons", list(record.more_ends.names(), "none")),
         ("audit model", word(&m.audit)),
         ("calibration model", word(&m.calibration)),
         ("fix model", word(&m.fix)),

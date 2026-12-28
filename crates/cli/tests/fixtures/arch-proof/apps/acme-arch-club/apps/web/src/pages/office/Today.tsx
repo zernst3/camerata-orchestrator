@@ -20,12 +20,14 @@ export function Today() {
   const birthdays = useApi<BirthdayAnswer>(BIRTHDAYS_PATH);
   const [message, setMessage] = useState<string | null>(null);
   const finish = useAction(async () => {
+    setMessage(null);
     const { finished } = await finishCourses();
     setMessage(`${finished} courses were closed.`);
   });
   const write = useAction(async (id: string) => {
     const body = window.prompt("What should the people in this course know?");
     if (!body) return;
+    setMessage(null);
     const { people } = await writeToCourse(id, { subject: "News about your course", body });
     setMessage(`${people} people get your mail.`);
   });

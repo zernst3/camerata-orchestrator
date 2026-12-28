@@ -9,7 +9,9 @@
 //! against the same options ([`Choice`]).
 //!
 //! What stays reportable: a code base that mixes the ways, a way that is always wrong and, where
-//! the project chose a way itself, a departure from that one.
+//! the project chose a way itself, a departure from that one. A rule marked `note_only` in its
+//! file has nothing left to report: the model is told so ([`NOTE_ONLY_SENTENCE`]), and harm at a
+//! place is a problem of its own there as everywhere.
 
 use std::collections::HashMap;
 
@@ -31,6 +33,12 @@ pub const HARM_SENTENCE: &str =
 const REPORT_SENTENCE: &str =
     "Report under this rule code that needs one of the ways and uses none, a mix of the ways with \
      no reason for it";
+
+/// What a rule that never reports a fault says in place of [`REPORT_SENTENCE`].
+pub const NOTE_ONLY_SENTENCE: &str =
+    "Report nothing under this rule, also not a mix of the ways or a place that uses none of \
+     them. The rule only notes which way the app does it, so its ways are counted where you are \
+     asked for them and nothing else is said.";
 
 /// Options of rules of kind `decision` that leave a client less safe although the library does
 /// not mark them (the kind permits no mark). Told "every way is right", a reviewer would pass
@@ -108,6 +116,66 @@ pub fn is_choice(rule: &Rule) -> bool {
     is_choice_kind(rule.kind()) && rule.options.len() >= 2
 }
 
+/// How the library words a fault inside the text of an accepted way: what is wrong there, how
+/// severe it is or what is worth a note. The sentences that say what is right ("not a fault", "no
+/// fault") hold none of them.
+const FAULT_WORDING: &[&str] = &[
+    "the fault ",
+    "one fault ",
+    "two faults",
+    "same fault",
+    "is a fault",
+    "as a fault",
+    "worth a note",
+    "worth a low",
+    "worth a medium",
+    "remark is due",
+    "note is due",
+    "it is low",
+    "it is medium",
+    "it is high",
+    "it is critical",
+    "that is low",
+    "that is medium",
+    "that is high",
+    "that is critical",
+    "at least high",
+    "low severity",
+    "low-severity",
+    "only a mix",
+    "only a codebase that mixes",
+    // One rule each words it like this. The full stop and the verb keep "both are lower" and "as low
+    // as" out.
+    "both are low.",
+    "report a mix as low",
+    "the gap is low.",
+];
+
+/// Whether the text of `rule`, a rule that describes a choice, names a fault beside its accepted
+/// ways: "Worth a note is a component that repeats a request". Read from the texts of the accepted
+/// ways, which the finder is given; a way that is always wrong is a fault as a whole and doesn't
+/// count here.
+pub fn names_a_fault(rule: &Rule) -> bool {
+    is_choice(rule) && text_names_a_fault(rule)
+}
+
+/// The same for a rule with one right way and exceptions: "The fault is a page that asks for every
+/// row". Its ways marked `violates` are departures from the right one and say nothing here.
+pub fn names_a_fault_beside_its_default(rule: &Rule) -> bool {
+    rule.kind() == Some(RuleKind::DefaultWithExceptions) && text_names_a_fault(rule)
+}
+
+fn text_names_a_fault(rule: &Rule) -> bool {
+    rule.options
+        .iter()
+        .filter(|o| is_accepted(rule.id_str(), &o.id, o.violates))
+        .any(|o| {
+            let words: Vec<&str> = o.directive.split_whitespace().collect();
+            let text = words.join(" ").to_lowercase();
+            FAULT_WORDING.iter().any(|w| text.contains(w))
+        })
+}
+
 /// How much of a rule's summary [`Choice::short_text`] keeps.
 const SHORT_SUMMARY: usize = 110;
 
@@ -128,6 +196,8 @@ pub struct Way {
 pub struct Choice {
     pub ways: Vec<Way>,
     pub default: Option<String>,
+    /// The rule never reports a fault (`note_only` in its file).
+    pub note_only: bool,
 }
 
 impl Choice {
@@ -146,6 +216,7 @@ impl Choice {
                 })
                 .collect(),
             default: rule.default_option.clone(),
+            note_only: rule.note_only,
         })
     }
 
@@ -168,6 +239,9 @@ impl Choice {
         let picked = self.picked(directive);
         let mut out = String::new();
         match picked {
+            _ if self.note_only => {
+                out.push_str(&format!("{CHOICE_SENTENCE} {NOTE_ONLY_SENTENCE}"));
+            }
             Some(way) => out.push_str(&format!(
                 "This rule describes a choice, and this project uses the way `{}`. Report code \
                  that departs from it and code that needs one of the ways and uses none. A project \
@@ -178,6 +252,7 @@ impl Choice {
         }
         let faults = self.ways.iter().any(|w| w.fault);
         match (picked.is_some(), faults) {
+            _ if self.note_only => {}
             (true, true) => out.push_str(" Also report every use of a way marked ALWAYS WRONG."),
             (false, true) => out.push_str(" and every use of a way marked ALWAYS WRONG."),
             (true, false) => {}
@@ -222,7 +297,11 @@ impl Choice {
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push_str("A choice: each accepted way is right, using none is not.");
+        out.push_str(if self.note_only {
+            "A choice that is only noted: nothing is a fault under this rule."
+        } else {
+            "A choice: each accepted way is right, using none is not."
+        });
         if !wrong.is_empty() {
             out.push_str(&format!(" Always wrong: {wrong}."));
         }

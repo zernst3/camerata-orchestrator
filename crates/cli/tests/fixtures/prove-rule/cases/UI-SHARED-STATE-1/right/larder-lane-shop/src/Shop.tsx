@@ -45,8 +45,10 @@ function BranchSelect({ label, branch, onBranch }: BranchSelectProps) {
   );
 }
 
-function ProductList({ branch }: { branch: BranchId }) {
-  const products = useProducts(branch);
+/** The products of the branch; `undefined` while they are loading and `null` when that failed. */
+type Shelves = { products: Product[] | null | undefined };
+
+function ProductList({ products }: Shelves) {
   const add = useBasket((basket) => basket.add);
   if (products === undefined) return <p>Loading the shelves…</p>;
   if (products === null) return <p role="alert">The shelves could not be loaded. Please try again later.</p>;
@@ -58,7 +60,7 @@ function ProductList({ branch }: { branch: BranchId }) {
           {onShelf === 0 ? (
             <span> sold out here today</span>
           ) : (
-            <button type="button" onClick={() => add({ productId: id, name, priceCents })}>
+            <button type="button" onClick={() => add(id)}>
               Add {name}
             </button>
           )}
@@ -108,10 +110,12 @@ function PackingNote() {
   );
 }
 
-function Basket() {
+function Basket({ products }: Shelves) {
   const { items, branch, note, setPieces, setBranch, ordered } = useBasket();
   const [status, setStatus] = useState<"open" | "sending" | "sent" | "failed">("open");
-  const total = items.reduce((sum, item) => sum + item.priceCents * item.pieces, 0);
+  const lines = items.map((item) => ({ ...item, product: products?.find(({ id }) => id === item.productId) }));
+  const total = lines.reduce((sum, { product, pieces }) => sum + (product?.priceCents ?? 0) * pieces, 0);
+  const complete = lines.every(({ product }) => product !== undefined);
 
   async function order() {
     setStatus("sending");
@@ -132,26 +136,37 @@ function Basket() {
   if (items.length === 0) {
     return <p role="status">{status === "sent" ? "Thank you. We are packing your order." : "Your basket is empty."}</p>;
   }
+  // The list above says that the shelves are loading or could not be loaded.
+  if (!products) return null;
   return (
     <section aria-label="Basket">
       <ul>
-        {items.map(({ productId, name, priceCents, pieces }) => (
-          <li key={productId}>
-            {name}{" "}
-            <button type="button" aria-label={`One ${name} less`} onClick={() => setPieces(productId, pieces - 1)}>
-              −
-            </button>
-            {pieces}
-            <button type="button" aria-label={`One ${name} more`} onClick={() => setPieces(productId, pieces + 1)}>
-              +
-            </button>{" "}
-            {euros.format((priceCents * pieces) / 100)}
-          </li>
-        ))}
+        {lines.map(({ productId, product, pieces }) =>
+          product ? (
+            <li key={productId}>
+              {product.name}{" "}
+              <button type="button" aria-label={`One ${product.name} less`} onClick={() => setPieces(productId, pieces - 1)}>
+                −
+              </button>
+              {pieces}
+              <button type="button" aria-label={`One ${product.name} more`} onClick={() => setPieces(productId, pieces + 1)}>
+                +
+              </button>{" "}
+              {euros.format((product.priceCents * pieces) / 100)}
+            </li>
+          ) : (
+            <li key={productId}>
+              Not sold at this branch{" "}
+              <button type="button" onClick={() => setPieces(productId, 0)}>
+                Take out
+              </button>
+            </li>
+          ),
+        )}
       </ul>
       <BranchSelect label="Pick up at" branch={branch} onBranch={setBranch} />
       <PackingNote />
-      <button type="button" disabled={status === "sending"} onClick={() => void order()}>
+      <button type="button" disabled={status === "sending" || !complete} onClick={() => void order()}>
         Order for {euros.format(total / 100)}
       </button>
       {status === "sent" && <p role="status">Thank you. We are packing your order. This is a new basket.</p>}
@@ -163,6 +178,7 @@ function Basket() {
 export function Shop() {
   const branch = useBasket((basket) => basket.branch);
   const setBranch = useBasket((basket) => basket.setBranch);
+  const products = useProducts(branch);
   return (
     <>
       <header>
@@ -171,8 +187,8 @@ export function Shop() {
       </header>
       <main>
         <h1>On the shelves today</h1>
-        <ProductList branch={branch} />
-        <Basket />
+        <ProductList products={products} />
+        <Basket products={products} />
       </main>
     </>
   );

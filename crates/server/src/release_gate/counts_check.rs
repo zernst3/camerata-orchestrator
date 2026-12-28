@@ -22,9 +22,12 @@ use camerata_api_types::package_paths::{
     ALL_FINDINGS_JSON, DEPENDENCIES_JSON, FALSE_POSITIVES_JSON, INSPECTION_JSON,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::archive::Grid;
+use super::reading::{json_of, Rows};
 use super::report::Problem;
 use crate::report_export::counts_prose;
 use crate::report_export::{AuditReportJson, ReportCounts};
@@ -85,6 +88,16 @@ pub(super) fn is_suppressed_row(row: &Value) -> bool {
         )
 }
 
+/// Whether the files say of the row that nobody decided it, in the one wording for that.
+fn is_undecided(row: &Value) -> bool {
+    v::is_undecided(&text(row, "disposition_label"))
+}
+
+/// Whether the files say of the row that the reviewer edited it and decided nothing.
+fn is_edited(row: &Value) -> bool {
+    v::is_edited_not_decided(&text(row, "disposition_label"))
+}
+
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
     problem(
         file,
@@ -99,12 +112,12 @@ fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
 /// A dataset of the archive that must be a JSON array of rows. Missing or any other shape is a
 /// problem (fail closed): the recount works from these files, so a package that cannot be
 /// recounted is not a package that passes.
-pub(super) fn array_of(entries: &Entries, name: &str) -> Result<Vec<Value>, Problem> {
+pub(super) fn array_of(entries: &Entries, name: &str) -> Result<Rows, Problem> {
     let Some(bytes) = entries.get(name) else {
         return Err(cannot_recount(name, "the file is missing"));
     };
-    match serde_json::from_slice::<Value>(bytes) {
-        Ok(Value::Array(rows)) => Ok(rows),
+    match json_of(bytes) {
+        Ok(doc) if doc.is_array() => Ok(Rows::of(doc)),
         Ok(_) => Err(cannot_recount(name, "the file is not a JSON array of rows")),
         Err(e) => Err(cannot_recount(
             name,
@@ -126,7 +139,10 @@ pub(super) fn severity_slot(s: &str) -> usize {
 /// them in the Security row (#1789).
 pub(super) fn advisories_by_severity(entries: &Entries) -> [usize; 4] {
     let mut counts = [0; 4];
-    for row in array_of(entries, DEPENDENCIES_JSON).unwrap_or_default() {
+    for row in array_of(entries, DEPENDENCIES_JSON)
+        .unwrap_or_default()
+        .iter()
+    {
         counts[severity_slot(row["severity"].as_str().unwrap_or_default())] += 1;
     }
     counts
@@ -143,48 +159,34 @@ pub(super) fn recount(
         Ok(rows) => rows,
         Err(p) => {
             failures.push(p);
-            Vec::new()
+            Rows::default()
         }
     };
     let live = take(ALL_FINDINGS_JSON);
     let ruled_out = take(FALSE_POSITIVES_JSON);
     let deps = take(DEPENDENCIES_JSON);
-    let findings_json: Value = match entries
-        .get(INSPECTION_JSON)
-        .map(|b| serde_json::from_slice(b))
-    {
-        Some(Ok(v)) => v,
-        Some(Err(e)) => {
-            failures.push(cannot_recount(
-                INSPECTION_JSON,
-                format!("the file does not parse ({e})"),
-            ));
-            Value::Null
-        }
-        None => {
-            failures.push(cannot_recount(INSPECTION_JSON, "the file is missing"));
-            Value::Null
-        }
+    let read = match entries.get(INSPECTION_JSON).map(|b| json_of(b)) {
+        Some(Ok(doc)) if doc.is_null() => Err("it holds nothing (`null`)".to_string()),
+        Some(Ok(doc)) => Ok(doc),
+        Some(Err(e)) => Err(format!("the file does not parse ({e})")),
+        None => Err("the file is missing".to_string()),
     };
-    let fixes = findings_json.get("fixes").and_then(Value::as_array);
-    if fixes.is_none() && !findings_json.is_null() {
-        failures.push(cannot_recount(
-            INSPECTION_JSON,
-            "it has no fixes array to count the fixes from",
-        ));
-    }
-    let tasks = findings_json.get("tasks").and_then(Value::as_array);
-    if tasks.is_none() && !findings_json.is_null() {
-        failures.push(cannot_recount(
-            INSPECTION_JSON,
-            "it has no tasks array to count the Tasks from",
-        ));
-    }
-    if !failures.is_empty() {
+    let findings_json: Arc<Value> = read.unwrap_or_else(|why| {
+        failures.push(cannot_recount(INSPECTION_JSON, why));
+        Arc::new(Value::Null)
+    });
+    let mut list = |key: &str, why: &str| {
+        let list = findings_json.get(key).and_then(Value::as_array);
+        if list.is_none() && !findings_json.is_null() {
+            failures.push(cannot_recount(INSPECTION_JSON, why));
+        }
+        list
+    };
+    let fixes = list("fixes", "it has no fixes array to count the fixes from");
+    let tasks = list("tasks", "it has no tasks array to count the Tasks from");
+    let (Some(fixes), Some(tasks), true) = (fixes, tasks, failures.is_empty()) else {
         return Err(failures);
-    }
-    let fixes = fixes.expect("checked above");
-    let tasks = tasks.expect("checked above");
+    };
 
     let is_problem = |r: &&Value| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
@@ -325,7 +327,7 @@ pub(super) fn recount(
         *slot = Some(slot.map_or(rank, |s| s.min(rank)));
     };
     let mut by_fix: BTreeMap<String, Held> = BTreeMap::new();
-    for r in &live {
+    for r in live.iter() {
         let id = text(r, "fix_id");
         if id.is_empty() {
             continue;
@@ -342,7 +344,7 @@ pub(super) fn recount(
             }
         }
     }
-    for d in &deps {
+    for d in deps.iter() {
         let id = text(d, "fix_id");
         if id.is_empty() {
             continue;
@@ -416,7 +418,40 @@ pub(super) fn recount(
     // decided is the gate's own check ([`super::needs_decision`]): neither can be recounted from
     // the archive, so the recount takes the object's figures and the check compares the rest.
     c.review.review_budget = report.counts.review.review_budget;
-    c.review.every_major_and_unsure_decided = report.counts.review.every_major_and_unsure_decided;
+    // The claim may still be false on its face: a row the files mark unsure that nobody decided.
+    c.review.every_major_and_unsure_decided = report.counts.review.every_major_and_unsure_decided
+        && !live.iter().filter(|r| is_undecided(r)).any(|r| {
+            r.get("needs_review").and_then(Value::as_bool) == Some(true)
+                || text(r, "bucket") == "held"
+        });
+    c.review.waiting_for_a_decision = c.problems.needs_decision - c.problems.beside_ruled_out;
+    let conventions = || {
+        live.iter().filter(|r| {
+            matches!(
+                text(r, "kind").as_str(),
+                "convention_observed" | "no_convention"
+            )
+        })
+    };
+    let untouched = |r: &Value| is_undecided(r) && !is_edited(r);
+    let untouched_places = at
+        .values()
+        .filter(|members| members.iter().any(|m| untouched(m)))
+        .count();
+    let undecided_places = at
+        .values()
+        .filter(|members| members.iter().any(|m| is_undecided(m)))
+        .count();
+    c.review.not_individually_reviewed = crate::report_export::UndecidedCounts::of(
+        untouched_places,
+        deps.iter().filter(|d| untouched(d)).count(),
+        conventions().filter(|r| untouched(r)).count(),
+    );
+    c.review.edited_not_decided = crate::report_export::UndecidedCounts::edited(
+        undecided_places - untouched_places,
+        deps.iter().filter(|d| is_edited(d)).count(),
+        conventions().filter(|r| is_edited(r)).count(),
+    );
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
         .iter()
@@ -580,7 +615,7 @@ fn key_header(sheet: &str) -> Option<&'static str> {
 /// its key column is not there.
 pub(super) fn sheet_rows(xlsx: &[u8], sheet: &str) -> Result<usize, String> {
     let key = key_header(sheet).ok_or_else(|| format!("no key column is known for {sheet:?}"))?;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, sheet)?;
+    let grid = super::archive::sheet_grid(xlsx, sheet)?;
     let header = grid
         .first()
         .ok_or_else(|| format!("the {sheet} sheet is empty"))?;
@@ -616,9 +651,7 @@ pub(super) fn counts_problems_with(
     let mut problems = Vec::new();
 
     // 1. The recount equals the object in json/inspection.json, and the PDF data's object equals both.
-    let findings_json: Option<Value> = entries
-        .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice(b).ok());
+    let findings_json = entries.get(INSPECTION_JSON).and_then(|b| json_of(b).ok());
     match findings_json
         .as_ref()
         .and_then(|v| v.get("counts"))
@@ -653,7 +686,7 @@ pub(super) fn counts_problems_with(
     }
 
     // 1b. Every field of json/inspection.json `summary` equals the recount.
-    problems.extend(summary_problems(findings_json.as_ref(), &recounted));
+    problems.extend(summary_problems(findings_json.as_deref(), &recounted));
     problems.extend(more_line_problems(report, &recounted));
 
     // 2. The identities, on the recount and on the object (the gate's own arithmetic).
@@ -905,7 +938,7 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             "the workbook is missing, so its rows cannot be counted",
         )];
     };
-    let start = match super::archive::xlsx_sheet_grid(xlsx, v::START_HERE) {
+    let start = match super::archive::sheet_grid(xlsx, v::START_HERE) {
         Ok(grid) => grid,
         Err(e) => {
             return vec![problem(
@@ -1108,7 +1141,7 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
 /// closed: a Glossary sheet that cannot be read, or one with no diagram, is a problem.
 fn glossary_diagram_problems(xlsx: &[u8], xlsx_name: &str, want: &ReportCounts) -> Vec<Problem> {
     let location = format!("sheet \"{}\" {}", v::GLOSSARY, v::KEY_TERMS_DIAGRAM);
-    let grid = match super::archive::xlsx_sheet_grid(xlsx, v::GLOSSARY) {
+    let grid = match super::archive::sheet_grid(xlsx, v::GLOSSARY) {
         Ok(grid) => grid,
         Err(e) => {
             return vec![problem(
@@ -1154,7 +1187,7 @@ fn glossary_diagram_problems(xlsx: &[u8], xlsx_name: &str, want: &ReportCounts) 
 
 /// The rows of the Not checked sheet that stand for a rule that could not be completed.
 fn not_checked_rule_rows(xlsx: &[u8]) -> Result<usize, String> {
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::NOT_CHECKED)?;
+    let grid = super::archive::sheet_grid(xlsx, v::NOT_CHECKED)?;
     let header = grid
         .first()
         .ok_or_else(|| format!("the {} sheet is empty", v::NOT_CHECKED))?;
@@ -1522,8 +1555,8 @@ fn order_problems(
         return out;
     };
     // A sheet's grid and the columns of it that the check reads.
-    let mut sheet = |name: &str, headers: [&str; 2]| -> Option<(Vec<Vec<String>>, [usize; 2])> {
-        let grid = match super::archive::xlsx_sheet_grid(xlsx, name) {
+    let mut sheet = |name: &str, headers: [&str; 2]| -> Option<(Grid, [usize; 2])> {
+        let grid = match super::archive::sheet_grid(xlsx, name) {
             Ok(g) => g,
             Err(e) => {
                 out.push(problem(

@@ -15,14 +15,27 @@ fn query_value(raw: &str) -> String {
 }
 
 /// Fill `seen_members` on a node decision the way the app does (#1215): read the node's sites
-/// through the review route, every page, and send their keys with their held flags. A site
-/// decision, or a body that already carries a list, is returned as it came.
+/// through the review route, every page, and send their keys with their held flags and
+/// decisions. A site decision says what the row shows. A body that already carries either is
+/// returned as it came.
 pub async fn with_seen_members(
     app: &axum::Router,
     decisions_uri: &str,
     mut body: serde_json::Value,
 ) -> serde_json::Value {
     use tower::ServiceExt;
+    // A site decision from a screen that is up to date (#1713), unless the test says what the
+    // screen showed.
+    if body["scope"] == "site" && body["seen_decision"].is_null() {
+        let key = body["key"].as_str().unwrap_or_default().trim().to_string();
+        let shown = shown_decisions(app, decisions_uri).await;
+        let (decision, stale) = shown.get(&key).cloned().unwrap_or_default();
+        body["seen_decision"] = serde_json::json!(decision);
+        if body["replaces"].is_null() && !stale.is_empty() {
+            body["replaces"] = serde_json::json!(stale);
+        }
+        return body;
+    }
     let Some(node) = body["scope"]["node"].as_str().map(str::to_string) else {
         return body;
     };
@@ -67,6 +80,11 @@ pub async fn with_seen_members(
             seen.push(serde_json::json!({
                 "key": row["site_key"].as_str().unwrap(),
                 "held": !row["held"].is_null(),
+                "decision": row["decision"]["id"].as_str().unwrap_or_default(),
+                "stale": match row["decision"].is_null() {
+                    true => row["stale_decision"]["id"].as_str().unwrap_or_default(),
+                    false => "",
+                },
             }));
         }
         match page["next_cursor"].as_str() {
@@ -114,18 +132,57 @@ async fn held_keys(app: &axum::Router, project: &str) -> std::collections::HashS
     held
 }
 
-/// `members` with the held flag the screen shows, read from the export-gate route.
+/// `members` as the screen shows them now: the held flag from the export-gate route, the decision
+/// and the stale decision on each from the decisions route.
 pub async fn members_with_holds(
     app: &axum::Router,
     project: &str,
     members: Vec<String>,
 ) -> Vec<SeenMember> {
     let held = held_keys(app, project).await;
+    let shown = shown_decisions(app, &format!("/api/projects/{project}/decisions")).await;
     members
         .into_iter()
-        .map(|key| SeenMember {
-            held: held.contains(&key),
-            key,
+        .map(|key| {
+            let (decision, stale) = shown.get(&key).cloned().unwrap_or_default();
+            SeenMember {
+                held: held.contains(&key),
+                decision,
+                stale,
+                key,
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// The decision each row shows and the stale one that waits on it, by the row's key. Empty when
+/// the decisions cannot be read (the route under test refuses first).
+async fn shown_decisions(
+    app: &axum::Router,
+    decisions_uri: &str,
+) -> std::collections::HashMap<String, (String, String)> {
+    use tower::ServiceExt;
+    let request = axum::http::Request::builder()
+        .uri(decisions_uri)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(request).await.unwrap();
+    if resp.status() != axum::http::StatusCode::OK {
+        return Default::default();
+    }
+    let bytes = http_body_util::BodyExt::collect(resp.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let read: camerata_api_types::decisions::DecisionsResp =
+        serde_json::from_slice(&bytes).unwrap();
+    read.standings
+        .into_iter()
+        .map(|s| {
+            let decision = s.decision.map(|d| d.decision_id).unwrap_or_default();
+            let stale = s.stale.map(|d| d.decision_id).unwrap_or_default();
+            (s.key, (decision, stale))
         })
         .collect()
 }

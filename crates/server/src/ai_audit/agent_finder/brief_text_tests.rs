@@ -1,4 +1,7 @@
-use super::brief_text::{piece_brief, repair_reminder, JOINTS_BRIEF, PIECE_BRIEF, PROBLEM_FIELDS};
+use super::brief_text::{
+    piece_brief, repair_reminder, with_start_day, JOINTS_BRIEF, NOT_SHOWN, PIECE_BRIEF,
+    PROBLEM_FIELDS,
+};
 
 #[test]
 fn the_piece_brief_starts_with_the_baseline_paragraph_word_for_word() {
@@ -89,6 +92,26 @@ fn the_piece_brief_says_two_faults_are_two_problems() {
 #[test]
 fn the_joints_brief_says_two_faults_are_two_problems() {
     assert!(JOINTS_BRIEF.contains(ONE_FAULT_SENTENCE), "{JOINTS_BRIEF}");
+}
+
+/// The sentence that names what is no problem stands right beside the one that says what is: a
+/// fault that is in the code and only shows under load, at a certain time or for certain input.
+#[test]
+fn both_briefs_say_what_is_no_fault_yet_and_that_a_fault_of_today_is_one() {
+    const NOT_YET: &str = "What only becomes a fault after a change that nobody has made is no \
+         problem. A fault that the code has today is one, also when it shows only under load, at a \
+         certain time or for certain input.";
+    for (name, brief) in [("piece", PIECE_BRIEF), ("joints", JOINTS_BRIEF)] {
+        assert_eq!(brief.matches(NOT_YET).count(), 1, "the {name} brief");
+        // Everything else the brief asks for stays: the sentence is an addition.
+        let without = brief.replacen(&format!(" {NOT_YET}"), "", 1);
+        assert!(
+            without.contains(&format!("{ONE_FAULT_SENTENCE}\n\nNever copy a credential")),
+            "the {name} brief"
+        );
+    }
+    // The first paragraph still asks for every problem.
+    assert!(PIECE_BRIEF.contains("report every security and architecture problem you find"));
 }
 
 const BUSINESS_FIELD: &str = "`why` (why it matters technically: what breaks and under what \
@@ -274,13 +297,26 @@ fn a_snippet_of_two_names_is_not_found_but_the_first_name_alone_is() {
 
 #[test]
 fn the_brief_without_the_lists_is_the_piece_brief_byte_for_byte() {
-    assert_eq!(piece_brief(false), PIECE_BRIEF);
+    assert_eq!(piece_brief(false, false), PIECE_BRIEF);
     assert!(!PIECE_BRIEF.contains("app-server"));
 }
 
 #[test]
+fn the_day_of_the_start_stands_at_the_end_of_a_brief() {
+    let day = "2026-03-04".parse().ok();
+    assert_eq!(
+        with_start_day(PIECE_BRIEF, day),
+        format!(
+            "{PIECE_BRIEF}\n\nThis inspection started on 2026-03-04 (UTC). Where a rule or the code \
+             depends on a day, take this one as today."
+        )
+    );
+    assert_eq!(with_start_day(PIECE_BRIEF, None), PIECE_BRIEF);
+}
+
+#[test]
 fn the_lists_are_asked_for_after_the_problems_and_before_the_checklist() {
-    let brief = piece_brief(true);
+    let brief = piece_brief(true, false);
     let at = |needle: &str| brief.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("problems-1.json") < at("app-server-1.json"));
     assert!(at("app-server-1.json") < at("_camerata/checklist.md"));
@@ -297,7 +333,7 @@ fn the_lists_are_asked_for_after_the_problems_and_before_the_checklist() {
 /// The examples of the brief are entries the reader takes.
 #[test]
 fn every_example_of_the_lists_is_read_as_written() {
-    let brief = piece_brief(true);
+    let brief = piece_brief(true, false);
     let mut kinds = Vec::new();
     for line in brief.lines().filter_map(|l| l.strip_prefix("- `{\"kind\"")) {
         let json = format!("{{\"kind\"{}", line.split_once("}`:").unwrap().0) + "}";
@@ -305,4 +341,20 @@ fn every_example_of_the_lists_is_read_as_written() {
         kinds.push(entry.kind());
     }
     assert_eq!(kinds, ["call", "route", "mount", "rewrite"]);
+}
+
+#[test]
+fn with_names_left_out_the_brief_says_where_they_are_and_changes_nothing_else() {
+    for lists in [false, true] {
+        let without = piece_brief(lists, false);
+        let with = piece_brief(lists, true);
+        assert!(!without.contains("not-shown.txt"));
+        assert_eq!(with.matches(NOT_SHOWN).count(), 1, "{with}");
+        assert_eq!(with.replacen(&format!("{NOT_SHOWN}\n\n"), "", 1), without);
+        assert!(with.find("tree.txt` lists every file") < with.find(NOT_SHOWN));
+    }
+    assert!(NOT_SHOWN.contains(super::room::NOT_SHOWN_PATH));
+    assert!(NOT_SHOWN.contains("never report one of them as missing"));
+    assert!(NOT_SHOWN.contains("never state anything about what is in it"));
+    assert!(!NOT_SHOWN.contains(['\u{2013}', '\u{2014}']), "{NOT_SHOWN}");
 }

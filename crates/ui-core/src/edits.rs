@@ -22,7 +22,7 @@ pub mod replaces;
 
 use std::collections::BTreeMap;
 
-use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{DecisionState, NewDecisionReq};
 use camerata_api_types::edits::{
     AddFindingReq, ClientAckReq, EditField, FindingAdded, NewEditReq, KNOWN_CATEGORIES,
 };
@@ -708,41 +708,21 @@ pub fn merge_done_message(label: &str) -> String {
     format!("Merged into {label}. The row stays in the tree.")
 }
 
-/// The decision the reviewer saw on the row, blank for none: the server refuses the new one when
-/// another is in force by now, so a row that is out of date never takes the place of a newer
-/// decision (#1713). A row with a stale decision waiting is checked by [`NewDecisionReq::replaces`].
-fn seen_on(row: &SiteRow) -> Option<String> {
-    match (&row.decision, &row.stale_decision) {
-        (Some(d), _) => Some(d.id.clone()),
-        (None, None) => Some(String::new()),
-        (None, Some(_)) => None,
-    }
-}
-
+/// The decision over what the reviewer saw on the row: the server refuses it when another decision
+/// is in force by now, or another stale one waits there, so a row that is out of date never takes
+/// the place of a newer decision (#798, #1713).
 fn decision_request(
     row: &SiteRow,
     state: DecisionState,
     reason: &str,
     run_id: &str,
 ) -> NewDecisionReq {
-    NewDecisionReq {
-        seen_decision: seen_on(row),
-        seen_members: None,
-        // The stale decision the reviewer saw on the row: the server records the link and
-        // refuses the decision if the row no longer has that one waiting (#798).
-        replaces: replaces::pending_stale_id(row),
-        ruling_scope: None,
-        scope: Scope::Site,
-        key: row.site_key.clone(),
+    crate::tree::batch::site_decision_request(
+        &crate::tree::batch::seen_member(row),
         state,
-        reason: reason.trim().to_string(),
-        decided_by: String::new(),
-        needed_me: None,
-        sample_verdict: None,
-        except: Vec::new(),
-        run_id: run_id.to_string(),
-        decided_at: String::new(),
-    }
+        reason,
+        run_id,
+    )
 }
 
 // ── A row the engine threw out ───────────────────────────────────────────────────────────

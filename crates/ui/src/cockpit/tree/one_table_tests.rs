@@ -9,22 +9,32 @@ use camerata_api_types::decisions::{DecisionState, Scope};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::order::ReviewOrder;
-use camerata_ui_core::tree::state::{TreeRef, TreeState};
+use camerata_ui_core::tree::state::{TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
 use dioxus::prelude::*;
 
-use super::super::one_table::{KeptTable, ReviewPage, ViewControl, ENGINE_CHIP, HELD_SWITCH};
+use super::super::one_table::{
+    KeptTable, ReviewPage, RuleHubDoor, ViewControl, ENGINE_CHIP, HELD_SWITCH,
+};
 use super::super::review_shell::ShownInspection;
 use super::{
-    DoorRequest, ShellRefresh, TreeHost, WritesOut, BATCH_DEBT_NOW, GROUP_UNRESOLVED, PROMPT_ABOUT,
-    PROMPT_COMMIT, PROMPT_REASON,
+    DoorRequest, ShellRefresh, TableBridge, TableLink, TreeHost, WritesOut, BATCH_DEBT_NOW,
+    GROUP_UNRESOLVED, PROMPT_ABOUT, PROMPT_COMMIT, PROMPT_REASON,
 };
 use crate::click_harness::Mounted;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
+use crate::cockpit::stack::StackSlot;
+
+mod around;
+mod cards;
+mod in_hand;
+mod palette;
+mod scroll;
 
 type Toasts = Signal<Vec<crate::toast::Toast>>;
 /// What a test reads of the page: its buttons, the kept table, the toasts and whether the
@@ -37,11 +47,16 @@ thread_local! {
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static DATA: RefCell<Option<ReviewDataSet>> = const { RefCell::new(None) };
     static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
+    /// The table's own doors for the palette, and the rules the Rule Hub was asked for.
+    static LINK: RefCell<Option<Signal<Option<TableLink>>>> = const { RefCell::new(None) };
+    static HUB_ASKED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     /// The sample card on screen, and the one the table asks for.
     static CARDS: RefCell<Option<Cards>> = const { RefCell::new(None) };
     /// Every row the cursor was on, in order.
     static VISITED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static WRITES_OUT: RefCell<Option<WritesOut>> = const { RefCell::new(None) };
+    /// What the table offers the stacked view.
+    static STACK: RefCell<Option<StackSlot>> = const { RefCell::new(None) };
     /// What the page still has to open: `None` once the way of a door has ended.
     static DOOR_SLOT: RefCell<Option<Signal<Option<Door>>>> = const { RefCell::new(None) };
 }
@@ -73,6 +88,8 @@ fn app() -> Element {
         view,
         counts,
         queue_rows,
+        tree_rows: Signal::new(None),
+        totals: Signal::new(None),
     });
     let kept = use_context_provider(KeptTable::new);
     use_effect(move || {
@@ -94,6 +111,16 @@ fn app() -> Element {
     use_context_provider(|| camerata_ui::review_io::ReviewProject(PROJECT.to_string()));
     let out = use_context_provider(WritesOut::default);
     WRITES_OUT.with(|w| *w.borrow_mut() = Some(out));
+    use_context_provider(|| {
+        RuleHubDoor(Callback::new(|r: crate::cockpit::scan::RuleHubRequest| {
+            HUB_ASKED.with(|h| h.borrow_mut().push((r.repo, r.rule_id)));
+        }))
+    });
+    let link = use_signal(|| None);
+    use_context_provider(|| TableBridge(link));
+    let stack = use_context_provider(|| StackSlot(Signal::new(None)));
+    STACK.with(|s| *s.borrow_mut() = Some(stack));
+    LINK.with(|l| *l.borrow_mut() = Some(link));
     let mut on = use_signal(|| true);
     PAGE.with(|p| *p.borrow_mut() = Some((control, kept, toasts, settings_open)));
     let switch = "table-on";
@@ -118,6 +145,8 @@ impl Page {
 
     /// The same, over `data`.
     async fn over(data: ReviewDataSet, door: Option<Door>) -> Self {
+        // A press in the first moment of a row that a door has brought decides nothing.
+        let first_moment = if door.is_some() { HANDED_OVER_MS } else { 0 };
         let mut this = Self::mount(data, door);
         this.page
             .until("every row read", |h| {
@@ -133,7 +162,7 @@ impl Page {
             );
             this.page.pump(20).await;
         }
-        this.page.pump(200).await;
+        this.page.pump(200 + first_moment).await;
         this
     }
 
@@ -368,15 +397,23 @@ async fn the_table_tells_the_page_how_many_rows_it_is_over() {
         .vdom
         .in_scope(ScopeId::APP, || *control.queue_rows.peek());
     assert_eq!(told, Some(over));
+    // The rows of the whole inspection, as its tree counts them.
+    let all = on
+        .page
+        .vdom
+        .in_scope(ScopeId::APP, || *control.tree_rows.peek());
+    assert_eq!(all, Some(dataset_base().rows.len()));
 }
 
 /// Another button and back: the search, the filters, the open groups and the cursor stay.
 #[tokio::test(flavor = "current_thread")]
 async fn a_look_at_another_button_and_back_keeps_the_filters_and_the_place() {
+    // An escalated row: the filter that is pressed below keeps it on the table.
+    let escalated = camerata_api_types::review_view::Marker::Escalated;
     let row = dataset_base()
         .rows
         .iter()
-        .find(|r| r.group_path.len() == 3 && r.decision.is_none())
+        .find(|r| r.group_path.len() == 3 && r.decision.is_none() && r.markers.contains(&escalated))
         .expect("a row")
         .clone();
     let mut on = Page::on(Some(door_to(&row))).await;
@@ -436,8 +473,7 @@ async fn the_engine_check_filter_puts_the_cards_beside_the_one_table() {
     assert_eq!(*on_it, keys);
 }
 
-/// A row decided long ago has the way back, with no undo bar needed. The fixture answers every
-/// read with the decision it had, so the way back stops and says so: it never goes round for ever.
+/// A row decided long ago has the way back, with no undo bar needed. It is one request.
 #[tokio::test(flavor = "current_thread")]
 async fn a_decided_row_has_move_to_unresolved_and_takes_back_the_record_that_decides_it() {
     let ds = dataset_base();
@@ -454,9 +490,9 @@ async fn a_decided_row_has_move_to_unresolved_and_takes_back_the_record_that_dec
         .await;
     on.page.click(MOVE_TO_UNRESOLVED);
     on.page.pump(300).await;
-    assert_eq!(on.written(), vec![Written::Revoke(id)]);
+    assert_eq!(on.written(), vec![Written::RevokeRow(id)]);
     assert!(
-        on.toasts().contains("could not be taken back"),
+        on.toasts().contains("1 row moved to Unresolved."),
         "{}",
         on.toasts()
     );
@@ -674,9 +710,10 @@ async fn with_a_group_prompt() -> (Page, String) {
 }
 
 /// Review of PR 1846, must-fix 3: in Flat and in Critical first a group was decided at the first
-/// press, with its rows somewhere in the list. The press goes to the table's groups and opens it.
+/// press, with its rows somewhere in the list. Such a list shows no group, so none is in hand and
+/// its pane has no button to press (tester, 26 December, points 7 and 12).
 #[tokio::test(flavor = "current_thread")]
-async fn in_an_order_without_groups_a_group_is_shown_before_it_can_be_decided() {
+async fn in_an_order_without_groups_no_group_can_be_decided() {
     for order in [ReviewOrder::Flat, ReviewOrder::CriticalFirst] {
         let (data, node, _) = group_with_major_rows();
         let mut on = Page::over(data, Some(Door::Node { id: node.clone() })).await;
@@ -687,22 +724,15 @@ async fn in_an_order_without_groups_a_group_is_shown_before_it_can_be_decided() 
             s.cursor = Some(TreeRef::Node(node.clone()));
         });
         on.page.pump(200).await;
-        on.page.click(BATCH_DEBT_NOW);
-        on.page.pump(400).await;
-        assert!(!on.html().contains("batch-sentence"), "{order:?}");
-        assert!(
-            on.toasts().contains("Nothing is decided yet."),
-            "{order:?}: {}",
-            on.toasts()
-        );
-        assert!(
-            on.state(|s| s.order.grouped() && s.is_open(&node)),
-            "{order:?}: the group is on the table"
-        );
-        on.page.click(BATCH_DEBT_NOW);
-        on.page
-            .until("the prompt", |h| h.contains("batch-sentence"))
-            .await;
+        assert!(!on.html().contains(BATCH_DEBT_NOW), "{order:?}");
+        let table = *on.page.keyed_regions().first().expect("the table");
+        for key in ["c", "t", "i", "f"] {
+            on.page.press_key(table, Key::Character(key.to_string()));
+            on.page.pump(200).await;
+            assert!(!on.html().contains("batch-sentence"), "{order:?} {key}");
+        }
+        assert!(on.written().is_empty());
+        assert!(on.state(|s| s.order == order), "the order stays");
     }
 }
 
@@ -711,6 +741,48 @@ async fn in_an_order_without_groups_a_group_is_shown_before_it_can_be_decided() 
 /// known whether it was done and has the table read again.
 #[tokio::test(flavor = "current_thread")]
 async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered() {
+    let (mut on, rows) = with_an_apply_offer().await;
+    on.page.click(super::OFFER_APPLY_KEPT_ID);
+    let html = on
+        .page
+        .until("the names", |h| h.contains("tree-kept-names"))
+        .await;
+    let offer = &html[html.find("tree-kept-offer").expect("the offer")..];
+    let offer = &offer[..offer.find("review-lane-body").unwrap_or(offer.len())];
+    let named = format!("{} at {}:{}", rows[0].rule_id, rows[0].path, rows[0].line);
+    assert!(offer.contains(&named), "{named}: {offer}");
+
+    let read = on.kept(|k| *k.reads.peek());
+    on.writes.away.set(true);
+    on.page.click(super::OFFER_APPLY_NAMED_ID);
+    on.said_unknown_and_read_again(read).await;
+}
+
+/// Third look at #1713, Later 3. The server refuses **Apply to them too** because a row became more
+/// severe since. The reviewer is told, and the table is read again: it would go on showing the old
+/// severity, and the same press would be refused for ever.
+#[tokio::test(flavor = "current_thread")]
+async fn after_a_refused_apply_to_them_too_the_table_is_read_again() {
+    use camerata_api_types::decisions::{is_members_changed, MEMBERS_CHANGED_FRAGMENT};
+    let (mut on, _) = with_an_apply_offer().await;
+    let refusal =
+        format!("How severe a row is {MEMBERS_CHANGED_FRAGMENT}: src/a.rs:4 is high now.");
+    assert!(is_members_changed(&refusal));
+    *on.writes.refuse.borrow_mut() = Some(refusal.clone());
+    let read = on.kept(|k| *k.reads.peek());
+    on.page.click(super::OFFER_APPLY_KEPT_ID);
+    on.page
+        .until("the names", |h| h.contains("tree-kept-names"))
+        .await;
+    on.page.click(super::OFFER_APPLY_NAMED_ID);
+    on.page.pump(100).await;
+    assert!(on.toasts().contains(&refusal), "{}", on.toasts());
+    on.read_again_after(read).await;
+}
+
+/// A group decision is stored, and the bar offers to replace the reviewer's own decision on a
+/// critical row of the group. With the major rows of the group.
+async fn with_an_apply_offer() -> (Page, Vec<SiteRow>) {
     let (mut data, node, rows) = group_with_major_rows();
     let own = data.rows.iter().find_map(|r| r.decision.clone());
     let mut own = own.expect("a decided row");
@@ -738,20 +810,7 @@ async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered
     on.page
         .until("the offer", |h| h.contains("tree-kept-offer"))
         .await;
-    on.page.click(super::OFFER_APPLY_KEPT_ID);
-    let html = on
-        .page
-        .until("the names", |h| h.contains("tree-kept-names"))
-        .await;
-    let offer = &html[html.find("tree-kept-offer").expect("the offer")..];
-    let offer = &offer[..offer.find("review-lane-body").unwrap_or(offer.len())];
-    let named = format!("{} at {}:{}", rows[0].rule_id, rows[0].path, rows[0].line);
-    assert!(offer.contains(&named), "{named}: {offer}");
-
-    let read = on.kept(|k| *k.reads.peek());
-    on.writes.away.set(true);
-    on.page.click(super::OFFER_APPLY_NAMED_ID);
-    on.said_unknown_and_read_again(read).await;
+    (on, rows)
 }
 
 impl Page {
@@ -763,6 +822,10 @@ impl Page {
             "{}",
             self.toasts()
         );
+        self.read_again_after(read).await;
+    }
+
+    async fn read_again_after(&mut self, read: u32) {
         for _ in 0..100 {
             if self.kept(|k| *k.reads.peek()) > read {
                 return;
@@ -1201,35 +1264,23 @@ async fn a_group_decision_says_how_many_rows_replace_an_earlier_decision() {
     );
 }
 
-/// The way back takes the records back one after the other. When the second is refused the reviewer
-/// is told why, and no more is sent.
+/// #1713: the way back is one request for everything on the row, so it cannot stop halfway, and a
+/// decision made elsewhere since is not taken back with the rest. A refusal says why.
 #[tokio::test(flavor = "current_thread")]
-async fn a_way_back_that_stops_halfway_says_why_and_sends_no_more() {
+async fn a_way_back_is_one_request_for_the_whole_row_and_says_why_it_was_refused() {
     let ds = dataset_base();
-    let stored = ds
-        .rows
-        .iter()
-        .find(|r| r.decision.is_some() && r.thrown_out_reason.is_none() && r.group_path.len() == 3)
-        .expect("a decided row");
-    // The row as the table read it: its decision has been replaced since.
-    let mut row = stored.clone();
-    row.decision.as_mut().expect("its decision").id = "dec-newest".to_string();
+    let decided = |r: &&SiteRow| r.decision.is_some() && r.thrown_out_reason.is_none();
+    let row = ds.rows.iter().find(decided).expect("a decided row");
+    let id = row.decision.as_ref().expect("its decision").id.clone();
     let writes = RecordingWrites::default();
-    *writes.refuse_after.borrow_mut() = Some(1);
-    *writes.refuse_after_message.borrow_mut() = Some("The project is locked.".to_string());
-    let done = super::page::back_to_unresolved(
-        &FixtureReviewSource::new(ds.clone()),
-        &writes,
-        None,
-        &camerata_ui_core::tree::state::TreeIndex::new(&ds.tree),
-        &row,
-    )
-    .await;
-    assert_eq!(done.unwrap_err().message, "The project is locked.");
-    assert_eq!(
-        *writes.log.borrow(),
-        vec![Written::Revoke("dec-newest".to_string())]
-    );
+    let done = super::page::back_to_unresolved(&writes, row).await;
+    assert!(done.is_ok());
+    assert_eq!(*writes.log.borrow(), vec![Written::RevokeRow(id)]);
+
+    *writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+    let refused = super::page::back_to_unresolved(&writes, row).await;
+    assert_eq!(refused.unwrap_err().message, "The project is locked.");
+    assert_eq!(writes.log.borrow().len(), 1);
 }
 
 /// Another inspection is opened while a search and a prompt are on: neither is about its rows.
@@ -1240,22 +1291,37 @@ async fn another_inspection_starts_with_no_filter_and_no_prompt_of_the_one_befor
     on.page.vdom.in_scope(ScopeId::APP, || {
         let mut state = kept.state;
         state.write().view.query = "secret".to_string();
+        let (mut left_open, mut last_look) = (kept.left_open, kept.last_look);
+        left_open.set(Some(camerata_ui_core::tree::left_open::LeftOpen {
+            node: "sub:A/0".to_string(),
+            key: "a".to_string(),
+            rule_id: "A-1".to_string(),
+            place: "a.ts:1".to_string(),
+            count: 1,
+        }));
+        last_look.set(Some(Default::default()));
         kept.take_up("p1\0another", None);
     });
     assert!(on.kept(|k| k.prompt.peek().is_none() && k.undo.peek().is_none()));
+    assert!(on.kept(|k| k.left_open.peek().is_none() && k.last_look.peek().is_none()));
     assert!(on.state(|s| s.view.is_default() && s.open.is_empty()));
 }
 
 /// The words of the empty table with `narrow` on.
-async fn empty_words(data: ReviewDataSet, narrow: impl FnOnce(&mut ViewState)) -> String {
+async fn empty_words(
+    data: ReviewDataSet,
+    words: &str,
+    narrow: impl FnOnce(&mut ViewState),
+) -> String {
     let mut on = Page::over(data, None).await;
     let mut state = on.kept(|k| k.state);
     on.page.vdom.in_scope(ScopeId::APP, || {
         narrow(&mut state.write().view);
     });
+    // The number changes first and the table one draw later, so it is the table that is waited for.
     on.page
         .until("no row", |h| {
-            h.contains("review-shown") && rows_shown(h).0 == 0
+            h.contains("review-shown") && rows_shown(h).0 == 0 && h.contains(words)
         })
         .await
 }
@@ -1267,7 +1333,7 @@ async fn a_filter_that_lets_no_row_through_says_so() {
     let no_match = "No rows match the current filter.";
     let not_yet = "Nothing to show here yet.";
 
-    let html = empty_words(dataset_base(), |v| v.query = "zzqqxx".to_string()).await;
+    let html = empty_words(dataset_base(), no_match, |v| v.query = "zzqqxx".to_string()).await;
     assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
 
     let mut decided = dataset_base();
@@ -1283,6 +1349,101 @@ async fn a_filter_that_lets_no_row_through_says_so() {
     for row in &mut decided.rows {
         row.decision = Some(decision.clone());
     }
-    let html = empty_words(decided, |v| v.tab = StateTab::Unresolved).await;
+    let html = empty_words(decided, no_match, |v| v.tab = StateTab::Unresolved).await;
     assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
+}
+
+/// A click on the arrow of the group `node`, as the table takes it, and `beside` in the moment
+/// before the page draws again.
+async fn click_arrow(on: &mut Page, node: &str, beside: impl FnOnce(&mut TreeState)) {
+    let table =
+        super::review_table::TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+    let key = super::review_table::group_key_of(&TreeIndex::new(&dataset_base().tree), node);
+    let mut state = on.kept(|k| k.state);
+    on.page.vdom.in_scope(ScopeId::APP, || {
+        table.toggle_group(key);
+        beside(&mut state.write());
+    });
+    on.page.pump(200).await;
+}
+
+/// Two areas with rows and no door to them: both are shut.
+async fn two_shut_areas() -> (Page, [String; 2]) {
+    let on = Page::on(None).await;
+    let index = TreeIndex::new(&dataset_base().tree);
+    let areas: Vec<String> = index.roots().map(|n| n.id.clone()).take(2).collect();
+    let areas: [String; 2] = areas.try_into().expect("two areas");
+    assert!(on.state(|s| areas.iter().all(|a| !s.is_open(a))));
+    (on, areas)
+}
+
+/// Which of `areas` are open in the tree, and which the table draws open.
+fn open_in_both(on: &Page, areas: &[String; 2]) -> [(bool, bool); 2] {
+    let index = TreeIndex::new(&dataset_base().tree);
+    let table =
+        super::review_table::TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+    let shut = on.page.vdom.in_scope(ScopeId::APP, || {
+        table.signal().peek().collapsed_groups.clone()
+    });
+    areas.each_ref().map(|a| {
+        let key = super::review_table::group_key_of(&index, a);
+        (on.state(|s| s.is_open(a)), !shut.contains(&key))
+    })
+}
+
+/// Two quick clicks on two groups: the rows the first one asked for arrive in the moment of the
+/// second. Bringing the new rows in shut the second group again.
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_clicked_in_the_moment_rows_arrive_stays_open() {
+    let (mut on, areas) = two_shut_areas().await;
+    let index = TreeIndex::new(&dataset_base().tree);
+    let late = index.subgroups_under(&areas[0]).remove(0);
+    let mut rows = None;
+    click_arrow(&mut on, &areas[0], |s| rows = s.loaded.remove(&late)).await;
+    let rows = rows.expect("the rows of the first area's group");
+    assert_eq!(open_in_both(&on, &areas), [(true, true), (false, false)]);
+
+    click_arrow(&mut on, &areas[1], |s| {
+        s.loaded.insert(late, rows);
+    })
+    .await;
+    assert_eq!(open_in_both(&on, &areas), [(true, true); 2]);
+}
+
+/// A key opens a group in the moment a click opens another: neither takes the other back.
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_opened_by_a_key_in_the_moment_of_a_click_stays_open() {
+    let (mut on, areas) = two_shut_areas().await;
+    let by_key = areas[0].clone();
+    click_arrow(&mut on, &areas[1], |s| {
+        s.open.insert(by_key);
+    })
+    .await;
+    assert_eq!(open_in_both(&on, &areas), [(true, true); 2]);
+}
+
+/// The checked cards of the stacked view, decided twice while the first decision is being saved.
+#[tokio::test(flavor = "current_thread")]
+async fn the_stacked_views_decision_is_sent_once_however_often_it_is_pressed() {
+    use camerata_ui_core::triage::TriageState;
+    let row = open_row(&dataset_base());
+    let mut on = Page::on(None).await;
+    let link = STACK.with(|s| s.borrow().expect("the page"));
+    let link = on
+        .page
+        .vdom
+        .in_scope(ScopeId::APP, || link.0.peek().clone())
+        .expect("the table's rows for the stacked view");
+    let rows = vec![camerata_ui_core::edits::bridge::finding_view_of(&row)];
+    on.writes.held_back.set(true);
+    for _ in 0..2 {
+        let press = (rows.clone(), TriageState::Confirmed, String::new());
+        on.page
+            .vdom
+            .in_scope(ScopeId::APP, || link.on_dispose.call(press));
+        on.page.pump(50).await;
+    }
+    on.writes.held_back.set(false);
+    on.page.pump(200).await;
+    assert_eq!(on.written().len(), 1, "{:?}", on.written());
 }

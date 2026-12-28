@@ -217,7 +217,7 @@ impl Refusals {
                         let Ok(mut stream) = stream else { continue };
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         let mut head = [0u8; 512];
-                        let n = stream.read(&mut head).unwrap_or(0);
+                        let n = read_some(&mut stream, &mut head);
                         let first = String::from_utf8_lossy(&head[..n])
                             .lines()
                             .next()
@@ -246,6 +246,17 @@ impl Refusals {
     /// The first line of every connection refused from `from` on.
     pub fn since(&self, from: usize) -> Vec<String> {
         self.lock().iter().skip(from).cloned().collect()
+    }
+}
+
+/// The first bytes `stream` has, or none within its time limit. A read cut short by a signal of the
+/// program is asked again (see `common/chrome_process.rs` for when that happens).
+pub(crate) fn read_some(stream: &mut std::net::TcpStream, into: &mut [u8]) -> usize {
+    loop {
+        match stream.read(into) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            read => return read.unwrap_or(0),
+        }
     }
 }
 
@@ -672,10 +683,10 @@ impl AppServer {
     /// Serve the stores under `data_dir` (`<data dir>/camerata`, where `camerata seed-review`
     /// wrote them), keeping runs under `state_dir`.
     pub fn start(data_dir: &Path, state_dir: &Path) -> Self {
-        Self::start_on(data_dir, state_dir, 0)
+        Self::start_on(data_dir, state_dir, crate::support::own_port())
     }
 
-    /// [`Self::start`] on `port` (0 for a free one): the app started again over the same folders,
+    /// [`Self::start`] on `port`: the app started again over the same folders,
     /// where the page and its proxy still look for it (#1189, quit and reopen).
     pub fn start_on(data_dir: &Path, state_dir: &Path, port: u16) -> Self {
         // The process's environment is the server's: the zero-token one (state folder, no
@@ -691,7 +702,14 @@ impl AppServer {
         // the server as a process).
         let refusals = Refusals::shared();
         let proxy = format!("http://127.0.0.1:{}", refusals.port);
-        for var in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+        for var in [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
             env.push(EnvGuard::set(var, &proxy));
         }
         for key in ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"] {

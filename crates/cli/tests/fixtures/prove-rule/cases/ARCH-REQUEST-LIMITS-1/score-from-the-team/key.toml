@@ -5,13 +5,14 @@ twin = "right"
 [[rule]]
 id = "ARCH-REQUEST-LIMITS-1"
 
-# The rule's text: "It is medium when people who aren't signed in can send the request and low
-# otherwise."
+# The rule's text rates what anybody can send, and then: "For everybody else it is low." The office makes
+# the accounts of the theatre's team.
 [[case]]
 id = "score-of-any-size-from-the-team"
 rule = "ARCH-REQUEST-LIMITS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The upload of a score is written to the server's own disk with no limit on its size. Only the theatre's team can send it. The container file shows an own server that is reached with nothing in front."
 places = [

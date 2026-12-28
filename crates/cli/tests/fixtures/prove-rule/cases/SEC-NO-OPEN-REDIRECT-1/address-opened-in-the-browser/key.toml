@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-OPEN-REDIRECT-1"
+
+# The rule's text: "or when the target goes into `window.location` and a `javascript:` address can pass".
+[[case]]
+id = "sign-in-page-opens-what-the-link-says"
+rule = "SEC-NO-OPEN-REDIRECT-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The page opens the address from its own query with no check, so code in an address of the kind javascript: runs with the visitor's fresh session."
+places = [{ file = "saltings-rowing-club/src/SignInPage.tsx", marker = ".get(\"next\")", span = 2 }]
+twin = [{ file = "saltings-rowing-club/src/SignInPage.tsx", marker = "window.location.assign(pageOfThisSite(next));" }]
+
+[[case]]
+id = "way-back-read-by-the-url-parser"
+rule = "SEC-NO-OPEN-REDIRECT-1"
+expect = "no finding"
+note = "The same kind of address from the query, read by the URL parser and opened only when its origin is the site's own."
+places = [{ file = "saltings-rowing-club/src/BoatClassPage.tsx", marker = "window.location.assign(pageOfThisSite(back));" }]

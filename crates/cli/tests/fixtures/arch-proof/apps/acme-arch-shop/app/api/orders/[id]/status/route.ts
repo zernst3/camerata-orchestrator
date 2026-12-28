@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { recordOfficeAction } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { ORDER_STATUSES } from "@/lib/orders";
@@ -33,5 +34,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "Could not update the order" }, { status: 500 });
   }
 
+  await recordOfficeAction(admin.id, "order.status", { order_id: data.id, status: data.status });
   return NextResponse.json(data);
 }

@@ -5,18 +5,18 @@ twin = "right"
 [[rule]]
 id = "ARCH-FILTER-IN-DATABASE-1"
 
-# The rule's text: "One query is one problem, high only when a wrong total decides what someone pays or is
-# paid, medium when a figure or a list can be wrong or a busy request loads the whole table and low
-# otherwise." The sum is right here, and only
-# the few people with the right to see payouts open the page.
+# The rule's text: "One query is one problem, high only when a wrong total decides what someone
+# pays or is paid, medium when a figure or a list can be wrong or a page or a request that people
+# wait for loads the whole table and low otherwise." The sum is right here. The page of a maker
+# and the payout read every sale of the shop for it while somebody waits.
 [[case]]
 id = "sum-from-every-sale"
 rule = "ARCH-FILTER-IN-DATABASE-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "low"
-highest_severity = "low"
-note = "Every sale that the shop ever made is read to add up those of one maker. The sum is right and the page is opened seldom."
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Every sale that the shop ever made is read to add up those of one maker. The sum is right, but the page of the maker waits for the whole table."
 places = [{ file = "thimble-shelf/shelf/views.py", marker = "def owed_to(maker: Maker) -> Decimal:", span = 5 }]
 twin = [{ file = "thimble-shelf/shelf/views.py", marker = "unpaid = Sale.objects.filter(maker=maker, payout=None)", span = 2 }]
 

@@ -49,6 +49,19 @@ impl DecisionState {
     pub fn is_closing(&self) -> bool {
         matches!(self, DecisionState::FalsePositive | DecisionState::Ignored)
     }
+
+    /// The state in the words the screens and the server's refusals use.
+    pub fn label(&self) -> &'static str {
+        match self {
+            DecisionState::Confirmed => "Confirmed",
+            DecisionState::Ignored => "Ignored",
+            DecisionState::FalsePositive => "False positive",
+            DecisionState::TechDebtNow => "Tech debt, now",
+            DecisionState::TechDebtLater => "Tech debt, later",
+            DecisionState::MergedInto(_) => "Merged",
+            DecisionState::EngineRestored => "Put back",
+        }
+    }
 }
 
 /// What a closing ruling (False positive or Ignored) is about. A record with no value is a
@@ -148,6 +161,10 @@ pub struct PostStandardReq {
     pub choice: StandardChoice,
     #[serde(default)]
     pub reason: String,
+    /// The ruling the screen showed on this rule, by its id. Nothing says that it showed none. When
+    /// another one is in force by now, that one stands and this one is refused (#1713).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_ruling: Option<String>,
 }
 
 /// One stored decision.
@@ -397,8 +414,9 @@ pub struct NewDecisionReq {
     /// between the two shows the decision as stale. Blank means "the latest run".
     #[serde(default)]
     pub run_id: String,
-    /// Site scope: when the reviewer decided (RFC3339), kept through a delayed store. Blank, or
-    /// not a time, means "now".
+    /// When the reviewer decided (RFC3339), kept through a delayed store. Blank, or not a time,
+    /// means "now". The same decision sent again with the same time (its first answer was lost)
+    /// is answered with the record that is there, and written once.
     #[serde(default)]
     pub decided_at: String,
     /// Closing states only: what the ruling is about. Blank is stored as `this_rule`. A place
@@ -407,9 +425,9 @@ pub struct NewDecisionReq {
     pub ruling_scope: Option<RulingScope>,
     /// Site scope: the stale decision the reviewer saw waiting on the row when they decided (its
     /// id), so the new record names what it replaces (#798). The server works the pending stale
-    /// decision out itself and records it whether or not this is set; a request that names a
-    /// different one, or one the row no longer has, is refused, since the screen it was made on
-    /// was out of date. Ignored on a group decision, where the server links each row itself.
+    /// decision out itself; a request that names a different one, names one the row no longer
+    /// has, or names none while one waits, is refused, since the screen it was made on was out of
+    /// date (#1713). On a group decision each row's is in [`SeenMember::stale`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
     /// Node scope: every member of the node the screen showed when the reviewer decided, with
@@ -423,21 +441,103 @@ pub struct NewDecisionReq {
     /// Site scope: the live decision the screen last saw on the row (its id, see
     /// [`latest_on_row`]), blank for a row it showed undecided. When another decision is live the
     /// request is refused (`decision_changed`), so a decision sent late, or from a screen that is
-    /// out of date, never takes the place of a newer one (#1713). Absent is not checked. Not read
-    /// on a node decision.
+    /// out of date, never takes the place of a newer one (#1713). Absent means that none was
+    /// seen, as blank does. On a node decision each row's is in [`SeenMember::decision`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_decision: Option<String>,
 }
 
 /// One row of a node the screen showed when the reviewer decided it (#1215): the row's site key
 /// and whether the screen showed it held. A row whose hold changed between the read and the
-/// commit keeps its key, so the held flag is part of the stale-view guard too.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// commit keeps its key, so the held flag is part of the stale-view guard too. So is the decision
+/// it showed on the row: a row the group decision would write, decided again elsewhere since,
+/// keeps the newer decision and the group decision is refused (#1713).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeenMember {
     pub key: String,
     /// The screen showed the release gate holding this row.
     pub held: bool,
+    /// The live decision the screen showed on the row (its id), blank for a row it showed
+    /// undecided, as in [`NewDecisionReq::seen_decision`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decision: String,
+    /// The stale decision the screen showed waiting on the row (its id), blank for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stale: String,
+    /// How severe the review showed the row, blank when it is not said. A screen says it again when
+    /// it applies the decision to a row that kept its own ([`KeptRow::severity`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub severity: String,
+}
+
+impl SeenMember {
+    /// A row the screen showed undecided, with nothing waiting on it.
+    pub fn undecided(key: impl Into<String>, held: bool) -> Self {
+        Self {
+            key: key.into(),
+            held,
+            ..Self::default()
+        }
+    }
+}
+
+/// A row and the decision in force on it, for the words that tell a person what stands there now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowNow {
+    pub key: String,
+    /// `src/a.rs:10`, or blank for a row that is not in the latest inspection.
+    #[serde(default)]
+    pub place: String,
+    /// The id of the live decision, blank when the row is undecided.
+    #[serde(default)]
+    pub decision: String,
+    /// `None` for an undecided row.
+    #[serde(default)]
+    pub state: Option<DecisionState>,
+}
+
+impl RowNow {
+    /// `src/a.rs:10 is Confirmed now`.
+    fn words(&self) -> String {
+        let place = match self.place.as_str() {
+            "" => "a finding of an earlier inspection",
+            place => place,
+        };
+        format!("{place} is {} now", state_word(self.state.as_ref()))
+    }
+}
+
+/// The word for what stands on a row: a row put back after the engine threw it out has no
+/// decision yet.
+pub fn state_word(state: Option<&DecisionState>) -> &'static str {
+    match state {
+        None | Some(DecisionState::EngineRestored) => "Unresolved",
+        Some(state) => state.label(),
+    }
+}
+
+/// How many rows a sentence names before it counts the rest.
+const ROWS_NAMED: usize = 5;
+
+/// The rows and what they are now: `src/a.rs:10 is Confirmed now, src/b.rs:20 is Unresolved now
+/// and 3 more rows`. Blank for no rows.
+pub fn rows_now_words(rows: &[RowNow]) -> String {
+    // Two rules can stand on one place, and are then one row to the reader.
+    let mut said = std::collections::HashSet::new();
+    let once = |r: &&RowNow| r.place.is_empty() || said.insert(r.words());
+    let rows: Vec<&RowNow> = rows.iter().filter(once).collect();
+    let mut named: Vec<String> = rows.iter().take(ROWS_NAMED).map(|r| r.words()).collect();
+    match rows.len().saturating_sub(ROWS_NAMED) {
+        0 => {}
+        1 => named.push("1 more row".to_string()),
+        more => named.push(format!("{more} more rows")),
+    }
+    match named.split_last() {
+        None => String::new(),
+        Some((only, [])) => only.clone(),
+        Some((last, before)) => format!("{} and {last}", before.join(", ")),
+    }
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -485,6 +585,10 @@ pub struct DecisionRecorded {
     /// group decision. The app's toast says it.
     #[serde(default)]
     pub replaced: usize,
+    /// Group decision: the rows it left alone because the reviewer decided them by name, with the
+    /// decision each has now. What an apply to them sends back ([`ApplyKeptReq::seen`]).
+    #[serde(default)]
+    pub kept: Vec<KeptRow>,
 }
 
 /// The reply to a draft migration.
@@ -575,6 +679,10 @@ pub struct DecisionsResp {
 pub struct UnsyncedChange {
     pub key: String,
     pub change: UnsyncedKind,
+    /// When the reviewer decided it. An earlier inspection waits only for what was decided before
+    /// the next one replaced it. Blank when that is not known, and for an undo.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// What an unsynced change is.
@@ -603,6 +711,42 @@ pub struct NeededMeReq {
 pub struct RevokeReq {
     #[serde(default)]
     pub by: String,
+    /// Take the whole row back to Unresolved: this record and every earlier one of its row, on
+    /// that row only, in one write. Refused (`decision_changed`) when this record is no longer
+    /// the one in force there, so a decision made elsewhere since is never taken back with it
+    /// (#1713).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_row: bool,
+}
+
+/// `POST /api/projects/:id/decisions/:id/apply-to-kept`: apply a group decision to the rows that
+/// kept their own.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ApplyKeptReq {
+    /// The per-repository Fix whose rows the action is for. Required when the decision was made on
+    /// a Fix before the split by repository (#612).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// The rows the offer was about and the own decision each had then ([`DecisionRecorded::kept`]).
+    /// A row decided again since keeps the newer decision and the request is refused (#1713).
+    /// Required: absent is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<Vec<KeptRow>>,
+    /// When the reviewer asked for it, for a request that had to wait: a row that was raised since
+    /// was not shown that severe. Blank means now.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
+}
+
+/// A row that kept its own decision under a group decision, and which one that is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptRow {
+    pub key: String,
+    pub decision: String,
+    /// How severe the screen showed the row. One that is critical or high by now and was less
+    /// severe there is refused, as it is for a group decision. Blank: not said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub severity: String,
 }
 
 /// The reply to a revoke: the ids revoked (the record itself, and for a node decision every
@@ -611,6 +755,10 @@ pub struct RevokeReq {
 pub struct RevokeResp {
     pub revoked: Vec<String>,
     pub revoked_at: String,
+    /// The rows of what was taken back that were decided again since: the newer decision was in
+    /// force and still is, so the undo did not change them (#1713). The screen says so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decided_since: Vec<RowNow>,
 }
 
 /// The code of the refusal of a site decision whose `replaces` names a stale decision that is no
@@ -626,9 +774,63 @@ pub const REPLACES_CHANGED_MESSAGE: &str = "The earlier decision this row showed
 /// (`NewDecisionReq::seen_decision`).
 pub const DECISION_CHANGED_CODE: &str = "decision_changed";
 
-/// The words of that refusal, the same on the server and in the app.
+/// The words of that refusal where nobody can name the row and what stands on it. The server's
+/// own refusals name both ([`decision_changed_words`]).
 pub const DECISION_CHANGED_MESSAGE: &str =
     "Another decision was made on this row meanwhile. It stands and this one was not recorded.";
+
+/// The refusal of a ruling on a rule's standard over one its sender's screen did not show.
+pub const RULING_CHANGED_MESSAGE: &str =
+    "Someone changed the choice for this rule elsewhere after you looked. That stands and yours \
+     was not recorded. Look again, and choose again if you do not agree.";
+
+/// How every sentence of [`decision_changed_words`] begins.
+const DECISION_CHANGED_START: &str = "Decided elsewhere after you looked: ";
+
+/// The refusal of a decision over rows that were decided (or taken back) elsewhere: which rows,
+/// what they are now, and what to do.
+pub fn decision_changed_words(rows: &[RowNow]) -> String {
+    if rows.is_empty() {
+        return DECISION_CHANGED_MESSAGE.to_string();
+    }
+    format!(
+        "{DECISION_CHANGED_START}{}. That stands and yours was not recorded. Look again, and \
+         decide again if you do not agree.",
+        rows_now_words(rows)
+    )
+}
+
+/// Error code of the refusal of a decision that the store has as taken back: a request that arrives
+/// late, or a second time, must not put back what the reviewer took back.
+pub const ALREADY_TAKEN_BACK_CODE: &str = "already_taken_back";
+
+/// The words of that refusal.
+pub const TAKEN_BACK_BEFORE_MESSAGE: &str =
+    "This decision was taken back before, so it was not recorded again. Decide again if you want it.";
+
+/// How a refused undo of a decision that was taken back before starts.
+pub const ALREADY_TAKEN_BACK_START: &str = "This was already taken back elsewhere: ";
+
+/// Whether `message` says that the decision was taken back before.
+pub fn is_already_taken_back(message: &str) -> bool {
+    message.contains(ALREADY_TAKEN_BACK_START)
+}
+
+/// What an undo says about the rows it left alone, because they were decided again after the
+/// decision it took back ([`RevokeResp::decided_since`]). `None` when there are none.
+pub fn decided_since_words(rows: &[RowNow]) -> Option<String> {
+    (!rows.is_empty()).then(|| {
+        format!(
+            "Decided again after the decision you took back: {}. That stands.",
+            rows_now_words(rows)
+        )
+    })
+}
+
+/// Whether `message` says that a decision was refused because another one was made meanwhile.
+pub fn is_decision_changed(message: &str) -> bool {
+    message == DECISION_CHANGED_MESSAGE || message.contains(DECISION_CHANGED_START)
+}
 
 /// The body of every refusal from the decision routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -637,6 +839,9 @@ pub struct DecisionError {
     /// A short machine-readable reason (`reason_required`, `unknown_node`, `not_found`, ...).
     pub code: String,
     pub message: String,
+    /// The rows that were decided elsewhere, when that is why the request was refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<RowNow>,
 }
 
 #[cfg(test)]
@@ -766,14 +971,8 @@ mod tests {
         assert_eq!(
             new.seen_members,
             Some(vec![
-                SeenMember {
-                    key: "k1".to_string(),
-                    held: false
-                },
-                SeenMember {
-                    key: "k2".to_string(),
-                    held: true
-                },
+                SeenMember::undecided("k1", false),
+                SeenMember::undecided("k2", true),
             ])
         );
         assert_eq!(
@@ -804,6 +1003,106 @@ mod tests {
              and decide."
         ));
         assert!(!is_members_changed("This decision needs a reason."));
+    }
+
+    /// #1713: what a screen showed on each row rides along, and a body without it says that
+    /// nothing was seen.
+    #[test]
+    fn what_a_screen_saw_is_on_the_wire() {
+        let member = SeenMember {
+            decision: "dec-000001".into(),
+            stale: "dec-000002".into(),
+            ..SeenMember::undecided("k1", true)
+        };
+        assert_eq!(
+            serde_json::to_value(&member).unwrap(),
+            serde_json::json!({
+                "key": "k1", "held": true, "decision": "dec-000001", "stale": "dec-000002"
+            })
+        );
+        let bare: SeenMember =
+            serde_json::from_value(serde_json::json!({ "key": "k1", "held": false })).unwrap();
+        assert_eq!(bare, SeenMember::undecided("k1", false));
+        let whole = RevokeReq {
+            whole_row: true,
+            ..RevokeReq::default()
+        };
+        assert_eq!(
+            serde_json::to_value(whole).unwrap(),
+            serde_json::json!({ "by": "", "whole_row": true })
+        );
+        let apply = ApplyKeptReq {
+            fix: None,
+            seen: Some(vec![KeptRow {
+                key: "k1".into(),
+                decision: "dec-000001".into(),
+                severity: "medium".into(),
+            }]),
+            decided_at: String::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(apply).unwrap(),
+            serde_json::json!({
+                "seen": [{ "key": "k1", "decision": "dec-000001", "severity": "medium" }]
+            })
+        );
+        // One a saved draft holds from before says no severity.
+        let before: KeptRow =
+            serde_json::from_value(serde_json::json!({ "key": "k1", "decision": "d" })).unwrap();
+        assert_eq!(before.severity, "");
+    }
+
+    #[test]
+    fn a_refusal_names_the_rows_and_what_they_are_now() {
+        let row = |n: usize, state| RowNow {
+            key: format!("k{n}"),
+            place: format!("src/a.rs:{n}"),
+            decision: String::new(),
+            state,
+        };
+        assert_eq!(rows_now_words(&[]), "");
+        assert_eq!(decision_changed_words(&[]), DECISION_CHANGED_MESSAGE);
+        let one = [row(1, Some(DecisionState::Confirmed))];
+        let words = decision_changed_words(&one);
+        assert_eq!(
+            words,
+            "Decided elsewhere after you looked: src/a.rs:1 is Confirmed now. That stands and \
+             yours was not recorded. Look again, and decide again if you do not agree."
+        );
+        assert!(is_decision_changed(&words) && is_decision_changed(DECISION_CHANGED_MESSAGE));
+        assert!(!is_decision_changed("This decision needs a reason."));
+        let two = [
+            row(1, None),
+            RowNow {
+                place: String::new(),
+                ..row(2, Some(DecisionState::EngineRestored))
+            },
+        ];
+        assert_eq!(
+            rows_now_words(&two),
+            "src/a.rs:1 is Unresolved now and a finding of an earlier inspection is Unresolved now"
+        );
+        assert!(is_already_taken_back(&format!(
+            "{ALREADY_TAKEN_BACK_START}a."
+        )));
+        assert_eq!(decided_since_words(&[]), None);
+        assert_eq!(
+            decided_since_words(&one).as_deref(),
+            Some(
+                "Decided again after the decision you took back: src/a.rs:1 is Confirmed now. \
+                 That stands."
+            )
+        );
+        let many: Vec<RowNow> = (1..=8).map(|n| row(n, None)).collect();
+        let words = rows_now_words(&many);
+        assert!(
+            words.ends_with("src/a.rs:5 is Unresolved now and 3 more rows"),
+            "{words}"
+        );
+        assert!(rows_now_words(&many[..6]).ends_with("and 1 more row"));
+        // Two rules on one place, both decided alike, are said once.
+        let twice = [many[0].clone(), many[0].clone()];
+        assert_eq!(rows_now_words(&twice), rows_now_words(&many[..1]));
     }
 
     /// The response and request bodies the routes exchange, pinned field by field. A rename here
@@ -884,6 +1183,7 @@ mod tests {
             serde_json::to_value(RevokeResp {
                 revoked: vec!["dec-000001".into(), "dec-000001.00000".into()],
                 revoked_at: "2026-11-05T08:00:00Z".into(),
+                decided_since: Vec::new(),
             })
             .unwrap(),
             serde_json::json!({
@@ -896,6 +1196,7 @@ mod tests {
                 ok: false,
                 code: "reason_required".into(),
                 message: "m".into(),
+                rows: Vec::new(),
             })
             .unwrap(),
             serde_json::json!({ "ok": false, "code": "reason_required", "message": "m" })
@@ -932,9 +1233,19 @@ mod tests {
             serde_json::to_value(UnsyncedChange {
                 key: "k".into(),
                 change: UnsyncedKind::Undo,
+                decided_at: String::new(),
             })
             .unwrap(),
             serde_json::json!({ "key": "k", "change": "undo" })
+        );
+        assert_eq!(
+            serde_json::to_value(UnsyncedChange {
+                key: "k".into(),
+                change: UnsyncedKind::Decision,
+                decided_at: "t0".into(),
+            })
+            .unwrap(),
+            serde_json::json!({ "key": "k", "change": "decision", "decided_at": "t0" })
         );
         assert_eq!(
             serde_json::to_value(AppliedDecision {

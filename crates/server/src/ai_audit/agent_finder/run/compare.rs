@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use super::super::reply::{self, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
-use super::piece::{meter_turns, response_of, stop_class, Shared, StoredPiece};
+use super::piece::{meter_turns, response_of, stop_class, Shared, StoredPiece, SECOND_ATTEMPT};
+use super::second_attempt::{self, Discarded, Next};
 use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass, UsageMeter};
 use crate::cost_cap::RunControls;
 use crate::onboard::Finding;
@@ -55,12 +56,82 @@ pub(crate) enum Looked {
         runs: Vec<AgentRun>,
         failed: Option<FailedPass>,
     },
-    /// Why it gave nothing.
+    /// Why it gave nothing. A resume asks again.
     Failed(FailedPass),
+    /// It failed on a resume as it had failed before. Nothing is left to try, so the differences stay
+    /// open and the inspection is complete without them.
+    GivenUp { refused: bool },
 }
 
+/// What the key of a call that failed ends with: a resume that fails too gives up.
+pub(crate) const FAILED_BEFORE: &str = "#failed";
+
+/// What the reason of a refused call begins with.
+const REFUSED: &str = "the model refused the comparison";
+
 /// Ask the reviewer, or read the answer an earlier attempt of the run paid for.
+///
+/// A call that fails makes the inspection incomplete once. When it fails again on a resume it is
+/// given up: the same question would get the same answer, and the findings of the parts must not be
+/// held for it. A stop at the spend limit, an outage, a rate limit and a refused key never count,
+/// because a resume finishes the call once they are over.
 pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
+    let digest = Sha256::digest(format!("{}\n{}", look.step.brief, look.sheet));
+    let digest: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let key = format!("{KEY_START}{digest}");
+    let checkpoint = crate::checkpoint::stage_checkpoint(look.step.checkpoint);
+    let looked = ask(run, look, &key, checkpoint.as_ref()).await;
+    let (Looked::Failed(failed)
+    | Looked::Done {
+        failed: Some(failed),
+        ..
+    }) = &looked
+    else {
+        return looked;
+    };
+    let repeats = matches!(failed.class, FailureClass::Content | FailureClass::Io);
+    let Some(cp) = checkpoint.filter(|_| repeats) else {
+        return looked;
+    };
+    let marker = format!("{key}{FAILED_BEFORE}");
+    if !cp.absorbed().iter().any(|line| line.key == marker) {
+        let options = super::options_for(
+            run.controls,
+            &HashMap::new(),
+            super::backend_of(run.backend),
+        );
+        let line = super::checkpoint_line(&options, marker, &[], String::new());
+        if let Err(e) = cp.record_absorbed(&line) {
+            run.meter.record_note(format!(
+                "That the app compared with {} failed could not be written ({e}).",
+                look.step.with
+            ));
+        }
+        return looked;
+    }
+    let refused = failed.reason.starts_with(REFUSED);
+    run.meter.record_note(format!(
+        "The app compared with {}: the check of {} differences failed again on this resume and is \
+         given up. Those without an answer are not confirmed. {}",
+        look.step.with, look.questions, failed.reason
+    ));
+    match looked {
+        Looked::Done { room, runs, .. } => Looked::Done {
+            room,
+            runs,
+            failed: None,
+        },
+        _ => Looked::GivenUp { refused },
+    }
+}
+
+/// One try of [`second_look`], whose answer is stored under `key`.
+async fn ask(
+    run: &OfRun<'_>,
+    look: &Look<'_>,
+    key: &str,
+    checkpoint: Option<&crate::checkpoint::StageCheckpoint>,
+) -> Looked {
     let backend = super::backend_of(run.backend);
     let options = super::options_for(run.controls, &HashMap::new(), backend);
     let failed_pass = |reason: String, class, attempts| FailedPass {
@@ -102,11 +173,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         }
     };
 
-    let digest = Sha256::digest(format!("{}\n{}", look.step.brief, look.sheet));
-    let digest: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
-    let key = format!("{KEY_START}{digest}");
-    let checkpoint = crate::checkpoint::stage_checkpoint(look.step.checkpoint);
-    let stored = checkpoint.as_ref().and_then(|cp| {
+    let stored = checkpoint.and_then(|cp| {
         let line = cp.absorbed().into_iter().find(|l| l.key == key)?;
         serde_json::from_str::<StoredPiece>(&line.text).ok()
     });
@@ -115,10 +182,13 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             run.meter
                 .record_resumed(Stage::Finder, &response_of(&options, usage));
         }
+        if let Some(note) = stored.discarded {
+            run.meter.record_note(note);
+        }
         return done(room, stored.runs);
     }
 
-    let Ok(_permit) = run.meter.admit().await else {
+    let Ok(permit) = run.meter.admit().await else {
         let why = if run.meter.outage_stopped() {
             format!("the run stopped because {}", run.meter.stop_phrase())
         } else {
@@ -148,6 +218,11 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         );
         vec![record]
     };
+    // Every attempt the transport made, as for any other part.
+    let attempts_of = |e: &anyhow::Error| match camerata_llm::failure::attempts_of(e) {
+        none if none.is_empty() => attempt(&e.to_string()),
+        all => all,
+    };
     let agent = super::agent_for_run(
         run.llm,
         run.controls,
@@ -160,7 +235,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
             let class = crate::ai_audit::classify_pass_error(&e);
-            return failed(e.to_string(), class, attempt(&e.to_string()));
+            return failed(e.to_string(), class, attempts_of(&e));
         }
     };
     let corpus = camerata_rules::RuleSet::default();
@@ -176,14 +251,46 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         halves: HashSet::new(),
         activity: super::FINDER_ACTIVITY.try_with(Clone::clone).ok(),
     };
-    let runs = match converse(&shared, &room, look).await {
+    let mut permit = Some(permit);
+    let mut room = room;
+    let mut discarded: Option<Discarded> = None;
+    let mut runs = converse(&shared, &room, look, false).await;
+    let first = runs.as_deref().unwrap_or_default();
+    match second_attempt::next(&shared, first, &mut permit, false, |_| None).await {
+        Next::Keep => {}
+        Next::Again(first) => {
+            room = room.fresh();
+            runs = converse(&shared, &room, look, true).await;
+            discarded = Some(first);
+        }
+        Next::Stopped(first, refused) => {
+            let mut pass = failed_pass(refused.reason(), refused.class, Vec::new());
+            first.add_to(std::slice::from_mut(&mut pass));
+            return Looked::Failed(pass);
+        }
+    }
+    let failed_pass = |reason, class, attempts| {
+        let mut pass = failed_pass(reason, class, attempts);
+        if let Some(d) = &discarded {
+            d.add_to(std::slice::from_mut(&mut pass));
+        }
+        pass
+    };
+    let failed = |reason, class, attempts| Looked::Failed(failed_pass(reason, class, attempts));
+    let runs = match runs {
         Ok(runs) => runs,
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
             let class = crate::ai_audit::classify_pass_error(&e);
-            return failed(e.to_string(), class, attempt(&e.to_string()));
+            return failed(e.to_string(), class, attempts_of(&e));
         }
     };
+    let note = discarded
+        .as_ref()
+        .map(|d| d.note(&format!("the app compared with {}", look.step.with)));
+    if let Some(note) = &note {
+        run.meter.record_note(note.clone());
+    }
     let usage: Vec<super::super::TurnUsage> =
         runs.iter().flat_map(|r| r.usage.iter().cloned()).collect();
     if let Some(at) = runs.iter().position(|r| !r.stop.is_finished()) {
@@ -199,7 +306,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             AgentStop::SpendLimit(why) => {
                 format!("the comparison stopped at its spend limit: {why}")
             }
-            AgentStop::Refused(why) => format!("the model refused the comparison: {why}"),
+            AgentStop::Refused(why) => format!("{REFUSED}: {why}"),
             AgentStop::Failed(why) => format!("the comparison failed: {why}"),
             AgentStop::Finished => String::new(),
         };
@@ -218,9 +325,15 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let stored = StoredPiece {
         runs,
         problems: None,
+        discarded: note,
     };
     if let (Some(cp), Ok(text)) = (checkpoint, serde_json::to_string(&stored)) {
-        if let Err(e) = cp.record_absorbed(&super::checkpoint_line(&options, key, &usage, text)) {
+        if let Err(e) = cp.record_absorbed(&super::checkpoint_line(
+            &options,
+            key.to_string(),
+            &usage,
+            text,
+        )) {
             run.meter.record_note(format!(
                 "The checkpoint of the app compared with {} could not be written ({e}); a resume \
                  will ask again.",
@@ -236,9 +349,14 @@ async fn converse(
     shared: &Shared<'_>,
     room: &Room,
     look: &Look<'_>,
+    second: bool,
 ) -> anyhow::Result<Vec<AgentRun>> {
     let limits = PieceLimits::for_piece(5 * look.questions, 1.0);
-    let stage = format!("Finder, the app compared with {}", look.step.with);
+    let stage = format!(
+        "Finder, the app compared with {}{}",
+        look.step.with,
+        if second { SECOND_ATTEMPT } else { "" }
+    );
     let brief = look.step.brief;
     let brief = format!("{brief}\n\nThe questions are in {SHEET_PATH}.");
     let first = shared.run_shown(&stage, room, &brief, &limits).await?;

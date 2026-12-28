@@ -199,7 +199,9 @@ pub(crate) fn external_tool_floor_category(tool_rule_id: &str) -> Option<&'stati
 
 /// Whether `rule_id` belongs to the owner-mandated, SEVERITY-CAPPED-AT-LOW observability
 /// convention class — the single source of truth both halves of that structural cap read
-/// from:
+/// from. The class is the rules on how an app logs. ARCH-OBSERVABILITY-SILENT-FAILURE-1 left it by
+/// the owner's decision of December 25, 2026: its text rates a lost save, payment or deletion
+/// medium, so its own `max_severity` limits it and its rows stand with the work to do.
 ///   - `ai_audit`'s D8 severity-ceiling pass forces the EXPORTED SEVERITY STRING to exactly
 ///     `"low"` for a matching finding, regardless of what any other calibration pass
 ///     proposed.
@@ -955,7 +957,7 @@ pub async fn merge_scan_preview(
                 // for a tool that never ran. This repo is not in `tools_attempted` (none of its
                 // results were merged, whatever it started), so its rules read "did not run", as
                 // do those of every repo after it.
-                let (previews, mut notes, attempted) = match ran {
+                let (previews, mut notes, attempted, left_out) = match ran {
                     Ok(outcome) => outcome,
                     Err(stop) => {
                         mirror.finish().await;
@@ -978,6 +980,7 @@ pub async fn merge_scan_preview(
                         return Err(stop);
                     }
                 };
+                report.ledger.record_left_out_for_time(spec, left_out);
                 // A tool's message must not name the private copy's folder.
                 for note in &mut notes {
                     note.message =
@@ -1549,7 +1552,53 @@ fn reconcile_tool_ledger_after(
             emitted,
         );
     }
+    note_unfinished_checks(report);
     record_tools_that_ran(report, corpus);
+}
+
+/// Mark the rule of every Semgrep check that did not finish on a file
+/// ([`crate::scan_tools::unfinished_checks_of`]). The tool did run, so the rows above read "ran,
+/// nothing found" for it, and a file with no answer is not a clean one. Last, as the correction
+/// above writes the rows anew. A check with no rule in the library keeps its note only.
+fn note_unfinished_checks(report: &mut crate::onboard::ScanReport) {
+    use crate::scan_tools::{id_of_bundled, unfinished_checks_of, unfinished_reason};
+    use std::collections::BTreeMap;
+    // For each rule and repository what happened, each with the checks it happened to: a rule with
+    // several checks names the files once.
+    type Reasons<'n> = Vec<(&'n str, Vec<&'n str>)>;
+    let mut open: BTreeMap<(&'static str, &str), Reasons<'_>> = BTreeMap::new();
+    for note in &report.coverage_notes {
+        let repos = match &note.repo {
+            Some(repo) => std::slice::from_ref(repo),
+            None => report.repos.as_slice(),
+        };
+        let Some((checks, what)) = unfinished_checks_of(note) else {
+            continue;
+        };
+        for check in checks {
+            let Some(rule) = semgrep_floor_category(&id_of_bundled(check)) else {
+                continue;
+            };
+            for repo in repos {
+                let reasons = open.entry((rule, repo)).or_default();
+                match reasons.iter_mut().find(|(known, _)| *known == what) {
+                    None => reasons.push((what, vec![check])),
+                    Some((_, of)) if of.contains(&check) => {}
+                    Some((_, of)) => of.push(check),
+                }
+            }
+        }
+    }
+    let told: Vec<_> = open
+        .into_iter()
+        .map(|((rule, repo), reasons)| {
+            let each = reasons.iter().map(|(what, of)| unfinished_reason(of, what));
+            (rule, repo.to_string(), each.collect::<Vec<_>>().join("; "))
+        })
+        .collect();
+    for (rule, repo, why) in told {
+        report.ledger.note_unfinished_check(rule, &repo, why);
+    }
 }
 
 /// Write down which external tool ran on which repository, read off the rows the reconciliation has

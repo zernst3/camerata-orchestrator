@@ -148,7 +148,7 @@ dioxus = { version = "0.7", features = ["desktop"] }
 # `time` drives the calm Build-narrative dwell; `rt-multi-thread` lets the desktop
 # shell stand up a background Tokio runtime for the BFF-subprocess launch sequence
 # (health polling — see src/server_process.rs).
-tokio = { version = "1", features = ["time", "rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread", "sync", "macros"] }
 # The cockpit is an HTTP client of the BFF (camerata-server): it fetches the story
 # spine and the enforced rules over localhost rather than calling crates in-process,
 # the same client/server split that makes the server cloud-hostable later.
@@ -180,7 +180,7 @@ serde_json = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 # Native OS folder picker for choosing the local workspace root (the visible folder
 # where project repos are cloned). Async API integrates with the desktop event loop.
-rfd = "0.15"
+rfd = "0.17.2"
 # Auto-load a gitignored .env at the repo root so secrets (the GitHub token) don't
 # have to be exported into the shell before launching.
 dotenvy = "0.15"
@@ -243,6 +243,11 @@ pdf-extract = "0.12"
 # Pixel-diff visual regression over the review gallery (tests/visual.rs): decodes the headless
 # Chrome PNGs and the approved baselines to compare them. PNG only, no other codec.
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+# The thread that reads Chrome's DevTools connection starts with SIGCHLD blocked (see
+# tests/common/chrome_process.rs). A version that is in the lock file already.
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 # Runtime clipboard probe (src/clipboard_probe.rs): synthesizes native Cmd-key
 # NSEvents and posts them to the probe's own process, so the macOS clipboard behavior

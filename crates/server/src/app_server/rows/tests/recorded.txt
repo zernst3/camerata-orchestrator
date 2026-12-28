@@ -91,7 +91,7 @@ _camerata/context/tree.txt
     49	```
     50	
     51	The address of that server:
-    52	1-api/server.js, lines 2 to 2
+    52	1-api/server.js, lines 3 to 3
     53	```
     54	    1  app.get('/invoices', list);
     55	    2  app.get('/invoices/:id', (req, res) => res.json({ id: 1, due_date: 2 }));
@@ -172,7 +172,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
 - Question 1: search all files under 1-api/ for a word of the address, such as `remind`, in one search whose result is not cut off, and answer again.
 
 === checkpoint finder_app-server.jsonl
-"compare:ed7f0c4a8148eb7f76f6b2f0"
+"compare:2943d7166d34dcf36e0f88ad"
 === saved block
 {
   "format": 1,
@@ -213,9 +213,9 @@ Some answers cannot be used yet. Do what each line says, then write these questi
       "server": "acme/api",
       "compared_with": {
         "path": "server.js",
-        "line": 2,
-        "end_line": 2,
-        "method": "GET",
+        "line": 3,
+        "end_line": 3,
+        "method": "PATCH",
         "address": "/invoices/{}"
       },
       "names": [
@@ -410,7 +410,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "rule_id": "ARCH-APP-SERVER-AGREE-1",
     "severity": "medium",
     "snippet": "export const remind = (id) => http.post(`/invoices/${id}/remind`);",
-    "detail": "The app calls an address the server does not have — The app calls `POST /invoices/{}/remind`. The server in acme/api has no such address. The closest one is `GET /invoices/{}` in `server.js`, line 2. The code does not show which server answers the call. That it is this one was worked out from the calls of the app: 4 calls fit it. The request fails every time the app sends it.",
+    "detail": "The app calls an address the server does not have — The app calls `POST /invoices/{}/remind`. The server in acme/api has no such address. The closest one is `GET /invoices/{}` in `server.js`, line 2. The request fails every time the app sends it.",
     "status": "active",
     "also_matches": [],
     "preview": false,
@@ -457,7 +457,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "rule_id": "ARCH-APP-SERVER-AGREE-1",
     "severity": "medium",
     "snippet": "export const save = (id, total) => http.put(`/invoices/${id}`, { total });",
-    "detail": "The app calls the server with a method it does not answer — The app calls `PUT /invoices/{}`. At this address the server in acme/api (`server.js`, line 2) answers only `GET`, `PATCH`. The code does not show which server answers the call. That it is this one was worked out from the calls of the app: 3 calls fit it. The server refuses the request every time the app sends it. See also \"The app sends what the server refuses.\" in acme/web (`src/api.ts`, line 5): the two may be about the same.",
+    "detail": "The app calls the server with a method it does not answer — The app calls `PUT /invoices/{}`. At this address the server in acme/api (`server.js`, line 3) answers only `GET`, `PATCH`. The server refuses the request every time the app sends it. See also \"The app sends what the server refuses.\" in acme/web (`src/api.ts`, line 5): the two may be about the same.",
     "status": "active",
     "also_matches": [],
     "preview": false,
@@ -471,7 +471,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "captures": {
       "finder-effort": "low",
       "finder-end-line": "5",
-      "finder-fix": "Make the two sides agree: either the call in `src/api.ts`, line 5, uses `GET`, `PATCH`, or the server in acme/api (`server.js`, line 2) answers `PUT /invoices/{}`.",
+      "finder-fix": "Make the two sides agree: either the call in `src/api.ts`, line 5, uses `PATCH`, or the server in acme/api (`server.js`, line 3) answers `PUT /invoices/{}`.",
       "finder-piece": "compare",
       "finder-problem": "2",
       "finder-sure": "yes",
@@ -484,9 +484,9 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "compared_with": {
       "repo": "acme/api",
       "path": "server.js",
-      "line": 2
+      "line": 3
     },
-    "fix_specific": "Make the two sides agree: either the call in `src/api.ts`, line 5, uses `GET`, `PATCH`, or the server in acme/api (`server.js`, line 2) answers `PUT /invoices/{}`.",
+    "fix_specific": "Make the two sides agree: either the call in `src/api.ts`, line 5, uses `PATCH`, or the server in acme/api (`server.js`, line 3) answers `PUT /invoices/{}`.",
     "calibration_rationale": null,
     "kind": "defect",
     "could_be_intentional": false,
@@ -505,7 +505,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "rule_id": "ARCH-APP-SERVER-AGREE-1",
     "severity": "medium",
     "snippet": "export const create = (total) => http.post('/invoices', { total });",
-    "detail": "The app leaves out what the server asks for — The app calls `POST /invoices` without `customer`. For this request the server in acme/api (`server.js`, line 4) asks for it. The code does not show which server answers the call. That it is this one was worked out from the calls of the app: 3 calls fit it. The server refuses the request when it is missing. See also \"The app sends what the server refuses.\" in acme/api (`server.js`, line 4): the two may be about the same.",
+    "detail": "The app leaves out what the server asks for — The app calls `POST /invoices` without `customer`. For this request the server in acme/api (`server.js`, line 4) asks for it. The server refuses the request when it is missing. See also \"The app sends what the server refuses.\" in acme/api (`server.js`, line 4): the two may be about the same.",
     "status": "active",
     "also_matches": [],
     "preview": false,
@@ -553,7 +553,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "rule_id": "ARCH-APP-SERVER-AGREE-1",
     "severity": "low",
     "snippet": "export const one = (id) => http.get(`/invoices/${id}`).then((i) => [i.id, i.due_on]);",
-    "detail": "The app reads what the server does not send — The app calls `GET /invoices/{}` and reads `due_on` from the answer. The answer of the server in acme/api (`server.js`, line 2) does not hold it. The code does not show which server answers the call. That it is this one was worked out from the calls of the app: 3 calls fit it. Where the app uses it, it shows nothing or a wrong value.",
+    "detail": "The app reads what the server does not send — The app calls `GET /invoices/{}` and reads `due_on` from the answer. The answer of the server in acme/api (`server.js`, line 2) does not hold it. Where the app uses it, it shows nothing or a wrong value.",
     "status": "active",
     "also_matches": [],
     "preview": false,
@@ -710,7 +710,7 @@ _camerata/context/tree.txt
     49	```
     50	
     51	The address of that server:
-    52	1-api/server.js, lines 2 to 2
+    52	1-api/server.js, lines 3 to 3
     53	```
     54	    1  app.get('/invoices', list);
     55	    2  app.get('/invoices/:id', (req, res) => res.json({ id: 1, due_date: 2 }));
@@ -786,6 +786,8 @@ _camerata/context/tree.txt
    125	    8  });
    126	```
 
+=== checkpoint finder_app-server.jsonl
+"compare:2943d7166d34dcf36e0f88ad#failed"
 === saved block
 {
   "format": 1,
@@ -835,9 +837,9 @@ _camerata/context/tree.txt
           "server": "acme/api",
           "compared_with": {
             "path": "server.js",
-            "line": 2,
-            "end_line": 2,
-            "method": "GET",
+            "line": 3,
+            "end_line": 3,
+            "method": "PATCH",
             "address": "/invoices/{}"
           },
           "names": [

@@ -665,7 +665,8 @@ async fn the_optimize_rule_speaks_itself_where_the_rule_it_names_is_off() {
 }
 
 /// In the shipped library no rule that is only our own opinion can take a place from a rule with a
-/// source: every such pair, cited in either order.
+/// source: every such pair, cited in either order. A rule that reports nothing leads no other rule
+/// and is left out here.
 #[tokio::test]
 async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
     use crate::ai_audit::agent_finder::{checklist, reply::citation_map};
@@ -681,7 +682,11 @@ async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
     .collect();
     let list = checklist::build(&rules, &library, &files, false);
     assert_eq!(list.rules.len(), ids.len(), "every rule is listed");
-    let (opinions, sourced): (Vec<_>, Vec<_>) = list.rules.iter().partition(|r| r.policy);
+    let (opinions, sourced): (Vec<_>, Vec<_>) = list
+        .rules
+        .iter()
+        .filter(|r| !r.note_only)
+        .partition(|r| r.policy);
     assert!(opinions.iter().any(|r| r.id == OPTIMIZE));
     assert!(opinions.len() > 10 && sourced.len() > 300);
     for opinion in &opinions {
@@ -690,6 +695,7 @@ async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
                 problem: 1,
                 rule: rule.to_string(),
                 severity: None,
+                named_fault: false,
             };
             let both = [cite(&opinion.id), cite(&other.id)];
             assert_eq!(

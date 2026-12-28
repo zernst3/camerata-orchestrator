@@ -414,6 +414,7 @@ async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
         axum::extract::Path(saved.project_id.clone()),
         axum::extract::Query(crate::served_inspection::InspectionQuery {
             inspection: Some(earlier),
+            export: None,
         }),
     )
     .await;

@@ -7,7 +7,7 @@
 //! on each of three groups that do not exist any more (`cat:injection`, `cat:arch-conformance`,
 //! `cat:uncategorised`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
@@ -18,6 +18,37 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 const PROJECT: &str = "/api/projects/proj-1";
+
+/// The rows the older build showed outside their rule's limits: the rule, the severity shown then
+/// and the one its limits give.
+const SETTLED: [(&str, &str, &str); 22] = [
+    ("AI-APP-ENDPOINT-CALLER-CHECK-1", "low", "medium"),
+    ("ARCH-CACHE-REFRESH-1", "high", "medium"),
+    ("ARCH-DEAD-CODE-1", "medium", "low"),
+    ("ARCH-LOAD-IN-STEPS-1", "high", "medium"),
+    ("ARCH-ONE-IMPORT-PATH-1", "medium", "low"),
+    ("ARCH-PARALLEL-INDEPENDENT-1", "critical", "medium"),
+    ("FIREBASE-ADMIN-CLAIMS-1", "medium", "high"),
+    ("FIREBASE-ADMIN-SDK-CLIENT-1", "low", "high"),
+    ("JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1", "high", "medium"),
+    ("JAVASCRIPT-NEXT-DUAL-API-1", "medium", "low"),
+    ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", "high", "medium"),
+    ("JAVASCRIPT-TESTING-AAA-STRUCTURE-1", "critical", "medium"),
+    (
+        "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1",
+        "critical",
+        "medium",
+    ),
+    ("PYTHON-TESTING-FIXTURES-CONFTEST-1", "critical", "medium"),
+    ("SUPABASE-EXPOSURE-MATVIEW-1", "low", "medium"),
+    ("SUPABASE-KEY-SERVICE-ROLE-CLIENT-1", "medium", "high"),
+    ("SUPABASE-REALTIME-AUTHORIZATION-1", "low", "medium"),
+    ("SUPABASE-RLS-INITPLAN-1", "high", "medium"),
+    ("SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1", "medium", "high"),
+    ("SUPABASE-STORAGE-KEY-SANITIZATION-1", "low", "medium"),
+    ("TESTING-ARRANGE-ACT-ASSERT-1", "medium", "low"),
+    ("TESTING-AS-DOCUMENTATION-1", "critical", "low"),
+];
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/before_areas")
@@ -66,8 +97,8 @@ async fn today(app: &axum::Router) -> (Value, BTreeMap<String, String>) {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     for root in nodes.iter().filter(|n| n["level"] == "category") {
         for (what, n) in root["counts"].as_object().expect("counts") {
-            // How many findings are open is new.
-            if what != "open" {
+            // How many findings are open is new, and so is the mark, which counts nothing.
+            if what != "open" && what != "shown_mark" {
                 *counts.entry(what.clone()).or_default() += n.as_u64().expect("a number");
             }
         }
@@ -127,15 +158,35 @@ async fn an_inspection_from_before_the_areas_opens_with_every_finding_and_every_
     let (was, is) = (rows(&before), rows(&now));
     assert!(was.len() > 100, "{}", was.len());
     assert_eq!(was.len(), is.len(), "no finding is lost and none is new");
+    // The rules' limits are applied when the inspection is loaded, so a row outside its rule's
+    // limits shows the severity the package always gave it, and is held (or not) at that one.
+    let mut let_go = BTreeSet::new();
+    let mut settled = Vec::new();
     for (key, row) in &was {
-        assert_eq!(Some(row), is.get(key), "{key:?}");
+        let mut row = row.clone();
+        let rule = row["rule"].as_str().expect("a rule").to_string();
+        if let Some((_, from, to)) = SETTLED.iter().find(|(r, _, _)| *r == rule) {
+            assert_eq!(row["severity"], *from, "{rule}");
+            row["severity"] = json!(to);
+            if !row["held"].is_null() && *to != "high" {
+                row["held"] = Value::Null;
+                let_go.insert(key.as_str());
+            }
+            settled.push(rule);
+        }
+        assert_eq!(Some(&row), is.get(key), "{key:?}");
     }
+    assert_eq!(settled.len(), SETTLED.len(), "one row of each: {settled:?}");
     let decided = was.values().filter(|r| !r["decision"].is_null()).count();
     assert!(
         decided > 20,
         "the group decisions reach their rows: {decided}"
     );
-    for part in ["counts", "cards", "decisions"] {
+    let mut counts = before["counts"].clone();
+    let held = counts["held"].as_u64().expect("a number");
+    counts["held"] = json!(held - let_go.len() as u64);
+    assert_eq!(counts, now["counts"], "counts");
+    for part in ["cards", "decisions"] {
         assert_eq!(before[part], now[part], "{part}");
     }
     // The gate holds the same rows for the same reasons. Each Fix it lists is under an area now.
@@ -144,9 +195,26 @@ async fn an_inspection_from_before_the_areas_opens_with_every_finding_and_every_
         let homes = gate.remove("fix_homes").expect("the Fixes' areas");
         (gate, homes.as_object().expect("a map").clone())
     };
-    let ((held, old_homes), (held_now, homes)) = (gate(&before), gate(&now));
+    let ((mut held, old_homes), (held_now, homes)) = (gate(&before), gate(&now));
+    let stays = |key: &Value| !let_go.contains(key.as_str().expect("a key"));
+    let list = |held: &mut serde_json::Map<String, Value>, name: &str| {
+        std::mem::take(held[name].as_array_mut().expect("a list"))
+    };
+    let rows = list(&mut held, "held");
+    held["held"] = rows.into_iter().filter(|r| stays(&r["key"])).collect();
+    let keys = list(&mut held, "needs_own_decision");
+    held["needs_own_decision"] = keys.into_iter().filter(stays).collect();
+    let fixes = held["fixes"].as_object_mut().expect("a map");
+    fixes.retain(|key, _| !let_go.contains(key.as_str()));
+    let fixes: BTreeSet<&str> = fixes.values().filter_map(Value::as_str).collect();
+    let old_homes = old_homes.keys().map(String::as_str);
+    assert!(
+        old_homes
+            .filter(|fix| fixes.contains(fix))
+            .eq(homes.keys().map(String::as_str)),
+        "the same Fixes"
+    );
     assert_eq!(held, held_now, "gate");
-    assert!(old_homes.keys().eq(homes.keys()), "the same Fixes");
     for (fix, home) in &homes {
         let area = home.as_str().expect("an id");
         assert!(areas::of_node_id(area).is_some(), "{fix}: {area}");

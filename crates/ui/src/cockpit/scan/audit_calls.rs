@@ -842,6 +842,10 @@ mod det_panel_truth_tests;
 #[path = "provider_wait_tests.rs"]
 mod provider_wait_tests;
 
+#[cfg(test)]
+#[path = "still_reading_tests.rs"]
+mod still_reading_tests;
+
 /// One deterministic-scan tool's live progress (mirror of the server's `DetToolProgress`).
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize, Default)]
 pub(in crate::cockpit) struct DetToolProgressView {
@@ -1155,6 +1159,16 @@ pub(in crate::cockpit) async fn resume_plan(run_id: &str) -> Result<ResumePlanVi
     resp.json::<ResumePlanView>()
         .await
         .map_err(|e| format!("the plan could not be read: {e}"))
+}
+
+/// [`resume_plan`], or the reason there is none where the plan would be.
+pub(in crate::cockpit) async fn resume_plan_or_why(run_id: &str) -> ResumePlanView {
+    resume_plan(run_id)
+        .await
+        .unwrap_or_else(|why| ResumePlanView {
+            refusal: Some(why),
+            ..ResumePlanView::default()
+        })
 }
 
 /// The resume route of a saved run, with the spend limit the operator approved when there is one.

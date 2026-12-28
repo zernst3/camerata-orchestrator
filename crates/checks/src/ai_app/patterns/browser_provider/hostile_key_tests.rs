@@ -29,7 +29,7 @@ fn assert_defect(content: &str) {
         "{content}\n{}",
         v[0].message
     );
-    assert_eq!(v[0].severity, SEVERITY_HIGH, "{content}");
+    assert_eq!(v[0].severity, SEVERITY_CRITICAL, "{content}");
 }
 
 fn assert_open(content: &str) {

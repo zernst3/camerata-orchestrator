@@ -95,7 +95,7 @@ impl LlmPort for Recorder {
             match stage_of(&req) {
                 "detail" => r#"{"details":[]}"#,
                 "fix" => r#"{"fixes":[]}"#,
-                "calibration" => r#"{"verdicts":[]}"#,
+                "calibration" => r#"{"real":"yes"}"#,
                 "alternatives" => r#"{"recommendations":[]}"#,
                 _ => r#"{"findings":[],"proposed_rules":[],"needs_files":[]}"#,
             }
@@ -603,6 +603,7 @@ fn new_run(repo_dir: &std::path::Path) -> Arc<RunStore> {
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey {

@@ -122,6 +122,7 @@ fn models() -> ModelsRecord {
         scan_exclusions: Vec::new(),
         finder_rule_index: false,
         compare_app_and_server: false,
+        app_and_server_nothing_to_compare: false,
         compare_app_and_database: false,
     }
 }
@@ -870,6 +871,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
     let dir = root.join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let record = RunRecord {
+        more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: id.to_string(),
         created_at: id.to_string(),
@@ -1099,6 +1101,20 @@ fn the_message_shows_one_line_of_each_comparison() {
     );
     let one = vec!["App and server: 0 calls listed.".to_string()];
     assert_eq!(in_short(one.clone()), one);
+}
+
+/// #1808: the same for the comparisons that only the operator sees.
+#[test]
+fn the_message_shows_one_line_of_each_other_comparison() {
+    for start in crate::more_ends::STARTS {
+        let notes = ["the numbers.", "a line."].map(|line| format!("{start} in acme/shop: {line}"));
+        assert_eq!(
+            in_short(notes.to_vec()),
+            [format!(
+                "{start} in acme/shop: the numbers. (1 more line in the notes of the run.)"
+            )]
+        );
+    }
 }
 
 /// A note on the run is put on the report the operator sees (the cockpit shows the message under
@@ -4548,6 +4564,60 @@ fn a_resume_keeps_the_comparison_of_app_and_server_the_run_started_with() {
     assert_eq!(engine.hold_compare_app_and_server(&mut c), None);
 }
 
+/// #1776: a run that found nothing to compare does not say that it compared, and a resume still
+/// looks, as the run was started.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_that_compared_nothing_does_not_say_that_it_compared() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let controls = |on| crate::cost_cap::RunControls {
+        finder: FinderChoice::Agent,
+        compare_app_and_server: on,
+        ..Default::default()
+    };
+    for on in [true, false] {
+        let store = RunStore::create(NewRun {
+            pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
+            rules: None,
+            project_key: "proj-1".to_string(),
+            repos: vec![("acme/api".to_string(), repo.path().to_path_buf())],
+            models: ModelsRecord::from_picks(None, None, &controls(on), "api", "parallel"),
+            ai_scan_key: key(),
+            args: serde_json::json!({"client": "x"}),
+            estimate_usd: None,
+            include_alternatives: true,
+            origin: RunOrigin::Cli,
+            restarted_from: None,
+            project_id: None,
+        })
+        .unwrap();
+        let mut report = crate::onboard::ScanReport::gated(&["acme/api".to_string()]);
+        store.note_app_and_server_compared(&report);
+        let saved = read_record(&store.run_id()).unwrap().models;
+        assert!(!saved.compare_app_and_server);
+        assert_eq!(saved.app_and_server_nothing_to_compare, on);
+        let mut c = controls(!on);
+        saved.hold_compare_app_and_server(&mut c);
+        assert_eq!(c.compare_app_and_server, on);
+        report.app_server = Some(camerata_api_types::app_server::AppServer {
+            comparison: Some(camerata_api_types::app_server::Saved::Read(
+                camerata_api_types::app_server::Comparison {
+                    calls: 1,
+                    compared: 1,
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        });
+        store.note_app_and_server_compared(&report);
+        let saved = store.record().models;
+        assert_eq!(saved.compare_app_and_server, on);
+        assert!(!saved.app_and_server_nothing_to_compare);
+    }
+}
+
 /// #1776: the same for the app and its database, on either finder.
 #[test]
 fn a_resume_keeps_the_comparison_of_app_and_database_the_run_started_with() {
@@ -4583,4 +4653,49 @@ fn the_comparison_is_written_into_a_run_only_when_it_is_on() {
     };
     let saved = serde_json::to_value(&on).unwrap();
     assert_eq!(saved["compare_app_and_server"], true);
+}
+
+/// #1808: a run keeps the other comparisons of two ends it started with, and its record says
+/// nothing of them while all are off.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_keeps_the_other_comparisons_the_run_started_with() {
+    use crate::more_ends::MoreEnds;
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let started = |on: MoreEnds| {
+        let store = new_run(&repo);
+        store.start_more_ends(on).unwrap();
+        let id = store.run_id();
+        drop(store);
+        let saved = std::fs::read_to_string(runs_dir().join(&id).join("run.json")).unwrap();
+        (RunStore::open(&id).unwrap(), saved)
+    };
+    let settings = MoreEnds {
+        settings: true,
+        ..Default::default()
+    };
+    let controls = || crate::cost_cap::RunControls {
+        more_ends: settings,
+        ..Default::default()
+    };
+    let (off, saved) = started(MoreEnds::default());
+    assert!(!saved.contains("more_ends"), "{saved}");
+    let mut now = controls();
+    let note = off.hold_more_ends(&mut now);
+    let settings_off = "Comparing two ends stays as this run started: settings off.";
+    assert_eq!(note.as_deref(), Some(settings_off));
+    assert!(now.more_ends.is_off());
+
+    let messages = MoreEnds {
+        messages: true,
+        ..Default::default()
+    };
+    let (on, _) = started(messages);
+    let mut now = controls();
+    let note = on.hold_more_ends(&mut now);
+    let both = "Comparing two ends stays as this run started: messages on, settings off.";
+    assert_eq!(note.as_deref(), Some(both));
+    assert_eq!(now.more_ends, messages);
+    assert_eq!(on.hold_more_ends(&mut now), None);
 }

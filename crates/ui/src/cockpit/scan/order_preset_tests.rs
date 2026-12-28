@@ -70,9 +70,8 @@ fn mount(preset: OrderPreset) -> VirtualDom {
 }
 
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+    while turns.next(vdom).await {
         let _ = vdom.render_immediate_to_vec();
     }
 }
@@ -341,6 +340,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
         .and(path(uri))
         .and(body_partial_json(serde_json::json!({"key": "k1"})))
         .respond_with(ResponseTemplate::new(422).set_body_json(DecisionError {
+            rows: Vec::new(),
             ok: false,
             code: "reason_required".to_string(),
             message: "ignoring a finding needs a reason".to_string(),
@@ -348,6 +348,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
         .mount(&server)
         .await;
     let recorded = |key: &str| DecisionRecorded {
+        kept: Vec::new(),
         replaced: 0,
         decision: Decision {
             ruling_scope: None,
@@ -436,7 +437,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
     assert_eq!(k2["run_id"], "insp-9");
     assert_eq!(k2["decided_at"], "2026-11-02T10:00:00Z");
 
-    // A server error is not a refusal: the store is unreachable and the change stays queued.
+    // A server error is not a refusal: the change stays queued, and the next one goes on.
     let boom = transport
         .post(&camerata_api_types::decisions::NewDecisionReq {
             seen_decision: None,
@@ -455,7 +456,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
             decided_at: String::new(),
         })
         .await;
-    assert!(matches!(boom, Err(OpError::Unreachable(_))), "{boom:?}");
+    assert!(matches!(boom, Err(OpError::Failed(_))), "{boom:?}");
 }
 
 /// The request that asks the server for the client's export carries the dispositions and the
@@ -486,7 +487,7 @@ async fn the_product_export_request_carries_no_review_log() {
         prepared_by: "Me".to_string(),
         ..Default::default()
     };
-    export_product_zip("p1", None, &dispositions, &options)
+    export_product_zip("p1", None, "mine", &dispositions, &options)
         .await
         .expect("the export answers");
     let requests = server.received_requests().await.expect("recorded");
@@ -568,6 +569,7 @@ async fn the_decision_transport_reports_a_no_rows_refusal_apart_from_an_outage()
     Mock::given(method("POST"))
         .and(path(uri))
         .respond_with(ResponseTemplate::new(409).set_body_json(DecisionError {
+            rows: Vec::new(),
             ok: false,
             code: "no_rows".to_string(),
             message: "There are no scan rows yet".to_string(),
@@ -604,6 +606,7 @@ async fn other_migration_failures_still_give_the_banner() {
 
     for migrate_answer in [
         ResponseTemplate::new(409).set_body_json(DecisionError {
+            rows: Vec::new(),
             ok: false,
             code: "something_else".to_string(),
             message: "no".to_string(),

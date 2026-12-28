@@ -162,6 +162,7 @@ fn conventions_not_assessed_false_positives_and_thrown_out_rows_never_carry_or_g
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        open_places: 0,
         checked_places: None,
     }));
     let mut not_assessed = row("NA-1", "low", "src/a.ts", 5);
@@ -380,4 +381,39 @@ fn the_places_of_a_row_are_told_apart_by_the_one_key() {
         whole("no owner").place(),
         row("ACME-2", "high", "src/a.ts", 0).place()
     );
+}
+
+/// A finding the reviewer added stands beside one of its rule at its line: the more severe one
+/// heads the place, and between equals the one the inspection found, which the reviewer may have
+/// renamed. Neither leaves the place.
+#[test]
+fn a_finding_the_reviewer_added_leads_only_when_it_is_more_severe() {
+    use crate::report_export::overlay::{PROVENANCE_CAPTURE, REVIEWER_PROVENANCE};
+    // A finding of the AI: the engine's own rank puts a row a person wrote in front of it.
+    let found = |severity: &str| {
+        let mut f = row("AI-X-1", severity, "src/a.rs", 4);
+        f.site_key = "found".to_string();
+        f
+    };
+    let added = |severity: &str| {
+        let mut f = row("AI-X-1", severity, "src/a.rs", 4);
+        f.site_key = "added".to_string();
+        f.captures.insert(
+            PROVENANCE_CAPTURE.to_string(),
+            REVIEWER_PROVENANCE.to_string(),
+        );
+        f
+    };
+    for (a, b, lead) in [
+        ("medium", "medium", "found"),
+        ("medium", "high", "added"),
+        ("high", "medium", "found"),
+    ] {
+        for rows in [vec![found(a), added(b)], vec![added(b), found(a)]] {
+            let places = places_of(&rows);
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0].carrier, lead, "{a} found, {b} added");
+            assert_eq!(places[0].members.len(), 2, "both stand at the place");
+        }
+    }
 }

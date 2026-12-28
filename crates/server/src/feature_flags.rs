@@ -2,15 +2,17 @@
 //!
 //! A `FeatureFlags` struct with two kinds of flag.
 //!
-//! **Parts that are off by default** (one per [`Feature`]): `governed_development`,
+//! **Parts with a switch in the environment** (one per [`Feature`]): `governed_development`,
 //! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
 //! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates`,
-//! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database` and
+//! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database`, `compare_messages`,
+//! `compare_settings`, `compare_schedules`, `compare_ai_tools`, `count_stored_data` and
 //! `parked_languages`. Each is switched on by
 //! `CAMERATA_FEATURE_<NAME>=true` in the environment and
 //! by nothing else: the config file is read from the folder the app was started in, which can be
-//! an inspected repository, and a repository must never switch a part on. A missing, unknown or
-//! broken value means off. What "off" does is in [`crate::feature_gate`]. `parked_languages` has no
+//! an inspected repository, and a repository must never switch a part on. All are off by default but
+//! `compare_app_and_server` ([`Feature::is_on_by_default`]). An unknown or broken value means off, a
+//! missing one means the default. What "off" does is in [`crate::feature_gate`]. `parked_languages` has no
 //! address of its own: it holds the .NET, Go, Java, Ruby and Rust rules back in inspections
 //! ([`camerata_api_types::parked_languages`]), and one language alone is switched on by
 //! `CAMERATA_FEATURE_PARKED_LANGUAGES_<NAME>=true`.
@@ -48,7 +50,7 @@
 //!
 //! # Adding a new flag
 //!
-//! 1. A part that is off by default: add it to [`Feature`], add a field with
+//! 1. A part with a switch: add it to [`Feature`], add a field with
 //!    `#[serde(default, skip_deserializing)]`, and give its routes to it in
 //!    [`crate::feature_gate::ROUTE_TABLE`].
 //! 2. A flag that is on by default: a field with `#[serde(default = "default_true")]` and an arm
@@ -141,12 +143,27 @@ pub struct FeatureFlags {
     /// [`Feature::CiGateSetup`].
     #[serde(default, skip_deserializing)]
     pub ci_gate_setup: bool,
-    /// [`Feature::CompareAppAndServer`].
-    #[serde(default, skip_deserializing)]
+    /// [`Feature::CompareAppAndServer`]. On by default.
+    #[serde(default = "default_true", skip_deserializing)]
     pub compare_app_and_server: bool,
     /// [`Feature::CompareAppAndDatabase`].
     #[serde(default, skip_deserializing)]
     pub compare_app_and_database: bool,
+    /// [`Feature::CompareMessages`].
+    #[serde(default, skip_deserializing)]
+    pub compare_messages: bool,
+    /// [`Feature::CompareSettings`].
+    #[serde(default, skip_deserializing)]
+    pub compare_settings: bool,
+    /// [`Feature::CompareSchedules`].
+    #[serde(default, skip_deserializing)]
+    pub compare_schedules: bool,
+    /// [`Feature::CompareAiTools`].
+    #[serde(default, skip_deserializing)]
+    pub compare_ai_tools: bool,
+    /// [`Feature::CountStoredData`].
+    #[serde(default, skip_deserializing)]
+    pub count_stored_data: bool,
     /// [`Feature::ParkedLanguages`].
     #[serde(default, skip_deserializing)]
     pub parked_languages: bool,
@@ -157,7 +174,7 @@ pub struct FeatureFlags {
 }
 
 impl Default for FeatureFlags {
-    /// The older flags on, every [`Feature`] off.
+    /// The older flags on, every [`Feature`] as it is without its variable.
     fn default() -> Self {
         Self {
             soc2: true,
@@ -173,8 +190,13 @@ impl Default for FeatureFlags {
             walkthrough: false,
             rule_updates: false,
             ci_gate_setup: false,
-            compare_app_and_server: false,
+            compare_app_and_server: true,
             compare_app_and_database: false,
+            compare_messages: false,
+            compare_settings: false,
+            compare_schedules: false,
+            compare_ai_tools: false,
+            count_stored_data: false,
             parked_languages: false,
             rule_languages_on: Vec::new(),
         }
@@ -207,6 +229,11 @@ impl FeatureFlags {
             Feature::CiGateSetup => self.ci_gate_setup,
             Feature::CompareAppAndServer => self.compare_app_and_server,
             Feature::CompareAppAndDatabase => self.compare_app_and_database,
+            Feature::CompareMessages => self.compare_messages,
+            Feature::CompareSettings => self.compare_settings,
+            Feature::CompareSchedules => self.compare_schedules,
+            Feature::CompareAiTools => self.compare_ai_tools,
+            Feature::CountStoredData => self.count_stored_data,
             Feature::ParkedLanguages => self.parked_languages,
         }
     }
@@ -236,6 +263,11 @@ impl FeatureFlags {
             Feature::CiGateSetup => self.ci_gate_setup = on,
             Feature::CompareAppAndServer => self.compare_app_and_server = on,
             Feature::CompareAppAndDatabase => self.compare_app_and_database = on,
+            Feature::CompareMessages => self.compare_messages = on,
+            Feature::CompareSettings => self.compare_settings = on,
+            Feature::CompareSchedules => self.compare_schedules = on,
+            Feature::CompareAiTools => self.compare_ai_tools = on,
+            Feature::CountStoredData => self.count_stored_data = on,
             Feature::ParkedLanguages => self.parked_languages = on,
         }
     }
@@ -335,10 +367,12 @@ mod tests {
     }
 
     #[test]
-    fn every_part_is_off_by_default() {
+    fn every_part_but_the_comparison_of_app_and_server_is_off_by_default() {
         let flags = FeatureFlags::default();
         for feature in Feature::ALL {
-            assert!(!flags.is_on(feature), "{feature:?}");
+            let on = feature == Feature::CompareAppAndServer;
+            assert_eq!(flags.is_on(feature), on, "{feature:?}");
+            assert_eq!(feature.is_on_by_default(), on, "{feature:?}");
             assert!(FeatureFlags::all_on().is_on(feature), "{feature:?}");
         }
     }
@@ -363,7 +397,12 @@ mod tests {
                 flags.apply_env_overrides();
                 assert_eq!(flags.is_on(feature), on, "{feature:?}={value:?}");
                 for other in Feature::ALL.into_iter().filter(|o| *o != feature) {
-                    assert!(!flags.is_on(other), "{feature:?} switched {other:?} on");
+                    let as_before = other.is_on_by_default();
+                    assert_eq!(
+                        flags.is_on(other),
+                        as_before,
+                        "{feature:?} switched {other:?}"
+                    );
                 }
             }
         }

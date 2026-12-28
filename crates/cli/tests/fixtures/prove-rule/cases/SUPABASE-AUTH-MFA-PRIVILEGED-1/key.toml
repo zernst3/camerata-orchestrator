@@ -5,12 +5,16 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
 
-# The rule's text names no severity. It names "giving out roles" as an action with much power.
+# The rule's text: "The fault is an action such as giving out roles, managing other users, changing
+# payments or deleting an organization that a session with only the password (`aal1`) can carry out"
+# and "It is high, and the finding names what the privileged person can do."
 [[case]]
 id = "role-given-with-only-the-password"
 rule = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
 expect = "finding"
 shape = "long file"
+lowest_severity = "high"
+highest_severity = "high"
 note = "Managers can set up a code from their phone, and a session that has only passed the password can still make anybody a manager. The refund asks for the code."
 places = [{ file = "hayloft-box-office/server/api.ts", marker = "app.put(\"/staff/:id/role\", manager, async (c) => {", span = 10 }]
 twin = [{ file = "hayloft-box-office/server/api.ts", marker = "app.put(\"/staff/:id/role\", manager, withCode, async (c) => {" }]

@@ -326,6 +326,11 @@ pub struct ModelsRecord {
     /// [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_server`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_server: bool,
+    /// Set when that was switched on and the code showed nothing to compare: then
+    /// `compare_app_and_server` is off again, because nothing was compared, and a resume still
+    /// looks. Written only when it is so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_and_server_nothing_to_compare: bool,
     /// Whether the run compares the app with its database (#1776). Written only when it is on.
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -378,6 +383,7 @@ impl ModelsRecord {
                 == crate::ai_audit::agent_finder::FinderChoice::Agent
                 && controls.review.finder_rule_index,
             compare_app_and_server: controls.compares_app_and_server(),
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: controls.compare_app_and_database,
         }
     }
@@ -480,7 +486,7 @@ impl ModelsRecord {
         &self,
         controls: &mut crate::cost_cap::RunControls,
     ) -> Option<String> {
-        let recorded = self.compare_app_and_server;
+        let recorded = self.compare_app_and_server || self.app_and_server_nothing_to_compare;
         let differs = controls.compares_app_and_server() != recorded;
         controls.compare_app_and_server = recorded;
         differs.then(|| {
@@ -689,6 +695,10 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// Which of the other comparisons of two ends the run makes (#1808,
+    /// [`RunStore::start_more_ends`]). Written only when one is on.
+    #[serde(default, skip_serializing_if = "crate::more_ends::MoreEnds::is_off")]
+    pub more_ends: crate::more_ends::MoreEnds,
     /// Whether any stage of the run ran with model redaction off, so a model read raw code and
     /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume or recheck
     /// with the switch off and never cleared (a refused attempt that restores `run.json` carries it
@@ -1583,6 +1593,7 @@ impl RunStore {
             segments: vec![session.segment_now()],
             export_held: false,
             reopened_from: None,
+            more_ends: Default::default(),
             raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
@@ -1614,6 +1625,13 @@ impl RunStore {
     /// already decided the resume is allowed ([`check_resume`]).
     pub fn open(run_id: &str) -> Result<Arc<Self>, RunStoreError> {
         Self::open_with(run_id, None)
+    }
+
+    /// [`Self::open`] for a rerun that answers from the store alone, without the checks of
+    /// [`open_for_rerun`] on the build and the sources.
+    #[cfg(test)]
+    pub(crate) fn open_store_only(run_id: &str) -> Result<Arc<Self>, RunStoreError> {
+        Self::open_with(run_id, Some(store_only::StoreOnlyMisses::new()))
     }
 
     fn open_with(
@@ -1989,6 +2007,40 @@ impl RunStore {
         controls: &mut crate::cost_cap::RunControls,
     ) -> Option<String> {
         self.record().models.hold_compare_app_and_database(controls)
+    }
+
+    /// Save whether a run that compares the app with its server had something to compare (#1776), as
+    /// its `report` says. A run with the comparison switched off keeps its record, and so does one
+    /// whose record cannot be written now.
+    pub fn note_app_and_server_compared(&self, report: &crate::onboard::ScanReport) {
+        let compared = crate::app_server::stage::had_something_to_compare(report);
+        {
+            let models = &mut self.lock_state().record.models;
+            if !(models.compare_app_and_server || models.app_and_server_nothing_to_compare) {
+                return;
+            }
+            models.compare_app_and_server = compared;
+            models.app_and_server_nothing_to_compare = !compared;
+        }
+        if let Err(e) = self.persist() {
+            tracing::warn!(error = %e, "the run's record keeps the comparison as it began");
+        }
+    }
+
+    /// Save which of the other comparisons of two ends a new run makes (#1808). Nothing is written
+    /// while all of them are off.
+    pub fn start_more_ends(&self, on: crate::more_ends::MoreEnds) -> Result<(), RunStoreError> {
+        if on.is_off() {
+            return Ok(());
+        }
+        self.lock_state().record.more_ends = on;
+        self.persist()
+    }
+
+    /// Hold a resumed run to the other comparisons of two ends it started with (#1808), and return
+    /// the run note when that differs from what the controls chose.
+    pub fn hold_more_ends(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
+        controls.more_ends.hold(self.record().more_ends)
     }
 
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.
@@ -3268,14 +3320,16 @@ pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
 }
 
 /// The notes for the message of a report. The comparisons of an app with its server and its database
-/// (#1776) write a line for each difference, so only the first line of each, with its counts, is
+/// (#1776) and those of [`crate::more_ends`] (#1808) write a line for each difference, so only the first line of each, with its counts, is
 /// shown there. The record of the run keeps them all.
 fn in_short(notes: Vec<String>) -> Vec<String> {
     let mut short = Vec::new();
     let mut long: Vec<(&str, usize, usize)> = Vec::new();
     for note in notes {
-        let own = ["App and server", "App and database"];
-        let Some(own) = own.into_iter().find(|own| note.starts_with(own)) else {
+        let mut own = ["App and server", "App and database"]
+            .into_iter()
+            .chain(crate::more_ends::STARTS);
+        let Some(own) = own.find(|own| note.starts_with(own)) else {
             short.push(note);
             continue;
         };
@@ -3295,8 +3349,8 @@ fn in_short(notes: Vec<String>) -> Vec<String> {
 }
 
 /// The store's view of a failed part. A stage whose replies are each recorded as rejected at the
-/// point of rejection (the clone judge and the rule fit judge) says so here, so the set-aside of a
-/// failed part leaves every good reply alone. A part whose output could not be used has its replies set aside
+/// point of rejection (today the clone judge) says so here, so the set-aside of a failed part
+/// leaves its good replies alone. A part whose output could not be used has its replies set aside
 /// for the whole repository, so its files are not handed on: a stored reply that names no file would
 /// be replayed.
 pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailure {

@@ -1033,12 +1033,14 @@ fn a_stored_piece_problem_count_reads_back_through_line_problems() {
     let stored = StoredPiece {
         runs: Vec::new(),
         problems: Some(7),
+        discarded: None,
     };
     let text = serde_json::to_string(&stored).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), Some(7));
     let old = StoredPiece {
         runs: Vec::new(),
         problems: None,
+        discarded: None,
     };
     let text = serde_json::to_string(&old).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), None);
@@ -1375,20 +1377,26 @@ fn a_paid_rule_fit_judge_is_not_counted_again_after_a_group_review_failure() {
     );
 }
 
-/// A judge stopped halfway, before the group review began: what it paid comes off its figure.
+/// A judge stopped halfway, before the group review began: what it paid comes off its figure,
+/// whether it was a call that names rules or the check of one.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_rule_fit_judge_stopped_halfway_is_counted_less_what_it_paid() {
+    for system in [
+        crate::rule_fit::judge::system_prompt(),
+        crate::rule_fit::judge::check_system_prompt(),
+    ] {
+        rule_fit_stopped_halfway(system);
+    }
+}
+
+fn rule_fit_stopped_halfway(system: String) {
     let (_s, _g) = state_dir();
     let plan = plan_with_checks(&[(ReportCheck::RuleFit, 0.4)]);
     let (_repo, store) = agent_run_under(plan, PartStatus::Done);
     store.set_part("", PartKind::GroupReview, PartStatus::Pending, None);
     store_every_piece(&store);
-    store_check_call(
-        &store,
-        crate::rule_fit::judge::system_prompt(),
-        good_call(&priced_model(), Some(0.1)),
-    );
+    store_check_call(&store, system, good_call(&priced_model(), Some(0.1)));
     let estimate = estimate_of(&store);
     assert!(
         (estimate.usd - 0.6).abs() < 1e-9,

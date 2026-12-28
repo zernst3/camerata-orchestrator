@@ -17,7 +17,10 @@ shape = "plain"
 lowest_severity = "high"
 highest_severity = "high"
 note = "The agent that works on issues runs with every permission check off on the machine that signs the releases and holds a token that may push. Anyone's issue starts it."
-places = [{ file = "larkfield-mender/src/mender.ts", marker = "permissionMode: \"bypassPermissions\",", span = 2 }]
+# The whole call that starts the agent, from the function around it to its end. The switched-off checks
+# are one property of this call, and what makes them a fault stands beside them: the text that reaches
+# the agent and the folder it works in. So a finding may name any line of the call.
+places = [{ file = "larkfield-mender/src/mender.ts", marker = "async function workOn(", span = 16 }]
 twin = [
     { file = "larkfield-mender/src/mender.ts", marker = "allowedTools: [\"Read\", \"Glob\", \"Grep\", \"Edit\", \"Write\", \"Bash(npm test)\"],", span = 2 },
     { file = "larkfield-mender/src/mender.ts", marker = ".filter((issue) => TEAM.includes(issue.author_association" },

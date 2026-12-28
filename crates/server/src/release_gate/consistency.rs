@@ -7,11 +7,13 @@ use camerata_api_types::package_paths::{
     csv_path, json_path, ALL_FINDINGS_CSV, ALL_FINDINGS_JSON, DECISIONS_JSON, DEVIATIONS_JSON,
     FALSE_POSITIVES_JSON, INSPECTION_JSON, MANIFEST_JSON, README_TXT,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::reading::{count, csv_of, even_csv_of, json_of, Rows, Work};
 use super::report::Problem;
 use crate::report_export::AuditReportJson;
 use crate::xlsx_export::{FindingsExport, DATASETS};
@@ -93,14 +95,14 @@ pub fn dataset_set_problems(entries: &Entries) -> Vec<Problem> {
         }
     }
     if let Some(bytes) = entries.get(&xlsx) {
-        if super::archive::xlsx_strings(bytes).is_err() {
+        if super::archive::strings_of(bytes).is_err() {
             problems.push(problem(
                 &xlsx,
                 DATASET_SET,
                 "the workbook is not a zip with a shared-strings table",
             ));
         }
-        if super::archive::xlsx_sheet_names(bytes).is_ok_and(|names| {
+        if super::archive::sheet_names_of(bytes).is_ok_and(|names| {
             names
                 .iter()
                 .any(|n| n == crate::xlsx_export::triage_log::TRIAGE_LOG_SHEET)
@@ -128,9 +130,9 @@ pub fn dataset_set_problems(entries: &Entries) -> Vec<Problem> {
 
 // ---- dataset parity (gates 1 and 2) ---------------------------------------------------------
 
-fn rows_of(bytes: &[u8]) -> Result<Vec<Value>, String> {
-    match serde_json::from_slice::<Value>(bytes) {
-        Ok(Value::Array(rows)) => Ok(rows),
+fn rows_of(bytes: &[u8]) -> Result<Rows, String> {
+    match json_of(bytes) {
+        Ok(doc) if doc.is_array() => Ok(Rows::of(doc)),
         Ok(_) => Err("the dataset JSON is not an array of rows".to_string()),
         Err(e) => Err(format!("the dataset JSON does not parse: {e}")),
     }
@@ -154,10 +156,10 @@ fn cell_text(row: &Value, key: &str) -> String {
     }
 }
 
-fn union_of_keys(rows: &[Value]) -> BTreeSet<String> {
+fn union_of_keys(rows: &[Value]) -> BTreeSet<&str> {
     rows.iter()
         .filter_map(Value::as_object)
-        .flat_map(|object| object.keys().cloned())
+        .flat_map(|object| object.keys().map(String::as_str))
         .collect()
 }
 
@@ -175,11 +177,8 @@ pub fn compare_csv_to_json(dataset: &str, csv_bytes: &[u8], json_bytes: &[u8]) -
             return problems;
         }
     };
-    let mut reader = csv::ReaderBuilder::new()
-        .flexible(false)
-        .from_reader(csv_bytes);
-    let headers: Vec<String> = match reader.headers() {
-        Ok(h) => h.iter().map(String::from).collect(),
+    let csv = match even_csv_of(csv_bytes) {
+        Ok(csv) => csv,
         Err(e) => {
             problems.push(problem(
                 &file,
@@ -189,20 +188,18 @@ pub fn compare_csv_to_json(dataset: &str, csv_bytes: &[u8], json_bytes: &[u8]) -
             return problems;
         }
     };
-    let mut records: Vec<csv::StringRecord> = Vec::new();
-    for (i, record) in reader.records().enumerate() {
-        match record {
-            Ok(r) => records.push(r),
-            Err(e) => {
-                problems.push(problem(
-                    &file,
-                    &format!("row {}", i + 1),
-                    format!("the CSV row is unreadable: {e}"),
-                ));
-                return problems;
-            }
+    let headers: Vec<&str> = csv.headers().iter().collect();
+    let records = match csv.rows() {
+        Ok(records) => records,
+        Err((i, e)) => {
+            problems.push(problem(
+                &file,
+                &format!("row {}", i + 1),
+                format!("the CSV row is unreadable: {e}"),
+            ));
+            return problems;
         }
-    }
+    };
     if records.len() != rows.len() {
         problems.push(problem(
             &file,
@@ -219,7 +216,7 @@ pub fn compare_csv_to_json(dataset: &str, csv_bytes: &[u8], json_bytes: &[u8]) -
         return problems;
     }
     let json_keys = union_of_keys(&rows);
-    let csv_keys: BTreeSet<String> = headers.iter().cloned().collect();
+    let csv_keys: BTreeSet<&str> = headers.iter().copied().collect();
     if csv_keys != json_keys || headers.len() != csv_keys.len() {
         problems.push(problem(
             &file,
@@ -228,7 +225,7 @@ pub fn compare_csv_to_json(dataset: &str, csv_bytes: &[u8], json_bytes: &[u8]) -
         ));
         return problems;
     }
-    for (i, (record, row)) in records.iter().zip(&rows).enumerate() {
+    for (i, (record, row)) in records.iter().zip(rows.iter()).enumerate() {
         for (c, header) in headers.iter().enumerate() {
             // The CSV is the JSON's cells with a formula leader neutralized (`csv_cell`).
             if record.get(c).unwrap_or("") != crate::csv_cell::neutralize(&cell_text(row, header)) {
@@ -250,13 +247,9 @@ pub fn compare_csv_to_json(dataset: &str, csv_bytes: &[u8], json_bytes: &[u8]) -
 pub fn csv_formula_problems(entries: &Entries) -> Vec<Problem> {
     let mut problems = Vec::new();
     for (name, bytes) in entries.iter().filter(|(n, _)| n.ends_with(".csv")) {
-        let mut reader = csv::ReaderBuilder::new()
-            .flexible(true)
-            .has_headers(false)
-            .from_reader(bytes.as_slice());
-        for (i, record) in reader.records().enumerate() {
-            // An unreadable row is the parity check's to report.
-            let Ok(record) = record else { break };
+        let csv = csv_of(bytes);
+        // The rows up to one that cannot be read, which is the parity check's to report.
+        for (i, record) in csv.headers.iter().chain(&csv.rows).enumerate() {
             for (c, cell) in record.iter().enumerate() {
                 if crate::csv_cell::starts_a_formula(cell) {
                     problems.push(problem(
@@ -289,17 +282,13 @@ pub fn dataset_parity_problems(entries: &Entries) -> Vec<Problem> {
     if let (Some(findings), Some(all)) =
         (entries.get(INSPECTION_JSON), entries.get(ALL_FINDINGS_JSON))
     {
-        match (serde_json::from_slice::<Value>(findings), rows_of(all)) {
+        match (json_of(findings), rows_of(all)) {
             (Ok(doc), Ok(all_rows)) => {
-                let findings_rows = doc
-                    .get("findings")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                if findings_rows != all_rows {
+                let findings_rows = Rows::under(doc, "findings");
+                if *findings_rows != *all_rows {
                     let at = findings_rows
                         .iter()
-                        .zip(&all_rows)
+                        .zip(all_rows.iter())
                         .position(|(a, b)| a != b)
                         .unwrap_or_else(|| findings_rows.len().min(all_rows.len()));
                     problems.push(problem(
@@ -348,7 +337,7 @@ fn fix_label_is_valid(row: &Value) -> bool {
 /// above, so a label missing from a CSV already shows there as a column or cell difference.
 fn fix_label_problems(entries: &Entries) -> Vec<Problem> {
     let mut problems = Vec::new();
-    let mut check = |file: &str, rows: Vec<Value>, location: &dyn Fn(usize) -> String| {
+    let mut check = |file: &str, rows: &[Value], location: &dyn Fn(usize) -> String| {
         for (i, row) in rows.iter().enumerate() {
             if row.get("fix_type").is_none() {
                 problems.push(problem(
@@ -365,33 +354,27 @@ fn fix_label_problems(entries: &Entries) -> Vec<Problem> {
             }
         }
     };
-    if let Some(Ok(doc)) = entries
-        .get(INSPECTION_JSON)
-        .map(|b| serde_json::from_slice::<Value>(b))
-    {
-        let rows = doc
-            .get("findings")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        check(INSPECTION_JSON, rows, &|i| format!("findings[{i}]"));
+    if let Some(Ok(doc)) = entries.get(INSPECTION_JSON).map(|b| json_of(b)) {
+        let rows = Rows::under(doc, "findings");
+        check(INSPECTION_JSON, &rows, &|i| format!("findings[{i}]"));
     }
-    for file in [ALL_FINDINGS_JSON, DEVIATIONS_JSON] {
-        if let Some(Ok(rows)) = entries.get(file).map(|b| rows_of(b)) {
-            // A deviations row carries its fix as `recommended_fix`; read it under the same name.
-            // A deviations row without that key is not a group row, so it has no fix to label.
-            let rows: Vec<Value> = rows
-                .into_iter()
-                .filter_map(|mut row| {
-                    if file == DEVIATIONS_JSON {
-                        let fix = row.get("recommended_fix").cloned()?;
-                        row["fix"] = fix;
-                    }
-                    Some(row)
-                })
-                .collect();
-            check(file, rows, &|i| format!("row {}", i + 1));
-        }
+    let at = |i: usize| format!("row {}", i + 1);
+    if let Some(Ok(rows)) = entries.get(ALL_FINDINGS_JSON).map(|b| rows_of(b)) {
+        check(ALL_FINDINGS_JSON, &rows, &at);
+    }
+    if let Some(Ok(rows)) = entries.get(DEVIATIONS_JSON).map(|b| rows_of(b)) {
+        // A deviations row carries its fix as `recommended_fix`; read it under the same name.
+        // A deviations row without that key is not a group row, so it has no fix to label.
+        let rows: Vec<Value> = rows
+            .iter()
+            .filter_map(|row| {
+                let fix = row.get("recommended_fix")?;
+                let mut row = row.clone();
+                row["fix"] = fix.clone();
+                Some(row)
+            })
+            .collect();
+        check(DEVIATIONS_JSON, &rows, &at);
     }
     problems
 }
@@ -535,9 +518,9 @@ fn json_tally(entries: &Entries) -> Option<Result<Tally, Problem>> {
         rows_of(bytes)
             .map(|rows| {
                 let mut tally = Tally::new();
-                for row in rows {
+                for row in rows.iter() {
                     *tally
-                        .entry((cell_text(&row, "severity"), cell_text(&row, "kind")))
+                        .entry((cell_text(row, "severity"), cell_text(row, "kind")))
                         .or_insert(0) += 1;
                 }
                 tally
@@ -560,7 +543,7 @@ fn places_tally(entries: &Entries, kinds: &[&str]) -> Tally {
     // Each place: the row that carries the others heads it (the first row there when none does),
     // at the worst severity of any row at the place, as the All problems sheet prints it.
     let mut places: BTreeMap<(String, String, String, String), Vec<&Value>> = BTreeMap::new();
-    for row in &rows {
+    for row in rows.iter() {
         if !kinds.contains(&cell_text(row, "kind").as_str()) {
             continue;
         }
@@ -605,12 +588,12 @@ fn places_tally(entries: &Entries, kinds: &[&str]) -> Tally {
 
 /// `csv/all-findings.csv` by `(severity, kind)`, located by header name.
 fn csv_tally(bytes: &[u8]) -> Result<Tally, String> {
-    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
-    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
+    let csv = even_csv_of(bytes)?;
+    let headers = csv.headers();
     // A table with no rows is written with no columns either (the header is the union of the
     // rows' keys), so there is nothing to locate: it tallies as empty, and the JSON's rows are
     // then held against that.
-    if headers.iter().all(str::is_empty) && reader.records().next().is_none() {
+    if headers.iter().all(str::is_empty) && csv.rows().is_ok_and(<[_]>::is_empty) {
         return Ok(Tally::new());
     }
     let col = |name: &str| {
@@ -621,8 +604,7 @@ fn csv_tally(bytes: &[u8]) -> Result<Tally, String> {
     };
     let (sev, kind) = (col("severity")?, col("kind")?);
     let mut tally = Tally::new();
-    for record in reader.records() {
-        let record = record.map_err(|e| e.to_string())?;
+    for record in csv.rows().map_err(|(_, e)| e.clone())? {
         let key = (
             record.get(sev).unwrap_or("").to_string(),
             record.get(kind).unwrap_or("").to_string(),
@@ -636,7 +618,7 @@ fn csv_tally(bytes: &[u8]) -> Result<Tally, String> {
 /// for the reader; compared lower-cased).
 fn workbook_rows_tally(xlsx: &[u8]) -> Result<Tally, String> {
     use crate::xlsx_export::vocabulary as v;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::ALL_PROBLEMS)?;
+    let grid = super::archive::sheet_grid(xlsx, v::ALL_PROBLEMS)?;
     let header = grid
         .first()
         .ok_or_else(|| format!("the {} sheet is empty", v::ALL_PROBLEMS))?;
@@ -666,7 +648,7 @@ fn workbook_rows_tally(xlsx: &[u8]) -> Result<Tally, String> {
 /// `"unrecognised status"`, so an edited cell shows up as a disagreement instead of vanishing.
 fn conventions_sheet_tally(xlsx: &[u8]) -> Result<BTreeMap<String, usize>, String> {
     use crate::xlsx_export::vocabulary as v;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::YOUR_CONVENTIONS)?;
+    let grid = super::archive::sheet_grid(xlsx, v::YOUR_CONVENTIONS)?;
     let header = grid
         .first()
         .ok_or_else(|| format!("the {} sheet is empty", v::YOUR_CONVENTIONS))?;
@@ -708,7 +690,7 @@ fn conventions_sheet_tally(xlsx: &[u8]) -> Result<BTreeMap<String, usize>, Strin
 /// `not_assessed` rows.
 fn not_checked_sheet_not_assessed(xlsx: &[u8]) -> Result<usize, String> {
     use crate::xlsx_export::vocabulary as v;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::NOT_CHECKED)?;
+    let grid = super::archive::sheet_grid(xlsx, v::NOT_CHECKED)?;
     let Some(gap) = grid
         .first()
         .and_then(|header| header.iter().position(|h| h == v::H_GAP))
@@ -731,7 +713,7 @@ type StartSummary = (BTreeMap<String, usize>, BTreeMap<&'static str, usize>);
 
 fn workbook_start_summary(xlsx: &[u8]) -> Result<StartSummary, String> {
     use crate::xlsx_export::vocabulary as v;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::START_HERE)?;
+    let grid = super::archive::sheet_grid(xlsx, v::START_HERE)?;
     let number = |row: &Vec<String>, c: usize| -> usize {
         row.get(c)
             .and_then(|t| t.parse::<f64>().ok())
@@ -922,9 +904,9 @@ const PATTERNS: &str = "patterns across services";
 ///   that a ruled-out row carries has a row of its own.
 pub fn patterns_section_problems(entries: &Entries, report: &AuditReportJson) -> Vec<Problem> {
     let mut problems = patterns_clean_cell_problems(entries, report);
-    let findings_json: Option<Value> = entries
+    let findings_json = entries
         .get(INSPECTION_JSON)
-        .and_then(|bytes| serde_json::from_slice(bytes).ok());
+        .and_then(|bytes| json_of(bytes).ok());
     if let Some(value) = &findings_json {
         // The backstop for the unfold: a place of another rule that a ruled-out row still carries
         // must have a row of its own, so the key lists nothing in a package that may ship.
@@ -1011,7 +993,7 @@ pub fn patterns_section_problems(entries: &Entries, report: &AuditReportJson) ->
     }
     if let Some(stem) = package_stem(entries) {
         if let Some(xlsx) = entries.get(&camerata_api_types::package_paths::workbook_name(&stem)) {
-            if let Ok(names) = super::archive::xlsx_sheet_names(xlsx) {
+            if let Ok(names) = super::archive::sheet_names_of(xlsx) {
                 let has_sheet = names
                     .iter()
                     .any(|n| n == crate::xlsx_export::vocabulary::PATTERNS_ACROSS_SERVICES);
@@ -1043,10 +1025,10 @@ pub fn patterns_section_problems(entries: &Entries, report: &AuditReportJson) ->
 struct OpenProblems {
     /// `(repo, upper-cased rule id or title)` to the number of open problems.
     by_repo_rule: BTreeMap<(String, String), usize>,
-    /// `(repo, upper-cased also_matches text)` of every open row that has one. The text is a list
-    /// of rule titles joined by `, `, and a title may itself hold a comma, so it is searched for
-    /// an exact title rather than split ([`lists_name`]).
-    also_matches: Vec<(String, String)>,
+    /// By repo, each upper-cased `also_matches` text and how many open rows have it. The text is a
+    /// list of rule titles joined by `, `, and a title may itself hold a comma, so it is searched
+    /// for an exact title rather than split ([`lists_name`]).
+    also_matches: HashMap<String, HashMap<String, usize>>,
 }
 
 /// Whether `list` (names joined by `, `) holds `name` as one whole entry. Matches whole entries
@@ -1066,7 +1048,7 @@ fn lists_name(list: &str, name: &str) -> bool {
 impl OpenProblems {
     fn of(rows: &[Value]) -> Self {
         let mut by_repo_rule: BTreeMap<(String, String), usize> = BTreeMap::new();
-        let mut also_matches: Vec<(String, String)> = Vec::new();
+        let mut also_matches: HashMap<String, HashMap<String, usize>> = HashMap::new();
         for row in rows {
             let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
             if matches!(kind, "convention_observed" | "not_assessed") {
@@ -1094,7 +1076,11 @@ impl OpenProblems {
             }
             let also = cell_text(row, "also_matches").trim().to_ascii_uppercase();
             if !also.is_empty() {
-                also_matches.push((repo.clone(), also));
+                *also_matches
+                    .entry(repo.clone())
+                    .or_default()
+                    .entry(also)
+                    .or_insert(0) += 1;
             }
             for name in names {
                 let name = name.trim().to_ascii_uppercase();
@@ -1147,9 +1133,15 @@ impl OpenProblems {
                 .unwrap_or(0);
             let listed = self
                 .also_matches
-                .iter()
-                .filter(|(r, list)| r == repo && lists_name(list, &name))
-                .count();
+                .get(repo)
+                .into_iter()
+                .flatten()
+                .filter(|(list, _)| {
+                    count(Work::RowCompared, 1);
+                    lists_name(list, &name)
+                })
+                .map(|(_, rows)| rows)
+                .sum::<usize>();
             direct + listed
         };
         let by_id = get(rule_id);
@@ -1211,15 +1203,11 @@ fn clean_beside_open_problem(file: &str, section: &Value, open: &OpenProblems) -
 pub fn patterns_clean_cell_problems(entries: &Entries, report: &AuditReportJson) -> Vec<Problem> {
     let Some(findings_json) = entries
         .get(INSPECTION_JSON)
-        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .and_then(|bytes| json_of(bytes).ok())
     else {
         return Vec::new();
     };
-    let rows: Vec<Value> = findings_json
-        .get("findings")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let rows = Rows::under(Arc::clone(&findings_json), "findings");
     let mut open = OpenProblems::of(&rows);
     open.add_sites(findings_json.get("open_beside_ruled_out"));
     let mut problems = Vec::new();
@@ -1384,8 +1372,8 @@ fn workbook_footers(entries: &Entries) -> Option<Result<WorkbookFooters, Problem
     let xlsx_name = camerata_api_types::package_paths::workbook_name(&stem);
     let xlsx = entries.get(&xlsx_name)?;
     let (Ok(sheets), Ok(parts)) = (
-        super::archive::xlsx_sheet_names(xlsx),
-        super::archive::xlsx_header_footers(xlsx),
+        super::archive::sheet_names_of(xlsx),
+        super::archive::header_footers_of(xlsx),
     ) else {
         return Some(Err(problem(
             &xlsx_name,
@@ -1394,13 +1382,13 @@ fn workbook_footers(entries: &Entries) -> Option<Result<WorkbookFooters, Problem
         )));
     };
     let footers = sheets
-        .into_iter()
+        .iter()
         .map(|sheet| {
             let left = parts
                 .iter()
-                .find(|p| p.part == "footer" && p.sheet == sheet)
+                .find(|p| p.part == "footer" && p.sheet == *sheet)
                 .map(|p| p.left.clone());
-            (sheet, left)
+            (sheet.clone(), left)
         })
         .collect();
     Some(Ok((xlsx_name, footers)))
@@ -1493,7 +1481,7 @@ pub fn verify_manifest(entries: &Entries) -> Vec<Problem> {
             ),
         )];
     };
-    let Ok(manifest) = serde_json::from_slice::<Value>(manifest_bytes) else {
+    let Ok(manifest) = json_of(manifest_bytes) else {
         return vec![problem(
             MANIFEST_JSON,
             "manifest",
@@ -1574,6 +1562,8 @@ pub struct ReadmeProvenance {
     pub report_version: Option<String>,
     /// #720: `Inspection date: <date>`.
     pub inspection_date: Option<String>,
+    /// `Package made on: <date>`.
+    pub package_made_on: Option<String>,
 }
 
 /// `"F files, L lines"` or `"F files"` to (F, L).
@@ -1601,8 +1591,9 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
         } else if let Some(v) = line.strip_prefix("Repos inspected: ") {
             p.repos = Some(v.to_string());
         } else if let Some(v) = line
-            .strip_prefix("Inspection started: ")
-            // A package written before the label was renamed (#780) still says "Generated: ".
+            .strip_prefix("Inspected on: ")
+            // The labels of packages written before.
+            .or_else(|| line.strip_prefix("Inspection started: "))
             .or_else(|| line.strip_prefix("Generated: "))
         {
             p.generated = Some(v.to_string());
@@ -1610,6 +1601,8 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             p.report_version = Some(line.to_string());
         } else if let Some(v) = line.strip_prefix("Inspection date: ") {
             p.inspection_date = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("Package made on: ") {
+            p.package_made_on = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("Commit (") {
             if let Some((repo, rest)) = v.split_once("): ") {
                 let note = " (the working tree had uncommitted changes)";
@@ -1667,11 +1660,13 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
 /// The README lines of a provenance block, by their opening words. A client README names none of
 /// them: it says what each file is and how to import the tickets, and nothing about how the
 /// inspection was run.
-const PROVENANCE_LINE_OPENINGS: [&str; 21] = [
+const PROVENANCE_LINE_OPENINGS: [&str; 23] = [
     "Prepared for: ",
     "Repos inspected: ",
+    "Inspected on: ",
+    "Package made on: ",
+    // The labels of packages written before (#780): still provenance lines.
     "Inspection started: ",
-    // The label of a package written before the rename (#780): still a provenance line.
     "Generated: ",
     "Report version: ",
     "Inspection date: ",
@@ -1732,6 +1727,7 @@ fn manifest_version(manifest: &Value) -> Option<crate::ManifestVersion> {
         number: u32::try_from(manifest["inspection"]["report_version"].as_u64()?).ok()?,
         dated: manifest_str(manifest, "report_version_dated")?,
         inspection_date: manifest_str(manifest, "inspection_date")?,
+        package_made_on: manifest_str(manifest, "package_made_on")?,
     })
 }
 
@@ -1748,7 +1744,7 @@ fn manifest_version_line(manifest: &Value) -> Option<String> {
 /// the inspection date. All three files read them from one source, so a disagreement is a broken
 /// package.
 pub fn version_date_problems(data_json: &str, manifest: &Value) -> Vec<Problem> {
-    let cover = serde_json::from_str::<Value>(data_json)
+    let cover = json_of(data_json.as_bytes())
         .ok()
         .map(|d| d["cover"].clone())
         .unwrap_or_default();
@@ -1757,6 +1753,7 @@ pub fn version_date_problems(data_json: &str, manifest: &Value) -> Vec<Problem> 
             number: u32::try_from(cover["report_version"].as_u64()?).ok()?,
             dated: cover["version_dated"].as_str()?.to_string(),
             inspection_date: cover["generated_at"].as_str()?.to_string(),
+            package_made_on: cover["package_made_on"].as_str()?.to_string(),
         })
     })();
     let from_manifest = manifest_version(manifest);
@@ -1809,7 +1806,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
         mismatch("Repos inspected");
     }
     if parsed.generated != manifest["generated_at"].as_str().map(str::to_string) {
-        mismatch("Inspection started");
+        mismatch("Inspected on");
     }
     // The report version and its dates (#720), rendered from the manifest by the README's own
     // function.
@@ -1819,6 +1816,9 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
     }
     if parsed.inspection_date != manifest_str(manifest, "inspection_date") {
         mismatch("Inspection date");
+    }
+    if parsed.package_made_on != manifest_str(manifest, "package_made_on") {
+        mismatch("Package made on");
     }
     let manifest_commits: BTreeMap<String, (String, bool)> = repos
         .iter()
@@ -1864,11 +1864,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
                     }
                 }
             }
-            let named = match &package.commit {
-                Some(commit) => format!("camerata {} (commit {commit})", package.version),
-                None => format!("camerata {}", package.version),
-            };
-            if manifest_str(manifest, "engine_version") != Some(named) {
+            if manifest_str(manifest, "engine_version") != Some(package.engine_version()) {
                 mismatch("Engine version");
             }
             if parsed.engine_version.is_some() {
@@ -2032,10 +2028,7 @@ const FIX_PARITY: &str = "one fix per row";
 pub fn fix_archive_problems(entries: &Entries) -> Vec<Problem> {
     use crate::xlsx_export::vocabulary as v;
     let mut problems = Vec::new();
-    let Some(findings) = entries
-        .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-    else {
+    let Some(findings) = entries.get(INSPECTION_JSON).and_then(|b| json_of(b).ok()) else {
         return problems;
     };
     let fixes = findings.get("fixes").and_then(Value::as_array);
@@ -2188,10 +2181,7 @@ pub fn fix_archive_problems(entries: &Entries) -> Vec<Problem> {
 pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     use crate::xlsx_export::vocabulary as v;
     let mut problems = Vec::new();
-    let Some(findings) = entries
-        .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-    else {
+    let Some(findings) = entries.get(INSPECTION_JSON).and_then(|b| json_of(b).ok()) else {
         return problems;
     };
     let rows = findings
@@ -2289,7 +2279,7 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     let Some(xlsx) = entries.get(&camerata_api_types::package_paths::workbook_name(&stem)) else {
         return problems;
     };
-    let Ok(grid) = super::archive::xlsx_sheet_grid(xlsx, v::ALL_PROBLEMS) else {
+    let Ok(grid) = super::archive::sheet_grid(xlsx, v::ALL_PROBLEMS) else {
         return problems;
     };
     let Some(col) = grid
@@ -2298,13 +2288,15 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
     else {
         return problems;
     };
-    let shown: Vec<&str> = grid
-        .iter()
-        .skip(1)
-        .filter_map(|r| r.get(col))
-        .map(String::as_str)
-        .filter(|id| !id.is_empty())
-        .collect();
+    let row_ids = || {
+        grid.iter()
+            .skip(1)
+            .filter_map(|r| r.get(col))
+            .map(String::as_str)
+            .filter(|id| !id.is_empty())
+    };
+    let rows_shown = row_ids().count();
+    let shown: HashSet<&str> = row_ids().collect();
     // The rows All problems lists: problem kinds that are not ruled out.
     let listed: Vec<&Value> = rows
         .iter()
@@ -2315,13 +2307,13 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
         .collect();
     let places: BTreeSet<(String, String, String, String)> =
         listed.iter().map(|r| place_of(r)).collect();
-    if shown.len() != places.len() {
+    if rows_shown != places.len() {
         problems.push(problem(
             "(workbook)",
             &format!("sheet \"{}\"", v::ALL_PROBLEMS),
             format!(
                 "the sheet has {} rows and {INSPECTION_JSON} has {} places with a problem",
-                shown.len(),
+                rows_shown,
                 places.len()
             ),
         ));
@@ -2343,15 +2335,14 @@ pub fn place_archive_problems(entries: &Entries) -> Vec<Problem> {
 /// The Fix id of every Fix the tickets of `tickets.csv` name. A ticket is one Task and lists the
 /// Fix ids it covers one to a line (#690), so a Fix on two tickets is here twice.
 fn ticket_fix_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
-    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
-    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
-    let col = headers
+    let csv = even_csv_of(bytes)?;
+    let col = csv
+        .headers()
         .iter()
         .position(|h| h == crate::xlsx_export::vocabulary::H_FIX_IDS)
         .ok_or_else(|| "the tickets file has no Fix ids column".to_string())?;
     let mut out = Vec::new();
-    for record in reader.records() {
-        let record = record.map_err(|e| e.to_string())?;
+    for record in csv.rows().map_err(|(_, e)| e.clone())? {
         let ids: Vec<&str> = record
             .get(col)
             .unwrap_or("")
@@ -2371,7 +2362,7 @@ fn ticket_fix_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
 /// The Fix id of every row of the workbook's Fix plan sheet.
 fn plan_fix_ids(xlsx: &[u8]) -> Result<Vec<String>, String> {
     use crate::xlsx_export::vocabulary as v;
-    let grid = super::archive::xlsx_sheet_grid(xlsx, v::FIX_PLAN)?;
+    let grid = super::archive::sheet_grid(xlsx, v::FIX_PLAN)?;
     let header = grid
         .first()
         .ok_or_else(|| format!("the {} sheet is empty", v::FIX_PLAN))?;
@@ -2394,10 +2385,7 @@ fn plan_fix_ids(xlsx: &[u8]) -> Result<Vec<String>, String> {
 /// text for it: the export is refused and the rule is named (no open violations).
 pub fn merged_rule_fix_problems(entries: &Entries) -> Vec<Problem> {
     let mut problems = Vec::new();
-    let Some(doc) = entries
-        .get(INSPECTION_JSON)
-        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-    else {
+    let Some(doc) = entries.get(INSPECTION_JSON).and_then(|b| json_of(b).ok()) else {
         return problems;
     };
     let rows = doc

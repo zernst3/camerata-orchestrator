@@ -74,10 +74,8 @@ impl Mounted {
     }
 
     async fn pump(&mut self, ms: u64) {
-        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-        while tokio::time::Instant::now() < until {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
+        let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+        while turns.next(&mut self.vdom).await {
             let edits = self.vdom.render_immediate_to_vec();
             self.take(&edits);
         }
@@ -235,6 +233,8 @@ fn record(status_of_default_place: PlaceStatus) -> RuleConvention {
             status: PlaceStatus::Conforms,
             ..FinderRowRef::default()
         }],
+        note_only: false,
+        wrong_way_severity: None,
     }
 }
 
@@ -664,6 +664,33 @@ async fn withdraw_posts_the_revoke_of_the_live_ruling() {
     );
 }
 
+/// #1713: a new choice names the one the hub showed. When another window made another choice since,
+/// the server refuses it, and the screen says why and reads the choice in force.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_choice_made_over_one_from_another_window_is_said_and_read_again() {
+    let why = camerata_api_types::decisions::RULING_CHANGED_MESSAGE;
+    let refusal = json!({ "code": "ruling_changed", "message": why });
+    let refusal = ResponseTemplate::new(409).set_body_json(refusal);
+    let server = stub_server_answering(Some(refusal)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let seq = json!({"accept": {"option_id": "seq"}});
+    let shown = ruling_json("std-000001", "me/api", "ARCH-PAR-1", &seq);
+    let mut m = screen_with_the_hub_open_after(report_json(), vec![shown]).await;
+    let refresh = m.context::<crate::cockpit::tree::ShellRefresh>();
+    let before = m.vdom.in_runtime(|| *refresh.0.peek());
+    m.click("data-control=leave");
+    m.pump(400).await;
+    let sent = posts(&server, "/api/projects/p1/standards").await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["seen_ruling"], "std-000001");
+    let toasts = m.context::<Signal<Vec<crate::toast::Toast>>>();
+    assert!(m
+        .vdom
+        .in_runtime(|| toasts.peek().iter().any(|t| t.message == why)));
+    assert!(m.vdom.in_runtime(|| *refresh.0.peek()) > before);
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_ruling_says_why_keeps_the_hub_open_and_does_not_refresh() {
@@ -692,6 +719,36 @@ async fn a_refused_ruling_says_why_keeps_the_hub_open_and_does_not_refresh() {
         before,
         "nothing to refresh"
     );
+}
+
+/// A row can carry a rule the inspection recorded nothing under (a reviewer moved the row to it).
+/// The press said nothing and left the page as if the hub were open.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_rule_with_nothing_to_show_is_said_and_the_hub_is_not_left_open() {
+    let server = stub_server().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    set_inspection(&report_json());
+    let mut m = Mounted::mount(screen);
+    m.pump(700).await;
+    let hub = m.context::<crate::cockpit::viewer::ViewerHubOpen>();
+    m.vdom.in_runtime(|| {
+        let mut sig = hub.0;
+        sig.set(Some(RuleHubRequest {
+            repo: "me/api".into(),
+            rule_id: "NOT-IN-IT-1".into(),
+        }));
+    });
+    m.pump(300).await;
+    let toasts = m.context::<Signal<Vec<crate::toast::Toast>>>();
+    let said: Vec<String> = m
+        .vdom
+        .in_runtime(|| toasts.peek().iter().map(|t| t.message.clone()).collect());
+    assert!(
+        said.contains(&"The inspection recorded nothing under NOT-IN-IT-1 in me/api.".to_string()),
+        "{said:?}"
+    );
+    assert!(m.vdom.in_runtime(|| hub.0.peek().is_none()));
 }
 
 // ── Test 26: Rule alternatives posts a ruling, and shows no rescan bar for such a rule ───────

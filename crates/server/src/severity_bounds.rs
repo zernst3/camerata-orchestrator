@@ -35,6 +35,8 @@
 //! operator-forced `violates` pick (which carries no evidence and anchors at `high`) is shown
 //! at `info` from the moment it is emitted, exactly as the PDF always showed it.
 
+pub(crate) mod settle;
+
 use crate::onboard::Finding;
 use crate::report_export::corpus_rule_for;
 use camerata_api_types::audit::FindingKind;
@@ -45,8 +47,10 @@ impl BoundedFinding for Finding {
         &self.severity
     }
 
+    /// The rule whose limits hold for the row: the library rule its made-up name was fitted to
+    /// ([`crate::rule_fit`]), else its own.
     fn rule_id(&self) -> &str {
-        &self.rule_id
+        crate::rule_fit::grouping_rule_id(self)
     }
 
     fn bound_kind(&self) -> BoundKind {
@@ -170,16 +174,17 @@ pub(crate) fn severity_adjustment_lines(
 ) -> Vec<String> {
     // A severity the reviewer set carries no bound note: the note would contradict the severity
     // beside it (see [`bounded_severity`]).
-    if crate::report_export::overlay::reviewer_edited_field(
-        f,
-        camerata_api_types::edits::EditField::Severity,
-    ) {
-        return Vec::new();
+    // Theirs is the reason they gave, or that they changed it.
+    if severity_is_the_reviewers(f) {
+        return crate::report_export::overlay::severity_reason(f)
+            .map(|reason| crate::report_export::client_prose(&reason))
+            .into_iter()
+            .collect();
     }
     let mut notes = recorded_adjustments(f);
     let (_, now) = camerata_rules::severity_bounds::bounded_severity_explained(
         f,
-        corpus_rule_for(&f.rule_id, corpus),
+        corpus_rule_for(crate::rule_fit::grouping_rule_id(f), corpus),
     );
     let returned = notes
         .iter()
@@ -217,6 +222,14 @@ fn finish_sentence(note: &str) -> String {
     out
 }
 
+/// Whether the reviewer chose `f`'s severity: they edited it, or they added the finding. No bound
+/// moves such a severity, on a screen or in a package.
+pub(crate) fn severity_is_the_reviewers(f: &Finding) -> bool {
+    use crate::report_export::overlay;
+    overlay::reviewer_edited_field(f, camerata_api_types::edits::EditField::Severity)
+        || overlay::is_added_by_reviewer(f)
+}
+
 /// `f`'s severity after every bound (see [`camerata_rules::severity_bounds::bounded_severity`]).
 /// The definition the live scan ([`apply_corpus_severity_bounds`]), the PDF partition
 /// (`report_export::build_report_json`) and the workbook / CSV / JSON partition
@@ -224,13 +237,13 @@ fn finish_sentence(note: &str) -> String {
 pub(crate) fn bounded_severity(f: &Finding, corpus: Option<&camerata_rules::RuleSet>) -> String {
     // A severity the reviewer set is theirs: no bound moves it (the reviewer has seen the bound's
     // own note and overruled it, and the edit carries their reason).
-    if crate::report_export::overlay::reviewer_edited_field(
-        f,
-        camerata_api_types::edits::EditField::Severity,
-    ) {
+    if severity_is_the_reviewers(f) {
         return crate::report_export::normalize_severity(&f.severity);
     }
-    camerata_rules::severity_bounds::bounded_severity(f, corpus_rule_for(&f.rule_id, corpus))
+    camerata_rules::severity_bounds::bounded_severity(
+        f,
+        corpus_rule_for(crate::rule_fit::grouping_rule_id(f), corpus),
+    )
 }
 
 /// Apply every severity bound to every finding, in place
@@ -241,14 +254,23 @@ pub(crate) fn bounded_severity(f: &Finding, corpus: Option<&camerata_rules::Rule
 /// and the exporters apply it with no corpus at all. A caller holding an `Option<&RuleSet>`
 /// therefore uses [`apply_scan_severity_bounds`].
 pub fn apply_corpus_severity_bounds(findings: &mut [Finding], corpus: &camerata_rules::RuleSet) {
-    camerata_rules::severity_bounds::apply_corpus_severity_bounds(findings, |id| {
+    for f in findings.iter_mut() {
+        apply_to_row(f, corpus);
+    }
+}
+
+/// The bounds over one row. A severity the reviewer chose is left alone, as
+/// [`bounded_severity`] leaves it.
+fn apply_to_row(f: &mut Finding, corpus: &camerata_rules::RuleSet) {
+    if severity_is_the_reviewers(f) {
+        return;
+    }
+    camerata_rules::severity_bounds::apply_corpus_severity_bounds(std::slice::from_mut(f), |id| {
         corpus_rule_for(id, Some(corpus))
     });
     // A doubted row with a source nobody doubted folded in takes the floor and the merged
     // severity (above), and is held.
-    for f in findings.iter_mut() {
-        crate::follow_reviewers::hold_partly_doubted(f);
-    }
+    crate::follow_reviewers::hold_partly_doubted(f);
 }
 
 /// [`apply_corpus_severity_bounds`] for a caller holding the scan pipeline's
@@ -462,6 +484,23 @@ mod tests {
         let once = fs.clone();
         apply_corpus_severity_bounds(&mut fs, &set);
         assert_eq!(fs, once);
+    }
+
+    /// A database session that requests share is high by the rule's text, also when the row counts
+    /// as a departure from the usual way of the app (the rule was cut to medium before).
+    #[tokio::test]
+    async fn a_shared_database_session_stays_high_as_a_departure() {
+        let set = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+            .await
+            .expect("the library loads");
+        for (written, expected) in [("high", "high"), ("medium", "medium"), ("low", "low")] {
+            let mut f = located(written, Some(deviation()));
+            f.rule_id = "PYTHON-FASTAPI-DI-SESSION-1".to_string();
+            f.path = "app/db.py".to_string();
+            let mut fs = vec![f];
+            apply_corpus_severity_bounds(&mut fs, &set);
+            assert_eq!(fs[0].severity, expected);
+        }
     }
 }
 

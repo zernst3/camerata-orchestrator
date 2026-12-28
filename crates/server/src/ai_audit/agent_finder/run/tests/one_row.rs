@@ -343,30 +343,23 @@ fn a_problems_answer_whose_cited_problem_has_no_row_keeps_its_places_as_engine_r
             },
         ],
     }]];
-    let run = |rows: &[(usize, u32)]| {
-        let have: std::collections::HashSet<(usize, u32)> = rows.iter().copied().collect();
-        super::super::conventions::conventions_from_answers(
-            REPO,
-            &alternatives,
-            &answers,
-            &files,
-            &rules,
-            &corpus,
-            &have,
-        )
-    };
+    let result = super::super::conventions::conventions_from_answers(
+        REPO,
+        &alternatives,
+        &answers,
+        &files,
+        &rules,
+        &corpus,
+    );
     // Convention model design section 3: the record keeps both options' places, and the
-    // departing option's two places are the departure rows, with or without a cited problem.
-    for have in [&[][..], &[(0, 7)][..]] {
-        let result = run(have);
-        assert_eq!(result.records.len(), 1);
-        let direct = &result.records[0].options[1];
-        assert_eq!(direct.places.len(), 2);
-        let (departures, held, notes) =
-            super::super::conventions::departure_and_held_rows(&result.records, &[], &corpus);
-        assert_eq!(departures.len(), 2, "{departures:?}");
-        assert!(held.is_empty() && notes.is_empty(), "{notes:?}");
-    }
+    // departing option's two places are the departure rows.
+    assert_eq!(result.records.len(), 1);
+    let direct = &result.records[0].options[1];
+    assert_eq!(direct.places.len(), 2);
+    let (departures, held, notes) =
+        super::super::conventions::departure_and_held_rows(&result.records, &[], &corpus);
+    assert_eq!(departures.len(), 2, "{departures:?}");
+    assert!(held.is_empty() && notes.is_empty(), "{notes:?}");
 }
 
 #[tokio::test]
@@ -720,6 +713,7 @@ fn a_held_place_row_holds_no_dash_from_the_problem_title() {
         business: String::new(),
         unsure_why: String::new(),
         only_another_way: false,
+        named_by: Vec::new(),
         places: vec![ProblemPlace {
             path: "src/b.rs".into(),
             line: 0,
@@ -792,6 +786,7 @@ fn when_findings_and_problems_do_not_line_up_each_listed_place_is_a_held_row() {
         business: String::new(),
         unsure_why: String::new(),
         only_another_way: false,
+        named_by: Vec::new(),
         places,
     };
     let problems = vec![

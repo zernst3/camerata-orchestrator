@@ -41,7 +41,7 @@ fn departing(findings: Vec<Finding>, ruled: &[usize]) -> (usize, Vec<String>) {
     let reviewed = ReviewedReport::unreviewed(&report, &ruled);
     let (rows, _) = partition_rows(&reviewed, None, &HashMap::new());
     let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
-    let mut groups = build_deviation_groups(&live, None);
+    let mut groups = build_deviation_groups(&live, None, None);
     assert_eq!(groups.len(), 1);
     let group = groups.remove(0);
     for row in &rows {
@@ -88,4 +88,118 @@ fn the_places_a_row_names_beyond_its_own_are_added() {
     assert_eq!((n, places.len()), (7, 1), "{places:?}");
     assert_eq!(departing(all.clone(), &[1]).0, 6);
     assert_eq!(departing(all, &[0]).0, 1);
+}
+
+/// A place that uses another way the rule accepts has no row when only the rule's default speaks
+/// against it. The sentence on the convention still says that it is there, and counts nothing else:
+/// not a place whose row a reviewer ruled out, not one that could not be checked or is always wrong,
+/// and not one that is listed under the default too.
+#[test]
+fn the_note_on_a_default_counts_the_places_that_use_another_accepted_way() {
+    use camerata_api_types::audit::{
+        CensusPlace, OptionCensus, RuleConvention, StandardSource, StandardState,
+    };
+    let place = |line: usize, checked: bool| CensusPlace {
+        path: "src/a.ts".into(),
+        line,
+        checked,
+        ..CensusPlace::default()
+    };
+    let way = |id: &str, violates: bool, count: usize, places: Vec<CensusPlace>| OptionCensus {
+        option_id: id.into(),
+        label: id.into(),
+        violates,
+        count: Some(count),
+        places,
+    };
+    let record = |source, others: usize| RuleConvention {
+        repo: "acme/web".into(),
+        rule_id: RULE.into(),
+        options: vec![
+            way("default", false, 3, vec![place(1, true)]),
+            // One of the listed places could not be checked and has a row that says so, one has a
+            // row of its own, and one is listed under the default as well.
+            way(
+                "other",
+                false,
+                others + 3,
+                (others > 0)
+                    .then(|| place(2, true))
+                    .into_iter()
+                    .chain([place(3, false), place(9, true), place(1, true)])
+                    .collect(),
+            ),
+            // One place that is always wrong has its row, the other could not be checked.
+            way("none", true, 2, vec![place(4, true), place(5, false)]),
+        ],
+        standard: StandardState {
+            option_id: Some("default".into()),
+            source,
+            ..StandardState::default()
+        },
+        ..RuleConvention::default()
+    };
+    let row = |line: usize| {
+        let mut f = departure(line);
+        if let Some(FindingKind::Deviation(d)) = &mut f.kind {
+            d.standard_source = Some(StandardSource::RuleDefault);
+        }
+        f
+    };
+    let note = |source, others: usize, ruled: &[usize]| {
+        let findings = vec![row(4), row(9)];
+        let ruled: HashMap<String, DispositionWire> = (findings.iter())
+            .filter(|f| ruled.contains(&f.line))
+            .map(|f| {
+                let wire = DispositionWire {
+                    state: "FalsePositive".to_string(),
+                    reason: "It follows the way".to_string(),
+                    ..DispositionWire::default()
+                };
+                (finding_key(f), wire)
+            })
+            .collect();
+        let mut report = report_with(findings, vec![RULE]);
+        let mut c = record(source, others);
+        c.repo = report.findings[0].repo.clone();
+        report.conventions = vec![c];
+        let report = report.seal();
+        let reviewed = ReviewedReport::unreviewed(&report, &ruled);
+        let (rows, _) = partition_rows(&reviewed, None, &HashMap::new());
+        let live: Vec<&FindingRow> = rows.iter().filter(|r| !r.is_fp).collect();
+        let mut groups = build_deviation_groups(&live, Some(reviewed.report()), None);
+        groups.remove(0).standard_note
+    };
+    let start = "Convention taken from the rule's default: One way.";
+    for (others, ruled, rest) in [
+        (0, &[][..], "2 places depart."),
+        (1, &[], "2 places depart. 1 more place does it another way."),
+        (3, &[], "2 places depart. 3 more places do it another way."),
+        // A ruled out row is no departure and no other way either.
+        (
+            1,
+            &[9],
+            "1 place departs. 1 more place does it another way.",
+        ),
+        (0, &[4], "1 place departs."),
+    ] {
+        let text = note(StandardSource::RuleDefault, others, ruled);
+        assert_eq!(text, format!("{start} {rest}"), "{others}, {ruled:?}");
+    }
+}
+
+/// Every place that does not follow a chosen way has its row, so nothing is added there.
+#[test]
+fn the_note_on_a_chosen_way_adds_nothing() {
+    use camerata_api_types::audit::StandardSource;
+    let text = super::standard_note(
+        Some(StandardSource::EarlierChoice),
+        "One way",
+        3,
+        2,
+        Some(6),
+        Some(3),
+        None,
+    );
+    assert!(text.ends_with("3 places depart."), "{text}");
 }

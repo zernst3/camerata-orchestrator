@@ -207,3 +207,172 @@ fn two_findings_that_quote_one_function_and_name_lines_inside_it_stay_two() {
     assert_eq!(merged(&[told(13, access), told(15, order)]).len(), 2);
     assert_eq!(merged(&[told(13, access), told(15, access)]).len(), 1);
 }
+
+/// The finder wrote two problems, each with its number and title, on one line with one quote. They
+/// stay two rows, also when a check or a tool reports the line under the same rule and could join
+/// each of them. The same title told twice is one.
+#[test]
+fn two_problems_of_the_finder_on_one_line_stay_two_beside_any_other_row() {
+    use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+    const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+    const HEAD: &str = "export async function archiveBooking(id: string) {";
+    let problem = |n: &str, severity: &str, title: &str| {
+        let mut f = cited(11, HEAD, title);
+        f.rule_id = RULE.to_string();
+        f.severity = severity.to_string();
+        for (key, value) in [
+            (FINDER_PIECE_CAPTURE, "acme/app#1"),
+            (FINDER_PROBLEM_CAPTURE, n),
+            (crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE, "yes"),
+        ] {
+            f.captures.insert(key.to_string(), value.to_string());
+        }
+        f
+    };
+    let mut check = site_finding(RULE, PATH, 11, "high", HEAD);
+    check.detail = "The query is built from text.".to_string();
+    let mut tool = check.clone();
+    tool.preview = true;
+    tool.preview_tool = Some("semgrep".to_string());
+    let titles = [
+        "Anybody may archive a booking",
+        "The mail goes out too late",
+    ];
+    for third in [None, Some(check), Some(tool)] {
+        for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0], [1, 2, 0]] {
+            let rows = [
+                Some(problem("1", "medium", titles[0])),
+                Some(problem("2", "critical", titles[1])),
+                third.clone(),
+            ];
+            // The finder's own rows go through the first step alone, as in an inspection.
+            let mut own: Vec<Finding> = rows[..2].iter().flatten().cloned().collect();
+            dedup_findings_keep_max_severity(&mut own);
+            assert_eq!(own.len(), 2, "{own:#?}");
+            let mut all: Vec<Finding> = order.iter().filter_map(|i| rows[*i].clone()).collect();
+            mark_located(&mut all, &files());
+            let after = collapse_identical(all, &ToolMap::builtin()).rows;
+            assert_eq!(after.len(), 2, "{order:?}: {after:#?}");
+            for title in titles {
+                let holds = after.iter().filter(|f| f.detail.contains(title)).count();
+                assert_eq!(holds, 1, "{order:?}: {title}");
+            }
+        }
+    }
+    let again = [
+        problem("1", "medium", titles[0]),
+        problem("2", "critical", titles[0]),
+    ];
+    let after = merged(&again);
+    assert_eq!(after.len(), 1, "{after:#?}");
+    assert_eq!(after[0].severity, "critical");
+    // One problem told twice, with other signs around the words. Another word or another sign of the
+    // code is another problem.
+    let told =
+        |a: &str, b: &str| merged(&[problem("1", "medium", a), problem("2", "critical", b)]).len();
+    for (a, b) in [
+        (
+            "The \u{201c}orders\u{201d} have no owner check.",
+            "the 'orders'  have no owner check",
+        ),
+        (
+            "Anyone can read it: no login!",
+            "Anyone can read it, no login",
+        ),
+        (
+            "No owner check (orders) - all rows",
+            "No owner check orders \u{2013} all rows",
+        ),
+        ("No check in `load`", "No check in load"),
+    ] {
+        assert_eq!(told(a, b), 1, "{a} / {b}");
+    }
+    for (a, b) in [
+        (
+            "The orders have no owner check",
+            "The orders have no login check",
+        ),
+        ("Lets in role == admin", "Lets in role != admin"),
+        ("Checks isOwner", "Checks !isOwner"),
+        ("No limit for a", "No limit for a b"),
+    ] {
+        assert_eq!(told(a, b), 2, "{a} / {b}");
+    }
+}
+
+/// How many rows are left of two problems of the finder on one line with one quote.
+fn rows_of(first: &str, second: &str) -> usize {
+    use crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
+    let rows = [("1", first), ("2", second)].map(|(n, title)| {
+        let mut f = cited(12, "const booking = await bookings.find(id);", title);
+        f.captures
+            .insert(FINDER_PROBLEM_CAPTURE.to_string(), n.to_string());
+        f
+    });
+    merged(&rows).len()
+}
+
+#[test]
+fn two_titles_that_differ_in_a_sign_are_two_problems() {
+    for (first, second) in [
+        (
+            "Falls back to `{}` when the read fails",
+            "Falls back to `[]` when the read fails",
+        ),
+        ("Splits the amount at ','", "Splits the amount at '.'"),
+        ("Accepts '(' in the path", "Accepts ')' in the path"),
+        ("Accepts '?' in the path", "Accepts '!' in the path"),
+        ("Accepts ( in the path", "Accepts ) in the path"),
+        (
+            "Returns total - discount as the price",
+            "Returns total discount as the price",
+        ),
+        ("Compares the id with ''", "Compares the id with ' '"),
+        ("Allows role == admin", "Allows role != admin"),
+        ("Runs when !isOwner", "Runs when isOwner"),
+        ("Stops at n <= 1", "Stops at n < 1"),
+        ("Returns -1 for no user", "Returns 1 for no user"),
+        ("Commits the .env file", "Commits the env file"),
+        ("Reads a.b from the reply", "Reads ab from the reply"),
+        (
+            "Orders: read without a login",
+            "Orders: changed without a login",
+        ),
+    ] {
+        assert_eq!(rows_of(first, second), 2, "{first} / {second}");
+    }
+}
+
+#[test]
+fn one_title_with_other_punctuation_is_one_problem() {
+    for (first, second) in [
+        (
+            "Anybody may archive a booking",
+            "Anybody may archive a booking.",
+        ),
+        (
+            "Anybody may \"archive\" a booking",
+            "Anybody may \u{201c}archive\u{201d} a booking!",
+        ),
+        (
+            "Splits the amount at ','",
+            "Splits the amount at \u{2018},\u{2019}.",
+        ),
+        ("Falls back to `{}`", "Falls back to '{}'."),
+        ("Falls back to `{}`,", "Falls back to `{}`"),
+        (
+            "The mail is late - nobody is told",
+            "The mail is late \u{2013} nobody is told",
+        ),
+        (
+            "Archives a booking (anybody may)",
+            "Archives a booking, anybody may",
+        ),
+        (
+            "\u{8ab0}\u{3067}\u{3082}\u{4e88}\u{7d04}\u{3092}\u{6d88}\u{305b}\u{308b}",
+            "\u{8ab0}\u{3067}\u{3082}\u{4e88}\u{7d04}\u{3092}\u{6d88}\u{305b}\u{308b}\u{3002}",
+        ),
+    ] {
+        assert_eq!(rows_of(first, second), 1, "{first} / {second}");
+    }
+}

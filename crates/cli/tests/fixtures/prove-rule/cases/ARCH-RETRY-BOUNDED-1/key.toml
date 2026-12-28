@@ -5,12 +5,15 @@ twin = "right"
 [[rule]]
 id = "ARCH-RETRY-BOUNDED-1"
 
-# The rule's text names no severity.
+# The rule's text: "It is medium when the repeats have no end, follow each other more than about ten
+# times with no wait or can do something twice, and low otherwise." These have a wait and no end.
 [[case]]
 id = "gauge-asked-until-it-answers"
 rule = "ARCH-RETRY-BOUNDED-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
 note = "While the agency's server is down the same gauge is asked every three seconds with no end, and the other gauges are never reached."
 places = [{ file = "tarn-river-watch/src/watch.ts", marker = "for (;;) {", span = 12 }]
 twin = [

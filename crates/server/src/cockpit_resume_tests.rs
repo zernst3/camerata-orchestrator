@@ -704,6 +704,7 @@ fn saved_cockpit_run(
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
@@ -745,6 +746,7 @@ fn saved_cockpit_run_in(
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
@@ -1457,7 +1459,7 @@ pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let guards = vec![
+    let mut guards = vec![
         camerata_test_env::EnvGuard::set("FAKE_GROUP_REVIEW_DOWN", &group_review_down),
         camerata_test_env::EnvGuard::set("FAKE_503_STAGE_FILE", &stage_down),
         camerata_test_env::EnvGuard::set("FAKE_DROP_STAGE_FILE", &stage_drop),
@@ -1471,10 +1473,9 @@ pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
             crate::efficiency::EFFICIENCY_ENV,
             "terse_output=off,warm_schedule=off",
         ),
-        // Anything that would leave the machine goes to a closed local port instead.
-        camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
-        camerata_test_env::EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
     ];
+    // Anything that would leave the machine goes to a closed local port instead.
+    guards.extend(camerata_test_env::net::no_way_out());
     let dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let project = state

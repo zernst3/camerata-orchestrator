@@ -151,9 +151,13 @@ pub(in crate::cockpit) fn CodeViewer(
                     let key = e.key().to_string();
                     // Swallow only the presses the viewer claims, so Tab still tabs and
                     // Cmd-C still copies code. The claim test is `viewer_command` itself.
-                    if viewer_command(focus, &key, mods).is_some() {
+                    let command = viewer_command(focus, &key, mods);
+                    if command.is_some() {
                         e.prevent_default();
                         e.stop_propagation();
+                    }
+                    if is_held_to_decide(&e, command.is_some_and(|c| c.decides())) {
+                        return;
                     }
                     on_key.call((key, mods));
                 },

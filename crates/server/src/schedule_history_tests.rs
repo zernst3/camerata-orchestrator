@@ -51,6 +51,7 @@ async fn add(store: &ScheduleHistoryStore, project_id: &str, lines: &[HistoryLin
 
 fn record(status: RunStatus) -> RunRecord {
     RunRecord {
+        more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: "run-acme-1".to_string(),
         created_at: "2026-11-03T09:00:00Z".to_string(),
@@ -79,6 +80,7 @@ fn record(status: RunStatus) -> RunRecord {
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
         },
         rules_fingerprint: String::new(),

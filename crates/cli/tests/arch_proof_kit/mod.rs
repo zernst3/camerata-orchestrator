@@ -65,8 +65,9 @@ const GIVEAWAYS: [&str; 26] = [
     "intentionally",
 ];
 
-/// Ordinary calls that hold such a word: Django's database transaction.
-const NO_GIVEAWAYS: [&str; 1] = ["transaction.atomic"];
+/// Ordinary calls that hold such a word: Django's database transaction and JavaScript's own way to
+/// take the first of several promises.
+const NO_GIVEAWAYS: [&str; 2] = ["transaction.atomic", "Promise.race"];
 
 /// Where `text` holds such a word, as `line: word`.
 pub fn giveaways_in(text: &str) -> Vec<String> {
@@ -110,6 +111,10 @@ pub struct Answer {
     pub why: String,
     pub business: String,
     pub fix: String,
+    /// The ways of doing it that the finder counts in the app, for a rule that offers several:
+    /// the option that three other places use, then the option that this place uses.
+    #[serde(default)]
+    pub ways: Option<[String; 2]>,
 }
 
 /// The saved answers of every app under `answers`.
@@ -256,24 +261,29 @@ fn tree_paths(tree: &str) -> BTreeSet<String> {
     paths
 }
 
-/// How many files of the room read the same in `app`, a folder of `root`.
-fn same_texts(room: &Room, root: &Path, app: &str) -> usize {
+/// How many lines of the room's files read the same in `app`, a folder of `root`. Lines and not
+/// whole files, because the room blanks what looks like a secret in a file.
+fn same_lines(room: &Room, root: &Path, app: &str) -> usize {
     let root = root.join(app);
     room.piece_files()
         .iter()
-        .filter(|path| {
+        .map(|path| {
             let on_disk = std::fs::read_to_string(root.join(path)).unwrap_or_default();
-            room.piece_file_text(path)
-                .is_some_and(|text| plain(&text).trim_end() == on_disk.trim_end())
+            let held = room.piece_file_text(path).unwrap_or_default();
+            plain(&held)
+                .lines()
+                .zip(on_disk.lines())
+                .filter(|(held, on_disk)| held.trim_end() == on_disk.trim_end())
+                .count()
         })
-        .count()
+        .sum()
 }
 
 /// The app a room was built from. A room does not name its repository, and an app and its twin
 /// share most paths, so it is told by the files: the repository's whole file list when the room
 /// has one (`_camerata/context/tree.txt`, in a piece of a split repository), else its own files.
 /// The app whose files match the most of them and miss the fewest; between two with the same
-/// files, the one that holds more of the room's files with the same text.
+/// files, the one that holds more of the room's lines.
 fn room_app(room: &Room, root: &Path, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
     let listed: BTreeSet<String> = match room.read("_camerata/context/tree.txt", 1, 100_000) {
         Ok(page) if page.lines_returned > 0 => tree_paths(&plain(&page.text)),
@@ -286,7 +296,7 @@ fn room_app(room: &Room, root: &Path, apps: &BTreeMap<String, BTreeSet<String>>)
             (hit - 2 * miss, app)
         })
         .filter(|(score, _)| *score > 0)
-        .map(|(score, app)| (score, same_texts(room, root, app), app))
+        .map(|(score, app)| (score, same_lines(room, root, app), app))
         .max()
         .map(|(_, _, app)| app.clone())
 }
@@ -395,6 +405,7 @@ fn script_for(
 
     let here = answers_in_room(room, answers, root, apps);
     let mut by_rule: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    let mut ways: BTreeMap<String, Value> = BTreeMap::new();
     let mut problems = Vec::new();
     for (n, (answer, line)) in here.iter().enumerate() {
         let n = n + 1;
@@ -402,6 +413,23 @@ fn script_for(
             .entry(answer.label.to_ascii_uppercase())
             .or_default()
             .push(n as u32);
+        if let Some([usual, here]) = &answer.ways {
+            let text = plain(&room.piece_file_text(&answer.path).unwrap());
+            let others: Vec<String> = text
+                .lines()
+                .enumerate()
+                .filter(|(i, l)| i + 1 != *line && !l.trim().is_empty())
+                .map(|(i, _)| format!("{}:{}", answer.path, i + 1))
+                .take(3)
+                .collect();
+            ways.insert(
+                answer.label.to_ascii_uppercase(),
+                json!([
+                    {"id": usual, "count": others.len(), "places": others},
+                    {"id": here, "count": 1, "places": [format!("{}:{line}", answer.path)]},
+                ]),
+            );
+        }
         seen.written
             .lock()
             .unwrap()
@@ -449,7 +477,12 @@ fn script_for(
             break;
         }
     }
-    let first = counts.first().map(|(p, _)| p.clone()).unwrap_or_default();
+    // The place a clean rule names must be a line that exists, so not one of an empty file.
+    let first = counts
+        .iter()
+        .find(|(_, lines)| *lines > 0)
+        .map(|(p, _)| p.clone())
+        .unwrap_or_default();
     let mut citations = Vec::new();
     let answers_json: Vec<Value> = checklist
         .lines()
@@ -460,7 +493,8 @@ fn script_for(
                 for n in ns {
                     citations.push(json!({"n": n, "rule": id}));
                 }
-                json!({"rule": id, "answer": "problems", "problems": ns})
+                let ways = ways.get(&id.to_ascii_uppercase());
+                json!({"rule": id, "answer": "problems", "problems": ns, "options": ways})
             }
             None => json!({"rule": id, "answer": "clean", "places": [{"path": first, "line": 1}]}),
         })
@@ -637,13 +671,17 @@ pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> 
 }
 
 /// The same with the lists and the second looks that the comparison of an app with its server or its
-/// database asks for. They are only used with its flag on.
+/// database asks for. They are only used with its flag on. The recorded answers of a project without
+/// lists come from before the app was compared with its server, so that comparison is off for it.
 pub async fn play_compared(
     apps: &Path,
     repos: &[&str],
     answers: Vec<Answer>,
     compared: Compared,
 ) -> Played {
+    let _off = compared.lists.is_empty().then(|| {
+        camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_COMPARE_APP_AND_SERVER", "false")
+    });
     let (app, others) = repos.split_first().expect("a project has a repository");
     let built = tempfile::tempdir().unwrap();
     camerata::arch_proof::build::build_apps(apps, built.path())

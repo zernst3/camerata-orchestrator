@@ -365,18 +365,20 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
     );
     if agent {
         let empty = camerata_rules::RuleSet::default();
+        let compares = controls.compares().for_code(&facts);
         writeln!(out, "\n== PIECES (the rooms a real run would build) ==").ok();
         for fact in &facts {
             let audit_rules = crate::scan_routing::audit_rules(&fact.semantic, corpus.as_ref());
             let figures = piece_figures(
                 &fact.repo,
                 &fact.files,
+                &fact.left_out,
                 &audit_rules,
                 corpus.as_ref().unwrap_or(&empty),
                 controls.finder_force_pieces,
                 controls.efficiency.applies_to_routing,
                 controls.review.finder_rule_index,
-                controls.compares_app_and_server(),
+                compares.app_and_server,
                 &finder_model,
             );
             writeln!(out, " {}:", fact.repo).ok();

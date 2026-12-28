@@ -33,9 +33,8 @@ fn results() -> Element {
 }
 
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+    while turns.next(vdom).await {
         let _ = vdom.render_immediate_to_vec();
     }
 }
@@ -235,7 +234,7 @@ async fn no_decision_goes_to_a_server_that_is_not_known_to_be_the_apps() {
     crate::server_line::LINE.hold(true);
     let answers = [
         store.post(&decision).await.map(|_| ()),
-        store.revoke("d1").await,
+        store.revoke("d1", false).await,
         store.migrate(&migrate).await,
     ];
     let read = store.fetch().await;
@@ -272,7 +271,7 @@ async fn a_lost_draft_or_decision_holds_everything_until_the_server_was_looked_a
         .is_err());
     let after_the_draft = LINE.holds();
     LINE.hold(false);
-    assert!(store.revoke("d1").await.is_err());
+    assert!(store.revoke("d1", false).await.is_err());
     let after_the_decision = LINE.holds();
     drop(gone);
 
@@ -357,7 +356,7 @@ async fn a_window_names_the_folder_it_was_opened_on_whoever_answers_later() {
     assert_eq!(cleared, Err(said.to_string()));
     for refused in [
         store.post(&decision).await.map(|_| ()),
-        store.revoke("d1").await,
+        store.revoke("d1", false).await,
     ] {
         assert!(
             matches!(refused, Err(OpError::Unreachable(_))),
@@ -365,7 +364,7 @@ async fn a_window_names_the_folder_it_was_opened_on_whoever_answers_later() {
         );
     }
     let withdraw = queue_table::RulingAction::Withdraw("s1".to_string());
-    let ruled = post_ruling(&folder, "proj-1", "me/api", "R-B", &withdraw).await;
+    let ruled = post_ruling(&folder, "proj-1", "me/api", "R-B", &withdraw, None).await;
     assert!(ruled.is_err());
 
     let sent = posts(&other).await;

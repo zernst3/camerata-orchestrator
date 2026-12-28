@@ -48,6 +48,7 @@ pub(super) fn decision(id: &str, outcome: FitOutcome, rule: &str, reason: &str) 
         invented_id: id.to_string(),
         outcome,
         rule_id: rule.to_string(),
+        proposed: String::new(),
         reason: reason.to_string(),
         by: FitBy::Model,
         model: "claude-sonnet-5-5".to_string(),
@@ -116,7 +117,7 @@ fn report_with(not_judged: bool) -> ScanReport {
     }
     block.calls = 1;
     block.model = "claude-sonnet-5-5".to_string();
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     report
 }
 
@@ -319,7 +320,7 @@ fn a_checklist_rule_with_a_fitted_finding_never_reads_clean() {
                 RULE,
                 FIT_REASON,
             ));
-            crate::rule_fit::finish(&mut report, block);
+            crate::rule_fit::finish(&mut report, block, None);
         } else {
             // The judge found no library rule for it, so it stays as found (#742: an id with no
             // decision at all would hold the run).
@@ -330,7 +331,7 @@ fn a_checklist_rule_with_a_fitted_finding_never_reads_clean() {
                 "",
                 "no listed rule is about this",
             ));
-            crate::rule_fit::finish(&mut report, block);
+            crate::rule_fit::finish(&mut report, block, None);
         }
         package_of(report, &client_options())
     };
@@ -438,7 +439,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
     block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     let sealed = report.seal();
     let fitted = sealed
         .findings
@@ -491,7 +492,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
     assert!(!rules.contains(MADE_UP), "{rules}");
     assert!(!rules.to_lowercase().contains("pagination"), "{rules}");
     let state = &fix[col(&plan, v::H_DECISION_SO_FAR)];
-    assert!(state.starts_with(v::OPEN), "{state}");
+    assert!(state.contains(v::NOT_INDIVIDUALLY_REVIEWED), "{state}");
     assert!(!state.contains(" of 2 rules"), "one rule, not two: {state}");
     assert!(
         plan.iter()
@@ -628,7 +629,7 @@ fn a_fitted_row_with_an_absorbed_place_of_its_own_name_lists_the_made_up_id_once
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
     block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     let sealed = report.seal();
     let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[], &[]);
     let xlsx =
@@ -675,7 +676,7 @@ fn the_pdf_scorecard_counts_a_fitted_rule_in_the_rules_own_area() {
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
     block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     let options = client_options();
     let clean_in_area = |r: &ScanReport| {
         let reviewed = apply_overlay(&r.clone().seal(), &[], &[], &[]);
@@ -739,7 +740,7 @@ fn the_three_things_place_of_a_fitted_row_ends_with_the_counted_rule() {
     report.assign_site_keys();
     let mut block = RuleFitBlock::default();
     block.set(decision(MADE_UP, FitOutcome::Fit, RULE, FIT_REASON));
-    crate::rule_fit::finish(&mut report, block);
+    crate::rule_fit::finish(&mut report, block, None);
     let sealed = report.seal();
     let fitted = sealed.findings.iter().find(|f| f.line == 40).unwrap();
     // The reviewer confirms the place, so it is a real problem to do now.

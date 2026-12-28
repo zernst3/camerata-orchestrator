@@ -169,17 +169,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let loading_count = use_context::<crate::loading::LoadingCount>();
     // "Run what remains": the plan is fetched first and shown with its estimate; confirming
     // starts the resume job and polls it with the Bombe held for the whole run.
-    let mut resume_plan_shown = use_signal(|| Option::<ResumePlanView>::None);
+    // The screen above holds the plan, which its own button may have asked for.
+    let own_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
+    let mut resume_plan_shown = try_use_context::<ResumePlanShown>().map_or(own_plan, |p| p.0);
     let on_plan = EventHandler::new(move |run_id: String| {
         spawn(async move {
-            match resume_plan(&run_id).await {
-                Ok(plan) => resume_plan_shown.set(Some(plan)),
-                Err(why) => resume_plan_shown.set(Some(ResumePlanView {
-                    text: String::new(),
-                    refusal: Some(why),
-                    ..ResumePlanView::default()
-                })),
-            }
+            let plan = resume_plan_or_why(&run_id).await;
+            resume_plan_shown.set(Some((run_id, plan)));
         });
     });
     // The cost panel: the run's checkpoint from the polled job, and where the operator stands on
@@ -341,8 +337,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         audited.as_ref().and_then(|a| a.run_id.clone()),
     );
 
-    let headline = camerata_ui_core::headline::headline_counts(&findings);
-
     // The architect's PER-REPO alternative choices, keyed `chosen_key(repo, rule_id)` ->
     // option id. Per-repo so picking an alternative for a rule in one repo doesn't change
     // another repo's choice. Seeded with the option the project has saved, else the rule's default.
@@ -496,10 +490,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let mut view_on = use_signal(InspectionView::default);
     let mut view_counts = use_signal(ViewCounts::default);
     let queue_rows = use_signal(|| Option::<usize>::None);
+    let tree_rows = use_signal(|| Option::<usize>::None);
+    let table_totals = use_signal(|| None);
     use_context_provider(|| super::one_table::ViewControl {
         view: view_on,
         counts: view_counts,
         queue_rows,
+        tree_rows,
+        totals: table_totals,
     });
     // The one table's search, filters, open groups, ticks, cursor and scroll: held here, so
     // another button and back finds the table as it was.
@@ -544,6 +542,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // The code viewer opens the hub with `H`, disarms its keys while it is up and takes the
     // keyboard back when it closes, so it needs to see this signal.
     use_context_provider(|| super::viewer::ViewerHubOpen(hub_open));
+    let open_rule = use_callback(move |r: RuleHubRequest| hub_open.set(Some(r)));
+    use_context_provider(|| crate::cockpit::one_table::RuleHubDoor(open_rule));
     // Closing it gives the keyboard back to where it was opened from: the viewer (which does
     // that itself) or the detail pane.
     super::viewer::use_hub_focus_return(hub_open, try_use_context::<super::viewer::ViewerSlot>());
@@ -586,6 +586,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 .unwrap_or_default(),
             &rulings,
         )
+    };
+    // The ruling the screen shows on a rule's standard, by its id (#1713).
+    let shown_ruling = move |repo: &str, rule_id: &str| -> Option<String> {
+        let read = rulings_res.read();
+        let rulings = read.as_ref()?.as_ref()?;
+        let on_it = |r: &&camerata_api_types::decisions::StandardRuling| {
+            r.repo == repo && r.rule_id.eq_ignore_ascii_case(rule_id)
+        };
+        rulings.iter().rev().find(on_it).map(|r| r.id.clone())
     };
     let mut queue_rule_filter = use_signal(|| Option::<String>::None);
     let mut processing = use_signal(|| false);
@@ -649,7 +658,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let decision_banner = use_signal(|| Option::<&'static str>::None);
     let bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
-    let sync_errors = use_signal(Vec::<String>::new);
+    let sync_errors = use_signal(Vec::new);
     // Decisions the store could not be asked to keep: they are on this screen and nowhere else.
     let unsent = use_signal(|| false);
     // Decisions that gave way to a newer one made elsewhere, in words.
@@ -698,7 +707,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // the Start panel must not disagree meanwhile.
     let mut saved_ticks_in = use_signal(|| false);
     use_context_provider(|| saved_ticks_in);
-    use_context_provider(|| TicksOnScreen(Signal::new(None)));
+    let ticks_on_screen = use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
         let report_repos = report.repos.clone();
         let (scan, shown) = (scan.clone(), report.clone());
@@ -736,12 +745,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 let draft_queue = draft
                     .as_ref()
                     .filter(|d| d.scan.repos == report_repos)
-                    .map(|d| camerata_ui_core::decisions::DraftQueue {
-                        pending: d.dispositions.clone(),
-                        last_known: d.last_known.clone(),
-                        stamps: d.pending_stamps.clone(),
-                        unanswered: d.unanswered.clone(),
-                    })
+                    .map(OnboardingDraft::waiting)
                     .unwrap_or_default();
                 if let Some(d) = draft {
                     if d.scan.repos == report_repos {
@@ -763,6 +767,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         if !d.repo_selection.is_empty() {
                             // The saved ticks win over any made before the draft was read. A
                             // repository the draft has no ticks for keeps its own.
+                            ticks_on_screen.keep();
                             let mut ticks = d.repo_selection;
                             hidden_ticks.set(set_hidden_aside(&scan, &shown, &mut ticks));
                             repo_selection_w.write().extend(ticks);
@@ -902,6 +907,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 last_known: queue_state.last_known,
                 pending_stamps: queue_state.stamps,
                 unanswered: queue_state.unanswered,
+                waiting_asks: queue_state.asks,
                 viewed_repo: vr,
                 triage_view: tv,
                 order_preset: op,
@@ -963,13 +969,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         let mut counts = if old {
             ViewCounts::of_surfaces(&surface_counts(&findings))
         } else {
-            ViewCounts::of_lists(&findings)
+            ViewCounts::of_lists(&findings).with_table(&findings, queue_rows(), tree_rows())
         };
-        // The table reads the server's rows, also those the reviewer added since: once it has
-        // read them its number is the Queue's.
-        if let Some(rows) = queue_rows().filter(|_| !old) {
-            counts.queue = rows;
-        }
         counts.rule_options =
             super::rule_options::multi_option_rules(&result_rules, &recommendations).count();
         counts.patterns = audited
@@ -1001,6 +1002,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
     }));
     let queue_findings = findings_on_surface(&findings, KindSurface::Queue);
+    // The figures line counts what the table has: a convention is no finding, and the other
+    // buttons say how many of those there are. The old screens count every row.
+    let headline = if old {
+        camerata_ui_core::headline::headline_counts(&findings)
+    } else {
+        let reported = camerata_ui_core::headline::headline_counts(&queue_findings);
+        match (queue_rows(), table_totals()) {
+            (Some(rows), Some(t)) => reported.with_table(rows, t.high),
+            _ => reported,
+        }
+    };
     // Kind-less rows are an ALARM (an unmapped emission path), surfaced as a red chip on the
     // Queue tab. Never hidden, never folded into Defect.
     let n_unspecified = unspecified_kind_count(&findings);
@@ -1031,6 +1043,27 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             &r.rule_id,
         )
     });
+
+    // A rule with neither a finding nor a convention in that repo (its rows went to another rule)
+    // has nothing to show: say so, or the press would do nothing.
+    let hub_empty = open_hub.is_none() && hub_open.read().is_some();
+    use_effect(use_reactive((&hub_empty,), move |(empty,)| {
+        if !empty {
+            return;
+        }
+        let asked = hub_open.peek().clone();
+        if let Some(r) = asked {
+            crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Info,
+                format!(
+                    "The inspection recorded nothing under {} in {}.",
+                    r.rule_id, r.repo
+                ),
+            );
+            hub_open.set(None);
+        }
+    }));
 
     // THE ALTERNATIVES CONTEXT for the open hub (design §9.1): the Evaluated-against line and
     // the Why? answer, at the surface every rule id already opens. `None` unless the rule is
@@ -1122,9 +1155,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
         // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
         // overload, which is not a stall; say so and when it retries, in place of the
-        // stall warning. Otherwise the stall warning: shown when the job has been idle
-        // above the threshold. The server sends idle_ms; we show a warning if it's over 2
-        // minutes (120s).
+        // stall warning. Semgrep reading large files is no stall either. Otherwise the stall
+        // warning: shown when the job has been idle above the threshold. The server sends
+        // idle_ms; we show a warning if it's over 2 minutes (`STALL_AFTER_MS`).
         if auditing() {
             if let Some(wait) = scan_provider_wait() {
                 div { class: "scan-provider-wait",
@@ -1132,7 +1165,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
                 }
             } else if let Some(idle) = scan_idle_ms() {
-                if idle > 120_000 {
+                if let Some(line) = still_reading_line(idle, det_progress().as_ref()) {
+                    div { class: "scan-provider-wait",
+                        span { class: "scan-provider-wait-icon", "\u{23f3}" }
+                        span { class: "scan-provider-wait-text", "{line}" }
+                    }
+                } else if idle > STALL_AFTER_MS {
                     div { class: "run-stall-warning scan-stall-warning",
                         div { class: "run-stall-warning-head",
                             span { class: "run-stall-icon", "\u{26a0}" }
@@ -1242,7 +1280,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     let (folder, project_id) = (folder.clone(), project_id.clone());
                     Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
                         let (folder, project_id) = (folder.clone(), project_id.clone());
-                        rule_on(folder, project_id, (repo, rule), action, review_refresh, move |ruled| {
+                        let seen = shown_ruling(&repo, &rule);
+                        rule_on(folder, project_id, (repo, rule), (action, seen), review_refresh, move |ruled| {
                             if let Err(msg) = ruled {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
                             }
@@ -1319,10 +1358,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         for text in gave_way() {
             div { class: "decisions-error", role: "alert", "{text}" }
         }
-        // Changes the store refused. They stay in the saved review and are not exported.
-        for text in sync_errors() {
-            div { class: "decisions-error", role: "alert", "{text}" }
-        }
+        NotTakenLines { lines: sync_errors, desk }
         // Row-detail modal: hosted here, at the results-subtree root, so it is NOT a
         // sibling of the chorale table (see RuleDetailModal for why).
         RuleDetailModal {}
@@ -1408,8 +1444,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             return;
                         };
                         let (folder, project_id) = (folder.clone(), project_id.clone());
+                        let seen = shown_ruling(&req.repo, &req.rule_id);
                         let standard = (req.repo, req.rule_id);
-                        rule_on(folder, project_id, standard, action, review_refresh, move |ruled| match ruled {
+                        rule_on(folder, project_id, standard, (action, seen), review_refresh, move |ruled| match ruled {
                             Ok(()) => hub_open.set(None),
                             Err(msg) => crate::toast::push_toast(
                                 toasts,
@@ -1561,7 +1598,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 if ok {
                                     commit_dialog.set(None);
                                     // The draft holds the adoption too, or completing onboarding
-                                    // would take the rule for one nobody ticked.
+                                    // would take the rule for one nobody ticked. The table is
+                                    // drawn anew for it: a tick of this moment is kept first.
+                                    ticks_on_screen.keep();
                                     adopt_on_screen(
                                         &mut repo_selection.write(),
                                         &mut chosen.write(),
@@ -1734,6 +1773,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "scan-stat",
                         span { class: "scan-stat-n", "{headline.suppressed}" }
                         " suppressed (debt/waived)"
+                    }
+                    if headline.added > 0 {
+                        span { class: "scan-stat",
+                            title: "Rows of the review that the inspection did not report: findings the reviewer added, and rows the review set apart.",
+                            span { class: "scan-stat-n", "{headline.added}" }
+                            " added in the review"
+                        }
                     }
                 }
                 span { class: "scan-stat",
@@ -1919,7 +1965,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     select {
                         class: "repo-select-input",
                         value: "{viewed_repo}",
-                        onchange: move |e| viewed_repo.set(e.value()),
+                        onchange: move |e| {
+                            ticks_on_screen.keep();
+                            viewed_repo.set(e.value());
+                        },
                         for repo in report.repos.iter() {
                             option { key: "{repo}", value: "{repo}", "{repo}" }
                         }
@@ -2340,7 +2389,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     failed_passes: audited.as_ref().map(|a| a.failed_passes.clone()).unwrap_or_default(),
                     compact: false,
                     run_id: audited.as_ref().and_then(|a| a.run_id.clone()),
-                    plan: resume_plan_shown(),
+                    plan: resume_plan_shown()
+                        .filter(|(id, _)| audited.as_ref().is_some_and(|a| a.run_id.as_ref() == Some(id)))
+                        .map(|(_, plan)| plan),
                     busy: is_running(),
                     on_plan: Some(on_plan),
                     on_resume: Some(on_resume),
@@ -2834,12 +2885,13 @@ pub(super) fn QueueIntro() -> Element {
 
 /// Ask the server to record a ruling on the standard of one rule (`(repo, rule)`), then read the
 /// review and the rulings again (the table, the export line and the controls follow it). `Err` is
-/// the server's reason, for a toast. An export waits for the ruling.
+/// the server's reason, for a toast. An export waits for the ruling. With `action` comes the ruling
+/// the screen showed: when another one is in force the server refuses, and the screen reads it.
 fn rule_on(
     folder: AppFolder,
     project_id: String,
     (repo, rule_id): (String, String),
-    action: super::queue_table::RulingAction,
+    (action, seen): (super::queue_table::RulingAction, Option<String>),
     mut refresh: Signal<u32>,
     mut ruled: impl FnMut(Result<(), String>) + 'static,
 ) {
@@ -2847,9 +2899,12 @@ fn rule_on(
     let (project, rule) = (project_id.clone(), rule_id.clone());
     crate::cockpit::tree::run_to_the_end_of(
         &project,
-        async move { super::wire::post_ruling(&folder, &project_id, &repo, &rule_id, &action).await },
+        async move {
+            super::wire::post_ruling(&folder, &project_id, &repo, &rule_id, &action, seen).await
+        },
         move |answer| {
-            if answer.is_ok() {
+            let changed = camerata_api_types::decisions::RULING_CHANGED_MESSAGE;
+            if answer.as_ref().err().is_none_or(|why| why == changed) {
                 refresh += 1;
             }
             ruled(answer);
@@ -2869,7 +2924,6 @@ async fn project_of(here: Signal<Option<String>>, folder: &AppFolder) -> Option<
 }
 
 /// The screen's inspection signal, shared as context.
-/// Only the click tests read it.
+/// The export panel asks again which inspection it is about when it changes (#1715).
 #[derive(Clone, Copy)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::cockpit) struct InspectionSignal(pub Signal<Option<ScanReportView>>);

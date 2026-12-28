@@ -79,7 +79,19 @@ pub(super) fn build_standard() -> DecisionTable {
             ("finder_rule_index", Bool),
             // #1776: whether the app was compared with its server.
             ("compare_app_and_server", Bool),
+            ("app_and_server_nothing_to_compare", Bool),
             ("compare_app_and_database", Bool),
+        ],
+    );
+    // #1808: which of the other comparisons of two ends ran.
+    t.leaves(
+        "run.more_ends",
+        &[
+            ("messages", Bool),
+            ("settings", Bool),
+            ("schedules", Bool),
+            ("ai_tools", Bool),
+            ("stored_data", Bool),
         ],
     );
     // (open) `models.*` is ModelId in the design, but the exclusion list holds the client's
@@ -133,6 +145,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("partial_reason", Text),
             // #1776: counts in fixed words, no path and no name.
             ("app_server_open", Text),
+            // It names files of the repo, which the skeleton hides.
+            ("unfinished_check", Text),
             ("not_run_reason", Text),
             ("repo_level", Bool),
         ],
@@ -458,6 +472,10 @@ pub(super) fn build_standard() -> DecisionTable {
             ("judgments_carried", Bool),
         ],
     );
+    t.leaves(
+        "ledger.left_out_for_time[]",
+        &[("repo", Repo), ("path", Path)],
+    );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));
     t.leaves(
         "ledger.client_suppression_places[]",
@@ -505,6 +523,14 @@ pub(super) fn build_standard() -> DecisionTable {
         "ledger.finder_coverage[].pieces[].not_reviewed_files[]",
         Node::Leaf(Path),
     );
+    t.insert(
+        "ledger.finder_coverage[].pieces[].files[]",
+        Node::Leaf(Path),
+    );
+    t.insert(
+        "ledger.finder_coverage[].pieces[].clean_rules[]",
+        Node::Leaf(RuleId),
+    );
     t.insert("ledger.finder_rule_index[].repo", Node::Leaf(Repo));
     t.leaves(
         "ledger.finder_rule_index[]",
@@ -536,6 +562,7 @@ pub(super) fn build_standard() -> DecisionTable {
         &[
             ("outcome", Enum(e::FIT_OUTCOME)),
             ("rule_id", RuleId),
+            ("proposed", RuleId),
             ("by", Enum(e::FIT_BY)),
             ("model", ModelId),
             ("effort", Text),

@@ -242,7 +242,8 @@ impl LlmPort for RoleLlm {
                     body
                 }
             },
-            Role::Calibrate | Role::Other => "{}".to_string(),
+            Role::Calibrate => r#"{"real":"yes"}"#.to_string(),
+            Role::Other => "{}".to_string(),
         };
         Ok(stub_response(text))
     }
@@ -334,6 +335,8 @@ fn meter_with(config: EfficiencyConfig) -> UsageMeter {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     })
 }
 
@@ -794,6 +797,8 @@ async fn the_spend_limit_stopping_the_step_leaves_every_finding_marked() {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (findings, failed) = audit(&llm, &meter).await;
     assert_eq!(findings.len(), 1);
@@ -874,6 +879,8 @@ async fn a_billed_refusal_in_regeneration_counts_toward_the_cap_and_is_named_in_
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
         &llm,
@@ -1617,6 +1624,8 @@ async fn the_third_round_is_still_bounded_by_the_spend_limit() {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
+        operator_lines: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
         &llm,
@@ -2423,6 +2432,7 @@ async fn a_detail_reply_that_left_a_finding_out_says_so_and_the_clean_reply_stay
                 scan_exclusions: Vec::new(),
                 finder_rule_index: false,
                 compare_app_and_server: false,
+                app_and_server_nothing_to_compare: false,
                 compare_app_and_database: false,
             },
             ai_scan_key: crate::scan_cache::AiScanKey {
@@ -3181,6 +3191,8 @@ mod batch_route {
             batch_highlight_budget: Default::default(),
             compare_app_and_server: false,
             compare_app_and_database: false,
+            more_ends: Default::default(),
+            operator_lines: Default::default(),
         })
     }
 

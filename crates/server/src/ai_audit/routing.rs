@@ -96,6 +96,7 @@ pub(super) fn routed_units(
         .map(|(index, group)| {
             let label = match &group.scope {
                 Scope::Language(lang) => format!("pass[{lang}]"),
+                Scope::Languages { languages, .. } => format!("pass[{}]", languages.join("+")),
                 Scope::Declared { language, .. } => format!(
                     "pass[{}]",
                     language.map_or_else(|| "scoped".to_string(), str::to_string)
@@ -166,6 +167,10 @@ pub(crate) fn no_files_note(scope: &crate::scan_routing::Scope) -> String {
     use crate::scan_routing::Scope;
     match scope {
         Scope::Language(lang) => format!("no {lang} files matched this inspection's file set"),
+        Scope::Languages { languages, .. } => format!(
+            "no {} files matched this inspection's file set",
+            languages.join(" or ")
+        ),
         Scope::Declared { .. } => {
             "no file in this inspection's file set is one this rule applies to".to_string()
         }
@@ -604,11 +609,13 @@ pub(super) fn strip_authoring_token(why: &str) -> String {
 ///   design, so `located = false` there, and the pipeline's own unlocated-above-informational
 ///   safety net (`report_export::downgrade_unlocated_above_informational`) correctly demotes
 ///   that one shape to `info` rather than asserting an unverifiable "high" with nothing to
-///   point at.
+///   point at. When the texts of the rule's `options` name more than one severity, the row waits for
+///   a person: nobody looked at how serious the places are.
 pub(super) fn apply_alternative_decision(
     effective_selected: &mut [crate::scan_routing::AuditRule],
     repo: &str,
     rule_id: &str,
+    options: &[RuleOptionView],
     option: &RuleOptionView,
     recommendation_reasoning: &str,
     evidence: Option<&str>,
@@ -663,10 +670,23 @@ pub(super) fn apply_alternative_decision(
         kind: Some(camerata_api_types::audit::FindingKind::Defect),
         ..Finding::default()
     };
+    if crate::rated_text::names_several(options.iter().map(|o| o.directive.as_str())) {
+        finding.needs_review = true;
+        finding.captures.insert(
+            super::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE.to_string(),
+            WHOLE_APP_HELD.to_string(),
+        );
+    }
     // `evidence` and the reasoning are model text.
     crate::onboard::redact::redact_finding(&mut finding);
     Some(finding)
 }
+
+/// Why the row that speaks for the whole app waits for a person.
+const WHOLE_APP_HELD: &str =
+    "The inspection found that the app does it this way, and that way is always wrong. How serious \
+     the places are was not looked at, and the rule names more than one severity. Check whether \
+     this severity fits them.";
 
 /// Pass-1 W3 (A5.6/A5.2): reclassify every finding judged under a multi-option rule's
 /// DECIDED, non-`violates` option as a [`FindingKind::Deviation`] — a consistency violation
@@ -800,6 +820,18 @@ pub(crate) fn is_objective_fault_row(f: &Finding) -> bool {
         .any(|p| severity_rules::contains_phrase_as_word(&text, p))
 }
 
+/// Whether any of `findings` reports `rule`: as its own rule, as another rule it matches or as the
+/// rule of a place it took in.
+pub(crate) fn has_trace(findings: &[Finding], rule: &str) -> bool {
+    findings.iter().any(|f| {
+        f.rule_id.eq_ignore_ascii_case(rule)
+            || f.also_matches.iter().any(|m| m.eq_ignore_ascii_case(rule))
+            || f.also_locations
+                .iter()
+                .any(|l| l.rule_id.eq_ignore_ascii_case(rule))
+    })
+}
+
 /// Pass-1 W3 (A5.5): one [`FindingKind::ConventionObserved`] row per multi-option rule the
 /// scan decided a genuine (non-`violates`) option for and found ZERO trace of a violation
 /// under — the codebase consistently follows the convention. This set SHIPS in the product:
@@ -862,16 +894,7 @@ pub(crate) fn conventions_observed_findings(
         if opt.violates {
             continue;
         }
-        let any_trace = findings.iter().any(|f| {
-            f.rule_id.eq_ignore_ascii_case(&rec.rule_id)
-                || f.also_matches
-                    .iter()
-                    .any(|m| m.eq_ignore_ascii_case(&rec.rule_id))
-                || f.also_locations
-                    .iter()
-                    .any(|l| l.rule_id.eq_ignore_ascii_case(&rec.rule_id))
-        });
-        if any_trace {
+        if has_trace(findings, &rec.rule_id) {
             continue;
         }
         let (path, line, located) = match rec.evidence.as_deref() {
@@ -915,6 +938,7 @@ pub(crate) fn conventions_observed_findings(
                 standard_source: None,
                 differs_from_default: None,
                 other_places: rec.other_sites,
+                open_places: 0,
                 checked_places: rec.assessed_sites,
             })),
             ..Finding::default()
