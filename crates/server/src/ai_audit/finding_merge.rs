@@ -334,12 +334,16 @@ pub(super) fn snippet_holds_real_secret(snippet: &str) -> bool {
 
 /// Whether `f` is a secret row about a placeholder: a secret rule whose row cites no real value
 /// and either (a) sits in an example or sample file, or (b) whose value is wholly an unfilled
-/// template token wherever it sits. A placeholder word inside an otherwise secret-shaped value
-/// outside an example file keeps its rating: the word is not proof the value is fake.
+/// template token wherever it sits, or (c) that is the check's own row about one line of a document
+/// that holds a placeholder and nothing else ([`document_placeholder`](super::document_placeholder)).
+/// A placeholder word inside an otherwise secret-shaped value in any other file keeps its rating: the
+/// word is not proof the value is fake.
 pub(crate) fn is_placeholder_secret_row(f: &Finding) -> bool {
     is_secret_rule(&f.rule_id)
         && !snippet_holds_real_secret(&f.snippet)
-        && (is_example_file_path(&f.path) || snippet_value_is_template(&f.snippet))
+        && (is_example_file_path(&f.path)
+            || snippet_value_is_template(&f.snippet)
+            || super::document_placeholder::is_placeholder_in_a_document(f))
 }
 
 /// A placeholder row is never above [`PLACEHOLDER_SEVERITY_CEILING`], whether it stands alone,

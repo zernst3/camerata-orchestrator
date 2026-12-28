@@ -1,0 +1,18 @@
+# The whole site runs on the small server in the theatre's office.
+services:
+  site:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "443:8443"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      UPLOADS: /data
+      TLS_CERT: /certs/fullchain.pem
+      TLS_KEY: /certs/privkey.pem
+    volumes:
+      - uploads:/data
+      - /etc/ferncliff/certs:/certs:ro
+
+volumes:
+  uploads:

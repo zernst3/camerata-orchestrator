@@ -265,6 +265,7 @@ pub fn seen_member(row: &SiteRow) -> SeenMember {
             .map(|d| d.id.clone())
             .unwrap_or_default(),
         stale: crate::edits::replaces::pending_stale_id(row).unwrap_or_default(),
+        ..SeenMember::default()
     }
 }
 

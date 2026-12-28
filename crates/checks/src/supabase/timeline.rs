@@ -364,7 +364,7 @@ fn fold_until(
                 apply_statement(timeline, path, stmt.line, parsed);
             }
         }
-        timeline.replay_other(path, stmt, in_series && stays);
+        timeline.replay_other(path, stmt, in_series, stays);
     }
 }
 

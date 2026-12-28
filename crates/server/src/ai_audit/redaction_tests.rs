@@ -63,6 +63,7 @@ fn violating_option_and_convention_rows_redact_evidence_and_reasoning() {
         &mut selected,
         "acme/app",
         "ARCH-X-1",
+        std::slice::from_ref(&option),
         &option,
         &reasoning,
         Some(&evidence),

@@ -150,6 +150,7 @@ pub async fn members_with_holds(
                 decision,
                 stale,
                 key,
+                ..Default::default()
             }
         })
         .collect()

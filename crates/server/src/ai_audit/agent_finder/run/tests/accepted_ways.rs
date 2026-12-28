@@ -390,6 +390,58 @@ async fn a_problem_of_another_rule_does_not_hide_that_the_whole_app_is_wrong() {
     }
 }
 
+/// Most of the app takes the wrong way and nobody looked at how serious the places are. When the text
+/// of the rule names more than one severity, the row for the whole app waits for a person. It stays in
+/// the table and keeps its severity.
+#[tokio::test]
+async fn the_row_for_the_app_waits_when_the_text_of_its_rule_names_several_severities() {
+    let (library, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let expected = [
+        // Limits that are missing only on uploads by the staff are low.
+        ("ARCH-REQUEST-LIMITS-1", "src/a.rs", true),
+        // An ordinary database query in an async function is medium.
+        ("PYTHON-NO-BLOCKING-IO-ASYNC-1", "src/a.py", true),
+        // These name high and nothing else.
+        ("ARCH-WORKFLOW-ONE-PATH-1", "src/a.rs", false),
+        ("CICD-PRIVILEGED-DEPLOY-GATE-1", "src/a.rs", false),
+    ];
+    let mut found = Vec::new();
+    for (rule, file, _) in expected {
+        let real = library.get_by_id(rule).expect(rule).clone();
+        let wrong_way = real.options.iter().find(|o| o.violates).expect(rule);
+        let at = |line: usize| json!({"path": file, "line": line});
+        let seen = json!([{"id": wrong_way.id, "count": 3, "places": [at(3), at(4), at(5)]}]);
+        let directive = real.options[0].directive.clone();
+        let mut corpus = camerata_rules::RuleSet::default();
+        corpus.push(real);
+        let agent = ScriptedAgent::new(full_script(
+            &[(file, 6), ("src/b.rs", 4)],
+            vec![],
+            vec![],
+            vec![json!({"rule": rule, "answer": "clean", "places": [at(1)], "options": seen})],
+        ));
+        let rules = [AuditRule::new(rule, directive)];
+        let mut files = repo_files();
+        files[0].0 = file.to_string();
+        let rows = run_with(&agent, &files, &rules, &corpus, &options())
+            .await
+            .0;
+        let faults: Vec<&Finding> = (rows.iter())
+            .filter(|f| f.kind == Some(FindingKind::Defect))
+            .collect();
+        let [row] = faults[..] else {
+            panic!("{rule}: {rows:?}");
+        };
+        assert_eq!((row.line, row.severity.as_str()), (3, "high"), "{rule}");
+        let why = row
+            .captures
+            .get(crate::ai_audit::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE);
+        assert_eq!(why.is_some(), row.needs_review, "{rule}: {why:?}");
+        found.push((rule, file, row.needs_review));
+    }
+    assert_eq!(found, expected);
+}
+
 /// The agent says that the place only uses another way, and it cites the problem to the rule on the
 /// choice and to one that names a fault. The two contradict each other, so a person decides.
 #[tokio::test]

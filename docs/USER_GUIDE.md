@@ -1865,7 +1865,9 @@ stand under the export button of that inspection when you come back. A new inspe
 empty export panel; open the earlier one to read what was said of it.
 
 **An export waits for your decisions.** It first reads the stored decisions again. If they cannot be
-read, nothing is exported and the page says so. If you press an export while a decision, an Undo, a text, an
+read, nothing is exported and the page says so. This also goes for an export from **Saved
+inspections**. An earlier inspection keeps the decisions it had when the next one replaced it, so its
+export waits for nothing. If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
 five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
 still being saved." A group decision or a text without an answer counts as being saved until the

@@ -465,6 +465,10 @@ pub struct SeenMember {
     /// The stale decision the screen showed waiting on the row (its id), blank for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stale: String,
+    /// How severe the review showed the row, blank when it is not said. A screen says it again when
+    /// it applies the decision to a row that kept its own ([`KeptRow::severity`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub severity: String,
 }
 
 impl SeenMember {

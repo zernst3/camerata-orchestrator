@@ -8,7 +8,7 @@ use crate::cockpit::site_detail::MOVE_TO_UNRESOLVED;
 use crate::cockpit::tree::{OFFER_APPLY_KEPT_ID, PROMPT_COMMIT, UNDO_CONTROL};
 
 /// Press the export button: the server is told how many changes are not stored.
-async fn unsynced_at_an_export(screen: &mut Mounted, server: &Server) -> usize {
+pub(super) async fn unsynced_at_an_export(screen: &mut Mounted, server: &Server) -> usize {
     let before = exports(server).len();
     screen.click(EXPORT_CONTROL);
     until_server(screen, "the export", || exports(server).len() > before).await;
@@ -16,7 +16,7 @@ async fn unsynced_at_an_export(screen: &mut Mounted, server: &Server) -> usize {
 }
 
 /// The group of both rows is decided and the server takes no group decision.
-async fn a_waiting_group(screen: &mut Mounted, server: &Server) {
+pub(super) async fn a_waiting_group(screen: &mut Mounted, server: &Server) {
     table_reads(screen, 2, 2).await;
     group_prompt(screen, FIRST).await;
     server.with(|held| held.takes_no_group = true);

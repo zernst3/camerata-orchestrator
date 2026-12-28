@@ -390,6 +390,18 @@ async fn an_unauthenticated_access_problem_rated_high_stays_high_r8() {
     );
 }
 
+/// The word raises the row wherever it stands in the text: no words tell a harmless row from one
+/// about a missing check.
+#[tokio::test]
+async fn unauthenticated_beside_another_fault_raises_the_row_to_high_r8() {
+    for what in [
+        "The tide table rounds the heights in two ways, and unauthenticated visitors see it.",
+        "The route replies with the word \"unauthenticated\" and then goes on to list the boats.",
+    ] {
+        assert_eq!(rated_text("medium", what).await, "high", "{what}");
+    }
+}
+
 #[tokio::test]
 async fn an_unauthenticated_access_problem_that_writes_or_exposes_personal_data_is_critical_r8() {
     for what in [

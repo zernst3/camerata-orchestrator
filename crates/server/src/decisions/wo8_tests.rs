@@ -1135,6 +1135,7 @@ pub(super) fn reviewed_seen_members(state: &AppState, pid: &str, node_id: &str) 
                 decision: decision.map_or(String::new(), |d| d.decision_id.clone()),
                 stale: stale.map_or(String::new(), |d| d.decision_id.clone()),
                 key,
+                ..Default::default()
             }
         })
         .collect()

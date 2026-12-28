@@ -2,12 +2,13 @@
 //!
 //! The text of a block is read, never run. It protects a table only in two forms that are read to
 //! the last word: a statement that names its table and surely runs ([`super::do_block`]), and a
-//! block that is nothing but one plain loop over tables ([`EachTable`]). What any other form may
-//! switch on or write counts for nothing. What it may switch off is a question.
+//! block that is nothing but one plain loop over tables ([`super::rls_loops`]). What any other form
+//! may switch on or write counts for nothing. What it may switch off is a question.
 
 use super::do_block::{
     literals, may_pick, may_pick_from, one_line, quoted_texts, DoBlock, DoStatement, TABLE_COLUMNS,
 };
+use super::rls_loops::EachTable;
 use super::sql_parse::{classify_statements, ParsedStmt};
 
 /// One thing a block does, with the line in the block it stands on (0 for the first).
@@ -31,8 +32,10 @@ pub(super) enum Step {
 #[derive(Debug, Clone)]
 pub(super) struct Block {
     pub(super) steps: Vec<Step>,
-    /// It may switch Row Level Security on or write a policy in a way that isn't read in full.
-    pub(super) not_read: bool,
+    /// It may switch Row Level Security on in a way that isn't read in full.
+    pub(super) switch_not_read: bool,
+    /// It may write a policy in a way that isn't read in full.
+    pub(super) policy_not_read: bool,
     text: String,
 }
 
@@ -45,16 +48,19 @@ impl Block {
         for statement in &read.statements {
             steps_of(statement, &read, schemas, &mut steps);
         }
-        steps.extend(EachTable::read(&read.body).map(Step::EnableEach));
+        steps.extend(EachTable::read(&read).map(Step::EnableEach));
         let counts = |step: &Step| match step {
             Step::Plain { sure, .. } => *sure,
             Step::EnableEach(_) => true,
             _ => false,
         };
         let text = read.text;
-        let protects = text.contains("enable row level security") || text.contains("create policy");
+        let not_read = !steps.iter().any(counts);
+        // A loop that counts does so for the switch alone: which policies it writes isn't kept.
+        let in_a_loop = steps.iter().any(|s| matches!(s, Step::EnableEach(_)));
         Some(Self {
-            not_read: protects && !steps.iter().any(counts),
+            switch_not_read: not_read && text.contains("enable row level security"),
+            policy_not_read: (not_read || in_a_loop) && text.contains("create policy"),
             steps,
             text,
         })
@@ -107,146 +113,8 @@ fn steps_of(statement: &DoStatement, block: &DoBlock, schemas: &[String], steps:
 }
 
 /// The schema in `alter table public.%i ...`, when it is written there.
-fn schema_before_the_gap(built: &str) -> Option<&str> {
+pub(super) fn schema_before_the_gap(built: &str) -> Option<&str> {
     let name = built.split_once("alter table ")?.1.split_once(".%i")?.0;
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
     (!name.is_empty() && name.chars().all(plain)).then_some(name)
-}
-
-/// A block that holds one loop and nothing else:
-///
-/// ```sql
-/// declare r record;
-/// begin
-///   for r in select tablename from pg_tables where schemaname = 'public' [and tablename in ('a')]
-///   loop execute format('alter table public.%I enable row level security', r.tablename);
-///   end loop;
-/// end
-/// ```
-///
-/// or the same with `foreach t in array array['a', 'b']`. Another word anywhere, and it is not
-/// read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct EachTable {
-    schema: String,
-    /// `None`: every table that the schema has by then.
-    names: Option<Vec<String>>,
-}
-
-impl EachTable {
-    fn read(body: &str) -> Option<Self> {
-        let words = words(body)?;
-        let mut rest = Reader(&words);
-        if rest.eat("declare") {
-            while !rest.eat("begin") {
-                rest.next()?;
-                (rest.eat("record ;") || rest.eat("text ;")).then_some(())?;
-            }
-        } else {
-            rest.need("begin")?;
-        }
-        let (mut filter, mut names) = (None, None);
-        let value = if rest.eat("for") {
-            let row = rest.next()?;
-            rest.need("in select tablename from pg_tables where schemaname =")?;
-            filter = Some(rest.text()?);
-            if rest.eat("and tablename in (") {
-                names = Some(rest.list(")")?);
-            }
-            format!("{row} . tablename")
-        } else {
-            rest.need("foreach")?;
-            let name = rest.next()?;
-            rest.need("in array array [")?;
-            names = Some(rest.list("]")?);
-            name.to_string()
-        };
-        rest.need("loop execute format (")?;
-        let built = one_line(&rest.text()?);
-        rest.need(",")?;
-        rest.need(&value)?;
-        rest.need(") ; end loop ; end")?;
-        rest.eat(";");
-        let schema = schema_before_the_gap(&built)?.to_string();
-        let whole = format!("alter table {schema}.%i enable row level security");
-        let is_whole = built.trim_end_matches(';').trim_end() == whole;
-        let same = filter.is_none_or(|filter| filter == schema);
-        (is_whole && same && rest.0.is_empty()).then_some(Self { schema, names })
-    }
-
-    pub(super) fn holds(&self, schema: &str, table: &str) -> bool {
-        let named = |names: &Vec<String>| names.iter().any(|name| name == table);
-        self.schema == schema && self.names.as_ref().is_none_or(named)
-    }
-}
-
-/// `body` as words in lower case, single signs and quoted texts with their quotes, as they stand.
-/// `None` when it holds another kind of quotes.
-fn words(body: &str) -> Option<Vec<String>> {
-    let mut found: Vec<String> = Vec::new();
-    let mut chars = body.chars().peekable();
-    while let Some(c) = chars.next() {
-        let mut word = c.to_string();
-        if c == '\'' {
-            loop {
-                let next = chars.next()?;
-                word.push(next);
-                if next == '\'' {
-                    break;
-                }
-            }
-        } else if c.is_alphanumeric() || c == '_' {
-            while let Some(next) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
-                word.push(next);
-            }
-            word.make_ascii_lowercase();
-        } else if matches!(c, '"' | '$' | '\\') {
-            return None;
-        }
-        if !c.is_whitespace() {
-            found.push(word);
-        }
-    }
-    Some(found)
-}
-
-/// The words of a block that are not read yet.
-struct Reader<'a>(&'a [String]);
-
-impl<'a> Reader<'a> {
-    /// Goes on behind `words`, when they come next.
-    fn eat(&mut self, words: &str) -> bool {
-        let count = words.split(' ').count();
-        let comes = self.0.len() >= count && words.split(' ').zip(self.0).all(|(a, b)| a == b);
-        if comes {
-            self.0 = &self.0[count..];
-        }
-        comes
-    }
-
-    fn need(&mut self, words: &str) -> Option<()> {
-        self.eat(words).then_some(())
-    }
-
-    fn next(&mut self) -> Option<&'a str> {
-        let (first, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(first)
-    }
-
-    /// A quoted text, without its quotes.
-    fn text(&mut self) -> Option<String> {
-        let inside = self.next()?.strip_prefix('\'')?.strip_suffix('\'')?;
-        Some(inside.to_string())
-    }
-
-    /// `'a', 'b'` and the sign that ends the list.
-    fn list(&mut self, end: &str) -> Option<Vec<String>> {
-        let mut found = vec![self.text()?];
-        while !self.eat(end) {
-            self.need(",")?;
-            found.push(self.text()?);
-        }
-        Some(found)
-    }
 }
