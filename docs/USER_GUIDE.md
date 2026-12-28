@@ -1621,10 +1621,17 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    a repo and is inspectable is handed to the AI review.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
-   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
-   dependency audit and each preview linter: not started yet, then running, then done with a findings
-   count). The security floor runs first; with an AI review the preview linters and the dependency
-   audit run after it, so they read "not started yet" until it ends. The progress line says "The
+   AI agent-activity drawer**, with an overall done/total bar plus a row per check: not started yet, then running, then done with a
+   findings count. Each row has a name and one sentence on what the check does: **Security floor**,
+   **Camerata's own checks** (whole-project checks such as database access rules, unused code and
+   imports across layers), **ESLint for JavaScript and TypeScript**, **Clippy for Rust**, **Ruff for
+   Python**, **Semgrep code patterns**, **Rules without a tool** and **Known problems in packages**.
+   The outside tools run first, before any AI work, and their findings show in the live view as each
+   one ends. The security floor and Camerata's own checks follow, then the AI review of the same
+   repository. So a tool that cannot be set up stops the inspection before any AI work is paid for.
+   The AI review never sees what the tools found, and the finished report is the same as when they
+   ran after it. **Stop** ends a running tool at once; **Run what remains** runs the tools again, so
+   no finding is lost or counted twice. The progress line says "The
    local checks are running" until the parts of the AI review are known, then counts them ("1/3
    passes"). With the local checks switched off it says "The inspection has started" until then. A tool that ended without checking anything reads **not checked**, with the reason the
    run records beside it (the dependency audit found no lockfile to read or timed out, a preview

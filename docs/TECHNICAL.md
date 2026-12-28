@@ -4186,7 +4186,7 @@ rules in the scan" above) and `group_by_tool` defends against them too.
 semgrep run over the same repo. Two of the ten bundled semgrep rules
 (`camerata.security.hardcoded-secret`, `camerata.security.sql-string-concat-*`)
 overlap the floor. `dedup_preview_against_floor` (`lib.rs`) in
-`merge_scan_preview` does a presentation-time dedup:
+`join_scan_preview` does a presentation-time dedup:
 
 - For each semgrep finding whose rule maps to a floor rule (via
   `semgrep_floor_category`), look for an existing floor finding at the EXACT
@@ -4201,9 +4201,25 @@ overlap the floor. `dedup_preview_against_floor` (`lib.rs`) in
   are NOT merged (a false-kept row is cheaper than a silently-dropped real
   finding). See `docs/decisions/2026-06-22_scan_floor_semgrep_dedup.md`.
 
-**Wiring.** `run_scan_tools` is invoked through a shared `merge_scan_preview` helper by the
-app's audit job (`onboard_audit_start`; the preview merges into the report the job stores,
-which `onboard_audit_job` serves) and by `camerata inspect`. The triage table's **Authority** column
+**Wiring: the tools run first.** Every external tool of an inspection runs in one phase,
+`tool_phase::run_tools`, before the first model call: the preview tools (`collect_scan_preview`,
+which calls `run_scan_tools_telling` per repository), the end of life checks
+(`collect_runtime_audit`), the dependency audit per repository (60 seconds each in the app, no limit
+of its own on the command line) and the KEV and EPSS feeds (`fetch_dependency_feeds`). The app's
+audit job (`start_audit_job`, so also a rescan and "Run what remains") and `camerata inspect` both
+call it right after the tool set is ready. The results are held in `ToolResults` and join the report
+after `audit_repos` returns (`ToolResults::join`: `join_scan_preview`, `join_runtime_audit`, the
+dependency rows, `join_dependency_feeds`, the ledger stage `dependency-audit-merge`), at the place
+and in the order they were merged when the tools ran after the review. So the review sees no tool
+row, no prompt changes, and the merges, severities, ledger and notes are those of the old order
+(`tool_phase/tests.rs` compares the two on one repository). The group review still runs after the
+join, because it needs every row. In the app the rows go to the live view as each tool ends, the
+dependency rows once they are labelled. A stop ends the phase within 200 ms with everything the tool
+had started (`run_tools_until_stopped`); the report then names "Checks by tools" as a part that did
+not run. Nothing of the phase is saved with the run, so a resume runs it again, also for a run an
+older build saved. The built-in checks (the floor and the architectural checkers) still run inside
+`audit_repos`, per repository and before that repository's AI review. See
+`docs/design/tools-first.md`. The triage table's **Authority** column
 has a third tier — `preview` ("Preview · not enforced until wired"), distinct from
 the green "Rule · enforced" floor badge and the blue "AI · advisory" badge —
 filterable, with `preview` + `preview_tool` added to the CSV export. See
@@ -4221,7 +4237,7 @@ both-false is only reachable by a hand-crafted call). `audit_repos` gates each p
 `run_ai_review == false` skips the ENTIRE AI review (no carried findings, no `ai_audit::audit_repo`,
 no deep tier) — **zero model calls / no tokens** (asserted by
 `deterministic_only_runs_floor_and_skips_ai`); `run_deterministic == false` skips the always-on
-floor (`audit_files`) AND `merge_scan_preview`. The compliance block (`BackendResolution::Blocked`,
+floor (`audit_files`) AND the tool phase. The compliance block (`BackendResolution::Blocked`,
 for example the API backend with no key) is recorded as `ai_blocked_reason`, and as a failed
 `AI_REVIEW_ALL_PASSES` part, only for a run that ASKED for the AI review (`ai_review_requested` in
 `audit_repos`, #1159). A deterministic-only run on a project with no key forces the review off the
@@ -4250,14 +4266,15 @@ never findings; `routing::unrouted_progress_reason`) and a dependency audit that
 (`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
 end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
 after it ends. A declared tool that never started when its step is over (no private copy could be made,
-no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" (with an AI review the preview linters and the
-dependency audit run after it, and the panel says so) and `not_checked` as "not checked" with the reason
+no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" and `not_checked` as "not checked" with the reason
 and no findings count (`det_tool_row`), and the count line adds ", N not checked"
 (`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
 `progress: Option<(&JobStore, &str)>` arg that pre-registers every tool (accurate denominator)
-then streams each running → done with its findings count; `merge_scan_preview` threads the job
-through. Because live progress is only pollable on the async job path, the UI routes a
+then streams each running → done with its findings count; `collect_scan_preview` threads the job
+through. `camerata_ui_core::det_tools::det_tool` gives each key the name and the sentence the panel
+shows (`architectural` reads "Camerata's own checks"); the keys in the job, in saved inspections and
+in the package stay as they are. Because live progress is only pollable on the async job path, the UI routes a
 **deterministic-only** scan (`run_deterministic && !run_ai_review`) through the job path regardless
 of the picked batch mode. The `DeterministicProgress` component (`cockpit.rs`) renders ABOVE the
 AI agent-activity drawer (overall done/total bar + per-tool rows) — the primary progress view in
@@ -4342,11 +4359,12 @@ in the poll frame of every future around it, so the stages are boxed from the in
   64 deep on a 2 MiB one. (The synchronous route, `POST /api/onboard/audit`, was boxed the same
   way for #991 before #829 removed it: unboxed, it overflowed a 2 MiB worker on a file 48 braces
   deep.)
-- **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
+- **The deterministic stages.** `collect_scan_preview`, `collect_runtime_audit`, the dependency audit
   (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
-  `enrich_dependency_findings` are awaited through `Box::pin` on every path, so no path's
-  pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
-  holds every call site of the four to it, on the command line and in the job.
+  `fetch_dependency_feeds` are awaited through `Box::pin` in the tool phase, and the phase itself on
+  both paths, so no path's pipeline future carries a stage's state by value.
+  `crates/server/tests/stage_boxing_parity.rs` holds every one of these call sites to it, and holds
+  both paths to the order: tools, review, join.
 - **Resume.** "Run what remains" (`POST /api/inspections/:id/resume`, `run_resume_start`) and a
   restart start the same job body through `start_audit_job`, so they are boxed exactly as a fresh
   job.
@@ -6330,9 +6348,9 @@ thing:
 - **`README.txt`**, the orientation note.
 
 **Vulnerability intelligence on dependency rows** (`crates/server/src/vuln_intel.rs`). After the
-osv-scanner pass over every repo, the app's scan job (`start_audit_job`) and `camerata inspect`
-each call `vuln_intel::enrich_dependency_findings` once over the rows that pass added (one
-implementation for the desktop app and the CLI). It fetches two deterministic feeds, nothing
+osv-scanner pass over every repo, the tool phase that the app's scan job (`start_audit_job`) and
+`camerata inspect` share calls `vuln_intel::fetch_dependency_feeds` once over the rows that pass
+found, and `join_dependency_feeds` labels them when they join the report. It fetches two deterministic feeds, nothing
 scraped: the CISA KEV catalog (JSON) and the FIRST.org EPSS API, queried by CVE in batches of
 100. Matching is by CVE: `dep_audit::parse_osv_json` records each advisory's own CVE id plus its
 CVE aliases in the `osv_cve_ids` capture, so a GHSA or RUSTSEC advisory matches through its alias.
@@ -6397,7 +6415,7 @@ product) gives a high finding under `SEC-NO-END-OF-LIFE-RUNTIME-1` once the rele
 has passed and a low advisory within `WARN_DAYS` (90). The NVD CVE API 2.0 (by CPE name, only for a
 runtime declared with a patch version; nginx under both its vendor names, merged) gives one finding per runtime version under
 `SEC-NO-KNOWN-VULNERABLE-RUNTIME-1`, rated by its highest CVSS score with the dependency audit's own
-scorer; `vuln_intel::enrich_dependency_findings` then adds KEV and EPSS to those rows exactly as for
+scorer; the feeds then add KEV and EPSS to those rows exactly as for
 dependency rows (a known-exploited runtime CVE is floored to critical). The pass uses the same
 fetch seam (`FeedFetcher`), per-item cache and `MAX_CACHE_AGE_DAYS` as KEV and EPSS, and
 `VulnDataStamp` carries two more feeds (`endoflife`, `nvd`), which reach `README.txt` and
@@ -6408,8 +6426,8 @@ ordinary failed fetch, never a failed scan. A feed that cannot be fetched produc
 lines "Runtime end-of-life data unavailable in this inspection" and "Runtime vulnerability data
 unavailable in this inspection", and a clean runtime produces no finding and no claim. The two rules are
 emit-only (`inspectable = false`): they never enter the AI pass or the scan ledger, so they can
-never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
-two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
+never be listed as verified clean. The pass runs before the feeds are
+fetched, in the tool phase both scan paths share. Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
 
 **The workbook is partitioned by finding KIND**, which replaced a single flat
 findings sheet on 2026-10-11. A row renders where its own columns mean something,
@@ -7494,8 +7512,10 @@ are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flig
 `== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
 provisions it before its first model call (`provision_tool_set`); a client run that needs a
 component with no build for this machine, or any run whose download or checksum fails, is refused
-before any model call. A provisioning failure mid-run stops the run (#582). The preview pass
-reconciles the external-tool rows before it returns that stop (`merge_scan_preview`, #910): the
+before any model call. A provisioning failure mid-run stops the run (#582). The tools
+run before the review, so nothing has been paid for by then, and no report is written. The preview
+pass in one step (`merge_scan_preview`, used where no review stands between) reconciles the
+external-tool rows before it returns that stop (#910): the
 synchronous app route returns the stopped run's report to the screen, so every rule of a tool
 that never ran (on the repo it stopped on, on a repo it never reached or for the whole project)
 reads "did not run", never the CI-tier loop's "ran, 0 findings" placeholder. A tool on the repo
@@ -7805,8 +7825,8 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   possible-duplicate check's own folds (`rule_fit::judge`, `possible_duplicate::check`), so the
   export gate reads it. The
   scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
-  asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
-  surface); each leaves one run note. The preview merge still reconciles the external-tool rows
+  asked by `join_scan_preview`, `join_runtime_audit` and `ToolResults::join` on every surface);
+  each leaves one run note, and the tool rows found before the review are held back. The preview merge still reconciles the external-tool rows
   on its way out, with nothing attempted (`reconcile_external_tool_ledger`, issue #849): the
   scan's CI-tier rule loop records each such rule as "ran, 0 findings" before the preview pass
   runs any tool, so without it the saved report, the integrity gate and the internal export of
@@ -7861,7 +7881,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   row takes the not run path above and its saved reason (`turned_off_by_setting` for a withheld
   clippy, `tool_failed` for a semgrep that started and failed). A tool that ran cleanly with no
   note is still credited as run, with and without findings (`tests/withheld_rule_coverage.rs`).
-  The decision is per repository: `merge_scan_preview` stamps every tool note with the repository
+  The decision is per repository: `collect_scan_preview` stamps every tool note with the repository
   it merges before the note joins the report (`run_scan_tools` stamps the notes it returns too),
   so semgrep failing on one repository never reads as semgrep failing on another, and the
   repository where it ran keeps its credit with no failed part. A note that names no repository
@@ -17995,9 +18015,9 @@ therefore always recomputed from stored plus new results, and a run resumed afte
 gives the export an uninterrupted run gives (a test compares them, for a failed scan pass, a
 failed sub pass, a malformed answer and two repos). Coverage notes and failed passes are never
 carried over from an earlier attempt: the attempt that writes the report makes every one again,
-the scan tools' notes (`merge_scan_preview`) included. So a pass that did not run is disclosed
-again, once, whatever stage the earlier attempt stopped in: before the scan tools (the fix stage)
-or after them (the group review), and however many times the run was resumed (#637,
+the scan tools' notes (`collect_scan_preview`) included. So a pass that did not run is disclosed
+again, once, whatever stage the earlier attempt stopped in: while the scan tools ran, in the
+review (the fix stage) or after it (the group review), and however many times the run was resumed (#637,
 `inspect_resume_e2e/coverage_notes.rs`). A tool that did not run on an earlier attempt and runs
 on the resume replaces the gap with its results, because the report states what the attempt that
 wrote it ran. The tests that compare a resumed export with an uninterrupted one therefore hold
