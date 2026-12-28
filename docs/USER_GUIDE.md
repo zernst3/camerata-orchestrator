@@ -1900,6 +1900,9 @@ does saving the decision. A reason for several findings comes back only for exac
 gone from the new inspection, open the earlier one: it lists what you began to type there, with a
 **Copy** button. These texts are kept until you close the app.
 
+**A form you did not save stays too.** What you typed into a form of the settings, the rules or the
+limits is there when you come back, for as long as the app is open. It is not in use until you save it.
+
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
 asked where to save the package when it is ready. If it is refused, a message says so and the reasons

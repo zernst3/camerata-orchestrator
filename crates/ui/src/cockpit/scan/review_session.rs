@@ -57,6 +57,8 @@ kept_signals! {
         ticks: HashMap<String, Vec<String>> = HashMap::new(),
         picks: HashMap<String, String> = HashMap::new(),
         custom: Vec<CustomRuleView> = Vec::new(),
+        /// The rule of one's own that is being written and not saved.
+        writing: Option<OwnRuleDraft> = None,
         placement: HashMap<String, Vec<String>> = HashMap::new(),
         viewed_repo: String = String::new(),
         hidden_ticks: HashMap<String, Vec<String>> = HashMap::new(),

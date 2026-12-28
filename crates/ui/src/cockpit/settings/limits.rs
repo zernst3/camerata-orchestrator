@@ -21,6 +21,7 @@ use camerata_api_types::limits::{
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
+use crate::cockpit::kept_forms::use_field;
 use crate::server_line::sent;
 
 // The `data-control` marks the click tests find controls by. Named here, not written inline: an
@@ -182,7 +183,8 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
         async move { fetch_limits(&pid).await }
     });
     let mut panel = use_signal(|| LimitsPanel::Run);
-    let mut draft = use_signal(|| Option::<LimitsDraft>::None);
+    let field = use_field(&project_id, "limits", || Option::<LimitsDraft>::None);
+    let mut draft = field.text;
     let mut view = use_signal(|| Option::<LimitsView>::None);
     let mut saving = use_signal(|| false);
     let mut confirm_reset = use_signal(|| false);
@@ -193,7 +195,12 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
     if let Some(Some(v)) = &state {
         if view.peek().is_none() {
             view.set(Some(v.clone()));
-            draft.set(Some(LimitsDraft::from_view(v)));
+            // What was typed before a look at another screen stays.
+            if *draft.peek() == *field.saved.peek() {
+                draft.set(Some(LimitsDraft::from_view(v)));
+            }
+            let mut saved = field.saved;
+            saved.set(Some(LimitsDraft::from_view(v)));
         }
     }
 
@@ -211,6 +218,7 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
             match save_limits(&app_folder(), &pid, &req).await {
                 Ok(saved) => {
                     draft.set(Some(LimitsDraft::from_view(&saved)));
+                    field.stored(Some(LimitsDraft::from_view(&saved)));
                     view.set(Some(saved));
                     toast(crate::toast::ToastKind::Info, done);
                 }

@@ -108,6 +108,7 @@ pub fn CockpitShell() -> Element {
     // What was decided, ticked and typed on the results of each project.
     use_context_provider(crate::cockpit::scan::ReviewSessions::default);
     use_context_provider(crate::cockpit::kept_texts::TextSessions::default);
+    use_context_provider(crate::cockpit::kept_forms::FormSessions::default);
     use_context_provider(crate::cockpit::one_table::KeptTables::default);
     use_context_provider(|| super::projects_home::ProjectSearch(Signal::new(String::new())));
     use_context_provider(|| ComingBack(Signal::new(None)));

@@ -14412,6 +14412,11 @@ chosen for the next inspection (checks, run mode, Full inspection, spend limit, 
 for each project above it (`cockpit/scan/run_choices.rs`, `KeptRunChoices`) while the app is open. It is
 not saved: after a restart the field is blank again and a client inspection asks for a limit.
 
+*Forms with a Save of their own.* What was typed into one and not saved is kept for its project in the
+same way (`cockpit/kept_forms.rs`, `FormSessions`, `use_field(project, name, saved)`). A `Field` holds
+the text and the saved value it was typed over. A field nobody typed in follows the saved value; a
+save calls `stored`, and the text stays only when it was typed on meanwhile.
+
 *Typed text and late redraws.* The app redraws a text field after each key, and the framework
 applies that redraw one animation frame later. A key pressed in between used to be lost, because the
 redraw wrote the older text over it: rarely on a fast screen, often on a busy one or in a window that

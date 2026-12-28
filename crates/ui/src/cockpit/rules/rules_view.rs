@@ -20,16 +20,8 @@ pub(in crate::cockpit) fn RulesView() -> Element {
     });
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut new_name = use_signal(String::new);
-    let mut import_text = use_signal(String::new);
     let mut applied = use_signal(|| Option::<Vec<AppliedRuleView>>::None);
     let mut reconciling = use_signal(|| false);
-    let mut cr_name = use_signal(String::new);
-    let mut cr_body = use_signal(String::new);
-    // Custom-rule repo scoping (multiselect). Empty = all repos.
-    let mut cr_repos = use_signal(Vec::<String>::new);
-    // Import repo scoping (multiselect): which repos the imported rules target. Empty = keep the
-    // imported scoping as-is.
-    let mut import_repos = use_signal(Vec::<String>::new);
 
     // Shared context: the open rule in the detail modal (Tables 1 + 2 both write here).
     let detail_rule = use_signal(|| Option::<ProposedRuleView>::None);
@@ -225,7 +217,6 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         "process": p.ruleset.process.iter().map(|s| serde_json::json!({"rule_id": s.rule_id, "repos": s.repos})).collect::<Vec<_>>(),
                         "custom": p.ruleset.custom.iter().map(|c| serde_json::json!({"name": c.name, "body": c.body, "domain": c.domain})).collect::<Vec<_>>(),
                     })).unwrap_or_default();
-                    let pid = p.id.clone();
                     let pid_rec = p.id.clone();
                     let pid_emit_local = p.id.clone();
                     let pid_sup = p.id.clone();
@@ -421,73 +412,15 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                             " Adding a name that already exists edits it."
                         }
                         {
-                            let pid_add = p_owned.id.clone();
                             let custom_rules = p_owned.ruleset.custom.clone();
                             let project_id_cr = p_owned.id.clone();
-                            let cr_repo_opts = &p_owned.repos;
                             rsx! {
-                                // Adopts the same .custom-rule-editor/-actions structure the
-                                // scan-side editor uses (rules.rs ~4596), instead of the
-                                // ad-hoc routine-* classes this form used before.
-                                div { class: "custom-rule-editor",
-                                    input { class: "addressee-input", placeholder: "name", value: "{cr_name}", oninput: move |e| cr_name.set(e.value()) }
-                                    // Repo scoping: which repos this custom rule applies to. None checked = all repos.
-                                    div { class: "repo-multiselect",
-                                        span { class: "repo-multiselect-label", "Applies to:" }
-                                        if cr_repo_opts.is_empty() {
-                                            span { class: "section-hint", "no repos in this project yet" }
-                                        }
-                                        for repo in cr_repo_opts.iter() {
-                                            {
-                                                let repo = repo.clone();
-                                                let checked = cr_repos().contains(&repo);
-                                                rsx! {
-                                                    label { class: "emit-toggle",
-                                                        input {
-                                                            r#type: "checkbox",
-                                                            checked,
-                                                            onchange: move |e| {
-                                                                let mut v = cr_repos();
-                                                                if e.checked() {
-                                                                    if !v.contains(&repo) { v.push(repo.clone()); }
-                                                                } else {
-                                                                    v.retain(|r| r != &repo);
-                                                                }
-                                                                cr_repos.set(v);
-                                                            },
-                                                        }
-                                                        "{repo}"
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if cr_repos().is_empty() {
-                                            span { class: "repo-multiselect-hint", "(all repos)" }
-                                        }
-                                    }
-                                    textarea { class: "routine-intent-input", rows: "3", placeholder: "the directive the agent should follow…", value: "{cr_body}", oninput: move |e| cr_body.set(e.value()) }
-                                    div { class: "custom-rule-editor-actions",
-                                        button {
-                                            class: "btn-run",
-                                            onclick: move |_| {
-                                                let (name, body, repos) = (cr_name(), cr_body(), cr_repos());
-                                                if name.trim().is_empty() || body.trim().is_empty() { return; }
-                                                let pid = pid_add.clone();
-                                                // Clear the inputs only after a confirmed save so a
-                                                // failed request doesn't silently discard the typed rule.
-                                                spawn(async move {
-                                                    if add_custom_rule(&app_folder(), &pid, &name, &body, &repos).await {
-                                                        refresh += 1;
-                                                        cr_name.set(String::new());
-                                                        cr_body.set(String::new());
-                                                        cr_repos.set(Vec::new());
-                                                    } else {
-                                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the custom rule.");
-                                                    }
-                                                });
-                                            },
-                                            "Save custom rule"
-                                        }
+                                for project_id in [p_owned.id.clone()] {
+                                    OwnRuleForm {
+                                        key: "own-{project_id}",
+                                        project_id,
+                                        repos: p_owned.repos.clone(),
+                                        refresh,
                                     }
                                 }
                                 if !custom_rules.is_empty() {
@@ -522,74 +455,13 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 "Import ruleset (updates the project only)"
                             }
                         }
-                        textarea {
-                            class: "routine-prompt-input",
-                            rows: "6",
-                            placeholder: "paste a ruleset JSON…",
-                            value: "{import_text}",
-                            oninput: move |e| import_text.set(e.value()),
-                        }
-                        // Repo scoping for the import: which repos the imported rules target.
-                        // None checked = keep the scoping that's in the imported JSON.
-                        {
-                            let import_repo_opts = p_owned.repos;
-                            rsx! {
-                                div { class: "repo-multiselect",
-                                    span { class: "repo-multiselect-label", "Apply imported rules to:" }
-                                    for repo in import_repo_opts.iter() {
-                                        {
-                                            let repo = repo.clone();
-                                            let checked = import_repos().contains(&repo);
-                                            rsx! {
-                                                label { class: "emit-toggle",
-                                                    input {
-                                                        r#type: "checkbox",
-                                                        checked,
-                                                        onchange: move |e| {
-                                                            let mut v = import_repos();
-                                                            if e.checked() {
-                                                                if !v.contains(&repo) { v.push(repo.clone()); }
-                                                            } else {
-                                                                v.retain(|r| r != &repo);
-                                                            }
-                                                            import_repos.set(v);
-                                                        },
-                                                    }
-                                                    "{repo}"
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if import_repos().is_empty() {
-                                        span { class: "repo-multiselect-hint", "(keep imported scoping)" }
-                                    }
-                                }
+                        for project_id in [p_owned.id.clone()] {
+                            ImportRulesetForm {
+                                key: "import-{project_id}",
+                                project_id,
+                                repos: p_owned.repos.clone(),
+                                refresh,
                             }
-                        }
-                        button {
-                            class: "btn-run",
-                            onclick: move |_| {
-                                let (id, raw, repos) = (pid.clone(), import_text(), import_repos());
-                                if raw.trim().is_empty() { return; }
-                                // Re-scope to the chosen repos client-side (no-op when none chosen).
-                                let json = if repos.is_empty() { raw } else { apply_repos_to_ruleset(&raw, &repos) };
-                                spawn(async move {
-                                    if import_ruleset(&app_folder(), &id, json).await {
-                                        let message = if emit_rules {
-                                            "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them."
-                                        } else {
-                                            "Ruleset imported into the project (custom rules preserved)."
-                                        };
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, message);
-                                        refresh += 1;
-                                    } else {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed — check the JSON shape.");
-                                    }
-                                });
-                                import_text.set(String::new());
-                                import_repos.set(Vec::new());
-                            },
-                            "Import ruleset"
                         }
                     }
                 }

@@ -44,6 +44,10 @@ Made without asking, each the careful way.
 - The kept ticks are merged with what the Rules screen put into the saved draft meanwhile. Neither takes the other's.
 - **Set up a new inspection** drops the table's place, the ticks and the picked repositories, and cancels a save that still waits. Half typed reasons stay: they belong to a place in the code.
 - An earlier inspection lists the texts that were typed there and never stored, to copy.
+- A form with a **Save** of its own keeps what was typed and not saved: the list of excluded files, a rule of your own, a ruleset to import, the product brief, the operating principles, the project memory, the limits, the model bands, the L3 review and the stall thresholds. A ruleset that was refused stays in its field too; before, it was cleared.
+- The forms of Governed Development are not kept. That part is off in version one.
+- The texts typed for an export are kept for each project and opened inspection.
+- An undo in the code viewer closes its prompt and keeps the text.
 - The dialog for writing a convention into a repository and a prompt that still reads its rows ("Planning") are not kept.
 - An edit form of the side pane is kept with its table. Esc in it still cancels it, as before.
 
@@ -53,6 +57,8 @@ Made without asking, each the careful way.
 - Routines has no entry. Its code stays until #288.
 - A repository that isn't linked holds the same actions as one whose source was deleted: starting an inspection, writing rules into the repository, everything in Governed Development that edits, builds, tests or ships the code, and publishing a design.
 - Picked repositories are kept for each project.
+- The page reads the open project again when another one is opened on Rules, and when a folder is linked or cloned.
+- While the server has not answered yet, the usage meter says "usage …" and no longer shows a dash.
 
 **Esc**
 
@@ -72,6 +78,8 @@ Made without asking, each the careful way.
 **Checks**
 
 - The server tests ran in batches, because all of them at once need more disk space than there was.
+- 31 server tests and the click-through `clickthrough_finish_deleting` check what happens without permission for a folder. They need an ordinary user and ran as one; as root they fail, also without this work.
+- A whole inspection takes 20 seconds and more in a click-through, because the server looks for its batches every 10 seconds. That wait has a limit of its own now (`RUN_PATIENCE`), since the ordinary one ran out on a busy machine.
 - `scripts/test-cargo-disk-guard.sh` fails on Linux, also without this work: it calls `df -g`, which only macOS has.
 
 ## What the row of tabs did, and which test covers it now

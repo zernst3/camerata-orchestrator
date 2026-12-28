@@ -6,6 +6,7 @@
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
+use super::kept_forms::use_field;
 use crate::server_line::sent;
 
 /// The html id of the list's text box and of its Save button, so a test drives the real controls.
@@ -136,16 +137,28 @@ pub(super) fn ScanExclusionsEditor(
     disabled: bool,
 ) -> Element {
     let app_folder = use_app_folder_copy();
-    let mut text = use_signal(|| initial.join("\n"));
+    // The typing and the list it was made over are there again after another screen.
+    let field = use_field(&project_id, "scan-exclusions", || initial.join("\n"));
+    let mut text = field.text;
     // The list the editor last loaded or saved: a save names it, and the server refuses the save
     // when the stored list has changed since, so a stale editor can never drop an agreed
     // exclusion.
-    let mut base = use_signal(|| initial.clone());
+    let mut base = use_signal(|| patterns_of(&field.saved.peek()));
+    // The box shows `list`, the one the server has.
+    let mut show = move |list: Vec<String>| {
+        let mut typed_over = field.saved;
+        text.set(list.join("\n"));
+        typed_over.set(list.join("\n"));
+        base.set(list);
+    };
     let mut unmatched = use_signal(Vec::<String>::new);
     let mut unchecked = use_signal(Vec::<String>::new);
     // A list that changed elsewhere while the editor holds unsaved typing: kept aside, never
     // written over the typing. "Reload" applies it.
-    let mut pending = use_signal(|| None::<Vec<String>>);
+    let mut pending = use_signal(|| {
+        let typed = patterns_of(&text.peek()) != *base.peek();
+        (typed && initial != *base.peek()).then(|| initial.clone())
+    });
     let mut saving = use_signal(|| false);
     let mut saved = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -162,8 +175,7 @@ pub(super) fn ScanExclusionsEditor(
                         pending.set(Some(list));
                     }
                 } else {
-                    text.set(list.join("\n"));
-                    base.set(list);
+                    show(list);
                     pending.set(None);
                 }
             }
@@ -182,8 +194,7 @@ pub(super) fn ScanExclusionsEditor(
             match save_scan_exclusions(&app_folder(), &pid, &patterns, &based_on).await {
                 Ok(done) => {
                     let list = done.list;
-                    text.set(list.join("\n"));
-                    base.set(list.clone());
+                    show(list.clone());
                     pending.set(None);
                     publish_exclusions(&pid_for_publish, list.clone());
                     unmatched.set(done.unmatched);
@@ -214,6 +225,7 @@ pub(super) fn ScanExclusionsEditor(
             }
             textarea {
                 id: "{EXCLUSIONS_TEXT_ID}",
+                "data-control": EXCLUSIONS_TEXT_ID,
                 class: "scan-exclusions-text",
                 rows: "4",
                 spellcheck: "false",
@@ -228,6 +240,7 @@ pub(super) fn ScanExclusionsEditor(
             div { class: "tier-map-row",
                 button {
                     id: "{EXCLUSIONS_SAVE_ID}",
+                    "data-control": EXCLUSIONS_SAVE_ID,
                     class: "btn-edit-sm",
                     r#type: "button",
                     disabled: saving() || disabled,
@@ -268,8 +281,7 @@ pub(super) fn ScanExclusionsEditor(
                         class: "btn-edit-sm",
                         r#type: "button",
                         onclick: move |_| {
-                            text.set(list.join("\n"));
-                            base.set(list.clone());
+                            show(list.clone());
                             pending.set(None);
                             error.set(None);
                         },

@@ -1974,7 +1974,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 }
             }
             // Author custom rules (#49) — they appear in the Custom / Custom Global groups below.
-            CustomRulesPanel { all_repos: report.repos.clone() }
+            CustomRulesPanel { all_repos: report.repos.clone(), editor: review_now.writing }
             {
                 let repos_audit = report.repos.clone();
                 let recommended_audit = recommended_mode.clone();

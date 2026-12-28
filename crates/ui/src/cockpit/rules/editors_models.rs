@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::kept_forms::use_field;
 
 /// Model Efficiency Profile selector + Apply button with confirm popup.
 ///
@@ -291,11 +292,16 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
     let pid_vision = project.id.clone();
     // Local editable copies. fast/balanced are ordered chains (Vec<String>).
     // strongest stays a single model id. vision is a chain (Vec<String>), may be empty.
-    let mut fast = use_signal(|| project.tier_map.fast.clone());
-    let mut balanced = use_signal(|| project.tier_map.balanced.clone());
-    let mut strongest = use_signal(|| project.tier_map.strongest.clone());
+    let bands = &project.tier_map;
+    let fast_field = use_field(&project.id, "band-fast", || bands.fast.clone());
+    let mut fast = fast_field.text;
+    let balanced_field = use_field(&project.id, "band-balanced", || bands.balanced.clone());
+    let mut balanced = balanced_field.text;
+    let strongest_field = use_field(&project.id, "band-strongest", || bands.strongest.clone());
+    let mut strongest = strongest_field.text;
     // Designer (vision) band state.
-    let vision_chain = use_signal(|| project.tier_map.vision.clone());
+    let vision_field = use_field(&project.id, "band-vision", || bands.vision.clone());
+    let vision_chain = vision_field.text;
     let mut vision_enabled = use_signal(|| project.vision_enabled);
     let mut saving_vision_toggle = use_signal(|| false);
     let mut saving = use_signal(|| false);
@@ -570,6 +576,10 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                     saving.set(true);
                     spawn(async move {
                         if set_project_tier_map(&app_folder(), &pid, &map).await {
+                            fast_field.stored(map.fast);
+                            balanced_field.stored(map.balanced);
+                            strongest_field.stored(map.strongest);
+                            vision_field.stored(map.vision);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Fleet model bands saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save fleet model bands.");
@@ -847,8 +857,11 @@ pub(in crate::cockpit) fn StallThresholdsEditor(project: ProjectView) -> Element
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
-    let mut watched = use_signal(|| project.stall_thresholds.watched_secs);
-    let mut routine = use_signal(|| project.stall_thresholds.routine_secs);
+    let after = &project.stall_thresholds;
+    let watched_field = use_field(&project.id, "stall-watched", || after.watched_secs);
+    let mut watched = watched_field.text;
+    let routine_field = use_field(&project.id, "stall-routine", || after.routine_secs);
+    let mut routine = routine_field.text;
     let mut saving = use_signal(|| false);
 
     rsx! {
@@ -900,6 +913,8 @@ pub(in crate::cockpit) fn StallThresholdsEditor(project: ProjectView) -> Element
                     saving.set(true);
                     spawn(async move {
                         if set_project_stall_thresholds(&app_folder(), &pid, w, r).await {
+                            watched_field.stored(w);
+                            routine_field.stored(r);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Stall thresholds saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save stall thresholds.");

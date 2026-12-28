@@ -112,13 +112,21 @@ pub(in crate::cockpit) fn RuleDetailModal() -> Element {
     }
 }
 
+/// A rule of one's own while it is written: the name it had (none for a new one), its name, its
+/// text and whether it applies to every repository.
+pub(in crate::cockpit) type OwnRuleDraft = (Option<String>, String, String, bool);
+
 /// Create / edit / delete the architect's custom rules during onboarding (#49). Custom rules
 /// also show in the proposed-rules table (Custom / Custom Global domain groups) and are
 /// selectable there; this panel manages their lifecycle. A "Custom rule" is scoped to the
 /// viewed repo; a "Global custom rule" applies to every repo. Reads/writes the shared
 /// `custom_rules` + `repo_selection` contexts so a new rule appears in the table auto-selected.
 #[component]
-pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
+pub(in crate::cockpit) fn CustomRulesPanel(
+    all_repos: Vec<String>,
+    /// The editor, when it is open. It is kept with the ticks.
+    mut editor: Signal<Option<OwnRuleDraft>>,
+) -> Element {
     let mut custom_rules = use_context::<Signal<Vec<CustomRuleView>>>();
     let mut repo_selection =
         use_context::<Signal<std::collections::HashMap<String, Vec<String>>>>();
@@ -131,8 +139,6 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
             ticks.keep();
         }
     };
-    // Open editor: (original_name | None for a new rule, name, body, is_global).
-    let mut editor = use_signal(|| Option::<(Option<String>, String, String, bool)>::None);
 
     rsx! {
         div { class: "custom-rules",

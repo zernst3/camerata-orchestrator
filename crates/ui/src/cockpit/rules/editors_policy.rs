@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::kept_forms::use_field;
 
 /// L3 agentic code-review gate editor (R7): a toggle (on/off) and a model selector.
 ///
@@ -21,14 +22,20 @@ pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
     let models = models.read().clone().flatten();
 
     // Local edit state, seeded from the project's current L3 config.
-    let mut enabled = use_signal(|| project.l3_review.enabled);
+    let kept = &project.l3_review;
+    let enabled_field = use_field(&project.id, "l3-enabled", || kept.enabled);
+    let mut enabled = enabled_field.text;
     // Empty string = "use balanced tier" (the serde/server default).
-    let mut model = use_signal(|| project.l3_review.model.clone());
+    let model_field = use_field(&project.id, "l3-model", || kept.model.clone());
+    let mut model = model_field.text;
     // Reviewer policy: what a reviewer outage does, how many extra implementer passes a bounce
     // gets, and which tier runs the review when no model is pinned. Defaults match today.
-    let mut on_error = use_signal(|| project.l3_review.on_error);
-    let mut fix_rounds = use_signal(|| project.l3_review.fix_rounds);
-    let mut tier = use_signal(|| project.l3_review.tier);
+    let on_error_field = use_field(&project.id, "l3-on-error", || kept.on_error);
+    let mut on_error = on_error_field.text;
+    let fix_rounds_field = use_field(&project.id, "l3-fix-rounds", || kept.fix_rounds);
+    let mut fix_rounds = fix_rounds_field.text;
+    let tier_field = use_field(&project.id, "l3-tier", || kept.tier);
+    let mut tier = tier_field.text;
     let mut saving = use_signal(|| false);
 
     rsx! {
@@ -196,6 +203,11 @@ pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
                     saving.set(true);
                     spawn(async move {
                         if set_project_l3_review(&app_folder(), &pid, &config).await {
+                            enabled_field.stored(config.enabled);
+                            model_field.stored(config.model);
+                            on_error_field.stored(config.on_error);
+                            fix_rounds_field.stored(config.fix_rounds);
+                            tier_field.stored(config.tier);
                             let msg = if en {
                                 if mo.is_empty() {
                                     "L3 review enabled (using Balanced tier model)."

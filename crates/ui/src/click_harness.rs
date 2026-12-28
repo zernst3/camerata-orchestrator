@@ -136,6 +136,11 @@ impl Mounted {
         }
     }
 
+    /// What is drawn now.
+    pub(crate) fn html(&self) -> String {
+        dioxus_ssr::render(&self.vdom)
+    }
+
     /// Pump until the page satisfies `ready`, or fail with the page.
     pub(crate) async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
         let mut html = String::new();

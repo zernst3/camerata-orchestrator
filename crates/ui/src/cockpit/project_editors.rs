@@ -1,5 +1,6 @@
 //! Per-project editors: product brief, operating principles, hierarchy schema, memory.
 
+use super::kept_forms::use_field;
 use super::*;
 
 /// Editor for the per-project PRODUCT BRIEF (#112): a scaffolded free-text area + Save. The brief
@@ -8,7 +9,10 @@ use super::*;
 pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut brief = use_signal(|| project.product_brief.clone());
+    let field = use_field(&project.id, "product-brief", || {
+        project.product_brief.clone()
+    });
+    let mut brief = field.text;
     let mut saving = use_signal(|| false);
     let pid = project.id;
     rsx! {
@@ -39,6 +43,7 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
                         saving.set(false);
                         let mut refresh = refresh;
                         if ok {
+                            field.stored(b);
                             refresh += 1;
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product brief saved.");
                         } else {
@@ -58,8 +63,11 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
 pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut principles = use_signal(|| project.operating_principles.clone());
-    let mut new_text = use_signal(String::new);
+    let field = use_field(&project.id, "principles", || {
+        project.operating_principles.clone()
+    });
+    let mut principles = field.text;
+    let mut new_text = use_field(&project.id, "new-principle", String::new).text;
     let mut saving = use_signal(|| false);
     let pid = project.id;
     rsx! {
@@ -124,6 +132,7 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
                         saving.set(false);
                         let mut refresh = refresh;
                         if ok {
+                            field.stored(list);
                             refresh += 1;
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Operating principles saved.");
                         } else {
@@ -145,7 +154,10 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
 pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut schema = use_signal(|| project.hierarchy_schema.clone());
+    let field = use_field(&project.id, "hierarchy", || {
+        project.hierarchy_schema.clone()
+    });
+    let mut schema = field.text;
     let mut dragged = use_signal(String::new);
     let mut new_type = use_signal(String::new);
     let mut saving = use_signal(|| false);
@@ -312,6 +324,7 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
                         saving.set(false);
                         let mut refresh = refresh;
                         if ok {
+                            field.stored(s);
                             refresh += 1;
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Hierarchy saved.");
                         } else {
@@ -332,13 +345,16 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
 pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut new_text = use_signal(String::new);
-    let mut new_kind = use_signal(|| "decision".to_string());
+    let mut new_text = use_field(&project.id, "new-learning", String::new).text;
+    let mut new_kind = use_field(&project.id, "new-learning-kind", || "decision".to_string()).text;
     let busy = use_signal(|| false);
     // View/edit modal: Some(entry-id) while open, with the working draft text + kind.
-    let mut edit_id = use_signal(|| None::<String>);
-    let mut edit_text = use_signal(String::new);
-    let mut edit_kind = use_signal(|| "decision".to_string());
+    let mut edit_id = use_field(&project.id, "edited-learning", || None::<String>).text;
+    let mut edit_text = use_field(&project.id, "edited-learning-text", String::new).text;
+    let mut edit_kind = use_field(&project.id, "edited-learning-kind", || {
+        "decision".to_string()
+    })
+    .text;
     let pid = project.id.clone();
     let pid_modal = project.id.clone();
 
