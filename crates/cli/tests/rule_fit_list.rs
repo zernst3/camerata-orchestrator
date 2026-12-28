@@ -17,16 +17,12 @@ use camerata_server::rule_fit::{invented_ids, shortlist::RuleWords};
 const NEVER_SHOWN: &[&str] = &[
     "ARCH-API-DTOS-1",
     "ARCH-BOUNDED-LIST-READS-1",
-    // Lost when #1858 joined: the rules it reworded share words with "notice-for-any-rental-id", which
-    // was the only case that led here.
-    "ARCH-FETCH-THEN-AUTHORIZE-1",
     "ARCH-IAC-1",
     "ARCH-NAMING-ONE-CONCEPT-1",
     "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
     "ARCH-RETRY-BOUNDED-1",
     "ARCH-TYPES-SAY-WHAT-1",
     "CICD-PRIVILEGED-DEPLOY-GATE-1",
-    "FIREBASE-APP-CHECK-1",
     "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
     "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
     "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1",
@@ -35,10 +31,9 @@ const NEVER_SHOWN: &[&str] = &[
     "SQL-INVARIANTS-CONSTRAINTS-1",
 ];
 
-/// How many faults may miss their rule. This number may only go down. Counted again when #1858 joined
-/// (34 before): it brought one new case that misses its rule, `sign-in-page-opens-what-the-link-says`,
-/// and `notice-for-any-rental-id` misses its rule since.
-const MISSED_AT_MOST: usize = 36;
+/// How many faults may miss their rule. This number may only go down. It was 36 before the words of a
+/// way that is always wrong counted a tenth more; no fault that was found then is missed now.
+const MISSED_AT_MOST: usize = 33;
 
 async fn library() -> RuleSet {
     camerata_rules::load_corpus(Path::new(camerata_rules::DEFAULT_CORPUS_PATH))

@@ -5,7 +5,8 @@
 //! faults of the library's own cases. The ranking reads the rule's whole text and the names it had
 //! before rules were merged. A word few rules use counts more than one that many use. A rule with a
 //! long text shares a chance word with almost every finding, so its length counts a little against
-//! it.
+//! it. A word of the text of a way that is always wrong counts a little more, because that text says
+//! what is wrong, as a finding does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +23,11 @@ const ALWAYS_LISTED: &[&str] = &[crate::app_server::stage::RULE];
 /// How much more a word of a rule's name or title counts than one of its text.
 const NAME_WEIGHT: u64 = 2;
 
+/// What a word of a rule counts, in tenths, and what one counts that the text of a way that is always
+/// wrong uses. With 11 no fault of the library's own cases loses its rule; with 12 one does.
+const WORD_TENTHS: u64 = 10;
+const WRONG_WAY_TENTHS: u64 = 11;
+
 /// The words of every library rule, read once for all ids of a run.
 pub struct RuleWords<'a> {
     corpus: &'a RuleSet,
@@ -32,6 +38,8 @@ pub struct RuleWords<'a> {
 
 struct Words {
     name: BTreeSet<String>,
+    /// The words of the ways that are always wrong.
+    wrong: BTreeSet<String>,
     all: BTreeSet<String>,
 }
 
@@ -47,11 +55,19 @@ impl Words {
         let mut all = name.clone();
         let decision = [&rule.decision_question, &rule.decision_why];
         let texts = decision.into_iter().flatten().chain([&rule.summary]);
-        let options = rule.options.iter();
-        for text in texts.chain(options.flat_map(|o| [&o.label, &o.directive, &o.why])) {
+        for text in texts {
             all.extend(text_words(text));
         }
-        Self { name, all }
+        let mut wrong = BTreeSet::new();
+        for option in &rule.options {
+            let words = [&option.label, &option.directive, &option.why].map(|t| text_words(t));
+            let words: BTreeSet<String> = words.into_iter().flatten().collect();
+            if crate::choice_rules::is_fault(rule.id_str(), &option.id, option.violates) {
+                wrong.extend(words.iter().cloned());
+            }
+            all.extend(words);
+        }
+        Self { name, wrong, all }
     }
 }
 
@@ -82,17 +98,23 @@ impl<'a> RuleWords<'a> {
         let Some(own) = self.rules.get(rule.id_str()) else {
             return 0;
         };
+        // In tenths of a hundredth.
         let shared: u64 = own
             .all
             .intersection(words)
             .map(|w| {
                 let times = if own.name.contains(w) { NAME_WEIGHT } else { 1 };
-                self.weight(w).max(1) * times
+                let tenths = if own.wrong.contains(w) {
+                    WRONG_WAY_TENTHS
+                } else {
+                    WORD_TENTHS
+                };
+                self.weight(w).max(1) * times * tenths
             })
             .sum();
         // The eighth root, by square roots alone, which every machine rounds the same way.
         let length = (own.all.len().max(1) as f64).sqrt().sqrt().sqrt();
-        (shared as f64 * 100.0 / length).round() as u64
+        (shared as f64 * 10.0 / length).round() as u64
     }
 
     /// The library rules the judge is shown for `id`, [`SHORTLIST_SIZE`] or fewer: the allowed rules
