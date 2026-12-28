@@ -1,0 +1,218 @@
+//! "Rescan changes" and the differences between an app and its server (#1839). Such a row is about two
+//! files, and a rescan reads only the changed ones: it neither claims a difference that somebody has
+//! repaired nor drops one that is still there. It asks.
+
+use std::sync::Arc;
+
+use super::rescan_judgment_tests::*;
+use super::rescan_not_read_tests::cells_of;
+use super::rescan_one_story_tests::*;
+use super::rescan_stopped_tests::a_unit_of;
+use super::rescan_tests::{inspect_in_full, rig, Rig};
+use crate::ai_audit::agent_finder::run::with_agent_override;
+use crate::ai_audit::title_and_explanation;
+use crate::app_server::stage::RULE;
+use crate::cockpit_stop_resume_tests::StandIn;
+use crate::onboard::{Finding, ScanReport};
+use crate::test_git::{commit_all, write_file};
+
+const APP: &str = "// The calls of the app.
+import { api } from \"./http\";
+
+export const orders = () => api.get(\"/api/orders\");
+
+// Remind the customer.
+export const remind = () => api.post(\"/api/orders/remind\");
+";
+const SERVER: &str = "app.get(\"/api/orders\", list);\n";
+const SAYS: &str = "The app calls an address the server does not have";
+const ASKS: &str = "The app may call an address the server does not have";
+
+fn agent() -> Arc<StandIn> {
+    Arc::new(StandIn::default().and_listing_both_ends())
+}
+
+/// The rows of the comparison.
+fn rows(report: &ScanReport) -> Vec<&Finding> {
+    let rows = report.findings.iter();
+    rows.filter(|f| f.rule_id == RULE).collect()
+}
+
+/// The file, the line, the title and whether it waits for a person.
+fn told(report: &ScanReport) -> Vec<(&str, usize, &str, bool)> {
+    let rows = rows(report).into_iter();
+    rows.map(|f| {
+        let title = title_and_explanation(f).0;
+        (f.path.as_str(), f.line, title, f.needs_review)
+    })
+    .collect()
+}
+
+/// An inspection of an app that calls an address its server doesn't have.
+async fn inspected() -> Rig {
+    let rig = rig();
+    let dir = &rig.fx.checkout;
+    write_file(dir, "src/api.ts", APP);
+    write_file(dir, "src/server.js", SERVER);
+    commit_all(dir, "an app and its server");
+    select_with_the_agent(&rig, &[RULE]);
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), [("src/api.ts", 7, SAYS, false)]);
+    rig
+}
+
+async fn rescan_of(rig: &Rig, path: &str, text: &str) -> ScanReport {
+    write_file(&rig.fx.checkout, path, text);
+    commit_all(&rig.fx.checkout, "a change");
+    with_agent_override(agent(), rescan(rig)).await
+}
+
+/// The server gets the address, and the file of the call stays as it was. The rescan does not say any
+/// more that the address is missing, in the report and in the text a client reads. It asks, and so does
+/// the next one, in the same words. A full inspection has no such row.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_repaired_difference_is_not_claimed_by_a_rescan() {
+    let rig = inspected().await;
+    let mended = format!("{SERVER}app.post(\"/api/orders/remind\", remind);\n");
+    let after = rescan_of(&rig, "src/server.js", &mended).await;
+    assert_eq!(told(&after), [("src/api.ts", 7, ASKS, true)]);
+    let first = rows(&after)[0].clone();
+    let said = title_and_explanation(&first).1;
+    assert!(said.starts_with("An earlier inspection compared"), "{said}");
+    assert!(said.contains("Check whether it is still so"), "{said}");
+    let fix = first.fix_specific.as_deref().unwrap();
+    assert!(fix.starts_with("When it is still so: "), "{fix}");
+    let cells = cells_of(&after, RULE).await;
+    assert!(!cells.iter().any(|c| c.contains("clean")), "{cells:?}");
+
+    let next = rescan_of(&rig, "src/other.ts", "export const a = 1;\n").await;
+    assert_eq!(told(&next), told(&after));
+    let second = rows(&next)[0];
+    assert_eq!(second.detail, first.detail);
+    assert_eq!(second.fix_specific, first.fix_specific);
+    assert_eq!(second.severity, first.severity);
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), []);
+}
+
+/// The file of the call changes, and the call still stands there: the difference is still real, and the
+/// rescan can't see that. It asks at the line where the call is now. A full inspection finds it again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
+    let other_words = APP.replace(
+        "api.post(\"/api/orders/remind\")",
+        "api.post(\"/api/orders/remind\", {})",
+    );
+    for (text, line) in [(format!("// Another line.\n{APP}"), 8), (other_words, 7)] {
+        let rig = inspected().await;
+        let after = rescan_of(&rig, "src/api.ts", &text).await;
+        assert_eq!(told(&after), [("src/api.ts", line, ASKS, true)]);
+        let row = rows(&after)[0];
+        let quoted = text.lines().nth(line - 1).unwrap();
+        assert_eq!(row.snippet, quoted);
+
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        assert_eq!(told(&latest(&rig)), [("src/api.ts", line, SAYS, false)]);
+    }
+}
+
+/// How many findings the cover says were carried on.
+fn carried(report: &ScanReport) -> usize {
+    report.ledger.incremental().unwrap().carried_findings
+}
+
+/// One commit mends the server and changes another line of the app's file. The rescan compared the two
+/// places itself, so it neither asks nor says that nobody compared them, and the cover counts no
+/// question.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_that_the_rescan_compared_and_that_is_gone_is_not_asked_about() {
+    let rig = inspected().await;
+    let mended = format!("{SERVER}app.post(\"/api/orders/remind\", remind);\n");
+    write_file(&rig.fx.checkout, "src/server.js", &mended);
+    let after = rescan_of(&rig, "src/api.ts", &format!("// Another line.\n{APP}")).await;
+    assert_eq!(told(&after), []);
+    let cells = cells_of(&after, RULE).await;
+    assert!(!cells.iter().any(|c| c.contains("clean")), "{cells:?}");
+    assert_eq!(carried(&after), 0);
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), []);
+}
+
+/// The same commit without the mended address. A rescan can't say that an address is missing, so the
+/// question stays, and the cover counts it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_real_difference_is_not_dropped_when_both_files_change() {
+    let rig = inspected().await;
+    let other = format!("{SERVER}app.get(\"/api/orders/late\", late);\n");
+    write_file(&rig.fx.checkout, "src/server.js", &other);
+    let after = rescan_of(&rig, "src/api.ts", &format!("// Another line.\n{APP}")).await;
+    assert_eq!(told(&after), [("src/api.ts", 8, ASKS, true)]);
+    assert_eq!(carried(&after), 1);
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), [("src/api.ts", 8, SAYS, false)]);
+}
+
+/// The file of the call gets another name. The question goes with the call.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_is_renamed() {
+    let rig = inspected().await;
+    std::fs::remove_file(rig.fx.checkout.join("src/api.ts")).unwrap();
+    let after = rescan_of(&rig, "src/calls.ts", APP).await;
+    assert_eq!(told(&after), [("src/calls.ts", 7, ASKS, true)]);
+}
+
+/// The look-alikes: the call is gone, or its file is. Then there is nothing to ask.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_whose_call_is_gone_is_not_asked_about() {
+    let rig = inspected().await;
+    let without: String = APP.lines().take(5).map(|l| format!("{l}\n")).collect();
+    let after = rescan_of(&rig, "src/api.ts", &without).await;
+    assert_eq!(told(&after), []);
+
+    let rig = inspected().await;
+    std::fs::remove_file(rig.fx.checkout.join("src/api.ts")).unwrap();
+    let after = rescan_of(&rig, "src/more.ts", "export const a = 1;\n").await;
+    assert_eq!(told(&after), []);
+}
+
+/// A unit made of such a row. The rescan only asks about it, so the unit says that nobody looked:
+/// when the server got the address, which is the fix, and when the call is still there in other words
+/// or in another file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_unit_does_not_claim_what_the_rescan_only_asks() {
+    let mended = format!("{SERVER}app.post(\"/api/orders/remind\", remind);\n");
+    let other_words = APP.replace("/api/orders/remind\")", "/api/orders/remind\", {})");
+    for (path, text, is_moved) in [
+        ("src/server.js", mended.as_str(), false),
+        ("src/api.ts", other_words.as_str(), false),
+        ("src/calls.ts", APP, true),
+    ] {
+        let rig = inspected().await;
+        let (state, project) = (&rig.fx.state, &rig.fx.project_id);
+        let base = state.inspections.latest(project).unwrap();
+        let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
+        if is_moved {
+            std::fs::remove_file(rig.fx.checkout.join("src/api.ts")).unwrap();
+        }
+        let after = rescan_of(&rig, path, text).await;
+        assert_eq!(told(&after)[0].2, ASKS);
+        let result = state.uow.get(&unit).unwrap().retests.remove(0);
+        let counts = (
+            result.resolved.len(),
+            result.still_open.len(),
+            result.not_rechecked.len(),
+            result.moved.len(),
+        );
+        assert_eq!(counts, (0, 0, 1, 0), "{path}: {result:?}");
+    }
+}

@@ -102,7 +102,7 @@ impl JobStore {
 
     /// Which job store this is: every clone of a store shares its jobs, so they share the key.
     #[cfg(test)]
-    fn store_key(&self) -> usize {
+    pub(super) fn store_key(&self) -> usize {
         Arc::as_ptr(&self.inner).cast::<()>() as usize
     }
 

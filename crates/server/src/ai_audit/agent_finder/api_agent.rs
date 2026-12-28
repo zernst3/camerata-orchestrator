@@ -39,7 +39,7 @@ use crate::api_agent_driver::{
     post_anthropic_body_streamed, AnthropicPostError, ApiShape, ParsedResponse, ToolInvocation,
 };
 use crate::jobs::ProviderWaitReason;
-use crate::llm::{CallUsage, LlmResponse, PriceBasis};
+use crate::llm::{CallUsage, LlmResponse, PriceBasis, WINDOW_FULL_STOP};
 use crate::prompt_frame::{frame_untrusted, with_untrusted_clause, FrameNonce};
 use crate::stage_telemetry::Stage;
 
@@ -193,6 +193,11 @@ pub(super) const CUT_OFF_TWICE_PREFIX: &str = "the reply was cut off at the outp
 pub(super) const CONTEXT_FULL_PREFIX: &str =
     "the next request would pass the model's context window";
 
+/// A reply that ended because it filled the model's context window (`model_context_window_exceeded`).
+/// Neither asking it to go on nor sending the request again helps: the window holds both.
+pub(super) const WINDOW_FULL_PREFIX: &str =
+    "the reply was cut off because the model's context window is full";
+
 /// The provider refused the request as too large for the model (a 400 "prompt is too long" or
 /// "input length and `max_tokens` exceed context limit", or a 413 / `request_too_large`).
 pub(super) const REQUEST_TOO_LARGE_PREFIX: &str = "the request was too large for the model: ";
@@ -237,6 +242,9 @@ struct LastFailure {
 /// raced against the run's stop, the run's stops asked before every wait and after it, and OS
 /// randomness for the policy's jitter.
 struct FinderControl<'a> {
+    /// What the call's attempts without a usable reply may have cost, one entry each. The meter
+    /// has them already ([`ApiPieceAgent::count_unanswered_call`]).
+    unanswered: Mutex<Vec<f64>>,
     agent: &'a ApiPieceAgent,
     /// Why the wait about to start waits, when it waits out a rate limit or an overload the
     /// provider answered with ([`provider_asked_to_wait`]), set from the failed attempt's record.
@@ -519,21 +527,38 @@ impl ApiPieceAgent {
     }
 
     /// Send one body, retrying what waiting can fix under [`RetryPolicy::AGENT_FINDER`] and
-    /// sending the same body each time.
+    /// sending the same body each time. Beside the answer come the calls that brought no usable
+    /// reply and may have been billed, for the piece's own sum.
     async fn send_with_retry(
         &self,
+        body: &Value,
+        use_caching: bool,
+    ) -> (Result<LlmResponse, SendFailure>, Vec<TurnUsage>) {
+        let control = FinderControl {
+            agent: self,
+            provider_wait: std::sync::Mutex::new(None),
+            unanswered: Mutex::default(),
+        };
+        let answer = self.send_under(&control, body, use_caching).await;
+        let unanswered = control
+            .unanswered
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let unanswered = unanswered.into_iter().map(TurnUsage::unanswered);
+        (answer, unanswered.collect())
+    }
+
+    async fn send_under(
+        &self,
+        control: &FinderControl<'_>,
         body: &Value,
         use_caching: bool,
     ) -> Result<LlmResponse, SendFailure> {
         // What the run had succeeded at when this call started: a wait that runs out stops the
         // run only if nothing has succeeded since ([`RunHealth::note_wait_exhausted`]).
         let successes_at_start = self.meter.as_ref().map(|m| m.health().successes());
-        let control = FinderControl {
-            agent: self,
-            provider_wait: std::sync::Mutex::new(None),
-        };
-        let outcome = camerata_llm::retry::run(&RetryPolicy::AGENT_FINDER, &control, |_n| {
-            self.attempt(body, use_caching)
+        let outcome = camerata_llm::retry::run(&RetryPolicy::AGENT_FINDER, control, |_n| {
+            self.attempt(control, body, use_caching)
         })
         .await;
         let (last, trail, why) = match outcome {
@@ -578,6 +603,7 @@ impl ApiPieceAgent {
     /// it cannot.
     async fn attempt(
         &self,
+        control: &FinderControl<'_>,
         body: &Value,
         use_caching: bool,
     ) -> Attempt<Result<LlmResponse, Value>, LastFailure> {
@@ -593,7 +619,7 @@ impl ApiPieceAgent {
             // once at the request's cost ceiling, and the same request is sent once more: one
             // damaged reply must not end the whole part.
             Err(AnthropicPostError::BadReply(e)) => {
-                self.count_timed_out_call(body, attempt_started.elapsed());
+                self.count_unanswered_call(control, body, attempt_started.elapsed());
                 (
                     FailureClass::Content,
                     format!("the provider's reply could not be read: {e}"),
@@ -608,7 +634,7 @@ impl ApiPieceAgent {
             // does. It is not a slow request (no halving on resume): it is sent again, and the
             // long network wait covers a network that went down.
             Err(AnthropicPostError::StreamBroken(e)) => {
-                self.count_timed_out_call(body, attempt_started.elapsed());
+                self.count_unanswered_call(control, body, attempt_started.elapsed());
                 (
                     FailureClass::Transport,
                     format!("Anthropic API request failed: {e}"),
@@ -630,7 +656,7 @@ impl ApiPieceAgent {
                 status,
                 body: text,
             }) => {
-                self.count_timed_out_call(body, attempt_started.elapsed());
+                self.count_unanswered_call(control, body, attempt_started.elapsed());
                 let (_, emsg) = camerata_llm::failure::provider_error_of(&text);
                 let message = camerata_llm::failure::scrub_message(
                     emsg.as_deref().unwrap_or(&text),
@@ -666,7 +692,7 @@ impl ApiPieceAgent {
                 // failure that never reached the model (a connect time-out, a refused or
                 // dropped connection) counts nothing. By the error's kind, never its text.
                 if reply_timeout {
-                    self.count_timed_out_call(body, attempt_started.elapsed());
+                    self.count_unanswered_call(control, body, attempt_started.elapsed());
                 }
                 (
                     FailureClass::Transport,
@@ -773,11 +799,17 @@ impl ApiPieceAgent {
         None
     }
 
-    /// Record a call that timed out on the meter at the request's cost ceiling (the most it
-    /// could have cost). The agent meters its own turns, so this is the only place it is counted.
-    fn count_timed_out_call(&self, body: &Value, waited: Duration) {
-        let Some(meter) = &self.meter else { return };
+    /// Count a call that brought no usable reply (it timed out, broke off or was damaged) at the
+    /// request's cost ceiling, the most it could have cost: on the meter, and in `control` for the
+    /// piece's own sum. The agent meters its own turns, so this is the only place it is counted.
+    fn count_unanswered_call(&self, control: &FinderControl<'_>, body: &Value, waited: Duration) {
         let cost = crate::api_agent_driver::request_ceiling_usd_for_body(&self.model, body);
+        control
+            .unanswered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(cost);
+        let Some(meter) = &self.meter else { return };
         meter.record_unanswered(
             Stage::Finder,
             &LlmResponse {
@@ -868,6 +900,8 @@ impl ApiPieceAgent {
         let mut usage: Vec<TurnUsage> = Vec::new();
         // One ceiling per piece: what its earlier steps spent counts here.
         let mut spent = spent_before;
+        // The replies of this step. `usage` also holds calls that brought none.
+        let mut turns = 0;
         let mut continued = false;
 
         let stop = loop {
@@ -877,7 +911,7 @@ impl ApiPieceAgent {
             if let Some(stop) = self.control_refusal() {
                 break stop;
             }
-            if usage.len() >= limits.max_turns {
+            if turns >= limits.max_turns {
                 break AgentStop::TurnLimit(format!(
                     "the turn limit of {} turns was reached",
                     limits.max_turns
@@ -886,14 +920,13 @@ impl ApiPieceAgent {
             if spent >= limits.ceiling_usd {
                 break AgentStop::SpendLimit(format!(
                     "{PIECE_CEILING_PREFIX}${:.2} was reached after {} turns (${spent:.2} spent)",
-                    limits.ceiling_usd,
-                    usage.len()
+                    limits.ceiling_usd, turns
                 ));
             }
             // The run's own limit, before every turn after the first: a piece is admitted once
             // for all its turns, so without this check a long piece runs past the limit by up to
             // its whole ceiling.
-            if !usage.is_empty() && self.meter.as_ref().is_some_and(|m| m.retry_blocked()) {
+            if turns > 0 && self.meter.as_ref().is_some_and(|m| m.retry_blocked()) {
                 break AgentStop::SpendLimit(
                     "the run's spend limit blocks the next turn of this piece".to_string(),
                 );
@@ -915,7 +948,10 @@ impl ApiPieceAgent {
                 break AgentStop::Failed(why);
             }
 
-            let reply = match self.send_with_retry(&body, use_caching).await {
+            let (answer, unanswered) = self.send_with_retry(&body, use_caching).await;
+            spent += unanswered.iter().filter_map(|u| u.cost_usd).sum::<f64>();
+            usage.extend(unanswered);
+            let reply = match answer {
                 Ok(reply) => reply,
                 Err(SendFailure::Refused(v)) => {
                     // The model reviewed nothing that turn: coverage counts only reads that were
@@ -951,6 +987,7 @@ impl ApiPieceAgent {
                 }
             };
             trace.append(&mut pending);
+            turns += 1;
             let turn = self.account(&reply);
             // A turn that did not read back what the turn before it wrote pays the write price
             // for the context again; count it (no change to what is sent). The first turn of a
@@ -974,6 +1011,13 @@ impl ApiPieceAgent {
             }
 
             let message: Value = serde_json::from_str(&reply.text).unwrap_or(Value::Null);
+            // The window is full: there is no room to go on in, and a tool call of such a reply may
+            // have only part of its input, so none is run.
+            if message["stop_reason"].as_str() == Some(WINDOW_FULL_STOP) {
+                break AgentStop::Failed(format!(
+                    "{WINDOW_FULL_PREFIX}; no further request was sent"
+                ));
+            }
             if message["stop_reason"].as_str() == Some("max_tokens") {
                 if continued {
                     break AgentStop::Failed(format!(

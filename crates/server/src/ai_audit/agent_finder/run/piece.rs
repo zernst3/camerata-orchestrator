@@ -829,7 +829,10 @@ pub(super) fn stop_class(stop: &AgentStop) -> FailureClass {
         AgentStop::Failed(why) if why.starts_with(super::super::api_agent::RUN_STOPPED_PREFIX) => {
             FailureClass::OutageStop
         }
-        AgentStop::Failed(why) if why.starts_with(super::super::api_agent::CONTEXT_FULL_PREFIX) => {
+        AgentStop::Failed(why)
+            if why.starts_with(super::super::api_agent::CONTEXT_FULL_PREFIX)
+                || why.starts_with(super::super::api_agent::WINDOW_FULL_PREFIX) =>
+        {
             FailureClass::Content
         }
         AgentStop::Failed(why) => crate::ai_audit::classify_pass_error(&anyhow::anyhow!("{why}")),
@@ -842,7 +845,7 @@ pub(super) fn stop_class(stop: &AgentStop) -> FailureClass {
 pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
     use super::super::api_agent::{
         CONTEXT_FULL_PREFIX, CUT_OFF_TWICE_PREFIX, PIECE_CEILING_PREFIX, REPLY_TIMEOUT_PREFIX,
-        REQUEST_TOO_LARGE_PREFIX,
+        REQUEST_TOO_LARGE_PREFIX, WINDOW_FULL_PREFIX,
     };
     match stop {
         AgentStop::TurnLimit(_) => true,
@@ -850,6 +853,7 @@ pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
         AgentStop::Failed(why) => [
             CUT_OFF_TWICE_PREFIX,
             CONTEXT_FULL_PREFIX,
+            WINDOW_FULL_PREFIX,
             REQUEST_TOO_LARGE_PREFIX,
             REPLY_TIMEOUT_PREFIX,
         ]
@@ -866,6 +870,21 @@ pub(super) fn stop_reason(stop: &AgentStop) -> String {
         AgentStop::SpendLimit(why) => format!("the review stopped at its spend limit: {why}"),
         AgentStop::Refused(why) => format!("the model refused to review this part: {why}"),
         AgentStop::Failed(why) => format!("the review failed: {why}"),
+    }
+}
+
+/// Say in the refusal of a one-file part, its first failure, that the model had refused the file
+/// before. `alone` when it was cut out of a larger part and so refused on its own.
+pub(super) fn refused_again(failures: &mut [FailedPass], alone: bool) {
+    let when = if alone {
+        ", when it was already reviewed on its own"
+    } else {
+        ""
+    };
+    if let Some(failure) = failures.first_mut() {
+        let reason = failure.reason.trim_end_matches('.');
+        failure.reason =
+            format!("{reason}. It had refused this file on an earlier attempt too{when}");
     }
 }
 

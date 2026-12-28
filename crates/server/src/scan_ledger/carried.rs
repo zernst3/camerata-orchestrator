@@ -21,8 +21,9 @@ pub(crate) const NOT_RECORDED: &str =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CarriedOpen {
-    /// The earlier inspection did not count the rule as clean (it covered nothing there, or the
-    /// repository followed a way of its own), and nothing was found in the files read again.
+    /// What the earlier inspection says of the rule does not show that the files that did not change
+    /// keep it (it covered nothing there, the repository followed a way of its own, or the row that
+    /// showed its way is gone), and nothing was found in the files read again.
     NotCleanBefore,
     /// The earlier inspection holds no judgment of the rule: it was saved before they were kept.
     NotRecorded,
@@ -53,8 +54,8 @@ impl CarriedJudgment {
                     None => "the earlier inspection".to_string(),
                 };
                 format!(
-                    "nothing was found in the files read again, and {which} did not count the \
-                     rule as clean in the others"
+                    "no problem was found, and what {which} says of the files that have not changed \
+                     since does not show that they keep the rule"
                 )
             }
         })

@@ -271,6 +271,16 @@ fn scrub_machine_paths(text: &str) -> String {
     crate::dep_audit::scrub_local_paths(text, std::path::Path::new(""))
 }
 
+/// Redact the text of one recommendation. Returns the number of values replaced.
+pub(crate) fn redact_recommendation(rec: &mut crate::ai_audit::RuleRecommendation) -> usize {
+    let mut count = redact_option(&mut rec.evidence);
+    count += redact_string(&mut rec.recommendation_reasoning);
+    for option in &mut rec.observed_options {
+        count += redact_string(&mut option.label);
+    }
+    count
+}
+
 /// Redact ScanReport-level text that bypasses `Finding`: the per-rule recommendations
 /// (`evidence`, `recommendation_reasoning`, observed option labels), coverage notes, failed
 /// passes, the AI error and block reason, the report message, the proposed rules' text, and the
@@ -283,11 +293,7 @@ pub(crate) fn redact_report_text(report: &mut ScanReport) -> usize {
         .values_mut()
         .chain(report.recommendations_by_repo.iter_mut())
     {
-        count += redact_option(&mut rec.evidence);
-        count += redact_string(&mut rec.recommendation_reasoning);
-        for option in &mut rec.observed_options {
-            count += redact_string(&mut option.label);
-        }
+        count += redact_recommendation(rec);
     }
     for note in &mut report.coverage_notes {
         count += redact_string(&mut note.message);

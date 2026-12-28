@@ -92,8 +92,10 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
     let dialog = stack.text(".rule-modal");
     for part in [
         "the rules you ticked",
+        "the option you chose for a rule",
         "your own rules that are not saved yet",
-        "saved inspections and your decisions stay",
+        "the time the review timer counted",
+        "Your saved inspections and your decisions stay",
     ] {
         assert!(dialog.contains(part), "{part}: {dialog}");
     }

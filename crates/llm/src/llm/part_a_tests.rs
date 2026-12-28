@@ -883,6 +883,19 @@ fn a_max_tokens_stop_reason_marks_the_response_truncated() {
     assert_eq!(r.backend, "api");
 }
 
+/// A reply that filled the model's context window ends in the middle too. It read as a whole answer
+/// with broken JSON in it.
+#[test]
+fn a_reply_that_filled_the_context_window_is_truncated() {
+    let r = messages_response(
+        &message_with_stop(Some("model_context_window_exceeded")),
+        "claude-sonnet-5",
+        "api",
+        PriceBasis::realtime(),
+    );
+    assert!(r.truncated);
+}
+
 #[test]
 fn any_other_or_missing_stop_reason_is_not_truncated() {
     for stop in [

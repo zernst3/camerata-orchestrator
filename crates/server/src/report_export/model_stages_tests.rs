@@ -547,6 +547,7 @@ fn carried(n: usize) -> crate::scan_ledger::IncrementalCarry {
         prior_sha: Some("abc1234".to_string()),
         importers_read: 0,
         judgments_carried: true,
+        conventions_carried: true,
     }
 }
 

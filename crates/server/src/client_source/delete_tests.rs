@@ -98,6 +98,8 @@ async fn delete_removes_checkout_and_writes_record_with_counts() {
     assert!(record.total_files >= before_files);
     assert_eq!(record.method, super::records::METHOD_SENTENCE);
     assert!(record.residuals.iter().any(|r| r.contains("Time Machine")));
+    let ways = "lines of code that it lists for each way of a rule";
+    assert!(record.residuals.iter().any(|r| r.contains(ways)));
     assert!(!record.machine.is_empty());
     // The record is stored and the repo now reads as deleted.
     assert_eq!(fx.state.source_records.deletions(&fx.project_id).len(), 1);

@@ -389,9 +389,8 @@ pub(super) fn ProjectsHome() -> Element {
         async move { fetch_projects().await }
     });
     // The inspections of every project: a project holds no repository until its onboarding is
-    // completed, so its card reads what was inspected from here. Read again with the list, and
-    // when a project is opened, so the dialog over its draft says what runs now.
-    let mut inspections = use_resource(move || {
+    // completed, so its card reads what was inspected from here. Read again with the list.
+    let inspections = use_resource(move || {
         let _ = refresh();
         read_inspections()
     });
@@ -419,7 +418,9 @@ pub(super) fn ProjectsHome() -> Element {
     // True when the just-opened project has an in-progress onboarding draft: show the
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
-    let mut resume_prompt = use_signal(|| Option::<String>::None);
+    // With the project go what the dialog says and whether its inspection is complete, both read
+    // when the project was opened.
+    let mut resume_prompt = use_signal(|| Option::<(String, DraftDialog, bool)>::None);
     // Start over throws the draft away, so it asks once more: true after the first press.
     let mut start_over_armed = use_signal(|| false);
     let folder = use_app_folder();
@@ -495,18 +496,12 @@ pub(super) fn ProjectsHome() -> Element {
         }
 
         // Resume-onboarding prompt — shown when an opened project has an in-progress draft.
-        if let Some(project) = resume_prompt() {
+        if let Some((project, dialog, finished)) = resume_prompt() {
             {
                 // A variable, not a literal, so the attribute is set at run time (tests find it).
                 let continue_mark = "continue-onboarding";
                 let start_over_mark = "start-over";
                 let folder = folder.clone();
-                let (dialog, finished) = {
-                    let all = inspections.read();
-                    let of = all.as_ref().and_then(|all| all.as_ref().ok()?.get(&project));
-                    let stand = of.and_then(InspectionStand::of);
-                    (DraftDialog::of(of), stand == Some(InspectionStand::Complete))
-                };
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -681,9 +676,15 @@ pub(super) fn ProjectsHome() -> Element {
                                                             // resuming. Otherwise go straight in.
                                                             match load_onboarding_draft(&folder).await {
                                                                 Ok(Some(_)) => {
+                                                                    // Read before the dialog opens: what the list
+                                                                    // read may be from before an inspection.
+                                                                    let now = read_inspections().await.unwrap_or_default();
                                                                     start_over_armed.set(false);
-                                                                    inspections.restart();
-                                                                    resume_prompt.set(Some(id));
+                                                                    let of = now.get(&id);
+                                                                    let finished = of.and_then(InspectionStand::of)
+                                                                        == Some(InspectionStand::Complete);
+                                                                    let dialog = DraftDialog::of(of);
+                                                                    resume_prompt.set(Some((id, dialog, finished)));
                                                                 }
                                                                 Ok(None) => screen.set(CockpitScreen::InProject),
                                                                 Err(message) => {

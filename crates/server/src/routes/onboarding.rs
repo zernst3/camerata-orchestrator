@@ -1,6 +1,7 @@
 //! Onboarding handlers: job status, finding context and fix, arming and applying
 //! rules, drafts, ignores, CI rules, greenfield, emit and adopt.
 
+use crate::jobs::Stopped;
 use crate::*;
 
 /// Poll an async audit job: status, progress (done/total passes), incremental findings, and
@@ -55,9 +56,9 @@ pub(crate) struct StopOf {
     project_id: Option<String>,
 }
 
-/// `POST /api/onboard/audit/job/:id/cancel?project_id=` — cancel an in-flight audit job. Ids count
-/// from `job-1` on every start of the server, so the app also names the project: after a restart
-/// the id may be the inspection of another one, which is left alone.
+/// `POST /api/onboard/audit/job/:id/cancel?project_id=`: stop an audit job. The app also names the
+/// project, and the inspection of another one is left alone. A stop that stopped nothing says why:
+/// the inspection had just ended, or this server does not know it.
 pub(crate) async fn cancel_audit_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -67,17 +68,25 @@ pub(crate) async fn cancel_audit_job(
         let job = state.jobs.get(&id);
         job.is_some_and(|job| job.project_id.as_deref().unwrap_or("") == project)
     };
-    if project_id.is_some_and(|project| !is_of(&project)) {
-        let why = "This inspection is not running any more: the app's server was started again.";
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({ "message": why })),
-        )
-            .into_response();
-    }
-    state.jobs.cancel(&id);
-    StatusCode::NO_CONTENT.into_response()
+    let stopped = if project_id.is_some_and(|project| !is_of(&project)) {
+        Stopped::NoSuchJob
+    } else {
+        state.jobs.cancel(&id)
+    };
+    let why = match stopped {
+        Stopped::Yes => return StatusCode::NO_CONTENT.into_response(),
+        Stopped::WasOver => ENDED_BEFORE_THE_STOP,
+        Stopped::NoSuchJob => {
+            "This inspection is not running any more: the app's server was started again."
+        }
+    };
+    let why = Json(serde_json::json!({ "message": why }));
+    (StatusCode::CONFLICT, why).into_response()
 }
+
+/// What a stop says that came just after the inspection had ended.
+const ENDED_BEFORE_THE_STOP: &str =
+    "This inspection had just ended when Stop was pressed. How it ended shows here in a moment.";
 
 /// `GET /api/onboard/finding-context` — the enclosing-code-block lookup for the scan-review
 /// finding modal (`docs/design/2026-07-27_finding-code-context.md`). ON-DEMAND, not scan-time

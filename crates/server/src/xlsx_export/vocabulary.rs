@@ -1417,6 +1417,11 @@ pub fn key_terms() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The Result of a rule that was looked at everywhere and is neither found nor clean.
+pub const NOTHING_TO_REPORT_NOT_CLEAN: &str = "Nothing to report, not counted as clean";
+/// Opens the reason beside it.
+pub const NOT_COUNTED_AS_CLEAN: &str = "Not counted as clean: ";
+
 /// Every term the client package uses, defined once. Sheet names and every column header used
 /// on more than one sheet are here; a test holds the workbook to it.
 pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
@@ -1988,6 +1993,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Result",
         "What a rule found: how many places (accepted risks included) or clean.",
+        "Rules checked",
+    ),
+    e(
+        NOTHING_TO_REPORT_NOT_CLEAN,
+        "The rule was looked at everywhere and there is no problem to report, but nobody can say that the code keeps it. The code does it another way than the rule says and that does no harm, or what an earlier inspection says of files that have not changed since does not show that they keep the rule. The line below the result says which.",
         "Rules checked",
     ),
     e(

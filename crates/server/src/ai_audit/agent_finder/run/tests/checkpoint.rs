@@ -457,6 +457,22 @@ async fn a_reply_cut_off_at_the_output_limit_twice_is_halved_on_the_resume() {
 }
 
 #[tokio::test]
+async fn a_reply_that_filled_the_context_window_is_halved_on_the_resume() {
+    let (seen, failed, extras, _) = resume_after(
+        AgentStop::Failed(
+            "the reply was cut off because the model's context window is full; no further request \
+             was sent"
+                .into(),
+        ),
+        true,
+    )
+    .await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(seen.contains(&"src/c.rs".to_string()), "{seen:?}");
+    assert_halves_cover_the_parent(&extras);
+}
+
+#[tokio::test]
 async fn a_prompt_too_long_400_is_halved_on_the_resume() {
     let (seen, failed, extras, _) = resume_after(
         AgentStop::Failed(format!(

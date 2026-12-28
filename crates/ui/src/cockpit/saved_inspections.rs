@@ -120,15 +120,11 @@ pub(super) async fn start_again_on_this_build(
 ) -> Result<String, NotStarted> {
     // The limit always goes with the restart: empty is no limit (#927).
     let limit = max_cost_usd.map(|usd| usd.to_string()).unwrap_or_default();
-    let resp = crate::server_line::sent(
-        folder,
-        reqwest::Client::new().post(format!(
-            "{}/api/inspections/{run_id}/restart?max_cost_usd={limit}",
-            crate::bff_base()
-        )),
-    )
-    .await
-    .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let request = reqwest::Client::new().post(format!(
+        "{}/api/inspections/{run_id}/restart?max_cost_usd={limit}",
+        crate::bff_base()
+    ));
+    let resp = super::scan::start_sent(folder, request, &["Start again on this build"]).await?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {

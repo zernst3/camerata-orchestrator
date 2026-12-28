@@ -78,6 +78,10 @@ pub const FINDER_RULES_CAPTURE: &str = "finder-rules";
 /// The rule with several accepted ways whose own text names the fault of this problem, so the
 /// problem stays under it whichever way its place uses.
 pub const FINDER_NAMED_FAULT_CAPTURE: &str = "finder-named-fault";
+/// The rule a problem would stand under if the agent had not said which rule's text names its fault.
+/// On every problem that the statement moved or kept and on every one that is cited to several rules,
+/// so that one without the note was saved before there was one.
+pub const FINDER_RULE_BY_ITSELF_CAPTURE: &str = "finder-rule-by-itself";
 
 /// A problem the agent saw in a file outside its piece (a lead). Numbered within the piece's
 /// output, from 1, in the order found: the problems moved from a problems file first, then

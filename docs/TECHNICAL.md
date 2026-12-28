@@ -214,12 +214,23 @@ When you run `cargo run -p camerata-ui`:
    A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`).
-   **An inspection is known by its data folder, its project and its id.** Job ids count from `job-1`
-   on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
+   **An inspection is known by its data folder, its project and its id.** A job id is
+   `job-<mark>-<number>`: the mark is new for every start of the server (`jobs/stop.rs`), so an old
+   window never acts on a job of a newer server. `AuditJob` holds the three, and
    `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
    folder and waits while the hold is set, and a job of another project under the same id counts as
    unknown, like one the server lost. `AuditJob::stop` names the project (`cancel?project_id=`), and the
-   server answers 409 and stops nothing when the id is another project's by now. `AuditJobs` is the window's list of the inspections it started.
+   server answers 409 and stops nothing when the id is another project's by now, when the server does not know the id and when the job was over
+   before the stop came (`Stopped`). A job closes to stops right before its report is saved, so a stop
+   either ends the run or leaves its result alone. A stopped run's part of a report never takes the
+   place of a finished inspection that is saved (`InspectionStore::append_stopped`): it stands beside
+   it in the list. A stop that held nothing back leaves a report with nothing missing. That is a finished
+   inspection like any other, with the evidence of a rescan for its units and a job that ends as `done`
+   (`AppState::missed_nothing`, `JobStore::finishes_all_the_same`). The record of a rescan's run keeps the
+   inspection it was computed from, the two commits and its notes (`RunRecord::rescan`), so a rescan finished
+   with **Run what remains**, also after a restart, ends as that rescan and its units have the result. The
+   resume holds no claim on the working copy, so it is refused while something changes it. A record from before
+   the field resumes as a full inspection. A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
    It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
    `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
    (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
@@ -8584,6 +8595,15 @@ rows name each other, so the person at triage sees them together and merges them
 can't be read is left out and the answer still counts. Only two calls on one line share a row; the second
 is in `second_look.already_reported`.
 
+**In a rescan** (`earlier.rs`, #1839) every row that an earlier comparison made becomes a question: "The
+app may call an address the server does not have". It says that an earlier inspection found it and that
+nobody compared the two places again, whether its own file changed or not (`scan_cache::Partition::compared`).
+In a changed file it moves along with the line it quotes, or to one that names the address, and in a renamed
+one with the quoted line (`where_it_stands`). It goes when the call is gone, when the rescan compared the call
+itself and left nothing open there (`Compared::has_settled`), when it finds the same difference, and with a
+full inspection. A call that the comparison only counts as outside the app is open here. A problem that a
+review agent wrote under the rule is carried on like any other.
+
 **What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
 never as clean. A call to a server that is not part of the inspection is counted and leaves nothing open,
@@ -9082,7 +9102,11 @@ a mark would take it out of the count of that way (`tag_decides`). The checklist
 under every rule and says to leave it out for a place that is only done another way. A fault named for one
 rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
 The further places of the problem are marked one by one. The engine's row for the whole app goes only when the
-problems say it both as they are filed and as they would be without the statement (`run/statements.rs`).
+problems say it both as they are filed and as they would be without the statement (`run/statements.rs`,
+`conventions::row_for_the_app`). A rescan asks the same function about the rows it kept, so each problem
+that the statement moved or that is cited to several rules has the note `finder-rule-by-itself`: the rule
+that it would stand under without the statement. A problem cited to several rules without the note was
+saved before there was one, and the row for the whole app stays beside it.
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
@@ -9216,8 +9240,9 @@ the joints call is `joints:<digest of its input>`) holding the recorded conversa
 replays a stored piece through exactly the code a fresh piece goes through, so the output is the
 same. It records the stored turns as resumed spend. A piece that failed stores nothing, so a resume
 starts it again. Its paid turns are recorded as wasted. A piece the model refused is stored under
-`<key>#refused`; a resume runs it in two halves by path order, and a single file the model refused on
-an earlier attempt and again alone is not tried again and stays a failed part. A piece that stopped for
+`<key>#refused`; a resume runs it in two halves by path order. A single file the model refused can't be
+cut, so each resume asks once more for it: left out, it would keep the run incomplete for good. The line keeps
+what all its refused attempts cost, as `<key>#split` does for a single file that ended on a stop that repeats. A piece that stopped for
 a cause that would repeat if it were run whole again is stored under `<key>#split` instead
 (`splits_on_resume`, `run/piece.rs`), and a resume cuts it in two halves the same way. The causes that
 split: the turn limit; the piece's own spend ceiling (not the run's spend limit); a reply cut off twice;
@@ -9885,8 +9910,8 @@ other, so a model judges each candidate.
 * **What it never does:** hide, drop, merge, lower or reorder anything a client sees. It changes no
   count, severity, kind, escalation or decision and never holds an export. A client package carries none of
   it. A failed, skipped or stopped check never fails the run: it leaves no hints and one operator
-  note (a run note on the ledger), and a resume tries again, replaying what an earlier try already
-  read at no cost. A run with no candidate pair makes no call. A row the engine threw out, or one
+  note (a run note on the ledger). A run that is resumed because another part is missing tries it
+  again, replaying what an earlier try already read at no cost. A run with no candidate pair makes no call. A row the engine threw out, or one
   merged into another, is never a candidate.
 
 ### Ruling out a flagged row needs a reason
@@ -13791,7 +13816,8 @@ job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
 
 Kept on purpose: the
 review draft and the inspection, both of which hold finding excerpts that are part of the delivered
-product. Everything checked and found to hold no client code is listed in
+product. The inspection also holds the lines of code that it lists for each way of a rule (at most ten
+for a way), and the record names them. Everything checked and found to hold no client code is listed in
 `storage::DATA_DIR_ENTRIES`; a test proves it covers every store `AppState` opens.
 
 **Stays deleted.** No route may bring a deleted repo's folder back as a side effect. Beyond the scope
@@ -13810,8 +13836,8 @@ on a question or review still counts) is attributed to the repo by its story id,
 item, or the repos in its UoW's intake scope. The gated-write jail's denial of a vanished worktree
 stays as defense in depth.
 
-**Residual sentences.** Every record carries what deletion cannot cover: backups and the kept
-excerpts always; recorded sessions removed; on the Cli backend, a sentence for inspections whose
+**Residual sentences.** Every record carries what deletion cannot cover: backups, the kept excerpts
+and the lines listed for each way of a rule always; recorded sessions removed; on the Cli backend, a sentence for inspections whose
 session ids were never recorded (`InspectionEntry::sessions_unrecorded`: no ids and not cleared;
 `forget_model_sessions` sets `model_sessions_cleared` so a project whose ids were removed with an
 earlier repo is not mistaken for one that never recorded them) and one for chat-assistant and
@@ -14610,8 +14636,8 @@ read as clean.
   clean of the two counts: "did not apply" holds only when both say it.
 - **Rows about the repository.** A row without a file, such as "no single way", was made from every
   file. The review of a few files takes none away: a note that a rule had no file to read is no
-  answer, and a way seen in the changed files does not replace the row. It stands until a full
-  inspection. A problem found in the changed files is always added.
+  answer, and "no single way" is not replaced by a way seen in the changed files. It stands until a full
+  inspection, or until every counted place is known and all of them do it one way (#1839). A problem found in the changed files is always added.
 - **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
   file, and the rule is clean when nothing else was found, since the other files were looked at. A
   rule that an inspection counted a problem for without a row to show it (`judgments_of`) stays
@@ -14626,6 +14652,56 @@ read as clean.
   recorded".
 - **Old files.** `MANIFEST_VERSION` is 4: an older cache is dropped and the next inspection reads
   every file once. Saved inspections open as before.
+
+### Rows of a rescan that must agree with the rows it kept (#1839)
+
+`docs/design/rescan-one-story.md` has the rules and the choices behind them.
+
+- **What a count is worth** (`RuleConvention`). `counted_earlier`: a file changed and more places were
+  counted than are listed, so a count can be too high. `read_again_only`: the inspection before the
+  rescans recorded no places, so only the files they read are counted. Every sentence about a way is
+  built from the record (`conventions::way_sentence` and its neighbours) and follows both marks, also
+  when a reviewer sets the standard or a saved report is loaded. `ScanManifest.files_gone` tells the
+  engine of deleted files, which the list of "Rescan changes" leaves out. It is saved with the run's
+  baseline, so a rescan that **Run what remains** finishes knows it too. A file of a kind that no
+  inspection reads, such as an image, is not one of them.
+- **Ways of a rule** (`onboard/one_way.rs`). `ScanManifest.conventions` holds the counts of the
+  earlier inspection. The counts of the unchanged files and those of the files read again are added,
+  and the rows about the way and its departures are made to fit the sum. The result is in
+  `ScanReport.conventions`, so the next rescan and the reviewer's rulings rest on the whole
+  repository. `IncrementalCarry.conventions_carried` is false on a rescan saved before this, and its
+  counts are not used.
+- **The way chosen** (`onboard/one_way/chosen.rs`). `ScanManifest.recommendations` holds what the
+  earlier inspection chose for each rule. `EarlierWays::recommendations` makes it anew from the joined
+  counts, so the sheet "Rules checked" keeps the way and its evidence. The evidence goes with every file
+  that its text names (`one_way/named_files.rs`), also when a person chose the way. Deleting a
+  repository's source removes both this and the counts from the cache.
+- **Ways that are always wrong** (`onboard/one_way/wrong_ways.rs`). A full inspection reports them in one
+  row for the whole app or in a row for each place. The rows change with the joined counts, and each
+  place is told once: by its own row or by the one for the app. Rows a rescan makes for a place go
+  through both severity steps of `run.rs`.
+- **What a place departs from** (`onboard/one_way/departures.rs`). When the code lost its way, a rule
+  that is no pure decision goes by the project's option or its default
+  (`one_way/counts.rs`, `goes_by_its_own_answer`), and the rows of all listed places follow, also in
+  files that did not change. `one_way/compared_tests.rs` compares random rescans with
+  a full inspection of the same code.
+- **Files checked** (`earlier_rules::note_files_checked`). `ScopeCoverage` counts all files of the
+  repository for a rule that the earlier inspection checked, and the changed files alone for another
+  (`changed_files_only`), also for one whose earlier result nobody recorded.
+- **Nothing to read.** `ScanReport::ai_review_ran_or_had_no_file_to_read` is the one test for "the AI
+  review reviewed something": a model was asked, or no file changed and every file was carried on.
+  `coverage_gaps::repos_without_ai_review` and the next rescan (`rescan.rs`, `ai_covered`) use it.
+- **Severity** (`ai_audit/carried_severity.rs`). `settle_kept_rows` takes back what the wording floors,
+  the wording ceilings and the bounds did to a kept row and lets today's code do it again.
+- **Problem numbers.** `scan_cache::mark_carried` puts the commit into the part name of a kept row, so
+  a number never means a kept and a new problem at once.
+- **A row inside another one** (`scan_ledger/joined.rs`). The ledger saves the rows of the AI review
+  that a row of a check took in, and a rescan carries them on. The diagnostic bundle leaves them out.
+- **A repository with no readable file** records every rule of the AI review as not run
+  (`scan_ledger::NO_READABLE_FILE_REASON`).
+- **The unit of a difference between the app and its server** (`remediation::retest_verdict`). A rescan
+  only asks whether such an earlier difference is still so. The unit then says "not rechecked", neither
+  "still present" nor "gone", also when the call stands in another file or on a line written anew.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 
@@ -18189,18 +18265,16 @@ resume runs that piece again as two halves, `<key>/a` and `<key>/b`. A finished 
 a piece (a half of a half as a quarter), as the cost checkpoint counts it, so N and M can read "1.5".
 The joints call (`joints:<digest>`) is not a piece either. Every line was paid for, so every line's
 cost is in the stored figure, but a marker's cost stays out of the cost of one stored piece. A
-refused one-file piece is not run again, and the checkpoint cannot tell it from a longer one, so it
-is counted as still to run: the figure is then a little high, never low. The figure is
+one-file piece can't be halved and is run again whole, so it is counted as still to run. The figure is
 reached in this order:
 
-1. No model work remains (every model part done, no call owed): "up to $0.00".
+1. No model work remains (every model part done, no call owed): "$0.00".
 2. The engine finder's run recorded its pre-flight estimate of the whole run: that estimate less
    everything already spent (the finder's pieces included), "projected at API prices from the run's
    own pre-flight estimate". A part that failed counts as left to do, as one that never started does.
    This is the figure `--plan-only` prints for those stages.
 3. Otherwise part by part: calls owed again at the average of the stored ones whose cost is known (a
-   stored reply that cannot be priced is left out of the average, not counted in it as $0, so "up
-   to" stays an upper bound of the priced replies), and the agent finder's
+   stored reply that cannot be priced is left out of the average, not counted in it as $0), and the agent finder's
    pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
@@ -18356,7 +18430,8 @@ the next newer entry, which `InspectionStore::append` stamps: until then the ear
 latest and the reviewer rules on it, and an imported run can be recorded days after it finished. An
 entry saved before the field existed has none. Then the export goes on only when nothing was ruled,
 edited, added, revoked or discarded after that entry's `finished_at`, and is refused with a sentence
-otherwise. A decision or edit stamped after it is left out; one revoked or discarded after
+otherwise. A stopped inspection can stand between the two with an end of its own that is much later, so
+the earliest `finished_at` of the newer entries counts, up to the first one that has a `recorded_at`. A decision or edit stamped after it is left out; one revoked or discarded after
 it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
 A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
 guess. A client export then checks the evidence again at the earlier commit ("The export re-check"). The stamps are checked when the cutoff is read and again when the export filters the

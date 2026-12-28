@@ -464,9 +464,11 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
   When the project's inspection is complete, Continue opens the page at the review table.
-  Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
-  saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
-  your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  Start over throws away the unfinished draft: the rules you ticked, the option you chose for a rule,
+  your own rules that are not saved yet (a rule of your own is saved when you complete the
+  onboarding) and the time the review timer counted. Saved inspections and your decisions stay, also a
+  decision that the server refused or did not answer. The exception is one that could not be saved before
+  Camerata was last closed: only the draft has it, so continue first to keep it. The button stands apart from the other one and asks once more (**Confirm:
   clear and start over**). While an inspection runs the dialog is called **An inspection is running**
   and still names an earlier one that can be opened. It is called **This project has an inspection**
   when one can be opened, and **Onboarding in progress** otherwise.
@@ -1169,9 +1171,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
    it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
    sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
-   "Rescan changes" also reads a file again that did not change when a check and the AI review found
-   the same problem in it, so that the finding keeps the severity and the words of the AI review.
-   The notes of the run say how many files that is.
+   "Rescan changes" also reads a file again that did not change when a check's finding there took in
+   another one, which may be the AI review's, and the earlier inspection did not save that one. Then
+   the finding keeps the severity and the words of the AI review. The notes of the run say how many
+   files that is. An inspection saves such findings now, so this only happens after an older one.
+   A finding of a file that did not change keeps its text, and its severity is settled again by
+   today's rules without asking the AI.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
@@ -1642,8 +1647,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
    visible while the inspection is running; the operator does not have to wait for a stall to stop
-   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. When
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. If
+   every step was done by then and nothing is missing, it ends as a finished inspection instead. When
    it could not be stopped, the reason is beside the button and the inspection goes on: press it again.
+   When it had just ended as you pressed, its result is kept and shown. What a stopped inspection found
+   never replaces an earlier finished inspection: the finished one stays the latest and the stopped one is
+   in the list of inspections, where you can open it.
 
    **An inspection stays with its project.** You can open another project while an inspection runs. The
    Inspection screen then says which project is being inspected, how far it is, and has its own **Stop
@@ -1654,7 +1663,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Start until the inspection shows. The screen then says "Camerata is starting the inspection…", and Start
    is off on every screen until the inspection ends. When another window started one, or a rescan runs, a
    start here is refused with "An inspection of this project is already running", and the screen shows that
-   inspection with its **Stop inspection**. Another project can be inspected at the same time.
+   inspection with its **Stop inspection**. Another project can be inspected at the same time. The check of a
+   unit's fixes (**Rescan changes for** a repository) counts as an inspection too and has its own **Stop
+   inspection** in the unit. When the app's server does not answer a start for 10 minutes, the screen says
+   so and names what to press again. For a first start that is **Inspect code against selected rules** and
+   then **Start inspection**.
 
    **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
    take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its
@@ -2585,6 +2598,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
    piece is a failed part. The report then keeps the problems of the attempt that named more of them,
    or of the first when both named as many, and says how many the other one had named.
+   When the second attempt named a path outside its room, only that is said, because nothing of it is
+   used.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -2636,7 +2651,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
     request would fill more than 90 percent of the model's context window). A piece that hits one
     fails and is retried by **Run what remains**; a piece that stopped for a cause that would repeat
     (the turn limit, its own ceiling, a reply cut off twice, a full context window, a request too large
-    or a provider that did not answer in time) is run again in two halves. Paid turns are always counted: a failure after a request was sent still
+    or a provider that did not answer in time) is run again in two halves, and so is a piece the model
+    refused. A single file the model refused is asked for once more at each press. Paid turns are always counted: a failure after a request was sent still
     records what that request cost.
 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,
@@ -3543,10 +3559,21 @@ machine**. Findings, the review screen and every export stay; only the code goes
   calling it a problem says the same after the rescan, in the app and in the client package. When an
   older inspection did not record that, the rule is not shown as clean and the reason is given: run
   a full inspection to have it checked.
-  A problem goes when its file was deleted, and the rule stops counting it. When the deleted file was
-  the example of the way your code follows, the rule is neither a problem nor clean until a full
-  inspection. When your repository does something in more than one way, that stays as it was: the
-  few files of this rescan can add a problem, but they never decide for the whole repository.
+  A finding that is kept has the severity that today's rules give it. No AI is asked for that.
+  A problem goes when its file was deleted, and the rule stops counting it.
+  How your code does something is counted over all files, also after a rescan. A file that does it
+  another way than most of the code is a departure. When less than two thirds of the places still
+  follow the way, the rule has no single way. The few files of a rescan never make another way the
+  way of your code. When no counted place of the way is left, the rule is neither a problem nor clean.
+  Three things stay until a full inspection, because only that reads every file: "No single way", a
+  row such as "3 more places follow X" whose places were not recorded, and a problem that names no
+  file, also after you fixed it. "No single way" goes earlier when all places that
+  were counted do it one way.
+  The inspection lists up to ten places of each way. When there were more, a rescan cannot tell which
+  of them changed. It then says what most of the code followed "in the earlier inspection" and gives
+  no number of places, or says it of today when the listed places alone show it.
+  The sheet "Rules checked" of the client package keeps the way chosen for each rule and the place
+  that shows it. A row with older numbers names the commit they were counted at.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
@@ -4927,7 +4954,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). Places departing is the number of places under **Where**, and of the places a row counts without saying where, so a departure you rule out is in none of the numbers here, in the PDF or in the machine files. |
 | **Dependencies** | The dependency audit. **Decision so far** shows what you decided about an advisory; one you accepted as a risk stays here, on no list of first tasks and on no ticket. |
-| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
+| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". "Nothing to report, not counted as clean" means that the rule was looked at everywhere, no problem was found and still nobody can say that the code keeps it; the line below says why. A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
 | **Framework items** | Only when a problem relates to a published framework item: one row for each such item, with how many problems relate to it and their Row ids. A very long list is cut: the cell shows the first ids, says how many more there are and names `json/inspection.json`, which lists every one. A problem counts once and a ruled-out problem does not count; an item no problem relates to is not listed. The disclaimer and the limits note sit above the header, and the PDF's executive summary adds one sentence for each framework ("Findings in this inspection relate to 3 items of the EU AI Act."). |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. "No single way" means that the code of the service does it in several ways and none was chosen: no place has a problem, and it is not clean. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
@@ -5126,15 +5153,15 @@ release gate refused the export; decide the held rows in the app, then export th
 client package was already released from. It takes the newest run below them. When every run with
 work left is one of those, it says so and names each run and what to do instead.
 
-A resume first prints what remains and what it should cost (only the remaining work, as an upper
-estimate), then sends only the model calls that were not stored as good and builds the report and
+A resume first prints what remains and what it should cost (only the remaining work, as an
+estimate that the work can go over), then sends only the model calls that were not stored as good and builds the report and
 the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
 a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
 the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
 again; 2 to run". Only finished pieces count. A piece the model refused (or one that stopped in a
 way that repeats) runs again as two halves. A finished half counts as half a piece ("1.5
 piece(s) stored"). Work that nothing prices is named after "not priced:" and the figure then reads "at
-least" (or "not known"); only a resume with no model work left reads "up to $0.00". An estimate that
+least" (or "not known"); only a resume with no model work left reads "$0.00". An estimate that
 is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
 The run stops if it reaches your spend limit." The limit is checked before every model call of the
 resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored

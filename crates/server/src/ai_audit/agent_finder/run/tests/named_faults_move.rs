@@ -6,7 +6,9 @@ use super::named_faults_beside_a_default::{
     after_ruling, cites, corpus_with, rule_of, the_rule, told, NAMES, OTHER, TITLE,
 };
 use super::*;
-use crate::ai_audit::agent_finder::reply::FINDER_NAMED_FAULT_CAPTURE;
+use crate::ai_audit::agent_finder::reply::{
+    FINDER_NAMED_FAULT_CAPTURE, FINDER_RULE_BY_ITSELF_CAPTURE,
+};
 use crate::onboard::Finding;
 use camerata_api_types::audit::RuleConvention;
 use camerata_rules::Rule;
@@ -96,6 +98,15 @@ fn of_the_problem(
     own
 }
 
+/// The rule that each row of the problem would stand under without the statement, as the rows note it
+/// for a later rescan.
+fn by_itself(rows: &[Finding]) -> Vec<Option<&str>> {
+    let own = rows.iter().filter(|f| f.detail.starts_with(TITLE));
+    own.map(|f| f.captures.get(FINDER_RULE_BY_ITSELF_CAPTURE))
+        .map(|note| note.map(String::as_str))
+        .collect()
+}
+
 fn marked(rows: &[Finding]) -> Vec<usize> {
     let mut lines: Vec<usize> = rows
         .iter()
@@ -125,6 +136,7 @@ async fn a_problem_that_the_statement_moved_does_not_speak_for_the_whole_app() {
             let seen = ways(&[], wrong, &[]);
             let (rows, _, corpus) = review(further, c, first(), seen).await;
             assert_eq!(for_the_app(&rows), expect, "{further:?}, {said:?}");
+            assert_eq!(by_itself(&rows), vec![Some(RULE); 1 + further.len()]);
             let main = of_the_problem(&rows, &corpus).remove(0);
             let (rule, severity) = match said {
                 Some(_) => (SECOND, "critical"),
@@ -147,6 +159,7 @@ async fn a_problem_that_stood_there_anyway_still_speaks_for_the_whole_app() {
         assert_eq!(for_the_app(&rows), Vec::<&str>::new());
         let expect = vec![(SECOND.to_string(), 2, "critical".to_string())];
         assert_eq!(of_the_problem(&rows, &corpus), expect);
+        assert_eq!(by_itself(&rows), [None], "cited to one rule, nothing moved");
     }
 }
 
@@ -172,6 +185,7 @@ async fn a_problem_that_the_statement_kept_leaves_the_row_for_the_whole_app() {
         let main = of_the_problem(&rows, &corpus).remove(0);
         assert_eq!(main, (rule.to_string(), 2, "critical".to_string()));
         assert_eq!(for_the_app(&rows), expect, "{rule}, {further:?}");
+        assert_eq!(by_itself(&rows), vec![Some(SECOND); 1 + further.len()]);
     }
 }
 

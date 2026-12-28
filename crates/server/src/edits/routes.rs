@@ -519,18 +519,10 @@ fn split_carries_live_node_decision(state: &AppState, id: &str, edit: &Edit) -> 
     let Some(tree) = reviewed.report().tree.as_ref() else {
         return false;
     };
-    let Some(rule_node) = tree
-        .nodes
-        .iter()
-        .find(|n| {
-            n.level == crate::review_tree::NodeLevel::Subgroup
-                && n.members.iter().any(|m| m == &edit.key)
-        })
-        .and_then(|n| n.parent.as_deref())
-    else {
+    use crate::report_export::overlay::splits::split_group_of;
+    let Some(node_id) = split_group_of(tree, &edit.key, &edit.new) else {
         return false;
     };
-    let node_id = crate::report_export::overlay::split_subgroup_id(rule_node, &edit.new);
     state
         .decisions
         .active(id)
