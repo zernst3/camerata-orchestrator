@@ -105,7 +105,7 @@ All of these need the owner's yes. "New" means that nothing stood there. Names, 
 | 13 | General advice, no fix for this code | (empty) | What to do holds the general advice: no fix was written for this code. | No empty cell |
 | 14 | Each of the three things | New | Why it stands here: its severity is critical and, as the code reads, nobody has to sign in to use it. | The order explains itself |
 | 15 | Under the three things | New | The Fix plan also puts 2 dependency upgrades this early. Dependencies lists them. | The order leaves nothing out silently |
-| 16 | Ticket, Start here | New | Needs client confirmation: the reviewer proposes to accept this risk in 1 of 3 problems. Until you confirm that, the work stays open. | An unconfirmed risk is open |
+| 16 | Ticket | New | Needs client confirmation: the reviewer proposes to accept this risk in 1 of 3 problems. Until you confirm that, the work stays open. | An unconfirmed risk is open |
 | 16a | PDF, before the most serious problems, and Start here | New | Needs client confirmation: 1 problem. The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket. | The same |
 | 17 | Glossary, Needs client confirmation | New | The reviewer proposes to accept the risk, and you have not confirmed that yet. Until you do, the problem is open: it counts as open and stays in its fix and its ticket. How many there are is on Start here. | The same |
 | 18 | Conventions, status | Followed consistently, no exceptions found | Followed, with the exceptions listed on the Departures sheet | Only where a place departs |

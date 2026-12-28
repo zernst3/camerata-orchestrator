@@ -144,10 +144,18 @@ async fn the_guidance_a_saved_inspection_copied_is_printed_as_it_is_now() {
     report.findings[1]
         .captures
         .insert(FIX_SOURCE_CAPTURE.to_string(), STANDARD_FIX.to_string());
-    let (entries, json) = written_with_the_library(report, &HashMap::new()).await;
+    let (entries, json) = written_with_the_library(report.clone(), &HashMap::new()).await;
     for (file, text) in every_text(&entries, &json) {
         assert!(!text.contains("the affected resource"), "{file}: {text}");
     }
+    // The gate holds a row to the fix written for it, and nobody wrote this one for the row.
+    let refused = |report: ScanReport| {
+        let own = fix_heading::own_fixes(&report.seal());
+        fix_heading::problems(&entries, &json, &own).len()
+    };
+    assert_eq!(refused(report.clone()), 0);
+    report.findings[1].captures.remove(FIX_SOURCE_CAPTURE);
+    assert_ne!(refused(report), 0, "anti-vacuity: a fix of its own is held");
 }
 
 /// A gap in a text the engine did not write is named, with its file and place and what to do, and
@@ -165,7 +173,7 @@ async fn a_gap_that_is_left_is_named_and_stops_nothing() {
         .collect();
     let ticket = found
         .iter()
-        .find(|p| p.file.ends_with("tickets.csv"))
+        .find(|p| p.file == camerata_api_types::package_paths::TICKETS_CSV)
         .expect("the ticket file");
     assert!(ticket.location.starts_with("row "), "{ticket:?}");
     assert!(

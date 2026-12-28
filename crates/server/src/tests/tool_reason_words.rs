@@ -377,7 +377,8 @@ fn the_heading_does_not_say_that_nothing_ran() {
         template
             .matches("Not checked in full in this inspection")
             .count(),
-        2
+        1,
+        "the lines of the tools stand once, at the back"
     );
 }
 

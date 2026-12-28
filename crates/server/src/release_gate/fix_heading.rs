@@ -24,7 +24,7 @@ use super::counts_check::{array_of, column_of, problem, text};
 use super::reading::{count, json_of, Rows, Work};
 use super::Problem;
 use crate::onboard::ScanReport;
-use crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE;
+use crate::report_export::heading_fix::{is_copied_guidance, WRITTEN_FOR_CAPTURE};
 use crate::report_export::AuditReportJson;
 use crate::xlsx_export::vocabulary as v;
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
@@ -73,16 +73,16 @@ pub struct OwnFix {
 }
 
 /// The rows of `report` (its reviewed rows, so a reviewer's own text is the row's), each with the
-/// fix written for it. A text copied from another place's row was not written for this one.
+/// fix written for it. A text copied from another place's row was not written for this one, and
+/// neither was a copy of the rule's guidance: the export prints that guidance as it is now.
 pub(super) fn own_fixes(report: &ScanReport) -> Vec<OwnFix> {
     crate::report_export::sanitize_report_findings(report)
         .findings
         .iter()
         .map(|f| {
-            let written = f
-                .fix_specific
-                .as_deref()
-                .filter(|_| !f.captures.contains_key(WRITTEN_FOR_CAPTURE));
+            let written = f.fix_specific.as_deref().filter(|_| {
+                !f.captures.contains_key(WRITTEN_FOR_CAPTURE) && !is_copied_guidance(f)
+            });
             OwnFix {
                 site_id: crate::report_export::site_id(&f.site_key),
                 repo: f.repo.clone(),
