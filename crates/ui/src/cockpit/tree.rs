@@ -1513,12 +1513,14 @@ pub(crate) fn TreeHost(
         }
     });
     // Back from another screen with a row in hand: the keyboard is on that row again.
+    use super::top_bar::Opened;
     let just_opened = try_use_context::<super::top_bar::JustOpened>();
     use_effect(move || {
-        let Some(mut opened) = just_opened.filter(|o| has_rows() && *o.0.peek()) else {
+        let Some(mut opened) = just_opened.filter(|o| has_rows() && *o.0.peek() == Opened::Console)
+        else {
             return;
         };
-        opened.0.set(false);
+        opened.0.set(Opened::Seen);
         if state.peek().cursor.is_some() {
             super::viewer::focus_when_nothing_has_it(TREE_REGION_ID);
         }

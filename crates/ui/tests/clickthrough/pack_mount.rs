@@ -2,9 +2,10 @@
 //! pack's client project with its nav and serves nothing the default build does not. The hook
 //! advances the sample by a client's commit and checks it again, with no model asked.
 //!
-//! What the Agent Pack screen adds (#765): the `Agent Pack` tab after `Rules` in [`PACK_NAV`], an
-//! `AGENT_PACK` [`Screen`](super::support::Screen) beside it and the Tools table's rows asserted
-//! in [`the_pack_mount_lists_the_nav_tabs_on_the_seeded_client_project`] once the tab opens it.
+//! What the Agent Pack screen adds (#765): the menu entry `Agent Pack` after `Rules` in
+//! [`PACK_NAV`], an `AGENT_PACK` [`Screen`](super::support::Screen) beside it and the Tools
+//! table's rows asserted in [`the_pack_mount_lists_its_consoles_on_the_seeded_client_project`]
+//! once the entry opens it.
 
 use super::pack::{PROJECT, SAMPLE_REPO};
 use super::support::{get_status, js_str, Seed, Stack, INSPECTION};
@@ -33,7 +34,7 @@ const NOT_SERVED: &[&str] = &[
 ];
 
 #[test]
-fn the_pack_mount_lists_the_nav_tabs_on_the_seeded_client_project() {
+fn the_pack_mount_lists_its_consoles_on_the_seeded_client_project() {
     let stack = Stack::open_app(Seed::Pack);
     stack.wait_text(".pg-card-name", PROJECT);
     stack.open_project(PROJECT, &INSPECTION);

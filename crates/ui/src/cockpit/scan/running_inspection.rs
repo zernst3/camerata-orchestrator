@@ -98,6 +98,35 @@ pub(in crate::cockpit) fn StartingInspection() -> Element {
     }
 }
 
+/// The part of the page that says what the inspection does. The run chip leads here and gives it the
+/// keyboard. `last`: no other such place takes over from this one once the results are read.
+#[component]
+pub(in crate::cockpit) fn RunStatusPlace(last: bool, children: Element) -> Element {
+    use crate::cockpit::top_bar::{JustOpened, Opened};
+    let opened = try_use_context::<JustOpened>();
+    use_effect(move || {
+        if let Some(mut opened) = opened.filter(|o| *o.0.read() == Opened::AtStatus) {
+            if last {
+                opened.0.set(Opened::Seen);
+            }
+            crate::cockpit::viewer::focus_element(RUN_STATUS);
+        }
+    });
+    rsx! {
+        div {
+            id: RUN_STATUS,
+            class: "run-status-place",
+            role: "group",
+            tabindex: "-1",
+            "aria-label": "Status of the inspection",
+            {children}
+        }
+    }
+}
+
+/// The name of the Status overlay to come (`InspectionOverlay::Status`), which takes this place.
+pub(in crate::cockpit) const RUN_STATUS: &str = "run-status";
+
 /// **Stop inspection** for `job`, and beside it why the last press did not stop it.
 #[component]
 pub(super) fn StopInspection(job: AuditJob, #[props(default)] stalled: bool) -> Element {

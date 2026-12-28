@@ -365,5 +365,8 @@ mod job_of_project_tests;
 #[path = "scan/review_session_tests.rs"]
 mod review_session_tests;
 #[cfg(test)]
+#[path = "scan/run_chip_tests.rs"]
+mod run_chip_tests;
+#[cfg(test)]
 #[path = "scan/run_session_tests.rs"]
 mod run_session_tests;

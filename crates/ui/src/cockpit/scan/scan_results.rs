@@ -1183,6 +1183,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
         ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
     };
+    let running = rsx! {
+        RunStatusPlace { last: true, {running} }
+    };
     // Results that were here before are still known, and the store takes what is decided on them.
     // Only the draft waits: it is read, and what changed in it taken over, before it is saved.
     let draft_line = draft_waits().map(|why| rsx! { DraftWaits { why } });

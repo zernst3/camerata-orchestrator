@@ -16916,6 +16916,19 @@ The handler is on the menu's own element and cancels the browser's default, so E
 - After a move the keyboard has to be somewhere: `focus_when_nothing_has_it` gives it to the page
   (`#console-page`) and the table takes it when a row is in hand.
 
+**The run chip** (`cockpit/run_chip.rs`, #1514, plan story C4). `RunChip` is in the `TopBar`, and
+`RunChips` in the nav of Projects has one for every project of the window with a run, the project's
+name before it. The words come from `inspection_strip::session_chip(&Session)`: `RunSession::session`
+gives the facts, and `Run::from_session` turns them into the same `Run` the strip will show. A stop at
+the spend limit beats everything until it is approved or left (`ApproveStep::Left`), and a server that
+does not answer is neither "starting" nor "failed". There is one poll for a run: the loop of
+`RunSession::follow`. Only a job that no results follow yet is asked for by the chip itself, and it
+only reads, so the report still goes to the results of its project.
+A press is `NavHere::open_status`: the Inspection opens and `Opened::AtStatus` tells `RunStatusPlace`
+(`#run-status`, around what the run does) to take the keyboard. From Projects the project is made the
+active one first and `OpenAt` opens it at the Inspection instead of its menu. The Status overlay (D2)
+takes the place of `RunStatusPlace`.
+
 **A folder that is not linked closes nothing** (owner's decision of December 26, 2026). There is no
 notice in place of a console any more, and the window to link a repository opens only by **Link repo**.
 `ScanBlock` (`crates/ui-core/src/readiness.rs`) names the repositories whose source was deleted and

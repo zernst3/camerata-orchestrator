@@ -707,18 +707,32 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 }
                 // The results follow the newest inspection of their project. Every other one is
                 // followed here.
-                for job in jobs.all() {
-                    if !results_shown || Some(&job) != job_here().as_ref() {
-                        RunningInspection {
-                            key: "{job.project} {job.id}",
-                            elsewhere: project.read().as_ref().is_some_and(|open| *open != job.project),
-                            job,
-                            on_over: move |job| ended.write().push(job),
+                {
+                    let beside: Vec<AuditJob> = jobs
+                        .all()
+                        .into_iter()
+                        .filter(|job| !results_shown || Some(job) != job_here().as_ref())
+                        .collect();
+                    let starts = !results_shown && jobs.is_starting(project.read().as_deref());
+                    let lines = rsx! {
+                        for job in beside.iter().cloned() {
+                            RunningInspection {
+                                key: "{job.project} {job.id}",
+                                elsewhere: project.read().as_ref().is_some_and(|open| *open != job.project),
+                                job,
+                                on_over: move |job| ended.write().push(job),
+                            }
                         }
+                        if starts {
+                            StartingInspection {}
+                        }
+                    };
+                    // The results have a place of their own for what the run does.
+                    if !results_shown && (starts || !beside.is_empty()) {
+                        rsx! { RunStatusPlace { last: false, {lines} } }
+                    } else {
+                        lines
                     }
-                }
-                if !results_shown && jobs.is_starting(project.read().as_deref()) {
-                    StartingInspection {}
                 }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}

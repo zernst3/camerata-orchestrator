@@ -8,6 +8,7 @@
 use super::*;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
 use camerata_ui_core::app_nav::ProjectId;
+use camerata_ui_core::inspection_strip::Session;
 use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -50,6 +51,11 @@ impl<T: KeptAbove> Sessions<T> {
         kept.entry(project.clone())
             .or_insert_with(|| T::new_in(self.scope))
             .clone()
+    }
+
+    /// The projects something is kept of.
+    pub(crate) fn projects(&self) -> Vec<ProjectId> {
+        self.kept.borrow().keys().cloned().collect()
     }
 
     /// What is kept of `project`, when anything is.
@@ -146,6 +152,24 @@ impl RunSession {
     pub(crate) fn start_anew(&self) {
         let mut this = *self;
         this.over.set(None);
+    }
+
+    /// What there is to say about the run. `starting`: another one waits for its answer. Reads the
+    /// signals, so who draws it is drawn again with every change.
+    pub(in crate::cockpit) fn session(&self, starting: bool) -> Session {
+        let parts = *self.progress.read();
+        let running = *self.auditing.read();
+        let failed = self.failed.read().clone();
+        Session {
+            // The press marks it as running before the server has answered.
+            starting,
+            running,
+            parts: parts.map(|(done, total, ..)| (done, total)),
+            out_of_reach: failed.as_deref() == Some(LOST_CONTACT_MESSAGE),
+            checkpoint: self.checkpoint.read().clone(),
+            left_at_limit: *self.approval.read() == ApproveStep::Left,
+            failed,
+        }
     }
 
     /// Clear what the last run left, for one that starts now.

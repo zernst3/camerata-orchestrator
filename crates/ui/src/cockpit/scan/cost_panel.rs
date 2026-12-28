@@ -9,6 +9,9 @@ use camerata_api_types::cost_checkpoint::CostCheckpoint;
 /// The stage name a group review pause carries (the engine's `STAGE_GROUP_REVIEW`).
 const GROUP_REVIEW_STAGE: &str = "group review";
 
+/// The mark of **Stop here**.
+pub(super) const STOP_HERE: &str = "cost-stop-here";
+
 /// Where the approval stands. The run resumes only from `Confirm`, after two clicks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::cockpit) enum ApproveStep {
@@ -186,6 +189,7 @@ pub(in crate::cockpit) fn CostCheckpointPanel(
                             }
                             button {
                                 class: "btn-secondary cost-stop",
+                                "data-control": STOP_HERE,
                                 r#type: "button",
                                 onclick: move |_| {
                                     if let Some(handler) = on_stop {

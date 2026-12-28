@@ -48,7 +48,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
 
-use support::{get_json, Seed, Stack, INSPECTION};
+use support::{get_json, js_str, Seed, Stack, INSPECTION, RULES};
 
 /// The watcher: on every change to the page, it notes each deterministic row (name, state words,
 /// reason, `data-status`), the panel's count line and whether the stall warning shows.
@@ -229,6 +229,61 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
     assert!(
         !nav.contains("$0.00"),
         "the usage meter shows what the run spent: {nav}"
+    );
+}
+
+/// #1514: the run chip is on every screen of the project and on Projects while the run goes on, says
+/// the same numbers as the Inspection, leads back to what the run does and goes when it has ended.
+/// Going through the menu meanwhile (#1253) stops nothing.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_run_chip_is_on_every_screen_and_leads_back_to_the_run() {
+    const CHIP: &str = "[data-control='run-status-chip']";
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
+    let held = stack.app_server().finder_gate.hold();
+    stack.press_start();
+    stack.wait_for(
+        "the parts of the AI review",
+        "/^0\\/[1-9][0-9]* passes/.test(T.text('.job-progress-label').trim())",
+    );
+    let label = stack.text(".job-progress-label");
+    let parts = label.trim().trim_start_matches("0/");
+    let parts = parts.split(' ').next().unwrap_or_default();
+    let word = if parts == "1" { "part" } else { "parts" };
+    let says = format!("Inspection running: 0 of {parts} {word}");
+    let chip_says = |words: &str| {
+        let expr = format!("T.text({}).trim()", js_str(CHIP));
+        stack.wait_reads("the run chip", &expr, words);
+    };
+
+    chip_says(&says);
+    stack.go_to_menu();
+    chip_says(&says);
+    stack.open_screen_meanwhile(&RULES);
+    chip_says(&says);
+    stack.go_to_projects_meanwhile();
+    chip_says(&format!("Acme Portal: {says}"));
+    stack.click(CHIP, "");
+    stack.wait_for_screen(&INSPECTION);
+    stack.wait_reads("the keyboard", "document.activeElement?.id", "run-status");
+    stack.wait_text("[data-control='stop-inspection']", "Stop inspection");
+    chip_says(&says);
+
+    stack.go_to_menu();
+    drop(held);
+    stack.wait_for(
+        "the chip to go with the end of the run",
+        &format!("T.count({}) === 0", js_str(CHIP)),
+    );
+    stack.open_screen(&INSPECTION);
+    stack.wait_for(
+        "the run's actual cost on the results",
+        "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+         e.textContent.trim() === 'Actual cost')",
     );
 }
 

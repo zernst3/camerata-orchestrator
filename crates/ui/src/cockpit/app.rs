@@ -111,7 +111,10 @@ pub fn CockpitShell() -> Element {
     use_context_provider(crate::cockpit::one_table::KeptTables::default);
     use_context_provider(|| super::projects_home::ProjectSearch(Signal::new(String::new())));
     use_context_provider(|| ComingBack(Signal::new(None)));
-    use_context_provider(|| super::top_bar::JustOpened(Signal::new(false)));
+    use_context_provider(|| {
+        super::top_bar::JustOpened(Signal::new(super::top_bar::Opened::default()))
+    });
+    use_context_provider(|| super::top_bar::OpenAt(Signal::new(None)));
     super::esc::provide_esc_layers();
     use_context_provider(|| PickedRepos(Signal::new(PickedList::default())));
     // The exports go on too, and the texts typed for the next package stay.
@@ -329,7 +332,12 @@ pub(super) const CONSOLE_PAGE: &str = "console-page";
 pub fn CockpitApp() -> Element {
     // Which cockpit view (control surface vs routines). Declared first so all hooks
     // below run unconditionally in a stable order regardless of the view.
-    let view = use_signal(|| CockpitView::Menu);
+    // A press on the run chip of Projects opens a project at its Inspection.
+    let open_at = try_use_context::<super::top_bar::OpenAt>();
+    let view = use_signal(|| {
+        let asked = open_at.and_then(|at| at.0.write_unchecked().take());
+        asked.unwrap_or(CockpitView::Menu)
+    });
     // Shared so a child (e.g. ScanResults' "Complete onboarding") can switch the tab.
     use_context_provider(|| view);
     let mut active_proj = use_resource(fetch_active_project);

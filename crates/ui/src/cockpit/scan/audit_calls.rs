@@ -1392,7 +1392,7 @@ pub(in crate::cockpit) async fn poll_job(job: AuditJob, jobs: AuditJobs, run: Ru
 pub(in crate::cockpit) const JOB_GONE_MESSAGE: &str = "The scan is no longer running: the server was restarted and lost the job. It is saved. Open it from the saved inspections and use Run what remains.";
 
 /// After how many polls in a row without an answer the screen says so.
-pub(super) const LOST_AFTER: u32 = 3;
+pub(in crate::cockpit) const LOST_AFTER: u32 = 3;
 
 /// What the screen says when the scan's status cannot be read [`LOST_AFTER`] times in a row. The
 /// scan is saved and may still be running on the server, so it must not be started again.

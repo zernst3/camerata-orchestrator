@@ -19,10 +19,25 @@ pub(super) const CRUMB_PROJECT: &str = "crumb-project";
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ComingBack(pub Signal<Option<Landing>>);
 
-/// A console was opened from the menu and has not been asked yet who gets the keyboard: the table
-/// takes it when it comes back with a row in hand.
+/// What a console that was just opened gives the keyboard to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Opened {
+    /// It was given already, or no console is on.
+    #[default]
+    Seen,
+    /// From the menu: the table takes it when it comes back with a row in hand.
+    Console,
+    /// By the run chip: what the inspection does ([`super::scan::RunStatusPlace`]).
+    AtStatus,
+}
+
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct JustOpened(pub Signal<bool>);
+pub(crate) struct JustOpened(pub Signal<Opened>);
+
+/// The console the next project opens at, asked for on Projects by the run chip. The menu when
+/// nothing is.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct OpenAt(pub Signal<Option<CockpitView>>);
 
 /// The open project, once the server has said which one it is.
 #[derive(Clone, PartialEq, Default)]
@@ -120,7 +135,12 @@ impl NavHere {
             back.0.set(to.focus);
         }
         if let Some(mut opened) = self.opened {
-            opened.0.set(matches!(to.nav.place(), Place::Console(..)));
+            let console = matches!(to.nav.place(), Place::Console(..));
+            opened.0.set(if console {
+                Opened::Console
+            } else {
+                Opened::Seen
+            });
         }
         match to.nav.place() {
             Place::Projects | Place::Home(_) => screen.set(CockpitScreen::Projects),
@@ -149,6 +169,16 @@ impl NavHere {
 
     pub(super) fn open(self, entry: MenuEntry) {
         self.go(self.place().open_entry(entry, &menu_lines()));
+    }
+
+    /// The Inspection, at what its run does.
+    pub(super) fn open_status(self) {
+        if self.slug() != MenuEntry::Inspection.slug() {
+            self.open(MenuEntry::Inspection);
+        }
+        if let Some(mut opened) = self.opened {
+            opened.0.set(Opened::AtStatus);
+        }
     }
 
     fn breadcrumb(self) -> Vec<Crumb> {
@@ -188,7 +218,17 @@ pub(super) fn TopBar(nav: NavHere) -> Element {
                     CrumbPart { nav, crumb }
                 }
             }
-            UsageMeter {}
+            div { class: "top-bar-end",
+                // A key counts only in a list, and the project is known after the bar is drawn.
+                for project in [nav.project.read().id.clone()] {
+                    super::run_chip::RunChip {
+                        key: "{project}",
+                        project,
+                        on_press: move |()| nav.open_status(),
+                    }
+                }
+                UsageMeter {}
+            }
         }
     }
 }

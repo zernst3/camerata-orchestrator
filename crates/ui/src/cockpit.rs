@@ -66,6 +66,7 @@ pub mod live_run;
 #[cfg(feature = "liveview-review")]
 #[path = "liveview.rs"]
 pub(crate) mod liveview;
+pub(crate) mod nav_page;
 mod old_screens;
 pub(crate) mod one_table;
 mod outside_runs;
@@ -116,6 +117,7 @@ mod project_editors;
 mod project_menu;
 mod project_views;
 mod projects_home;
+mod run_chip;
 mod runs;
 mod settings;
 mod settings_view;

@@ -144,13 +144,11 @@ fn back_and_the_breadcrumb_keep_half_a_reason() {
     stack.go_to_menu();
     stack.press_back();
     stack.wait_for_screen(&PROJECTS_HOME);
-    stack.open_project("Acme Portal", &INSPECTION);
-    stack.open_inspection(InspectionPlace::ReviewFindings);
+    reach(&stack);
     as_before(&stack, &before, "Back to Projects");
 
     stack.go_to_projects();
-    stack.open_project("Acme Portal", &INSPECTION);
-    stack.open_inspection(InspectionPlace::ReviewFindings);
+    reach(&stack);
     as_before(&stack, &before, "the breadcrumb to Projects");
     stack.assert_no_model_calls();
 }
@@ -180,6 +178,9 @@ fn esc_goes_up_and_enter_comes_back_to_the_row() {
     // On Projects there is nothing above.
     stack.key("Escape");
 
+    // Its saved draft asks first; Enter goes on with it.
+    stack.key("Enter");
+    stack.wait_reads("the answer", focused, "Continue where you left off");
     stack.key("Enter");
     stack.wait_for_menu();
     stack.wait_reads("the first entry", focused, INSPECTION.tab);

@@ -10,6 +10,9 @@ use camerata_ui_core::project_search;
 /// The `data-control` mark of the Create App name box, which the click test types into.
 pub(super) const MARK_CREATE_APP_NAME: &str = "create-app-name";
 
+/// The id of **Continue where you left off**, which has the keyboard when its window opens.
+pub(super) const CONTINUE_PROJECT: &str = "continue-project";
+
 /// The id of the button that opens the project `id`.
 pub(super) fn open_button_id(id: &str) -> String {
     format!("open-project-{id}")
@@ -330,7 +333,10 @@ pub(super) fn HomeNav(home_view: Signal<HomeView>) -> Element {
                 onclick: move |_| hv.set(HomeView::Settings),
                 "Settings"
             }
-            UsageMeter {}
+            div { class: "top-bar-end",
+                super::run_chip::RunChips {}
+                UsageMeter {}
+            }
         }
     }
 }
@@ -549,6 +555,7 @@ pub(super) fn ProjectsHome() -> Element {
                 let continue_mark = "continue-onboarding";
                 let start_over_mark = "start-over";
                 let (folder, kept_above) = (folder.clone(), kept_above.clone());
+                let back_to = open_button_id(&project);
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -557,6 +564,7 @@ pub(super) fn ProjectsHome() -> Element {
                             // Neither answer: the project stays closed and its draft as it was.
                             start_over_armed.set(false);
                             resume_prompt.set(None);
+                            super::viewer::focus_element(&back_to);
                         },
                     }
                     div { class: "rule-modal-head",
@@ -591,8 +599,11 @@ pub(super) fn ProjectsHome() -> Element {
                             if start_over_armed() { {project_inspection::SET_UP_ANEW_CONFIRM} } else { {project_inspection::SET_UP_ANEW} }
                         }
                         button {
+                            id: CONTINUE_PROJECT,
                             class: "btn-run",
                             "data-test": continue_mark,
+                            // The keyboard was on **Open** under this window.
+                            onmounted: move |_| super::viewer::focus_element(CONTINUE_PROJECT),
                             onclick: move |_| {
                                 // Keep the draft; OnboardView restores it when opened.
                                 resume_prompt.set(None);

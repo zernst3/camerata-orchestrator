@@ -164,6 +164,12 @@ impl AuditJobs {
         self.kept.read().clone()
     }
 
+    /// The projects with a job or with a start that waits for its answer.
+    pub(crate) fn projects(&self) -> Vec<String> {
+        let jobs = self.kept.read().iter().map(|j| j.project.clone()).collect();
+        [jobs, self.starting.read().clone()].concat()
+    }
+
     /// The newest job of `project`; of any project while it is not known which one is open.
     pub(crate) fn of(&self, project: Option<&str>) -> Option<AuditJob> {
         let of = |job: &&AuditJob| project.is_none_or(|project| project == job.project);

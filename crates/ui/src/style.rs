@@ -1960,6 +1960,18 @@ html, body {
 .top-bar-here { color: var(--ink); font-weight: 700; }
 .top-bar-slash { flex: none; color: var(--ink-faint); }
 
+/* The right end of the bar: the run chip (#1514) and the usage meter. */
+.top-bar-end { display: flex; align-items: center; gap: 10px; flex: none; margin-left: auto; max-width: 60%; min-width: 0; }
+.run-chip-place { min-width: 0; }
+.run-chip {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink);
+  padding: 4px 11px; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.run-chip:hover, .run-chip:focus-visible { border-color: var(--accent); }
+.run-chip-waits { border-color: var(--accent); }
+.run-status-place:focus { outline: none; }
+
 /* The project menu: one column of large buttons. */
 .project-menu {
   width: 480px; max-width: 92%; margin: 0 auto; padding: min(7vh, 60px) 0 24px;

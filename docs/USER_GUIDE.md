@@ -524,6 +524,11 @@ typed reason are there when you come back. **Esc** does what Back does when noth
 a window, a prompt or a menu open it closes only the one you opened last, one per press. While you
 type in a field Esc stays in that field.
 
+While an inspection runs, the bar says so on every screen: *Inspection running: 14 of 40 parts*. It
+also says *Paused at the spend limit* until you approve more or press **Stop here**, and *Inspection
+failed* until the next one starts. Press it to go to the part of the Inspection that says what the run
+does, with **Stop inspection**. On Projects it names the project and opens it.
+
 Before any project is open, the Projects home has its own small nav:
 **Projects · Docs · Settings**. The projects list says how many projects there are and can be
 searched by name: type a part of the name into **Search projects**. The text stays while you open a

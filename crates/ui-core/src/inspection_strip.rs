@@ -13,9 +13,11 @@ use crate::source::format_date;
 use crate::tree::thousands;
 
 mod from_server;
+mod from_session;
 mod notices;
 
 pub use from_server::ServerRun;
+pub use from_session::{session_chip, Session};
 pub use notices::{in_order, notice_line, Notice, NoticeLine, RunNotice};
 
 /// How far a run is.

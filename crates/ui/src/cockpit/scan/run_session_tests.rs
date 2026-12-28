@@ -38,7 +38,7 @@ async fn asked_again(screen: &mut Screen, own: &Camerata, more: usize) {
     screen.pump(50).await;
 }
 
-fn paused_at_its_limit() -> serde_json::Value {
+pub(super) fn paused_at_its_limit() -> serde_json::Value {
     json!({
         "approved_usd": 5.0, "spent_usd": 4.2, "projected_usd": 9.5, "pieces_done": 5,
         "pieces_left": 2, "stopped": true, "new_estimate_usd": 9.5, "difference_usd": 4.5,

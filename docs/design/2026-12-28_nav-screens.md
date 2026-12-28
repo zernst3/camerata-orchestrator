@@ -1,0 +1,106 @@
+# Navigation screens: what is built
+
+**Status:** in review. Branch `claude/nav-screens`.
+**Plan:** [navigation plan of December 25, 2026](2026-12-25_navigation-plan.md). The names B1 to C4 are its stories.
+**For:** the owner, the engineering manager and the reviewer.
+
+## In short
+
+- A project opens on its **menu**. The row of tabs is gone. **Back**, the breadcrumb and **Esc** go one level up.
+- Leaving a screen loses nothing. A running inspection goes on, and ticks, filters, open rows, the selected row and half a typed reason are there when you come back.
+- A chip in the bar says on every screen what an inspection does.
+- "Start over" is now **Set up a new inspection**, with the line "Your earlier inspections and decisions are kept." It does what it did.
+- The Inspection page itself still looks as before. The strip and the overlays are group D.
+
+## Built
+
+| Story | What you see | Main files |
+|---|---|---|
+| B1 | Nothing. The click-throughs reach every screen through shared helpers in `clickthrough/support.rs` | `crates/ui/tests/clickthrough/` |
+| B2 | A run is followed above the page, so its progress, a pause at the spend limit, a failure and the report are there after a look at another screen | `scan/run_session.rs` |
+| B3 | Ticks, picks, decisions, adopted conventions, staged options and the texts for the package stay | `scan/review_session.rs`, `kept_texts.rs` |
+| B4 | The table keeps search, filters, open groups, scroll and the selected row. Half a reason stays, for each place in the code | `one_table.rs`, `kept_texts.rs` |
+| C1 (#1252) | Projects can be searched by name and the list says how many there are | `projects_home.rs`, `project_search.rs` |
+| C2 (#1253, without #1180) | The project menu, Back, the breadcrumb and one frame for every screen. A folder that is not linked closes no screen | `project_menu.rs`, `top_bar.rs`, `app.rs` |
+| C3 | Esc closes what was opened last, then goes one level up. The keyboard is always somewhere useful | `esc.rs` |
+| C4 (#1514) | The run chip in the bar and on Projects | `run_chip.rs` |
+
+## Open
+
+- **D2 to D7, E1, E3, E4** were left out as asked.
+- **The line "at a glance" on the project menu.** It needs figures that no route gives in one answer yet.
+- **Reopening at the last place after a crash.** The logic is there (`AppNav::saved`, `AppNav::reopen`), nothing writes it down yet.
+- **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
+- **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
+
+## Choices
+
+Made without asking, each the careful way.
+
+**Leaving and coming back**
+
+- What is kept lives as long as the app window. After a restart the saved draft and the server have the decisions and ticks as before, and half a reason that was not stored is gone.
+- When the saved draft can't be read on the way back, the results stay on the screen with a line above them, and nothing is saved until it could be read. The first time they are not shown until then, as before.
+- The kept ticks are merged with what the Rules screen put into the saved draft meanwhile. Neither takes the other's.
+- **Set up a new inspection** drops the table's place, the ticks and the picked repositories, and cancels a save that still waits. Half typed reasons stay: they belong to a place in the code.
+- An earlier inspection lists the texts that were typed there and never stored, to copy.
+- The dialog for writing a convention into a repository and a prompt that still reads its rows ("Planning") are not kept.
+- An edit form of the side pane is kept with its table. Esc in it still cancels it, as before.
+
+**Menu and bar**
+
+- **Continue where you left off** and **Set up a new inspection** land on the menu, like every other way to open a project.
+- Routines has no entry. Its code stays until #288.
+- A repository that isn't linked holds the same actions as one whose source was deleted: starting an inspection, writing rules into the repository, everything in Governed Development that edits, builds, tests or ships the code, and publishing a design.
+- Picked repositories are kept for each project.
+
+**Esc**
+
+- Every text field and every list to pick from keeps Esc. An empty search box lets it through.
+- Esc on the question after **Open** ("Continue where you left off") closes it without an answer.
+- Esc over the Start panel's question about the spend limit does nothing. That file belongs to another branch.
+- In an earlier inspection Esc goes to the menu. The step back to the list comes with group D.
+- A press that is held down counts once, and two quick presses never skip a level.
+
+**Run chip**
+
+- On Projects each project with a run has a chip with its name.
+- **Stop here** at the spend limit takes the chip away: the pause was seen and answered.
+- "Inspection failed" stays until the next start, also for a start that was refused. The reason is one press away.
+- "Status open" is the part of today's page that says what the run does. The Status overlay (D2) takes its place.
+
+**Checks**
+
+- The server tests ran in batches, because all of them at once need more disk space than there was.
+- `scripts/test-cargo-disk-guard.sh` fails on Linux, also without this work: it calls `df -g`, which only macOS has.
+
+## What the row of tabs did, and which test covers it now
+
+| The row of tabs | Now | Test |
+|---|---|---|
+| Listed the consoles that are switched on, in their order | The menu does | `with_every_part_off_the_menu_is_exactly_version_one`, `with_every_part_on_the_menu_has_every_console`, `the_menu_lists_the_consoles_that_are_on_and_back_in_order` |
+| Opened the view of a tab | An entry does | `each_menu_item_opens_the_view_its_tab_opened` |
+| Led back to Projects | Back, the breadcrumb and Esc | `the_breadcrumb_goes_to_projects_and_to_the_menu` |
+| Carried the usage meter | The bar does | `the_usage_meter_shows_on_the_menu_and_on_a_console` |
+| Carried the marks of the walkthrough | The entries do | `the_tour_targets_sit_on_the_menu_items` |
+| Opened Inspection for a saved screen that is off | Same | `a_saved_screen_that_is_off_opens_inspection` |
+
+## Try by hand
+
+1. Open a project. The menu shows. Go through it with the arrow keys and Enter.
+2. In the Queue search for something, open a group, select a row and start to type a reason for **Ignored**. Go to Rules and back, then to Projects and back. Everything is as you left it.
+3. Press Esc a few times from there: the prompt closes, then the menu, then Projects. Press Enter twice: you are on the same row.
+4. Start a small inspection, open Settings and watch the chip. Press it.
+5. Untick a rule on the results, go to Rules at once and come back. The tick is still off.
+6. Open a project whose folder isn't linked. Read the results and export. Only starting an inspection is held, with the reason.
+7. On Projects, search by name.
+
+## Pictures
+
+The committed pictures are taken on macOS, and this work was done on Linux, so no picture is changed on this branch.
+
+New states, to approve on a Mac with `scripts/visual-approve.sh`:
+
+- `nav/project-menu`
+- `nav/console-breadcrumb`, with a long project name and the run chip
+
