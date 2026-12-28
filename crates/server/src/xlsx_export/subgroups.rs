@@ -143,6 +143,8 @@ pub(crate) struct SubgroupFacts {
     /// The Fix the sub-group is in.
     pub fix_id: String,
     pub label: String,
+    /// Whether a person wrote the label ([`ReviewedReport::is_named_by_a_person`]).
+    pub named_by_a_person: bool,
     pub cause: String,
     /// What the architect reads at the sub-group. Reviewer-only: no client file prints it.
     pub summary: String,
@@ -329,6 +331,7 @@ fn subgroup_facts_with(
                 .map(|d| **d)
                 .collect();
             let label = super::fix_lead::client_label(node);
+            let named_by_a_person = reviewed.is_named_by_a_person(&node.id, &node.label);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
             let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
             let why_business = client_text(
@@ -480,6 +483,7 @@ fn subgroup_facts_with(
                     id: node.id.clone(),
                     fix_id,
                     label,
+                    named_by_a_person,
                     cause: cause.text,
                     summary: summary.text,
                     why_business: why_business.text,
@@ -609,6 +613,7 @@ fn subgroup_facts_with(
                 } else {
                     label
                 },
+                named_by_a_person,
                 cause: own(cause.text),
                 summary: own(summary.text),
                 why_business: own(why_business.text),
@@ -772,6 +777,8 @@ pub(crate) struct FixFacts {
     pub members: Vec<String>,
     /// The primary member's label, cause and summary.
     pub label: String,
+    /// Whether a person wrote the label.
+    pub named_by_a_person: bool,
     pub cause: String,
     /// The primary's summary. Reviewer-only: no client file prints it.
     pub summary: String,
@@ -1173,6 +1180,7 @@ fn fold_fix(
         id: id.to_string(),
         members: members.iter().map(|m| m.id.clone()).collect(),
         label: primary.label.clone(),
+        named_by_a_person: primary.named_by_a_person,
         cause: primary.cause.clone(),
         summary: primary.summary.clone(),
         why_business: primary.why_business.clone(),
@@ -1543,6 +1551,8 @@ pub(crate) fn work_estimate<'a>(
 /// counted once. The top three reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PdfFixFacts {
+    /// Whether the Fix is under First in the plan.
+    pub first: bool,
     /// The rule ids the Fix closes, worst severity first.
     pub rules: Vec<String>,
     pub places: usize,
@@ -1762,6 +1772,8 @@ pub(crate) fn pdf_sections(
             (
                 g.id.clone(),
                 PdfFixFacts {
+                    first: rank(&g.id).is_some()
+                        && g.class == FixClass::Order(crate::review_tree::FixOrder::First),
                     rules: g.rules.iter().map(|r| r.rule_id.clone()).collect(),
                     places: g.to_do_places.len(),
                     effort: g.effort.clone(),
@@ -1848,6 +1860,7 @@ pub(crate) fn pdf_sections(
             rule_id: g.rule_id,
             rule_title: g.rule_title,
             label: g.label,
+            named_by_a_person: g.named_by_a_person,
             cause: g.cause,
             why_business: g.why_business,
             severity: g.severity,

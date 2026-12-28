@@ -6,7 +6,8 @@
 //!   that reported a problem,
 //! * a scorecard whose areas add up to another number than its total, with no word on why,
 //! * a dependency Fix that names one version and shows another in its example,
-//! * a first page and a README that say different things on who may see the package.
+//! * a first page and a README that say different things on who may share the package
+//!   and rely on it.
 //!
 //! Each is read from the files of the package, never from the code that wrote them.
 
@@ -35,7 +36,7 @@ pub(super) fn contradictions(entries: &Entries, report: &AuditReportJson) -> Vec
         conventions(xlsx),
         healthy_lines(xlsx, report),
         scorecard(xlsx),
-        upgrades(xlsx),
+        upgrades(xlsx, report),
     ] {
         match found {
             Ok(said) => out.extend(said.into_iter().map(|(at, what)| problem(&name, &at, what))),
@@ -46,21 +47,26 @@ pub(super) fn contradictions(entries: &Entries, report: &AuditReportJson) -> Vec
     out
 }
 
-/// The first page and the README give one answer to who may see the package.
+/// The first page and the README give one answer to who may share the package and rely on it. The
+/// names in it are the operator's, so the README is held to what the first page says and no name is
+/// read.
 fn sharing(entries: &Entries, report: &AuditReportJson) -> Option<Problem> {
-    use camerata_api_types::package_paths::{who_may_see_it, README_TXT};
+    use camerata_api_types::package_paths::{Sharing, README_TXT};
     let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let answer = one_line(&who_may_see_it(""));
     let readme = one_line(&String::from_utf8_lossy(entries.get(README_TXT)?));
     let note = one_line(&report.confidentiality.handling_note);
-    let (place, _) = [("PDF data, the first page", note), (README_TXT, readme)]
-        .into_iter()
-        .find(|(_, text)| !text.contains(&answer))?;
-    Some(problem(
-        place,
-        "who may see the package",
-        format!("it does not say {answer:?}, as the other does"),
-    ))
+    let terms = Sharing::new("", "").terms();
+    let begins = terms.split_once(". ").map_or("", |(first, _)| first);
+    let what = "who may share the package and rely on it";
+    let Some(at) = note.find(begins) else {
+        let said = format!("it does not say {begins:?}");
+        return Some(problem("PDF data, the first page", what, said));
+    };
+    let said = &note[at..];
+    (!readme.contains(said)).then(|| {
+        let missing = format!("it does not say {said:?}, as the first page does");
+        problem(README_TXT, what, missing)
+    })
 }
 
 type Said = Result<Vec<(String, String)>, String>;
@@ -160,7 +166,7 @@ fn healthy_lines(xlsx: &[u8], report: &AuditReportJson) -> Said {
     );
     Ok((report.whats_healthy.rules.iter())
         .flat_map(|rule| {
-            let beside = found.beside(&rule.rule_id, &rule.title);
+            let beside = found.beside(&rule.rule_id);
             beside
                 .into_iter()
                 .filter(|(id, _)| !rule.beside_line.contains(id))
@@ -209,12 +215,19 @@ fn scorecard(xlsx: &[u8]) -> Said {
     })
 }
 
-/// The version a dependency Fix has in its name is the one version of its other texts.
-fn upgrades(xlsx: &[u8]) -> Said {
+/// The version a dependency Fix has in its name is the one version of its other texts. Only names
+/// the engine wrote are read: a person may name an upgrade as they like.
+fn upgrades(xlsx: &[u8], report: &AuditReportJson) -> Said {
+    let named_by_the_engine: BTreeSet<&str> = report
+        .sub_group_patterns
+        .iter()
+        .filter(|p| p.is_dependency && !p.named_by_a_person)
+        .map(|p| p.group.as_str())
+        .collect();
     let headers = [v::H_FIX_ID, v::H_FIX, v::H_WHAT_TO_DO, v::H_GENERAL_ADVICE];
     Ok(sheet(xlsx, v::FIX_PLAN, &headers)?
         .iter()
-        .filter(|row| row[1].starts_with("Upgrade ") || row[1].starts_with("Add an override for "))
+        .filter(|row| named_by_the_engine.contains(row[0].as_str()))
         .filter_map(|row| {
             // A Fix that moves several packages has a version for each.
             let mut named = versions(&row[1]);

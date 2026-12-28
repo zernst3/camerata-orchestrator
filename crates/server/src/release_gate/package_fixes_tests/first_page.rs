@@ -8,11 +8,11 @@ use camerata_api_types::package_paths::README_TXT;
 fn exposed() -> ScanReport {
     report_of(vec![
         row(
-            "SUPABASE-RLS-ENABLED-1",
-            "supabase/a.sql",
+            "SUPABASE-AUTH-EDGE-JWT-1",
+            "supabase/functions/invoices/index.ts",
             3,
             "critical",
-            "The table invoices has no row level security",
+            "The function invoices checks no caller",
         ),
         row(
             "SEC-NO-HARDCODED-SECRETS-1",
@@ -46,7 +46,9 @@ fn the_summary_opens_with_how_serious_it_is_and_what_is_exposed() {
         "{opening}"
     );
     assert!(
-        opening.contains("nobody has to sign in to use 1 of the critical"),
+        opening.contains(
+            "1 of the critical and high severity problems can be used without signing in."
+        ),
         "{opening}"
     );
     assert!(
@@ -103,19 +105,64 @@ fn pictures_and_fonts_are_counted_in_the_pdf_and_named_in_the_workbook() {
     }
 }
 
+const NOT_TOO_WIDELY: &str = "It names the exact places of weaknesses, so we suggest sharing it \
+                              only with people you trust until they are fixed.";
+
 #[test]
 fn the_first_page_and_the_readme_say_the_same_on_sharing() {
     let (entries, mut json) = written(exposed(), &HashMap::new());
     let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let readme = one_line(&String::from_utf8_lossy(&entries[README_TXT]));
-    let same = "may show it to its own board, advisers and contractors and, under a \
-                confidentiality agreement, to a buyer or an investor. It names the exact places of \
-                weaknesses, so it isn't for publishing.";
-    assert!(readme.contains(same), "{readme}");
-    assert!(json.confidentiality.handling_note.contains(same));
-    assert!(!readme.contains("written for a board"), "{readme}");
+    let note = json.confidentiality.handling_note.clone();
+    let begins = "You may share this package as you see fit. ";
+    assert!(
+        readme.contains(&format!("{begins}{NOT_TOO_WIDELY}")),
+        "{readme}"
+    );
+    let (_, relies) = note.split_once(NOT_TOO_WIDELY).expect("the first page");
+    assert!(
+        relies.contains("accepts no responsibility to anybody else who relies on it."),
+        "{note}"
+    );
+    assert!(readme.contains(relies), "{readme}");
+    for text in [&readme, &note] {
+        assert!(!text.contains("consent") && !text.contains("forward"));
+    }
     agrees(&entries, &json);
     json.confidentiality.handling_note = "Please do not forward it.".to_string();
     let said = messages(&contradictions(&entries, &json));
-    assert!(said.contains("who may see the package"), "{said}");
+    assert!(said.contains("who may share the package"), "{said}");
+    json.confidentiality.handling_note =
+        note.replace("accepts no responsibility", "answers for it");
+    let said = messages(&contradictions(&entries, &json));
+    assert!(said.contains("who may share the package"), "{said}");
+}
+
+/// A name is the operator's to choose: whatever it holds, the two texts still agree.
+#[test]
+fn no_name_makes_the_first_page_and_the_readme_disagree() {
+    for (client, brand) in [
+        ("Müller & Söhne GmbH (\"M&S\") #1 *best*", "Cantus Works"),
+        (
+            "[Ex_ample] $5 \\ Co. \u{2014} 100%",
+            "Works\nof  Cantus\t<b>",
+        ),
+        (
+            "Example Client",
+            "It names the exact places of weaknesses. Ltd",
+        ),
+        ("Example Client", ""),
+        (
+            &"A very long name of a company ".repeat(8),
+            &"Works ".repeat(40),
+        ),
+    ] {
+        let mut options = super::super::tests::client_options();
+        options.client_name = client.to_string();
+        options.brand = brand.to_string();
+        let (sealed, none) = (exposed().seal(), HashMap::new());
+        let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &none);
+        let (entries, json) = written_for(&reviewed, None, &options);
+        agrees(&entries, &json);
+    }
 }

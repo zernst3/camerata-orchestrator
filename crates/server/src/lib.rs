@@ -5610,10 +5610,13 @@ pub fn product_export_readme(
         String::new()
     };
     let tickets_end = tickets_paragraph_end();
-    let sharing = indented(&format!(
-        "This package is confidential. {}",
-        package_paths::who_may_see_it(package_paths::WHOEVER_IT_WAS_MADE_FOR)
-    ));
+    let sharing = indented(
+        &package_paths::Sharing::new(
+            provenance.client_name.as_deref().unwrap_or_default(),
+            &provenance.made_by,
+        )
+        .readme(),
+    );
     let files = format!(
         "Codebase Inspection - Product Export\n\
          =====================================\n\
@@ -5884,6 +5887,9 @@ pub struct ManifestProvenance {
     /// 22c: who the inspection was prepared for (the inspection setup's client name, the same
     /// name the confidentiality marking prints). `None` only for a caller that set none.
     pub client_name: Option<String>,
+    /// Who made the package: the brand, else the preparer. The README names them, as the first
+    /// page of the PDF does.
+    pub made_by: String,
     /// 22c: how many corpus rules the inspection applied (the distinct audited rule ids found
     /// in the loaded corpus). `None` when no corpus was loaded.
     pub corpus_rules_applied: Option<usize>,

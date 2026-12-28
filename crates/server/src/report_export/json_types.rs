@@ -292,6 +292,9 @@ pub struct ExecutiveSummaryJson {
     pub opening: String,
     /// The numbers of [`Self::opening`] that no count of the package states.
     pub exposure: super::opening::Exposure,
+    /// A critical Fix is under First in the plan, so the first paragraph may say that it goes
+    /// before anything else.
+    pub critical_first: bool,
     /// What the summary says of checks that were not done in full: how many notes there are and
     /// where. Empty with none. The notes themselves ([`Self::failed_passes`]) are at the back.
     pub not_in_full_line: String,
@@ -466,7 +469,7 @@ pub struct FindingRefJson {
     /// records an exploit precondition (`ai_audit::mentions_exploit_precondition`) — e.g.
     /// "exploitation requires forging a session cookie". `0` for an unconditional finding,
     /// `1` when a precondition is recorded. Used ONLY as a tie-break in the "do now" ranking
-    /// ([`build_report_json`]'s `do_now_sorted`) so an unconditional critical always outranks
+    /// ([`build_report_json`]'s three things) so an unconditional critical always outranks
     /// a critical whose note records a precondition — never to change severity or drop/
     /// re-bucket the finding itself.
     pub precondition_count: usize,

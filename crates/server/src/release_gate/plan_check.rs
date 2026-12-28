@@ -3,7 +3,8 @@
 //! The Fix plan sheet is the reference: the order of its rows and the hours each row states. Held
 //! to it are the three things and the most serious problems of the PDF, the Tasks sheet, the
 //! tickets and the `est_hours` of each problem in `json/inspection.json`. The totals of all
-//! critical work and of everything marked First are added up again from its rows.
+//! critical work and of everything marked First are added up again from its rows, and the first
+//! paragraph says of critical work that it goes first when a critical row of it is First.
 //!
 //! The Tasks and the tickets are held to the order of the plan by [`super::tasks_check`].
 
@@ -194,6 +195,15 @@ pub(super) fn plan_problems(entries: &Entries, report: &AuditReportJson) -> Vec<
                 ),
             ));
         }
+    }
+
+    let critical_first = plan.iter().any(|p| p.critical && p.first);
+    if report.executive_summary.critical_first != critical_first {
+        out.push(problem(
+            "PDF data",
+            "executive_summary.critical_first",
+            format!("the Fix plan says {critical_first}"),
+        ));
     }
 
     // The Tasks and their tickets.

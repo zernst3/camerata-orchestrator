@@ -904,12 +904,14 @@ pub(crate) mod dependency_claim;
 pub mod estimate;
 pub(crate) mod fix_fit;
 mod json_types;
+mod kind_of_file;
 mod marking;
 pub(crate) mod neighbours;
 pub(crate) mod opening;
 pub(crate) mod placeholders;
 pub(crate) mod rule_results;
 pub(crate) mod urgency;
+mod who_can_use;
 
 pub use citations_fixes::*;
 pub use classification::*;
@@ -1752,8 +1754,16 @@ pub fn build_report_json_with_counts(
     // dropped or re-bucketed.
     // Point 4 of the client package's fixes: that ranking is the one order of the package, the
     // position of the Fix in the plan, then the row's own urgency ([`urgency`]), then its place.
-    let mut do_now_sorted = matrix.do_now.clone();
-    do_now_sorted.sort_by_cached_key(|f| {
+    // The candidates are the open rows of the plan's Fixes, whatever part of the plan a row would
+    // be in by itself: a line takes the earliest part of its rows, so a Fix can be First through a
+    // row that is not.
+    let mut in_plan_order: Vec<&FindingRefJson> = (matrix.do_now.iter())
+        .chain(&matrix.do_next)
+        .chain(&matrix.plan)
+        // A convention is no problem, also when a reviewer scheduled it.
+        .filter(|f| crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&f.kind.tag()))
+        .collect();
+    in_plan_order.sort_by_cached_key(|f| {
         (
             fix_facts
                 .get(&f.fix_id)
@@ -1774,15 +1784,16 @@ pub fn build_report_json_with_counts(
     // `top_do_now` bullet list and blast-radius lead sentence are gone (see
     // `counts_prose::narrative`'s doc comment).
     //
-    // Item #1: the three are three DISTINCT FIXES at three distinct places. Walk `do_now_sorted` in rank order and skip a
-    // row whose Fix is already chosen, so one committed secret that six rules flag is one entry
-    // however the rules rank. A report with no review tree has no Fix ids; its rows fall back to
-    // the older test, one rule at a time (W24: three tables missing RLS are one thing).
+    // Item #1: the three are three DISTINCT FIXES at three distinct places. Walk the rows in the
+    // order of the plan and skip a row whose Fix is already chosen, so one committed secret that
+    // six rules flag is one entry however the rules rank. A report with no review tree has no Fix
+    // ids; its rows fall back to the older test, one rule at a time (W24: three tables missing RLS
+    // are one thing).
     //
     // C6-B2 design point 3 still applies on top: a row that names a credential another chosen row
     // already names (`FindingRefJson::root_cause_keys`) is skipped, so two Fixes that are sites of
     // one leaked credential do not take two slots. A skipped row is simply not chosen for THIS
-    // box; `do_now_sorted`/`matrix.do_now` are never mutated, so it still ships normally
+    // box; `matrix` is never mutated, so it still ships normally
     // everywhere else the report lists do-now findings.
     let mut top3_do_now: Vec<&FindingRefJson> = Vec::new();
     let mut selected_root_causes: std::collections::HashSet<&str> =
@@ -1829,7 +1840,7 @@ pub fn build_report_json_with_counts(
             )
         })
         .collect();
-    for f in &do_now_sorted {
+    for f in in_plan_order {
         if top3_do_now.len() >= 3 {
             break;
         }
@@ -1959,6 +1970,8 @@ pub fn build_report_json_with_counts(
         *note = note.replace('`', "");
     }
     let exposure = opening::Exposure::of(open_rows);
+    let critical_first =
+        (fix_facts.values()).any(|x| x.first && x.severity.eq_ignore_ascii_case("critical"));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
         // The narrative is built from the counts object and nothing else.
@@ -1976,9 +1989,10 @@ pub fn build_report_json_with_counts(
         opening: if is_override {
             opening::last_sentence(counts).to_string()
         } else {
-            opening::opening(counts, exposure)
+            opening::opening(counts, exposure, critical_first)
         },
         exposure,
+        critical_first,
         not_in_full_line: opening::not_in_full_line(failed_pass_notes.len()),
         narrative,
         is_override,

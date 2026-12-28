@@ -21,11 +21,11 @@ fn urgent() -> ScanReport {
             "Any signed-in user can read the report of another one",
         ),
         row(
-            "SUPABASE-RLS-ENABLED-1",
-            "supabase/schema.sql",
+            "SUPABASE-AUTH-EDGE-JWT-1",
+            "supabase/functions/members/index.ts",
             12,
             "critical",
-            "The members table has no row level security",
+            "The function members checks no caller",
         ),
         row(
             "SEC-NO-RAW-SQL-CONCAT-1",
@@ -68,7 +68,10 @@ fn what_anybody_can_use_leads_every_list() {
         .map(|i| i.path.as_str())
         .collect();
     assert!(paths[..2].contains(&"src/search.ts"), "{paths:?}");
-    assert!(paths[..2].contains(&"supabase/schema.sql"), "{paths:?}");
+    assert!(
+        paths[..2].contains(&"supabase/functions/members/index.ts"),
+        "{paths:?}"
+    );
     assert_eq!(paths[2], "src/report.ts", "{paths:?}");
 
     // The tickets and the Tasks follow the plan.

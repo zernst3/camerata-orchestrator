@@ -8,9 +8,9 @@
 //!
 //! No em dashes, en dashes or serial commas (client text).
 
-/// What stands for a token in a sentence when the row holds no value for it. One line per token
-/// the rule library uses; a token without a line reads "the affected ..." with its own words, so a
-/// new token never needs this list to read well.
+/// The tokens of the rule library, each with what stands for it in a sentence when the row holds no
+/// value for it. Whatever else stands in angle brackets is the text's own: `<body>`, `<ul>`,
+/// `Promise<string>`. A test holds the list to the library.
 const PHRASES: &[(&str, &str)] = &[
     ("table", "the affected table"),
     ("function-name", "the affected function"),
@@ -60,14 +60,6 @@ const PHRASES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Elements of HTML a rule's text names as such (`<html>` and `<body>`): never a token.
-/// `<table>` is not here, the rules use it for a table of a database.
-const ELEMENTS: &[&str] = &[
-    "a", "body", "button", "div", "footer", "form", "head", "header", "html", "iframe", "img",
-    "input", "link", "main", "meta", "nav", "script", "section", "span", "style", "svg",
-    "template",
-];
-
 /// The names inside a command that say something else than their token does.
 const NAMES_IN_CODE: &[(&str, &str)] = &[
     ("known-write-zone", "your_time_zone"),
@@ -79,25 +71,17 @@ const NAMES_IN_CODE: &[(&str, &str)] = &[
 pub(crate) const PUT_IN_YOUR_NAMES: &str =
     "In the code above, put your own names where a name starts with your_.";
 
-/// True when `token` (already stripped of any leading `a:` prefix) is a placeholder of the rule
-/// library: lowercase letters, digits and hyphens (`path`, `function-name`), or one of
-/// [`PHRASES`] that holds a space. C4-R3: a rule's text sometimes shows a literal example in angle
-/// brackets ("a payload like `<img src=x onerror=alert(1)>`"), which is never a token, and neither
-/// is the name of an HTML element.
-pub(crate) fn is_placeholder_token_shape(token: &str) -> bool {
-    let shaped = !token.is_empty()
-        && token
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    (shaped && !ELEMENTS.contains(&token)) || PHRASES.iter().any(|(t, _)| *t == token)
+/// Whether `token` (without a leading `a:`) is a placeholder of the rule library.
+pub(crate) fn is_placeholder_token(token: &str) -> bool {
+    PHRASES.iter().any(|(t, _)| *t == token)
 }
 
 /// The phrase that stands for `token` in a sentence.
-pub(crate) fn generic_placeholder_filler(token: &str) -> String {
-    match PHRASES.iter().find(|(t, _)| *t == token) {
-        Some((_, phrase)) => (*phrase).to_string(),
-        None => format!("the affected {}", token.replace('-', " ")),
-    }
+pub(crate) fn generic_placeholder_filler(token: &str) -> &'static str {
+    PHRASES
+        .iter()
+        .find(|(t, _)| *t == token)
+        .map_or("", |(_, phrase)| phrase)
 }
 
 /// The name that stands for `token` inside a command.
@@ -113,7 +97,7 @@ fn token_at(text: &str) -> Option<(usize, &str)> {
     let end = text.strip_prefix('<')?.find('>')? + 1;
     let raw = text[1..end].trim();
     let token = raw.strip_prefix("a:").map_or(raw, str::trim);
-    is_placeholder_token_shape(token).then_some((end + 1, token))
+    is_placeholder_token(token).then_some((end + 1, token))
 }
 
 /// Whether the backticked `body` is nothing but tokens and the dots between them
@@ -134,9 +118,9 @@ fn is_only_tokens(body: &str) -> bool {
 /// `captures`; a phrase or a name of this module. `<a:token>` puts the right article in front of
 /// the value (see [`super::indefinite_article`]), which every value comes without.
 ///
-/// EVERY token is replaced by construction: there is no way to leave one in the returned text. A
-/// `<` with no `>` after it, and a span that is no token ([`is_placeholder_token_shape`]), are the
-/// author's own words and stay as they are.
+/// EVERY token is replaced by construction: there is no way to leave one in the returned text. The
+/// author's own words stay as they are: a `<` with no `>` after it, a span that is no token
+/// ([`is_placeholder_token`]) and one right after a letter (`Promise<file>`).
 pub(crate) fn instantiate_remediation(
     remediation: &str,
     path: &str,
@@ -192,7 +176,8 @@ fn fill(
     while let Some(start) = rest.find('<') {
         out.push_str(&rest[..start]);
         rest = &rest[start..];
-        let Some((end, token)) = token_at(rest) else {
+        let is_a_type = out.chars().next_back().is_some_and(char::is_alphanumeric);
+        let Some((end, token)) = token_at(rest).filter(|_| !is_a_type) else {
             out.push('<');
             rest = &rest[1..];
             continue;
@@ -208,7 +193,7 @@ fn fill(
                 *names_to_put_in = true;
                 name_in_code(token)
             } else {
-                generic_placeholder_filler(token)
+                generic_placeholder_filler(token).to_string()
             }
         });
         if wants_article {
@@ -227,7 +212,7 @@ fn the_thing(tokens: &[&str], known: &[Option<String>]) -> String {
     let last = tokens.len() - 1;
     let own = match &known[last] {
         Some(name) => format!("`{name}`"),
-        None => generic_placeholder_filler(tokens[last]),
+        None => generic_placeholder_filler(tokens[last]).to_string(),
     };
     match known[..last].iter().rev().flatten().next() {
         Some(owner) => format!("{own} of `{owner}`"),
@@ -252,8 +237,8 @@ pub(crate) fn leftover(text: &str) -> Option<(usize, &str)> {
     let old = text.find(OLD_FILLER).map(|at| (at, OLD_FILLER));
     let token = text.match_indices('<').find_map(|(at, _)| {
         let (end, token) = token_at(&text[at..])?;
-        let known = PHRASES.iter().any(|(t, _)| *t == token);
-        (known && !ORDINARY.contains(&token)).then(|| (at, &text[at..at + end]))
+        let is_a_type = text[..at].ends_with(char::is_alphanumeric);
+        (!is_a_type && !ORDINARY.contains(&token)).then(|| (at, &text[at..at + end]))
     });
     match (old, token) {
         (Some(a), Some(b)) => Some(if a.0 < b.0 { a } else { b }),

@@ -313,22 +313,30 @@ fn wrong(said: &str, own: &[&Value], all: &Fixes<'_>, must_say: bool) -> Option<
     };
     match borrowed(WRITTEN_FOR).or_else(|| borrowed(ALSO_FLAGGED)) {
         Some(true) => None,
+        // A reviewer can begin a fix with these words, and then it is the row's own text.
+        Some(false) if said.starts_with(ALSO_FLAGGED) && all.any_alike(&said) => None,
         _ => Some("stands over the fix of another problem, or of none, and does not say so"),
     }
 }
 
 /// Why the texts of `said` (several, each cut and under the name of its rule; the first name's
 /// opening word is off) may not stand under a heading whose rows are `own`: the first is a text of
-/// those rows, and each other one the text of a row of the package or named in one of theirs.
+/// those rows or of another row of the same rule at their place, and each other one the text of a
+/// row of the package or named in one of theirs.
 fn each_names_its_own(said: &str, own: &[&Value], all: &Fixes<'_>) -> Option<&'static str> {
     let next = format!(" {ALSO_FLAGGED}");
     let mut parts = said.split(next.as_str()).map(printed);
     let first = parts.next().unwrap_or_default();
     let texts = |part: &str| after_a_name(part).map(str::to_string).collect::<Vec<_>>();
-    if !texts(&first)
-        .iter()
-        .any(|cut| own.iter().any(|r| opens_with(&fix_of(r), cut)))
-    {
+    let first = texts(&first);
+    let has_it = |r: &Value| {
+        let fix = fix_of(r);
+        first.iter().any(|cut| opens_with(&fix, cut))
+    };
+    let problem_of = |r: &Value| (place_of(r), text(r, "rule_id"));
+    // The second look reads every row, so it is taken only when the first finds nothing.
+    let beside = |r: &Value| own.iter().any(|o| problem_of(o) == problem_of(r)) && has_it(r);
+    if !own.iter().any(|r| has_it(r)) && !all.rows.iter().any(beside) {
         return Some("stands over the fix of another problem");
     }
     parts

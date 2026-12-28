@@ -57,7 +57,11 @@ impl Total {
                     total.hours_max += high;
                     total.fixes_estimated += 1;
                 }
-                None => total.not_estimated.push(name),
+                // A reviewer may have named the Fix, and the line prints as plain text.
+                None => {
+                    let name = crate::client_text::without_code_marks(&name).into_owned();
+                    total.not_estimated.push(name);
+                }
             }
         }
         total
@@ -171,6 +175,11 @@ mod tests {
             "All critical work: 2 fixes with no estimate yet: C; D."
         );
         assert_eq!(Total::default().sentence("All critical work"), "");
+        // A reviewer may name a Fix with code in it. The line is plain text.
+        assert_eq!(
+            Total::of([fix("Return `Order[]`", "")]).not_estimated,
+            ["Return Order[]"]
+        );
         let many = Total::of((0..7).map(|i| fix(&format!("F{i}"), "")));
         assert!(many
             .sentence("X")

@@ -115,5 +115,9 @@ async fn the_first_pages_say_how_serious_it_is_and_hold_no_raw_lines() {
         assert!(!whole.contains(wrong), "{wrong}");
     }
     assert!(whole.contains("All critical work: roughly"), "{whole}");
-    assert!(pages[0].contains("isn't for publishing"), "{}", pages[0]);
+    assert!(
+        pages[0].contains("may share it as it sees fit"),
+        "{}",
+        pages[0]
+    );
 }

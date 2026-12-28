@@ -62,9 +62,10 @@ pub(crate) const CODE_ONLY: &str = "This inspection read the code and did not te
 pub(crate) const CODE_ONLY_NOTHING_FOUND: &str =
     "This inspection read the code and did not test the live app.";
 
-/// The first paragraph of the summary.
-pub(crate) fn opening(c: &ReportCounts, exposure: Exposure) -> String {
-    let mut sentences = vec![how_serious(c)];
+/// The first paragraph of the summary. `critical_first`: a critical Fix is under First in the plan.
+/// The reviewer may have set them all to Next or Later, and then the plan is what counts.
+pub(crate) fn opening(c: &ReportCounts, exposure: Exposure, critical_first: bool) -> String {
+    let mut sentences = vec![how_serious(c, critical_first)];
     let tasks = &c.tasks.by_severity;
     if tasks.critical + tasks.high > 0 {
         sentences.extend(who_can_use_it(exposure));
@@ -83,7 +84,7 @@ pub(crate) fn last_sentence(c: &ReportCounts) -> &'static str {
     }
 }
 
-fn how_serious(c: &ReportCounts) -> String {
+fn how_serious(c: &ReportCounts, critical_first: bool) -> String {
     let tasks = &c.tasks.by_severity;
     let undecided = &c.problems.needs_decision_by_severity;
     let open = |count: usize, severity: &str| {
@@ -109,8 +110,13 @@ fn how_serious(c: &ReportCounts) -> String {
     };
     if tasks.critical > 0 {
         return format!(
-            "The code has critical problems: {} and should be done before anything else.",
-            open(tasks.critical, "critical")
+            "The code has critical problems: {}{}.",
+            open(tasks.critical, "critical"),
+            if critical_first {
+                " and should be done before anything else"
+            } else {
+                ""
+            }
         );
     }
     if undecided.critical > 0 {
@@ -137,24 +143,31 @@ fn how_serious(c: &ReportCounts) -> String {
                 and low severity."
             .to_string();
     }
+    let smaller = undecided.medium + undecided.low;
+    if smaller > 0 {
+        return format!(
+            "No critical or high severity problem is open. {}.",
+            waiting(smaller, "smaller")
+        );
+    }
     "This inspection left no work to do.".to_string()
 }
 
 fn who_can_use_it(e: Exposure) -> Option<String> {
-    let of = "of the critical and high severity problems";
+    let of = "of the critical and high severity problems can be used";
     match (e.without_signing_in, e.any_signed_in_user) {
         (0, 0) => None,
         (anyone, 0) => Some(format!(
-            "As the code reads, nobody has to sign in to use {} {of}.",
+            "As the code reads, {} {of} without signing in.",
             n(anyone)
         )),
         (0, signed_in) => Some(format!(
-            "As the code reads, any signed-in user can use {} {of} beyond their own account.",
+            "As the code reads, {} {of} by any signed-in user, beyond their own account.",
             n(signed_in)
         )),
         (anyone, signed_in) => Some(format!(
-            "As the code reads, nobody has to sign in to use {} {of} and any signed-in user can \
-             use {} more beyond their own account.",
+            "As the code reads, {} {of} without signing in, and {} more by any signed-in user, \
+             beyond their own account.",
             n(anyone),
             n(signed_in)
         )),
@@ -215,16 +228,16 @@ mod tests {
             secrets_in_the_code: 1,
         };
         assert_eq!(
-            opening(&counts(3, 9, 4), exposure),
+            opening(&counts(3, 9, 4), exposure, true),
             "The code has critical problems: 3 critical tasks are open and should be done before \
-             anything else. As the code reads, nobody has to sign in to use 2 of the critical and \
-             high severity problems and any signed-in user can use 1 more beyond their own \
-             account. There is 1 place with a password, a key or another secret in the code, open \
-             to whoever has a copy of it. This inspection read the code and did not test the live \
+             anything else. As the code reads, 2 of the critical and high severity problems can be \
+             used without signing in, and 1 more by any signed-in user, beyond their own account. \
+             There is 1 place with a password, a key or another secret in the code, open to \
+             whoever has a copy of it. This inspection read the code and did not test the live \
              app, so it is unknown whether anybody has used any of this."
         );
         assert_eq!(
-            opening(&counts(0, 1, 0), Exposure::default()),
+            opening(&counts(0, 1, 0), Exposure::default(), true),
             format!(
                 "No critical problem is open, but the code has serious ones: 1 high severity task \
                  is open and should be done soon. {CODE_ONLY}"
@@ -237,18 +250,64 @@ mod tests {
         // A critical question that nobody has decided is no Task.
         let mut c = counts(0, 0, 3);
         c.problems.needs_decision_by_severity.critical = 1;
-        let text = opening(&c, Exposure::default());
+        let text = opening(&c, Exposure::default(), true);
         assert!(text.starts_with("The code may have a critical problem: 1 critical problem"));
         for tasks in [counts(1, 0, 0), counts(1, 5, 5)] {
-            let text = opening(&tasks, Exposure::default());
+            let text = opening(&tasks, Exposure::default(), true);
             assert!(text.starts_with("The code has critical problems"), "{text}");
         }
-        let mild = opening(&counts(0, 0, 3), Exposure::default());
+        let mild = opening(&counts(0, 0, 3), Exposure::default(), true);
         assert!(mild.starts_with("No critical or high severity problem is open."));
-        let none = opening(&ReportCounts::default(), Exposure::default());
+        let none = opening(&ReportCounts::default(), Exposure::default(), true);
         assert_eq!(
             none,
             format!("This inspection left no work to do. {CODE_ONLY_NOTHING_FOUND}")
+        );
+    }
+
+    #[test]
+    fn it_does_not_put_first_what_the_reviewer_set_to_later() {
+        let text = opening(&counts(1, 0, 0), Exposure::default(), false);
+        let first = "The code has critical problems: 1 critical task is open. This inspection";
+        assert!(text.starts_with(first), "{text}");
+    }
+
+    #[test]
+    fn a_small_question_that_waits_is_work_that_is_left() {
+        let mut c = ReportCounts::default();
+        for (medium, low, said) in [
+            (1, 0, "1 smaller problem still waits for a decision."),
+            (1, 2, "3 smaller problems still wait for a decision."),
+        ] {
+            c.problems.total = medium + low;
+            c.problems.needs_decision_by_severity.medium = medium;
+            c.problems.needs_decision_by_severity.low = low;
+            assert_eq!(
+                opening(&c, Exposure::default(), false),
+                format!("No critical or high severity problem is open. {said} {CODE_ONLY}")
+            );
+        }
+    }
+
+    #[test]
+    fn it_says_who_can_use_the_problems_with_one_number_or_two() {
+        let said = |without_signing_in, any_signed_in_user| {
+            who_can_use_it(Exposure {
+                without_signing_in,
+                any_signed_in_user,
+                secrets_in_the_code: 0,
+            })
+        };
+        assert_eq!(said(0, 0), None);
+        assert_eq!(
+            said(1, 0).unwrap(),
+            "As the code reads, 1 of the critical and high severity problems can be used without \
+             signing in."
+        );
+        assert_eq!(
+            said(0, 2).unwrap(),
+            "As the code reads, 2 of the critical and high severity problems can be used by any \
+             signed-in user, beyond their own account."
         );
     }
 
@@ -262,7 +321,7 @@ mod tests {
                         any_signed_in_user: places,
                         secrets_in_the_code: places,
                     };
-                    let text = opening(&counts(critical, high, 1), e);
+                    let text = opening(&counts(critical, high, 1), e, true);
                     let (before, _) = text.split_once("This inspection read").unwrap();
                     assert!(before.matches(". ").count() <= 3, "{text}");
                 }

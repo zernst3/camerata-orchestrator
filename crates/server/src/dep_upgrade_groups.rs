@@ -1279,35 +1279,14 @@ fn write_texts(
         let Some(action) = groups.get(&node.id) else {
             continue;
         };
-        let facts: Vec<(String, String)> = node
+        let members: Vec<&Finding> = node
             .members
             .iter()
             .filter_map(|k| by_key.get(k.as_str()).copied())
-            .filter_map(|f| {
-                coordinate(f)
-                    .map(|(p, _)| (p, fixed_version::stated_version(f).unwrap_or_default()))
-            })
             .collect();
-        let refs: Vec<(&str, &str)> = facts
-            .iter()
-            .map(|(p, v)| (p.as_str(), v.as_str()))
-            .collect();
-        let ups: Vec<ParentUpgrade> = node
-            .members
-            .iter()
-            .filter_map(|k| by_key.get(k.as_str()).copied())
-            .filter_map(ParentUpgrade::of)
-            .collect();
-        let moved: Vec<UpgradeRow> = node
-            .members
-            .iter()
-            .filter_map(|k| by_key.get(k.as_str()).copied())
-            .filter_map(UpgradeRow::of)
-            .collect();
-        let Some(upgrade) = Upgrade::of(&moved) else {
+        let Some((label, cause, summary)) = text_of(action, &members) else {
             continue;
         };
-        let (label, cause, summary) = group_text(action, &refs, &ups, &upgrade);
         node.label = label;
         node.cause = Some(cause);
         node.summary = Some(summary);
@@ -1316,6 +1295,89 @@ fn write_texts(
         node.why_technical = None;
     }
 }
+
+/// [`group_text`] of the rows `members`; `None` when no row of them names a package.
+fn text_of(action: &Action, members: &[&Finding]) -> Option<(String, String, String)> {
+    let facts: Vec<(String, String)> = members
+        .iter()
+        .filter_map(|f| {
+            let (package, _) = coordinate(f)?;
+            Some((
+                package,
+                fixed_version::stated_version(f).unwrap_or_default(),
+            ))
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = facts
+        .iter()
+        .map(|(p, v)| (p.as_str(), v.as_str()))
+        .collect();
+    let ups: Vec<ParentUpgrade> = members
+        .iter()
+        .filter_map(|f| ParentUpgrade::of(f))
+        .collect();
+    let moved: Vec<UpgradeRow> = members.iter().filter_map(|f| UpgradeRow::of(f)).collect();
+    let upgrade = Upgrade::of(&moved)?;
+    Some(group_text(action, &refs, &ups, &upgrade))
+}
+
+/// Write the name and the cause of each upgrade group again from the advisories that are left, so
+/// a Fix is not named by an advisory the reviewer ruled out or by a version an earlier build
+/// stored: "What to do" is worked out from the same rows. `left` says whether a row is one of them.
+///
+/// Only what the engine wrote is written again: not a group the reviewer named by a split, and not
+/// one whose rows ask for several things, which no engine text names. The summary stays: the
+/// reviewer reads it beside the rows, and an edit of it is tied to its words. A group with no
+/// advisory left keeps its name.
+pub(crate) fn name_by_what_is_left(
+    tree: &mut crate::review_tree::ReviewTree,
+    findings: &[Finding],
+    left: impl Fn(&Finding) -> bool,
+) {
+    let mut rows: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    for f in findings.iter().filter(|f| f.rule_id == DEP_AUDIT_RULE_ID) {
+        if let Some(group) = f.group_path.get(2).filter(|_| left(f)) {
+            rows.entry(group).or_default().push(f);
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    for node in &mut tree.nodes {
+        let Some(members) = rows.get(node.id.as_str()) else {
+            continue;
+        };
+        if crate::report_export::overlay::is_named_by_a_split(&node.id)
+            || !WRITTEN_BY_THE_ENGINE
+                .iter()
+                .any(|start| node.label.starts_with(start))
+        {
+            continue;
+        }
+        let action = |f: &Finding| match fixed_version::stated(f) {
+            FixedVersion::NoneYet => coordinate(f).map(|(package, _)| Action::NoFix(package)),
+            _ => stored_action(f),
+        };
+        let Some(asked) = action(members[0]) else {
+            continue;
+        };
+        if members.iter().any(|f| action(f).as_ref() != Some(&asked)) {
+            continue;
+        }
+        if let Some((label, cause, _)) = text_of(&asked, members) {
+            node.label = label;
+            node.cause = Some(cause);
+        }
+    }
+}
+
+/// How each name of [`group_text`] begins.
+const WRITTEN_BY_THE_ENGINE: &[&str] = &[
+    "Upgrade ",
+    "Update the lockfile to move ",
+    "Add an override for ",
+    "No fixed version of ",
+];
 
 #[cfg(test)]
 #[path = "dep_upgrade_groups_tests.rs"]

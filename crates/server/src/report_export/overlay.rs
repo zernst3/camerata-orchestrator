@@ -266,6 +266,12 @@ impl ReviewedReport {
         self
     }
 
+    /// Whether a person wrote the name of the rule group `id`: by splitting it off or in place of
+    /// the engine's own words. A check never compares such a name.
+    pub(crate) fn is_named_by_a_person(&self, id: &str, label: &str) -> bool {
+        is_named_by_a_split(id) || self.client_texts.written(label).next().is_some()
+    }
+
     /// What the Engine Check store holds about this run: the release gate holds every site the
     /// Engine Check said No to until it is corrected.
     pub fn engine_check(&self) -> &crate::engine_check::EngineCheckEvidence {
@@ -427,6 +433,19 @@ impl ReviewedReport {
                 });
                 if unfolded > 0 {
                     r.attach_tree();
+                }
+            });
+        }
+        let dispositions = &self.dispositions;
+        let rules_an_advisory_out = self.report.findings.iter().any(|f| {
+            f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID && is_ruled_out(dispositions, f)
+        });
+        if rules_an_advisory_out {
+            self.report = self.report.overlaid(|r| {
+                if let Some(tree) = r.tree.as_mut() {
+                    crate::dep_upgrade_groups::name_by_what_is_left(tree, &r.findings, |f| {
+                        !is_ruled_out(dispositions, f)
+                    });
                 }
             });
         }
@@ -686,6 +705,11 @@ pub fn apply_overlay_under_rules(
                 let block = tree.refresh_places(&r.findings);
                 r.ledger.record_place_merge(block);
             }
+        }
+        if let Some(tree) = r.tree.as_mut() {
+            crate::dep_upgrade_groups::name_by_what_is_left(tree, &r.findings, |f| {
+                !is_ruled_out(&dispositions, f)
+            });
         }
         // The reviewer's node summaries replace the model's, after the tree is in its final
         // shape (a rebuild or a split would otherwise carry the model's text over them). The base
@@ -1467,6 +1491,11 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
 pub(crate) fn split_subgroup_id(rule_node_id: &str, label: &str) -> String {
     let rule_part = rule_node_id.strip_prefix("rule:").unwrap_or(rule_node_id);
     format!("sub:{rule_part}/split:{}", slug(label.trim()))
+}
+
+/// Whether the group `id` was made and named by the reviewer ([`split_subgroup_id`]).
+pub(crate) fn is_named_by_a_split(id: &str) -> bool {
+    id.contains("/split:")
 }
 
 /// A node-id-safe form of a sub-group name.

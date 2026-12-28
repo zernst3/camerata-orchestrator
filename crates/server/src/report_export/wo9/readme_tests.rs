@@ -152,11 +152,15 @@ fn the_client_readme_uses_no_retired_synonym_and_no_banned_character() {
 }
 
 /// The README speaks of the client in the third person: no "you", "your" or "yours" outside a
-/// sheet name the vocabulary owns ("Your conventions").
+/// sheet name the vocabulary owns ("Your conventions") and the text on sharing, whose words are the
+/// owner's.
 #[test]
 fn the_client_readme_has_no_second_person() {
+    let sharing = camerata_api_types::package_paths::Sharing::new("", "").readme();
     for readme in client_readmes() {
-        let mut text = flat(&readme);
+        let readme = flat(&readme);
+        assert!(readme.contains(&flat(&sharing)), "{readme}");
+        let mut text = readme.replace(&flat(&sharing), " ");
         for sheet in v::SHEETS {
             text = text.replace(sheet.name, " ");
         }

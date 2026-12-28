@@ -487,6 +487,7 @@ pub(crate) fn assemble_package(
         .map(|m| m.with_models_from(&report.provenance));
     let client = crate::report_export::clean_client_name(&options.client_name);
     provenance.client_name = (!client.is_empty()).then_some(client);
+    provenance.made_by = crate::report_export::made_by(options);
     // A new report version's seal is the operator's (#646): an internal package only.
     if options.internal {
         provenance.replaces_report_seal = report

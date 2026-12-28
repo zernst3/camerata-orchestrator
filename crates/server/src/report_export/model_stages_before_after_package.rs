@@ -44,12 +44,16 @@ pub(super) fn take_back(after: &mut Value, was: &Value, name: &str) {
         "{name}: {opening}"
     );
     assert_eq!(taken(summary, "exposure")["secrets_in_the_code"], 0);
+    assert_eq!(taken(summary, "critical_first"), false);
     taken(summary, "not_in_full_line");
-    // Point 8: who may see it.
+    // Point 8: who may share it and rely on it.
     let note = after
         .pointer_mut("/pdf/confidentiality/handling_note")
         .expect("the handling note");
-    assert!(note.as_str().unwrap().contains("to a buyer or an investor"));
+    assert!(note
+        .as_str()
+        .unwrap()
+        .contains("may share it as it sees fit"));
     *note = was["pdf"]["confidentiality"]["handling_note"].clone();
     // Points 2 and 4: the totals and the reasons.
     let things = &mut after["pdf"]["three_things"];

@@ -17,6 +17,7 @@ use crate::onboard::{Finding, ScanReport};
 use crate::report_export::{build_report_json, finding_key, render_data_json, DispositionWire};
 use crate::xlsx_export::vocabulary as v;
 
+mod after_review;
 mod client_word;
 mod contradictions_said;
 mod estimates;
@@ -25,6 +26,7 @@ mod large;
 mod order;
 mod pdf_pages;
 mod questions;
+mod random_packages;
 mod texts;
 mod waived_line;
 
@@ -93,15 +95,31 @@ async fn written_with_the_library(
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "{errors:?}");
     let sealed = report.seal();
-    let reviewed = || crate::report_export::ReviewedReport::unreviewed(&sealed, dispositions);
-    let options = super::tests::client_options();
-    let json = build_report_json(&reviewed(), Some(&corpus), &options);
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, dispositions);
+    written_of(&reviewed, Some(&corpus))
+}
+
+/// The entries of the package of `reviewed`, whether or not the gate lets it go.
+fn written_of(
+    reviewed: &crate::report_export::ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> (Entries, AuditReportJson) {
+    written_for(reviewed, corpus, &super::tests::client_options())
+}
+
+/// [`written_of`] with other names on the cover.
+fn written_for(
+    reviewed: &crate::report_export::ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    options: &crate::report_export::ReportOptions,
+) -> (Entries, AuditReportJson) {
+    let json = build_report_json(reviewed, corpus, options);
     let data = render_data_json(&json).expect("data.json renders");
     let pdf = b"%PDF-1.7 stand-in for the gate tests".to_vec();
     let p = assemble_package(
-        &reviewed(),
-        Some(&corpus),
-        &options,
+        reviewed,
+        corpus,
+        options,
         "acme-inspection",
         (json, data, pdf),
     )

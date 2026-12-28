@@ -724,6 +724,7 @@ mod tests {
             id: id.to_string(),
             members: vec![format!("sub:{id}")],
             label: format!("Label of {id}"),
+            named_by_a_person: false,
             cause: String::new(),
             summary: String::new(),
             why_business: String::new(),

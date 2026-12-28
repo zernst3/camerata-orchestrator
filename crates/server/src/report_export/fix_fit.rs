@@ -3,11 +3,14 @@
 //! A rule's text speaks to every stack at once: "in Python use `hmac.compare_digest`, in Django
 //! `constant_time_compare`". In the ticket of a TypeScript app that reads like a form nobody filled
 //! in. [`Stack::fit`] leaves out what names a language or a framework this repository does not use:
-//! first the item of a list, then the part in brackets, then the whole sentence. The rule texts
-//! themselves are frozen, so this happens when the text is printed.
+//! the item of a list, the part in brackets, and a whole sentence only when each part of it is about
+//! such a name. A sentence that says something else too stays as it is, for a foreign example too
+//! many does less harm than a warning too few. The rule texts themselves are frozen, so this happens
+//! when the text is printed.
 //!
 //! What a repository uses comes from the engine's own detection ([`crate::onboard::RepoStack`]).
-//! A repository it detected nothing for gets the text as it is, and a name this module does not
+//! What the detection can miss is read from the row: a name in its text, its code or its path is in
+//! use. A repository it detected nothing for gets the text as it is, and a name this module does not
 //! know is never a reason to leave something out.
 //!
 //! To add a language or a framework, add one line to [`NAMES`].
@@ -22,6 +25,8 @@ struct Name {
     /// The labels of the engine's detection, any of which says that the repository uses it: the
     /// framework's own label where the engine detects it, else its languages.
     used_with: &'static [&'static str],
+    /// It is a function or a class, which the texts write as code.
+    is_code: bool,
 }
 
 const JS: &[&str] = &["JavaScript", "TypeScript", "Vue", "Svelte"];
@@ -34,7 +39,19 @@ const GO: &[&str] = &["Go"];
 const RUST: &[&str] = &["Rust"];
 
 const fn name(written: &'static str, used_with: &'static [&'static str]) -> Name {
-    Name { written, used_with }
+    Name {
+        written,
+        used_with,
+        is_code: false,
+    }
+}
+
+/// A piece of code that only one library or language has.
+const fn code(written: &'static str, used_with: &'static [&'static str]) -> Name {
+    Name {
+        is_code: true,
+        ..name(written, used_with)
+    }
 }
 
 const NAMES: &[Name] = &[
@@ -89,6 +106,13 @@ const NAMES: &[Name] = &[
     name("Swift", &["Swift"]),
     name("Dart", &["Dart"]),
     name("Flutter", &["Dart"]),
+    name("Supabase", &["Supabase"]),
+    code("joinedload", &["SQLAlchemy"]),
+    code("selectinload", &["SQLAlchemy"]),
+    code("select_related", &["Django"]),
+    code("prefetch_related", &["Django"]),
+    code("logging.getLogger", PYTHON),
+    code("logger.exception", PYTHON),
 ];
 
 /// The words that lead into an item of a list ("in Flask use ...").
@@ -127,11 +151,35 @@ pub(crate) fn note_the_stack(report: &mut ScanReport) {
 
 /// `text`, the advice of the rule `rule` (its id and title), for the place of `f`.
 pub(crate) fn for_row(f: &Finding, rule: &str, text: &str) -> String {
-    let text = for_the_kind_of_file(&f.path, text);
+    let text = super::kind_of_file::for_the_kind_of_file(&f.path, text);
     match f.captures.get(STACK_CAPTURE) {
-        Some(labels) => Stack::of(labels.split('\n')).fit(rule, &text),
+        Some(labels) => {
+            let mut stack = Stack::of(labels.split('\n'));
+            stack.labels.extend(names_in_the_row(f).map(str::to_string));
+            stack.fit(rule, &text)
+        }
         None => text,
     }
+}
+
+/// The names that stand in the row's own text, code or path. In code and in a path a name is often
+/// written small (`from django.db import models`).
+fn names_in_the_row(f: &Finding) -> impl Iterator<Item = &'static str> + '_ {
+    let code = format!("{}\n{}", f.snippet, f.path).to_lowercase();
+    let is_in_code = move |n: &Name| {
+        let small = n.written.to_lowercase();
+        // "go" is a word of many names.
+        small != "go"
+            && code.match_indices(&small).any(|(at, _)| {
+                let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+                !letter(code[..at].chars().next_back())
+                    && !letter(code[at + small.len()..].chars().next())
+            })
+    };
+    NAMES
+        .iter()
+        .filter(move |n| mentions(&f.detail, &[n]) || is_in_code(n))
+        .map(|n| n.written)
 }
 
 impl Stack {
@@ -151,30 +199,23 @@ impl Stack {
         };
         n.used_with
             .iter()
+            .chain([&n.written])
             .any(|label| self.labels.iter().any(|l| l == label) || in_the_rule(label))
-            || in_the_rule(n.written)
     }
 
     /// `text` without what is only for a language or a framework this repository does not use.
     /// When nothing else is left the text stays whole: some advice is better than none.
     pub(crate) fn fit(&self, rule: &str, text: &str) -> String {
-        let unused: Vec<&str> = NAMES
+        let unused: Vec<&Name> = NAMES
             .iter()
             .filter(|n| text.contains(n.written) && !self.uses(n, rule))
-            .map(|n| n.written)
             .collect();
         if self.labels.is_empty() || unused.is_empty() {
             return text.to_string();
         }
         let paragraphs: Vec<String> = text
             .split("\n\n")
-            .map(|paragraph| {
-                sentences(paragraph)
-                    .into_iter()
-                    .filter_map(|s| fit_sentence(s, &unused))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .map(|paragraph| fit_paragraph(paragraph, &unused))
             .filter(|p| !p.is_empty())
             .collect();
         if paragraphs.is_empty() {
@@ -189,7 +230,7 @@ impl Stack {
 pub(crate) fn names_unused(stack: &Stack, rule: &str, text: &str) -> Vec<&'static str> {
     NAMES
         .iter()
-        .filter(|n| !stack.uses(n, rule) && mentions(text, &[n.written]))
+        .filter(|n| !stack.uses(n, rule) && mentions(text, &[n]))
         .map(|n| n.written)
         .collect()
 }
@@ -213,7 +254,7 @@ fn at_top_level(text: &str) -> Vec<bool> {
 }
 
 /// The sentences of one paragraph.
-fn sentences(text: &str) -> Vec<&str> {
+pub(super) fn sentences(text: &str) -> Vec<&str> {
     let top = at_top_level(text);
     let bytes = text.as_bytes();
     let mut out = Vec::new();
@@ -241,11 +282,12 @@ fn sentences(text: &str) -> Vec<&str> {
 
 /// Whether `text` names one of `names` in its prose. `known` is every name of this module, so that
 /// `.NET` is not found in `ASP.NET`.
-fn mentions(text: &str, names: &[&str]) -> bool {
+fn mentions(text: &str, names: &[&Name]) -> bool {
     names.iter().any(|name| first_mention(text, name).is_some())
 }
 
-fn first_mention(text: &str, name: &str) -> Option<usize> {
+fn first_mention(text: &str, n: &Name) -> Option<usize> {
+    let name = n.written;
     let mut code = false;
     let mut spans = Vec::with_capacity(text.len());
     for b in text.bytes() {
@@ -265,22 +307,57 @@ fn first_mention(text: &str, name: &str) -> Option<usize> {
                 .any(|w| text[..at].ends_with(w));
         // "React to ..." is a verb as well.
         let is_a_verb = at == 0 && text[name.len()..].starts_with(" to ");
-        whole(before) && ends && is_the_language && !is_a_verb && !spans[at]
+        whole(before) && ends && is_the_language && !is_a_verb && spans[at] == n.is_code
     })
 }
 
-/// Every name of this module that stands in `text`.
+/// Whether a name of this module stands in `text`.
 fn any_mention(text: &str) -> bool {
-    NAMES
-        .iter()
-        .any(|n| first_mention(text, n.written).is_some())
+    NAMES.iter().any(|n| first_mention(text, n).is_some())
 }
 
-/// `sentence` without what is only for one of `unused`; `None` when all of it is.
-fn fit_sentence(sentence: &str, unused: &[&str]) -> Option<String> {
+/// How a sentence begins that speaks of what the ones before it left out.
+const THE_OTHERS: &str = "In the other libraries ";
+
+fn fit_paragraph(paragraph: &str, unused: &[&Name]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut left_out = false;
+    for sentence in sentences(paragraph) {
+        match fit_sentence(sentence, unused) {
+            // With all of the others gone, it speaks of the one that is left.
+            Some(kept) if left_out && kept.starts_with(THE_OTHERS) => {
+                let named = out.iter().any(|s| mentions(s, unused));
+                let from = if named { 0 } else { THE_OTHERS.len() };
+                out.push(capital(&kept[from..]));
+            }
+            Some(kept) => out.push(kept),
+            None => left_out = true,
+        }
+    }
+    out.join(" ")
+}
+
+/// `sentence` without what is only for one of `unused`; `None` when each part of it is. One that
+/// can't be cut and says something else too stays whole.
+fn fit_sentence(sentence: &str, unused: &[&Name]) -> Option<String> {
     if !mentions(sentence, unused) {
         return Some(sentence.to_string());
     }
+    cut_sentence(sentence, unused)
+        .or_else(|| (!is_only_for(sentence, unused)).then(|| sentence.to_string()))
+}
+
+/// Whether each part of `sentence` is about something unused. What stands before a colon speaks
+/// for the list after it.
+fn is_only_for(sentence: &str, unused: &[&Name]) -> bool {
+    let top = at_top_level(sentence);
+    let colon = sentence.match_indices(": ").find(|(at, _)| top[*at]);
+    let lead = colon.map_or(sentence, |(at, _)| &sentence[..at]);
+    items(lead, unused, false).iter().all(|i| i.drop)
+}
+
+/// `sentence` with the parts gone that are only for one of `unused`, when a sentence is left.
+fn cut_sentence(sentence: &str, unused: &[&Name]) -> Option<String> {
     let (body, end) = match sentence.char_indices().next_back() {
         Some((at, c)) if ".!?;".contains(c) => sentence.split_at(at),
         _ => (sentence, ""),
@@ -317,7 +394,7 @@ fn fit_sentence(sentence: &str, unused: &[&str]) -> Option<String> {
 }
 
 /// `text` with its brackets cut to what is used; one that is left empty goes.
-fn without_asides(text: &str, unused: &[&str]) -> String {
+fn without_asides(text: &str, unused: &[&Name]) -> String {
     let mut out = String::new();
     let mut rest = text;
     let mut code = false;
@@ -374,15 +451,24 @@ struct Item<'t> {
 }
 
 /// `text` less the items that are only for something unused. `is_list` says that it is nothing but
-/// a list (after a colon or in brackets); otherwise it is a sentence, which has to stay one:
-/// `None` when its beginning goes, or a clause of it that is no aside.
-fn fit_list(text: &str, unused: &[&str], is_list: bool) -> Option<String> {
+/// a list (after a colon or in brackets); otherwise it is a sentence, which has to stay one, or
+/// `None`.
+fn fit_list(text: &str, unused: &[&Name], is_list: bool) -> Option<String> {
     let items = items(text, unused, is_list);
+    if items.iter().all(|i| !i.drop) {
+        return Some(text.to_string());
+    }
     let first_kept = items.iter().position(|i| !i.drop)?;
     if !is_list {
-        let begins_again = first_kept > 0 && !starts_with_a_lead(&items[first_kept].text);
-        let holds_the_sentence = |i: &Item| i.drop && !is_an_aside(&i.text, unused);
-        if begins_again || (first_kept == 0 && items.iter().any(holds_the_sentence)) {
+        // "In Django use `a`, in Flask use `b`" is a sentence without its beginning. Any other
+        // sentence can lose only what is said on the way.
+        let is_a_sentence = if first_kept > 0 {
+            stands_alone(&items[first_kept])
+        } else {
+            let mut dropped = items.iter().filter(|i| i.drop);
+            dropped.all(|i| is_an_aside(&i.text, unused))
+        };
+        if !is_a_sentence {
             return None;
         }
     }
@@ -440,7 +526,7 @@ fn starts_with_a_lead(item: &str) -> bool {
 
 /// Whether a clause can go without its sentence: what it names is where something holds ("... in
 /// Django") or the clause is little more than the name.
-fn is_an_aside(clause: &str, unused: &[&str]) -> bool {
+fn is_an_aside(clause: &str, unused: &[&Name]) -> bool {
     clause.split_whitespace().count() <= 2
         || unused.iter().any(|name| {
             first_mention(clause, name).is_some_and(|at| {
@@ -451,6 +537,20 @@ fn is_an_aside(clause: &str, unused: &[&str]) -> bool {
                 LEADS.contains(&word.to_ascii_lowercase().as_str())
             })
         })
+}
+
+/// Whether an item is a sentence of its own: "in Django use ...", and not "in Django `defer`" or
+/// "with Django the names of ...", whose verb is in the item before it.
+fn stands_alone(item: &Item) -> bool {
+    let words: Vec<&str> = item.text.split_whitespace().take(3).collect();
+    let [lead, _, verb] = words[..] else {
+        return false;
+    };
+    starts_with_a_lead(&item.text)
+        && !lead.eq_ignore_ascii_case("with")
+        && verb.bytes().all(|b| b.is_ascii_lowercase())
+        && !LEADS.contains(&verb)
+        && !["a", "an", "the"].contains(&verb)
 }
 
 /// `text` split at its separators.
@@ -479,7 +579,7 @@ fn pieces(text: &str) -> Vec<(&str, &str)> {
 }
 
 /// The items of `text`: a piece with no name of its own goes with the item it belongs to.
-fn items<'t>(text: &'t str, unused: &[&str], is_list: bool) -> Vec<Item<'t>> {
+fn items<'t>(text: &'t str, unused: &[&Name], is_list: bool) -> Vec<Item<'t>> {
     let mut out: Vec<Item<'t>> = Vec::new();
     // Whether the last item with a name began with it, so that what follows is about it too.
     let mut leads = false;
@@ -557,10 +657,10 @@ fn is_short(piece: &str) -> bool {
     (piece.contains('`') && words <= 6) || words <= 3
 }
 
-fn names_a_used_one(text: &str, unused: &[&str]) -> bool {
+fn names_a_used_one(text: &str, unused: &[&Name]) -> bool {
     NAMES
         .iter()
-        .any(|n| !unused.contains(&n.written) && first_mention(text, n.written).is_some())
+        .any(|n| !unused.iter().any(|u| u.written == n.written) && first_mention(text, n).is_some())
 }
 
 fn capital(text: &str) -> String {
@@ -568,76 +668,5 @@ fn capital(text: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
-    }
-}
-
-/// `text` for a place that is no code: "change the code at BILLING_NOTES.md to read it from there"
-/// makes no sense for a page of notes, and a settings file is not "the code at" anything.
-fn for_the_kind_of_file(path: &str, text: &str) -> String {
-    let what = match kind_of(path) {
-        Kind::Code => return text.to_string(),
-        Kind::Text => "a text file",
-        Kind::Values => "a file of settings",
-        Kind::Settings => return text.replace(&format!("the code at {path}"), path),
-    };
-    sentences_with_paragraphs(text, |sentence| {
-        if !sentence.contains(path) {
-            return sentence.to_string();
-        }
-        if sentence.contains("read it from there") {
-            return format!(
-                "Take the value out of {path}, which is {what} and no code. The code that uses the \
-                 value reads it from its new place."
-            );
-        }
-        sentence
-            .replace(
-                &format!("the code at {path}"),
-                &format!("the text at {path}"),
-            )
-            .replace(
-                &format!("the code in {path}"),
-                &format!("the text in {path}"),
-            )
-    })
-}
-
-fn sentences_with_paragraphs(text: &str, each: impl Fn(&str) -> String) -> String {
-    text.split("\n\n")
-        .map(|p| {
-            sentences(p)
-                .into_iter()
-                .map(&each)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-enum Kind {
-    Code,
-    /// Written for people.
-    Text,
-    /// Names and values and nothing else (`.env`).
-    Values,
-    /// A settings file, which can read a value from elsewhere.
-    Settings,
-}
-
-fn kind_of(path: &str) -> Kind {
-    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    if file == ".env" || file.starts_with(".env.") || file.ends_with(".env") {
-        return Kind::Values;
-    }
-    match file.rsplit_once('.').map_or("", |(_, ext)| ext) {
-        "md" | "mdx" | "markdown" | "txt" | "rst" | "adoc" | "log" | "csv" => Kind::Text,
-        "json" | "yml" | "yaml" | "toml" | "ini" | "cfg" | "conf" | "properties" | "xml" => {
-            Kind::Settings
-        }
-        "" if ["readme", "license", "changelog", "notes", "todo"].contains(&file.as_str()) => {
-            Kind::Text
-        }
-        _ => Kind::Code,
     }
 }

@@ -282,7 +282,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (42 problems)
   [severity and kind counts] PDF data › executive_summary.narrative
                  the narrative reads "The engine analyzed 0 files and found 855 problems. 855 are for action (358 First, 0 Next, 497 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (4 high, 8 medium and 4 low), covering 585 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet." and the counts give "The engine analyzed 0 files and found 855 problems. 855 are for action (358 First, 0 Next, 497 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (2 critical, 2 high, 8 medium and 4 low), covering 585 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet."
   [severity and kind counts] PDF data › executive_summary.opening
-                 the first paragraph reads "No critical problem is open, but the code has serious ones: 4 high severity tasks are open and should be done soon. This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this." and the counts give "The code has critical problems: 2 critical tasks are open and should be done before anything else. This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this."
+                 the first paragraph reads "No critical problem is open, but the code has serious ones: 4 high severity tasks are open and should be done soon. This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this." and the counts give "The code has critical problems: 2 critical tasks are open. This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this."
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === another confidentiality line
 EXPORT BLOCKED by the release gate for acme-inspection (16 problems)
@@ -321,7 +321,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (16 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a provenance line in the README
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [provenance  ] README.txt › line 89
+  [provenance  ] README.txt › line 90
                  a client README carries no provenance line, and this one opens with "Engine version:": the models, the corpus, the engine commit and the release checks are in manifest.json
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === another date on the cover

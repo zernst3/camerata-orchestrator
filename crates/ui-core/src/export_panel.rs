@@ -226,12 +226,7 @@ pub fn help_body() -> String {
             "The PDF is written for the people who decide about the fixes. It has the {}.",
             list(&NAMED_PDF_SECTIONS)
         ),
-        format!(
-            "The package is confidential. {}",
-            camerata_api_types::package_paths::who_may_see_it(
-                camerata_api_types::package_paths::WHOEVER_IT_WAS_MADE_FOR
-            )
-        ),
+        camerata_api_types::package_paths::SHARING_FOR_THE_OPERATOR.to_string(),
         format!(
             "The workbook is the working list for the engineers who do the fixes. Open the {} \
              sheet first. The {} sheet has one row for each fix, in the order to do them. The \

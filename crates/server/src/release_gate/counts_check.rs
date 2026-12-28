@@ -891,7 +891,7 @@ pub(super) fn counts_problems_with(
         let expected = if summary.is_override {
             opening::last_sentence(want).to_string()
         } else {
-            opening::opening(want, summary.exposure)
+            opening::opening(want, summary.exposure, summary.critical_first)
         };
         if *said != expected {
             problems.push(problem(
@@ -1551,7 +1551,8 @@ pub(super) fn column_of(grid: &[Vec<String>], header: &str) -> Option<usize> {
 
 /// Fix order, recounted. All surfaces take their order words from the rows: the All problems
 /// column tallies to the problems counts, each Fix plan row carries the order its places give
-/// (each Task line of the PDF is checked with the Tasks, [`super::tasks_check`]), and the three-things box is empty exactly when nothing is First.
+/// (each Task line of the PDF is checked with the Tasks, [`super::tasks_check`]), and the
+/// three-things box is empty exactly when nothing is First.
 fn order_problems(
     entries: &Entries,
     report: &AuditReportJson,

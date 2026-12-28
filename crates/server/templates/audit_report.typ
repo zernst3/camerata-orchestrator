@@ -442,7 +442,7 @@
 ]
 
 // Confidentiality (2026-10-24 decision): the first page's handling note, who the report is
-// for and that it is not to be forwarded outside that company without consent. It stands above the
+// for, that it may be shared and who may rely on it. It stands above the
 // list of repos, which can be long, so it is on the first page whatever their number.
 #v(0.6cm)
 #panel[

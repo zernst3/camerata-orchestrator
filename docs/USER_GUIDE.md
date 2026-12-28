@@ -4704,8 +4704,9 @@ itself is not changed.
 
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
-handling note: who the report is for and who that company may show it to (its own board, advisers and
-contractors and, under a confidentiality agreement, a buyer or an investor). The README says the same.
+handling note: who the report is for, that the client may share it as it sees fit, that it names the
+exact places of weaknesses and who may rely on it. It was written for the client alone, and the brand
+(or else the preparer) accepts no responsibility to anybody else. The README says the same.
 The date is the inspection date: the day the inspection started, in UTC, saved with the run. A run
 that is stopped and resumed on a later day keeps the day it started, and so does every later export
 of it. A run saved by an older Camerata, which did not record that date, gets it the first time it is
