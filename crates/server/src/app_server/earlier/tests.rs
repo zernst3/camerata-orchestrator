@@ -1,3 +1,7 @@
+use camerata_api_types::app_server::{
+    Base, Call, Fields, NotConfirmed, On, Route, SecondLook, Shown,
+};
+
 use super::*;
 
 const CALL: &str = "export const remind = () => api.post(`/api/orders/${id}/remind`);";
@@ -116,4 +120,119 @@ fn a_difference_that_the_rescan_finds_itself_is_not_asked_about() {
     assert!(!is_found(row(
         "The app leaves out what the server asks for"
     )));
+}
+
+/// A call of `src/api.ts` or, with a base that is not given, an address of the server.
+fn entry(base: Option<Base>, line: usize, method: &str, address: &str) -> Entry {
+    let shown = |text: &str| Shown::Shown(text.to_string());
+    let none = || {
+        Shown::Shown(Fields {
+            names: Vec::new(),
+            all: true,
+        })
+    };
+    let place = |path: &str| Place {
+        path: path.to_string(),
+        line,
+        end_line: line,
+    };
+    let (method, address) = (shown(method), shown(address));
+    match base {
+        Some(base) => Entry::Call(Call {
+            method,
+            address,
+            base,
+            place: place("src/api.ts"),
+            sends: none(),
+            reads: none(),
+        }),
+        None => Entry::Route(Route {
+            method,
+            address,
+            on: On::Server,
+            place: place("src/server.js"),
+            needs: none(),
+            gives: none(),
+        }),
+    }
+}
+
+/// These lists, compared.
+fn compared(entries: Vec<Entry>) -> AppServer {
+    let lists = RepoLists {
+        entries,
+        ..RepoLists::default()
+    };
+    let repos = [("acme/app".to_string(), Saved::Read(lists))].into();
+    let comparison = Some(Saved::Read(pair::compare(&repos)));
+    AppServer { repos, comparison }
+}
+
+fn is_settled(now: &AppServer) -> bool {
+    Compared::of(now).is_some_and(|now| now.has_settled(&row(SAYS)))
+}
+
+const REMIND: &str = "/api/orders/{}/remind";
+
+#[test]
+fn a_call_that_was_compared_and_fits_is_settled() {
+    let own = || Some(Base::SameOrigin);
+    let server = entry(None, 1, "POST", REMIND);
+    let is_settled_with = |calls: Vec<Entry>| {
+        let entries = calls.into_iter().chain([server.clone()]).collect();
+        is_settled(&compared(entries))
+    };
+    assert!(is_settled_with(vec![entry(own(), 7, "POST", REMIND)]));
+    // The list of the file doesn't have the call.
+    assert!(!is_settled_with(vec![]));
+    assert!(!is_settled_with(vec![entry(own(), 7, "PUT", REMIND)]));
+    assert!(!is_settled_with(vec![entry(
+        own(),
+        7,
+        "POST",
+        "/api/orders"
+    )]));
+    // Nothing was compared at all.
+    let mut lists = compared(vec![entry(own(), 7, "POST", REMIND), server.clone()]);
+    lists.comparison = None;
+    assert!(!is_settled(&lists));
+}
+
+/// The lists say that it differs. Until a reviewer confirmed that, no row says it.
+#[test]
+fn a_difference_that_nobody_confirmed_settles_nothing() {
+    let call = entry(Some(Base::SameOrigin), 7, "POST", REMIND);
+    let mut lists = compared(vec![call, entry(None, 1, "GET", REMIND)]);
+    let Some(Saved::Read(done)) = &mut lists.comparison else {
+        unreachable!()
+    };
+    assert_eq!(done.differences.len(), 1);
+    assert_eq!(
+        (done.not_compared.len(), done.fields_not_compared.len()),
+        (0, 0)
+    );
+    let mut unconfirmed = lists.clone();
+    assert!(!is_settled(&unconfirmed));
+
+    let Some(Saved::Read(done)) = &mut unconfirmed.comparison else {
+        unreachable!()
+    };
+    let difference = done.differences.remove(0);
+    let why = "nobody read it again".to_string();
+    done.second_look = Some(SecondLook {
+        not_confirmed: vec![NotConfirmed { difference, why }],
+        ..SecondLook::default()
+    });
+    assert!(!is_settled(&unconfirmed));
+}
+
+/// The app calls its own server by the public name, and only the app's file was read again. The
+/// comparison counts that call as one to somebody else and lists it nowhere.
+#[test]
+fn a_call_that_went_outside_the_lists_is_not_settled() {
+    let host = || Some(Base::Host("https://api.example.com".to_string()));
+    let lists = compared(vec![entry(host(), 7, "POST", REMIND)]);
+    let done = lists.comparison.as_ref().and_then(Saved::read).unwrap();
+    assert_eq!((done.outside, done.not_compared.len()), (1, 0));
+    assert!(!is_settled(&lists));
 }
