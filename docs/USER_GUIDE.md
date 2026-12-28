@@ -1865,6 +1865,10 @@ what they are now, and the table shows them. If you do not agree, decide again. 
 is also refused when a row became high or critical after you looked: the message names the row and how
 severe it was.
 
+**A run goes on while you look at something else.** You can open another screen of the project or the
+Projects home while an inspection runs. When you come back, the page shows how far it is now, or that
+it waits at the spend limit, or why it failed. Nothing has to be loaded again first.
+
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
 asked where to save the package when it is ready. If it is refused, a message says so and the reasons

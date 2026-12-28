@@ -131,6 +131,7 @@ mod rule_draft;
 mod rule_options;
 mod run_choices;
 mod run_figures_panel;
+mod run_session;
 mod running_export;
 mod running_inspection;
 mod scan_results;
@@ -156,6 +157,7 @@ use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_choices::*;
 pub(crate) use run_figures_panel::*;
+pub(crate) use run_session::*;
 pub(in crate::cockpit) use running_export::Exports;
 use running_export::{export_and_tell, ExportProgressNote, ExportState};
 pub(in crate::cockpit) use running_inspection::*;
@@ -357,3 +359,6 @@ mod coverage_layout_tests;
 
 #[cfg(test)]
 mod job_of_project_tests;
+#[cfg(test)]
+#[path = "scan/run_session_tests.rs"]
+mod run_session_tests;

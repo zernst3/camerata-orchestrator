@@ -424,6 +424,8 @@ pub(super) fn ProjectsHome() -> Element {
     // Start over throws the draft away, so it asks once more: true after the first press.
     let mut start_over_armed = use_signal(|| false);
     let folder = use_app_folder();
+    // What the window keeps of a project's inspection goes with its saved draft.
+    let kept_above = use_kept_above();
     let (folder_create, folder_import) = (folder.clone(), folder.clone());
     let folder_app = folder.clone();
     // Distinguish "still fetching" (outer None) from "resolved, no projects"
@@ -439,6 +441,7 @@ pub(super) fn ProjectsHome() -> Element {
                 let conflict_name = conflict_name.clone();
                 let conflict_payload = conflict_payload.clone();
                 let folder_overwrite = folder.clone();
+                let kept_above = kept_above.clone();
                 rsx! {
                     div { class: "rule-modal-overlay", onclick: move |_| pending_import_overwrite.set(None),
                         div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -467,9 +470,11 @@ pub(super) fn ProjectsHome() -> Element {
                                     onclick: move |_| {
                                         pending_import_overwrite.set(None);
                                         let (folder, payload) = (folder_overwrite.clone(), conflict_payload.clone());
+                                        let kept_above = kept_above.clone();
                                         spawn(async move {
                                             match import_project_payload(&folder, &payload, true).await {
                                                 ImportResult::Imported(p, limits) => {
+                                                    kept_above.start_anew(&p.id);
                                                     // Set the imported project active so the
                                                     // cockpit and chat ground on it.
                                                     let _ = set_active_project(&folder, &p.id).await;
@@ -501,7 +506,7 @@ pub(super) fn ProjectsHome() -> Element {
                 // A variable, not a literal, so the attribute is set at run time (tests find it).
                 let continue_mark = "continue-onboarding";
                 let start_over_mark = "start-over";
-                let folder = folder.clone();
+                let (folder, kept_above) = (folder.clone(), kept_above.clone());
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -522,12 +527,14 @@ pub(super) fn ProjectsHome() -> Element {
                                 }
                                 start_over_armed.set(false);
                                 let (folder, project) = (folder.clone(), project.clone());
+                                let kept_above = kept_above.clone();
                                 spawn(async move {
                                     // Discard the saved draft, then enter for a fresh onboarding.
                                     if let Err(why) = clear_onboarding_draft(&folder, &project).await {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
                                         return;
                                     }
+                                    kept_above.start_anew(&project);
                                     resume_prompt.set(None);
                                     screen.set(CockpitScreen::InProject);
                                 });

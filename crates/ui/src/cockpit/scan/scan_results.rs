@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::delivery_notice::Delivery;
-use camerata_api_types::cost_checkpoint::CostCheckpoint;
 use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
 
 /// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
@@ -37,7 +36,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let report = scan.clone().without_switched_off_proposals();
     // Phase 2 audit result (findings against the selected rules); None until the
     // architect picks rules and runs the audit.
-    let mut audit = use_signal(|| Option::<ScanReportView>::None);
+    // It is the project's, kept above the page with everything else about the run (`RunSession`).
+    let run = use_kept::<RunSession>(project_here.peek().as_deref());
+    let proposal = proposal_key(&scan);
+    use_hook(|| run.take_up(&proposal));
+    let mut audit = run.audit;
     // The inspection this screen shows, for what has to replace it from outside the screen's own
     // flow (the click tests swap it, as a new inspection does).
     use_context_provider(|| InspectionSignal(audit));
@@ -54,7 +57,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             on_screen.set(false);
         }
     });
-    let mut auditing = use_signal(|| false);
+    let auditing = run.auditing;
+    use_bombe_while(auditing);
     // The model registry: prices for the Engine finder's estimate. The inspection's models are
     // the PROJECT's (Inspection settings); this screen picks none of them.
     // The open project. The Inspection settings on this screen tell it when something changes
@@ -139,36 +143,31 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let feature_flags_res = use_resource(fetch_feature_flags);
     let feature_flags = feature_flags_res.read().clone().unwrap_or_default();
     // Live progress for an async job: (passes done, passes total, findings so far).
-    let mut job_progress = use_signal(|| Option::<(usize, usize, usize, usize)>::None);
+    let job_progress = run.progress;
     // Live DETERMINISTIC-pass progress (floor + preview tools), rendered above the AI
     // agent-activity drawer. Primary progress view in deterministic-only mode (no AI drawer).
-    let mut det_progress = use_signal(|| Option::<DetProgressView>::None);
+    let det_progress = run.deterministic;
     // Background-job FAILURE message (silent-death fix): set by `poll_job` when a job ends
     // `failed` or vanishes mid-poll. Rendered by `ScanJobFailedBanner`, UNCONDITIONALLY —
     // not gated on a report existing, since a failed job never produces one.
-    let mut job_failed_message = use_signal(|| Option::<String>::None);
+    let mut job_failed_message = run.failed;
     // The rule file a refused start names (#816), for the failure banner's Show.
-    let job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    let job_failed_rule_file = run.failed_rule_file;
     // The Rules screen's band for the same file: a later start clears it too.
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
-    // The jobs of the window (they survive navigation). RESUME: if a job of this project was
-    // already running when this view (re)mounted, re-attach the poll instead of losing it.
+    // The jobs of the window (they survive navigation).
     let jobs = use_context::<AuditJobs>();
     // The job this screen follows, for its **Stop inspection**.
-    let mut following = use_signal(|| Option::<AuditJob>::None);
+    let following = run.following;
     // The audited repos whose source was deleted from this machine: audit, apply and open-PR
     // all need the source on disk, so they switch off and say why.
     let scan_blocked = crate::source_ui::use_scan_block()
         .and_then(|b| camerata_ui_core::readiness::scan_block_for(&b, &report.repos));
-    let scan_idle_ms = use_signal(|| Option::<u128>::None);
+    let scan_idle_ms = run.idle_ms;
     // A wait the provider asked for, as the latest poll served it (#948).
-    let scan_provider_wait = use_signal(|| Option::<ProviderWaitView>::None);
-    // Captured HERE, in the component's render body, where `LoadingCount` context resolution is
-    // guaranteed — never resolved from inside `poll_job`'s own body, which runs detached inside
-    // this `use_future`'s async block (see the BOMBE-SILENT-MISS note on `poll_job`).
-    let loading_count = use_context::<crate::loading::LoadingCount>();
+    let scan_provider_wait = run.provider_wait;
     // "Run what remains": the plan is fetched first and shown with its estimate; confirming
-    // starts the resume job and polls it with the Bombe held for the whole run.
+    // starts the resume job and follows it.
     // The screen above holds the plan, which its own button may have asked for.
     let own_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
     let mut resume_plan_shown = try_use_context::<ResumePlanShown>().map_or(own_plan, |p| p.0);
@@ -180,47 +179,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     });
     // The cost panel: the run's checkpoint from the polled job, and where the operator stands on
     // approving a pause. The run resumes only from the confirming click (`resume_on_approval`).
-    let mut cost_checkpoint = use_signal(|| Option::<CostCheckpoint>::None);
-    let mut approve_step = use_signal(ApproveStep::default);
+    let mut cost_checkpoint = run.checkpoint;
+    let mut approve_step = run.approval;
     // Whether an inspection of this project runs, here or as far as the window knows, or waits for
     // the answer to its start.
     let is_running = move || auditing() || jobs.busy(project_here.read().as_deref());
-    let is_starting = move || !auditing() && jobs.is_starting(project_here.read().as_deref());
-    // Follow a job of this project to its end and take its report.
-    let follow = move |job: AuditJob| async move {
-        // Why another one was not started stays only for as long as this one is there.
-        let mut said = job_failed_message;
-        let before = said.peek().clone();
-        following.set(Some(job.clone()));
-        poll_job(
-            job,
-            jobs,
-            audit,
-            auditing,
-            job_progress,
-            det_progress,
-            cost_checkpoint,
-            scan_idle_ms,
-            scan_provider_wait,
-            job_failed_message,
-            job_failed_rule_file,
-            loading_count,
-        )
-        .await;
-        following.set(None);
-        if before.is_some() && *said.peek() == before {
-            said.set(None);
-        }
-    };
-    let resume = move |run_id: String, limit: Option<f64>, button: &'static str| async move {
-        let project = project_of(project_here, &app_folder())
-            .await
-            .unwrap_or_default();
-        jobs.begin(app_folder(), project, move |folder, _| async move {
-            resume_start_at(&folder, &run_id, limit, button).await
-        })
-        .await
-    };
+    // The start waits for its answer: there is no job to follow, or to stop, yet.
+    let is_starting =
+        move || following().is_none() && jobs.is_starting(project_here.read().as_deref());
     let on_approve_confirm = EventHandler::new(move |()| {
         let (Some(cp), Some(run_id)) = (
             cost_checkpoint.peek().clone(),
@@ -230,65 +196,51 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         };
         let step = *approve_step.peek();
         forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-        auditing.set(true);
-        cost_checkpoint.set(None);
-        approve_step.set(ApproveStep::Pause);
-        let paused = cp.clone();
-        spawn(async move {
-            let result = run_what_remains(
-                loading_count,
-                || async move {
-                    match resume_on_approval(step, &cp, &run_id, |id, usd| {
-                        resume(id, Some(usd), "Approve and continue")
-                    })
-                    .await
-                    {
-                        Some(started) => started,
-                        None => Err("the approval was not confirmed".to_string()),
-                    }
-                },
-                follow,
-            )
-            .await;
-            if let Err(why) = result {
-                // The run is still paused: keep the pause on screen beside the reason.
-                cost_checkpoint.set(Some(paused));
-                auditing.set(false);
-                job_failed_message.set(Some(why));
+        run.begin();
+        let (given, folder) = (project_here.peek().clone(), app_folder());
+        run.spawn(async move {
+            let started = resume_on_approval(step, &cp, &run_id, |id, usd| {
+                resume_in(jobs, given, folder, id, Some(usd), "Approve and continue")
+            })
+            .await
+            .unwrap_or_else(|| Err("the approval was not confirmed".to_string()));
+            match started {
+                Ok(job) => run.follow(job, jobs).await,
+                Err(why) => {
+                    // The run is still paused: keep the pause on screen beside the reason.
+                    cost_checkpoint.set(Some(cp));
+                    run.not_started(why);
+                }
             }
         });
     });
     let on_resume = EventHandler::new(move |(run_id, limit): (String, Option<f64>)| {
         resume_plan_shown.set(None);
         forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-        cost_checkpoint.set(None);
-        approve_step.set(ApproveStep::default());
-        auditing.set(true);
-        spawn(async move {
-            let result = run_what_remains(
-                loading_count,
-                || resume(run_id, limit, "Run what remains"),
-                follow,
-            )
-            .await;
-            if let Err(why) = result {
-                auditing.set(false);
-                job_failed_message.set(Some(why));
+        run.begin();
+        let (given, folder) = (project_here.peek().clone(), app_folder());
+        run.spawn(async move {
+            match resume_in(jobs, given, folder, run_id, limit, "Run what remains").await {
+                Ok(job) => run.follow(job, jobs).await,
+                Err(why) => run.not_started(why),
             }
         });
     });
-    // Also a job whose start was answered only now, after the results that asked for it were left,
-    // and the one because of which a start from here was refused.
+    // A job of this project nobody follows: one whose start was answered after the results that
+    // asked for it were left, one that was started elsewhere in the window and the one because of
+    // which a start from here was refused.
     use_effect(move || {
         if jobs.all().is_empty() || auditing() {
             return;
         }
+        let (given, folder) = (project_here.peek().clone(), app_folder());
         spawn(async move {
-            let project = project_of(project_here, &app_folder()).await;
+            let project = project_of(given, &folder).await;
+            let mut auditing = auditing;
             let job = jobs.of(project.as_deref()).filter(|_| !*auditing.peek());
             if let Some(job) = job {
                 auditing.set(true);
-                follow(job).await;
+                run.spawn(run.follow(job, jobs));
             }
         });
     });
@@ -797,9 +749,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 // show them with the draft's not-yet-stored changes over them, and set the
                 // banner if the store cannot be read.
                 let opened = {
-                    let project = project_of(project_here, &app_folder())
-                        .await
-                        .unwrap_or_default();
+                    let given = project_here.peek().clone();
+                    let project = project_of(given, &app_folder()).await.unwrap_or_default();
                     DecisionDesk::open(desks, &folder, &project, desk_screen).await
                 };
                 desk.set(Some(opened.clone()));
@@ -1149,7 +1100,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
         // While the audit runs the background Bombe machine activates via
         // the global loading guard — just show the text label inline.
-        if auditing() {
+        if auditing() && !is_starting() {
             div { class: "audit-thinking",
                 span { class: "audit-thinking-label", "Camerata is inspecting your code\u{2026}" }
                 if let Some(job) = following() {
@@ -1887,11 +1838,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             spawn(async move {
                                 let project = match desk {
                                     Some(desk) => desk.project_id().await,
-                                    None => project_of(project_here, &app_folder()).await.unwrap_or_default(),
+                                    None => {
+                                        let given = project_here.peek().clone();
+                                        project_of(given, &app_folder()).await.unwrap_or_default()
+                                    }
                                 };
                                 restart_arm.set(false);
                                 match clear_onboarding_draft(&folder, &project).await {
-                                    Ok(()) => onboard_scan.set(None),
+                                    Ok(()) => {
+                                        run.start_anew();
+                                        onboard_scan.set(None);
+                                    }
                                     Err(why) => crate::toast::push_toast(
                                         toasts,
                                         crate::toast::ToastKind::Error,
@@ -1918,6 +1875,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             match complete_onboarding(&folder).await {
                                 Ok(()) => {
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
+                                    run.start_anew();
                                     onboard_scan.set(None);
                                     view.set(CockpitView::Stories);
                                 }
@@ -2205,37 +2163,24 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             triage_view.set(TriageState::Unresolved);
                             view_on.set(InspectionView::Queue);
                             detail_finding.set(None);
-                            job_progress.set(None);
-                            det_progress.set(None);
-                            cost_checkpoint.set(None);
-                            approve_step.set(ApproveStep::default());
                             // Clear any PREVIOUS run's failure banner — a fresh scan starting
                             // is not itself a failure, and a stale message here would look
                             // like this new run already failed before it even began.
                             forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-                            auditing.set(true);
-                            {
-                                // Async job: submit, keep the job (a later mount resumes it),
-                                // then poll. The server runs it decoupled from any single
-                                // request. `loading_count` was captured in the component's render
-                                // body (BOMBE-SILENT-MISS note on `poll_job`).
-                                spawn(async move {
-                                    let _guard = crate::loading::LoadingGuard::from_count(loading_count);
-                                    let project = project_of(project_here, &app_folder()).await.unwrap_or_default();
-                                    let started = jobs.begin(app_folder(), project, move |folder, project| async move {
-                                        audit_job_start(&folder, &project, &p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await
-                                    }).await;
-                                    match started {
-                                        Ok(job) => follow(job).await,
-                                        Err(why) => {
-                                            auditing.set(false);
-                                            job_failed_message.set(Some(format!(
-                                                "The inspection was not started: {why}"
-                                            )));
-                                        }
-                                    }
-                                });
-                            }
+                            run.begin();
+                            // A job of the server, kept above the page: whichever screen shows by
+                            // then, the answer to the start and the run are followed.
+                            let (given, folder) = (project_here.peek().clone(), app_folder());
+                            run.spawn(async move {
+                                let project = project_of(given, &folder).await.unwrap_or_default();
+                                let started = jobs.begin(folder, project, move |folder, project| async move {
+                                    audit_job_start(&folder, &project, &p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await
+                                }).await;
+                                match started {
+                                    Ok(job) => run.follow(job, jobs).await,
+                                    Err(why) => run.not_started(format!("The inspection was not started: {why}")),
+                                }
+                            });
                         },
                     }
                 }
@@ -2922,12 +2867,34 @@ fn rule_on(
 
 /// The project of the results: the one they were given, else the one the server has open. `None` when
 /// the server does not say.
-async fn project_of(here: Signal<Option<String>>, folder: &AppFolder) -> Option<String> {
-    let given = here.peek().clone();
+async fn project_of(given: Option<String>, folder: &AppFolder) -> Option<String> {
     match given {
         Some(project) => Some(project),
         None => open_project_id(folder).await,
     }
+}
+
+/// Start what is left of run `run_id` as a job of the project `given`, by the button `button`. The
+/// job is kept whichever screen shows by then; `Err` says why there is none.
+async fn resume_in(
+    jobs: AuditJobs,
+    given: Option<String>,
+    folder: AppFolder,
+    run_id: String,
+    limit: Option<f64>,
+    button: &'static str,
+) -> Result<AuditJob, String> {
+    let project = project_of(given, &folder).await.unwrap_or_default();
+    jobs.begin(folder, project, move |folder, _| async move {
+        resume_start_at(&folder, &run_id, limit, button).await
+    })
+    .await
+}
+
+/// What tells one proposal of rules from another: its repositories and the number of its rules.
+/// Another one is drawn anew, with none of the results of the one before.
+pub(in crate::cockpit) fn proposal_key(scan: &ScanReportView) -> String {
+    format!("{}|{}", scan.repos.join(","), scan.shown_proposal_count())
 }
 
 /// The screen's inspection signal, shared as context.

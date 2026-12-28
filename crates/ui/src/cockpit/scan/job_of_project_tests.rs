@@ -18,7 +18,7 @@ use crate::cockpit::{CockpitScreen, CockpitShell};
 
 /// What the servers of a test answer from, and what they were asked for.
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// The project that is open.
     open: String,
     /// The server does not say which project is open.
@@ -27,8 +27,15 @@ struct State {
     /// Every draft that was saved, with its project.
     saved: Vec<(String, Value)>,
     /// `job-1`: its project, where it stands and its report.
-    job: Option<(String, &'static str, Value)>,
-    started: usize,
+    pub(super) job: Option<(String, &'static str, Value)>,
+    pub(super) started: usize,
+    /// How many parts of `job-1` are done beyond the first two, why it failed and where it stands
+    /// against its spend limit.
+    pub(super) more_done: usize,
+    pub(super) why_failed: Option<&'static str>,
+    pub(super) checkpoint: Value,
+    /// How often the server was asked where `job-1` stands.
+    pub(super) asked: usize,
     /// The project and the spend limit of every start.
     limits: Vec<(String, Value)>,
     stopped: usize,
@@ -42,13 +49,13 @@ struct State {
 
 /// A server on the data folder `folder` with the projects `p1` and `p2`.
 #[derive(Clone)]
-struct Camerata {
+pub(super) struct Camerata {
     folder: &'static str,
     state: Arc<Mutex<State>>,
 }
 
 impl Camerata {
-    fn on(folder: &'static str) -> Self {
+    pub(super) fn on(folder: &'static str) -> Self {
         let state = State {
             open: "p1".to_string(),
             drafts: [("p1", "me/a"), ("p2", "me/b")]
@@ -62,7 +69,7 @@ impl Camerata {
         }
     }
 
-    async fn serve(&self) -> MockServer {
+    pub(super) async fn serve(&self) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(any())
             .respond_with(self.clone())
@@ -73,12 +80,12 @@ impl Camerata {
         server
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(super) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
 
     /// The paths of the findings in the drafts saved for `project`, one for each save.
-    fn saved_for(&self, project: &str) -> Vec<Option<String>> {
+    pub(super) fn saved_for(&self, project: &str) -> Vec<Option<String>> {
         let state = self.state();
         let of_project = state.saved.iter().filter(|(p, _)| p == project);
         of_project
@@ -86,7 +93,7 @@ impl Camerata {
             .collect()
     }
 
-    fn end_the_job(&self) {
+    pub(super) fn end_the_job(&self) {
         let mut state = self.state();
         let project = state.job.as_ref().map(|j| j.0.clone()).unwrap();
         let repo = if project == "p1" { "me/a" } else { "me/b" };
@@ -137,6 +144,15 @@ impl Camerata {
                 state.saved.push((open, draft));
                 ok(json!({ "ok": true }))
             }
+            ("POST", "/api/onboard/draft/clear") => {
+                let project = of.unwrap_or(state.open.clone());
+                state.drafts.remove(&project);
+                ok(json!({ "ok": true }))
+            }
+            ("POST", "/api/onboard/scan") => {
+                let repo = if state.open == "p1" { "me/a" } else { "me/b" };
+                ok(scan(repo, &[]))
+            }
             ("POST", "/api/onboard/draft") => ResponseTemplate::new(409).set_body_json(json!({
                 "ok": false, "code": DRAFT_OF_ANOTHER_PROJECT, "message": "Not open.",
             })),
@@ -171,14 +187,18 @@ impl Camerata {
             })),
             ("GET", "/api/inspections/r1/plan") => ok(json!({ "text": "One part would run." })),
             ("GET", "/api/onboard/audit/job/job-1") => {
+                state.asked += 1;
+                let (done, why) = (2 + state.more_done, state.why_failed);
+                let checkpoint = state.checkpoint.clone();
                 ok(state
                     .job
                     .as_ref()
                     .map_or(json!(null), |(p, status, report)| {
                         json!({
                             "job": {
-                                "status": status, "done": 2, "total": 7, "findings": [],
-                                "report": report, "message": null, "project_id": p,
+                                "status": status, "done": done, "total": 7, "findings": [],
+                                "report": report, "message": why, "project_id": p,
+                                "cost_checkpoint": checkpoint,
                             },
                             "idle_ms": null, "cancel_requested": false,
                         })
@@ -205,20 +225,20 @@ impl Camerata {
 /// The review of `p2`, the report of the inspection and the report of the other folder's job. They
 /// differ in the number of findings, which is what the screen shows of them first.
 const OF_P2: &[&str] = &["src/b.rs"];
-const REPORT: &[&str] = &["src/a.rs", "src/a2.rs"];
+pub(super) const REPORT: &[&str] = &["src/a.rs", "src/a2.rs"];
 const THEIRS: &[&str] = &["src/x.rs", "src/x2.rs", "src/x3.rs"];
 
 const ONE_IS_THERE: &str = "An inspection of this project is already running.";
 const NOT_YOURS: &str = "This inspection is not running any more.";
 
 /// Whether the page shows `found`.
-fn shows(html: &str, found: &[&str]) -> bool {
+pub(super) fn shows(html: &str, found: &[&str]) -> bool {
     let n = found.len();
     html.contains(&format!("<span class=\"scan-stat-n\">{n}</span> findings"))
 }
 
 /// A scan of `repo` with one rule and a finding in each file of `found`.
-fn scan(repo: &str, found: &[&str]) -> Value {
+pub(super) fn scan(repo: &str, found: &[&str]) -> Value {
     let findings = found.iter().map(|path| {
         json!({
             "repo": repo, "path": path, "line": 9, "rule_id": "R-1", "severity": "high",
@@ -236,7 +256,7 @@ fn scan(repo: &str, found: &[&str]) -> Value {
     })
 }
 
-fn cockpit() -> Element {
+pub(super) fn cockpit() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(CockpitScreen::InProject));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
@@ -244,7 +264,7 @@ fn cockpit() -> Element {
 }
 
 /// Pump until the page satisfies `ready`, or fail with the page.
-async fn until(screen: &mut Screen, what: &str, ready: impl Fn(&str) -> bool) -> String {
+pub(super) async fn until(screen: &mut Screen, what: &str, ready: impl Fn(&str) -> bool) -> String {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
     while tokio::time::Instant::now() < deadline {
         screen.pump(50).await;
@@ -256,8 +276,8 @@ async fn until(screen: &mut Screen, what: &str, ready: impl Fn(&str) -> bool) ->
     panic!("never reached: {what}\n{}", screen.html());
 }
 
-const START: &str = "Inspect code against selected rules";
-const STOP: &str = "Stop inspection";
+pub(super) const START: &str = "Inspect code against selected rules";
+pub(super) const STOP: &str = "Stop inspection";
 
 /// The Inspection screen of `p1`, with the pre-flight open.
 async fn pre_flight_of_p1() -> Screen {
@@ -275,7 +295,7 @@ async fn pre_flight_of_p1() -> Screen {
 }
 
 /// The Inspection screen of `p1`, with an inspection started and running.
-async fn started_in_p1() -> Screen {
+pub(super) async fn started_in_p1() -> Screen {
     let mut screen = pre_flight_of_p1().await;
     screen.click("preflight-start");
     until(&mut screen, "the run", |html| {

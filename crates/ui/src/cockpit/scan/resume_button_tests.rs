@@ -575,44 +575,22 @@ struct PollSignals {
 }
 
 fn poll_harness() -> Element {
-    crate::loading::provide_loading_context();
-    let count = use_context::<crate::loading::LoadingCount>();
-    let audit = use_signal(|| Option::<ScanReportView>::None);
-    let auditing = use_signal(|| true);
-    let job_progress = use_signal(|| Option::<(usize, usize, usize, usize)>::None);
-    let det = use_signal(|| Option::<DetProgressView>::None);
-    let cp = use_signal(|| None);
+    let run = use_hook(|| RunSession::new_in(dioxus::core::current_scope_id()));
     let active = use_hook(AuditJobs::default);
     let job = use_hook(|| AuditJob::new(&AppFolder::default(), "", "job-9"));
-    use_hook(|| active.keep(job.clone()));
-    let idle = use_signal(|| Option::<u128>::None);
-    let provider_wait = use_signal(|| Option::<ProviderWaitView>::None);
-    let failed = use_signal(|| Option::<String>::None);
-    let failed_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    use_hook(|| {
+        let mut auditing = run.auditing;
+        auditing.set(true);
+        active.keep(job.clone());
+    });
     POLL_SIGNALS.with(|p| {
         *p.borrow_mut() = Some(PollSignals {
             active,
-            failed,
-            auditing,
+            failed: run.failed,
+            auditing: run.auditing,
         })
     });
-    spawn(async move {
-        poll_job(
-            job,
-            active,
-            audit,
-            auditing,
-            job_progress,
-            det,
-            cp,
-            idle,
-            provider_wait,
-            failed,
-            failed_file,
-            count,
-        )
-        .await;
-    });
+    spawn(async move { poll_job(job, active, run).await });
     rsx! { div {} }
 }
 

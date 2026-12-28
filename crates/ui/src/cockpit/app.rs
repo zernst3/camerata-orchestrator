@@ -101,6 +101,9 @@ pub fn CockpitShell() -> Element {
     // What was chosen for the next inspection of each project, so it survives a look at another
     // screen.
     use_context_provider(KeptRunChoices::default);
+    // Where the inspection of each project stands, and the loop that asks the server for it: they
+    // go on while another screen shows.
+    use_context_provider(crate::cockpit::scan::RunSessions::default);
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
     // palette), and its popup host. The host draws nothing while the walkthrough is off.
     crate::features::provide();

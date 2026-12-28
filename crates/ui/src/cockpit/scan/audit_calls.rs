@@ -1286,44 +1286,21 @@ where
 /// unconditionally (not gated on a report existing, since a failed/vanished job never
 /// produces one).
 ///
-/// BOMBE-SILENT-MISS FIX: this used to take its guard via `LoadingGuard::new()`, resolving the
-/// `LoadingCount` context from WITHIN this function's own body — which runs inside a detached
-/// `spawn`ed task (both call sites `.await` this from inside `spawn(async move { .. })` / a
-/// `use_future`). Context resolution there is not reliable (see the pitfall note on
-/// `LoadingGuard::new`), so the guard could silently no-op and the Bombe would never animate for
-/// a running scan. `loading_count` is now REQUIRED and must be captured by the caller in its own
-/// render-scope body (`use_context::<LoadingCount>()`) before the `spawn`/`use_future`, then
-/// passed straight through here.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::cockpit) async fn poll_job(
-    job: AuditJob,
-    jobs: AuditJobs,
-    mut audit: Signal<Option<ScanReportView>>,
-    mut auditing: Signal<bool>,
-    mut job_progress: Signal<Option<(usize, usize, usize, usize)>>,
-    // Live DETERMINISTIC-pass progress (floor + preview tools), rendered by the
-    // "Deterministic scan" component above the AI agent-activity drawer. `None` clears it.
-    mut det_progress: Signal<Option<DetProgressView>>,
-    // The run's cost checkpoint as of the latest poll. Kept after the job ends so the panel
-    // shows a pause the run stopped on; a poll without one leaves the last in place.
-    mut cost_checkpoint: Signal<Option<camerata_api_types::cost_checkpoint::CostCheckpoint>>,
-    mut scan_idle_ms: Signal<Option<u128>>,
-    // The wait the provider asked for as of the latest poll (#948), shown in place of the stall
-    // warning; cleared when the poll ends.
-    mut scan_provider_wait: Signal<Option<ProviderWaitView>>,
-    // Set on `failed` (with the server's reason) or when the job vanishes mid-poll; cleared
-    // by the caller when a fresh scan starts. `None` renders nothing (`ScanJobFailedBanner`).
-    mut job_failed_message: Signal<Option<String>>,
-    // The rule file a refused start names (#816), set beside the message on `failed` (and
-    // cleared on every other end), for the banner's Show.
-    mut job_failed_rule_file: Signal<Option<RuleFileProblemView>>,
-    // Captured by the CALLER in its component render scope (never resolved from context in
-    // here) — see the BOMBE-SILENT-MISS note above.
-    loading_count: crate::loading::LoadingCount,
-) {
-    // Loading guard held for the ENTIRE poll loop so the Bombe machine stays
-    // active until the background job reports done/failed/cancelled.
-    let _guard = crate::loading::LoadingGuard::from_count(loading_count);
+/// It writes to the project's [`RunSession`], which is above the page, so it goes on while another
+/// screen shows. The screen that shows the run holds the Bombe ([`use_bombe_while`]).
+pub(in crate::cockpit) async fn poll_job(job: AuditJob, jobs: AuditJobs, run: RunSession) {
+    let RunSession {
+        mut audit,
+        mut auditing,
+        progress: mut job_progress,
+        deterministic: mut det_progress,
+        checkpoint: mut cost_checkpoint,
+        idle_ms: mut scan_idle_ms,
+        provider_wait: mut scan_provider_wait,
+        failed: mut job_failed_message,
+        failed_rule_file: mut job_failed_rule_file,
+        ..
+    } = run;
     let mut misses = 0u32;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;

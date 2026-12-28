@@ -256,8 +256,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // until the draft was read, and gives way to it.
     let mut draft_read = use_signal(|| false);
     let draft_waits = use_signal(|| Option::<String>::None);
+    let kept_above = use_kept_above();
     let start_propose = EventHandler::new(move |repos: Vec<String>| {
-        let folder = folder.clone();
+        let (folder, kept_above) = (folder.clone(), kept_above.clone());
         let retry = propose_failure.peek().is_some();
         let mut state = propose_state;
         state.failure.set(None);
@@ -277,6 +278,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             if result.is_ok() && !retry {
                 if let Err(why) = clear_onboarding_draft(&folder, &project).await {
                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                }
+                // With results on the screen it is their own proposal that comes again.
+                if !had_a_scan {
+                    kept_above.start_anew(&project);
                 }
             }
             state.show(result, &repos);
@@ -342,7 +347,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let jobs = use_context::<AuditJobs>();
     // The newest inspection of the open project that is not over.
     let job_here = move || jobs.of(project.read().as_deref());
-    // Captured here, in the render body, as `poll_job` requires (see BOMBE-SILENT-MISS there).
+    // Captured here, in the render body: a task cannot always find it (`LoadingGuard::new`).
     let loading_count = use_context::<crate::loading::LoadingCount>();
     let saved_for_resume = saved.clone();
     // The project the runs of the list are of, which the job then belongs to.
@@ -922,11 +927,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                     // it is said once for as long as this screen is open, and a key that
                                     // changed then would draw the results a second time, read the draft
                                     // again and drop the ticks made before.
-                                    let scan_key = format!(
-                                        "{}|{}",
-                                        report.repos.join(","),
-                                        report.shown_proposal_count()
-                                    );
+                                    let scan_key = proposal_key(&report);
                                     rsx! { ScanResults { key: "{scan_key}", report, project: project() } }
                                 }
                             }

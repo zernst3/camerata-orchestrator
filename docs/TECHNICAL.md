@@ -249,6 +249,16 @@ When you run `cargo run -p camerata-ui`:
    it is dropped while the job is not over (a refusal, an error, a request the app gave up on, a panic)
    the job ends as failed and the project is free. Other projects are not affected. An inspection the
    command line runs is a process of its own and does not count.
+   **What is known of a run is kept above the page.** `CockpitShell` holds one `RunSession` per project
+   (`crates/ui/src/cockpit/scan/run_session.rs`): the job, its progress, the wait at the spend limit,
+   the approval that is asked for, why a run failed and what the run added up to. The task that asks
+   for the status (`poll_job`) belongs to it and not to the results screen, so a run is followed while
+   the reviewer is on another screen of the project or on the Projects home, and the results screen
+   shows the run at once when it comes back. The screen is still taken down when it is left; only the
+   session stays. **Propose rules** with no results on the screen, **Start over** and an import over the
+   project begin a new session (`KeptAbovePage::start_anew`). `Sessions<T>` is the one way to keep something per
+   project; `use_kept` gives a component that is mounted alone, in a test, a session of its own.
+   Tests: `run_session_tests.rs` and `job_of_project_tests.rs`.
    In the window `AuditJobs::busy` is true from the press on, also while the answer is awaited and
    another screen is open, and switches off the scan screen's button, the Start in the pre-flight and
    **Run what remains**. After a refusal the window keeps and shows the inspection that is there.
