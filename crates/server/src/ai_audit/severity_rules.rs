@@ -754,6 +754,21 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
     "authentication bypass",
     "bypasses authentication",
     "bypass authentication",
+    // Taking over an account. "Account takeover" counts for the severity floor already, so the
+    // ceiling never reaches a finding that says so.
+    "takes over the account",
+    "take over the account",
+    "taking over the account",
+    "taken over the account",
+    "takes over an account",
+    "take over an account",
+    "taking over an account",
+    "takes over another user's account",
+    "take over another user's account",
+    "taking over another user's account",
+    "sets a new password",
+    "set a new password",
+    "setting a new password",
 ];
 
 /// Whether `text` names an effect beside an open redirect that is worse than the redirect.

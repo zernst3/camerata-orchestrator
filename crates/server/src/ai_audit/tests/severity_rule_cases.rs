@@ -1026,6 +1026,42 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
     }
 }
 
+/// Taking over an account is worse than being sent on, so a finding that names it beside a redirect
+/// keeps its severity, and a mild rating is still lifted to that of the redirect.
+#[test]
+fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
+    for effect in [
+        "Anybody can set a new password for any member.",
+        "A stranger takes over the account of any user.",
+        "The same request sets a new password without the old one.",
+        "With the code a stranger can take over the account.",
+        "Taking over another user's account needs one more click.",
+    ] {
+        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
+        for (rated, expect) in [
+            ("critical", "critical"),
+            ("high", "high"),
+            ("medium", "medium"),
+            ("low", "medium"),
+        ] {
+            let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-1", rated, &text);
+            let out = apply_severity_ceiling_rule(f);
+            assert_eq!(out.severity, expect, "{rated}: {effect}");
+        }
+    }
+    // The noun counts for the floor, which makes such a finding critical whatever it was.
+    let text = format!("{OPEN_REDIRECT_TEXT} It ends in an account takeover.");
+    let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-2", "medium", &text);
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "critical");
+    // A redirect that merely stands behind a page on passwords stays a redirect.
+    let text =
+        format!("{OPEN_REDIRECT_TEXT} It is used after the password page and the account page.");
+    let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-3", "critical", &text);
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "medium");
+}
+
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
 /// inflation failure) must cap at High, not stay Critical.
 #[test]
