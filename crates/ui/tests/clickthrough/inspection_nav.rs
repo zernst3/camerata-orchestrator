@@ -1,7 +1,7 @@
 //! What opens over the Inspection page and how one gets back (#1520), clicked through in the whole
 //! app.
 
-use super::support::{js_str, Seed, Stack, INSPECTION, SETTINGS_SHOW};
+use super::support::{js_str, Seed, Stack, INSPECTION, RULES, SETTINGS_SHOW};
 
 const GEAR: &str = "#inspection-settings-gear";
 const LIMIT: &str = "#inspection-spend-limit";
@@ -62,5 +62,32 @@ fn overlays_open_and_return_focus() {
         "the keyboard back on the link",
         "#preflight-open-setting",
     );
+    stack.assert_no_model_calls();
+}
+
+/// The movement a screen came in with.
+const MOVED: &str = "getComputedStyle(document.querySelector('#console-page')).animationName";
+
+/// With motion on every press still lands: a screen slides in from the side it lies on, and the
+/// overlay appears. With less motion asked for nothing moves.
+#[test]
+fn motion_on_still_lands() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.wait_reads("no movement as the system asks", MOVED, "none");
+    stack.with_motion();
+    stack.go_to_menu();
+    stack.wait_reads("the menu to come in from the left", MOVED, "nav-from-left");
+    stack.open_screen(&RULES);
+    stack.wait_reads("Rules to come in from the right", MOVED, "nav-from-right");
+    stack.go_to_menu();
+    stack.open_screen(&INSPECTION);
+    stack.open_settings();
+    stack.wait_reads(
+        "the overlay to appear",
+        "getComputedStyle(document.querySelector('#overlay-panel')).animationName",
+        "nav-rise",
+    );
+    stack.close_settings();
     stack.assert_no_model_calls();
 }

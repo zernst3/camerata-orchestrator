@@ -14438,6 +14438,12 @@ overlay, and an applied formula reaches it through the door too. A review that s
 its own door. The frame gives the keyboard back to the element `opened_by`, wraps Tab at both ends and
 closes through `EscLayer`.
 
+*Movement.* `.cockpit` says in `data-nav-direction` which way the last move went (`NavHere`), and
+`style.rs` slides the screen in from that side; an overlay appears and rises a little. The time, the
+curve and the distances are the tokens `--nav-time`, `--nav-curve`, `--nav-shift` and `--nav-rise`. With
+`prefers-reduced-motion` nothing moves, whatever a theme sets. The click-through Chrome runs with less
+motion; `motion_on_still_lands` turns it on.
+
 *Typed text and late redraws.* The app redraws a text field after each key, and the framework
 applies that redraw one animation frame later. A key pressed in between used to be lost, because the
 redraw wrote the older text over it: rarely on a fast screen, often on a busy one or in a window that

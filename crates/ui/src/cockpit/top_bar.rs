@@ -48,9 +48,19 @@ pub(crate) struct StepBelow(pub Signal<Option<(InspectionScreen, &'static str)>>
 impl StepBelow {
     pub(crate) fn open(self, screen: InspectionScreen, opened_by: &'static str) {
         let mut step = self.0;
+        if let Some(mut direction) = try_consume_context::<NavDirection>() {
+            direction.0.set(FORWARD);
+        }
         step.set(Some((screen, opened_by)));
     }
 }
+
+/// Which way the last move between screens went, for the movement (`data-nav-direction`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct NavDirection(pub Signal<&'static str>);
+
+const FORWARD: &str = "forward";
+const BACK: &str = "back";
 
 /// The open project, once the server has said which one it is.
 #[derive(Clone, PartialEq, Default)]
@@ -113,6 +123,7 @@ pub(super) struct NavHere {
     back: Option<ComingBack>,
     opened: Option<JustOpened>,
     below: Option<StepBelow>,
+    direction: Option<NavDirection>,
     project: Signal<OpenProject>,
 }
 
@@ -126,6 +137,7 @@ pub(super) fn use_nav_here(view: Signal<CockpitView>, project: Signal<OpenProjec
         back,
         opened: try_use_context::<JustOpened>(),
         below: try_use_context::<StepBelow>(),
+        direction: try_use_context::<NavDirection>(),
         project,
     }
 }
@@ -158,8 +170,20 @@ impl NavHere {
             return false;
         };
         self.leave_the_step();
+        self.moves(BACK);
         super::viewer::focus_when_there(opened_by);
         true
+    }
+
+    /// Which way the screen that shows came in.
+    pub(super) fn direction(self) -> &'static str {
+        self.direction.map_or(FORWARD, |d| (d.0)())
+    }
+
+    fn moves(self, to: &'static str) {
+        if let Some(mut direction) = self.direction.filter(|d| *d.0.peek() != to) {
+            direction.0.set(to);
+        }
     }
 
     fn leave_the_step(self) {
@@ -171,6 +195,7 @@ impl NavHere {
     fn go(self, to: Stepped) {
         use camerata_ui_core::app_nav::Place;
         self.leave_the_step();
+        self.moves(if to.focus.is_some() { BACK } else { FORWARD });
         let (mut view, mut screen) = (self.view, self.screen);
         if let Some(mut back) = self.back.filter(|_| to.focus.is_some()) {
             back.0.set(to.focus);

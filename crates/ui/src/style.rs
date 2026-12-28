@@ -6,6 +6,12 @@
 
 pub const GLOBAL_CSS: &str = r#"
 :root {
+  /* ── Movement between screens (E2). A theme may change these. ───────── */
+  --nav-time:   .18s;
+  --nav-curve:  cubic-bezier(.2,.7,.3,1);
+  --nav-shift:  28px;
+  --nav-rise:   10px;
+
   /* ── Bletchley industrial amber palette ─────────────────────────────── */
   /* Text hierarchy */
   --ink:        #f1ede9;   /* --text-main  : warm near-white on dark ground */
@@ -7121,6 +7127,22 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
      1100  .rule-modal-overlay  the rule hub and the finding modal, which open above both
    The stack carries `rule-modal-overlay` for its backdrop, so the selector is doubled to beat
    that rule's 1100 whatever order the stylesheet is concatenated in. */
+/* A screen slides in from the side it lies on. It does not fade: the dark ground would show through.
+   Nothing is left on the element at the end, so what is fixed inside it stays fixed to the window. */
+@keyframes nav-from-right { from { transform: translateX(var(--nav-shift)); } }
+@keyframes nav-from-left { from { transform: translateX(calc(-1 * var(--nav-shift))); } }
+@keyframes nav-appear { from { opacity: 0; } }
+@keyframes nav-rise { from { transform: translateY(var(--nav-rise)); } }
+.cockpit[data-nav-direction="forward"] > .cockpit-scroll { animation: nav-from-right var(--nav-time) var(--nav-curve); }
+.cockpit[data-nav-direction="back"] > .cockpit-scroll { animation: nav-from-left var(--nav-time) var(--nav-curve); }
+.rule-modal-overlay.nav-overlay { animation: nav-appear var(--nav-time) var(--nav-curve); backdrop-filter: blur(3px); }
+.nav-overlay-panel { animation: nav-rise var(--nav-time) var(--nav-curve); }
+/* The setting of the system wins over every theme. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --nav-time: 0s !important; }
+  .cockpit > .cockpit-scroll, .rule-modal-overlay.nav-overlay, .nav-overlay-panel { animation: none !important; }
+}
+
 /* The frame of everything that opens over a screen (overlay.rs). It lies below the dialogs, so a
    question asked from inside it is on top of it. */
 .rule-modal-overlay.nav-overlay { z-index: 1080; }

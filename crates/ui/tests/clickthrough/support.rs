@@ -694,6 +694,8 @@ const QUIET_CHROME: &[&str] = &[
     "--disable-component-update",
     "--disable-sync",
     "--no-default-browser-check",
+    // Nothing slides: a press lands where it was read. `Stack::with_motion` turns it on.
+    "--force-prefers-reduced-motion",
 ];
 
 /// The window Chrome starts with.
@@ -2763,6 +2765,25 @@ impl Stack {
     // ── What the page says ──
 
     /// Evaluate JS and return its value.
+    /// From here on the page moves, as on a machine whose system does not ask for less motion.
+    #[allow(dead_code)]
+    pub fn with_motion(&self) {
+        self.tab
+            .call_method(Emulation::SetEmulatedMedia {
+                media: None,
+                features: Some(vec![Emulation::MediaFeature {
+                    name: "prefers-reduced-motion".to_string(),
+                    value: "no-preference".to_string(),
+                }]),
+            })
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("turning motion on failed: {e}"))
+                )
+            });
+    }
+
     /// Size the window the page is drawn in, in CSS pixels (a short or a narrow window).
     pub fn set_window(&self, width: u32, height: u32) {
         self.tab

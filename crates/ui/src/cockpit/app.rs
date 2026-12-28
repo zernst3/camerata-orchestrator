@@ -119,6 +119,7 @@ pub fn CockpitShell() -> Element {
     });
     use_context_provider(|| super::top_bar::OpenAt(Signal::new(None)));
     use_context_provider(|| super::top_bar::StepBelow(Signal::new(None)));
+    use_context_provider(|| super::top_bar::NavDirection(Signal::new("forward")));
     super::esc::provide_esc_layers();
     use_context_provider(|| PickedRepos(Signal::new(PickedList::default())));
     // The exports go on too, and the texts typed for the next package stay.
@@ -506,7 +507,7 @@ pub fn CockpitApp() -> Element {
         }
     });
     rsx! {
-        div { class: "cockpit", "data-screen": nav.slug(),
+        div { class: "cockpit", "data-screen": nav.slug(), "data-nav-direction": nav.direction(),
             AppUpdateBanner {}
             TopBar { nav }
             // The key gives each console a page of its own: it starts at the top.

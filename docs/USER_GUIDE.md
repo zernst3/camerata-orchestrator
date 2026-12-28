@@ -1954,6 +1954,9 @@ asks for is above the card. The keys that open a form of the row (`E`, `M`, `A`,
 pane and say so while the filter is on. There is no button for it when the sample size is 0. There are no lane tabs and there is no separate Flat view: pick **Flat** in
 the **Order** select.
 
+**Movement.** A screen slides in from the side it lies on. With **Reduce motion** on in the settings of
+your system nothing moves.
+
 **The settings.** Everything that can be set for an inspection is in one place that opens over the
 page: the finder and the models, where it runs, the client name, the excluded files, the choices of
 this run and the settings of the review. **Settings** at the top of the page opens it. The gear in the

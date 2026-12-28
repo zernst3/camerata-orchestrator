@@ -27,6 +27,7 @@
 | C4 (#1514) | The run chip in the bar and on Projects | `run_chip.rs` |
 | D1 (#1520) | One frame for everything that opens over a page, and all settings of an inspection in it | `overlay.rs`, `settings_overlay.rs`, `scan/this_run.rs` |
 | D8 (#1511) | Schedule is a screen below the Inspection, with its name in the bar. Nothing changes while that part is off | `schedule.rs`, `top_bar.rs` |
+| E2 (#1523) | A screen slides in from its side and an overlay appears. Nothing moves with reduced motion | `style.rs`, `top_bar.rs` |
 
 ## Open
 
@@ -91,6 +92,11 @@ Made without asking, each the careful way.
 **Schedule**
 
 - The plan opens it from a button in the view Inspections, which comes with D7. Until then the button stays where it was.
+
+**Movement**
+
+- The entrance animations of the past were switched off because they flashed. These slide and don't fade, so the dark ground never shows through.
+- The page behind an overlay is blurred. It does not step back: the overlay is drawn inside the page, and a page that is scaled would scale it too.
 
 **Checks**
 
