@@ -12349,7 +12349,8 @@ title and summary. The category only orders the list: it is worked out from a ru
 to keep a rule from a judge who reads the rule). The words are those of the rule's whole text and of the
 names it had before rules were merged: a title says how it should be, a finding says what is wrong, and
 the two often share no word. A word few rules use counts more, and the length of a rule's text counts a little
-against it, because a long text shares a chance word with every finding. A rule that a sample finding names has a place
+against it, because a long text shares a chance word with every finding. A word of the text of a way that is
+always wrong (`choice_rules::is_fault`) counts a tenth more: that text says what is wrong, as a finding does. A rule that a sample finding names has a place
 on the list. `ARCH-APP-SERVER-AGREE-1` has a ninth place where the inspection checks it, because such a fault is
 told in the app's own words; it has none in an inspection that found no app and server to compare. The rules
 listed for an id are part of the key of a stored answer (`Asked::key`), so "no rule fits" is asked again when the

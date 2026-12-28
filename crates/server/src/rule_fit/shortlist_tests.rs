@@ -136,6 +136,35 @@ async fn a_rule_that_the_finding_names_is_shown_also_by_its_old_name() {
     assert!(list.contains(&now), "{list:?}");
 }
 
+/// Two rules use the finding's word once, one in a way that is right and one in a way that is always
+/// wrong. All else is equal, and by its id the first would stand first.
+#[test]
+fn a_word_of_a_way_that_is_always_wrong_counts_more() {
+    let option = |violates: bool, directive: &str| {
+        let id = "ARCH-A-1";
+        let template = camerata_rules::ruleset_with_unauthored_rule(id);
+        let mut option = template.get_by_id(id).unwrap().options[0].clone();
+        option.id = if violates { "wrong" } else { "right" }.to_string();
+        option.violates = violates;
+        option.label = String::new();
+        option.directive = directive.to_string();
+        option.why = String::new();
+        option
+    };
+    let mut corpus = RuleSet::default();
+    for (id, right, wrong) in [
+        ("ARCH-A-1", "Refunds", "Ledger"),
+        ("ARCH-B-1", "Ledger", "Refunds"),
+    ] {
+        let mut rule = camerata_rules::bare_rule(id, "api-layer");
+        rule.title = "Every order has an owner".to_string();
+        rule.options = vec![option(false, right), option(true, wrong)];
+        corpus.push(rule);
+    }
+    let list = listed(&corpus, "AI-REFUNDS", "Something", &[]);
+    assert_eq!(list, ["ARCH-B-1", "ARCH-A-1"]);
+}
+
 #[test]
 fn a_rare_word_counts_more_than_one_that_many_rules_use() {
     let corpus = library(&[
