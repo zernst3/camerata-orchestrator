@@ -306,6 +306,50 @@ fn the_row_for_the_app_stays_while_a_place_is_left_that_nobody_reports() {
     assert!(row_for_the_app(app.clone(), &noting, &[of(9, "ACME-MAIL-1")]).is_none());
 }
 
+/// A problem under the rule itself says it for the whole app only when it is about the wrong way. One at
+/// a place of another way doesn't, and then the row stays.
+#[test]
+fn a_problem_about_another_way_leaves_the_row_for_the_app() {
+    let app = Finding {
+        repo: REPO.into(),
+        rule_id: RULE.into(),
+        path: "b.ts".into(),
+        line: 9,
+        snippet: "b.ts:9".into(),
+        evaluated_option_id: Some("lost".into()),
+        located: true,
+        ..Finding::default()
+    };
+    let mut c = split();
+    c.observed_option_id = Some("lost".into());
+    c.standard.option_id = Some("lost".into());
+    c.options[2] = way("lost", 3, &[("b.ts", 9), ("b.ts", 20)]);
+    let left = |rows: &[Finding]| row_for_the_app(app.clone(), &c, rows).map(|f| f.line);
+    let at = |path: &str, line: usize| {
+        let mut f = finder(line, RULE, "medium");
+        f.path = path.into();
+        f
+    };
+    let other = c.options[1].places[0].clone();
+    let another_way = at(&other.path, other.line);
+    assert_eq!(left(std::slice::from_ref(&another_way)), Some(9));
+    // Nobody knows which way the place of this one uses.
+    assert_eq!(left(&[at("c.ts", 70)]), Some(9));
+    // The look-alikes: one at a listed place of the wrong way, alone, beside the other one, and with
+    // lines that hold a place of each way.
+    assert_eq!(left(&[at("b.ts", 20)]), None);
+    assert_eq!(left(&[another_way, at("b.ts", 20)]), None);
+    c.options[1] = way("seq", 3, &[("b.ts", 19)]);
+    let mut both = at("b.ts", 19);
+    let end = "20".to_string();
+    both.captures.insert(FINDER_END_LINE_CAPTURE.into(), end);
+    assert!(row_for_the_app(app.clone(), &c, &[both]).is_none());
+    // One beyond the list tells of the wrong way when that is the only other one in use.
+    c.options.truncate(1);
+    c.options.push(way("lost", 3, &[("b.ts", 9), ("b.ts", 20)]));
+    assert!(row_for_the_app(app, &c, &[at("c.ts", 70)]).is_none());
+}
+
 /// Two rows stay where the two say different things: a problem that doesn't cite the rule, one that
 /// stands at another way, and one that the agent rated under the rule itself.
 #[test]

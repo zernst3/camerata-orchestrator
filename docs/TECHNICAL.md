@@ -8968,6 +8968,8 @@ Such a place has its row whatever the standard is (`conventions/wrong_ways.rs`):
 standard, after a reviewer accepted a way, after the choice was left to the client and after a ruling was
 changed. A ruling only answers which accepted way the app uses. There are two exceptions: a rule that only
 notes the app's way, and a wrong way that is what the app does, which one row reports for the whole app.
+That row goes when a problem under the rule tells of this way or covers a place of it, and when problems
+under other rules report every place (`row_for_the_app`). A problem about another way leaves it.
 
 One fault gets one row. When a problem that stands under another rule was cited to this one and its place
 uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
@@ -8986,6 +8988,8 @@ it: nothing is marked there. Nor is a place of a way that is always wrong: it is
 a mark would take it out of the count of that way (`tag_decides`). The checklist asks for `named_fault`
 under every rule and says to leave it out for a place that is only done another way. A fault named for one
 rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
+The further places of the problem are marked one by one, and the engine's row for the whole app is decided as
+if the statement had not been made (`run/statements.rs`).
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another

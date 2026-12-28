@@ -147,9 +147,10 @@ pub(crate) fn give_way(rows: &mut [Finding], c: &RuleConvention) {
 }
 
 /// The engine's `row` that speaks for the whole app because most of the code takes a wrong way, or
-/// `None` when the problems of the agent say it already. One that is filed under the rule does. The
-/// ones under other rules do only when they report every place of the way: otherwise the row stays and
-/// names a place that none of them reports.
+/// `None` when the problems of the agent say it already. One that is filed under the rule does, when it
+/// is about this way: it tells of it or covers a place of it. One about another way of the rule says
+/// something else. The ones under other rules do only when they report every place of the way. In all
+/// other cases the row stays and names a place that none of them reports.
 pub(crate) fn row_for_the_app(
     mut row: Finding,
     c: &RuleConvention,
@@ -167,13 +168,19 @@ pub(crate) fn row_for_the_app(
     if citing.is_empty() {
         return Some(row);
     }
-    if c.note_only || citing.iter().any(|r| same_rule(&r.rule_id, &c.rule_id)) {
+    if c.note_only {
         return None;
     }
+    let mut own = citing.iter().filter(|r| same_rule(&r.rule_id, &c.rule_id));
     let way = (c.options.iter()).find(|o| row.evaluated_option_id.as_ref() == Some(&o.option_id));
     let Some(o) = way else {
-        return Some(row);
+        return own.next().is_none().then_some(row);
     };
+    let is_about_it =
+        |r: &Finding| tells_of(c, r, o) || o.places.iter().any(|p| reports_place(c, o, p, r));
+    if own.any(|r| is_about_it(r)) {
+        return None;
+    }
     let is_told = |p: &CensusPlace| citing.iter().any(|r| reports_place(c, o, p, r));
     // A problem beyond the list tells of a counted place that isn't listed, never of a listed one.
     let told_beyond_the_list: HashSet<(&str, usize)> = citing

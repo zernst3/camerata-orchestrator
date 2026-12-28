@@ -16,6 +16,7 @@ mod piece;
 mod plan;
 mod rating;
 mod second_attempt;
+mod statements;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +49,7 @@ pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
 use second_attempt::{After, Discarded, Next};
+use statements::Statements;
 
 /// Settings of one finder run that are not on [`RunControls`].
 #[derive(Debug, Clone, PartialEq)]
@@ -872,7 +874,8 @@ fn rank_under(f: &Finding, rule: &str, as_deviation: bool, corpus: &camerata_rul
 /// A rule that only notes which way the app does it (`note_only`) is passed over: it names no fault
 /// and no problem is moved to it, whatever its text says.
 ///
-/// Runs before [`rekey_non_departing`]; `findings` and `problems` are in the same order.
+/// Runs before [`rekey_non_departing`]; `findings` and `problems` are in the same order. `statements`
+/// takes down what the agent's own statement did.
 fn mark_named_faults(
     findings: &mut [Finding],
     problems: &[Problem],
@@ -880,6 +883,7 @@ fn mark_named_faults(
     open_choices: &HashSet<String>,
     corpus: &camerata_rules::RuleSet,
     adopted: &HashSet<String>,
+    statements: &mut Statements,
 ) {
     let note_only = &crate::note_only::ids(corpus);
     if findings.len() != problems.len() {
@@ -913,9 +917,12 @@ fn mark_named_faults(
             if !departs && !leaves_rule(f, rule, records, open_choices, note_only) {
                 // The place departs from nothing here. After a ruling for the right way it would. A
                 // place of a wrong way is a fault without a mark, as below.
-                if is_named_beside_default && !is_wrong {
-                    f.captures
-                        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                if is_named_beside_default {
+                    statements.names(f, rule);
+                    if !is_wrong {
+                        f.captures
+                            .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                    }
                 }
                 break;
             }
@@ -948,6 +955,9 @@ fn mark_named_faults(
                 }
                 let here = rank_under(f, rule, of_another_rule && !is_wrong, corpus);
                 if rank_under(f, other, false, corpus) <= here {
+                    if is_named_beside_default {
+                        statements.without_it(f, rule);
+                    }
                     f.also_matches.retain(|r| r != other);
                     f.also_matches.push(rule.clone());
                     f.rule_id = other.clone();
@@ -959,6 +969,9 @@ fn mark_named_faults(
             // engine would report it a second time as a place that nobody recorded. That holds for a
             // fault named beside a default too.
             let tag_decides = departs && is_wrong && !is_named;
+            if is_named_beside_default {
+                statements.names(f, rule);
+            }
             if is_fault && !of_another_rule && !tag_decides {
                 let without = match next {
                     _ if departs => rank_under(f, rule, true, corpus),
@@ -966,6 +979,10 @@ fn mark_named_faults(
                     None => rank_under(f, &made_up_id(&p.label), false, corpus),
                 };
                 if rank_under(f, rule, false, corpus) <= without {
+                    if is_named_beside_default && !departs {
+                        let other = next.cloned().unwrap_or_else(|| made_up_id(&p.label));
+                        statements.without_it(f, &other);
+                    }
                     f.captures
                         .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
                     break;
@@ -980,11 +997,18 @@ fn mark_named_faults(
                     .min_by_key(|r| as_a_fault(r))
                     .filter(|r| as_a_fault(r) < rank_under(f, rule, !is_wrong, corpus));
                 if let Some(other) = other {
+                    statements.without_it(f, rule);
+                    statements.names(f, other);
                     f.also_matches.retain(|r| r != other);
                     f.also_matches.push(rule.clone());
                     f.rule_id = other.clone();
-                    f.captures
-                        .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), other.clone());
+                    // No mark at a wrong way of that rule either: see `tag_decides`.
+                    let is_wrong_there = record_of(other, records)
+                        .is_some_and(|c| crate::conventions::is_at_a_wrong_way(f, c));
+                    if !is_wrong_there {
+                        f.captures
+                            .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), other.clone());
+                    }
                 }
                 break;
             }
@@ -1675,6 +1699,7 @@ pub async fn find_repo(
     // only calls an accepted way of a choice rule wrong: it is refused, marked and counted.
     let note_only = crate::note_only::ids(corpus);
     let mut refused_problems = 0usize;
+    let mut statements = Statements::default();
     for r in &mut reports {
         mark_named_faults(
             &mut r.findings,
@@ -1683,6 +1708,7 @@ pub async fn find_repo(
             &conv.open_choices,
             corpus,
             &adopted_all,
+            &mut statements,
         );
         refused_problems += rekey_non_departing(
             &mut r.findings,
@@ -1700,6 +1726,7 @@ pub async fn find_repo(
         &conv.open_choices,
         corpus,
         &adopted_all,
+        &mut statements,
     );
     refused_problems += rekey_non_departing(
         &mut joints_findings,
@@ -1741,6 +1768,7 @@ pub async fn find_repo(
     );
 
     restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices, &note_only);
+    statements.mark_further_places(&mut siblings, &conv.records);
 
     // Every problem so far, in piece order.
     let mut rows: Vec<Finding> = Vec::new();
@@ -1894,11 +1922,12 @@ pub async fn find_repo(
             model: None,
         });
     }
+    let as_filed = statements.rows_without_it(&verified);
     let for_the_app: Vec<Finding> = conv
         .violates
         .into_iter()
         .filter_map(|f| match record_of(&f.rule_id, &conv.records) {
-            Some(c) => crate::conventions::row_for_the_app(f, c, &verified),
+            Some(c) => crate::conventions::row_for_the_app(f, c, &as_filed),
             None => Some(f),
         })
         .collect();

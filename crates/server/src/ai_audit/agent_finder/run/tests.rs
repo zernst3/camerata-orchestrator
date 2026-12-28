@@ -263,6 +263,7 @@ mod more_than_one_server;
 mod named_faults;
 mod named_faults_and_other_rows;
 mod named_faults_beside_a_default;
+mod named_faults_move;
 mod names_left_out;
 mod no_convention;
 mod note_only;

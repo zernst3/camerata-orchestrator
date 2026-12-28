@@ -10,13 +10,14 @@ use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 use camerata_rules::severity_bounds::severity_rank;
 use camerata_rules::{Rule, RuleKind, RuleSet};
 
-const OTHER: &str = "SEC-TWO-1";
-const TITLE: &str = "The page asks for the orders of every customer";
-const NAMES: &str = "Requests stand in services. The fault is a page that asks for rows of others.";
+pub(super) const OTHER: &str = "SEC-TWO-1";
+pub(super) const TITLE: &str = "The page asks for the orders of every customer";
+pub(super) const NAMES: &str =
+    "Requests stand in services. The fault is a page that asks for rows of others.";
 const NAMES_NONE: &str = "Requests stand in services.";
 
 /// The right way, a way that breaks it and an exception that is fine.
-fn rule_of(text: &str) -> Rule {
+pub(super) fn rule_of(text: &str) -> Rule {
     let mut r = camerata_rules::bare_rule(RULE, "universal");
     r.kind = Some(RuleKind::DefaultWithExceptions);
     r.options = vec![
@@ -32,7 +33,7 @@ fn rule_of(text: &str) -> Rule {
     r
 }
 
-fn corpus_with(rule: Rule) -> RuleSet {
+pub(super) fn corpus_with(rule: Rule) -> RuleSet {
     let mut set = RuleSet::default();
     set.push(rule);
     set.push(camerata_rules::bare_rule(OTHER, "universal"));
@@ -72,7 +73,7 @@ fn situations(default: &str, other: &str) -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn told(severity: &str) -> Value {
+pub(super) fn told(severity: &str) -> Value {
     let mut p = problem(1, "src/a.rs", 2, severity, "fn item_2() { run(2); }");
     p["title"] = json!(TITLE);
     p["what"] = json!("Line 2 reads the rows of others.");
@@ -101,7 +102,7 @@ async fn review(
     (r.0, r.5.conventions)
 }
 
-fn cites(rule: &str, severity: &str, named: Option<Value>) -> Value {
+pub(super) fn cites(rule: &str, severity: &str, named: Option<Value>) -> Value {
     let mut c = json!({"n": 1, "rule": rule, "severity": severity});
     if let Some(named) = named {
         c["named_fault"] = named;
@@ -128,7 +129,11 @@ fn is(rule: &str, severity: &str, deviation: bool) -> (String, String, bool) {
     (rule.to_string(), severity.to_string(), deviation)
 }
 
-fn after_ruling(rows: &[Finding], records: &[RuleConvention], option: &str) -> Vec<Finding> {
+pub(super) fn after_ruling(
+    rows: &[Finding],
+    records: &[RuleConvention],
+    option: &str,
+) -> Vec<Finding> {
     let (mut rows, mut records) = (rows.to_vec(), records.to_vec());
     let ruling = StandardRuling {
         id: "r1".into(),
@@ -148,7 +153,7 @@ fn after_ruling(rows: &[Finding], records: &[RuleConvention], option: &str) -> V
     rows
 }
 
-fn the_rule() -> AuditRule {
+pub(super) fn the_rule() -> AuditRule {
     AuditRule::new(RULE, "Requests stand in services.")
 }
 
