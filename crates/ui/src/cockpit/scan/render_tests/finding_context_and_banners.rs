@@ -265,10 +265,11 @@ fn det_progress_harness() -> Element {
     let progress: DetProgressView = serde_json::from_value(serde_json::json!({
         "tools": [
             { "tool": "floor", "status": "done", "findings": 3 },
+            { "tool": "architectural", "status": "done", "findings": 1 },
             { "tool": "clippy", "status": "running", "findings": 0 }
         ],
-        "done": 1,
-        "total": 2
+        "done": 2,
+        "total": 3
     }))
     .expect("valid DetProgressView fixture");
     rsx! {
@@ -287,15 +288,24 @@ fn deterministic_progress_renders_tools_and_count() {
     );
     assert!(html.contains("Deterministic scan"), "title; html=\n{html}");
     assert!(
-        html.contains("1/2 tools"),
+        html.contains("2/3 tools"),
         "done/total count; html=\n{html}"
     );
-    // det_tool_label maps "floor" → "Security floor"; "clippy" passes through.
+    // Each check has the name people read, not the server's key, and says what it does.
     assert!(
         html.contains("Security floor"),
         "floor label; html=\n{html}"
     );
-    assert!(html.contains("clippy"), "clippy label; html=\n{html}");
+    for text in [
+        "Clippy for Rust",
+        "Camerata&#39;s own checks",
+        "Whole-project checks such as database access rules, unused code and imports across layers.",
+    ] {
+        assert!(html.contains(text), "{text}; html=\n{html}");
+    }
+    assert!(!html.contains(">architectural<"), "{html}");
+    // The tools run before the AI review now, so nothing says that they wait for it.
+    assert!(!html.contains("run after it"), "{html}");
     // The done tool shows its findings count; the running tool shows its status.
     assert!(
         html.contains("3 finding(s)"),
