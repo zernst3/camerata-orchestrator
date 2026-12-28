@@ -223,6 +223,9 @@ headless_chrome = { version = "1.0", default-features = false, features = ["offl
 # browser-level DevTools call `headless_chrome` keeps private, over a second connection. The same
 # version `dioxus-desktop` already builds, so it adds no crate.
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+# The thread that reads Chrome's DevTools connection starts with SIGCHLD blocked (see
+# tests/common/chrome_process.rs). A version that is in the lock file already.
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 # Fresh data folders for each seeded server, and the unzip that reads the export back.
 tempfile = "3"
 # The click-through's server runs offline over a tooling folder seeded with the pinned tools

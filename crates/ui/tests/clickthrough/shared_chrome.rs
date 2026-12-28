@@ -14,7 +14,7 @@ fn a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens() {
     let _replacing = replacing_chrome();
     let first = Stack::open(Seed::Base);
     let old = shared_chrome();
-    let old_pid = old.pid().expect("Chrome's process id");
+    let old_pid = old.pid();
     kill_9(old_pid);
     // The first test ends as one does after a Chrome that died under it: its page and its
     // context cannot be closed any more, and saying so is all that is left to do.
@@ -28,7 +28,7 @@ fn a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens() {
     let new = shared_chrome();
     assert_ne!(
         new.pid(),
-        Some(old_pid),
+        old_pid,
         "the next stack opened in the Chrome that was killed"
     );
     assert_eq!(
@@ -60,4 +60,67 @@ fn a_context_left_open_is_cleared_before_the_next_stack_gets_its_own() {
         vec![next.browser_context().to_string()],
         "the context an earlier test left open is still there beside the next stack's own"
     );
+}
+
+/// Block or unblock SIGCHLD in this thread.
+#[cfg(target_os = "linux")]
+fn sigchld(how: nix::sys::signal::SigmaskHow) {
+    let mut child_ends = nix::sys::signal::SigSet::empty();
+    child_ends.add(nix::sys::signal::Signal::SIGCHLD);
+    child_ends
+        .thread_swap_mask(how)
+        .expect("this thread's signals are set");
+}
+
+#[cfg(target_os = "linux")]
+const PROCESSES_END: &str = "shared_chrome::processes_end_beside_an_open_chrome";
+
+/// The half that [`the_connection_of_the_pages_outlives_processes_that_end`] runs in a program of
+/// its own. In a run of all the tests the runner's idle main thread is woken in place of the
+/// client's, and this proves little.
+#[cfg(target_os = "linux")]
+#[test]
+#[serial_test::serial(process_env)]
+fn processes_end_beside_an_open_chrome() {
+    use nix::sys::signal::SigmaskHow;
+    let _same_chrome = keeping_this_chrome();
+    let _one_at_a_time = serial();
+    // Chrome and its client start in a thread with nothing blocked, as in every other test.
+    sigchld(SigmaskHow::SIG_UNBLOCK);
+    let chrome = shared_chrome();
+    sigchld(SigmaskHow::SIG_BLOCK);
+    // The client reads for a tenth of a second, then rests as long: one of so many hits a read.
+    let answered = (0..60).try_for_each(|_| {
+        // not a Camerata binary: a program that ends by itself.
+        std::process::Command::new("sleep")
+            .arg("0.02")
+            .status()
+            .map_err(|e| format!("a process that ends: {e}"))?;
+        chrome.answers_the_pages_client()
+    });
+    sigchld(SigmaskHow::SIG_UNBLOCK);
+    assert_eq!(answered, Ok(()), "Chrome's connection was closed");
+}
+
+/// A process that ends tells its parent with SIGCHLD. While the thread that started it and the
+/// main thread have their signals blocked, as every start of a process or a thread does for a
+/// moment, Linux wakes another thread of the program for it, and that thread's read with a time
+/// limit is cut short. The DevTools client took that for the end of its connection and closed it:
+/// a page "went away" in a Chrome that was up and well (see `common/chrome_process.rs`).
+#[cfg(target_os = "linux")]
+#[test]
+#[serial_test::serial(process_env)]
+fn the_connection_of_the_pages_outlives_processes_that_end() {
+    use nix::sys::signal::SigmaskHow;
+    let _turn = serial();
+    // The other program begins with what is blocked here: so is its main thread.
+    sigchld(SigmaskHow::SIG_BLOCK);
+    let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        // No test downloads (#587): every spawn that may be a Camerata binary runs offline.
+        .env("CAMERATA_OFFLINE", "1")
+        .args(["--exact", PROCESSES_END, "--test-threads=1"])
+        .output();
+    sigchld(SigmaskHow::SIG_UNBLOCK);
+    let said = String::from_utf8_lossy(&out.expect("the child test run starts").stdout).to_string();
+    assert!(said.contains("1 passed"), "{said}");
 }

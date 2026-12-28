@@ -33,9 +33,10 @@ use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::tree::views::surface_of_row;
 use camerata_ui_core::triage::KindSurface;
 use headless_chrome::browser::tab::ModifierKey;
+use headless_chrome::browser::DEFAULT_ARGS;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Target::CreateTarget;
-use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
+use headless_chrome::{Browser, Tab};
 use serde_json::{json, Value};
 
 use crate::app_server::AppServer;
@@ -61,6 +62,9 @@ use wait::wait_on;
 #[path = "../common/browser_link.rs"]
 mod browser_link;
 use browser_link::BrowserLink;
+#[path = "../common/chrome_process.rs"]
+mod chrome_process;
+use chrome_process::ChromeProcess;
 
 /// The fixture the seed command loads.
 pub fn fixture_dir() -> PathBuf {
@@ -417,10 +421,11 @@ pub(crate) fn kill_9(pid: u32) {
 /// test last had a page in the old one. The watchdog kills every Chrome (and removes the scratch
 /// folder with their profiles) once this process is gone, on every exit path.
 pub(crate) struct SharedChrome {
+    /// Dropped (and so killed) first, before the connections to it.
+    process: ChromeProcess,
     browser: Browser,
     /// The browser-level connection that makes and disposes of each test's context.
     link: BrowserLink,
-    pid: Option<u32>,
     _watch: Killed,
 }
 
@@ -508,15 +513,16 @@ fn replace_chrome(dead: &Arc<SharedChrome>, why: &str) -> Arc<SharedChrome> {
     fresh
 }
 
-/// Say which Chrome went and which test had it, then stop it for good (its processes too).
+/// Say which Chrome went, how it is or how it ended, and which test had it, then stop it for good.
 fn report_dead(chrome: &SharedChrome, why: &str, last_user: &str, asking: &str) {
     say!(
-        "click-through: the run's Chrome (process {:?}) is not usable ({why}). The last test to \
-         open a page in it was `{last_user}`: if that test failed with a page that went away, \
-         Chrome died there. `{asking}` gets a new Chrome.",
-        chrome.pid
+        "click-through: the run's Chrome (process {}) is not usable ({why}); {}. The last test to \
+         open a page in it was `{last_user}`: if that test failed with a page that went away, it \
+         went there. `{asking}` gets a new Chrome.",
+        chrome.pid(),
+        chrome.process.state()
     );
-    chrome.stop();
+    chrome.process.stop();
 }
 
 impl SharedChrome {
@@ -533,30 +539,36 @@ impl SharedChrome {
         // The scratch folder is what the watchdog removes; Chrome's profile is inside it.
         let scratch = run_scratch();
         let profile = scratch.join(format!("chrome-{n}"));
-        let options = LaunchOptionsBuilder::default()
-            .path(Some(chrome))
-            .headless(true)
-            .window_size(Some(WINDOW))
-            .user_data_dir(Some(profile.clone()))
+        // not a Camerata binary: Chrome.
+        let mut command = Command::new(chrome);
+        command
+            // A free port of Chrome's own choice, which it says on its error output.
+            .arg("--remote-debugging-port=0")
+            .args(["--verbose", "--log-level=0", "--no-first-run"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(DEFAULT_ARGS)
             // No background traffic: Chrome's update, sync and safe-browsing calls go nowhere
             // from a test machine, and each refused one costs startup time and noise.
-            .args(QUIET_CHROME.iter().map(std::ffi::OsStr::new).collect())
-            // Tests wait on servers for minutes at a time and Chrome serves the whole run.
-            .idle_browser_timeout(Duration::from_secs(24 * 3600))
-            .build()
-            .expect("launch options");
+            .args(QUIET_CHROME)
+            .arg(format!("--window-size={},{}", WINDOW.0, WINDOW.1))
+            .args(["--headless", "--disable-gpu"]);
         // The scratch folder's watchdog has been up since the folder was made: if this process
         // dies before Chrome's own watchdog, the profile folder still names every Chrome to kill.
-        let browser = Browser::new(options).expect("Chrome starts");
-        let pid = browser.get_process_id();
-        let pids: Vec<u32> = pid.into_iter().collect();
-        let watch = watchdog("click-through-watchdog", &pids, scratch);
-        let link = BrowserLink::open(&browser.get_ws_url(), PATIENCE)
+        let process = ChromeProcess::start(&mut command, &scratch.join(format!("chrome-{n}.log")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let watch = watchdog("click-through-watchdog", &[process.id()], scratch);
+        let url = process
+            .wait_for_devtools(PATIENCE)
+            .unwrap_or_else(|e| panic!("{e}"));
+        // Tests wait on servers for minutes at a time and Chrome serves the whole run.
+        let browser = chrome_process::connect(&url, Duration::from_secs(24 * 3600))
+            .unwrap_or_else(|e| panic!("{e}; {}", process.state()));
+        let link = BrowserLink::open(&url, PATIENCE)
             .unwrap_or_else(|e| panic!("the shared Chrome's browser link: {e}"));
         Self {
+            process,
             browser,
             link,
-            pid,
             _watch: watch,
         }
     }
@@ -567,17 +579,19 @@ impl SharedChrome {
         self.link.contexts().map(|_| ())
     }
 
-    /// Kill this Chrome's main process (its helpers go with it or with the run's watchdog).
-    fn stop(&self) {
-        if let Some(pid) = self.pid {
-            kill_9(pid);
-        }
+    /// The process id of this run's Chrome: the same for every test.
+    pub(crate) fn pid(&self) -> u32 {
+        self.process.id()
     }
 
-    /// The process id of this run's Chrome: the same for every test.
+    /// Ask Chrome for its version over the connection the pages use ([`Self::alive`] asks over the
+    /// other one).
     #[allow(dead_code)]
-    pub(crate) fn pid(&self) -> Option<u32> {
-        self.pid
+    pub(crate) fn answers_the_pages_client(&self) -> Result<(), String> {
+        self.browser
+            .get_version()
+            .map(|_| ())
+            .map_err(|e| format!("{e}; {}", self.process.state()))
     }
 
     /// A tab in a browser context of its own. The context is disposed of when the guard drops.
@@ -2511,10 +2525,10 @@ impl Stack {
     /// `Null`: a script that has to have done something says so itself, and the test checks that
     /// ([`Self::pick_order`]).
     pub fn js(&self, expr: &str) -> Value {
-        let obj = self
-            .tab
-            .evaluate(expr, true)
-            .unwrap_or_else(|e| panic!("JS failed: {e}\n{expr}"));
+        let obj = self.tab.evaluate(expr, true).unwrap_or_else(|e| {
+            let chrome = &self._context.chrome;
+            panic!("JS failed: {e}\n{expr}\nChrome: {}", chrome.process.state())
+        });
         obj.value.unwrap_or(Value::Null)
     }
 
