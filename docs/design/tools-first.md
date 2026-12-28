@@ -43,6 +43,9 @@ still take in a tool's row and not the other way round.
   inspections were compared in the app only.
 - `stage_boxing_parity.rs` holds both paths to the order tools, review, join.
 
+Not checked: a real inspection. No model was called, and the tools in these tests are small stand-ins for the
+real programs.
+
 ## What ends a run early
 
 - **A tool that cannot be set up** ends the run with the text it always had. No model was asked. The
