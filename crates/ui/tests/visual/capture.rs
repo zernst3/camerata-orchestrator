@@ -18,10 +18,8 @@
 //! one step added before the capture: the page must be ready ([`READY_JS`]). Chrome's own words
 //! are kept for any failure, with the step that failed.
 
-use std::fs::File;
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,9 +32,12 @@ use watchdog::{watchdog, Killed};
 
 #[path = "../common/browser_link.rs"]
 mod browser_link;
+#[path = "../common/chrome_process.rs"]
+mod chrome_process;
 
 use crate::compare::HIDE_STYLE_ID;
 use browser_link::BrowserLink;
+use chrome_process::ChromeProcess;
 
 /// The watchdog shell's name in a process listing.
 const WATCHDOG: &str = "visual-capture-watchdog";
@@ -169,12 +170,11 @@ pub fn cpu_slowdown_from_env() -> Option<f64> {
 /// watchdog if the test process is killed before the drop can run: Chrome does not exit when its
 /// DevTools client goes away, so without one a stopped run would leave it up for good (#775).
 pub struct Chrome {
+    /// Dropped (and so killed) first, before the connections to it.
+    process: ChromeProcess,
     browser: Browser,
     /// The browser-level connection that makes and disposes of each shot's browser context.
     link: BrowserLink,
-    child: Child,
-    /// Chrome's own error output, kept for the failure messages.
-    log: PathBuf,
     /// How much slower than the machine every page runs ([`cpu_slowdown_from_env`]).
     slowdown: Option<f64>,
     /// How long one step (the launch, a page's load and readiness, the capture) may take.
@@ -199,10 +199,9 @@ impl Chrome {
         // The watchdog is up before Chrome is: if this process dies between the two, the profile
         // folder still names every Chrome process to kill.
         let early_watch = watchdog(WATCHDOG, &[], profile);
-        let err =
-            File::create(log).map_err(|e| format!("could not write {}: {e}", log.display()))?;
         // not a Camerata binary: Chrome.
-        let child = Command::new(chrome)
+        let mut command = Command::new(chrome);
+        command
             .args([
                 "--headless=new",
                 "--disable-gpu",
@@ -216,26 +215,18 @@ impl Chrome {
                 "--disable-features=MacAppCodeSignClone",
                 "--remote-debugging-port=0",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(err)
-            .spawn()
-            .map_err(|e| format!("Chrome did not start: {e}"))?;
-        let watch = watchdog(WATCHDOG, &[child.id()], profile);
+            .arg(format!("--user-data-dir={}", profile.display()));
+        // Killed on every early return from here on.
+        let process = ChromeProcess::start(&mut command, log)?;
+        let watch = watchdog(WATCHDOG, &[process.id()], profile);
         drop(early_watch);
-        // Killed on every early return from here on (before the watchdog, which drops after it).
-        let mut guard = ChildGuard(Some(child));
-        let url = wait_for_devtools(log, patience, guard.0.as_mut())?;
-        let browser = Browser::connect_with_timeout(url.clone(), patience * 4)
-            .map_err(|e| format!("could not connect to Chrome's DevTools: {e}"))?;
+        let url = process.wait_for_devtools(patience)?;
+        let browser = chrome_process::connect(&url, patience * 4)?;
         let link = BrowserLink::open(&url, patience)?;
-        let child = guard.0.take().ok_or("Chrome was lost")?;
         Ok(Self {
+            process,
             browser,
             link,
-            child,
-            log: log.to_path_buf(),
             slowdown,
             patience,
             _watch: watch,
@@ -429,15 +420,7 @@ impl Chrome {
 
     /// `step` failed with Chrome's `error`, and the last lines Chrome wrote, if it has exited.
     fn said(&self, step: &str, error: &str) -> String {
-        format!("{step} failed: {error}{}", last_words(&self.log))
-    }
-}
-
-/// Chrome is killed here; the watchdog, a field, is dropped after this runs.
-impl Drop for Chrome {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        format!("{step} failed: {error}{}", self.process.last_words())
     }
 }
 
@@ -490,64 +473,4 @@ impl Drop for ShotContext<'_> {
             let _ = self.link.dispose_context(&self.id);
         }
     }
-}
-
-/// A Chrome process killed on drop unless it was taken.
-struct ChildGuard(Option<Child>);
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Wait until Chrome writes `DevTools listening on ws://...` to `log`, for at most `patience`.
-/// Fails at once, with Chrome's last words, if it exits first.
-fn wait_for_devtools(
-    log: &Path,
-    patience: Duration,
-    child: Option<&mut Child>,
-) -> Result<String, String> {
-    let child = child.ok_or("Chrome was lost")?;
-    let start = Instant::now();
-    loop {
-        let mut text = String::new();
-        if let Ok(mut f) = File::open(log) {
-            let _ = f.read_to_string(&mut text);
-        }
-        if let Some(url) = text
-            .lines()
-            .find_map(|l| l.split("DevTools listening on ").nth(1))
-        {
-            return Ok(url.trim().to_string());
-        }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!(
-                "Chrome exited ({status}) before it opened its DevTools{}",
-                last_words(log)
-            ));
-        }
-        if start.elapsed() > patience {
-            return Err(format!(
-                "Chrome did not open its DevTools within {patience:?}{}",
-                last_words(log)
-            ));
-        }
-        // The launch writes the line once; there is nothing else to wait on but the file.
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// The last lines Chrome wrote to its error output, for a failure message (empty when none).
-fn last_words(log: &Path) -> String {
-    let text = std::fs::read_to_string(log).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.is_empty() {
-        return String::new();
-    }
-    let tail = &lines[lines.len().saturating_sub(4)..];
-    format!(" (Chrome's last words: {})", tail.join(" | "))
 }

@@ -1252,6 +1252,7 @@ dependencies = [
  "dotenvy",
  "headless_chrome",
  "image",
+ "nix 0.31.3",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

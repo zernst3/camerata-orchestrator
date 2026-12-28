@@ -33,9 +33,10 @@ use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::tree::views::surface_of_row;
 use camerata_ui_core::triage::KindSurface;
 use headless_chrome::browser::tab::ModifierKey;
+use headless_chrome::browser::DEFAULT_ARGS;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Target::CreateTarget;
-use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
+use headless_chrome::{Browser, Tab};
 use serde_json::{json, Value};
 
 use crate::app_server::AppServer;
@@ -61,6 +62,9 @@ use wait::wait_on;
 #[path = "../common/browser_link.rs"]
 mod browser_link;
 use browser_link::BrowserLink;
+#[path = "../common/chrome_process.rs"]
+mod chrome_process;
+use chrome_process::ChromeProcess;
 
 /// The fixture the seed command loads.
 pub fn fixture_dir() -> PathBuf {
@@ -422,10 +426,11 @@ pub(crate) fn kill_9(pid: u32) {
 /// test last had a page in the old one. The watchdog kills every Chrome (and removes the scratch
 /// folder with their profiles) once this process is gone, on every exit path.
 pub(crate) struct SharedChrome {
+    /// Dropped (and so killed) first, before the connections to it.
+    process: ChromeProcess,
     browser: Browser,
     /// The browser-level connection that makes and disposes of each test's context.
     link: BrowserLink,
-    pid: Option<u32>,
     _watch: Killed,
 }
 
@@ -513,15 +518,16 @@ fn replace_chrome(dead: &Arc<SharedChrome>, why: &str) -> Arc<SharedChrome> {
     fresh
 }
 
-/// Say which Chrome went and which test had it, then stop it for good (its processes too).
+/// Say which Chrome went, how it is or how it ended, and which test had it, then stop it for good.
 fn report_dead(chrome: &SharedChrome, why: &str, last_user: &str, asking: &str) {
     say!(
-        "click-through: the run's Chrome (process {:?}) is not usable ({why}). The last test to \
-         open a page in it was `{last_user}`: if that test failed with a page that went away, \
-         Chrome died there. `{asking}` gets a new Chrome.",
-        chrome.pid
+        "click-through: the run's Chrome (process {}) is not usable ({why}); {}. The last test to \
+         open a page in it was `{last_user}`: if that test failed with a page that went away, it \
+         went there. `{asking}` gets a new Chrome.",
+        chrome.pid(),
+        chrome.process.state()
     );
-    chrome.stop();
+    chrome.process.stop();
 }
 
 impl SharedChrome {
@@ -538,30 +544,36 @@ impl SharedChrome {
         // The scratch folder is what the watchdog removes; Chrome's profile is inside it.
         let scratch = run_scratch();
         let profile = scratch.join(format!("chrome-{n}"));
-        let options = LaunchOptionsBuilder::default()
-            .path(Some(chrome))
-            .headless(true)
-            .window_size(Some(WINDOW))
-            .user_data_dir(Some(profile.clone()))
+        // not a Camerata binary: Chrome.
+        let mut command = Command::new(chrome);
+        command
+            // A free port of Chrome's own choice, which it says on its error output.
+            .arg("--remote-debugging-port=0")
+            .args(["--verbose", "--log-level=0", "--no-first-run"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(DEFAULT_ARGS)
             // No background traffic: Chrome's update, sync and safe-browsing calls go nowhere
             // from a test machine, and each refused one costs startup time and noise.
-            .args(QUIET_CHROME.iter().map(std::ffi::OsStr::new).collect())
-            // Tests wait on servers for minutes at a time and Chrome serves the whole run.
-            .idle_browser_timeout(Duration::from_secs(24 * 3600))
-            .build()
-            .expect("launch options");
+            .args(QUIET_CHROME)
+            .arg(format!("--window-size={},{}", WINDOW.0, WINDOW.1))
+            .args(["--headless", "--disable-gpu"]);
         // The scratch folder's watchdog has been up since the folder was made: if this process
         // dies before Chrome's own watchdog, the profile folder still names every Chrome to kill.
-        let browser = Browser::new(options).expect("Chrome starts");
-        let pid = browser.get_process_id();
-        let pids: Vec<u32> = pid.into_iter().collect();
-        let watch = watchdog("click-through-watchdog", &pids, scratch);
-        let link = BrowserLink::open(&browser.get_ws_url(), PATIENCE)
+        let process = ChromeProcess::start(&mut command, &scratch.join(format!("chrome-{n}.log")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let watch = watchdog("click-through-watchdog", &[process.id()], scratch);
+        let url = process
+            .wait_for_devtools(PATIENCE)
+            .unwrap_or_else(|e| panic!("{e}"));
+        // Tests wait on servers for minutes at a time and Chrome serves the whole run.
+        let browser = chrome_process::connect(&url, Duration::from_secs(24 * 3600))
+            .unwrap_or_else(|e| panic!("{e}; {}", process.state()));
+        let link = BrowserLink::open(&url, PATIENCE)
             .unwrap_or_else(|e| panic!("the shared Chrome's browser link: {e}"));
         Self {
+            process,
             browser,
             link,
-            pid,
             _watch: watch,
         }
     }
@@ -572,17 +584,19 @@ impl SharedChrome {
         self.link.contexts().map(|_| ())
     }
 
-    /// Kill this Chrome's main process (its helpers go with it or with the run's watchdog).
-    fn stop(&self) {
-        if let Some(pid) = self.pid {
-            kill_9(pid);
-        }
+    /// The process id of this run's Chrome: the same for every test.
+    pub(crate) fn pid(&self) -> u32 {
+        self.process.id()
     }
 
-    /// The process id of this run's Chrome: the same for every test.
+    /// Ask Chrome for its version over the connection the pages use ([`Self::alive`] asks over the
+    /// other one).
     #[allow(dead_code)]
-    pub(crate) fn pid(&self) -> Option<u32> {
-        self.pid
+    pub(crate) fn answers_the_pages_client(&self) -> Result<(), String> {
+        self.browser
+            .get_version()
+            .map(|_| ())
+            .map_err(|e| format!("{e}; {}", self.process.state()))
     }
 
     /// A tab in a browser context of its own. The context is disposed of when the guard drops.
@@ -1960,8 +1974,7 @@ impl Stack {
     /// lane tabs, or the Projects home) and has settled (see [`Self::settle`]).
     fn load_page(&self) {
         let before = self.mark();
-        self.tab.navigate_to(&self.page).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
+        self.go_to(&self.page);
         self.install_helpers();
         match self.mount {
             Mount::Review => {
@@ -2335,19 +2348,35 @@ impl Stack {
     /// awaited: the test waits on what it expects the page to show.
     pub fn load_page_with(&self, query: &str) {
         let url = format!("{}/?{query}", self.page.trim_end_matches('/'));
-        self.tab.navigate_to(&url).expect("the page loads");
-        self.tab.wait_until_navigated().expect("the page loaded");
+        self.go_to(&url);
         self.install_helpers();
+    }
+
+    fn go_to(&self, url: &str) {
+        self.tab
+            .navigate_to(url)
+            .and_then(|tab| tab.wait_until_navigated())
+            .unwrap_or_else(|e| {
+                panic!("{}", self.with_chrome(format!("loading {url} failed: {e}")))
+            });
+    }
+
+    /// `failure`, and how the run's Chrome is or how it ended: for a call to the page that failed.
+    fn with_chrome(&self, failure: String) -> String {
+        format!(
+            "{failure}\nChrome: {}",
+            self._context.chrome.process.state()
+        )
     }
 
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
-        self.tab
-            .evaluate(HELPERS_JS, false)
-            .expect("the helpers install");
-        self.tab
-            .evaluate(PRESS_JS, false)
-            .expect("the press helpers install");
+        for (helpers, script) in [("helpers", HELPERS_JS), ("press helpers", PRESS_JS)] {
+            self.tab.evaluate(script, false).unwrap_or_else(|e| {
+                let failure = format!("installing the page's {helpers} failed: {e}");
+                panic!("{}", self.with_chrome(failure))
+            });
+        }
     }
 
     // ── Reaching the inspection (#1509) ──
@@ -2512,7 +2541,12 @@ impl Stack {
                 display_feature: None,
                 device_posture: None,
             })
-            .unwrap_or_else(|e| panic!("sizing the window to {width}x{height} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("sizing the window to {width}x{height} failed: {e}"))
+                )
+            });
         self.wait_for(
             &format!("the window to be {width}x{height}"),
             &format!("window.innerWidth === {width} && window.innerHeight === {height}"),
@@ -2536,13 +2570,14 @@ impl Stack {
         let obj = answered
             .recv_timeout(limit)
             .unwrap_or_else(|_| {
-                let chrome = self._context.chrome.alive();
-                panic!(
-                    "the page never answered within {}s (Chrome itself: {chrome:?}):\n{expr}",
-                    limit.as_secs()
-                )
+                let answers = self._context.chrome.alive();
+                let limit = limit.as_secs();
+                let failure = format!(
+                    "the page never answered within {limit}s (Chrome itself: {answers:?}):\n{expr}"
+                );
+                panic!("{}", self.with_chrome(failure))
             })
-            .unwrap_or_else(|e| panic!("JS failed: {e}\n{expr}"));
+            .unwrap_or_else(|e| panic!("{}", self.with_chrome(format!("JS failed: {e}\n{expr}"))));
         obj.value.unwrap_or(Value::Null)
     }
 
@@ -2794,7 +2829,8 @@ impl Stack {
                     let retry = text.contains("detached")
                         || text.contains("No node")
                         || text.contains("No element found");
-                    (format!("the marked element is gone: {text}"), retry)
+                    let gone = format!("the marked element is gone: {text}");
+                    (if retry { gone } else { self.with_chrome(gone) }, retry)
                 }
                 Ok(_) => {
                     if let Some(hook) = between.take() {
@@ -2867,9 +2903,12 @@ impl Stack {
 
     /// Press one key (a name from the US keyboard layout: `ArrowDown`, `Enter`, `a`, `Escape`).
     pub fn key(&self, key: &str) {
-        self.tab
-            .press_key(key)
-            .unwrap_or_else(|e| panic!("pressing {key} failed: {e}"));
+        self.tab.press_key(key).unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                self.with_chrome(format!("pressing {key} failed: {e}"))
+            )
+        });
     }
 
     /// A real mouse press at the page point (`x`, `y`), with no scroll-into-view wait and no
@@ -2879,14 +2918,24 @@ impl Stack {
     pub fn press_at(&self, x: f64, y: f64) {
         self.tab
             .click_point(headless_chrome::browser::tab::point::Point { x, y })
-            .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("pressing at ({x}, {y}) failed: {e}"))
+                )
+            });
     }
 
     /// Press a key with Control held.
     pub fn ctrl_key(&self, key: &str) {
         self.tab
             .press_key_with_modifiers(key, Some(&[ModifierKey::Ctrl]))
-            .unwrap_or_else(|e| panic!("pressing Ctrl+{key} failed: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("pressing Ctrl+{key} failed: {e}"))
+                )
+            });
     }
 
     /// Focus the first element matching `selector` (that contains `text`) and type `value`
@@ -2896,9 +2945,12 @@ impl Stack {
             &format!("{selector} {text:?} to type into"),
             &format!("T.focus({}, {})", js_str(selector), js_str(text)),
         );
-        self.tab
-            .send_character(value)
-            .unwrap_or_else(|e| panic!("typing into {selector} failed: {e}"));
+        self.tab.send_character(value).unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                self.with_chrome(format!("typing into {selector} failed: {e}"))
+            )
+        });
     }
 
     // ── What the shell says ──
