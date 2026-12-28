@@ -43,7 +43,7 @@ fn one_that_never_arrived_is_sent_when_the_server_is_back() {
     assert!(queue.keep(&confirm("a"), true));
     assert_eq!(shown(&queue), Some(CONFIRMED));
     assert!(!queue.is_empty());
-    assert_eq!(queue.unsynced(&queue.wanted.borrow().clone()).len(), 1);
+    assert_eq!(super::whole::held_since(&queue), [confirm("a").decided_at]);
 
     store.gone.set(false);
     read(&queue, &store);

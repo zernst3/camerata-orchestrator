@@ -185,6 +185,12 @@ pub const DECISIONS_NOT_READ: &str =
     "The stored decisions could not be read just now, so nobody can say whether the package would \
      hold the right ones. Nothing was exported. Export again in a moment.";
 
+/// Why nothing was exported when the server has another project open, or none, and what still waits
+/// for this one was never read: only opening it again helps.
+pub const PROJECT_NOT_OPEN: &str =
+    "Another project was opened since, so nobody can say whether a decision on this one still waits \
+     to be stored. Nothing was exported. Open this project again, then export.";
+
 /// The short message of a refused export. The whole answer stands under the button.
 pub const REFUSED_TOAST: &str = "The export was refused. The reasons are under the export button.";
 
