@@ -240,9 +240,10 @@ fn a_row_for_each_place(
         let (option, _) = conventions::place_capture(f)?;
         Some((option.to_string(), f.path.clone(), f.line))
     };
+    // A row without a file tells of places that nobody listed, and never of a place given here.
     let told: Vec<_> = here
         .iter()
-        .filter(|f| is_of(f, &all.rule_id))
+        .filter(|f| is_of(f, &all.rule_id) && !f.path.is_empty())
         .filter_map(place_of)
         .collect();
     let mut made = conventions::departure_rows(&part, &here);
@@ -252,6 +253,7 @@ fn a_row_for_each_place(
             && place.as_ref().is_some_and(|(option, _, _)| option == way)
             && !place.is_some_and(|place| told.contains(&place))
     });
+    one_row_for_the_rest(&all.rule_id, way, parts.map(|p| p.is_some()), &made, rows);
     let title = rule.map_or("", |r| r.title.as_str());
     let label = part.options.iter().find(|o| o.option_id == way);
     let label = label.map_or("", |o| o.label.as_str());
@@ -259,4 +261,34 @@ fn a_row_for_each_place(
     let held = held.into_iter().filter(|(of, _)| of == label);
     made.extend(held.map(|(_, f)| f));
     rows.fresh.extend(rated(made));
+}
+
+/// The row in `made` about the places that nobody listed counts those of the kept files, of the files
+/// read again or of both (`counts`). An older row about the same places goes, and one about the
+/// others says where they are.
+fn one_row_for_the_rest(
+    rule: &str,
+    way: &str,
+    counts: [bool; 2],
+    made: &[Finding],
+    rows: &mut Rows<'_>,
+) {
+    let is_the_rest = |f: &Finding| {
+        f.path.is_empty()
+            && is_of(f, rule)
+            && conventions::is_wrong_way_row(f)
+            && conventions::place_capture(f).is_some_and(|(option, _)| option == way)
+    };
+    if !made.iter().any(is_the_rest) {
+        return;
+    }
+    let [of_the_kept, of_those_read_again] = counts;
+    if of_the_kept {
+        rows.kept.retain(|f| !is_the_rest(f));
+        rows.about_the_repo.retain(|f| !is_the_rest(f));
+    }
+    if of_those_read_again {
+        rows.fresh.retain(|f| !is_the_rest(f));
+    }
+    words::tell_the_rest_apart(rows.fresh, made, rule);
 }

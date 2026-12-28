@@ -429,3 +429,59 @@ fn a_wrong_place_in_a_test_file_is_low() {
     );
     assert_eq!(severities(&kept), [of(IN_A_TEST, "low", true)]);
 }
+
+/// How many places the rows about places that are always wrong tell of.
+fn told(after: &After) -> usize {
+    let wrong = after
+        .rows
+        .iter()
+        .filter(|f| conventions::is_wrong_way_row(f));
+    wrong.map(conventions::stands_for).sum()
+}
+
+/// An inspection lists ten places of a way and gives the rest in one row without a file. The kept files
+/// have such a row and the files read again need one too: both are there and differ in their text.
+#[test]
+fn the_rest_of_the_wrong_places_is_told_for_both_halves() {
+    let (a, kept, new) = (names("a", 40), names("b", 20), names("c", 20));
+    let with_a_rest = |a: &[String], b: &[String]| {
+        let mut c = b_is_wrong(&of(a), &of(b));
+        listed(&mut c);
+        c
+    };
+    let rests = |after: &After| {
+        let rows = after.rows.iter().filter(|f| f.path.is_empty());
+        let wrong = rows.filter(|f| conventions::is_wrong_way_row(f));
+        wrong.map(|f| f.snippet.clone()).collect::<Vec<_>>()
+    };
+    let unchanged = |a: &[String]| [a, &kept].concat();
+
+    // The code had no single way, and the files read again take the wrong one.
+    let before = with_a_rest(&a[..20], &kept);
+    let now = with_a_rest(&[], &new);
+    let after = rescan(
+        &before,
+        Some(&now),
+        &of(&unchanged(&a[..20])),
+        &of(&new),
+        true,
+    );
+    assert_eq!(told(&after), 40, "{:?}", after.texts());
+    let rest = rests(&after);
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    assert_ne!(rest[0], rest[1]);
+
+    // The app took the wrong way, and the files read again don't.
+    let before = with_a_rest(&[], &kept);
+    let now = with_a_rest(&a, &new);
+    let changed = [a.clone(), new.clone()].concat();
+    let after = rescan(&before, Some(&now), &of(&kept), &of(&changed), true);
+    assert_eq!(told(&after), 40, "{:?}", after.texts());
+    let rest = rests(&after);
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    assert_ne!(rest[0], rest[1]);
+    // Nothing is told twice by the next one.
+    let all = [kept.clone(), changed].concat();
+    let again = next(&after, None, &of(&all), &[]);
+    assert_eq!(told(&again), 40, "{:?}", again.texts());
+}
