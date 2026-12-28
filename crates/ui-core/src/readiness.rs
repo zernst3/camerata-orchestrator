@@ -91,12 +91,21 @@ pub fn unresolved_repos(repos: &[RepoResolution]) -> Vec<&RepoResolution> {
         .collect()
 }
 
-/// The scan-and-write operations that cannot run while a repo's source is deleted, and why.
-/// `None` when every repo's source is available (or never was deleted).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The scan-and-write operations that cannot run while a repo's folder is not on this machine, and
+/// why. `None` when every repo's folder is there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScanBlock {
     /// `(repo, deleted_at)` for each repo whose source is deleted, in input order.
     pub repos: Vec<(String, String)>,
+    /// Each repo that is not linked to a folder on this machine, in input order. The project is
+    /// read and exported all the same: only what needs the folder waits for the link.
+    pub unlinked: Vec<String>,
+}
+
+impl ScanBlock {
+    fn if_any(self) -> Option<Self> {
+        (!self.repos.is_empty() || !self.unlinked.is_empty()).then_some(self)
+    }
 }
 
 /// Which repos block scanning, if any. Pure.
@@ -106,26 +115,49 @@ pub fn scan_block(repos: &[RepoResolution]) -> Option<ScanBlock> {
         .filter(|r| r.source_deleted)
         .map(|r| (r.repo.clone(), r.deleted_at.clone().unwrap_or_default()))
         .collect();
-    (!deleted.is_empty()).then_some(ScanBlock { repos: deleted })
+    let unlinked = unresolved_repos(repos).into_iter();
+    ScanBlock {
+        repos: deleted,
+        unlinked: unlinked.map(|r| r.repo.clone()).collect(),
+    }
+    .if_any()
 }
 
 /// The part of `block` that touches `scope` (the repos an action would act on), compared the way
 /// GitHub names compare (case-insensitively). `None` when the action does not involve a repo
-/// whose source is deleted, so scanning an unaffected repo stays possible in a mixed project.
+/// whose folder is missing, so scanning an unaffected repo stays possible in a mixed project.
 pub fn scan_block_for(block: &ScanBlock, scope: &[String]) -> Option<ScanBlock> {
-    let repos: Vec<(String, String)> = block
-        .repos
-        .iter()
-        .filter(|(repo, _)| scope.iter().any(|s| s.trim().eq_ignore_ascii_case(repo)))
-        .cloned()
-        .collect();
-    (!repos.is_empty()).then_some(ScanBlock { repos })
+    let touched = |repo: &str| scope.iter().any(|s| s.trim().eq_ignore_ascii_case(repo));
+    let mut block = block.clone();
+    block.repos.retain(|(repo, _)| touched(repo));
+    block.unlinked.retain(|repo| touched(repo));
+    block.if_any()
 }
 
-/// The explanation shown beside every control a deleted source disables, for example
+/// The explanation shown beside every control a missing folder disables, for example
 /// "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to
-/// rescan." Several repos are listed in one sentence.
+/// rescan." Several repos are listed in one sentence. A repo that is not linked has a sentence of
+/// its own.
 pub fn scan_block_text(block: &ScanBlock) -> String {
+    let unlinked = match block.unlinked.as_slice() {
+        [] => return deleted_text(block),
+        [repo] => format!(
+            "{repo} is not linked to a folder on this computer. Link it in Repository Workspace first."
+        ),
+        several => format!(
+            "These repositories are not linked to a folder on this computer: {}. Link them in \
+             Repository Workspace first.",
+            several.join(", ")
+        ),
+    };
+    if block.repos.is_empty() {
+        unlinked
+    } else {
+        format!("{} {unlinked}", deleted_text(block))
+    }
+}
+
+fn deleted_text(block: &ScanBlock) -> String {
     let named: Vec<String> = block
         .repos
         .iter()
@@ -689,7 +721,8 @@ mod tests {
         );
         assert_eq!(
             scan_block_text(&ScanBlock {
-                repos: vec![("acme/app".to_string(), "2026-10-24T17:40:19Z".to_string())]
+                repos: vec![("acme/app".to_string(), "2026-10-24T17:40:19Z".to_string())],
+                ..ScanBlock::default()
             }),
             "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to rescan."
         );
@@ -714,13 +747,39 @@ mod tests {
         assert_eq!(scan_block_for(&block, &[]), None);
     }
 
+    /// A repo that is not linked holds what needs its folder, and nothing else.
+    #[test]
+    fn a_repo_that_is_not_linked_holds_what_needs_its_folder() {
+        let block = scan_block(&[
+            res("a/one", true),
+            res("a/two", false),
+            deleted("a/four", "2026-11-03T09:00:00Z"),
+        ])
+        .expect("held");
+        assert_eq!(block.unlinked, ["a/two"]);
+        assert_eq!(scan_block_for(&block, &["a/one".to_string()]), None);
+        let two = scan_block_for(&block, &["A/TWO".to_string()]).expect("held");
+        assert!(two.repos.is_empty());
+        assert_eq!(
+            scan_block_text(&two),
+            "a/two is not linked to a folder on this computer. Link it in Repository Workspace first."
+        );
+        assert_eq!(
+            scan_block_text(&block),
+            "Source for a/four was deleted on 3 Nov 2026. Re-fetch source from the Workspace tab to \
+             rescan. a/two is not linked to a folder on this computer. Link it in Repository \
+             Workspace first."
+        );
+    }
+
     #[test]
     fn scan_block_none_when_all_present() {
-        assert_eq!(scan_block(&[res("a/one", true), res("a/two", false)]), None);
+        assert_eq!(scan_block(&[res("a/one", true), res("a/two", true)]), None);
         assert_eq!(scan_block(&[]), None);
         // A missing date still reads as a sentence.
         let undated = ScanBlock {
             repos: vec![("a/b".to_string(), String::new())],
+            ..ScanBlock::default()
         };
         assert_eq!(
             scan_block_text(&undated),

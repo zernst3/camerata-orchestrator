@@ -19,12 +19,6 @@ pub const GOVERNED_DEVELOPMENT: Screen = Screen {
     boot_reads: &["/api/uows", "/api/clarifications"],
 };
 
-pub const ROUTINES: Screen = Screen {
-    tab: "Routines",
-    shows: (".h1", "Routines"),
-    boot_reads: &["/api/routines", "/api/routines/templates"],
-};
-
 pub const WORKSPACE: Screen = Screen {
     tab: "Repository Workspace",
     shows: (".h1", "Repository Workspace"),
@@ -49,12 +43,11 @@ pub const SETTINGS: Screen = Screen {
     boot_reads: &["/api/credentials", "/process-rule-config", "/ruleset"],
 };
 
-/// Every in-project tab of the real `CockpitNav`, in its order.
-pub const IN_PROJECT: [Screen; 8] = [
+/// Every console of the real project menu, in its order. Routines has no entry (#288).
+pub const IN_PROJECT: [Screen; 7] = [
     INSPECTION,
     GOVERNED_DEVELOPMENT,
     RULES,
-    ROUTINES,
     WORKSPACE,
     DESIGN_CANVAS,
     DOCS,
@@ -81,12 +74,11 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
     stack.wait_for("the one card", "T.count('.pg-card') === 1");
     stack.wait_text(".pg-count", "project");
 
-    // The seeded project opens on its Inspection tab (nothing is onboarded yet).
+    // The seeded project opens on its menu.
     stack.open_project("Acme Portal", &INSPECTION);
     stack.wait_for_consoles(&IN_PROJECT.map(|s| s.tab));
 
-    // Every in-project tab, each to its own screen. Inspection is already showing (a tab that is
-    // showing reads nothing again), so it is clicked last, where the inspection starts.
+    // Every console, each by its entry. Inspection comes last, where the inspection starts.
     for screen in IN_PROJECT[1..].iter().chain([&INSPECTION]) {
         stack.open_screen(screen);
         stack.wait_screen_name(screen.tab);

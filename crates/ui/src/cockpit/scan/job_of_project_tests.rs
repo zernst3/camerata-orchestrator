@@ -47,6 +47,8 @@ pub(super) struct State {
     slow_start: Duration,
     /// An inspection of `p1` can be finished with **Run what remains**.
     unfinished: bool,
+    /// No repository of `p1` is linked to a folder on this computer.
+    pub(super) unlinked: bool,
 }
 
 /// A server on the data folder `folder` with the projects `p1` and `p2`.
@@ -131,6 +133,10 @@ impl Camerata {
         match (request.method.as_str(), request.url.path()) {
             (_, "/api/health") => ok(json!({ "ok": true })),
             ("GET", "/api/projects") => ok(json!([project("p1"), project("p2")])),
+            ("GET", "/api/projects/p1/readiness") if state.unlinked => ok(json!({
+                "ok": true, "readiness": "unlinked",
+                "repos": [{ "repo": "me/a", "resolved": false, "path": null }],
+            })),
             ("GET", "/api/projects/active") if state.silent => ResponseTemplate::new(503),
             ("GET", "/api/projects/active") => ok(project(&state.open)),
             ("POST", "/api/projects/active") => {
@@ -264,6 +270,7 @@ pub(super) fn cockpit() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(CockpitScreen::InProject));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    crate::cockpit::project_menu::tests::provide_for_settings();
     rsx! { CockpitShell {} }
 }
 
@@ -283,9 +290,26 @@ pub(super) async fn until(screen: &mut Screen, what: &str, ready: impl Fn(&str) 
 pub(super) const START: &str = "Inspect code against selected rules";
 pub(super) const STOP: &str = "Stop inspection";
 
+/// To a console of the open project by its menu, from wherever in the project the screen is.
+pub(super) async fn go_to(screen: &mut Screen, console: &str) {
+    if screen.html().contains("\"crumb-project\"") {
+        screen.click_control("crumb-project");
+    }
+    let entry = format!("menu-{console}");
+    until(screen, "the project menu", |html| html.contains(&entry)).await;
+    screen.click_control(&entry);
+}
+
+/// The Inspection screen of the project that is open.
+pub(super) async fn inspection_screen() -> Screen {
+    let mut screen = Screen::mount(cockpit);
+    go_to(&mut screen, "inspection").await;
+    screen
+}
+
 /// The Inspection screen of `p1`, with the pre-flight open.
 async fn pre_flight_of_p1() -> Screen {
-    let mut screen = Screen::mount(cockpit);
+    let mut screen = inspection_screen().await;
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(300).await;
     screen.type_into("inspection-spend-limit", "50");
@@ -311,12 +335,12 @@ pub(super) async fn started_in_p1() -> Screen {
 
 /// Open `project` from the Rules screen and go to its Inspection screen.
 async fn open(screen: &mut Screen, project: &str) {
-    screen.click_control("nav-rules");
+    go_to(screen, "rules").await;
     let chip = format!("open-{project}");
     until(screen, "the projects", |html| html.contains(&chip)).await;
     screen.click_control(&chip);
     screen.pump(300).await;
-    screen.click_tour("nav-onboard");
+    go_to(screen, "inspection").await;
     screen.pump(300).await;
 }
 
@@ -340,10 +364,10 @@ async fn the_strip_across_the_top_is_asked_for_once_and_stays_on_a_change_of_vie
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let note = "3 rule packs have not been confirmed";
-    let mut screen = Screen::mount(cockpit);
+    let mut screen = inspection_screen().await;
     until(&mut screen, "the strip", |html| html.contains(note)).await;
 
-    screen.click_control("nav-rules");
+    go_to(&mut screen, "rules").await;
     screen.pump(1).await;
     let html = screen.html();
     assert!(
@@ -355,7 +379,7 @@ async fn the_strip_across_the_top_is_asked_for_once_and_stays_on_a_change_of_vie
     screen.click_control("dismiss-corpus-freshness");
     screen.pump(1).await;
     assert!(!screen.html().contains(note), "{}", screen.html());
-    screen.click_tour("nav-onboard");
+    go_to(&mut screen, "inspection").await;
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(800).await;
     assert!(!screen.html().contains(note), "{}", screen.html());
@@ -434,7 +458,7 @@ async fn a_running_inspection_is_in_reach_again_after_the_list_of_projects() {
     let server = own.serve().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = started_in_p1().await;
-    screen.click_control("nav-projects");
+    screen.click_control("crumb-projects");
     until(&mut screen, "the list", |html| {
         html.contains("open-project")
     })
@@ -446,7 +470,7 @@ async fn a_running_inspection_is_in_reach_again_after_the_list_of_projects() {
     .await;
     screen.click_control("continue-onboarding");
     until(&mut screen, "the project", |html| {
-        html.contains("nav-rules")
+        html.contains("menu-rules")
     })
     .await;
     open(&mut screen, "p1").await;
@@ -470,15 +494,15 @@ async fn a_scan_is_never_saved_over_the_draft_of_the_project_opened_after_it() {
     let own = Camerata::on("ours");
     let server = own.serve().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let mut screen = Screen::mount(cockpit);
+    let mut screen = inspection_screen().await;
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
 
-    screen.click_control("nav-rules");
+    go_to(&mut screen, "rules").await;
     until(&mut screen, "the projects", |html| html.contains("open-p2")).await;
     screen.click_control("open-p2");
     screen.pump(300).await;
     own.state().silent = true;
-    screen.click_tour("nav-onboard");
+    go_to(&mut screen, "inspection").await;
     screen.pump(1_000).await;
     let html = screen.html();
     assert!(!html.contains(START), "whose rules are these? {html}");
@@ -520,9 +544,9 @@ async fn a_start_that_waits_for_its_answer_counts_as_running_after_a_change_of_s
     let mut screen = pre_flight_of_p1().await;
     screen.click("preflight-start");
     screen.pump(300).await;
-    screen.click_control("nav-rules");
+    go_to(&mut screen, "rules").await;
     screen.pump(300).await;
-    screen.click_tour("nav-onboard");
+    go_to(&mut screen, "inspection").await;
     let html = until(&mut screen, "the rules of p1", |html| {
         html.contains("run-inspection")
     })
@@ -680,7 +704,7 @@ async fn two_projects_keep_their_own_spend_limits() {
     let own = Camerata::on("ours");
     let server = own.serve().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let mut screen = Screen::mount(cockpit);
+    let mut screen = inspection_screen().await;
     let limit = |html: &str| {
         let id = html
             .find("id=\"inspection-spend-limit\"")

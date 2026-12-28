@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use super::inspection_screen_tests::Screen;
-use super::job_of_project_tests::{cockpit, until, Camerata, START};
+use super::job_of_project_tests::{go_to, inspection_screen, until, Camerata, START};
 use super::review_session::ReviewSessions;
 use super::rule_draft::CTRL_START_OVER;
 use super::ScanReportView;
@@ -24,14 +24,14 @@ fn ticks_of(draft: &Value) -> Vec<String> {
 }
 
 async fn rules_of_p1() -> Screen {
-    let mut screen = Screen::mount(cockpit);
+    let mut screen = inspection_screen().await;
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(300).await;
     screen
 }
 
 async fn leave(screen: &mut Screen) {
-    screen.click_control("nav-rules");
+    go_to(screen, "rules").await;
     until(screen, "another screen", |html| {
         html.contains("open-p1") && !html.contains(START)
     })
@@ -39,7 +39,7 @@ async fn leave(screen: &mut Screen) {
 }
 
 async fn come_back(screen: &mut Screen) -> String {
-    screen.click_tour("nav-onboard");
+    go_to(screen, "inspection").await;
     until(screen, "the rules of p1", |html| html.contains(START)).await
 }
 
@@ -119,7 +119,7 @@ async fn a_new_set_up_drops_the_ticks_and_the_save_that_still_waited() {
     screen.pick(RULE, "on");
     screen.pump(300).await;
     leave(&mut screen).await;
-    screen.click_tour("nav-onboard");
+    go_to(&mut screen, "inspection").await;
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
     screen.click_control(CTRL_START_OVER);
     screen.pump(50).await;

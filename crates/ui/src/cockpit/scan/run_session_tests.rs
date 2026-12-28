@@ -6,12 +6,12 @@ use serde_json::json;
 
 use super::inspection_screen_tests::Screen;
 use super::job_of_project_tests::{
-    scan, shows, started_in_p1, until, Camerata, REPORT, START, STOP,
+    go_to, scan, shows, started_in_p1, until, Camerata, REPORT, START, STOP,
 };
 
 /// Another screen of the project, from which nothing of the inspection is drawn.
 async fn leave(screen: &mut Screen) {
-    screen.click_control("nav-rules");
+    go_to(screen, "rules").await;
     until(screen, "another screen", |html| {
         html.contains("open-p1") && !html.contains(START)
     })
@@ -20,7 +20,7 @@ async fn leave(screen: &mut Screen) {
 
 /// Back to the Inspection screen, with no more time than it takes to draw it.
 async fn come_back(screen: &mut Screen) {
-    screen.click_tour("nav-onboard");
+    go_to(screen, "inspection").await;
     until(screen, "the rules of p1", |html| html.contains(START)).await;
 }
 
@@ -153,4 +153,66 @@ async fn a_new_set_up_starts_with_nothing_of_the_run_before() {
     come_back(&mut screen).await;
     screen.pump(500).await;
     assert!(!shows(&screen.html(), REPORT), "{}", screen.html());
+}
+
+/// The menu is one more screen a run goes on under: the server is asked on, and its console shows
+/// where the run stands by then.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_running_inspection_goes_on_in_the_menu() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = started_in_p1().await;
+    screen.click_control("nav-back");
+    until(&mut screen, "the menu", |html| {
+        html.contains("menu-inspection") && !html.contains(START)
+    })
+    .await;
+    own.state().more_done = 3;
+    asked_again(&mut screen, &own, 2).await;
+    come_back(&mut screen).await;
+    until(&mut screen, "where it stands now", |html| {
+        html.contains("5/7 passes")
+    })
+    .await;
+    screen.click_control("nav-back");
+    screen.pump(100).await;
+    own.end_the_job();
+    asked_again(&mut screen, &own, 1).await;
+    come_back(&mut screen).await;
+    until(&mut screen, "the report", |html| shows(html, REPORT)).await;
+    assert_eq!(own.state().started, 1);
+}
+
+/// What an inspection found is read although no folder is linked (owner's decision of December
+/// 26, 2026). Only a new inspection is held, with the reason beside its button.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn results_open_from_the_menu_although_a_folder_is_not_linked() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    {
+        let mut state = own.state();
+        state.unlinked = true;
+        state.drafts.insert(
+            "p1".into(),
+            json!({ "scan": scan("me/a", &[]), "audit": scan("me/a", REPORT) }),
+        );
+    }
+    let mut screen = super::job_of_project_tests::inspection_screen().await;
+    let html = until(&mut screen, "the results", |html| {
+        shows(html, REPORT) && html.contains("is not linked to a folder on this computer")
+    })
+    .await;
+    let start = super::inspection_screen_tests::tag_of(&html, "run-inspection");
+    assert!(
+        start.contains("disabled"),
+        "a new inspection waits: {start}"
+    );
+    assert!(
+        html.contains("audit-export-panel"),
+        "the export is there: {html}"
+    );
 }

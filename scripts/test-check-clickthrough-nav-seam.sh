@@ -64,6 +64,11 @@ plant 'stack.click(".cockpit-nav-tab.back", "Projects");' go_to_projects
 plant 'assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), "Rules");' screen_name
 plant 'stack.wait_reads("no nav", "T.count(.cockpit-nav)", 0);' support::SCREEN_BUTTON
 plant "stack.click(\"[data-control='nav-projects']\", \"\");" go_to_projects
+plant "stack.click(\"[data-control='nav-back']\", \"\");" go_to_menu
+plant "stack.click(\"[data-control='crumb-project']\", \"\");" go_to_menu
+plant 'stack.wait_text(".top-bar-here", "Rules");' screen_name
+plant 'stack.click(".project-menu-entry", "Rules");' open_screen
+plant 'stack.click("#menu-rules", "");' open_screen
 plant "stack.wait_text(\"[data-screen='project-menu']\", \"\");" open_screen
 plant "stack.wait_text(\"[data-overlay='run-status']\", \"\");" open_inspection
 plant "stack.wait_text(\"[data-view='patterns']\", \"\");" show_view

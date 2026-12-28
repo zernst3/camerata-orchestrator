@@ -115,7 +115,7 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.open_review();
     stack.assert_no_model_calls();
 }
@@ -153,7 +153,7 @@ fn the_dialog_says_that_an_inspection_runs() {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.open_review();
     stack.assert_no_model_calls();
 }

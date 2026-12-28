@@ -68,7 +68,7 @@ fn the_scan_results_panel_names_the_repo_on_each_coverage_note() {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
 
     // The saved scan comes back and its coverage panel lists the three notes.

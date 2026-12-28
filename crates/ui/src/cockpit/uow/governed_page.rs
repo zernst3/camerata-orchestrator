@@ -235,7 +235,7 @@ pub(in crate::cockpit) fn GovernedDevPage() -> Element {
                                 StoryAuthoringPanel { key: "{u.id}", uow_id: u.id, uows_refresh, sel }
                             },
                             // `disabled` on a fieldset disables every control inside it natively, so a
-                            // deleted source switches off the whole dev surface without touching each
+                            // folder that is not linked or a deleted source switches off the whole dev surface without touching each
                             // button. The server also refuses (409 `source_deleted`).
                             Some(u) => rsx! {
                                 fieldset {

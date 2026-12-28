@@ -192,6 +192,7 @@ pub(crate) struct KeptAbovePage {
     runs: Option<RunSessions>,
     reviews: Option<ReviewSessions>,
     tables: Option<crate::cockpit::one_table::KeptTables>,
+    picked: Option<super::PickedRepos>,
 }
 
 /// What the window keeps, for a control that sets an inspection up anew.
@@ -200,10 +201,20 @@ pub(crate) fn use_kept_above() -> KeptAbovePage {
         runs: try_consume_context(),
         reviews: try_consume_context(),
         tables: try_consume_context(),
+        picked: try_consume_context(),
     })
 }
 
 impl KeptAbovePage {
+    /// [`Self::start_anew`] from the Projects home, before any repository is picked for the new
+    /// inspection.
+    pub(crate) fn set_up_anew(&self, project: &str) {
+        self.start_anew(project);
+        if let Some(mut picked) = self.picked {
+            picked.0.write().forget(project);
+        }
+    }
+
     /// The saved draft of `project` was thrown away, or the project itself: the next results start
     /// with nothing of the ones before. A run that goes on is still followed.
     pub(crate) fn start_anew(&self, project: &str) {

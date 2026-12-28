@@ -461,10 +461,11 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   "inspection running" or "inspection not finished"), with the number of repositories of that
   inspection. It names the one that runs now, else the newest complete one, else the newest one that
   saved findings.
-- **Open** one (the project tabs only appear inside a project). If the project has an onboarding
+- **Open** one: its menu shows (§2). If the project has an onboarding
   that was not finished, a dialog asks whether to **Continue where you left off** or
-  **Set up a new inspection**. When the project's inspection is complete, Continue opens the page at
-  the review table.
+  **Set up a new inspection**.
+  Both lead to the project's menu. When the project's inspection is complete and you chose Continue,
+  **Inspection** opens at the review table.
   Set up a new inspection throws away the unfinished draft: the rules you ticked, the option you chose
   for a rule, your own rules that are not saved yet (a rule of your own is saved when you complete the
   onboarding) and the time the review timer counted. Your earlier inspections and decisions are kept,
@@ -510,10 +511,18 @@ imports a project on a new machine, the operator starts with no UoWs; they accum
 
 ## 2. The cockpit views
 
-Inside a project the nav shows, left to right: **← Projects** (back to the Projects home), then
-**Inspection · Governed Development · Rules · Routines · Repository Workspace · Design Canvas ·
-Docs · Settings**. On the right of the nav row sit the token usage meter (§16) and the in-app
-assistant bubble (§8). Before any project is open, the Projects home has its own small nav:
+Opening a project shows its **menu**, with the project's name on top and one button for each part of
+the app: **Inspection · Governed Development · Rules · Repository Workspace · Design Canvas · Docs ·
+Settings**, and **Back to Projects** as the last one. Parts that are switched off are not listed.
+The arrow keys, Home and End move through the menu and Enter opens. The first button has the
+keyboard when the menu opens, and the one you came back from when you return.
+
+Above the menu and above every part is a bar with **Back** (one step up), a breadcrumb such as
+*Projects / Acme / Rules* whose names take you there, and the token usage meter (§16). Going up asks
+nothing and loses nothing: a running inspection goes on, and ticks, filters, open rows and half a
+typed reason are there when you come back.
+
+Before any project is open, the Projects home has its own small nav:
 **Projects · Docs · Settings**. The projects list says how many projects there are and can be
 searched by name: type a part of the name into **Search projects**. The text stays while you open a
 project and come back. Esc or **Clear search** empties it.
@@ -525,8 +534,6 @@ project and come back. Esc or **Clear search** empties it.
 - **Rules**: manage the project's ruleset after onboarding + the repo-path health check (§4, §5).
   Rule tables are grouped by domain, collapsed by default; clicking a row opens a rule-detail modal.
   This page is rules-only: model configuration has moved to Settings.
-- **Routines**: schedule governed runs (templates, an in-app auto-fire scheduler, run history, and
-  blocked-run review). Full walkthrough in §18.
 - **Repository Workspace**: the local clones: clone status, branch and ship (push + PR) for dev work.
   If no workspace folder is chosen yet but a repo is already linked to a local folder, the page
   suggests that repo's parent folder as the workspace folder, one click to accept. The git panel's
@@ -667,7 +674,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository's local folder. Such a folder needs attention: opening the project pauses it, and the
    **Link this project's repo** dialog says "The saved folder /work/acme-widgets/src/api is inside the
    repository at /work/acme-widgets, not its root. Select existing clone... and pick
-   /work/acme-widgets." A paused project shows no tab until it is linked, so click **Link repo**,
+   /work/acme-widgets." Click **Link repo** in the "Paused" banner,
    then **Select existing clone...** and pick the root. Wherever the repo health panel is shown it
    draws the same line, with **Resolve…** in place of **Select existing clone...**. Picking the root
    follows the rules above, so it asks first when another project has the repository, and the
@@ -3532,10 +3539,12 @@ missing, or not a git checkout whose origin matches `owner/repo`.
 **The readiness banner (a paused project).** A project whose repos do not all resolve to a local
 clone is **paused**: an amber banner reads "Paused", then a dash on screen, then "link this project's repo before you can
 run it." (no repo resolves) or "Paused", a dash, "N repos still need a local clone before this project
-can run." (some do not), with a **Link repo** button. Every action that needs a repo (start a run, scan,
-apply, publish a design) is disabled until the project is ready, and a disabled action says "This
-action is paused until the project's repo is linked. Use "Link repo" above to resolve it." The
-button, or opening the project, opens the **Link this project's repo** dialog. For each unresolved
+can run." (some do not), with a **Link repo** button. Everything can still be opened and read, and
+the results of an earlier inspection can be exported. Only what needs the code on this machine is
+switched off until the repo is linked: starting an inspection, writing rules into the repository, the
+development controls of a unit of work and publishing a design. Each says "`owner/repo` is not linked
+to a folder on this computer. Link it in Repository Workspace first.", with a button that goes there.
+**Link repo** opens the **Link this project's repo** dialog. It never opens by itself. For each unresolved
 repo it says "This project is coupled with `owner/repo`, but no local match exists. Clone it now, or
 select a local clone you already have?" and offers **Clone it now** (pick a destination folder; it
 clones there) or **Select existing clone...** (pick the folder; a folder whose origin does not match
@@ -6259,7 +6268,8 @@ hierarchy allows, and the tree publishes to GitHub as linked issues (§6b).
 ## 18. Routines (scheduled governed runs)
 
 A **routine** is a governed run on a schedule: give it a name, a schedule, an operational prompt and a
-permission scope, and Camerata fires it for the operator. Routines live under the **Routines** nav item. The
+permission scope, and Camerata fires it for the operator. The menu of a project does not list
+Routines any more, so this section describes a page that is not in reach. The
 scheduler runs *inside the app*, so routines fire while Camerata is open (not as a background OS
 service).
 
@@ -6745,8 +6755,9 @@ above. A control not listed has its own heading in the section named for its scr
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
 | Projects home | "Onboarding in progress", "This project has an inspection" or "An inspection is running": **Continue where you left off**, **Set up a new inspection** (**Confirm: set up a new inspection**) | 1, 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
-| Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
-| Nav row | Usage meter (click to expand), rate-limit badge | 16 |
+| Project menu | Inspection, Governed Development, Rules, Repository Workspace, Design Canvas, Docs, Settings, **Back to Projects** | 2 |
+| Top bar | **Back**, the breadcrumb | 2 |
+| Top bar | Usage meter (click to expand), rate-limit badge | 16 |
 | Nav row | Chat bubble | 8 |
 | Banners | App update ("View release"), corpus freshness | 9 |
 | Banners | "Can't reach the engine", toasts | 22 |

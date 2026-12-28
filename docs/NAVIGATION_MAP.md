@@ -55,7 +55,7 @@ Status: **planned** means designed and approved but not built. **built** means t
 
 | Screen | Kind | Holds | Today | Status |
 |---|---|---|---|---|
-| *project name* | screen | Menu: Inspection, Governed Development, Rules, Repository Workspace, Design Canvas, Docs, Settings, Back to Projects. At a glance: repos linked or paused, rules selected, last inspection and its open major findings, units of work in progress, waiting on you. | A row of tabs on every project screen | planned |
+| *project name* | screen | Menu: Inspection, Governed Development, Rules, Repository Workspace, Design Canvas, Docs, Settings, Back to Projects. At a glance: repos linked or paused, rules selected, last inspection and its open major findings, units of work in progress, waiting on you. | The menu with every entry, and the bar with Back, breadcrumb and usage meter on every project screen (#1253). The line "at a glance" is still to come | built |
 
 Routines is not on the menu (retired; removal is #288).
 
@@ -144,6 +144,7 @@ Every inspection runs the project's selected rules and keeps a frozen copy of th
 | 2026-12-25 | The buttons of the Inspection stay in one row, with the rest under "More". |
 | 2026-12-25 | "Project quick settings" goes. The view Repos holds the repositories until Repository Workspace takes them (#1180). |
 | 2026-12-25 | Esc always goes up one level: from a console to the project menu and from the menu to Projects, after it has closed whatever is open. |
+| 2026-12-28 | The project menu replaces the row of tabs (#1253). A project opens on its menu whatever state its onboarding is in, also after "Continue where you left off". |
 
 ## Open questions
 

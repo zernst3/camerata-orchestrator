@@ -629,7 +629,7 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.wait_text(".onboard-repo-chip-name", "acme/portal");
 
     // The offer is on screen, with the restored draft open: visible, not only in the page.

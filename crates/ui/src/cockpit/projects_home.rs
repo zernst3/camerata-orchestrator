@@ -3,11 +3,17 @@
 use super::*;
 use camerata_api_types::limits::ImportedLimits;
 use camerata_api_types::project_inspections::InspectionsByProject;
+use camerata_ui_core::app_nav::Landing;
 use camerata_ui_core::project_inspection::{self, DraftDialog, InspectionStand};
 use camerata_ui_core::project_search;
 
 /// The `data-control` mark of the Create App name box, which the click test types into.
 pub(super) const MARK_CREATE_APP_NAME: &str = "create-app-name";
+
+/// The id of the button that opens the project `id`.
+pub(super) fn open_button_id(id: &str) -> String {
+    format!("open-project-{id}")
+}
 
 /// The search box over the project list, by its id and its `data-control` mark.
 pub(super) const PROJECT_SEARCH: &str = "project-search";
@@ -272,8 +278,7 @@ pub(super) async fn import_project_payload(
 
 /// The projects-home shell: a LIMITED navbar (Projects · Docs · Settings + the usage meter) over
 /// the project-independent surfaces, so Docs and the GLOBAL settings are reachable before any
-/// project exists. The project list itself is [`ProjectsHome`]; the full cockpit nav only appears
-/// once a project is open.
+/// project exists. The project list itself is [`ProjectsHome`]; an open project has a menu instead.
 #[component]
 pub(super) fn ProjectGate() -> Element {
     let home_view = use_signal(|| HomeView::Projects);
@@ -447,6 +452,22 @@ pub(super) fn ProjectsHome() -> Element {
     // Distinguish "still fetching" (outer None) from "resolved, no projects"
     // (Some(empty)). Without this the home flashes "No projects yet" for ~2.5s
     // on launch while the resource is pending.
+    // Back from a project, its Open button has the focus as soon as the list is there.
+    let coming_back = try_use_context::<super::top_bar::ComingBack>();
+    use_effect(move || {
+        if projects.read().is_none() {
+            return;
+        }
+        let Some(mut back) = coming_back else {
+            return;
+        };
+        let from = match &*back.0.peek() {
+            Some(Landing::ProjectCard(id)) => open_button_id(id.as_str()),
+            _ => return,
+        };
+        back.0.set(None);
+        super::viewer::focus_element_in_place(&from);
+    });
     let loading = projects.read().is_none();
     let list = projects.read().clone().flatten().unwrap_or_default();
     let found: Vec<&ProjectView> = list
@@ -494,7 +515,7 @@ pub(super) fn ProjectsHome() -> Element {
                                         spawn(async move {
                                             match import_project_payload(&folder, &payload, true).await {
                                                 ImportResult::Imported(p, limits) => {
-                                                    kept_above.start_anew(&p.id);
+                                                    kept_above.set_up_anew(&p.id);
                                                     // Set the imported project active so the
                                                     // cockpit and chat ground on it.
                                                     let _ = set_active_project(&folder, &p.id).await;
@@ -554,7 +575,7 @@ pub(super) fn ProjectsHome() -> Element {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
                                         return;
                                     }
-                                    kept_above.start_anew(&project);
+                                    kept_above.set_up_anew(&project);
                                     resume_prompt.set(None);
                                     screen.set(CockpitScreen::InProject);
                                 });
@@ -723,6 +744,7 @@ pub(super) fn ProjectsHome() -> Element {
                                                 if is_pending { "Confirm remove" } else { "Remove from list" }
                                             }
                                             button {
+                                                id: open_button_id(&p.id),
                                                 class: "btn-run",
                                                 "data-test": open_mark,
                                                 onclick: move |_| {

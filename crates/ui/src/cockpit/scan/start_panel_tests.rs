@@ -115,6 +115,7 @@ fn source_deleted() -> Element {
         "",
         Some(ScanBlock {
             repos: vec![("me/api".to_string(), "2026-10-24T10:00:00Z".to_string())],
+            ..Default::default()
         }),
     )
 }

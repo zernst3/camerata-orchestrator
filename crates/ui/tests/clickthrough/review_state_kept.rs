@@ -126,3 +126,31 @@ fn esc_and_another_list_keep_half_a_reason() {
     opens_with("#site-detail-decide-ignored", "");
     stack.assert_no_model_calls();
 }
+
+/// Back and the breadcrumb leave the page without asking, and half a reason is there again
+/// (owner's decision of December 26, 2026).
+#[test]
+fn back_and_the_breadcrumb_keep_half_a_reason() {
+    let stack = open(SAVED);
+    let before = set_up(&stack);
+
+    stack.press_back();
+    stack.open_screen(&INSPECTION);
+    stack.open_inspection(InspectionPlace::ReviewFindings);
+    as_before(&stack, &before, "Back to the menu");
+
+    // Back twice: the menu, then Projects.
+    stack.press_back();
+    stack.go_to_menu();
+    stack.press_back();
+    stack.wait_for_screen(&PROJECTS_HOME);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_inspection(InspectionPlace::ReviewFindings);
+    as_before(&stack, &before, "Back to Projects");
+
+    stack.go_to_projects();
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_inspection(InspectionPlace::ReviewFindings);
+    as_before(&stack, &before, "the breadcrumb to Projects");
+    stack.assert_no_model_calls();
+}

@@ -219,8 +219,8 @@ Two mounts:
   shell of one project and nothing else (`liveview_serves_only_the_review_lanes`), against
   `camerata-server` as a process.
 - **The whole app** (`Stack::open_app(seed)`, #757): `camerata-ui liveview --app` serves the desktop
-  window's own content (`AppShell`): the Projects home, the real `CockpitNav` with every in-project
-  tab, the Inspection setup and its live run, the results and the review shell, Settings. Only the
+  window's own content (`AppShell`): the Projects home, the real project menu with every
+  console, the Inspection setup and its live run, the results and the review shell, Settings. Only the
   desktop's launch side effects are left out. The server is the real router in the test's own
   process, built from `AppState::from_data_dir`, with a middleware that puts the zero-token seams in
   scope around every request: when a test clicks **Start inspection**, the job runs on the recorded

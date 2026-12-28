@@ -34,7 +34,7 @@
 //!
 //! `camerata-ui liveview --app` serves the whole desktop app instead, for the click-through tests
 //! of whole flows (#757): the real [`AppShell`](crate::AppShell) the desktop window shows, so the
-//! Projects home, the real `CockpitNav` with every in-project tab, the Inspection setup and its
+//! Projects home, the real project menu with every console, the Inspection setup and its
 //! live run, the results, the review shell and Settings, with the same contexts, chrome and
 //! server reads. Only the desktop's launch side effects are left out (starting a server, the
 //! clipboard bridge): the test starts the server, and the browser is the window. A screen a story

@@ -120,6 +120,7 @@ fn the_export_package_is_saved_where_the_operator_chose_and_holds_the_findings()
     let before = stack.mark();
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
+    stack.open_screen_meanwhile(&crate::support::INSPECTION);
     // The button is drawn before the gate has been read, so the page is let to settle on that
     // read (and the decisions it needs) before Export is pressed.
     stack.settle(before, &["/review/export-gate"]);

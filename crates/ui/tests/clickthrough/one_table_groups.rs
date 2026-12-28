@@ -271,6 +271,7 @@ fn the_queue_button_counts_the_rows_the_report_leaves_out_before_they_are_read()
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
+    stack.open_screen_meanwhile(&crate::support::INSPECTION);
     stack.wait_for("the tree", "T.count('.review-table') === 1");
     stack.wait_frames(30);
     assert_eq!(stack.js("T.count('.review-shown')"), 1);
@@ -322,6 +323,7 @@ fn ten_thousand_findings_are_all_there_and_answer_the_keys_with_a_search_on() {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
+    stack.open_screen_meanwhile(&crate::support::INSPECTION);
     let read = "T.count('.review-table') === 1 && T.count('.review-shown') === 1 \
                 && T.count('[data-control=\"review-feed-progress\"]') === 0";
     while started.elapsed() < READ_BUDGET && !stack.js_bool(read) {

@@ -74,6 +74,7 @@ pub(super) fn reach_saved_queue(stack: &Stack) {
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
     stack.click("button", "Continue where you left off");
+    stack.open_screen_meanwhile(&crate::support::INSPECTION);
     stack.open_queue_tab();
     stack.wait_for(
         "the deviation rule's header",

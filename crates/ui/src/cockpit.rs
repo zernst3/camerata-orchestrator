@@ -112,11 +112,13 @@ mod docs_view;
 #[cfg(test)]
 mod feature_menu_tests;
 mod project_editors;
+mod project_menu;
 mod project_views;
 mod projects_home;
 mod runs;
 mod settings;
 mod settings_view;
+mod top_bar;
 
 use app::*;
 use app_updates::*;

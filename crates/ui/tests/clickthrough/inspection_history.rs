@@ -35,7 +35,7 @@ pub(super) fn open_project_start_over(stack: &Stack, landing: &Screen) {
         ".onboard-leave-actions button",
         "Confirm: set up a new inspection",
     );
-    stack.wait_for_screen(landing);
+    stack.open_screen_meanwhile(landing);
     stack.settle(before, landing.boot_reads);
 }
 

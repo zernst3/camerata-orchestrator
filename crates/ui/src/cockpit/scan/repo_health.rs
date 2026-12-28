@@ -138,6 +138,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                     });
                     let deleted_block = camerata_ui_core::readiness::ScanBlock {
                         repos: vec![(r.repo.clone(), r.deleted_at.clone().unwrap_or_default())],
+                        ..Default::default()
                     };
                     rsx! {
                         div { class: "repo-health-row", key: "{r.repo}",

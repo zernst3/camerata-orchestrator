@@ -214,11 +214,9 @@ fn a_project_that_scanned_the_repository_is_named_in_the_confirm_though_it_lists
 /// folder of `acme/portal` is gone for every project that uses it.
 const PAUSED: Screen = Screen {
     tab: "Inspection",
-    shows: (
-        ".readiness-modal .rule-modal-id",
-        "Link this project's repo",
-    ),
-    boot_reads: &["/readiness"],
+    // The folder is looked at when the project opens, before the menu. The banner is its answer.
+    shows: (".readiness-banner", ""),
+    boot_reads: &[],
 };
 
 /// Where [`moved_away`] puts the seed's clone.
@@ -251,6 +249,11 @@ fn saved_setting(stack: &Stack) -> String {
 fn the_readiness_gate_asks_before_it_links_a_clone_another_project_uses() {
     let stack = Stack::open_app(MOVED);
     stack.open_project("Acme Portal", &PAUSED);
+    stack.click(".readiness-banner-btn", "Link repo");
+    stack.wait_text(
+        ".readiness-modal .rule-modal-id",
+        "Link this project's repo",
+    );
     let before = saved_setting(&stack);
     let moved = moved_clone(stack.data.path());
     let confirm = "This changes the local folder of acme/portal for: Example Client Ltd Portal.";

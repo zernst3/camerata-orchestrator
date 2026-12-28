@@ -19,7 +19,7 @@ pub(in crate::cockpit) fn EmitControl(project_id: String) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut emitting = use_signal(|| false);
     // Emitting writes into (and would re-clone) every repo's checkout, so it is off while any
-    // repo's source is deleted on purpose; the notice beside it carries the way back.
+    // repo's folder is not linked or its source was deleted on purpose; the notice beside it carries the way back.
     let source_block = crate::source_ui::use_scan_block();
     let mut emit_branch = use_signal(|| false);
     let mut emit_push = use_signal(|| false);

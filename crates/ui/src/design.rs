@@ -809,6 +809,8 @@ fn DesignNodeAuthorPanel(
     let mut message = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut publishing = use_signal(|| false);
+    // Publishing needs the folder of every repository it goes to; the design itself does not.
+    let folders_missing = crate::source_ui::use_scan_block();
     let mut pub_msg = use_signal(String::new);
     // The delivery notice under Publish all, cleared when it is clicked again (#1097).
     let mut publish_notice = use_signal(|| Option::<String>::None);
@@ -1154,6 +1156,10 @@ fn DesignNodeAuthorPanel(
                     format!("Publishes {node_count} node(s) across: {parts}")
                 };
                 let can_publish = !counts.is_empty();
+                let targets: Vec<String> = counts.iter().map(|(r, _)| r.to_string()).collect();
+                let blocked = folders_missing
+                    .as_ref()
+                    .and_then(|b| camerata_ui_core::readiness::scan_block_for(b, &targets));
                 let root = root_id;
                 rsx! {
                     div { class: "design-publish-section",
@@ -1168,7 +1174,7 @@ fn DesignNodeAuthorPanel(
                                 button {
                                     class: "btn-run",
                                     "data-control": crate::delivery_notice::CTRL_PUBLISH_DESIGN,
-                                    disabled: publishing() || !can_publish,
+                                    disabled: publishing() || !can_publish || blocked.is_some(),
                                     onclick: move |_| {
                                         let root = root.clone();
                                         publishing.set(true);
@@ -1195,6 +1201,9 @@ fn DesignNodeAuthorPanel(
                                     crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUBLISH_DESIGN.to_string() }
                                 }
                             }
+                        }
+                        if let Some(block) = blocked.clone() {
+                            crate::source_ui::ScanBlockNotice { block }
                         }
                         if !pub_msg().is_empty() {
                             p { class: "ws-hint", "{pub_msg}" }
@@ -1332,7 +1341,7 @@ fn MockupPreview(html: String) -> Element {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1414,6 +1423,18 @@ mod tests {
         // Leaf type (no allowed children) → no add button is rendered.
         assert!(schema.allowed_children("Story").is_empty());
         assert!(schema.allowed_children("Unknown").is_empty());
+    }
+
+    /// The author panel of a design's only node, `root-1`, for a test of what it holds.
+    #[component]
+    pub(crate) fn OneNodeOfADesign() -> Element {
+        rsx! {
+            DesignNodeAuthorPanel {
+                node: DesignNode { story_id: "root-1".to_string(), ..Default::default() },
+                root_id: "root-1",
+                on_refresh: |_| {},
+            }
+        }
     }
 
     #[test]

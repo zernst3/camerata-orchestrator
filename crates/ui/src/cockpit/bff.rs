@@ -126,10 +126,13 @@ pub(super) async fn set_active_project(folder: &AppFolder, id: &str) -> bool {
     let request = reqwest::Client::new()
         .post(format!("{}/api/projects/active", crate::bff_base()))
         .json(&serde_json::json!({ "id": id }));
-    sent(folder, request)
+    let opened = sent(folder, request)
         .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+        .is_ok_and(|r| r.status().is_success());
+    if opened {
+        crate::readiness_gate::project_changed();
+    }
+    opened
 }
 
 /// Update the project's model-tier map (fast / balanced / strongest / vision model ids).

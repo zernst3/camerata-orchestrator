@@ -1,6 +1,8 @@
 //! The cockpit shell, its nav, the usage meter, the gate self-check, the loop guard,
 //! `CockpitApp` itself, and the shared `CockpitNotice` placeholder.
 
+use super::project_menu::ProjectMenu;
+use super::top_bar::{screen_slug, use_nav_here, ComingBack, OpenProject, TopBar};
 use super::*;
 use crate::features::{on, Feature};
 
@@ -20,9 +22,11 @@ pub(super) fn shown_view(view: CockpitView) -> CockpitView {
 }
 
 /// Which view the enterprise cockpit is showing. Routines live INSIDE the cockpit
-/// (it's an architect tool), reached via the cockpit's own nav, not a top-level app.
+/// (it's an architect tool), and are not a top-level app. Nothing leads to them any more (#288).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CockpitView {
+    /// The project menu, which opening a project shows. It leads to every view below.
+    Menu,
     /// The control surface: the story spine + center stage + inspector.
     Stories,
     /// Onboard a repo into governance (brownfield: install rules into an
@@ -66,14 +70,11 @@ pub fn CockpitShell() -> Element {
     // Which screen is showing. Lifted to App (main.rs) so the chat bubble, a sibling of this shell,
     // knows whether a project is open on screen; this shell provides its own signal only when
     // mounted without an App parent (the same pattern as the ask-a-finding signal).
-    let own = use_signal(|| CockpitScreen::Projects);
-    let screen = match try_consume_context::<Signal<CockpitScreen>>() {
-        Some(existing) => existing,
-        None => {
-            use_context_provider(|| own);
-            own
-        }
-    };
+    // Decided once: a later render would find the one it provided itself.
+    let screen = use_hook(|| {
+        try_consume_context::<Signal<CockpitScreen>>()
+            .unwrap_or_else(|| provide_context(Signal::new(CockpitScreen::Projects)))
+    });
     // The data folder of this window, learned at the start from the server it opens on. It stays the
     // same while projects are opened and closed.
     let folder = use_context_provider(AppFolder::default);
@@ -109,6 +110,8 @@ pub fn CockpitShell() -> Element {
     use_context_provider(crate::cockpit::kept_texts::TextSessions::default);
     use_context_provider(crate::cockpit::one_table::KeptTables::default);
     use_context_provider(|| super::projects_home::ProjectSearch(Signal::new(String::new())));
+    use_context_provider(|| ComingBack(Signal::new(None)));
+    use_context_provider(|| PickedRepos(Signal::new(PickedList::default())));
     // The exports go on too, and the texts typed for the next package stay.
     use_context_provider(crate::cockpit::scan::Exports::default);
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
@@ -125,93 +128,9 @@ pub fn CockpitShell() -> Element {
     }
 }
 
-/// The `data-control` marks of the nav's **Projects** and **Rules**.
-pub(super) const MARK_NAV_PROJECTS: &str = "nav-projects";
-pub(super) const MARK_NAV_RULES: &str = "nav-rules";
-
-/// The cockpit's internal nav: switch between the control surface (stories) and the
-/// routine dashboard. Both are architect tools, so both live in the Enterprise app.
-#[component]
-pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
-    let mut view = view;
-    let mut screen = use_context::<Signal<CockpitScreen>>();
-    // Leaving is safe: onboarding state auto-saves per project, so navigating back just
-    // leaves (the resume prompt restores it on return). No "you'll lose your work" warning.
-    let cls = |v: CockpitView| {
-        if shown_view(view()) == v {
-            "cockpit-nav-tab on"
-        } else {
-            "cockpit-nav-tab"
-        }
-    };
-    rsx! {
-        div { class: "cockpit-nav",
-            button {
-                class: "cockpit-nav-tab back",
-                "data-control": MARK_NAV_PROJECTS,
-                onclick: move |_| {
-                    screen.set(CockpitScreen::Projects);
-                },
-                "← Projects"
-            }
-            button {
-                class: cls(CockpitView::Onboard),
-                "data-tour": camerata_ui_core::walkthrough::target::NAV_ONBOARD,
-                onclick: move |_| view.set(CockpitView::Onboard),
-                "Inspection"
-            }
-            if on(Feature::GovernedDevelopment) {
-                button {
-                    class: cls(CockpitView::Stories),
-                    onclick: move |_| view.set(CockpitView::Stories),
-                    "Governed Development"
-                }
-            }
-            button {
-                class: cls(CockpitView::Rules),
-                "data-control": MARK_NAV_RULES,
-                onclick: move |_| view.set(CockpitView::Rules),
-                "Rules"
-            }
-            if on(Feature::Routines) {
-                button {
-                    class: cls(CockpitView::Routines),
-                    onclick: move |_| view.set(CockpitView::Routines),
-                    "Routines"
-                }
-            }
-            button {
-                class: cls(CockpitView::Workspace),
-                onclick: move |_| view.set(CockpitView::Workspace),
-                "Repository Workspace"
-            }
-            if on(Feature::DesignCanvas) {
-                button {
-                    class: cls(CockpitView::Design),
-                    onclick: move |_| view.set(CockpitView::Design),
-                    "Design Canvas"
-                }
-            }
-            button {
-                class: cls(CockpitView::Docs),
-                onclick: move |_| view.set(CockpitView::Docs),
-                "Docs"
-            }
-            button {
-                class: cls(CockpitView::Credentials),
-                "data-tour": camerata_ui_core::walkthrough::target::SETTINGS,
-                onclick: move |_| view.set(CockpitView::Credentials),
-                "Settings"
-            }
-            // Persistent cumulative usage meter, pinned to the right of the nav row.
-            UsageMeter {}
-        }
-    }
-}
-
 /// A compact, always-visible cumulative LLM usage readout (tokens · $ · calls), polling
 /// `GET /api/usage` every few seconds. When the server reports `rate_limited`, it swaps the
-/// normal readout for a distinct amber "Rate-limited — retrying" badge. Clicking it toggles
+/// normal readout for a distinct amber "Rate-limited. Trying again" badge. Clicking it toggles
 /// a small by-model breakdown. Provider-agnostic by virtue of the endpoint: the $ figure is
 /// derived from tokens when the backend doesn't report one (the Gemini-shape case).
 #[component]
@@ -234,7 +153,7 @@ pub(super) fn UsageMeter() -> Element {
         // Until the first poll lands, render a neutral placeholder so the nav layout is stable.
         return rsx! {
             div { class: "usage-meter usage-meter-loading", title: "Cumulative LLM usage",
-                span { class: "usage-dim", "usage —" }
+                span { class: "usage-dim", "usage \u{2026}" }
             }
         };
     };
@@ -248,7 +167,7 @@ pub(super) fn UsageMeter() -> Element {
         return rsx! {
             div { class: "usage-meter usage-meter-rl", title: "{detail}",
                 span { class: "usage-rl-dot" }
-                span { "Rate-limited — retrying" }
+                span { "Rate-limited. Trying again" }
             }
         };
     }
@@ -263,7 +182,7 @@ pub(super) fn UsageMeter() -> Element {
         div { class: "usage-meter-wrap",
             button {
                 class: "usage-meter",
-                title: "Cumulative LLM usage this session — click for the by-model breakdown",
+                title: "Cumulative LLM usage this session. Click for the by-model breakdown",
                 onclick: move |_| expanded.toggle(),
                 span { class: "usage-num", "{tokens}" }
                 span { class: "usage-unit", "tok" }
@@ -403,31 +322,28 @@ pub(super) fn GateSelfCheck() -> Element {
 pub fn CockpitApp() -> Element {
     // Which cockpit view (control surface vs routines). Declared first so all hooks
     // below run unconditionally in a stable order regardless of the view.
-    let mut view = use_signal(|| CockpitView::Stories);
+    let view = use_signal(|| CockpitView::Menu);
     // Shared so a child (e.g. ScanResults' "Complete onboarding") can switch the tab.
     use_context_provider(|| view);
-    // On open, land on the right view: Onboard while onboarding is incomplete, Governed
-    // Development once every repo is onboarded. Set ONCE (a guard) so it never overrides the
-    // user's manual nav after the first load.
-    let active_proj = use_resource(fetch_active_project);
-    let mut view_inited = use_signal(|| false);
-    use_effect(move || {
-        if view_inited() {
-            return;
-        }
-        if let Some(maybe) = &*active_proj.read() {
-            let fully_onboarded = matches!(
-                maybe,
-                Some(p) if !p.repos.is_empty() && p.repos.iter().all(|r| p.onboarded.contains(r))
-            );
-            view.set(if fully_onboarded {
-                CockpitView::Stories
-            } else {
-                CockpitView::Onboard
-            });
-            view_inited.set(true);
+    let mut active_proj = use_resource(fetch_active_project);
+    // The Rules screen can open another project, and a folder can be linked in the Inspection and
+    // in Repository Workspace.
+    use_future(move || async move {
+        let mut changes = crate::readiness_gate::project_changes();
+        while changes.changed().await.is_ok() {
+            active_proj.restart();
         }
     });
+    let mut project = use_signal(OpenProject::default);
+    use_effect(move || {
+        if let Some(Some(open)) = &*active_proj.read() {
+            project.set(OpenProject {
+                id: open.id.clone(),
+                name: open.name.clone(),
+            });
+        }
+    });
+    let nav = use_nav_here(view, project);
 
     // The active connection (native vs GitHub), shown honestly in the Onboard view.
     let provider_res = use_resource(fetch_provider);
@@ -436,8 +352,6 @@ pub fn CockpitApp() -> Element {
     // Phase-1 scan result. The inspections that run are the shell's (`AuditJobs`).
     let onboard_scan = use_signal(|| Option::<ScanReportView>::None);
     use_context_provider(|| onboard_scan);
-    let picked_repos = use_signal(PickedList::default);
-    use_context_provider(|| PickedRepos(picked_repos));
     // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets
     // it and switches to Rules, which shows the file and its problem.
     let rule_file_focus = RuleFileFocus(use_signal(|| Option::<RuleFileProblemView>::None));
@@ -463,12 +377,13 @@ pub fn CockpitApp() -> Element {
     let clarify_refresh = uow::ClarifyRefresh(use_signal(|| 0u32));
     use_context_provider(|| clarify_refresh);
 
-    // ── Project readiness gate (2026-07-01 ADR) ───────────────────────────────────
-    // On project entry / active-project change, fetch the project's DERIVED readiness. A
-    // paused (Unlinked / Partial) project loads behind a single "link repo" affordance:
-    // the modal auto-opens and repo-dependent action surfaces are gated so nothing fires
-    // into a guaranteed 404 / no-op. `readiness_refresh` is bumped after a clone/link so
-    // the state re-derives; pure logic lives in `camerata_ui_core::readiness`.
+    // ── Project readiness (2026-07-01 ADR) ────────────────────────────────────────
+    // On project entry / active-project change, fetch the project's DERIVED readiness. A project
+    // whose folder is not linked stays open: what it has is read and exported without the folder
+    // (owner's decision of 2026-12-26). Each console holds the actions that need the folder and
+    // says why (`source_ui::use_scan_block`), and the banner leads to the link.
+    // `readiness_refresh` is bumped after a clone/link so the state re-derives; pure logic lives
+    // in `camerata_ui_core::readiness`.
     let mut readiness_refresh = use_signal(|| 0u32);
     let readiness_res = use_resource(move || {
         let _dep = readiness_refresh();
@@ -481,9 +396,10 @@ pub fn CockpitApp() -> Element {
         }
     });
     let readiness = readiness_res.read().clone().flatten();
-    // Which repos' source was deleted on purpose (client source lifecycle). The project stays
-    // READY (there is nothing to link), but every control that needs the source on disk reads
-    // this to disable itself and say why. Shared as a context so any surface can ask.
+    // Which repos' folder is not on this machine: never linked, or deleted on purpose (client
+    // source lifecycle; the project stays READY then, there is nothing to link). Every control
+    // that needs the folder reads this to disable itself and say why. Shared as a context so any
+    // surface can ask.
     let scan_block_memo = use_memo(move || {
         readiness_res
             .read()
@@ -498,30 +414,11 @@ pub fn CockpitApp() -> Element {
         .flatten()
         .map(|p| p.id)
         .unwrap_or_default();
-    // Whether repo-dependent primary actions (scan / run / apply / design-publish) are gated.
-    let gated = readiness
-        .as_ref()
-        .map(|r| crate::readiness_gate::action_gated(r.state))
-        .unwrap_or(false);
-
-    // Resolve-modal open state. Auto-open ONCE when a paused project is first observed; the
-    // user can dismiss it (project stays paused) and re-open via the banner CTA.
+    // The window to link a repository opens only by "Link repo".
     let mut modal_open = use_signal(|| false);
-    let mut modal_auto_inited = use_signal(|| false);
-    use_effect(move || {
-        if modal_auto_inited() {
-            return;
-        }
-        if let Some(Some(r)) = &*readiness_res.read() {
-            if crate::readiness_gate::action_gated(r.state) {
-                modal_open.set(true);
-            }
-            modal_auto_inited.set(true);
-        }
-    });
 
-    // The shared paused banner (renders nothing when Ready) + resolve modal, injected into
-    // every in-project surface's chrome so the gate is inescapable while paused.
+    // The paused banner (renders nothing when Ready) and its window, on the menu and on every
+    // console.
     let gate_chrome = {
         let pid = active_pid;
         rsx! {
@@ -550,121 +447,39 @@ pub fn CockpitApp() -> Element {
         }
     };
 
-    // For gated repo-dependent surfaces (scan / run / apply / design-publish), we render the
-    // banner + modal in place of the surface body so the primary actions can't fire. Workspace
-    // (where you clone/link) and the config/read-only surfaces stay reachable.
-    let gated_notice = rsx! {
-        p { class: "ws-hint readiness-gated-hint",
-            "This action is paused until the project's repo is linked. Use \u{201c}Link repo\u{201d} above to resolve it."
-        }
-    };
-
     // A view of a part that is off is never drawn: Inspection is shown instead. Read once, so
-    // every branch below and the nav agree.
+    // every branch below and the breadcrumb agree. All hooks above have run, so branching here is
+    // safe.
     let shown = shown_view(view());
-
-    // Routines + Onboard live inside the cockpit (architect tools). All hooks above
-    // have run, so branching here is safe.
-    if shown == CockpitView::Onboard {
-        let conn = provider_res.read().clone().flatten();
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll",
-                    {gate_chrome}
-                    // Onboarding runs the brownfield SCAN — a repo-dependent action. Gated while paused.
-                    if gated { {gated_notice} } else { OnboardView { connection: conn } }
-                }
-            }
-        };
-    }
-    if shown == CockpitView::Rules {
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll",
-                    {gate_chrome}
-                    // Rules hosts APPLY (install rules into the local checkout) — repo-dependent. Gated.
-                    if gated { {gated_notice} } else { RulesView {} }
-                }
-            }
-        };
-    }
-    if shown == CockpitView::Routines {
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll",
-                    {gate_chrome}
-                    crate::routines::RoutineDashboard {}
-                }
-            }
-        };
-    }
-    if shown == CockpitView::Design {
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll cockpit-scroll-full",
-                    {gate_chrome}
-                    // The Design Canvas hosts design-PUBLISH (push nodes to GitHub) — repo-dependent. Gated.
-                    if gated { {gated_notice} } else { crate::design::DesignCanvasView {} }
-                }
-            }
-        };
-    }
-    if shown == CockpitView::Workspace {
-        // Workspace is where you CLONE/LINK, so it must stay reachable while paused — show the
-        // banner (so the modal is one click away) but never gate the surface itself.
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll",
-                    {gate_chrome}
-                    crate::workspace::WorkspaceView {}
-                }
-            }
-        };
-    }
-    if shown == CockpitView::Docs {
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll",
-                    {gate_chrome}
-                    DocsView {}
-                }
-            }
-        };
-    }
-    if shown == CockpitView::Credentials {
-        return rsx! {
-            div { class: "cockpit",
-                AppUpdateBanner {}
-                CockpitNav { view }
-                div { class: "cockpit-scroll",
-                    {gate_chrome}
-                    SettingsView { global_only: false }
-                }
-            }
-        };
-    }
-
-    // The Governed Development page (work-item / UoW surface). It hosts the "Begin
-    // Development" / "Begin investigation" RUN controls — repo-dependent. Gated while paused.
+    let console = match shown {
+        CockpitView::Menu => rsx! { ProjectMenu { nav, project } },
+        CockpitView::Onboard => {
+            let conn = provider_res.read().clone().flatten();
+            rsx! { OnboardView { connection: conn } }
+        }
+        CockpitView::Rules => rsx! { RulesView {} },
+        CockpitView::Routines => rsx! { crate::routines::RoutineDashboard {} },
+        CockpitView::Design => rsx! { crate::design::DesignCanvasView {} },
+        CockpitView::Workspace => rsx! { crate::workspace::WorkspaceView {} },
+        CockpitView::Docs => rsx! { DocsView {} },
+        CockpitView::Credentials => rsx! { SettingsView { global_only: false } },
+        CockpitView::Stories => rsx! { GovernedDevPage {} },
+    };
+    let scroll = if shown == CockpitView::Design {
+        "cockpit-scroll cockpit-scroll-full"
+    } else {
+        "cockpit-scroll"
+    };
     rsx! {
-        div { class: "cockpit",
+        div { class: "cockpit", "data-screen": screen_slug(shown),
             AppUpdateBanner {}
-            CockpitNav { view }
-            div { class: "cockpit-scroll",
-                {gate_chrome}
-                if gated { {gated_notice} } else { GovernedDevPage {} }
+            TopBar { nav }
+            // The key gives each console a page of its own: it starts at the top.
+            for slug in std::iter::once(screen_slug(shown)) {
+                div { class: scroll, key: "{slug}",
+                    {gate_chrome.clone()}
+                    {console.clone()}
+                }
             }
         }
     }

@@ -100,8 +100,8 @@ fn every_travelling_limit_comes_in_with_the_import_and_every_budget_stays_behind
         );
     }
 
-    // The imported project is open; its Limits show what travelled.
-    stack.wait_for_screen(&INSPECTION);
+    // The imported project is open at its menu; its Limits show what travelled.
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
     stack.click(".limits-view-btn", "Run limits");
     for row in &rows {
@@ -165,7 +165,7 @@ fn the_export_carries_no_effort_and_an_older_file_with_effort_leaves_this_machin
     stack.click("[data-test='import-overwrite']", "Overwrite");
     stack.wait_toast("Effort settings were not brought in: this machine's effort settings apply.");
 
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
     stack.click(".limits-view-btn", "Effort");
     stack.wait_reads(

@@ -13,7 +13,7 @@ impl Stack {
         self.enter(".pg-create .addressee-input", name);
         let before = self.mark();
         self.click(".pg-create .btn-run", "Create & open");
-        self.wait_for_screen(landing);
+        self.open_screen_meanwhile(landing);
         self.settle(before, landing.boot_reads);
     }
 

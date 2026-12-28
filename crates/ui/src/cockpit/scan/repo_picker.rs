@@ -131,7 +131,10 @@ pub(in crate::cockpit) async fn save_repo_path(
         }
     };
     match resp.json::<serde_json::Value>().await {
-        Ok(v) if v.get("ok").and_then(|b| b.as_bool()) == Some(true) => SaveOutcome::Saved,
+        Ok(v) if v.get("ok").and_then(|b| b.as_bool()) == Some(true) => {
+            crate::readiness_gate::project_changed();
+            SaveOutcome::Saved
+        }
         Ok(v) => SaveOutcome::Notice(notice_of(&v, repo, path)),
         Err(_) => SaveOutcome::Notice(PathNotice::Refused(
             "The local server's answer could not be read, so the folder may not be saved."

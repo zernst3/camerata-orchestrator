@@ -105,6 +105,7 @@ fn go_to_the_old_queue(stack: Stack) -> Stack {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
+    stack.open_screen_meanwhile(&crate::support::INSPECTION);
     stack.open_queue_tab();
     stack
 }

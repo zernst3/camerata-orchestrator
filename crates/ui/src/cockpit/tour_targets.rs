@@ -4,7 +4,7 @@
 //! the popup would be left pointing at nothing, silently. These tests render each screen a step
 //! belongs to and fail the build when a step's id is not on it, so a rename breaks here instead.
 //!
-//! They live under `cockpit` because the screens they render (`ProjectsHome`, `CockpitNav`,
+//! They live under `cockpit` because the screens they render (`ProjectsHome`, `ProjectMenu`,
 //! `OnboardView`, `ScanResults`, the failure banners) are private to it.
 //!
 //! The rest of the walkthrough's rules are tested where they live: the step table, the text
@@ -25,7 +25,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::scan::{AiReviewBlockedBanner, OnboardView, ScanJobFailedBanner};
 use super::{
-    CockpitNav, CockpitScreen, CockpitView, HomeNav, HomeView, ProjectsHome, ScanReportView,
+    project_menu::tests::MenuAlone, CockpitScreen, CockpitView, HomeNav, HomeView, ProjectsHome,
+    ScanReportView,
 };
 use crate::walkthrough::{apply_probe, Probe};
 
@@ -56,8 +57,7 @@ fn projects_screen() -> Element {
 
 fn nav_screen() -> Element {
     use_context_provider(|| Signal::new(CockpitScreen::InProject));
-    let view = use_signal(|| CockpitView::Stories);
-    rsx! { CockpitNav { view } }
+    rsx! { MenuAlone {} }
 }
 
 fn onboard_screen() -> Element {

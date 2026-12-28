@@ -57,7 +57,7 @@ fn every_screen_of_version_one_opens_and_an_inspection_reaches_review_with_nothi
     stack.open_project("Acme Portal", &INSPECTION);
     stack.wait_for_consoles(&VERSION_ONE.map(|s| s.tab));
 
-    // Inspection is showing already, so it is opened last, where the inspection starts.
+    // Inspection comes last, where the inspection starts.
     for screen in VERSION_ONE[1..].iter().chain([&INSPECTION]) {
         stack.open_screen(screen);
     }

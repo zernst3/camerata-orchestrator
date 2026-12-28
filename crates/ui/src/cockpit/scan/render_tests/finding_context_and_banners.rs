@@ -71,6 +71,7 @@ fn finding_pane_renders_source_deleted_and_newer_source_notes() {
 fn deleted_block() -> camerata_ui_core::readiness::ScanBlock {
     camerata_ui_core::readiness::ScanBlock {
         repos: vec![("acme/app".to_string(), "2026-10-24T17:40:19Z".to_string())],
+        ..Default::default()
     }
 }
 

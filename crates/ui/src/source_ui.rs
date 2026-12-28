@@ -1352,24 +1352,29 @@ pub fn FullReinspectionButton(primary: bool) -> Element {
 
 // ── What a deleted source disables ────────────────────────────────────────────
 
-/// The scan block the cockpit shares with every surface, `None` while no repo's source is
-/// deleted (or outside the cockpit).
+/// The scan block the cockpit shares with every surface, `None` while every repo's folder is on
+/// this machine (or outside the cockpit).
 pub fn use_scan_block() -> Option<ScanBlock> {
     try_consume_context::<Memo<Option<ScanBlock>>>().and_then(|block| block())
 }
 
-/// The explanation beside every control a deleted source disables, with the way back.
+/// The explanation beside every control a missing folder disables, with the way to it.
 #[component]
 pub fn ScanBlockNotice(block: ScanBlock) -> Element {
     let nav = try_consume_context::<Signal<CockpitView>>();
     let text = scan_block_text(&block);
+    let way_there = if block.repos.is_empty() {
+        "Open Repository Workspace"
+    } else {
+        "Re-fetch source"
+    };
     rsx! {
         p { class: "scan-block-hint",
             span { "{text}" }
             button {
                 class: "btn-edit-sm scan-block-link",
                 onclick: move |_| go_to(nav, CockpitView::Workspace),
-                "Re-fetch source"
+                "{way_there}"
             }
         }
     }
@@ -2184,6 +2189,7 @@ mod tests {
                 ScanBlockNotice {
                     block: ScanBlock {
                         repos: vec![("acme/app".to_string(), "2026-10-24T17:40:19Z".to_string())],
+                        ..Default::default()
                     },
                 }
             }

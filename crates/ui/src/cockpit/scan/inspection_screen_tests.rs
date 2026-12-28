@@ -1335,15 +1335,13 @@ async fn the_start_screen_is_titled_inspection_and_its_button_says_propose_rules
     assert!(!whole_word_audit(&text), "{text}");
 }
 
-fn nav() -> Element {
-    use_context_provider(|| Signal::new(CockpitScreen::Projects));
-    let view = use_signal(|| CockpitView::Onboard);
-    rsx! { super::super::CockpitNav { view } }
+fn menu() -> Element {
+    rsx! { crate::cockpit::project_menu::tests::MenuAlone {} }
 }
 
 #[test]
 fn the_navigation_item_reads_inspection() {
-    let mut vdom = VirtualDom::new(nav);
+    let mut vdom = VirtualDom::new(menu);
     vdom.rebuild_in_place();
     let text = visible_text(&dioxus_ssr::render(&vdom));
     assert!(text.contains("Inspection"), "{text}");
@@ -1354,19 +1352,19 @@ fn the_navigation_item_reads_inspection() {
 fn the_technical_doc_names_the_navigation_item_inspection() {
     let technical = include_str!("../../../../../docs/TECHNICAL.md");
     let normalized = technical.split_whitespace().collect::<Vec<_>>().join(" ");
-    let nav_order = "The nav order is: **Inspection · Governed Development · Rules · \
-        Routines · Repository Workspace · Design Canvas · Docs · Settings.**";
+    let nav_order = "The order of the menu is: **Inspection · Governed Development · Rules · \
+        Repository Workspace · Design Canvas · Docs · Settings · Back to Projects.**";
     assert!(
         normalized.contains(nav_order),
-        "the nav order matches CockpitNav in crates/ui/src/cockpit/app.rs"
+        "the order matches MenuEntry::ALL in crates/ui-core/src/project_menu.rs"
     );
     assert!(
         technical.contains("| `Onboard` | \"Inspection\" |"),
-        "the views table names the Inspection tab"
+        "the views table names the Inspection entry"
     );
     assert!(
         technical.contains("| `Design` | \"Design Canvas\" |"),
-        "the views table lists the Design Canvas tab"
+        "the views table lists the Design Canvas entry"
     );
     assert!(
         !technical.contains("Onboard repos"),

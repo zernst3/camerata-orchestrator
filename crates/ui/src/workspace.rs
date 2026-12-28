@@ -159,6 +159,7 @@ async fn clone_project(folder: &AppFolder, project_id: &str) -> Result<Vec<RepoC
     .await
     .map_err(|e| format!("network error: {e}"))?;
     if resp.status().is_success() {
+        crate::readiness_gate::project_changed();
         resp.json::<Vec<RepoCheckout>>()
             .await
             .map_err(|e| format!("could not read the server's response: {e}"))

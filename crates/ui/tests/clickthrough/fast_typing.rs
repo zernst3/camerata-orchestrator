@@ -66,7 +66,7 @@ fn a_project_name_typed_fast_keeps_every_letter() {
 
     // The app holds the same text: it is the name the project gets.
     stack.click(".pg-create .btn-run", "Create & open");
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     let all = get_json(&format!("{}/api/projects", stack.server));
     assert!(
         all.as_array()

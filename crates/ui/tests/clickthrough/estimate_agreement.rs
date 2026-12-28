@@ -182,7 +182,7 @@ fn every_screen_shows_the_preflight_number_for_one_project() {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
     stack.wait_text(".audit-cost-stages", "group review about $");
     // The fix model comes from a read of its own and changes the figure: wait for it first.
@@ -233,7 +233,7 @@ fn changing_the_fix_model_reprices_the_estimate_on_the_same_screen() {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.settle(before_reload, INSPECTION.boot_reads);
     stack.wait_text("#inspection-estimate", "Fix stage on Claude Opus 5.5.");
     let before: f64 = figure(

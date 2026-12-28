@@ -51,7 +51,7 @@ fn the_changed_limits_toast_outlives_an_ordinary_toast_and_closes_from_the_keybo
     stack.click("[data-test='import-project']", "Import project (JSON)");
     stack.click("[data-test='import-overwrite']", "Overwrite");
     stack.wait_text(".toast-msg", CHANGED);
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
 
     // A later, ordinary toast: a copy under a new name brings its limits in.
     stack.go_to_projects();

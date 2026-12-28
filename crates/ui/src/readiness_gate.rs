@@ -21,8 +21,8 @@ use crate::server_line::sent;
 use crate::cockpit::scan::repo_picker::{PathNotice, PathNoticeView};
 
 pub use camerata_ui_core::readiness::{
-    action_gated, paused_banner_text, resolve_prompt_text, scan_block, unresolved_repos,
-    ProjectReadiness, RepoResolution,
+    paused_banner_text, resolve_prompt_text, scan_block, unresolved_repos, ProjectReadiness,
+    RepoResolution,
 };
 
 /// The parsed readiness snapshot for the active project: the derived state plus the per-repo
@@ -110,6 +110,21 @@ pub async fn fetch_readiness(project_id: &str) -> Option<Readiness> {
     Some(parse_readiness(&v))
 }
 
+/// Counts how often another project was opened or a folder linked or cloned, on whatever screen.
+static PROJECT_CHANGED: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+/// Another project is open, or one of its repositories has got a folder on this machine: the window
+/// reads both again.
+pub(crate) fn project_changed() {
+    PROJECT_CHANGED.send_modify(|n| *n += 1);
+}
+
+/// Hears of every [`project_changed`] from here on.
+pub(crate) fn project_changes() -> tokio::sync::watch::Receiver<u64> {
+    PROJECT_CHANGED.subscribe()
+}
+
 /// The outcome of a link attempt against `POST /api/projects/:id/repos/:repo/link`.
 #[derive(Clone, PartialEq)]
 pub enum LinkOutcome {
@@ -159,6 +174,7 @@ pub async fn link_repo(
         return LinkOutcome::Rejected("the server returned an unreadable response".to_string());
     };
     if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+        project_changed();
         LinkOutcome::Linked(parse_readiness(&v))
     } else if v.get("code").and_then(|c| c.as_str()) == Some("confirm_change") {
         let text = v

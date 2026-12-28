@@ -16862,28 +16862,54 @@ server.
 The cockpit's top-level state machine is `CockpitScreen` (Projects / InProject).
 `CockpitShell` renders `ProjectGate` until a project is opened, then `CockpitApp`.
 
-Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects
-the active tab. The nav order is: **Inspection · Governed Development · Rules ·
-Routines · Repository Workspace · Design Canvas · Docs · Settings.**
+Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects what is on the
+screen. A project opens on `Menu`, the project menu (#1253). The order of the menu is:
+**Inspection · Governed Development · Rules · Repository Workspace · Design Canvas · Docs · Settings ·
+Back to Projects.** It is `MenuEntry::ALL` in `crates/ui-core/src/project_menu.rs`, which also leaves
+out the parts that are off.
 
-| Variant | Nav label | What it shows |
+| Variant | Menu entry | What it shows |
 |---|---|---|
+| `Menu` | none | The menu itself (`cockpit/project_menu.rs`): the project's name and one button for each entry. |
 | `Onboard` | "Inspection" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
-| `Stories` | "Governed Development" (the default landing tab) | The Issue Management + WorkItem table + UoW cards + dev-controls surface. Renders `GovernedDevPage`. No settings gear or popup on this page. |
+| `Stories` | "Governed Development" | The Issue Management + WorkItem table + UoW cards + dev-controls surface. Renders `GovernedDevPage`. No settings gear or popup on this page. |
 | `Rules` | "Rules" | Active project ruleset management after onboarding. Rule tables grouped by domain (corpus folder), collapsed by default; clicking a row opens a rule-detail modal. Rules-only: model config is in Settings. |
-| `Routines` | "Routines" | Scheduled-routine dashboard. |
+| `Routines` | none (#288) | Scheduled-routine dashboard. Its code stays, and nothing leads to it. |
 | `Workspace` | "Repository Workspace" | Local workspace: clone repos, checkout status, ship (push + PR). |
 | `Design` | "Design Canvas" | AI-assisted design canvas: create and navigate a draft work-hierarchy tree, author each node with AI, materialize proposed children and batch-publish. Renders `DesignCanvasView`. |
 | `Docs` | "Docs" | In-app documentation viewer: `USER_GUIDE.md` and `TECHNICAL.md` rendered as markdown. |
 | `Credentials` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
 
-`CockpitNav` (`fn CockpitNav(view: Signal<CockpitView>)`) renders the tab bar;
-clicking sets `view.set(...)`.
+**The levels.** Projects, project menu, console: `camerata_ui_core::app_nav::AppNav` holds where a
+person is and what a step up or down leads to, with what gets the focus there. `NavHere`
+(`cockpit/top_bar.rs`) turns the two signals of the app (`CockpitScreen`, `CockpitView`) into an
+`AppNav`, takes the step and writes the result back, so Back, the breadcrumb and the menu share one
+way. What gets the focus on arrival is in `ComingBack`, which the shell holds: the place that knows it
+goes before the one that needs it is drawn. Projects focuses the Open button of that project as soon
+as the list is there, and the menu the entry the person left by.
+
+**One frame.** `CockpitApp` draws `div.cockpit[data-screen]` with the update banner, `TopBar` (Back,
+breadcrumb, usage meter) and then the menu or the console. `data-screen` is the slug of the menu
+entry, or `project-menu`. A console that is left is unmounted. What must outlast that is kept above
+the page: `RunSession`, `ReviewSession`, `KeptTables` and `TextSessions`. `PickedRepos` is in the
+shell too, one list for each project.
+
+**The menu's keys** are pure (`MenuCursor::press`): up and down go round, Home and End, Enter opens.
+The handler is on the menu's own element and cancels the browser's default, so Enter opens once.
+
+**A folder that is not linked closes nothing** (owner's decision of December 26, 2026). There is no
+notice in place of a console any more, and the window to link a repository opens only by **Link repo**.
+`ScanBlock` (`crates/ui-core/src/readiness.rs`) names the repositories whose source was deleted and
+those that are not linked, and every action that needs the folder asks `source_ui::use_scan_block()`:
+starting an inspection, **Emit rules locally**, the development controls of a unit of work (a
+`fieldset`) and publishing a design (only for the repositories it goes to). `ScanBlockNotice` says why.
+`readiness_gate::project_changed()` tells the window that another project was opened or a folder was
+linked or cloned, whatever screen did it, and the project's name and readiness are read again.
 
 ### The Governed Development page
 
 `GovernedDevPage` (`crates/ui/src/cockpit/uow.rs`) is the work-item / UoW surface
-reached via the "Governed Development" tab. Its left nav (`GovDevSel`) is an
+reached via "Governed Development" in the project menu. Its left nav (`GovDevSel`) is an
 "Issue Management" entry plus a card per UoW:
 
 - `IssueManagementPanel` — the GitHub-specific piece (connection summary + the
@@ -16951,7 +16977,7 @@ See `docs/decisions/2026-06-22_issues_table_grouping_and_chat_context.md`.
 A compact, persistent `UsageMeter` component is pinned to the right of the cockpit
 nav row. It polls `GET /api/usage` every ~4 s and displays cumulative
 `<tokens> tok · $<cost> · <calls> calls`. Click to expand a by-model breakdown.
-When `rate_limited`, it shows a distinct amber pulsing "Rate-limited — retrying"
+When `rate_limited`, it shows a distinct amber pulsing "Rate-limited. Trying again"
 badge instead of the normal readout.
 
 `GET /api/usage` returns:

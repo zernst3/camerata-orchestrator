@@ -681,7 +681,7 @@ fn open_the_sealed_results(stack: &Stack) -> (String, Vec<Finding>) {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&LANDING);
+    stack.open_screen_meanwhile(&LANDING);
     stack.settle(before, LANDING.boot_reads);
     let findings = sealed_findings(stack, &shop_id);
     // The seed checked each planted problem the deterministic checks find is in the report;

@@ -82,7 +82,7 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
     stack.wait_text(STAGES, "group review about $");
     // The fix model comes from a read of its own and changes the figure: wait for it first.

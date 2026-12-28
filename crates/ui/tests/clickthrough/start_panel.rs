@@ -130,7 +130,7 @@ fn continue_the_saved_scan(stack: &Stack) {
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
 }
 
@@ -304,7 +304,7 @@ fn start_during_the_read_of_the_decisions_inspects_the_rules_ticked_on_screen() 
         "[data-test='continue-onboarding']",
         "Continue where you left off",
     );
-    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&INSPECTION);
     open_the_group_of(&stack, 2);
     // The recommended rule.
     wait_ticked(&stack, "R-1");

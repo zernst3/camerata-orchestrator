@@ -188,16 +188,25 @@ const LIVE_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2)
 const LIVE_REREADS: u32 = 90;
 
 /// The repositories picked on the Inspection screen, kept while the operator is on another screen
-/// (Settings, to save the API key) and given back only to the project they were picked for: the
-/// Rules screen can open another project without rebuilding anything around this.
-#[derive(Clone, Copy)]
+/// (Settings, to save the API key) or on the Projects home, and given back only to the project they
+/// were picked for: the Rules screen can open another project without rebuilding anything around
+/// this.
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::cockpit) struct PickedRepos(pub Signal<PickedList>);
 
 #[derive(Clone, Default, PartialEq)]
 pub(in crate::cockpit) struct PickedList {
+    /// The project the screen showed last.
     project: String,
-    /// One name on each line, as the screen holds them.
-    names: String,
+    /// By project, one name on each line, as the screen holds them.
+    names: std::collections::HashMap<String, String>,
+}
+
+impl PickedList {
+    /// An inspection of `project` is set up anew: its list starts empty.
+    pub(in crate::cockpit) fn forget(&mut self, project: &str) {
+        self.names.remove(project);
+    }
 }
 
 /// Why the screen waits, until the server has said which project is open.
@@ -228,7 +237,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     use_effect(move || {
         let names = repo();
         if let Some(mut picked) = picked.filter(|_| list_is_ours()) {
-            picked.0.write().names = names;
+            let mut list = picked.0.write();
+            let project = list.project.clone();
+            list.names.insert(project, names);
         }
     });
     // The scan result lives in app-scope context so it survives leaving + returning to this
@@ -526,20 +537,15 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             if let (Some(mut picked), Some(open)) = (picked, open.clone()) {
                 let is_one = !open.is_empty();
                 let kept = picked.0.peek().clone();
-                if kept.project == open {
-                    // What was picked while the server did not answer is the newer list.
-                    if repo.peek().trim().is_empty() && !kept.names.trim().is_empty() {
-                        repo.set(kept.names);
-                    }
-                } else {
-                    if !kept.project.is_empty() {
-                        scan.set(None);
-                    }
-                    picked.0.set(PickedList {
-                        project: open,
-                        names: String::new(),
-                    });
+                if kept.project != open && !kept.project.is_empty() {
+                    scan.set(None);
                 }
+                // What was picked while the server did not answer is the newer list.
+                let names = kept.names.get(&open).filter(|n| !n.trim().is_empty());
+                if let Some(names) = names.filter(|_| repo.peek().trim().is_empty()) {
+                    repo.set(names.clone());
+                }
+                picked.0.write().project = open;
                 list_is_ours.set(is_one);
             }
             project.set(open);

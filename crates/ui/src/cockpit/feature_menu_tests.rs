@@ -1,9 +1,10 @@
-//! The menu and the screens with parts switched off and on.
+//! The menu of a project and the screens with parts switched off and on.
 
 use dioxus::prelude::*;
 
 use super::app::shown_view;
-use super::{CockpitNav, CockpitScreen, CockpitView};
+use super::project_menu::tests::{entries, MenuAlone};
+use super::{CockpitScreen, CockpitView};
 use crate::features::{provide_only, Feature};
 
 fn render(app: fn() -> Element) -> String {
@@ -12,62 +13,43 @@ fn render(app: fn() -> Element) -> String {
     dioxus_ssr::render(&vdom)
 }
 
-/// The labels of the nav's buttons, in order.
-fn menu(html: &str) -> Vec<String> {
-    html.split("</button>")
-        .filter_map(|piece| {
-            let button = &piece[piece.rfind("<button")?..];
-            let tab = button.contains("cockpit-nav-tab");
-            let label = button[button.find('>')? + 1..].trim().to_string();
-            tab.then_some(label)
-        })
-        .collect()
-}
-
-fn nav(on: &[Feature]) -> Element {
+fn menu(on: &[Feature]) -> Element {
     provide_only(on);
-    use_context_provider(|| Signal::new(CockpitScreen::InProject));
-    // A screen remembered from before its part was switched off.
-    let view = use_signal(|| CockpitView::Stories);
-    rsx! { CockpitNav { view } }
+    rsx! { MenuAlone {} }
 }
 
 #[test]
 fn with_every_part_off_the_menu_is_exactly_version_one() {
-    let html = render(|| nav(&[]));
+    let html = render(|| menu(&[]));
     assert_eq!(
-        menu(&html),
+        entries(&html),
         [
-            "← Projects",
             "Inspection",
             "Rules",
             "Repository Workspace",
             "Docs",
-            "Settings"
+            "Settings",
+            "Back to Projects"
         ],
         "{html}"
     );
-    assert!(
-        html.contains("cockpit-nav-tab on\" data-tour=\"nav-onboard\""),
-        "a screen that is off shows as Inspection: {html}"
-    );
 }
 
+/// Routines has no entry, also while its part is on (#288).
 #[test]
-fn with_every_part_on_the_menu_is_todays() {
-    let html = render(|| nav(&Feature::ALL));
+fn with_every_part_on_the_menu_has_every_console() {
+    let html = render(|| menu(&Feature::ALL));
     assert_eq!(
-        menu(&html),
+        entries(&html),
         [
-            "← Projects",
             "Inspection",
             "Governed Development",
             "Rules",
-            "Routines",
             "Repository Workspace",
             "Design Canvas",
             "Docs",
-            "Settings"
+            "Settings",
+            "Back to Projects"
         ],
         "{html}"
     );
@@ -83,6 +65,7 @@ fn off_views() -> Element {
         assert!(shown_view(view) == CockpitView::Onboard);
     }
     for view in [
+        CockpitView::Menu,
         CockpitView::Onboard,
         CockpitView::Rules,
         CockpitView::Workspace,

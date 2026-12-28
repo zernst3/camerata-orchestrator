@@ -14,7 +14,6 @@ const PACK_NAV: &[&str] = &[
     "Inspection",
     "Governed Development",
     "Rules",
-    "Routines",
     "Repository Workspace",
     "Design Canvas",
     "Docs",

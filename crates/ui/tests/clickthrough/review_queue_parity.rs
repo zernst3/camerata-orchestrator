@@ -43,6 +43,7 @@ pub(super) fn reach_review(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
+    stack.open_screen_meanwhile(&crate::support::INSPECTION);
     // Flat order has no group rows, so the tree's nodes are not waited for: the table is.
     stack.open_review_even_empty();
     wait_for_table(stack);

@@ -1943,6 +1943,38 @@ html, body {
 .cockpit-nav-tab:hover { color: var(--ink); }
 .cockpit-nav-tab.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
 
+/* The bar over the project menu and every console: Back, the breadcrumb, the usage meter (#1253).
+   The breadcrumb gives way first: a long project name ends in an ellipsis. */
+.top-bar {
+  display: flex; align-items: center; gap: 12px; flex: none; min-height: 44px; padding: 7px 16px;
+  background: #1a1917; border-bottom: 2px solid var(--line);
+}
+.top-bar-back { flex: none; }
+.top-bar-crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.top-bar-crumb, .top-bar-here { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-bar-crumb {
+  border: none; background: transparent; padding: 3px 2px; cursor: pointer; font: inherit;
+  color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px;
+}
+.top-bar-crumb:hover { color: var(--ink); }
+.top-bar-here { color: var(--ink); font-weight: 700; }
+.top-bar-slash { flex: none; color: var(--ink-faint); }
+
+/* The project menu: one column of large buttons. */
+.project-menu {
+  width: 480px; max-width: 92%; margin: 0 auto; padding: min(7vh, 60px) 0 24px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.project-menu .h1 { margin: 0 0 8px; overflow-wrap: anywhere; }
+.project-menu-entry {
+  display: flex; align-items: center; gap: 12px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink);
+  padding: 12px 16px; font-size: 14px; font-weight: 700;
+}
+.project-menu-entry small { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--ink-soft); }
+.project-menu-entry:hover, .project-menu-entry:focus-visible { border-color: var(--accent); }
+.project-menu-entry:disabled { cursor: default; opacity: .7; border-color: var(--line); }
+
 /* Cumulative LLM usage meter — pinned to the right of the cockpit nav. Observability only. */
 .usage-meter-wrap { margin-left: auto; position: relative; }
 .usage-meter {

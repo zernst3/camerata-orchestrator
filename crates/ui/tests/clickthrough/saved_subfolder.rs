@@ -27,11 +27,9 @@ const SUBFOLDER: &str = "docs/notes";
 /// The project, paused: its saved folder is not its repository's root.
 const PAUSED: Screen = Screen {
     tab: "Inspection",
-    shows: (
-        ".readiness-modal .rule-modal-id",
-        "Link this project's repo",
-    ),
-    boot_reads: &["/readiness"],
+    // The folder is looked at when the project opens, before the menu. The banner is its answer.
+    shows: (".readiness-banner", ""),
+    boot_reads: &[],
 };
 
 /// Save `docs/notes` inside the seed's clone as `acme/portal`'s local folder, straight into the
@@ -74,8 +72,13 @@ fn a_saved_subfolder_pauses_the_project_naming_the_root_and_linking_the_root_ask
     .to_path_buf();
     assert!(sub.ends_with(SUBFOLDER), "the subfolder is saved: {sub:?}");
 
-    // Opening the project pauses it, and the modal says why.
+    // The open project is paused, and the window behind "Link repo" says why.
     stack.open_project("Acme Portal", &PAUSED);
+    stack.click(".readiness-banner-btn", "Link repo");
+    stack.wait_text(
+        ".readiness-modal .rule-modal-id",
+        "Link this project's repo",
+    );
     let line = format!(
         "The saved folder {} is inside the repository at {}, not its root.",
         sub.display(),

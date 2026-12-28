@@ -1341,13 +1341,14 @@ pub fn made_up_secret(prefix: &[&str]) -> String {
 
 // ── Screens ───────────────────────────────────────────────────────────────────────────────
 
-/// A screen of the whole app, as a test reaches it: the nav tab that opens it, what it shows once it
-/// is there, and the reads it makes when it opens. [`Stack::open_screen`] clicks the tab, waits for
-/// what it shows and then for every boot read to land (see [`Stack::settle`]), so the test's next
-/// click or request mark never races the screen's first reads (#747).
+/// A screen of the whole app, as a test reaches it: the entry of the project menu that opens it,
+/// what it shows once it is there, and the reads it makes when it opens. [`Stack::open_screen`]
+/// goes to the menu, presses the entry, waits for what the screen shows and then for every boot
+/// read to land (see [`Stack::settle`]), so the test's next click or request mark never races the
+/// screen's first reads (#747).
 ///
 /// A story adds the screen it builds in its own file, once the screen has its `CockpitView` and
-/// nav tab (the whole-app mount serves every tab the cockpit has):
+/// menu entry (the whole-app mount serves every console the cockpit has):
 ///
 /// ```ignore
 /// pub const AGENT_PACK: Screen = Screen {
@@ -1358,7 +1359,7 @@ pub fn made_up_secret(prefix: &[&str]) -> String {
 /// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Screen {
-    /// The text of its `.cockpit-nav-tab`, exactly.
+    /// The name of its entry in the project menu, exactly.
     pub tab: &'static str,
     /// A selector, and a text an element it matches contains, that the screen shows once it is
     /// there.
@@ -1374,8 +1375,7 @@ pub const PROJECTS_HOME: Screen = Screen {
     boot_reads: &["/api/projects"],
 };
 
-/// The Inspection tab: the setup screen of an inspection, where a project with nothing onboarded
-/// lands. The one copy (#1509): a test reaches the places on it with [`Stack::open_inspection`].
+/// The Inspection: the setup screen of an inspection. The one copy (#1509): a test reaches the places on it with [`Stack::open_inspection`].
 #[allow(dead_code)]
 pub const INSPECTION: Screen = Screen {
     tab: "Inspection",
@@ -1488,15 +1488,19 @@ pub const VIEW_BUTTONS: &str = ".kind-switch";
 /// What takes a person from one screen of a project to another, for a test that reads it or asks
 /// that it is not there. A test goes to a screen with [`Stack::open_screen`].
 #[allow(dead_code)]
-pub const SCREEN_BUTTON: &str = ".cockpit-nav-tab";
+pub const SCREEN_BUTTON: &str = ".project-menu-entry > span";
 /// The name of the screen that shows ([`Stack::screen_name`]).
 #[allow(dead_code)]
-pub const SCREEN_NAME: &str = ".cockpit-nav-tab.on";
+pub const SCREEN_NAME: &str = "[data-control='crumb-here']";
 /// The bar the screens of a project have above them.
 #[allow(dead_code)]
-pub const SCREEN_BAR: &str = ".cockpit-nav";
+pub const SCREEN_BAR: &str = ".top-bar";
 /// The way back to Projects, in [`SCREEN_BAR`].
-const BACK_TO_PROJECTS: &str = ".cockpit-nav-tab.back";
+const BACK_TO_PROJECTS: &str = "[data-control='crumb-projects']";
+/// The way from a screen of the project to its menu, in [`SCREEN_BAR`]. The menu has none.
+const TO_THE_MENU: &str = "[data-control='crumb-project']";
+/// The project menu.
+const PROJECT_MENU: &str = ".project-menu";
 
 /// The Escalated filter of the one table (it was the Escalations lane).
 #[allow(dead_code)]
@@ -2147,30 +2151,34 @@ impl Stack {
         self.wait_text(screen.shows.0, screen.shows.1);
     }
 
-    /// Open the project named `name` from the Projects home with its **Open** button, and wait
-    /// for the screen it lands on (`landing`) to show and settle.
+    /// Open the project named `name` from the Projects home with its **Open** button, go on to
+    /// `landing` from its menu, and wait for that screen to show and settle.
     pub fn open_project(&self, name: &str, landing: &Screen) {
-        let before = self.mark();
         self.click_in(".pg-card", name, "[data-test='open-project']");
-        self.wait_for_screen(landing);
-        self.settle(before, landing.boot_reads);
+        self.open_screen(landing);
     }
 
-    /// Click `screen`'s nav tab, then wait for the screen to show and settle. The screen must not
-    /// be the one showing: a tab that is already open reads nothing again, so its boot reads never
-    /// come.
-    pub fn open_screen(&self, screen: &Screen) {
-        let before = self.mark();
-        self.click_marked(
-            &format!("the {:?} tab", screen.tab),
-            &format!(
-                "T.markExact({}, {})",
-                js_str(SCREEN_BUTTON),
-                js_str(screen.tab)
-            ),
-            |_| {},
+    /// Go to the menu of the open project, from any of its screens, and wait for it to show.
+    #[allow(dead_code)]
+    pub fn go_to_menu(&self) {
+        self.wait_for(
+            "the open project",
+            &format!("T.count({}) === 1", js_str(SCREEN_BAR)),
         );
-        self.wait_for_screen(screen);
+        if self.js_bool(&format!("T.count({}) === 1", js_str(TO_THE_MENU))) {
+            self.click(TO_THE_MENU, "");
+        }
+        self.wait_for(
+            "the project menu",
+            &format!("T.count({}) === 1", js_str(PROJECT_MENU)),
+        );
+    }
+
+    /// Go to `screen` by the project menu, then wait for the screen to show and settle.
+    pub fn open_screen(&self, screen: &Screen) {
+        self.go_to_menu();
+        let before = self.mark();
+        self.open_screen_meanwhile(screen);
         self.settle(before, screen.boot_reads);
     }
 
@@ -2178,8 +2186,9 @@ impl Stack {
     /// and nothing waits for the page to go quiet, which it does only once that answer is there.
     #[allow(dead_code)]
     pub fn open_screen_meanwhile(&self, screen: &Screen) {
+        self.go_to_menu();
         self.click_marked(
-            &format!("the {:?} tab", screen.tab),
+            &format!("the {:?} entry of the menu", screen.tab),
             &format!(
                 "T.markExact({}, {})",
                 js_str(SCREEN_BUTTON),
@@ -2188,6 +2197,12 @@ impl Stack {
             |_| {},
         );
         self.wait_for_screen(screen);
+    }
+
+    /// Press **Back** in the bar on top: one level up.
+    #[allow(dead_code)]
+    pub fn press_back(&self) {
+        self.click("[data-control='nav-back']", "Back");
     }
 
     /// Leave the open project for the Projects home, and wait for it to show and settle.
@@ -2206,12 +2221,13 @@ impl Stack {
         self.wait_for_screen(&PROJECTS_HOME);
     }
 
-    /// Wait for the open project to offer exactly the screens `names`, in this order.
+    /// Wait for the menu of the open project to offer exactly the screens `names`, in this order,
+    /// and the way back to Projects.
     #[allow(dead_code)]
     pub fn wait_for_consoles(&self, names: &[&str]) {
-        let offered: Vec<&str> = std::iter::once("\u{2190} Projects")
-            .chain(names.iter().copied())
-            .collect();
+        self.go_to_menu();
+        let last = std::iter::once("Back to Projects");
+        let offered: Vec<&str> = names.iter().copied().chain(last).collect();
         self.wait_reads(
             "the screens of the project, in order",
             &format!(
@@ -2552,7 +2568,7 @@ impl Stack {
     // Every move on the Inspection page is one of these or of the flow helpers above. No other
     // file names the selectors they press (scripts/check-clickthrough-nav-seam.sh).
 
-    /// Go to `place` of the Inspection page of the open project, from any of its tabs, and wait
+    /// Go to `place` of the Inspection page of the open project, from any of its screens, and wait
     /// for the place to show. A place that already shows is left as it is.
     ///
     /// Some places are there only once the inspection got to them: [`InspectionPlace::ChooseRules`]
