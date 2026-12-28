@@ -2,8 +2,10 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::*;
+use crate::scan_tools::semgrep_reach::record_file;
 
-/// A program in the place of Semgrep. It notes the size it may read up to, writes the size as its
+/// A program in the place of Semgrep. It notes the size it may read up to and its folder for
+/// temporary files, writes the size as its
 /// output, and is never done where `case` fits its arguments: then a process that it started
 /// itself sleeps, whose id it notes.
 struct Slow {
@@ -18,7 +20,7 @@ impl Slow {
         let program = dir.path().join("semgrep");
         let text = format!(
             "#!/bin/sh\nwhile [ \"$1\" != --max-target-bytes ]; do shift; done\n\
-             echo \"$2\" >> ../sizes\ncase \"$2\" in {case}) sleep 600 & echo $! >> ../pids; \
+             echo \"$2\" >> ../sizes\necho \"$TMPDIR\" >> ../temps\ncase \"$2\" in {case}) sleep 600 & echo $! >> ../pids; \
              wait;; esac\necho \"up to $2\"\n"
         );
         std::fs::write(&program, text).expect("write");
@@ -32,7 +34,7 @@ impl Slow {
         let program = self.program.to_str().expect("UTF-8");
         let app = self.dir.path().join("app");
         let limit = Duration::from_secs(limit);
-        let record = self.dir.path().join("record.json");
+        let record = record_file(&app).expect("a place");
         run_within(limit, &app, program, "/rules", &record, &[], None).await
     }
 
@@ -71,6 +73,20 @@ async fn a_run_that_is_done_in_time_reads_every_file_once() {
     assert_eq!(slow.lines("sizes"), ["1048576"]);
 }
 
+/// Both runs write their temporary files into the folder of the record, which is removed.
+#[tokio::test]
+async fn no_run_writes_into_the_folder_for_everybodys_temporary_files() {
+    let slow = Slow::on("1048576");
+    slow.run(5).await.expect("the second run is done");
+    let temps = slow.lines("temps");
+    assert_eq!(temps.len(), 2, "{temps:?}");
+    for temp in temps {
+        let temp = Path::new(&temp);
+        assert!(temp.ends_with("semgrep-temp"), "{temp:?}");
+        assert!(!temp.parent().expect("a folder").exists(), "{temp:?}");
+    }
+}
+
 /// The first run is ended with what it started, and the second one leaves the large files out.
 #[tokio::test]
 async fn a_run_over_its_limit_is_ended_and_repeated_without_the_large_files() {
@@ -90,7 +106,9 @@ async fn a_second_run_over_the_limit_is_an_error_and_leaves_nothing_running() {
     };
     let told = error.to_string();
     assert!(told.contains("not done after 2 seconds"), "{told}");
-    assert!(told.contains("over 64 KB"), "{told}");
+    assert!(told.contains("over 64 KB. Try again when"), "{told}");
+    let list = "the list \"Excluded by agreement\" in the inspection settings";
+    assert!(told.ends_with(list), "{told}");
     assert_eq!(slow.lines("sizes"), ["1048576", "65536"]);
     slow.left_nothing_running(2).await;
 }
@@ -98,6 +116,6 @@ async fn a_second_run_over_the_limit_is_an_error_and_leaves_nothing_running() {
 #[test]
 fn a_large_repository_gets_more_time() {
     assert_eq!(time_for(0), Duration::from_secs(600));
-    assert_eq!(time_for(2_000_000), Duration::from_secs(660));
-    assert_eq!(time_for(100_000_000), Duration::from_secs(3_600));
+    assert_eq!(time_for(2_000_000), Duration::from_secs(720));
+    assert_eq!(time_for(100_000_000), Duration::from_secs(6_600));
 }

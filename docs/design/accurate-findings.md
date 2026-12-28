@@ -59,26 +59,77 @@ Decisions:
 - **`only_another_way` under a name of its own is held** like the others, when at least one rule that
   describes a choice was on the finder's list. It is never thrown out there, because no rule can show
   that the way is accepted.
-- **Rules of other kinds behave as before.**
+- **Rules of other kinds behave as before**, except those with one right way and exceptions (below).
 - **A named fault is one wherever it stands.** Whether its place departs from the standard decides
   nothing about it. Before, a problem at a departing place shipped as a deviation, at medium at most, so
   a critical fault of `ARCH-EXPAND-CONTRACT-1` was critical or medium depending on what the rest of the
   code did. This also holds where the project chose a way. The rule's own maximum stays. Such a problem is
   listed with the problems and no longer among the departures. A place that only uses another way has the
   finder's `only_another_way`, or a rule that names no fault, and stays a deviation.
+- **A rule with one right way and exceptions needs a statement of its own.** Under these rules
+  (`default_with_exceptions`, 134 of the library) a problem at a departing place counts as a departure from
+  the right way and stops at medium, also a critical fault that the rule describes. A problem cited to such
+  a rule is as a rule only such a departure, so the citation alone says nothing. The finder is now asked to
+  add `named_fault: true` to the citation when the rule's text names the very fault. Only when it did, and
+  the program finds a fault in the text of the ways that are right, the problem keeps its severity, stays
+  under the rule and is no deviation. Without one of the two everything is as before.
+  - *What still holds:* the rule's `max_severity`, a `deviation_ceiling` that the rule file sets itself,
+    and `only_another_way`. No problem ends up lower than before.
+  - *A way that the rule calls always wrong needs no statement.* `conventions::tag` calls a problem at such
+    a place a fault anyway, so it is not marked. A mark would take the place out of the count of that way, and
+    the engine would then report "1 more place" for a place that has its row. Each further place of the
+    problem is looked at alone, so one that no way lists gets the mark and is as severe as the main one.
+    The same holds for a further place that the finder listed under the right way or an accepted exception.
+    It contradicts itself there, and a main place at such a way is treated the same.
+  - *A named fault can also stand under another rule.* When the finder cited a second rule that allows more,
+    the problem stands there, also when the statement was about the first one. A problem that is only a
+    departure under one rule goes to the one that names its fault. The limit is then the maximum of the rule
+    that it stands under, and the finder's own rating can't go beyond that.
+  - *The row for the whole app* ("This codebase was judged to follow ...") never goes by the statement
+    alone. It goes when a problem about that way stands under its rule anyway, or when every place is
+    reported. A problem about another way of the rule doesn't take it away, and neither does one whose way
+    nobody knows. A problem that only came to the rule by the statement speaks for its own places. When the
+    statement keeps a problem away from the rule, or moves it from there, the row stays: otherwise nothing
+    under that rule would say that most of the code breaks it.
+  - *A rule that only notes the app's way* (`note_only`) names no fault and takes no problem.
+  - *What it reaches is little.* For 83 of the 134 rules the finder records no use of the ways, because
+    another check covers them or they aren't judged by the code alone. Nothing departs there. Of the other 51,
+    26 allow at most medium anyway (a low one can rise to the rule's own minimum) and 9 set a ceiling of their
+    own, among them now `ARCH-DB-CONNECTION-REUSE-1`, `ARCH-STATUS-TRANSITION-1`, `ARCH-REQUEST-LIMITS-1` and
+    `PYTHON-NO-BLOCKING-IO-ASYNC-1`. The text of two of the
+    remaining 16 names a fault: `SUPABASE-AUTH-EMAIL-CONFIRMATION-1` and `UI-CONSENT-GATED-1`. In both, every
+    way beside the right one is always wrong and is the very fault that the text names. So the statement only
+    decides there when the finder listed the place under no way.
+  - *Counted with every limit,* the text of 41 rules without a ceiling of their own names a fault. One of
+    them is new, `UI-SHARED-STATE-1` ("It is medium when an action can save, order or pay with the copy that
+    wasn't updated, and low otherwise."). It allows at most medium and has one other way, which is the one
+    that this sentence rates. The three phrases that came with the approved rules bring in no rule of this
+    kind.
+  - *Open for the owner:* 14 rules allow more than medium and name no fault in the words the program knows.
+    A problem at one of their always wrong ways is not capped any more. One at an accepted exception or at a
+    place listed under none of several ways still stops at medium. Six have such an exception:
+    `RUST-DIOXUS-8` and `-13`, `RUST-ENTITIES-1`, `RUST-TESTING-4`, `RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1` and
+    `RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1`. The others are `RUST-DIOXUS-3`, `-4`, `-6` and `-12` and
+    `RUST-ENTITIES-4`, `-6`, `-7` and `-10`.
+  - *The pass over the joints* reads no checklist, so it cites no rule with this statement.
+  - *A report saved before* has no such statement and reads as before.
+  - Beside such a problem the report never says that nobody breaks the rule. This now also holds for the
+    rules with several accepted ways.
 - **A way that the rule calls always wrong is a fault as a whole.** A problem there is not capped at
   medium either. In doubt a rating is rather too high than too low.
 - **Another cited rule comes first.** Texts of the library say that a fault is reported by another rule
   "and not again here". When the finder cited that rule too, the fault stands under it. At a departing
   place, where it used to stay here as a deviation, it is moved there, unless it would be less severe
-  there than here.
+  there than here. A fault that the finder named for this rule and not for the other one stays here when it
+  is equally severe under both.
 - **Two problems on one line are two rows** when the finder wrote them as two, with a number and a title
   each. This also covers rules with one accepted way, where the merge used to drop the second text. Two
   problems with the same title stay one row, also when a full stop, a quote mark, a blank or a capital
   differs. Signs of the code count: `role == admin` is not `role != admin`, and a word of nothing but
   signs is read as a whole, so "Accepts '(' in the path" is not "Accepts ')' in the path". *Accepted:* a
-  title with a dash between two words and one without are two problems. *Accepted too:* when the pass over the joints tells a problem of
-  a part again under another title, both are shown. That is better than a lost text.
+  title with a dash between two words and one without are two problems. *Accepted too:* when the pass over
+  the joints tells a problem of a part again under another title, both are shown. That is better than a lost
+  text.
 - **A kept fault is not checked against the rule's full text by a second call.** That check (`rule_fit/`)
   takes only findings whose name the finder made up. A finding that stands under a library rule is not
   in it, whoever put it there. It never was: a cited finding that lost its rule went to rule fit under
@@ -150,6 +201,9 @@ The paths are under `crates/server/src/`. Each guard was switched off alone, and
 | Point | Tests |
 |---|---|
 | The engine's note and a problem stay two rows, also after a ruling | `ai_audit/agent_finder/run/tests/problems_beside_the_engines_note.rs`, `named_faults_and_other_rows.rs`, `onboard.rs` |
+| Under a rule with one right way only a fault named by both sides keeps its severity | `ai_audit/agent_finder/run/tests/named_faults_beside_a_default.rs` |
+| The agent's statement takes no row for the whole app away, and one fault has one severity at all its places | `ai_audit/agent_finder/run/tests/named_faults_move.rs` |
+| A problem about another way of the rule takes no row for the whole app away | `conventions/wrong_ways/tests.rs` |
 | A check's row outlives the engine's note | `review_tree/check_and_reviewer_tests.rs` |
 | Two titles that differ in a sign are two problems | `ai_audit/tests/quote_merges.rs` |
 | Two problems on one line stay two rows | `ai_audit/agent_finder/run/tests/named_faults_and_other_rows.rs`, `ai_audit/tests/quote_merges.rs`, `onboard.rs` |

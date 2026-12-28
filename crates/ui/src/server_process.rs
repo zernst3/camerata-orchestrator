@@ -668,6 +668,9 @@ fn address_is_taken(addr: &str, by: Option<&Listener>) -> String {
     )
 }
 
+/// How long after the first look at another program on the address the app looks again.
+const SECOND_LOOK: Duration = Duration::from_millis(250);
+
 /// What is on the address before the app starts its own server: one to use or refuse, or nothing
 /// ([`LaunchDecision::SpawnNew`]).
 ///
@@ -685,6 +688,8 @@ async fn make_room(
     who_listens: impl Fn(&str) -> Vec<Listener>,
 ) -> Result<LaunchDecision, String> {
     let mut found = decide_reuse_or_spawn(&cfg.base_url(), &cfg.expected).await;
+    // The other program of the last look, and when it was seen first.
+    let mut other: Option<(Listener, Instant)> = None;
     while found == LaunchDecision::SpawnNew && is_held(&cfg.addr) {
         let listeners = who_listens(&cfg.addr);
         let holder = listeners.iter().find(|l| l.on_our_address);
@@ -692,12 +697,20 @@ async fn make_room(
             // It listens on every address of this machine. The server may start beside it.
             break;
         }
-        if holder.is_some_and(|l| !l.is_server()) {
-            // A server that ended meanwhile has no program file to know it by, and is in no way.
-            if !is_held(&cfg.addr) {
-                continue;
+        if let Some(now) = holder.filter(|l| !l.is_server()) {
+            // Nobody is asked to quit a program that is leaving. One that ends holds the address
+            // for a moment longer, by itself or by a program it has just started, and a server that
+            // ends has no program file any more to know it by. So only one that is there at two
+            // looks is in the way, and one the system can't name gets all the patience.
+            let seen_before = other.take().filter(|(before, _)| before == now);
+            if let Some((_, since)) = &seen_before {
+                if now.has_a_name() || since.elapsed() >= cfg.patience {
+                    return Err(address_is_taken(&cfg.addr, holder));
+                }
             }
-            return Err(address_is_taken(&cfg.addr, holder));
+            other = Some(seen_before.unwrap_or_else(|| (now.clone(), Instant::now())));
+            tokio::time::sleep(SECOND_LOOK).await;
+            continue;
         }
         line.say(server_is_silent(holder, when));
         let before = holder.and_then(Listener::work);
@@ -796,6 +809,8 @@ mod address_tests;
 
 #[cfg(test)]
 mod tests {
+    use camerata_test_env::net::OwnAddress;
+
     use super::*;
 
     // ── binary resolution (pure candidate ordering) ─────────────────────────
@@ -1068,12 +1083,9 @@ mod tests {
 
     #[tokio::test]
     async fn decide_spawns_when_nothing_listens() {
-        // A port with no listener at all (bind, learn the port, drop the listener).
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        drop(listener);
+        let nobody = OwnAddress::take();
         assert_eq!(
-            decide_reuse_or_spawn(&format!("http://{addr}"), &expected()).await,
+            decide_reuse_or_spawn(&format!("http://{}", nobody.addr()), &expected()).await,
             LaunchDecision::SpawnNew
         );
     }
@@ -1104,14 +1116,6 @@ mod tests {
 
     fn no_line() -> Line {
         Line::new()
-    }
-
-    /// An ephemeral free address (bind :0, read it back, release it).
-    fn free_addr() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr").to_string();
-        drop(listener);
-        addr
     }
 
     /// Whether `pid` is still in the process table. A zombie counts: a child that exited but was
@@ -1199,8 +1203,9 @@ mod tests {
             format!("echo $$ > '{}'\nexec sleep 30\n", pid_file.display()),
         )
         .expect("script");
+        let own = OwnAddress::take();
         let cfg = ServerLaunchConfig {
-            addr: free_addr(),
+            addr: own.addr().to_string(),
             bin: PathBuf::from("/bin/sh"),
             args: vec![script.display().to_string()],
             extra_env: Vec::new(),
@@ -1270,8 +1275,9 @@ mod tests {
         // The inspection's own folders (#566): the child is told them, and its health names them.
         let data = scratch.join("data");
         let state = scratch.join("state");
+        let own = OwnAddress::take();
         let cfg = ServerLaunchConfig {
-            addr: free_addr(),
+            addr: own.addr().to_string(),
             bin,
             args: Vec::new(),
             extra_env: vec![

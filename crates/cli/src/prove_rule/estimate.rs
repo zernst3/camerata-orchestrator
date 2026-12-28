@@ -105,9 +105,10 @@ pub(super) async fn of_side(
     let fix = fix_model(controls);
     let dearest = dearest(&[&finder, &rule_fit, &fix]);
     let pricing = agent_finder_pricing(Some(&finder));
+    let compares = controls.compares().for_code(&facts);
     Ok(facts
         .iter()
-        .map(|repo| agent_finder_estimate_of(repo, None, Some(&finder), controls.compares()))
+        .map(|repo| agent_finder_estimate_of(repo, None, Some(&finder), compares))
         .map(|usual| of_a_repository(&usual, &pricing, &dearest))
         .sum())
 }

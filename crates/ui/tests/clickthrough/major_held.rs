@@ -115,6 +115,7 @@ fn an_undecided_high_blocks_the_export_until_it_is_decided() {
         "the decision buttons",
         "T.count('.site-detail-actions .pane-dispose') > 0",
     );
+    stack.look_at_the_next_row();
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");
     stack.wait_for(
         "the Export button",

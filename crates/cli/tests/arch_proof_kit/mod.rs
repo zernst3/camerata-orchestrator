@@ -671,13 +671,17 @@ pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> 
 }
 
 /// The same with the lists and the second looks that the comparison of an app with its server or its
-/// database asks for. They are only used with its flag on.
+/// database asks for. They are only used with its flag on. The recorded answers of a project without
+/// lists come from before the app was compared with its server, so that comparison is off for it.
 pub async fn play_compared(
     apps: &Path,
     repos: &[&str],
     answers: Vec<Answer>,
     compared: Compared,
 ) -> Played {
+    let _off = compared.lists.is_empty().then(|| {
+        camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_COMPARE_APP_AND_SERVER", "false")
+    });
     let (app, others) = repos.split_first().expect("a project has a repository");
     let built = tempfile::tempdir().unwrap();
     camerata::arch_proof::build::build_apps(apps, built.path())

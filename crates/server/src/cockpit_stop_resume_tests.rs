@@ -217,7 +217,7 @@ pub(crate) fn rig() -> Rig {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let guards = vec![
+    let mut guards = vec![
         camerata_test_env::EnvGuard::set("PATH", &path),
         camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &state_dir),
         camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
@@ -227,10 +227,9 @@ pub(crate) fn rig() -> Rig {
             crate::efficiency::EFFICIENCY_ENV,
             "terse_output=off,warm_schedule=off",
         ),
-        // Anything that would leave the machine goes to a closed local port instead.
-        camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
-        camerata_test_env::EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
     ];
+    // Anything that would leave the machine goes to a closed local port instead.
+    guards.extend(camerata_test_env::net::no_way_out());
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let project = state
         .projects

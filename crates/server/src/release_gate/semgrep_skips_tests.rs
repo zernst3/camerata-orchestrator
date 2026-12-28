@@ -316,6 +316,44 @@ async fn a_file_that_takes_too_long_leaves_its_rules_clean_nowhere() {
     );
 }
 
+/// Each file that was left out stands in the machine-readable file, also those that the notes only
+/// count, and none of their names is taken for a word of ours.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn every_file_that_takes_too_long_is_in_the_machine_readable_file() {
+    let corpus = library().await;
+    let client = tempfile::tempdir().expect("tempdir");
+    let mut names: Vec<String> = (10..20).map(|n| format!("app/{n}.js")).collect();
+    names.push("homework (problem 3) solution/a.js".to_string());
+    names.push("non_github/a.js".to_string());
+    let large = "// one more line\n".repeat(5_000);
+    for name in &names {
+        write(client.path(), name, &large);
+    }
+    let tools = with_time(
+        FakeTools::with_semgrep_never_done("*\"--max-target-bytes 1048576\"*"),
+        20,
+    );
+    let report = inspected(&corpus, client.path(), &tools).await;
+    let notes = unfinished(&report).concat();
+    assert!(notes.contains("app/19.js and 2 more. "), "{notes}");
+    assert!(!notes.contains("non_github"), "{notes}");
+    let (package, _) = built(report, Some(&corpus));
+    let released = release(package).expect("the package can be released");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(released.bytes)).expect("a ZIP");
+    let json = zip.by_name("json/inspection.json").expect("it is there");
+    let whole: serde_json::Value = serde_json::from_reader(json).expect("JSON");
+    let expected: Vec<_> = names
+        .iter()
+        .map(|path| serde_json::json!({ "repo": REPO, "path": path }))
+        .collect();
+    assert_eq!(
+        whole["files_left_out_for_time"],
+        serde_json::json!(expected)
+    );
+}
+
 /// When the rest is not done in its time either, Semgrep did not finish: no rule of it is clean, and
 /// the package is held like that of every tool that failed.
 #[cfg(unix)]

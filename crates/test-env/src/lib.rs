@@ -55,6 +55,10 @@
 //! test that moves the temporary folder, or takes programs off `PATH`, does it in a process of its
 //! own, with [`own_process`] (and the key, as every [`EnvGuard`] user).
 //!
+//! The proxy variables are read by every HTTP client and by git, so the key cannot protect them
+//! either. A test that lets nothing out of the machine sets them with [`net::no_way_out`], which
+//! leaves this machine's own addresses alone.
+//!
 //! # A test that starts a run or a Camerata binary (#632, #1134)
 //!
 //! A run, a ledger, a cache file and a saved session live in the state folder, which on a default
@@ -75,6 +79,8 @@
 //!   `crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
 
 use std::ffi::{OsStr, OsString};
+
+pub mod net;
 
 /// The shared `serial_test` key every env-mutating or env-reading test must carry.
 ///

@@ -862,9 +862,8 @@ mod tests {
             dioxus::dioxus_core::Event::new(platform, true),
             clicks[0],
         );
-        let until = tokio::time::Instant::now() + Duration::from_millis(500);
-        while tokio::time::Instant::now() < until {
-            let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+        let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(500));
+        while turns.next(&mut vdom).await {
             let _ = vdom.render_immediate_to_vec();
         }
         let requests = server.received_requests().await.unwrap_or_default();
@@ -914,11 +913,8 @@ mod tests {
     ) -> Vec<dioxus::dioxus_core::ElementId> {
         use dioxus::dioxus_core::Mutation;
         let mut found = Vec::new();
-        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
-        while tokio::time::Instant::now() < until {
-            let _ =
-                tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work())
-                    .await;
+        let mut turns = crate::click_harness::PageTurns::over(std::time::Duration::from_millis(ms));
+        while turns.next(vdom).await {
             for edit in vdom.render_immediate_to_vec().edits {
                 if let Mutation::NewEventListener { name, id } = edit {
                     if name == "click" {
@@ -1142,9 +1138,8 @@ mod tests {
         }
 
         async fn pump(vdom: &mut VirtualDom, ms: u64) {
-            let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-            while tokio::time::Instant::now() < until {
-                let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+            let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+            while turns.next(vdom).await {
                 let _ = vdom.render_immediate_to_vec();
             }
         }

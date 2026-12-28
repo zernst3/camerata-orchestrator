@@ -98,6 +98,47 @@ fn a_page_wait_that_never_comes_true_panics_with_its_message_after_its_deadline(
     stack.wait_for_within("the review shell", "T.count('.review-shell') === 1", limit);
 }
 
+/// A page that stops answering fails the test that asked it, and says what it was asked. The call
+/// itself has no end: Chrome serves the whole run.
+#[test]
+fn a_question_the_page_never_answers_fails_in_place_of_waiting_for_ever() {
+    let stack = Stack::open(Seed::Base);
+    let never = "new Promise(() => {})";
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        stack.js_within(never, Duration::from_millis(1500));
+    }))
+    .expect_err("there is no answer");
+    let text = said(panic);
+    assert!(text.contains("the page never answered"), "{text}");
+    assert!(text.contains("Chrome itself: Ok(())"), "{text}");
+    assert!(text.contains(never), "{text}");
+    stack.wait_for("the next answer", "T.count('.review-shell') === 1");
+}
+
+/// The app keeps an opened review at its table until the person does something. A press scrolls to
+/// its target as a person does, so the page does not go back under it.
+#[test]
+fn a_press_scrolls_as_a_person_does_so_a_page_held_in_place_lets_go() {
+    let stack = Stack::open(Seed::Base);
+    stack.js(
+        "(() => { const box = document.body.appendChild(document.createElement('div')); \
+         box.style.cssText = 'position: fixed; inset: 0; overflow: auto; z-index: 99999; \
+         background: white'; \
+         box.innerHTML = '<div style=\"height: 3000px\"></div>\
+         <button id=\"far-down\">Far down</button><div style=\"height: 3000px\"></div>'; \
+         box.querySelector('#far-down').onclick = () => { window.farDown = true; }; \
+         window.heldFor = 0; let on = true; \
+         for (const act of ['wheel', 'pointerdown', 'keydown', 'touchstart']) \
+           window.addEventListener(act, () => { on = false; }, { capture: true, once: true }); \
+         const step = () => { if (!on) return; box.scrollTop = 0; window.heldFor += 1; \
+           requestAnimationFrame(step); }; \
+         requestAnimationFrame(step); return true; })()",
+    );
+    stack.wait_for("the page to be held", "window.heldFor > 3");
+    stack.click("#far-down", "Far down");
+    stack.wait_for("the press", "window.farDown === true");
+}
+
 #[test]
 fn a_toast_the_page_showed_is_found_after_it_has_gone() {
     let stack = Stack::open(Seed::Base);

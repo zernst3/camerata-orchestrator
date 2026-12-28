@@ -169,17 +169,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let loading_count = use_context::<crate::loading::LoadingCount>();
     // "Run what remains": the plan is fetched first and shown with its estimate; confirming
     // starts the resume job and polls it with the Bombe held for the whole run.
-    let mut resume_plan_shown = use_signal(|| Option::<ResumePlanView>::None);
+    // The screen above holds the plan, which its own button may have asked for.
+    let own_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
+    let mut resume_plan_shown = try_use_context::<ResumePlanShown>().map_or(own_plan, |p| p.0);
     let on_plan = EventHandler::new(move |run_id: String| {
         spawn(async move {
-            match resume_plan(&run_id).await {
-                Ok(plan) => resume_plan_shown.set(Some(plan)),
-                Err(why) => resume_plan_shown.set(Some(ResumePlanView {
-                    text: String::new(),
-                    refusal: Some(why),
-                    ..ResumePlanView::default()
-                })),
-            }
+            let plan = resume_plan_or_why(&run_id).await;
+            resume_plan_shown.set(Some((run_id, plan)));
         });
     });
     // The cost panel: the run's checkpoint from the polled job, and where the operator stands on
@@ -718,7 +714,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // the Start panel must not disagree meanwhile.
     let mut saved_ticks_in = use_signal(|| false);
     use_context_provider(|| saved_ticks_in);
-    use_context_provider(|| TicksOnScreen(Signal::new(None)));
+    let ticks_on_screen = use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
         let report_repos = report.repos.clone();
         let (scan, shown) = (scan.clone(), report.clone());
@@ -778,6 +774,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         if !d.repo_selection.is_empty() {
                             // The saved ticks win over any made before the draft was read. A
                             // repository the draft has no ticks for keeps its own.
+                            ticks_on_screen.keep();
                             let mut ticks = d.repo_selection;
                             hidden_ticks.set(set_hidden_aside(&scan, &shown, &mut ticks));
                             repo_selection_w.write().extend(ticks);
@@ -1608,7 +1605,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 if ok {
                                     commit_dialog.set(None);
                                     // The draft holds the adoption too, or completing onboarding
-                                    // would take the rule for one nobody ticked.
+                                    // would take the rule for one nobody ticked. The table is
+                                    // drawn anew for it: a tick of this moment is kept first.
+                                    ticks_on_screen.keep();
                                     adopt_on_screen(
                                         &mut repo_selection.write(),
                                         &mut chosen.write(),
@@ -1973,7 +1972,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     select {
                         class: "repo-select-input",
                         value: "{viewed_repo}",
-                        onchange: move |e| viewed_repo.set(e.value()),
+                        onchange: move |e| {
+                            ticks_on_screen.keep();
+                            viewed_repo.set(e.value());
+                        },
                         for repo in report.repos.iter() {
                             option { key: "{repo}", value: "{repo}", "{repo}" }
                         }
@@ -2394,7 +2396,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     failed_passes: audited.as_ref().map(|a| a.failed_passes.clone()).unwrap_or_default(),
                     compact: false,
                     run_id: audited.as_ref().and_then(|a| a.run_id.clone()),
-                    plan: resume_plan_shown(),
+                    plan: resume_plan_shown()
+                        .filter(|(id, _)| audited.as_ref().is_some_and(|a| a.run_id.as_ref() == Some(id)))
+                        .map(|(_, plan)| plan),
                     busy: is_running(),
                     on_plan: Some(on_plan),
                     on_resume: Some(on_resume),

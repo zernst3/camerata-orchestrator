@@ -339,3 +339,79 @@ fn a_bad_stamp_written_after_the_cutoff_was_checked_refuses_the_export() {
         }
     }
 }
+
+/// Whether an export of `inspection` on the route `of` is refused for the `changes` the app still
+/// holds. Nothing else holds it here: past the gate it asks for Typst, which is not there.
+async fn is_held_by(fx: &Fx, of: &str, inspection: &str, changes: serde_json::Value) -> bool {
+    let body = serde_json::json!({
+        "dispositions": {}, "options": { "unsynced_changes": changes },
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/projects/{}/{of}?inspection={inspection}",
+            fx.project_id
+        ))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let nowhere = std::path::PathBuf::from("/nonexistent/typst");
+    let answer = crate::report_export::TYPST_PROGRAM
+        .scope(nowhere, crate::router(fx.state.clone()).oneshot(request))
+        .await
+        .unwrap();
+    let status = answer.status();
+    let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let is_held = text.contains("has not reached the decision store");
+    let expected = match is_held {
+        true => StatusCode::UNPROCESSABLE_ENTITY,
+        false => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    assert_eq!(status, expected, "{text}");
+    is_held
+}
+
+/// A decision was made before the next inspection replaced this one, and its request has not
+/// arrived yet (review of 663300d3, Later 1). The earlier inspection would go out without it, so
+/// its export waits for it, and for nothing that was decided since.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_earlier_inspection_waits_only_for_what_was_decided_before_the_next_one() {
+    let fx = fixture();
+    fx.state.projects.set_active(&fx.project_id);
+    inspect_run(&fx, "run-1", "2026-12-01T10:00:00Z", &["high", "critical"]);
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap();
+    let key = first.report.findings[0].site_key.clone();
+    inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
+    let second = fx.state.inspections.latest(&fx.project_id).unwrap();
+    fx.state
+        .inspections
+        .set_recorded_at(&fx.project_id, &second.id, Some("2026-12-02T10:00:05Z"));
+    let decision =
+        |at: &str| serde_json::json!([{ "key": key, "change": "decision", "decided_at": at }]);
+    let cases = [
+        ("before", decision("2026-12-02T10:00:04Z"), true),
+        ("at the moment", decision("2026-12-02T10:00:05Z"), true),
+        ("since", decision("2026-12-02T10:00:06Z"), false),
+        (
+            "nobody knows when",
+            serde_json::json!([{ "key": key, "change": "decision" }]),
+            true,
+        ),
+        ("no date", decision("yesterday"), true),
+        (
+            "an undo",
+            serde_json::json!([{ "key": key, "change": "undo" }]),
+            false,
+        ),
+    ];
+    for of in ["product-export", "audit-report"] {
+        for (when, changes, holds) in &cases {
+            let earlier = is_held_by(&fx, of, &first.id, changes.clone()).await;
+            assert_eq!(earlier, *holds, "{of}, earlier: {when}");
+            let latest = is_held_by(&fx, of, &second.id, changes.clone()).await;
+            assert!(latest, "{of}, the latest waits for everything: {when}");
+        }
+    }
+}

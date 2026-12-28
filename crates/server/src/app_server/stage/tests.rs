@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_server::NOTHING_TO_COMPARE;
 use crate::scan_ledger::{CellState, RuleTier};
 use serde_json::{json, Value};
 
@@ -100,6 +101,130 @@ fn a_call_that_is_left_over_or_differs_keeps_the_rule_from_reading_clean() {
             "nothing is reported before it is checked"
         );
         assert_eq!(comparison(&r).calls, called.len());
+    }
+}
+
+/// An app whose server is not part of the inspection: nothing there is left to look at, and the rule
+/// says that nothing was compared. It never reads clean.
+#[test]
+fn calls_to_a_server_that_is_not_inspected_read_as_nothing_to_compare() {
+    let without_a_server = |change: &dyn Fn(&mut Value)| {
+        let mut r = report(&["/a", "/b", "/c", "/d"]);
+        let mut lists = serde_json::to_value(r.app_server.take().unwrap()).unwrap();
+        lists["repos"][API]["entries"] = json!([]);
+        change(&mut lists);
+        r.app_server = Some(serde_json::from_value(lists).unwrap());
+        compared(&mut r);
+        r
+    };
+    let r = without_a_server(&|_| {});
+    let left = &comparison(&r).not_compared;
+    assert_eq!(left.len(), 4, "they are counted all the same");
+    assert!(left.iter().all(|n| n.reason == NO_SERVER), "{left:?}");
+    for repo in [WEB, API] {
+        let CellState::NotReviewed { reason } = state(&r, repo) else {
+            panic!("{repo} reads clean");
+        };
+        assert_eq!(reason, NOTHING_TO_COMPARE);
+    }
+    assert!(has_nothing_to_compare(&r.ledger) && !had_something_to_compare(&r));
+    // Where a list is not whole, the server may stand in what is missing.
+    let r = without_a_server(&|lists| {
+        lists["repos"][API]["gaps"] = json!([{ "part": "1", "reason": "it was not reviewed" }]);
+    });
+    let CellState::NotReviewed { reason } = state(&r, WEB) else {
+        panic!("it reads clean");
+    };
+    assert!(reason.contains("4 calls could not be compared"), "{reason}");
+}
+
+/// What a client reads: the rule is no clean one, and the reason stands beside it.
+#[test]
+fn a_client_never_reads_clean_where_nothing_was_compared() {
+    use crate::report_export::rule_results::{RuleOutcomes, RuleResult};
+    let result = |r: &ScanReport| {
+        let outcomes = RuleOutcomes::of(r, &Default::default());
+        outcomes.get(RULE).unwrap().result
+    };
+    let mut r = report(&[]);
+    assert_eq!(result(&r), RuleResult::Clean);
+    note_nothing_to_compare(&mut r);
+    assert_eq!(result(&r), RuleResult::PartlyChecked);
+    let said = crate::report_export::pattern_cell_label(&state(&r, WEB));
+    assert!(said.contains(NOTHING_TO_COMPARE), "{said}");
+}
+
+#[test]
+fn lists_without_a_call_do_not_say_that_there_was_none() {
+    let mut r = report(&[]);
+    compared(&mut r);
+    let CellState::NotReviewed { reason } = state(&r, WEB) else {
+        panic!("it reads clean");
+    };
+    assert_eq!(reason, NO_CALL_LISTED);
+    assert!(!has_nothing_to_compare(&r.ledger) && !had_something_to_compare(&r));
+}
+
+/// A run whose code shows no server, or no call, has no lists at all.
+#[test]
+fn a_run_with_nothing_to_compare_is_not_assessed_and_says_why() {
+    let mut r = report(&[]);
+    r.app_server = None;
+    assert!(!has_nothing_to_compare(&r.ledger));
+    note_nothing_to_compare(&mut r);
+    for repo in [WEB, API] {
+        let CellState::NotReviewed { reason } = state(&r, repo) else {
+            panic!("{repo} reads clean");
+        };
+        assert_eq!(
+            reason,
+            "there was nothing to compare: no call to a server of this inspection was seen"
+        );
+    }
+    let merged = r.ledger.rule(RULE).unwrap();
+    assert!(!merged.verified_clean());
+    assert_eq!(merged.partial_reason, None, "it is no failed part");
+    assert!(has_nothing_to_compare(&r.ledger) && !had_something_to_compare(&r));
+}
+
+/// The reason of a check that was given up stands in the report, not only that it is open.
+#[test]
+fn a_check_that_was_given_up_says_so_where_the_rule_is_open() {
+    use crate::two_ends::reasons::{FAILED_AGAIN, REFUSED_AGAIN};
+    use camerata_api_types::app_server::{NotConfirmed, SecondLook};
+    for (why, words) in [
+        (
+            REFUSED_AGAIN,
+            "the model refused the check, also when the inspection was resumed",
+        ),
+        (
+            FAILED_AGAIN,
+            "the check failed, also when the inspection was resumed",
+        ),
+    ] {
+        let mut r = report(&["/a", "/b", "/c", "/a/nothing"]);
+        compared(&mut r);
+        let lists = r.app_server.as_mut().unwrap();
+        let Some(Saved::Read(done)) = &mut lists.comparison else {
+            panic!("it was not compared");
+        };
+        let difference = done.differences.remove(0);
+        let not_confirmed = vec![NotConfirmed {
+            difference,
+            why: why.to_string(),
+        }];
+        done.second_look = Some(SecondLook {
+            asked: 1,
+            left_open: 1,
+            not_confirmed,
+            ..SecondLook::default()
+        });
+        note_in_scan(&mut r);
+        let CellState::NotReviewed { reason } = state(&r, WEB) else {
+            panic!("it reads clean");
+        };
+        assert!(reason.contains(words), "{reason}");
+        assert_eq!(r.ledger.rule(RULE).unwrap().partial_reason, None);
     }
 }
 

@@ -111,7 +111,7 @@ impl OperatorLines {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn add(&self, of: &str, lines: Vec<String>) {
+    pub(crate) fn add(&self, of: &str, lines: Vec<String>) {
         /// The most lines one comparison gives of one repository. The rest is counted.
         const MOST: usize = 60;
         let more = lines.len().saturating_sub(MOST);

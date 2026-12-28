@@ -9,11 +9,12 @@ use camerata_api_types::decisions::{DecisionState, Scope};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::order::ReviewOrder;
-use camerata_ui_core::tree::state::{TreeRef, TreeState};
+use camerata_ui_core::tree::state::{TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
 use dioxus::prelude::*;
 
@@ -144,6 +145,8 @@ impl Page {
 
     /// The same, over `data`.
     async fn over(data: ReviewDataSet, door: Option<Door>) -> Self {
+        // A press in the first moment of a row that a door has brought decides nothing.
+        let first_moment = if door.is_some() { HANDED_OVER_MS } else { 0 };
         let mut this = Self::mount(data, door);
         this.page
             .until("every row read", |h| {
@@ -159,7 +162,7 @@ impl Page {
             );
             this.page.pump(20).await;
         }
-        this.page.pump(200).await;
+        this.page.pump(200 + first_moment).await;
         this
     }
 
@@ -1315,6 +1318,7 @@ async fn empty_words(
     on.page.vdom.in_scope(ScopeId::APP, || {
         narrow(&mut state.write().view);
     });
+    // The number changes first and the table one draw later, so it is the table that is waited for.
     on.page
         .until("no row", |h| {
             h.contains("review-shown") && rows_shown(h).0 == 0 && h.contains(words)
@@ -1347,6 +1351,75 @@ async fn a_filter_that_lets_no_row_through_says_so() {
     }
     let html = empty_words(decided, no_match, |v| v.tab = StateTab::Unresolved).await;
     assert!(html.contains(no_match) && !html.contains(not_yet), "{html}");
+}
+
+/// A click on the arrow of the group `node`, as the table takes it, and `beside` in the moment
+/// before the page draws again.
+async fn click_arrow(on: &mut Page, node: &str, beside: impl FnOnce(&mut TreeState)) {
+    let table =
+        super::review_table::TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+    let key = super::review_table::group_key_of(&TreeIndex::new(&dataset_base().tree), node);
+    let mut state = on.kept(|k| k.state);
+    on.page.vdom.in_scope(ScopeId::APP, || {
+        table.toggle_group(key);
+        beside(&mut state.write());
+    });
+    on.page.pump(200).await;
+}
+
+/// Two areas with rows and no door to them: both are shut.
+async fn two_shut_areas() -> (Page, [String; 2]) {
+    let on = Page::on(None).await;
+    let index = TreeIndex::new(&dataset_base().tree);
+    let areas: Vec<String> = index.roots().map(|n| n.id.clone()).take(2).collect();
+    let areas: [String; 2] = areas.try_into().expect("two areas");
+    assert!(on.state(|s| areas.iter().all(|a| !s.is_open(a))));
+    (on, areas)
+}
+
+/// Which of `areas` are open in the tree, and which the table draws open.
+fn open_in_both(on: &Page, areas: &[String; 2]) -> [(bool, bool); 2] {
+    let index = TreeIndex::new(&dataset_base().tree);
+    let table =
+        super::review_table::TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+    let shut = on.page.vdom.in_scope(ScopeId::APP, || {
+        table.signal().peek().collapsed_groups.clone()
+    });
+    areas.each_ref().map(|a| {
+        let key = super::review_table::group_key_of(&index, a);
+        (on.state(|s| s.is_open(a)), !shut.contains(&key))
+    })
+}
+
+/// Two quick clicks on two groups: the rows the first one asked for arrive in the moment of the
+/// second. Bringing the new rows in shut the second group again.
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_clicked_in_the_moment_rows_arrive_stays_open() {
+    let (mut on, areas) = two_shut_areas().await;
+    let index = TreeIndex::new(&dataset_base().tree);
+    let late = index.subgroups_under(&areas[0]).remove(0);
+    let mut rows = None;
+    click_arrow(&mut on, &areas[0], |s| rows = s.loaded.remove(&late)).await;
+    let rows = rows.expect("the rows of the first area's group");
+    assert_eq!(open_in_both(&on, &areas), [(true, true), (false, false)]);
+
+    click_arrow(&mut on, &areas[1], |s| {
+        s.loaded.insert(late, rows);
+    })
+    .await;
+    assert_eq!(open_in_both(&on, &areas), [(true, true); 2]);
+}
+
+/// A key opens a group in the moment a click opens another: neither takes the other back.
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_opened_by_a_key_in_the_moment_of_a_click_stays_open() {
+    let (mut on, areas) = two_shut_areas().await;
+    let by_key = areas[0].clone();
+    click_arrow(&mut on, &areas[1], |s| {
+        s.open.insert(by_key);
+    })
+    .await;
+    assert_eq!(open_in_both(&on, &areas), [(true, true); 2]);
 }
 
 /// The checked cards of the stacked view, decided twice while the first decision is being saved.

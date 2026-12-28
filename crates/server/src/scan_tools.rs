@@ -136,7 +136,8 @@ impl ScanTool {
 /// it executes, and `done` with its findings count when it finishes — mirroring how the
 /// AI passes stream progress. `None` runs silently (the synchronous path that has no job).
 ///
-/// Returns `(findings, coverage_notes, attempted_tools)`. `attempted_tools` is the set
+/// Returns `(findings, coverage_notes, attempted_tools, left_out)`. `left_out` is every file that a
+/// tool did not read because it took too long. `attempted_tools` is the set
 /// of tool names THIS call actually invoked (i.e. `by_tool`'s keys, computed before any
 /// tool runs) — regardless of whether each one then succeeded or failed. A caller
 /// (`merge_scan_preview` / `reconcile_external_tool_ledger`) needs this to distinguish
@@ -167,6 +168,7 @@ pub async fn run_scan_tools<'r>(
     let attempted: HashSet<&'static str> = by_tool.keys().map(|t| t.name()).collect();
     let mut findings = Vec::new();
     let mut coverage_notes: Vec<CoverageNote> = Vec::new();
+    let mut left_out = Vec::new();
 
     // Pre-register every tool we know we'll drive so the progress denominator is accurate
     // from the start (the UI shows the full set of tools queued, not one-at-a-time growth).
@@ -238,7 +240,8 @@ pub async fn run_scan_tools<'r>(
         )
         .await
         {
-            Ok((mut fs, mut gaps)) => {
+            Ok((mut fs, mut gaps, mut files)) => {
+                left_out.append(&mut files);
                 let n = fs.len();
                 findings.append(&mut fs);
                 // A tool can RUN and still have covered less than was selected —
@@ -299,11 +302,17 @@ pub async fn run_scan_tools<'r>(
         }
     }
 
-    Ok((findings, coverage_notes, attempted))
+    Ok((findings, coverage_notes, attempted, left_out))
 }
 
-/// What [`run_scan_tools`] returns for one repo: `(findings, coverage_notes, attempted_tools)`.
-pub type ScanToolsOutcome = (Vec<Finding>, Vec<CoverageNote>, HashSet<&'static str>);
+/// What [`run_scan_tools`] returns for one repo: `(findings, coverage_notes, attempted_tools,
+/// left_out)`.
+pub type ScanToolsOutcome = (
+    Vec<Finding>,
+    Vec<CoverageNote>,
+    HashSet<&'static str>,
+    Vec<String>,
+);
 
 #[cfg(test)]
 pub(crate) mod live_semgrep;

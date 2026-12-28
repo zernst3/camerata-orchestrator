@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use camerata_test_env::net::OwnAddress;
 use camerata_test_env::{EnvGuard, NO_KEYCHAIN_ENV, OFFLINE_ENV, TEST_SPAWN_ENV};
 use camerata_ui::app_folder::AppFolder;
 use serial_test::serial;
@@ -243,6 +244,7 @@ impl Drop for ByHand {
 struct Scene {
     place: Place,
     apps: Vec<Child>,
+    _own: OwnAddress,
     _data: EnvGuard,
     _dir: tempfile::TempDir,
 }
@@ -250,16 +252,17 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let own = OwnAddress::take();
         let place = Place {
             // As the server reports it, without the link macOS has in the way.
             dir: dir.path().canonicalize().unwrap(),
-            addr: free.local_addr().unwrap().to_string(),
+            addr: own.addr().to_string(),
         };
         Self {
             _data: EnvGuard::set("CAMERATA_DATA_DIR", place.dir.join("data")),
             place,
             apps: Vec::new(),
+            _own: own,
             _dir: dir,
         }
     }

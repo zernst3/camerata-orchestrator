@@ -819,6 +819,16 @@ pub struct NodeCountsView {
     pub open: usize,
     /// Sites the group reviewer did not place in a sub-group.
     pub unplaced: usize,
+    /// Changes whenever what a reviewer put on a site under the node changes: an edit, a decision, a
+    /// hold, a text written for the client. Not a number of anything and never shown. A table that
+    /// keeps its rows reads a group again only when something on its node changed, and an edit or a
+    /// decision put in place of another moves no count. 0 when nothing stands on any site.
+    #[serde(default, skip_serializing_if = "is_unmarked")]
+    pub shown_mark: u32,
+}
+
+fn is_unmarked(mark: &u32) -> bool {
+    *mark == 0
 }
 
 /// A group decision standing on a node (spec section 5: the node head's decided state).

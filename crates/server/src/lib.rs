@@ -4021,6 +4021,9 @@ pub(crate) async fn start_audit_job(
                     store.add_note(&line);
                 }
             }
+            if let Some(store) = &run_store {
+                store.note_app_and_server_compared(&report);
+            }
             // The same for the app and its database.
             for line in crate::app_database::note_in_scan(&mut report) {
                 if let Some(store) = &run_store {
@@ -4673,6 +4676,9 @@ async fn export_audit_report(
         crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
     {
         return refused;
+    }
+    if let Some(as_of) = &as_of {
+        as_of.keep_what_is_missing(&mut req.options.unsynced_changes);
     }
     // Pass-1 W1 seal fix: `last_scan` is written only AFTER the scan pipeline's own row-adding
     // passes (the external-tool preview merge, the dependency audit, the evidence-of-violation
@@ -5370,6 +5376,9 @@ async fn export_product(
         crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
     {
         return refused;
+    }
+    if let Some(as_of) = &as_of {
+        as_of.keep_what_is_missing(&mut req.options.unsynced_changes);
     }
     // Pass-1 W1 seal fix: see the identical comment in `export_audit_report` — this is the
     // "row set is final" point for every artifact this handler builds (PDF, xlsx,

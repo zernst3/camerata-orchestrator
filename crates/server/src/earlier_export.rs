@@ -21,7 +21,7 @@ use chrono::{DateTime, FixedOffset};
 
 use crate::edits::AddedFinding;
 use crate::AppState;
-use camerata_api_types::decisions::Decision;
+use camerata_api_types::decisions::{Decision, UnsyncedChange, UnsyncedKind};
 use camerata_api_types::edits::Edit;
 
 /// The records of one project as they stood at one moment.
@@ -138,6 +138,16 @@ impl AsOf {
             out.push(d);
         }
         Ok(out)
+    }
+
+    /// Leave the changes that hold this export: a decision made by the cutoff that is not stored yet
+    /// belongs to the inspection and is missing from it. One whose moment nobody can say holds it
+    /// too. An undo counts from the moment it is stored, so it can only fall after the cutoff.
+    pub(crate) fn keep_what_is_missing(&self, unsynced: &mut Vec<UnsyncedChange>) {
+        unsynced.retain(|c| {
+            c.change == UnsyncedKind::Decision
+                && !self.after("decision", &c.decided_at).unwrap_or(false)
+        });
     }
 
     /// The edits made by the cutoff, those discarded after it counted as not discarded.

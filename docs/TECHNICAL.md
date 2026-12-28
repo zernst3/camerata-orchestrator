@@ -306,7 +306,7 @@ replaced; disregard it for current code.
 
 ## Switched-off parts (feature flags)
 
-`camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
+`camerata_api_types::features::Feature` names the parts with a switch. All are off by default but the comparison of an app with its server (`Feature::is_on_by_default`). `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>` only, where the exact value `true` means on and any other value means off: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
 
 Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
 
@@ -1790,7 +1790,8 @@ and `until_ms` (the poll's wall clock plus that). While it is present the live v
 poll serves none, the stall warning reads `idle_ms` as before. While the job's deterministic progress has
 Semgrep `running`, `still_reading_line` (`cockpit/scan/banners_panels.rs`) stands in place of the warning
 for up to 20 minutes of silence: Semgrep prints its results only at the end, each check has 30 seconds
-for a file and nothing ends the whole run, so a longer silence reads as a stall again
+for a file and only a large repository gives the whole run longer, so a longer silence reads as a
+stall again
 (`cockpit/scan/still_reading_tests.rs`). A stage waiting on a batch follows
 the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
 tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
@@ -4864,7 +4865,8 @@ the same two tiers:
   check and the writers of the client texts take the names from the paths of the package itself: a
   word inside one of them is no hit and is not cut out. Files no row is about are in
   `json/inspection.json` too, which is where the check of a finished package reads the names: the
-  dependency files that were checked (`dependency_files_checked`), the files that were not read
+  dependency files that were checked (`dependency_files_checked`), the files that Semgrep left out
+  for their time (`files_left_out_for_time`), the files that were not read
   (`coverage.skipped_files`) and the ones a note names, which stand only in its sentence
   (`files_in_notes::files_named_in`, over `coverage.dependency_gaps` and `summary.failed_passes`): the
   manifests without a lockfile, the files that could not be copied, a requirements file with an
@@ -6547,17 +6549,27 @@ there. Two things change that:
   names one check and a number of tries, so with more than one try every other check of that language
   that follows values "may not have finished" there. `errors` names the files that Semgrep opened and
   could read nothing of, although `paths.scanned` holds them: each trouble that is about a file and no
-  check, and a "partial" one whose parts are all of the file. The checks for the language of such a
+  check, and a "partial" one whose parts are all of the file but for blanks, comments and a byte order
+  mark. A file in UTF-16 counts as one of them too: Semgrep looks for the words of its checks in the
+  bytes before it reads a file, finds none there and often says nothing. The checks for the language of such a
   file "could read nothing of" it. A run without a whole record counts as a tool that failed.
 
-One run of Semgrep has a limit (`scan_tools/semgrep_run.rs`), since its own do not hold for every
-file: 60,000 calls in one chain (660 KB) kept it busy for more than 25 minutes. The limit is ten
-minutes and 30 seconds more for each megabyte of code. Measured on four cores: 16,000 Python files
-(185 MB) took 8 minutes of 102 allowed, and 83 MB of JavaScript libraries, many of them bundles, 22
-minutes of 52. Over the limit Semgrep and all it started are ended, and a second run leaves out the
-files over 64 KB (the slowest file under that took 46 seconds). Those are named ("ran out of time and did not look at"), and the rest is checked.
-When the second run is over the limit too, Semgrep counts as a tool that did not finish, which holds
-the package.
+One run of Semgrep has a limit (`scan_tools/semgrep_run.rs`), since its own do not always hold: on
+one machine 60,000 calls in one chain (660 KB) kept it busy for more than 25 minutes. The limit is ten
+minutes and 60 seconds more for each megabyte of code. Measured on four cores: 16,000 Python files
+(185 MB) took 8 minutes of 195 allowed, and 83 MB of JavaScript libraries, many of them bundles, 22
+minutes of 93. Libraries whose files are all over 64 KB took 25 seconds for each megabyte on four
+cores, 33 on two and 75 on one, so on a single core they reach the limit from about 40 MB on. Over the
+limit Semgrep and all it started are ended, and a second run leaves out the files over 64 KB (the
+slowest file under that took 46 seconds). Those are named ("ran out of time and did not look at"), and
+the rest is checked. A note names the first ten, and the ledger keeps them all (`left_out_for_time`),
+which `json/inspection.json` lists as `files_left_out_for_time`. When the second run is over the limit
+too, Semgrep counts as a tool that did not finish, which holds the package. The error then says what
+to do.
+
+Semgrep's temporary files go into a folder beside its record (`TMPDIR`). One of them lists the paths
+of the client's files, and a Semgrep that was ended leaves it behind, so it is removed with the
+private copy.
 
 Each such note marks the ledger entries of its checks' rules as above (`unfinished_checks_of`).
 Pinned by `scan_tools/semgrep_reach_tests.rs`, `scan_tools/semgrep_run_tests.rs` and
@@ -8436,12 +8448,37 @@ keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are
 The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
 `agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
 
-### The app compared with its server (off by default, #1776)
+### The app compared with its server (#1776)
 
-Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
-started with (`ModelsRecord::compare_app_and_server`). Design:
+A part of every inspection with the agent finder. `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false` switches
+it off. A run keeps the setting it started with (`ModelsRecord::compare_app_and_server`), and a run saved
+before the setting was recorded resumes without it. The saved record says "on" only when something was compared: a
+run that found nothing to compare holds `app_and_server_nothing_to_compare` instead, and its resume looks again
+(`RunStore::note_app_and_server_compared`). `camerata prove-rule` and `camerata repeatability` leave
+it out. Design:
 `docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
 what it shares with the app and its database in `crates/server/src/two_ends/`, the saved format in `crates/api-types/src/app_server.rs`.
+
+**Only where both ends are there.** Before the first repository is reviewed, `signs.rs` reads the code of
+all of them for a call of an app and for a server that answers one. Without both, no list is asked for and
+nothing is compared: the run costs what it does with the comparison off. The rule then never reads as clean:
+`stage::note_nothing_to_compare` notes `NOTHING_TO_COMPARE` on its ledger entries, so the report and the
+client's package say why, and nothing is held for it. The operator reads the same line.
+
+The signs say "no server" only on proof, because one too many costs a list and one too few leaves an app
+uncompared (`signs/patterns.rs` holds how servers and calls are written):
+
+* Code in a language of servers (Go, Java, Python, PHP, Ruby, Rust, C#, Scala) counts as one, whatever its
+  framework, unless `cannot_answer` shows that it is none: it holds only comments and imports, it is part of an
+  app with a screen (Android, Unity, Tauri), or it is a script, a test or a migration without a sign of a server.
+* JavaScript, TypeScript, Kotlin, Swift and Dart need a sign, because they are the languages of apps: a call of
+  a framework, a folder that a host runs as a server (`pages/api/`, `netlify/functions/`), a server package in
+  `package.json`, `serverless.yml`.
+* A file that is left out and may hold a server counts too (`not_listed::may_hold_a_server`): one that is
+  generated, too large or with too long a line is opened by code, and one that is excluded by agreement or that
+  nobody can open counts by its type. A submodule that was not fetched counts.
+
+The estimates ask the same question (`Compares::for_code`, `RepoScanFacts::left_out_may_answer`).
 
 **The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
@@ -8499,8 +8536,7 @@ server that changes or ignores it by itself (ASP.NET Core, Go).
 converter would explain them all. What the app sends and what it reads are two kinds (`Ends::kind`), and
 two servers never share a row (`Ends::other_end`). The row lists every call on a line of its own with its
 names in both spellings and both places (`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest
-severity of them, and says once which calls have a server that was worked out. Each stays a difference of its
-own in the saved comparison.
+severity of them. Each stays a difference of its own in the saved comparison.
 
 **A decision about such a row covers its calls and no other.** `Finding::all_calls` holds the app's other
 end with the kind, every call, and a fingerprint of all calls without their lines. These stand for the path
@@ -8523,10 +8559,30 @@ list says and that code agrees, the list was wrong (`SecondLook::agree`). Everyt
 confirmed": it is kept whole in `SecondLook::not_confirmed`, with its kind, its place on the server and why
 (`review::reasons`: the reviewer can't tell, no usable answer, the call failed), and never counts among the
 calls that could not be compared. The answers are stored under `finder_app-server`, so a resume replays them,
-and a call that fails is a failed part of the run.
+and a call that fails is a failed part of the run. The key of a call that failed is kept too (`<key>#failed`). When
+the same questions fail again on a resume (a refusal, an answer of no use), no resume helps, so the call is given up
+(`Looked::GivenUp`): its differences stay "not confirmed", the rule stays open with that reason
+(`two_ends::given_up`) and no part is missing, so the export is not held. A stop at the spend limit, an
+outage, a rate limit and a refused key are never given up, because a resume finishes them. The comparison with
+the database works the same way.
+
+**A server that the lists miss.** A call to a server that no list holds (`reasons::NO_SERVER`) leaves nothing
+open only when no list has a gap and code sees no server either: the map of `client_server` holds no address and no file
+shows one. Otherwise it stays open as `NO_ADDRESS_LISTED`. A run that compared no call says so on the rule.
 
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
-code that names both places and takes no side. One missing address that several calls use is one problem
+code that names both places and takes no side. A name that the other side has at another level (`items` and
+`data.items`) comes with its place (`Difference::other_level`). `fields::whole_moved` says whether the
+whole answer or request moved, and only then does `rows/level.rs` say that one of the two sides has to change
+its level and name the place in the fix. That takes one place for each name, the same shift for all, and no name of the
+call at its own level on the other side. The part around the names must be a known wrapper (`data`, `result`,
+`payload`, `body`), or hold everything the other side has and at least two names, all that are asked for, and not be
+a list's name. Anything else may be another record's field (`customer.id` is not the order's `id`): the
+row says that the name is not there at that level, gives the like-named field as a hint and asks for one real answer
+first, and the fix never names that field. The fix
+of a wrong method names the one method that does the work of the call (`methods.rs`), or says that none does.
+That a server was worked out from the other calls is no part of the text: the operator has it in the saved
+comparison (`Difference::worked_out_from`). One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
 counts it. A confirmed difference always keeps a row of its own. When the reviewer says that a row of the
 inspection reports the same thing (`covered_by`), or one stands at the same place (`rows/about.rs`), both
@@ -8536,7 +8592,8 @@ is in `second_look.already_reported`.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
-never as clean. That is no failed part: it does not make the run incomplete and does not hold the
+never as clean. A call to a server that is not part of the inspection is counted and leaves nothing open,
+as long as every list is whole. What stays open is no failed part: it does not make the run incomplete and does not hold the
 release. The operator gets a line with the counts and one for each difference that has no row of its
 own ("agrees", reported by another row, or "differs, not confirmed", with place and reason), as notes
 of the run. The message in
@@ -9010,6 +9067,8 @@ Such a place has its row whatever the standard is (`conventions/wrong_ways.rs`):
 standard, after a reviewer accepted a way, after the choice was left to the client and after a ruling was
 changed. A ruling only answers which accepted way the app uses. There are two exceptions: a rule that only
 notes the app's way, and a wrong way that is what the app does, which one row reports for the whole app.
+That row goes when a problem under the rule tells of this way or covers a place of it, and when problems
+under other rules report every place (`row_for_the_app`). A problem about another way leaves it.
 
 One fault gets one row. When a problem that stands under another rule was cited to this one and its place
 uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
@@ -9019,6 +9078,17 @@ this rule is only the library's own policy. When a check reports the same line u
 engine's row is collapsed into the check's (`gives_way_to`): the higher severity counts and the row stays
 asserted. Two rows stay when they say different things: a problem that wasn't cited to the rule, one about
 another way and a fault that the rule's text names.
+
+A rule with one right way and exceptions (`default_with_exceptions`) needs more, because a problem cited to
+it is as a rule only a departure from that way. There the agent has to add `named_fault: true` to the
+citation (`Citation::named_fault`, `Problem::named_by`), and the text of a way that is right has to name a
+fault (`choice_rules::names_a_fault_beside_its_default`). A rule that sets a `deviation_ceiling` itself keeps
+it: nothing is marked there. Nor is a place of a way that is always wrong: it is a fault without a mark, and
+a mark would take it out of the count of that way (`tag_decides`). The checklist asks for `named_fault`
+under every rule and says to leave it out for a place that is only done another way. A fault named for one
+rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
+The further places of the problem are marked one by one. The engine's row for the whole app goes only when the
+problems say it both as they are filed and as they would be without the statement (`run/statements.rs`).
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
@@ -9037,7 +9107,7 @@ a title each (`are_two_problems`, section 6l).
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
 place departs to another accepted way. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
-that such a problem was cited to (`has_departing_finder_row`). The engine's row and a problem
+that such a problem was cited to, nor of one that has a named fault (`has_departing_finder_row`). The engine's row and a problem
 that the finder wrote are never one row, wherever they stand (`is_the_finders_problem`): the row has the
 engine's text, a deviation's ceiling at medium, and a ruling on the standard removes it (`resolve`).
 
@@ -10276,7 +10346,9 @@ rows are linked, and the store asks what is on them inside the write. The links 
 inspections that hold a live decision, so a write whose links are older than the decisions is not
 made (`decided_meanwhile`) and the route links again, up to eight times.
 
-**A decision that cannot be saved stays.** All writes of the review go through one queue
+**A decision that cannot be saved stays.** The queues live above the open project (`DecisionDesks`
+in `CockpitShell`), so they outlast a look at the projects and **Start over**, which clears the saved
+draft. All writes of the review go through one queue
 (`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
 `decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every
 few seconds and holds the export. It is also in the saved draft (`waiting_asks`), so it is there after a
@@ -10317,9 +10389,19 @@ package is still in it: the server cannot know that it was taken back.
 Under **Saved inspections** no results are on the screen, so the panel takes the project's desk from
 `DecisionDesks` and does the same (`DecisionDesks::off_screen` in `cockpit/scan/decision_desk.rs`).
 After a restart that desk has not seen the saved draft, so its first read starts from the draft. When
-the draft cannot be read, or the server has another project open by now, nothing is exported. An
-earlier inspection is exported with the decisions it had when the next one replaced it, so nothing is
-read for it. The page in a browser has no queue of its own.
+the draft cannot be read nothing is exported. The same goes when the server has another project open
+by now, or none: the panel then says that the project has to be opened again
+(`export_panel::PROJECT_NOT_OPEN`). The page in a browser has no queue of its own. Under a refused
+export the panel has the lines of the results screen with their buttons, so a decision the server
+refused is named there and can be taken back (`NotTakenBesideAnExport`).
+
+An earlier inspection is exported with the decisions it had when the next one replaced it, and one of
+those may still wait in the app. Each change in the request says when it was decided
+(`UnsyncedChange.decided_at`), and the server lets only those hold the export that were decided by
+that moment (`AsOf::keep_what_is_missing` in `crates/server/src/earlier_export.rs`). One without a
+readable moment holds it too. An undo never does: the store dates it when it arrives, so for an
+earlier inspection it always comes too late. A decision that was taken back before the next inspection
+replaced this one, with an undo that arrived afterwards, is therefore still in its package.
 
 Known limit: a decision that waits is lost when the app is closed while the server is gone, because
 the saved draft is the server's file. The choice this needs is in
@@ -12269,10 +12351,19 @@ name alone: no model reads the rule's text for it, so the check of step 2 does n
 
 **Step 2, the rule fit judge** (`rule_fit::judge`, stage `rule-fit`). For each id the engine did not
 settle, a model is shown the id, its category, up to 3 of its findings (headline 200 characters,
-explanation 400) and a **shortlist** of at most 8 library rules (`shortlist`: the allowed rules that
-share at least one word with the id or those headlines, most shared words first, then the rules of
-the rows' own category; each with its id, title and summary. The category only orders the list: it
-is worked out from a rule's id alone, too coarse to keep a rule from a judge who reads the rule). An id whose shortlist is empty is recorded as no fit by the engine and no call
+explanation 400) and a **shortlist** of 8 library rules or fewer (`shortlist.rs`: the allowed rules whose
+words fit the id and those headlines best, then the rules of the rows' own category; each with its id,
+title and summary. The category only orders the list: it is worked out from a rule's id alone, too coarse
+to keep a rule from a judge who reads the rule). The words are those of the rule's whole text and of the
+names it had before rules were merged: a title says how it should be, a finding says what is wrong, and
+the two often share no word. A word few rules use counts more, and the length of a rule's text counts a little
+against it, because a long text shares a chance word with every finding. A word of the text of a way that is
+always wrong (`choice_rules::is_fault`) counts a tenth more: that text says what is wrong, as a finding does. A rule that a sample finding names has a place
+on the list. `ARCH-APP-SERVER-AGREE-1` has a ninth place where the inspection checks it, because such a fault is
+told in the app's own words; it has none in an inspection that found no app and server to compare. The rules
+listed for an id are part of the key of a stored answer (`Asked::key`), so "no rule fits" is asked again when the
+list changed. An answer an older build stored without its list still counts when it chose a rule. `crates/cli/tests/rule_fit_list.rs` measures on the made-up cases of
+`camerata prove-rule` which rules the judge is not shown for their own faults. An id whose shortlist is empty is recorded as no fit by the engine and no call
 is made for it. The judge answers, for each id, one of the listed rule ids or `null`, with one
 sentence. That answer is only a **proposal**: it was made from a title and a summary, and only a
 rule's full text says what the rule does not call a fault. Its prompt says a rule that is only related, about the same technology, or the closest of

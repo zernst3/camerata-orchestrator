@@ -142,10 +142,8 @@ async fn ci_story_unreadable_answer_keeps_the_message_line() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn ci_story_send_error_keeps_the_message_line() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
-    let port = listener.local_addr().expect("local addr").port();
-    drop(listener);
-    let base = format!("http://127.0.0.1:{port}");
+    let nobody = camerata_test_env::net::OwnAddress::take();
+    let base = format!("http://{}", nobody.addr());
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &base);
     let mut page = Mounted::mount(CiStoryPage);
     page.pump(100).await;

@@ -14,6 +14,7 @@ use camerata_ui::review_io::{RecordingWrites, ReviewApi};
 use camerata_ui::review_source::{
     FixtureReviewSource, ReviewSource, ReviewSourceError, SourceFuture, SourceWindow,
 };
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::tree::export::Door;
 use dioxus::dioxus_core::ElementId;
 use std::cell::{Cell, RefCell};
@@ -314,9 +315,8 @@ fn mount(gate: ExportGateView, with_table: bool) -> (VirtualDom, Server) {
 /// Let the screen's tasks and effects run. The machine may be busy, so the time given is a floor
 /// four times over, not a tight bound.
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms * 4);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms * 4));
+    while turns.next(vdom).await {
         note_listeners(&vdom.render_immediate_to_vec());
     }
 }
@@ -1041,6 +1041,7 @@ async fn a_decision_in_the_table_reaches_the_export_line_through_the_store() {
         html.contains(DECIDE_CONFIRMED)
     })
     .await;
+    page.pump(HANDED_OVER_MS + 50).await;
     page.click(DECIDE_CONFIRMED);
     page.until("the export line follows the stored decision", |html| {
         html.contains("Export blocked: 39 held rows need a decision")
@@ -1187,9 +1188,8 @@ fn note_tours(m: &dioxus::dioxus_core::Mutations, tours: &mut Vec<(String, Eleme
 }
 
 async fn pump_tours(vdom: &mut VirtualDom, ms: u64, tours: &mut Vec<(String, ElementId)>) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms * 4);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms * 4));
+    while turns.next(vdom).await {
         let m = vdom.render_immediate_to_vec();
         note_listeners(&m);
         note_tours(&m, tours);
@@ -1349,6 +1349,7 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
     );
     review_stub::go_to(&vdom, &key_of(0), "AI-RULE-1");
     pump_tours(&mut vdom, 200, &mut tours).await;
+    pump_tours(&mut vdom, HANDED_OVER_MS + 50, &mut tours).await;
     let confirm = tours
         .iter()
         .rev()

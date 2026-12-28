@@ -1,7 +1,8 @@
 //! Another server answers on the address, on a data folder with the same project ids. Nothing the
 //! person does in this window reaches that folder, and nothing of it is shown as this window's.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use dioxus::prelude::*;
 use serde_json::json;
@@ -116,6 +117,19 @@ async fn changes(server: &MockServer) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// Until `server` was asked for `what`.
+async fn asked_for(screen: &mut Mounted, server: &MockServer, what: &str) {
+    let start = std::time::Instant::now();
+    loop {
+        let asked = changes(server).await;
+        if asked.iter().any(|(it, _)| it == what) {
+            return;
+        }
+        assert!(start.elapsed().as_secs() < 30, "no {what}: {asked:?}");
+        screen.pump(50).await;
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn what_the_projects_list_takes_away_is_never_taken_from_another_folder() {
@@ -138,7 +152,8 @@ async fn what_the_projects_list_takes_away_is_never_taken_from_another_folder() 
         .until("why", |html| html.contains("Another data folder.<"))
         .await;
     screen.click("dp-open");
-    screen.pump(300).await;
+    let plan = "POST /api/projects/proj-1/delete-all-preview";
+    asked_for(&mut screen, &other, plan).await;
     let asked = changes(&other).await;
     let ours = |what: &str| (what.to_string(), Some("ours".to_string()));
     assert_eq!(
@@ -146,7 +161,7 @@ async fn what_the_projects_list_takes_away_is_never_taken_from_another_folder() 
         [
             ours("POST /api/projects/proj-1/reset-onboarding"),
             ours("DELETE /api/projects/proj-1"),
-            ours("POST /api/projects/proj-1/delete-all-preview"),
+            ours(plan),
         ]
     );
 
@@ -242,13 +257,16 @@ async fn the_review_and_the_export_gate_ask_for_the_folder_of_the_window() {
         let server = MockServer::start().await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let mut screen = Mounted::mount_app(screen);
-        screen.pump(400).await;
-        let asked = server.received_requests().await.unwrap();
-        let asked: Vec<_> = asked
-            .iter()
-            .filter(|r| r.url.path().starts_with("/api/projects/p1/"))
-            .collect();
-        assert!(!asked.is_empty());
+        let start = std::time::Instant::now();
+        let asked = loop {
+            screen.pump(400).await;
+            let mut asked = server.received_requests().await.unwrap();
+            asked.retain(|r| r.url.path().starts_with("/api/projects/p1/"));
+            if !asked.is_empty() {
+                break asked;
+            }
+            assert!(start.elapsed().as_secs() < 30, "it asked for nothing");
+        };
         for request in asked {
             let named = request.headers.get(DATA_FOLDER_HEADER);
             assert_eq!(named.unwrap(), "ours", "{}", request.url);
@@ -288,19 +306,33 @@ fn results() -> Element {
     rsx! { ScanResults { report } }
 }
 
-/// A server that has the draft, and answers its read with `status` for the first `times`.
-async fn server_with_the_draft(status: u16, times: u64) -> MockServer {
-    let server = MockServer::start().await;
-    if times > 0 {
-        Mock::given(method("GET"))
-            .and(path("/api/onboard/draft"))
-            .respond_with(ResponseTemplate::new(status))
-            .up_to_n_times(times)
-            .mount(&server)
-            .await;
+/// Whether the read of the draft fails. The test ends it, once it has seen what it is about: a
+/// number of failures would be used up before a slow machine has drawn the first one.
+#[derive(Clone)]
+struct Broken(Arc<AtomicBool>);
+
+impl Broken {
+    fn mend(&self) {
+        self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// A server that has the draft and, while `broken`, answers its read with an error.
+async fn server_with_the_draft(broken: bool) -> (MockServer, Broken) {
+    let server = MockServer::start().await;
+    let broken = Broken(Arc::new(AtomicBool::new(broken)));
+    let reads = broken.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(move |_: &Request| {
+            if reads.0.load(Ordering::SeqCst) {
+                return ResponseTemplate::new(500);
+            }
+            ResponseTemplate::new(200).set_body_json(stored_draft())
+        })
+        .mount(&server)
+        .await;
     for (verb, at, answer) in [
-        ("GET", "/api/onboard/draft", stored_draft()),
         ("POST", "/api/onboard/draft", json!({ "ok": true })),
         (
             "GET",
@@ -322,7 +354,25 @@ async fn server_with_the_draft(status: u16, times: u64) -> MockServer {
             .mount(&server)
             .await;
     }
-    server
+    (server, broken)
+}
+
+/// Until the screen has asked for the draft two more times. The answer to the first of them has been
+/// taken by then: the next is asked for after it.
+async fn asks_for_the_draft_again(screen: &mut Mounted, server: &MockServer) {
+    let asked = async || {
+        let requests = server.received_requests().await.unwrap_or_default();
+        let reads = requests
+            .iter()
+            .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/api/onboard/draft");
+        reads.count()
+    };
+    let before = asked().await;
+    let start = std::time::Instant::now();
+    while asked().await < before + 2 {
+        assert!(start.elapsed().as_secs() < 30, "the draft is not asked for");
+        screen.pump(50).await;
+    }
 }
 
 /// The drafts the screen saved.
@@ -355,7 +405,7 @@ async fn shows_and_saves_the_stored_review(screen: &mut Mounted, server: &MockSe
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn results_opened_while_the_server_is_away_never_replace_the_saved_draft() {
-    let server = server_with_the_draft(500, 0).await;
+    let (server, _) = server_with_the_draft(false).await;
     let gone = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
     let mut screen = Mounted::mount_app(results);
     let html = screen.until("the reason", |html| html.contains(SAYS)).await;
@@ -369,14 +419,13 @@ async fn results_opened_while_the_server_is_away_never_replace_the_saved_draft()
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn results_whose_draft_the_server_could_not_give_never_replace_it() {
-    let server = server_with_the_draft(500, 3).await;
+    let (server, broken) = server_with_the_draft(true).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Mounted::mount_app(results);
     screen.until("the reason", |html| html.contains(SAYS)).await;
-    screen
-        .pump(u64::try_from(Duration::as_millis(&DECISION_RETRY)).unwrap())
-        .await;
+    asks_for_the_draft_again(&mut screen, &server).await;
     assert_eq!(saved(&server).await.len(), 0);
+    broken.mend();
     shows_and_saves_the_stored_review(&mut screen, &server).await;
 }
 
@@ -420,7 +469,7 @@ async fn mount_run(server: &MockServer, status: &str, report: serde_json::Value,
 async fn a_running_inspection_can_be_stopped_while_the_draft_cannot_be_read() {
     for with_results in [true, false] {
         WITH_RESULTS.set(with_results);
-        let server = server_with_the_draft(500, u64::MAX).await;
+        let (server, _broken) = server_with_the_draft(true).await;
         mount_run(&server, "running", json!(null), 5).await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let mut screen = Mounted::mount_app(inspection_with_a_run);
@@ -432,10 +481,8 @@ async fn a_running_inspection_can_be_stopped_while_the_draft_cannot_be_read() {
         assert_eq!(html.matches("Stop inspection").count(), 1, "{html}");
         assert!(!html.contains("Start over"), "nothing to work on: {html}");
         screen.click("stop-inspection");
-        screen.pump(300).await;
-        let stops = changes(&server).await;
         let stop = "POST /api/onboard/audit/job/job-1/cancel";
-        assert!(stops.iter().any(|(what, _)| what == stop), "{stops:?}");
+        asked_for(&mut screen, &server, stop).await;
         assert!(saved(&server).await.is_empty());
     }
 }
@@ -446,7 +493,7 @@ async fn a_running_inspection_can_be_stopped_while_the_draft_cannot_be_read() {
 #[serial_test::serial(process_env)]
 async fn a_report_that_came_while_the_draft_waited_is_not_replaced_by_the_older_one() {
     WITH_RESULTS.set(true);
-    let server = server_with_the_draft(500, 25).await;
+    let (server, broken) = server_with_the_draft(true).await;
     let mut report = stored_draft()["audit"].take();
     report["findings"][0]["path"] = json!("src/new_finding.rs");
     mount_run(&server, "done", report, 5).await;
@@ -457,6 +504,7 @@ async fn a_report_that_came_while_the_draft_waited_is_not_replaced_by_the_older_
             html.contains(SAYS) && html.contains("The inspection has ended.")
         })
         .await;
+    broken.mend();
     screen
         .until("a save", |html| html.contains("Auto-saved at"))
         .await;

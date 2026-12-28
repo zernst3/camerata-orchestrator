@@ -117,6 +117,7 @@ fn unsynced_request() -> axum::Json<crate::AuditReportReq> {
             unsynced_changes: vec![UnsyncedChange {
                 key,
                 change: UnsyncedKind::Undo,
+                decided_at: String::new(),
             }],
             ..crate::report_export::ReportOptions::default()
         },

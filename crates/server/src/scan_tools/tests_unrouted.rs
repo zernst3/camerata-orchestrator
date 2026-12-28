@@ -290,7 +290,7 @@ async fn a_semgrep_rule_whose_tool_cannot_run_keeps_a_note() {
     let lookup = lookup_over(&rules);
     let dir = tempfile::tempdir().expect("tempdir");
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (_findings, notes, attempted) = run_scan_tools(
+    let (_findings, notes, attempted, _) = run_scan_tools(
         REPO,
         dir.path(),
         &[selected(id)],
@@ -448,7 +448,7 @@ async fn the_note_repo_and_the_ledger_repo_use_the_same_production_spelling() {
     let lookup = lookup_over(&rules);
     let dir = tempfile::tempdir().expect("tempdir");
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (_findings, notes, _attempted) = run_scan_tools(
+    let (_findings, notes, _attempted, _) = run_scan_tools(
         REPO,
         dir.path(),
         &[selected(id)],

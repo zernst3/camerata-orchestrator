@@ -37,7 +37,7 @@ async fn a_python_repo_without_ruff_on_the_machine_gets_ruff_provisioned_and_the
     )];
     let lookup = lookup_over(&rules);
     let repo = python_repo();
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "acme/api",
         repo.path(),
         &[selected("PY-SQL-1")],
@@ -130,7 +130,7 @@ async fn every_scan_tool_runs_from_the_tooling_folder() {
     std::fs::write(repo.path().join("app.js"), "if (a == b) {}\n").unwrap();
     std::fs::write(repo.path().join("package-lock.json"), "{}\n").unwrap();
 
-    let (_findings, notes, attempted) = run_scan_tools(
+    let (_findings, notes, attempted, _) = run_scan_tools(
         "acme/web",
         repo.path(),
         &[selected("PY-1"), selected("JS-1"), selected("SG-1")],
@@ -252,7 +252,7 @@ async fn a_tool_with_no_build_for_this_machine_is_a_disclosed_note_not_a_stop() 
     )];
     let lookup = lookup_over(&rules);
     let repo = python_repo();
-    let (findings, notes, _) = run_scan_tools(
+    let (findings, notes, _, _) = run_scan_tools(
         "acme/api",
         repo.path(),
         &[selected("PY-SQL-1")],
@@ -329,7 +329,7 @@ async fn a_tool_whose_install_changed_is_not_run_and_its_note_is_the_sentence() 
     let added = ruff.with_file_name("ruff-plugin.so");
     std::fs::write(&added, "print('changed')\n").unwrap();
 
-    let (findings, notes, attempted) = scan().await.expect("not a provisioning stop");
+    let (findings, notes, attempted, _) = scan().await.expect("not a provisioning stop");
     assert!(attempted.contains("ruff"), "{attempted:?}");
     assert!(findings.is_empty(), "{findings:?}");
     let note = notes
@@ -390,7 +390,7 @@ async fn the_rules_of_a_refused_tool_are_not_assessed_and_the_tool_is_a_failed_p
     )];
     let lookup = lookup_over(&rules);
     let repo = python_repo();
-    let (_, notes, attempted) = run_scan_tools(
+    let (_, notes, attempted, _) = run_scan_tools(
         "acme/api",
         repo.path(),
         &[selected(RULE)],
@@ -481,11 +481,11 @@ async fn a_refused_tool_runs_again_once_its_folder_is_deleted() {
             &tools.env,
         )
     };
-    let (first, _, _) = scan().await.expect("the first scan runs ruff");
+    let (first, _, _, _) = scan().await.expect("the first scan runs ruff");
     assert!(!first.is_empty(), "the fake ruff reports the query");
     let ruff = tools.entry(Artifact::Ruff);
     std::fs::write(ruff.with_file_name("ruff-plugin.so"), "changed\n").unwrap();
-    let (refused, notes, _) = scan().await.expect("not a provisioning stop");
+    let (refused, notes, _, _) = scan().await.expect("not a provisioning stop");
     assert!(refused.is_empty(), "{refused:?}");
     assert!(
         notes.iter().any(|n| n.tool == "ruff" && n.tool_failed),
@@ -497,7 +497,7 @@ async fn a_refused_tool_runs_again_once_its_folder_is_deleted() {
         tools.env.pins(Artifact::Ruff),
     ))
     .unwrap();
-    let (again, notes, attempted) = scan().await.expect("ruff is installed again");
+    let (again, notes, attempted, _) = scan().await.expect("ruff is installed again");
     assert!(attempted.contains("ruff"), "{attempted:?}");
     assert_eq!(
         again, first,

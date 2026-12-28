@@ -123,6 +123,13 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
         use_context::<Signal<std::collections::HashMap<String, Vec<String>>>>();
     let viewed_repo = use_context::<Signal<String>>();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    // A change of the custom rules draws the rules table anew: its ticks are kept first.
+    let on_screen = use_hook(try_consume_context::<TicksOnScreen>);
+    let keep_ticks = move || {
+        if let Some(ticks) = on_screen {
+            ticks.keep();
+        }
+    };
     // Open editor: (original_name | None for a new rule, name, body, is_global).
     let mut editor = use_signal(|| Option::<(Option<String>, String, String, bool)>::None);
 
@@ -172,6 +179,7 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
                                                 class: "btn-delete-sm",
                                                 onclick: move |_| {
                                                     let id = c_del.rule_id();
+                                                    keep_ticks();
                                                     custom_rules.write().retain(|x| x.name != c_del.name);
                                                     let mut m = repo_selection.peek().clone();
                                                     for v in m.values_mut() { v.retain(|x| x != &id); }
@@ -221,6 +229,7 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
                                         let domain = if global { "*".to_string() } else { cur_repo.clone() };
                                         let rule = CustomRuleView { name, body: body.clone(), domain };
                                         let id = rule.rule_id();
+                                        keep_ticks();
                                         {
                                             let mut list = custom_rules.write();
                                             match &orig {

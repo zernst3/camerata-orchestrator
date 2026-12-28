@@ -97,8 +97,8 @@ async fn today(app: &axum::Router) -> (Value, BTreeMap<String, String>) {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     for root in nodes.iter().filter(|n| n["level"] == "category") {
         for (what, n) in root["counts"].as_object().expect("counts") {
-            // How many findings are open is new.
-            if what != "open" {
+            // How many findings are open is new, and so is the mark, which counts nothing.
+            if what != "open" && what != "shown_mark" {
                 *counts.entry(what.clone()).or_default() += n.as_u64().expect("a number");
             }
         }

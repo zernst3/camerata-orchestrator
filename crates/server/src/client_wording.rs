@@ -83,6 +83,11 @@ impl ClientTexts {
         Self { by_shown, written }
     }
 
+    /// Whether the reviewer wrote any text of their own.
+    pub(crate) fn wrote_any(&self) -> bool {
+        !self.written.is_empty()
+    }
+
     /// The records whose text `text` is: the reviewer wrote it in place of another, or of several.
     pub(crate) fn written(&self, text: &str) -> impl Iterator<Item = &ClientText> {
         let shown = self.written.get(text).into_iter().flatten();
@@ -311,6 +316,7 @@ pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
             .chain(c.finder_rows.iter().map(|r| r.path.as_str()))
     });
     let checked = report.ledger.audited_dependency_files().iter();
+    let left_out = report.ledger.left_out_for_time().iter();
     let not_read = report.ledger.input().skipped_files.iter();
     let in_notes = report
         .coverage_notes
@@ -319,6 +325,7 @@ pub(crate) fn names_of_files(report: &ScanReport) -> ClientPaths {
     ClientPaths::of(
         rows.chain(places)
             .chain(checked.map(|f| f.path.as_str()))
+            .chain(left_out.map(|f| f.path.as_str()))
             .chain(not_read.map(|f| f.path.as_str()))
             .chain(in_notes),
     )

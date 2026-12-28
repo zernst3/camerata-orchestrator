@@ -312,6 +312,7 @@ fn undecided() -> Decided {
     d.options.unsynced_changes = vec![UnsyncedChange {
         key: d.reviewed.report().findings[7].site_key.clone(),
         change: UnsyncedKind::Undo,
+        decided_at: String::new(),
     }];
     let unreadable = crate::engine_check::EngineCheckEvidence::Unreadable {
         file: "engine-check/acme.json".to_string(),

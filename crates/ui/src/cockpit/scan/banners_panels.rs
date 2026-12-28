@@ -285,7 +285,8 @@ pub(in crate::cockpit) fn local_checks_running(checks: Option<&DetProgressView>)
 pub(in crate::cockpit) const STALL_AFTER_MS: u128 = 120_000;
 
 /// The longest that Semgrep is taken to be reading with nothing to show for it. It ends each check
-/// on each file by itself, but nothing ends the whole run, so a longer silence is told as one.
+/// on each file by itself, and only a large repository gives the whole run longer than this. So a
+/// longer silence is told as one.
 const SEMGREP_MAY_READ_MS: u128 = 20 * 60 * 1_000;
 
 /// The live view's line for an inspection that is silent because Semgrep still reads: it writes

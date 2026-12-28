@@ -79,6 +79,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("finder_rule_index", Bool),
             // #1776: whether the app was compared with its server.
             ("compare_app_and_server", Bool),
+            ("app_and_server_nothing_to_compare", Bool),
             ("compare_app_and_database", Bool),
         ],
     );
@@ -470,6 +471,10 @@ pub(super) fn build_standard() -> DecisionTable {
             ("importers_read", Number),
             ("judgments_carried", Bool),
         ],
+    );
+    t.leaves(
+        "ledger.left_out_for_time[]",
+        &[("repo", Repo), ("path", Path)],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));
     t.leaves(

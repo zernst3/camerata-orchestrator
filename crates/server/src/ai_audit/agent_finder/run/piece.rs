@@ -423,7 +423,7 @@ fn number_clashes(runs: &[AgentRun]) -> Vec<Clash> {
 /// earlier one, the others stay, and the citations of all runs are kept (a later severity for the
 /// same citation counts). A follow-up that
 /// rewrites `checklist.json` with only the rules it was asked about loses nothing.
-fn merged_checklist(runs: &[AgentRun]) -> Option<ChecklistFile> {
+pub(super) fn merged_checklist(runs: &[AgentRun]) -> Option<ChecklistFile> {
     let mut joined: Option<ChecklistFile> = None;
     for run in runs {
         for (key, text) in &run.outputs {
@@ -447,8 +447,12 @@ fn merged_checklist(runs: &[AgentRun]) -> Option<ChecklistFile> {
                             p.problem == c.problem && p.rule.eq_ignore_ascii_case(&c.rule)
                         });
                         match same {
-                            // A later step that says nothing of the severity takes none back.
-                            Some(p) => p.severity = c.severity.or(p.severity.take()),
+                            // A later step that says nothing of the severity or of a named fault
+                            // takes neither back.
+                            Some(p) => {
+                                p.severity = c.severity.or(p.severity.take());
+                                p.named_fault |= c.named_fault;
+                            }
                             None => prev.citations.push(c),
                         }
                     }
@@ -581,12 +585,14 @@ pub(super) fn interpret(
                         problem: n,
                         rule: answer.rule.to_ascii_uppercase(),
                         severity: None,
+                        named_fault: false,
                     });
                 }
             }
         }
     }
     let rated_again = reply::rate_by_citation(&mut output.problems, &citations, checklist);
+    reply::name_by_citation(&mut output.problems, &citations);
     View {
         output,
         rated_again,
