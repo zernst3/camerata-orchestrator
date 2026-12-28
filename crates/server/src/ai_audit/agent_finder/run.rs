@@ -1873,8 +1873,9 @@ pub async fn find_repo(
     }
 
     // The wording floors and ceilings, which run after the agent's own rating.
-    rows = crate::ai_audit::apply_severity_ceiling_rules(
+    rows = crate::ai_audit::apply_severity_ceiling_rules_with(
         crate::ai_audit::apply_severity_calibration_rules(rows),
+        &crate::scan_routing::rule_pairs(&selected),
     );
 
     // A rule with no convention emits no per-site problems: any stray problem under it is set

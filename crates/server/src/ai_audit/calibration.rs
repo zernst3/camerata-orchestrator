@@ -1405,7 +1405,10 @@ pub async fn verify_findings(
     // exactly as available when every call failed as when one succeeded.
     // D6: the severity ceiling (R1/R2) runs immediately after, over the SAME set, for the same
     // reason: both are text-derived and safe regardless of whether calibration ran.
-    let calibrated = apply_severity_ceiling_rules(apply_severity_calibration_rules(calibrated));
+    let calibrated = apply_severity_ceiling_rules_with(
+        apply_severity_calibration_rules(calibrated),
+        inputs.rules,
+    );
     (calibrated, estimation_failed_passes)
 }
 

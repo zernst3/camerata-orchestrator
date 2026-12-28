@@ -1095,6 +1095,86 @@ fn severity_floor_reads_a_full_compromise_in_every_form_of_its_verb() {
     assert_eq!(out.severity, "medium");
 }
 
+/// A rule that the customer wrote rates its redirect like a rule of the library, but only with the
+/// severities that its own text names. Whoever wrote it may start them with a capital letter, and the
+/// model may repeat its name in other letters.
+#[test]
+fn severity_ceiling_open_redirect_follows_the_customers_own_rule() {
+    let rules = |text: &str| vec![("CUSTOM-exact-targets".to_string(), text.to_string())];
+    let rated = |id: &str, severity: &str, detail: &str, text: &str| {
+        let f = finding_with_detail(id, severity, detail);
+        apply_severity_ceiling_rules_with(vec![f], &rules(text))
+            .remove(0)
+            .severity
+    };
+    let high = "Redirects go only to pages of our shop. A target from the request is High.";
+    let all =
+        "A target from the request is critical on the payment page, and low in the help pages.";
+    let silent = "Redirects go only to pages of our shop.";
+    let id = "CUSTOM-exact-targets";
+    for (text, given, expect) in [
+        // What the text names stays, up and down.
+        (high, "high", "high"),
+        (all, "critical", "critical"),
+        (all, "low", "low"),
+        // Between the redirect's own severity and the highest one named, nothing is taken away.
+        (all, "high", "high"),
+        // Above the highest one named, the limit is that one and no longer the redirect's.
+        (high, "critical", "high"),
+        // Below the redirect's own severity it is lifted as before, unless the text names it.
+        (high, "low", "medium"),
+        // A text without a severity changes nothing.
+        (silent, "critical", "medium"),
+        (silent, "low", "medium"),
+        ("We have a high-volume shop.", "high", "medium"),
+    ] {
+        assert_eq!(
+            rated(id, given, OPEN_REDIRECT_TEXT, text),
+            expect,
+            "{given}: {text}"
+        );
+    }
+    assert_eq!(
+        rated("custom-EXACT-targets", "high", OPEN_REDIRECT_TEXT, high),
+        "high"
+    );
+    // With a credential sent along the redirect's own severity is high, as before.
+    assert_eq!(rated(id, "low", CHAINED_REDIRECT_TEXT, high), "high");
+    assert_eq!(rated(id, "critical", CHAINED_REDIRECT_TEXT, silent), "high");
+    // The text of one rule says nothing about a finding of another, or of an id a model made up.
+    for other in [
+        "AI-EXACT-TARGETS-1",
+        "CUSTOM-exact",
+        "semgrep.express-open-redirect",
+    ] {
+        assert_eq!(
+            rated(other, "high", OPEN_REDIRECT_TEXT, high),
+            "medium",
+            "{other}"
+        );
+    }
+}
+
+/// The severity check hands the rules of the inspection on to the ceiling.
+#[tokio::test]
+async fn the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redirect() {
+    let llm = StubCompleter {
+        text: r#"{"severity":"high","real":"yes","effort":"low","reason":"stub verdict"}"#
+            .to_string(),
+    };
+    let id = "CUSTOM-exact-targets";
+    let findings = || vec![finding_with_detail(id, "high", OPEN_REDIRECT_TEXT)];
+    let rules = [(
+        id.to_string(),
+        "A target from the request is high.".to_string(),
+    )];
+    for (rules, expect) in [(&rules[..], "high"), (&[], "medium")] {
+        let inputs = Stage1Inputs::new("This repository has 1 code files.").with_rules(rules);
+        let (out, _) = verify_findings(&llm, "me/api", findings(), None, None, None, &inputs).await;
+        assert_eq!(out[0].severity, expect);
+    }
+}
+
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
 /// inflation failure) must cap at High, not stay Critical.
 #[test]

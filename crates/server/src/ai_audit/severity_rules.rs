@@ -883,8 +883,14 @@ pub(super) fn mentions_client_only_privilege_gate(text: &str) -> bool {
 /// finding's prose, and must never demote it). R3 is a full bidirectional clamp like R2; R4 is
 /// cap-only like R1. R1 is checked last.
 pub(crate) fn apply_severity_ceiling_rule(f: Finding) -> Finding {
+    ceiling_with_own_rules(f, &[])
+}
+
+/// [`apply_severity_ceiling_rule`] with the texts of the rules this inspection holds the code
+/// against (`(rule id, text)`), for R3: see [`severities_of_the_customers_rule`].
+fn ceiling_with_own_rules(f: Finding, rules: &[(String, String)]) -> Finding {
     let before = f.severity.clone();
-    let mut out = apply_severity_ceiling_rule_inner(f);
+    let mut out = apply_severity_ceiling_rule_inner(f, rules);
     if out.severity != before {
         let why = out
             .calibration_rationale
@@ -1003,7 +1009,35 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
     f.calibration_rationale = Some(rationale.to_string());
 }
 
-pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
+/// What a rule that the customer wrote says about the severity of `f`, for the limit on redirects:
+/// the severities its text names, most serious first, as places in
+/// [`crate::rated_text::SEVERITIES`]. Empty for a rule of the library, for a rule whose text names
+/// none and for an id with no rule behind it.
+fn severities_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> Vec<usize> {
+    if camerata_rules::rule_names::library().has_rule(&f.rule_id) {
+        return Vec::new();
+    }
+    let Some((_, text)) = rules
+        .iter()
+        .find(|(id, _)| id.trim().eq_ignore_ascii_case(f.rule_id.trim()))
+    else {
+        return Vec::new();
+    };
+    // People write their own rules, so a severity may start with a capital letter.
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let text = words.join(" ");
+    (0..crate::rated_text::SEVERITIES.len())
+        .filter(|i| crate::rated_text::names(&text, crate::rated_text::SEVERITIES[*i]))
+        .collect()
+}
+
+pub(super) fn apply_severity_ceiling_rule_inner(
+    mut f: Finding,
+    rules: &[(String, String)],
+) -> Finding {
     // W31 — checked FIRST, and cap-only.
     //
     // A row the engine flagged as possibly deliberate cannot be told apart from a deliberate
@@ -1152,6 +1186,34 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
         && !camerata_rules::rule_names::library().has_rule(&f.rule_id)
         && !hides_a_worse_effect
     {
+        // A rule that the customer wrote rates its fault too. A severity that its text names stays,
+        // and the limit is never below the highest one it names. A text without a severity changes
+        // nothing.
+        let named = severities_of_the_customers_rule(&f, rules);
+        if named
+            .iter()
+            .any(|i| crate::rated_text::SEVERITIES[*i] == f.severity)
+        {
+            return f;
+        }
+        let highest = named
+            .first()
+            .map(|i| crate::rated_text::SEVERITIES[*i])
+            .filter(|s| severity_rank(s) > severity_rank(redirect_target));
+        if let Some(highest) = highest {
+            if severity_rank(&f.severity) > severity_rank(highest) {
+                clamp_to(
+                    &mut f,
+                    highest,
+                    "Severity ceiling: the text of the project's own rule names no higher \
+                     severity for this redirect.",
+                );
+                return f;
+            }
+            if severity_rank(&f.severity) > severity_rank(redirect_target) {
+                return f;
+            }
+        }
         if redirect_target == "high" {
             clamp_to(
                 &mut f,
@@ -1214,5 +1276,17 @@ pub fn apply_severity_ceiling_rules(findings: Vec<Finding>) -> Vec<Finding> {
     findings
         .into_iter()
         .map(apply_severity_ceiling_rule)
+        .collect()
+}
+
+/// [`apply_severity_ceiling_rules`] with the texts of the rules this inspection holds the code
+/// against, so that the limit on redirects takes nothing from what a customer's own rule says.
+pub(crate) fn apply_severity_ceiling_rules_with(
+    findings: Vec<Finding>,
+    rules: &[(String, String)],
+) -> Vec<Finding> {
+    findings
+        .into_iter()
+        .map(|f| ceiling_with_own_rules(f, rules))
         .collect()
 }
