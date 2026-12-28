@@ -997,7 +997,9 @@ fn source_files() -> Vec<(String, String)> {
                 let is_test = name == "tests.rs"
                     || name == "test_support.rs"
                     || name.ends_with("_tests.rs")
-                    || rel.split('/').any(|part| part == "tests");
+                    || rel
+                        .split('/')
+                        .any(|part| part == "tests" || part.ends_with("_tests"));
                 if !is_test {
                     out.push((rel, std::fs::read_to_string(&path).unwrap()));
                 }
