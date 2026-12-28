@@ -37,6 +37,9 @@ pub(crate) struct StandIn {
     seen: Arc<Mutex<Vec<String>>>,
     /// The ways it counts: a rule, one of its options and the text of a line that follows it.
     ways: Vec<(&'static str, &'static str, &'static str)>,
+    /// The problem it reports on each line with this text, and the rules it cites it to, each with
+    /// whether the rule's own text names the fault.
+    problem: Option<(&'static str, Vec<(&'static str, bool)>)>,
     credit_out_for: Arc<Mutex<Option<String>>>,
 }
 
@@ -63,6 +66,47 @@ impl StandIn {
         let ways = ways.iter().map(|(option, line)| (rule, *option, *line));
         self.ways.extend(ways);
         self
+    }
+
+    /// And that reports a critical problem on each line with the text `line`, under each of `rules`:
+    /// the rule, and whether its own text names the fault.
+    pub(crate) fn and_reporting(
+        mut self,
+        line: &'static str,
+        rules: &[(&'static str, bool)],
+    ) -> Self {
+        self.problem = Some((line, rules.to_vec()));
+        self
+    }
+
+    /// The problems of the room's files, and what they are cited to.
+    fn problems_seen(&self, room: &Room) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let (mut problems, mut citations) = (Vec::new(), Vec::new());
+        let Some((needle, rules)) = &self.problem else {
+            return (problems, citations);
+        };
+        for (path, lines) in room.piece_line_counts() {
+            let text = room.read(&path, 1, lines).map(|r| r.text);
+            for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                let Some(at) = line.find(needle) else {
+                    continue;
+                };
+                let n = problems.len() + 1;
+                problems.push(serde_json::json!({
+                    "n": n, "path": path, "line": i + 1, "end_line": i + 1,
+                    "severity": "critical", "title": "The fault the rule names",
+                    "code": &line[at..], "what": "This line does what the rule warns of.",
+                    "why": "It harms the people who use the app.", "fix": "Take the line out.",
+                    "sure": "yes", "effort": "low", "label": "a named fault",
+                }));
+                for (rule, is_named) in rules {
+                    citations.push(serde_json::json!({
+                        "n": n, "rule": rule, "severity": "critical", "named_fault": is_named,
+                    }));
+                }
+            }
+        }
+        (problems, citations)
     }
 
     /// The options of `rule` that lines of the room's files follow, with every such line.
@@ -141,19 +185,29 @@ impl StandIn {
             }
         }
         let place = room.piece_files().first().cloned().unwrap_or_default();
+        let (problems, citations) = self.problems_seen(room);
         let answers: Vec<serde_json::Value> = Self::checklist_rules(room)
             .iter()
             .map(|id| {
+                let of_the_rule = citations.iter().filter(|c| c["rule"] == id.as_str());
+                let numbers: Vec<_> = of_the_rule.map(|c| c["n"].clone()).collect();
+                let options = self.options_seen(room, id);
+                if !numbers.is_empty() {
+                    return serde_json::json!({
+                        "rule": id, "answer": "problems", "problems": numbers, "options": options,
+                    });
+                }
                 serde_json::json!({
                     "rule": id, "answer": "clean", "places": [{"path": place, "line": 1}],
-                    "options": self.options_seen(room, id),
+                    "options": options,
                 })
             })
             .collect();
-        steps.push(out("problems-1.json", "[]".to_string()));
+        let problems = serde_json::Value::Array(problems);
+        steps.push(out("problems-1.json", problems.to_string()));
         steps.push(out(
             "checklist.json",
-            serde_json::json!({"citations": [], "answers": answers}).to_string(),
+            serde_json::json!({"citations": citations, "answers": answers}).to_string(),
         ));
         steps.push(out(
             "card.md",

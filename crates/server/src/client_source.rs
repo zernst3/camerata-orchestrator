@@ -103,6 +103,8 @@ mod rescan_one_story_tests;
 #[cfg(test)]
 mod rescan_rules_tests;
 #[cfg(test)]
+mod rescan_statement_tests;
+#[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;

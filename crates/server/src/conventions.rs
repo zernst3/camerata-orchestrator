@@ -20,7 +20,8 @@ use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_END_LINE_CAPTURE, FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE,
-    FINDER_RULES_CAPTURE, FINDER_START_LINE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+    FINDER_RULES_CAPTURE, FINDER_RULE_BY_ITSELF_CAPTURE, FINDER_START_LINE_CAPTURE,
+    FINDER_UNSURE_WHY_CAPTURE,
 };
 use crate::onboard::Finding;
 

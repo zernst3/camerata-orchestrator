@@ -9081,7 +9081,11 @@ a mark would take it out of the count of that way (`tag_decides`). The checklist
 under every rule and says to leave it out for a place that is only done another way. A fault named for one
 rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
 The further places of the problem are marked one by one. The engine's row for the whole app goes only when the
-problems say it both as they are filed and as they would be without the statement (`run/statements.rs`).
+problems say it both as they are filed and as they would be without the statement (`run/statements.rs`,
+`conventions::row_for_the_app`). A rescan asks the same function about the rows it kept, so each problem
+that the statement moved or that is cited to several rules has the note `finder-rule-by-itself`: the rule
+that it would stand under without the statement. A problem cited to several rules without the note was
+saved before there was one, and the row for the whole app stays beside it.
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another

@@ -93,6 +93,14 @@ two it is (`onboard/one_way/wrong_ways.rs`):
   not, since a full inspection adds it after them.
 - **An earlier inspection from before such places had rows of their own** gets them with the first
   rescan. A row that was a difference in style is a fault then.
+- **A problem of the reviewer takes the place of the row for the whole app** only when it is about that
+  way, and only when it would stand under the rule by itself. The reviewer can say that a rule's text
+  names the very fault, and that statement can move a problem to the rule. Such a problem speaks for its
+  own places. A full inspection and a rescan ask one function (`conventions::row_for_the_app`), and the
+  problem carries a note with the rule that it would stand under without the statement. In an inspection
+  saved before the note existed, nobody can tell. **There the row for the whole app stays beside every
+  problem that is cited to several rules** (choice made: a row too many is better than a problem too few).
+  The next full inspection writes the note.
 
 A rule that only notes the way (`note_only`) keeps the words of such a rule. Nothing departs under it.
 A listed place that could not be checked is a question of its own and is not counted as checked.

@@ -146,16 +146,54 @@ pub(crate) fn give_way(rows: &mut [Finding], c: &RuleConvention) {
     }
 }
 
+/// `f` under the rule it would stand under if the agent had not said that a rule names its very fault.
+///
+/// A problem that is cited to several rules and has no note comes from an inspection that was saved
+/// before there was one. Nobody knows whether it stands where it does only by the statement, so it is
+/// taken as if: it is filed under another of its rules. Then the row for the whole app stays, which can
+/// be a row too many and never one too few. The next full inspection writes the note.
+fn without_the_statement(f: &Finding) -> Finding {
+    let mut f = f.clone();
+    let cited = f.captures.get(FINDER_RULES_CAPTURE);
+    let mut cited = cited.into_iter().flat_map(|c| c.split(',')).map(str::trim);
+    let note = f.captures.get(FINDER_RULE_BY_ITSELF_CAPTURE);
+    let by_itself = note
+        .map(String::as_str)
+        .or_else(|| cited.find(|r| !r.is_empty() && !same_rule(r, &f.rule_id)));
+    let Some(rule) = by_itself.filter(|r| !same_rule(r, &f.rule_id)) else {
+        return f;
+    };
+    f.rule_id = rule.to_string();
+    f.captures.remove(FINDER_NAMED_FAULT_CAPTURE);
+    f
+}
+
 /// The engine's `row` that speaks for the whole app because most of the code takes a wrong way, or
-/// `None` when the problems of the agent say it already. One that is filed under the rule does, when it
-/// is about this way: it tells of it or covers a place of it. One about another way of the rule says
-/// something else. The ones under other rules do only when they report every place of the way. In all
-/// other cases the row stays and names a place that none of them reports.
+/// `None` when the problems of the agent say it already.
+///
+/// It goes only when the problems say it as they are filed in the report, and would say it without the
+/// agent's statement that a rule names their fault too: a problem that only stands under a rule by the
+/// statement speaks there for its own places, and one that stands elsewhere by it speaks for nothing
+/// here. Else a rule that most of the code breaks has no row.
 pub(crate) fn row_for_the_app(
-    mut row: Finding,
+    row: Finding,
     c: &RuleConvention,
     rows: &[Finding],
 ) -> Option<Finding> {
+    let is_of_the_rule = |f: &&Finding| is_finder_row(f) && cites_rule(f, &c.rule_id);
+    let by_themselves: Vec<Finding> = rows
+        .iter()
+        .filter(is_of_the_rule)
+        .map(without_the_statement)
+        .collect();
+    row_beside(row.clone(), c, &by_themselves).or_else(|| row_beside(row, c, rows))
+}
+
+/// [`row_for_the_app`] beside `rows` as they are. A problem that is filed under the rule says it, when it
+/// is about this way: it tells of it or covers a place of it. One about another way of the rule says
+/// something else. The ones under other rules do only when they report every place of the way. In all
+/// other cases the row stays and names a place that none of them reports.
+fn row_beside(mut row: Finding, c: &RuleConvention, rows: &[Finding]) -> Option<Finding> {
     let citing: Vec<&Finding> = rows
         .iter()
         .filter(|r| {
