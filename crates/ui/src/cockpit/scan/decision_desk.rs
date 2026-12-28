@@ -73,6 +73,33 @@ impl DecisionDesks {
             .or_insert_with(|| DecisionDesk::new(folder, project_id))
             .clone()
     }
+
+    /// The desk of `project_id` for an export with no results on the screen, and what its next read
+    /// starts from: after a restart the desk has not seen yet what waits in the saved draft. `None`
+    /// when nobody can say what waits.
+    pub(super) async fn off_screen(
+        &self,
+        folder: &AppFolder,
+        project_id: &str,
+        toasts: Signal<Vec<crate::toast::Toast>>,
+    ) -> Option<(DecisionDesk, DraftQueue)> {
+        let desk = self.of(folder, project_id);
+        if desk.queue.was_read() {
+            return Some((desk, DraftQueue::default()));
+        }
+        let waiting = match load_onboarding_draft(&desk.folder).await {
+            Ok(draft) => draft.map(|d| d.waiting()).unwrap_or_default(),
+            Err(e) if e.kind == DraftLoadKind::NotRead => return None,
+            // As on the results screen: it is said, the draft stays as it is, and the store counts.
+            Err(e) => {
+                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, e.message);
+                DraftQueue::default()
+            }
+        };
+        // The server gives the draft of the project that is open, whichever that is by now.
+        let open = open_project_id(&desk.folder).await;
+        (open.as_deref() == Some(project_id)).then_some((desk, waiting))
+    }
 }
 
 /// The desk of the project on screen, once it is known.

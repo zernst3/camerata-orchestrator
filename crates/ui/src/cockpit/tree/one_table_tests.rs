@@ -738,6 +738,48 @@ async fn in_an_order_without_groups_no_group_can_be_decided() {
 /// known whether it was done and has the table read again.
 #[tokio::test(flavor = "current_thread")]
 async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered() {
+    let (mut on, rows) = with_an_apply_offer().await;
+    on.page.click(super::OFFER_APPLY_KEPT_ID);
+    let html = on
+        .page
+        .until("the names", |h| h.contains("tree-kept-names"))
+        .await;
+    let offer = &html[html.find("tree-kept-offer").expect("the offer")..];
+    let offer = &offer[..offer.find("review-lane-body").unwrap_or(offer.len())];
+    let named = format!("{} at {}:{}", rows[0].rule_id, rows[0].path, rows[0].line);
+    assert!(offer.contains(&named), "{named}: {offer}");
+
+    let read = on.kept(|k| *k.reads.peek());
+    on.writes.away.set(true);
+    on.page.click(super::OFFER_APPLY_NAMED_ID);
+    on.said_unknown_and_read_again(read).await;
+}
+
+/// Third look at #1713, Later 3. The server refuses **Apply to them too** because a row became more
+/// severe since. The reviewer is told, and the table is read again: it would go on showing the old
+/// severity, and the same press would be refused for ever.
+#[tokio::test(flavor = "current_thread")]
+async fn after_a_refused_apply_to_them_too_the_table_is_read_again() {
+    use camerata_api_types::decisions::{is_members_changed, MEMBERS_CHANGED_FRAGMENT};
+    let (mut on, _) = with_an_apply_offer().await;
+    let refusal =
+        format!("How severe a row is {MEMBERS_CHANGED_FRAGMENT}: src/a.rs:4 is high now.");
+    assert!(is_members_changed(&refusal));
+    *on.writes.refuse.borrow_mut() = Some(refusal.clone());
+    let read = on.kept(|k| *k.reads.peek());
+    on.page.click(super::OFFER_APPLY_KEPT_ID);
+    on.page
+        .until("the names", |h| h.contains("tree-kept-names"))
+        .await;
+    on.page.click(super::OFFER_APPLY_NAMED_ID);
+    on.page.pump(100).await;
+    assert!(on.toasts().contains(&refusal), "{}", on.toasts());
+    on.read_again_after(read).await;
+}
+
+/// A group decision is stored, and the bar offers to replace the reviewer's own decision on a
+/// critical row of the group. With the major rows of the group.
+async fn with_an_apply_offer() -> (Page, Vec<SiteRow>) {
     let (mut data, node, rows) = group_with_major_rows();
     let own = data.rows.iter().find_map(|r| r.decision.clone());
     let mut own = own.expect("a decided row");
@@ -765,20 +807,7 @@ async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered
     on.page
         .until("the offer", |h| h.contains("tree-kept-offer"))
         .await;
-    on.page.click(super::OFFER_APPLY_KEPT_ID);
-    let html = on
-        .page
-        .until("the names", |h| h.contains("tree-kept-names"))
-        .await;
-    let offer = &html[html.find("tree-kept-offer").expect("the offer")..];
-    let offer = &offer[..offer.find("review-lane-body").unwrap_or(offer.len())];
-    let named = format!("{} at {}:{}", rows[0].rule_id, rows[0].path, rows[0].line);
-    assert!(offer.contains(&named), "{named}: {offer}");
-
-    let read = on.kept(|k| *k.reads.peek());
-    on.writes.away.set(true);
-    on.page.click(super::OFFER_APPLY_NAMED_ID);
-    on.said_unknown_and_read_again(read).await;
+    (on, rows)
 }
 
 impl Page {
@@ -790,6 +819,10 @@ impl Page {
             "{}",
             self.toasts()
         );
+        self.read_again_after(read).await;
+    }
+
+    async fn read_again_after(&mut self, read: u32) {
         for _ in 0..100 {
             if self.kept(|k| *k.reads.peek()) > read {
                 return;

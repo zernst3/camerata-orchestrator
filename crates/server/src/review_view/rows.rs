@@ -100,6 +100,7 @@ impl<'a> ReviewComposer<'a> {
             held: self.hold_of(key).is_some(),
             decision: decision.map_or(String::new(), |d| d.decision_id.clone()),
             stale: stale.map_or(String::new(), |d| d.decision_id.clone()),
+            severity: self.row(key).map_or(String::new(), |f| f.severity.clone()),
         }
     }
 

@@ -895,6 +895,19 @@ pub(in crate::cockpit) struct OnboardingDraft {
     pub review_log: camerata_ui_core::review_timer::SavedReviewLog,
 }
 
+impl OnboardingDraft {
+    /// What it keeps of the decisions on their way to the store.
+    pub(super) fn waiting(&self) -> camerata_ui_core::decisions::DraftQueue {
+        camerata_ui_core::decisions::DraftQueue {
+            pending: self.dispositions.clone(),
+            last_known: self.last_known.clone(),
+            stamps: self.pending_stamps.clone(),
+            unanswered: self.unanswered.clone(),
+            asks: self.waiting_asks.clone(),
+        }
+    }
+}
+
 /// Why the saved onboarding draft could not be loaded, in words for the operator.
 #[derive(Debug, Clone)]
 pub(in crate::cockpit) struct DraftLoadError {
