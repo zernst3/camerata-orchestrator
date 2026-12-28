@@ -299,7 +299,7 @@ replaced; disregard it for current code.
 
 ## Switched-off parts (feature flags)
 
-`camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
+`camerata_api_types::features::Feature` names the parts with a switch. All are off by default but the comparison of an app with its server (`Feature::is_on_by_default`). `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>` only, where the exact value `true` means on and any other value means off: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
 
 Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
 
@@ -8022,7 +8022,23 @@ never loaded. How that holds depends on the transport.
     attempt. Before it, the operator's stop and the spend limit are asked. The cost of both attempts
     counts. The run's record names the discarded attempt and why, and when the second attempt fails
     as well, or is not allowed, so does the failure report. The API transport needs none of this: its
-    room answers such a path with "no such file" and the run goes on.
+    room answers such a path with "no such file" and the run goes on. On both transports a piece and
+    the joints call get the same second attempt for another reason: an output file (a problems file,
+    or the joints call's answers to the leads) that cannot be read, and again after the one repair
+    turn, or no problems file at all. The second attempt then replaces the first when it ends as a
+    reviewed part: with no failure of its own, apart from files the room cannot serve, which every
+    attempt has. It also replaces the first when more problems can be read of it, whatever it ended
+    with (a rule with no answer, its turn limit): its own failures stay, so the part is still a failed
+    piece and the run incomplete. Only an attempt that left its room never replaces the first. Else,
+    and when it cannot start or the stop or the limit does not allow it, the first attempt stays a
+    failed piece with the problems that could be read, and the failure report says what became of the
+    second one and how many problems it had named. A part gets one second attempt altogether, whichever of the two
+    reasons came first. A stored joints call with no problems file, which an earlier version took as
+    complete, is asked again on a resume.
+    Open points: the clone judge and the comparison of an app with its server have no such attempt
+    for replies that cannot be read. A batch of the judge that cannot be read, and again after its one
+    repair call, is a disclosed failure that makes the run incomplete. The questions of the comparison
+    stay open and say why.
 
 ### Secret redaction before the model sees code
 
@@ -8333,12 +8349,37 @@ keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are
 The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
 `agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
 
-### The app compared with its server (off by default, #1776)
+### The app compared with its server (#1776)
 
-Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
-started with (`ModelsRecord::compare_app_and_server`). Design:
+A part of every inspection with the agent finder. `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false` switches
+it off. A run keeps the setting it started with (`ModelsRecord::compare_app_and_server`), and a run saved
+before the setting was recorded resumes without it. The saved record says "on" only when something was compared: a
+run that found nothing to compare holds `app_and_server_nothing_to_compare` instead, and its resume looks again
+(`RunStore::note_app_and_server_compared`). `camerata prove-rule` and `camerata repeatability` leave
+it out. Design:
 `docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
 what it shares with the app and its database in `crates/server/src/two_ends/`, the saved format in `crates/api-types/src/app_server.rs`.
+
+**Only where both ends are there.** Before the first repository is reviewed, `signs.rs` reads the code of
+all of them for a call of an app and for a server that answers one. Without both, no list is asked for and
+nothing is compared: the run costs what it does with the comparison off. The rule then never reads as clean:
+`stage::note_nothing_to_compare` notes `NOTHING_TO_COMPARE` on its ledger entries, so the report and the
+client's package say why, and nothing is held for it. The operator reads the same line.
+
+The signs say "no server" only on proof, because one too many costs a list and one too few leaves an app
+uncompared (`signs/patterns.rs` holds how servers and calls are written):
+
+* Code in a language of servers (Go, Java, Python, PHP, Ruby, Rust, C#, Scala) counts as one, whatever its
+  framework, unless `cannot_answer` shows that it is none: it holds only comments and imports, it is part of an
+  app with a screen (Android, Unity, Tauri), or it is a script, a test or a migration without a sign of a server.
+* JavaScript, TypeScript, Kotlin, Swift and Dart need a sign, because they are the languages of apps: a call of
+  a framework, a folder that a host runs as a server (`pages/api/`, `netlify/functions/`), a server package in
+  `package.json`, `serverless.yml`.
+* A file that is left out and may hold a server counts too (`not_listed::may_hold_a_server`): one that is
+  generated, too large or with too long a line is opened by code, and one that is excluded by agreement or that
+  nobody can open counts by its type. A submodule that was not fetched counts.
+
+The estimates ask the same question (`Compares::for_code`, `RepoScanFacts::left_out_may_answer`).
 
 **The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
@@ -8396,8 +8437,7 @@ server that changes or ignores it by itself (ASP.NET Core, Go).
 converter would explain them all. What the app sends and what it reads are two kinds (`Ends::kind`), and
 two servers never share a row (`Ends::other_end`). The row lists every call on a line of its own with its
 names in both spellings and both places (`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest
-severity of them, and says once which calls have a server that was worked out. Each stays a difference of its
-own in the saved comparison.
+severity of them. Each stays a difference of its own in the saved comparison.
 
 **A decision about such a row covers its calls and no other.** `Finding::all_calls` holds the app's other
 end with the kind, every call, and a fingerprint of all calls without their lines. These stand for the path
@@ -8420,10 +8460,30 @@ list says and that code agrees, the list was wrong (`SecondLook::agree`). Everyt
 confirmed": it is kept whole in `SecondLook::not_confirmed`, with its kind, its place on the server and why
 (`review::reasons`: the reviewer can't tell, no usable answer, the call failed), and never counts among the
 calls that could not be compared. The answers are stored under `finder_app-server`, so a resume replays them,
-and a call that fails is a failed part of the run.
+and a call that fails is a failed part of the run. The key of a call that failed is kept too (`<key>#failed`). When
+the same questions fail again on a resume (a refusal, an answer of no use), no resume helps, so the call is given up
+(`Looked::GivenUp`): its differences stay "not confirmed", the rule stays open with that reason
+(`two_ends::given_up`) and no part is missing, so the export is not held. A stop at the spend limit, an
+outage, a rate limit and a refused key are never given up, because a resume finishes them. The comparison with
+the database works the same way.
+
+**A server that the lists miss.** A call to a server that no list holds (`reasons::NO_SERVER`) leaves nothing
+open only when no list has a gap and code sees no server either: the map of `client_server` holds no address and no file
+shows one. Otherwise it stays open as `NO_ADDRESS_LISTED`. A run that compared no call says so on the rule.
 
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
-code that names both places and takes no side. One missing address that several calls use is one problem
+code that names both places and takes no side. A name that the other side has at another level (`items` and
+`data.items`) comes with its place (`Difference::other_level`). `fields::whole_moved` says whether the
+whole answer or request moved, and only then does `rows/level.rs` say that one of the two sides has to change
+its level and name the place in the fix. That takes one place for each name, the same shift for all, and no name of the
+call at its own level on the other side. The part around the names must be a known wrapper (`data`, `result`,
+`payload`, `body`), or hold everything the other side has and at least two names, all that are asked for, and not be
+a list's name. Anything else may be another record's field (`customer.id` is not the order's `id`): the
+row says that the name is not there at that level, gives the like-named field as a hint and asks for one real answer
+first, and the fix never names that field. The fix
+of a wrong method names the one method that does the work of the call (`methods.rs`), or says that none does.
+That a server was worked out from the other calls is no part of the text: the operator has it in the saved
+comparison (`Difference::worked_out_from`). One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
 counts it. A confirmed difference always keeps a row of its own. When the reviewer says that a row of the
 inspection reports the same thing (`covered_by`), or one stands at the same place (`rows/about.rs`), both
@@ -8433,7 +8493,8 @@ is in `second_look.already_reported`.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
-never as clean. That is no failed part: it does not make the run incomplete and does not hold the
+never as clean. A call to a server that is not part of the inspection is counted and leaves nothing open,
+as long as every list is whole. What stays open is no failed part: it does not make the run incomplete and does not hold the
 release. The operator gets a line with the counts and one for each difference that has no row of its
 own ("agrees", reported by another row, or "differs, not confirmed", with place and reason), as notes
 of the run. The message in
@@ -9502,8 +9563,10 @@ The reply tolerances (`reply_object`, `Stage2Reply::parse`):
 * A reply that leaves `rank` out of an escalation is read, not refused: the rank only orders one
   group's escalations. The tree sorts an unranked escalation after the ranked ones and keeps the
   engine's order among them, and the ledger says so.
-* `why_business` and `why_technical` are optional: missing, null, blank or not a string reads as
-  empty, never as a failed reply. A withheld why raises a reviewer flag on the node.
+* `why_business` and `why_technical` are optional: missing, null or blank reads as empty, never as a
+  failed reply. A value that is no text cannot be read: the reply is asked for again, and from the
+  second reply on the rule group counts without that text, which the note and the flag of a reply read
+  in part say. A withheld why raises a reviewer flag on the node.
 * Every client facing text field is redacted on the way in (the release gate's own detector) and
   rewritten for the client (no em dash, en dash or multiplication sign).
 
@@ -9523,9 +9586,14 @@ does not cost a whole inspection (`ChunkItems` in `group_review.rs`, `StageItems
    and the number of sites. An escalation or a disagreement that cannot be read still turns the reply
    down, because dropping it would take a site the architect must look at out of the queue unseen. So
    does a rule group or an outlier that cannot be read and may be one of those in the wrong list
-   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose). The note
-   holds at most 400 characters of what could not be read, with keys blanked, and the rule's node gets
-   the flag `read_in_part:<sites kept>`, which the app and the workbook show in words.
+   (`may_be_a_judgement`: a field only they have, or an escalation reason outside the prose. Some of
+   the reasons are ordinary words, such as `injection`, so in a sentence only a name written as one
+   counts: `data_loss`. In the field that holds the reason, a name that a sign sets off counts too:
+   `injection: user input reaches the query`. File paths and rule ids do not count. A note that says
+   `escalate` or `disagree` and names a reason does). The note holds at most 400 characters of what could not be read, with keys
+   blanked, and the rule's node gets the flag `read_in_part:<sites kept>[:<places>]`, which the app and
+   the workbook show in words. The places are those an item that was left out names with a readable
+   `index`, at most five, and `and <n> others` counts the rest, also the remarks that name no place.
 2. The last try is the first request again with the form at its end and no word of the refused replies. A
    reply cut off twice gets no last try. The rule-level summary call has the same two further tries.
 
@@ -9573,20 +9641,19 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
   components in the table's place, one at a time. A convention that has exceptions is a row of
   Conventions and its exceptions are rows of the Queue, so the numbers of the buttons can add up to
   more than the findings.
-* **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) revokes the
-  records that decide the row one after another, because taking one back brings the one before it
-  back into force. Nothing is deleted.
+* **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) sends one
+  request that takes back everything on the row (`whole_row` in `RevokeReq`,
+  `DecisionStore::revoke_row`). It names the decision the row showed. When another one is there by
+  now, nothing is taken back and the screen says so.
 * **No answer, and a refusal.** `ReviewSourceError::unanswered` tells them apart. A failure of the
-  server that gives its reason leaves nothing unknown (`outcome_unknown`): the reason is shown. A row decision with
+  server that gives its reason leaves nothing unknown (`outcome_unknown`): the reason is shown. A decision with
   no answer waits in the queue and is sent again; the store answers the same decision sent twice
-  with the record that is there. A refusal is said and nothing is kept. A row decision names the
-  record the row showed (`seen_decision`), so the store refuses one that would replace a newer
-  decision. A group decision with no answer is not queued: its plan may be out of date by then. Its
-  prompt stays open and the table is read again when the server answers. The same goes for a text of
-  a group, and for its Undo, **Take the group decision back** and **Apply to them too**, which have
-  no prompt and say it in a message. Every write of `HttpReviewSource` gives up after `ANSWER_LIMIT`
-  (60 seconds), so a server that hangs cannot hold every export back. A refused Undo has its own
-  words (`decisions::undo_refused`): there is a decision in the store, and it counts.
+  with the record that is there. A refusal is said and nothing is kept. That goes for a row, a group, a
+  Fix, a merge, a restore, an undo and "Apply to them too" alike (see "No decision is lost").
+  A text of a group is not kept: its prompt stays open and the table is read again when the server
+  answers. Every write of `HttpReviewSource` gives up after `ANSWER_LIMIT` (60 seconds), so a server
+  that hangs cannot hold every export back. A refused Undo has its own words
+  (`decisions::undo_refused`): there is a decision in the store, and it counts.
 * **Keys after a click on a row.** chorale's element has the keyboard then and stops every key. A
   capture listener hands the page's keys to the region first (`keys::heard_keys`: the table's
   commands, and every letter and digit for the buttons, `S` and the letter after `E`).
@@ -10073,10 +10140,10 @@ A moved row shows a decision of its old key as stale (`apply_to` in
 earlier decision was retired silently. The server now writes the link on every decision that lands
 on a row with a stale decision waiting:
 
-- `decide` in `crates/server/src/decisions/routes.rs` works out the pending stale decisions of the
-  latest run (`pending_stale` in `crates/server/src/decisions/stale.rs`: `apply_to` over the
-  reviewed report's tree and records with the moved links, key to the stale record's id) before
-  it records. A site decision stores `replaces: <stale id>`
+- `decide` in `crates/server/src/decisions/routes.rs` asks which rows of the latest run moved from
+  where (`moved_onto` in `crates/server/src/kept_review.rs`, a `Moves`) before it records, and the
+  store asks what waits there under the lock it writes with (`Moves::waiting`, `Moves::check_row` in
+  `decisions/seen.rs`). A site decision stores `replaces: <stale id>`
   (`DecisionStore::record_site` refuses an id that names no live record). A group or Fix decision
   stores it on each per-site record it writes (`record_node_replacing`). The reply's `replaced`
   counts the records that replace one (0 or 1 for a site, up to `inherited_count` for a group).
@@ -10084,7 +10151,8 @@ on a row with a stale decision waiting:
   `decision_request` (`crates/ui-core/src/edits.rs`). It is a cross-check, not the source: the
   server records its own answer, and when the request names a stale decision that is no longer the
   one waiting on the row it refuses with 409 `replaces_changed` and records nothing (fail closed).
-  A request that names none is recorded with the server's link. The code and its words are
+  A request that names none is refused too while one waits: its screen did not show it (#1713). A
+  group names them in its `seen_members`. The code and its words are
   `REPLACES_CHANGED_CODE` and `REPLACES_CHANGED_MESSAGE` in `crates/api-types/src/decisions.rs`;
   `refusal_message` (`crates/ui/src/review_io.rs`) answers the shared words for that code.
 - On that refusal the lane reads its rows again (`read_again_after` in
@@ -10094,14 +10162,14 @@ on a row with a stale decision waiting:
   callback. Without it the row kept its out-of-date stale decision and every later press sent the
   same `replaces` and was refused again. Any other refusal leaves the rows as they are.
 - The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
-  decision with the same link from `pending_stale`, so no route that writes a site decision
+  decision with the same link, asked in the same way, so no route that writes a site decision
   retires a stale one silently.
 - One stale list (#1012). The review screens (the row's `stale_decision` and the shell's counts),
-  the standings of `GET /decisions` and `pending_stale` all read it from
+  the standings of `GET /decisions` and the links of a write all rest on
   `crates/server/src/decisions/stale.rs`: the links from `moved_between` (the runs of the live
   decisions and the live edits, `earlier_runs`; the kept review holds them once and passes the same
   links to the composer), the tree and records from the reviewed report, and `apply_to` over them
-  (`standings_over`). A site decision asks the same rule of its one row (`stale_waiting_on` in
+  (`standings_over`). A site decision asks the same rule of its one row (`moved_onto` in
   `kept_review.rs`, #1103). The routes used to build their links from the decisions' runs alone, so
   a run history where the two differed (a decision with no run of its own and an edit on a run
   that links the move) showed a stale decision on the screen that the route did not know: every
@@ -10142,6 +10210,84 @@ Confirm all 3 on a rule header, two rows replace one, the undo bar says so),
 `crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
 
+### No decision is lost (#1713, #1805)
+
+Two windows can be open on one project, and a request can arrive late or twice. The rule has two
+halves.
+
+**The server never puts a decision over one its sender has not seen.** Every request that changes
+what stands on a row says what its screen showed there, and the store compares that inside the same
+locked write (`crates/server/src/decisions/seen.rs`), so the order of two requests does not matter.
+
+| Request | What it names |
+|---|---|
+| a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none |
+| a group, a Fix, a severity batch, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
+| an undo | the ids it takes back. What was decided on their rows since stays, and the answer lists it (`decided_since`) |
+| Move to Unresolved | the decision the row showed, with `whole_row` |
+| Apply to them too | `seen`: each kept row with its decision and the severity the screen showed |
+| a ruling on a rule's standard | `seen_ruling`: the id of the ruling in force, none for none |
+
+A request that does not match is refused as a whole with 409 (`decision_changed`, `replaces_changed`,
+`ruling_changed`) and writes nothing. The message names the rows and what they are now
+(`decision_changed_words` in `crates/api-types/src/decisions.rs`), the screen reads them again and
+the reviewer can decide again. A row whose hold went away because it was ruled on elsewhere is named
+in the same way. The same decision sent twice (same state, reason and `decided_at`) is answered with
+the record that is there. One that was taken back since is not stored again: the answer is 409
+`already_taken_back`. Decided again by the reviewer it has a moment of its own and stands; the app
+gives the same decision made again within one second the next second (`decision_queue::Moments`).
+
+A row that moved between two inspections has an earlier and a later self. The routes work out which
+rows are linked, and the store asks what is on them inside the write. The links depend on the
+inspections that hold a live decision, so a write whose links are older than the decisions is not
+made (`decided_meanwhile`) and the route links again, up to eight times.
+
+**A decision that cannot be saved stays.** All writes of the review go through one queue
+(`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
+`decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every
+few seconds and holds the export. It is also in the saved draft (`waiting_asks`), so it is there after a
+restart when the server could still save the draft. What the
+server refuses is said with its reason, and so is one that gave way to a newer decision. An undo of
+a decision that still waits takes it out of the queue.
+
+A refused request stays until the reviewer decides, and never for good. Its line
+(`DecisionQueue::not_taken`, `NotTakenLines` in `cockpit/scan/decision_desk.rs`) has a button that
+takes it back (`DecisionQueue::take_back`): the rows show what the store holds, take the next
+decision, and an export is told of nothing. A request the server failed at (500) may be stored all the
+same. A decision is then looked for before it counts as taken back; an undo and an apply have no
+button and are sent again. An apply whose group decision is not in force any more is over by itself
+and says so (`asks_ended`).
+
+A decision that waited keeps the time it was made at, and **Apply to them too** says when it was asked
+for (`ApplyKeptReq.decided_at`). The release gate compares that time with the moment a row was raised
+to high or critical (`report_export/overlay/raised.rs`), so a request that arrives after the raise
+does not count for that row. It also says how severe the screen showed each row (`KeptRow.severity`). A
+row that is high or critical now and was less severe there is refused with 409 `members_changed`,
+as it is for a group decision, and nothing is written. The button that takes a line back asks the same guard as the deciding
+keys (`cockpit/decide_guard.rs`): the next line moves up under it, and a double press must not take
+that one back too.
+
+A request that was taken back while nobody knew what became of it may still arrive. It stays in the
+draft with `looked_for`, shows nowhere, holds nothing, and is looked for at every read of the store.
+If its record appears, that is taken back too. The same goes for a decision whose last try was
+refused before it was taken back: an earlier try of it got no answer.
+
+An export of the package reads the store first (`AuditReportExportPanel` in `cockpit/scan/exports.rs`),
+so a decision that was taken back and arrived since the last read is taken back before the package is
+made. When the store cannot be read, nothing is exported and the panel says so
+(`export_panel::DECISIONS_NOT_READ`). A request that arrives in the moment between that read and the
+package is still in it: the server cannot know that it was taken back.
+
+Known limit: `apply-to-kept` has no body limit of its own, so the server's 2 MB hold for it. A group
+decision with some 10,000 kept rows is over that. The request is refused with no words of the
+server's own and nothing is applied.
+
+Tests: `crates/server/tests/no_decision_lost_e2e.rs` (the routes, with a restart, a rescan and
+several requests at one moment), `crates/server/src/decisions/seen_tests.rs`,
+`crates/ui-core/src/decision_queue/tests/taken_back.rs`,
+`crates/ui/src/cockpit/scan/decision_store_agreement_tests/whole.rs` (the mounted screen) and the
+click-throughs in `crates/ui/tests/clickthrough/no_decision_lost.rs`.
+
 ### The kept review: one build for every read (#1172)
 
 `crates/server/src/kept_review.rs` keeps the review of an inspection in memory between requests: the
@@ -10181,7 +10327,7 @@ decision. The rule snapshot's bytes are read and compared on every read and deco
 (`rule_snapshot::decode_shared`); a refusal is never kept.
 
 A site decision does not work the reviewed report out (#1103). It asks which stale decision waits
-on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
+on its row (`kept_review::moved_onto`): a row that did not move has none, which the moved links
 alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
 what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
 rulings on a standard and every decision in force that is not Confirmed or Tech debt. Some of these
@@ -12075,10 +12221,18 @@ name alone: no model reads the rule's text for it, so the check of step 2 does n
 
 **Step 2, the rule fit judge** (`rule_fit::judge`, stage `rule-fit`). For each id the engine did not
 settle, a model is shown the id, its category, up to 3 of its findings (headline 200 characters,
-explanation 400) and a **shortlist** of at most 8 library rules (`shortlist`: the allowed rules that
-share at least one word with the id or those headlines, most shared words first, then the rules of
-the rows' own category; each with its id, title and summary. The category only orders the list: it
-is worked out from a rule's id alone, too coarse to keep a rule from a judge who reads the rule). An id whose shortlist is empty is recorded as no fit by the engine and no call
+explanation 400) and a **shortlist** of 8 library rules or fewer (`shortlist.rs`: the allowed rules whose
+words fit the id and those headlines best, then the rules of the rows' own category; each with its id,
+title and summary. The category only orders the list: it is worked out from a rule's id alone, too coarse
+to keep a rule from a judge who reads the rule). The words are those of the rule's whole text and of the
+names it had before rules were merged: a title says how it should be, a finding says what is wrong, and
+the two often share no word. A word few rules use counts more, and the length of a rule's text counts a little
+against it, because a long text shares a chance word with every finding. A rule that a sample finding names has a place
+on the list. `ARCH-APP-SERVER-AGREE-1` has a ninth place where the inspection checks it, because such a fault is
+told in the app's own words; it has none in an inspection that found no app and server to compare. The rules
+listed for an id are part of the key of a stored answer (`Asked::key`), so "no rule fits" is asked again when the
+list changed. An answer an older build stored without its list still counts when it chose a rule. `crates/cli/tests/rule_fit_list.rs` measures on the made-up cases of
+`camerata prove-rule` which rules the judge is not shown for their own faults. An id whose shortlist is empty is recorded as no fit by the engine and no call
 is made for it. The judge answers, for each id, one of the listed rule ids or `null`, with one
 sentence. That answer is only a **proposal**: it was made from a title and a summary, and only a
 rule's full text says what the rule does not call a fault. Its prompt says a rule that is only related, about the same technology, or the closest of

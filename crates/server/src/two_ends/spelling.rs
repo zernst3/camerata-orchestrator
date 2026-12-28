@@ -61,8 +61,6 @@ pub struct Spelled {
     pub names: String,
     /// The place of the other end, or nothing when no file has it.
     pub there: String,
-    /// Whether the code does not show which other end the call goes to, and it was worked out.
-    pub worked_out: bool,
 }
 
 impl Spelled {
@@ -202,31 +200,12 @@ pub fn in_one_row(all: &[Spelled], step: &Step, kind: &str, held: &str, check: &
         1 => "1 place".to_string(),
         n => format!("{n} places"),
     };
-    let worked_out = all.iter().filter(|one| one.worked_out).count();
-    let (mark, worked_out) = match worked_out {
-        0 => ("", String::new()),
-        n => {
-            let (mark, calls) = match n == all.len() {
-                true => (
-                    "",
-                    "The code does not show which server answers these calls.",
-                ),
-                false => (
-                    " *",
-                    "* The code does not show which server answers this call.",
-                ),
-            };
-            let how = "That it is this one was worked out from the other calls of the app.";
-            (mark, format!("{calls} {how}\n"))
-        }
-    };
     let more = by_place.len().saturating_sub(MOST_LISTED);
     let listed = by_place.iter().take(MOST_LISTED);
     let mut listed: String = listed
         .map(|(one, names)| {
-            let mark = if one.worked_out { mark } else { "" };
             let names = names.join(", ");
-            format!("- {}, line {}: {names}{mark}\n", one.call, one.line)
+            format!("- {}, line {}: {names}\n", one.call, one.line)
         })
         .collect();
     if more > 0 {
@@ -236,7 +215,7 @@ pub fn in_one_row(all: &[Spelled], step: &Step, kind: &str, held: &str, check: &
     }
     let (with, cause) = (step.with, step.one_cause);
     format!(
-        "The app and {with} write the names of {kind} in two ways, in {count}:\n{listed}{worked_out}\
+        "The app and {with} write the names of {kind} in two ways, in {count}:\n{listed}\
          Only the spelling differs, and something on the way may change it. {cause} {held} {check} A \
          request that does not go the same way needs a look of its own."
     )

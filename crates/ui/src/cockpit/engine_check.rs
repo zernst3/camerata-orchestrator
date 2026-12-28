@@ -692,6 +692,10 @@ pub(crate) enum Then {
     Asked(usize),
 }
 
+/// Said when the server did not answer a correction: the decision is kept, its verdict is not.
+pub(crate) const CORRECTION_WAITS: &str = "The server does not answer. Your correction is kept \
+    and is stored as soon as it does. Commit it again then, so that this card is answered too.";
+
 /// Store the No a half-made correction stands for, with no correction: the row is held from the
 /// client export until it is corrected. Returns the words of a refusal.
 pub(crate) async fn store_pending_no(
@@ -709,19 +713,36 @@ pub(crate) async fn store_pending_no(
 /// Commit a correction: post the decision or the edit, then the verdict that names it. A
 /// refusal of the correction stops before the verdict, so a No is never stored claiming a
 /// correction that was not made.
+///
+/// `sent` keeps the decision between two tries. When the decision was stored and the verdict was
+/// not, the second try sends the same decision again and the server answers the record it has; made
+/// anew it would be refused, as a decision over the reviewer's own first one (#1713).
 pub(crate) async fn commit_correction(
     writes: &dyn camerata_ui::review_io::ReviewWrites,
     correction: &Correction,
     card: &EngineCheckCard,
     run_id: &str,
+    sent: &std::cell::RefCell<Option<camerata_ui_core::engine_check::CorrectionRequest>>,
 ) -> Result<(), String> {
-    let request = correction_request(correction, card, run_id)?;
+    let request = camerata_ui_core::engine_check::same_correction(
+        correction_request(correction, card, run_id)?,
+        sent.borrow().as_ref(),
+        &camerata_ui::review_io::now(),
+    );
+    *sent.borrow_mut() = Some(request.clone());
+    // One that was taken back since is not recorded again: the next Commit is a new decision.
+    let refused = |e: camerata_ui::review_source::ReviewSourceError| {
+        if e.message == camerata_api_types::decisions::TAKEN_BACK_BEFORE_MESSAGE {
+            sent.take();
+        }
+        e.message
+    };
     let id = match &request {
         camerata_ui_core::engine_check::CorrectionRequest::Decision(d) => {
             writes
                 .post_decision(d.clone())
                 .await
-                .map_err(|e| e.message)?
+                .map_err(refused)?
                 .decision
                 .id
         }
@@ -734,6 +755,10 @@ pub(crate) async fn commit_correction(
                 .id
         }
     };
+    // It waits for the server, so there is no record yet that the verdict could name.
+    if camerata_ui_core::decision_queue::waiting_key(&id).is_some() {
+        return Err(CORRECTION_WAITS.to_string());
+    }
     writes
         .post_engine_verdict(
             &card.site.site_key,
@@ -1130,6 +1155,7 @@ pub(crate) fn EngineHost() -> Element {
         }
     });
 
+    let sent = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None)));
     let commit = use_callback({
         let api = api;
         move |()| {
@@ -1146,9 +1172,10 @@ pub(crate) fn EngineHost() -> Element {
                 s.error = None;
             }
             let corrected = card.clone();
+            let sent = sent.clone();
             write_card(
                 &card,
-                async move { commit_correction(&*writes, &correction, &corrected, &run).await },
+                async move { commit_correction(&*writes, &correction, &corrected, &run, &sent).await },
                 move |stored| match stored {
                     Ok(()) => {
                         {

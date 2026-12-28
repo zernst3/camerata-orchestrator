@@ -546,7 +546,7 @@ fn revoked_node_decision_reverts_every_inherited_record() {
     // A second revoke is refused and changes nothing.
     assert!(matches!(
         store.revoke("p", &record.id, "later").unwrap_err(),
-        DecisionStoreError::AlreadyRevoked(_)
+        DecisionStoreError::AlreadyTakenBack(_)
     ));
 }
 
@@ -593,7 +593,11 @@ fn undoing_one_site_of_a_group_decision_revokes_only_its_record_and_a_site_rulin
     let own = store
         .record_site(
             "p",
-            &site_req(&b, DecisionState::Ignored, "this one is dead code"),
+            &over(
+                &store,
+                "p",
+                site_req(&b, DecisionState::Ignored, "this one is dead code"),
+            ),
             ctx("insp-1"),
         )
         .unwrap();
@@ -929,6 +933,16 @@ fn the_export_uses_the_store_and_the_request_only_while_the_store_is_empty() {
     assert_eq!(e.map.len(), 1);
 }
 
+/// `req` from a screen that shows what `store` holds on the row.
+pub(super) fn over(store: &DecisionStore, project_id: &str, req: NewDecisionReq) -> NewDecisionReq {
+    let stored = store.list(project_id);
+    let shown = latest_on_row(&stored, &req.key).map(|d| d.id.clone());
+    NewDecisionReq {
+        seen_decision: Some(shown.unwrap_or_default()),
+        ..req
+    }
+}
+
 #[test]
 fn a_tech_debt_decision_needs_no_reason_but_ignore_and_false_positive_do() {
     let store = DecisionStore::new();
@@ -939,7 +953,8 @@ fn a_tech_debt_decision_needs_no_reason_but_ignore_and_false_positive_do() {
         (DecisionState::Ignored, false),
         (DecisionState::FalsePositive, false),
     ] {
-        let r = store.record_site("p", &site_req("k", state.clone(), ""), ctx("i"));
+        let req = over(&store, "p", site_req("k", state.clone(), ""));
+        let r = store.record_site("p", &req, ctx("i"));
         assert_eq!(r.is_ok(), ok, "{state:?}");
     }
 }
@@ -1005,6 +1020,11 @@ pub(super) async fn with_seen_members(
             seen.push(serde_json::json!({
                 "key": row["site_key"].as_str().unwrap(),
                 "held": !row["held"].is_null(),
+                "decision": row["decision"]["id"].as_str().unwrap_or_default(),
+                "stale": match row["decision"].is_null() {
+                    true => row["stale_decision"]["id"].as_str().unwrap_or_default(),
+                    false => "",
+                },
             }));
         }
         match page["next_cursor"].as_str() {
@@ -1016,21 +1036,92 @@ pub(super) async fn with_seen_members(
     body
 }
 
-/// Send a request. A node decision carries the members the screen showed, read from the review
-/// route as the app reads them, so a test that does not mean to be stale is not.
+/// Fill in what an up to date screen shows on the row of a site decision or a merge (#1713): the
+/// decision in force and the stale one that waits. A body that says either is returned as it came.
+pub(super) async fn with_seen_decision(
+    app: &axum::Router,
+    decisions_uri: &str,
+    mut body: serde_json::Value,
+) -> serde_json::Value {
+    let says = !body["seen_decision"].is_null() || !body["replaces"].is_null();
+    let Some(key) = body["key"].as_str().map(str::to_string).filter(|_| !says) else {
+        return body;
+    };
+    if !body["scope"]["node"].is_null() {
+        return body;
+    }
+    let (_, stored) = call_unfilled(app, "GET", decisions_uri, None).await;
+    let Ok(stored) = serde_json::from_value::<DecisionsResp>(stored) else {
+        return body;
+    };
+    let live = latest_on_row(&stored.decisions, &key);
+    let shown = live.filter(|d| d.state != DecisionState::EngineRestored);
+    body["seen_decision"] = serde_json::json!(shown.map_or("", |d| &d.id));
+    let standing = stored.standings.iter().find(|s| s.key == key);
+    if let Some(stale) = standing.and_then(|s| s.stale.as_ref()) {
+        body["replaces"] = serde_json::json!(stale.decision_id);
+    }
+    body
+}
+
+/// Fill in the rows an apply to kept rows was offered for, with the decision each has.
+async fn with_offered_rows(
+    app: &axum::Router,
+    apply_uri: &str,
+    body: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let mut body = body.unwrap_or_else(|| serde_json::json!({}));
+    let Some((decisions_uri, rest)) = apply_uri.split_once("/decisions/") else {
+        return body;
+    };
+    if !body["seen"].is_null() {
+        return body;
+    }
+    let id = rest.trim_end_matches("/apply-to-kept");
+    let uri = format!("{decisions_uri}/decisions");
+    let (_, stored) = call_unfilled(app, "GET", &uri, None).await;
+    let stored: DecisionsResp = serde_json::from_value(stored).unwrap();
+    let node = stored.decisions.iter().find(|d| d.id == id);
+    let seen: Vec<KeptRow> = node
+        .map(|n| super::seen::kept_rows(&stored.decisions, n))
+        .unwrap_or_default();
+    body["seen"] = serde_json::json!(seen);
+    body
+}
+
+/// Send a request. A decision carries what the screen showed, read from the routes as the app reads
+/// it, so a test that does not mean to be stale is not.
 pub(super) async fn call(
     app: &axum::Router,
     method: &str,
     uri: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, serde_json::Value) {
-    let body = match body {
+    let body = as_shown(app, method, uri, body).await;
+    call_unfilled(app, method, uri, body).await
+}
+
+/// The body with what an up to date screen shows filled in, for the routes that ask for it.
+pub(crate) async fn as_shown(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    match body {
         Some(b) if method == "POST" && uri.ends_with("/decisions") => {
+            let b = with_seen_decision(app, uri, b).await;
             Some(with_seen_members(app, uri, b).await)
         }
+        Some(b) if method == "POST" && uri.ends_with("/merge") => {
+            let of = format!("{}/decisions", uri.trim_end_matches("/merge"));
+            Some(with_seen_decision(app, &of, b).await)
+        }
+        b if method == "POST" && uri.ends_with("/apply-to-kept") => {
+            Some(with_offered_rows(app, uri, b).await)
+        }
         other => other,
-    };
-    call_unfilled(app, method, uri, body).await
+    }
 }
 
 /// Send a request exactly as given.
@@ -2221,10 +2312,14 @@ fn a_rule_decided_alone_after_the_place_wins_and_revoking_it_brings_the_place_re
     let own = store
         .record_site(
             "p",
-            &site_req(
-                &carried.site_key,
-                DecisionState::FalsePositive,
-                "this rule is wrong here",
+            &over(
+                &store,
+                "p",
+                site_req(
+                    &carried.site_key,
+                    DecisionState::FalsePositive,
+                    "this rule is wrong here",
+                ),
             ),
             ctx("insp-1"),
         )
@@ -2483,7 +2578,24 @@ async fn the_standards_routes_store_refuse_replace_and_withdraw_a_ruling() {
     let (status, first) = call(&app, "POST", &uri, Some(post("a"))).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["run_id"], run.as_str());
-    let (_, second) = call(&app, "POST", &uri, Some(post("b"))).await;
+    // A window that shows no ruling, or an older one, does not replace the one in force (#1713).
+    for seen in [serde_json::Value::Null, serde_json::json!("std-000009")] {
+        let mut unseen = post("b");
+        unseen["seen_ruling"] = seen;
+        let (status, body) = call(&app, "POST", &uri, Some(unseen)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "ruling_changed");
+        let said = body["message"].as_str().unwrap();
+        assert!(said.contains("stands and yours was not recorded"), "{said}");
+    }
+    // The same word again is the ruling that is there.
+    let (status, again) = call(&app, "POST", &uri, Some(post("a"))).await;
+    assert_eq!((status, &again["id"]), (StatusCode::OK, &first["id"]));
+    assert_eq!(state.decisions.standards(&pid).len(), 1);
+
+    let mut replacing = post("b");
+    replacing["seen_ruling"] = first["id"].clone();
+    let (_, second) = call(&app, "POST", &uri, Some(replacing)).await;
     let all = state.decisions.standards(&pid);
     assert_eq!(all.len(), 2);
     assert!(

@@ -56,12 +56,82 @@ pub(crate) enum Looked {
         runs: Vec<AgentRun>,
         failed: Option<FailedPass>,
     },
-    /// Why it gave nothing.
+    /// Why it gave nothing. A resume asks again.
     Failed(FailedPass),
+    /// It failed on a resume as it had failed before. Nothing is left to try, so the differences stay
+    /// open and the inspection is complete without them.
+    GivenUp { refused: bool },
 }
 
+/// What the key of a call that failed ends with: a resume that fails too gives up.
+pub(crate) const FAILED_BEFORE: &str = "#failed";
+
+/// What the reason of a refused call begins with.
+const REFUSED: &str = "the model refused the comparison";
+
 /// Ask the reviewer, or read the answer an earlier attempt of the run paid for.
+///
+/// A call that fails makes the inspection incomplete once. When it fails again on a resume it is
+/// given up: the same question would get the same answer, and the findings of the parts must not be
+/// held for it. A stop at the spend limit, an outage, a rate limit and a refused key never count,
+/// because a resume finishes the call once they are over.
 pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
+    let digest = Sha256::digest(format!("{}\n{}", look.step.brief, look.sheet));
+    let digest: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let key = format!("{KEY_START}{digest}");
+    let checkpoint = crate::checkpoint::stage_checkpoint(look.step.checkpoint);
+    let looked = ask(run, look, &key, checkpoint.as_ref()).await;
+    let (Looked::Failed(failed)
+    | Looked::Done {
+        failed: Some(failed),
+        ..
+    }) = &looked
+    else {
+        return looked;
+    };
+    let repeats = matches!(failed.class, FailureClass::Content | FailureClass::Io);
+    let Some(cp) = checkpoint.filter(|_| repeats) else {
+        return looked;
+    };
+    let marker = format!("{key}{FAILED_BEFORE}");
+    if !cp.absorbed().iter().any(|line| line.key == marker) {
+        let options = super::options_for(
+            run.controls,
+            &HashMap::new(),
+            super::backend_of(run.backend),
+        );
+        let line = super::checkpoint_line(&options, marker, &[], String::new());
+        if let Err(e) = cp.record_absorbed(&line) {
+            run.meter.record_note(format!(
+                "That the app compared with {} failed could not be written ({e}).",
+                look.step.with
+            ));
+        }
+        return looked;
+    }
+    let refused = failed.reason.starts_with(REFUSED);
+    run.meter.record_note(format!(
+        "The app compared with {}: the check of {} differences failed again on this resume and is \
+         given up. Those without an answer are not confirmed. {}",
+        look.step.with, look.questions, failed.reason
+    ));
+    match looked {
+        Looked::Done { room, runs, .. } => Looked::Done {
+            room,
+            runs,
+            failed: None,
+        },
+        _ => Looked::GivenUp { refused },
+    }
+}
+
+/// One try of [`second_look`], whose answer is stored under `key`.
+async fn ask(
+    run: &OfRun<'_>,
+    look: &Look<'_>,
+    key: &str,
+    checkpoint: Option<&crate::checkpoint::StageCheckpoint>,
+) -> Looked {
     let backend = super::backend_of(run.backend);
     let options = super::options_for(run.controls, &HashMap::new(), backend);
     let failed_pass = |reason: String, class, attempts| FailedPass {
@@ -103,11 +173,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         }
     };
 
-    let digest = Sha256::digest(format!("{}\n{}", look.step.brief, look.sheet));
-    let digest: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
-    let key = format!("{KEY_START}{digest}");
-    let checkpoint = crate::checkpoint::stage_checkpoint(look.step.checkpoint);
-    let stored = checkpoint.as_ref().and_then(|cp| {
+    let stored = checkpoint.and_then(|cp| {
         let line = cp.absorbed().into_iter().find(|l| l.key == key)?;
         serde_json::from_str::<StoredPiece>(&line.text).ok()
     });
@@ -152,6 +218,11 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         );
         vec![record]
     };
+    // Every attempt the transport made, as for any other part.
+    let attempts_of = |e: &anyhow::Error| match camerata_llm::failure::attempts_of(e) {
+        none if none.is_empty() => attempt(&e.to_string()),
+        all => all,
+    };
     let agent = super::agent_for_run(
         run.llm,
         run.controls,
@@ -164,7 +235,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
             let class = crate::ai_audit::classify_pass_error(&e);
-            return failed(e.to_string(), class, attempt(&e.to_string()));
+            return failed(e.to_string(), class, attempts_of(&e));
         }
     };
     let corpus = camerata_rules::RuleSet::default();
@@ -185,7 +256,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let mut discarded: Option<Discarded> = None;
     let mut runs = converse(&shared, &room, look, false).await;
     let first = runs.as_deref().unwrap_or_default();
-    match second_attempt::next(&shared, first, &mut permit, false).await {
+    match second_attempt::next(&shared, first, &mut permit, false, |_| None).await {
         Next::Keep => {}
         Next::Again(first) => {
             room = room.fresh();
@@ -211,7 +282,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         Err(e) => {
             run.meter.record_failed(Stage::Finder, &e);
             let class = crate::ai_audit::classify_pass_error(&e);
-            return failed(e.to_string(), class, attempt(&e.to_string()));
+            return failed(e.to_string(), class, attempts_of(&e));
         }
     };
     let note = discarded
@@ -235,7 +306,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             AgentStop::SpendLimit(why) => {
                 format!("the comparison stopped at its spend limit: {why}")
             }
-            AgentStop::Refused(why) => format!("the model refused the comparison: {why}"),
+            AgentStop::Refused(why) => format!("{REFUSED}: {why}"),
             AgentStop::Failed(why) => format!("the comparison failed: {why}"),
             AgentStop::Finished => String::new(),
         };
@@ -257,7 +328,12 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         discarded: note,
     };
     if let (Some(cp), Ok(text)) = (checkpoint, serde_json::to_string(&stored)) {
-        if let Err(e) = cp.record_absorbed(&super::checkpoint_line(&options, key, &usage, text)) {
+        if let Err(e) = cp.record_absorbed(&super::checkpoint_line(
+            &options,
+            key.to_string(),
+            &usage,
+            text,
+        )) {
             run.meter.record_note(format!(
                 "The checkpoint of the app compared with {} could not be written ({e}); a resume \
                  will ask again.",

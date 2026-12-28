@@ -142,7 +142,10 @@ impl DecisionTransport for FakeStore {
             replaced: self.stale.contains(&req.key),
         })
     }
-    async fn revoke(&self, id: &str) -> Result<(), OpError> {
+    async fn apply(&self, _: &str, _: &ApplyKeptReq) -> Result<(), OpError> {
+        Ok(())
+    }
+    async fn revoke(&self, id: &str, _: bool) -> Result<(), OpError> {
         if !self.reachable {
             return Err(OpError::Unreachable("down".into()));
         }
@@ -236,6 +239,7 @@ fn an_unknown_state_keeps_the_drafts_queue_untouched() {
                 run_id: "insp-1".into(),
                 at: "2026-11-02T10:00:00Z".into(),
                 seen: Some(String::new()),
+                replaces: None,
             },
         )]),
         ..DraftQueue::default()

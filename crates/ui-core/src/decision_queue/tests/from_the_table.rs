@@ -4,7 +4,12 @@ use super::*;
 
 /// The request the table sends for the row `key`, which it shows with the decision `seen`.
 fn request(key: &str, state: DecisionState, reason: &str, seen: &str) -> NewDecisionReq {
-    let mut req = crate::tree::batch::site_decision_request(key, state, reason, "insp-1");
+    let mut req = crate::tree::batch::site_decision_request(
+        &camerata_api_types::decisions::SeenMember::undecided(key, false),
+        state,
+        reason,
+        "insp-1",
+    );
     req.seen_decision = Some(seen.to_string());
     req.decided_at = NOW.to_string();
     req
@@ -186,9 +191,9 @@ fn an_undo_without_an_answer_waits() {
         let id = store.record("a", DecisionState::Confirmed, "");
         read(&queue, &store);
         if arrived {
-            done(store.revoke(&id)).unwrap();
+            done(store.revoke(&id, false)).unwrap();
         }
-        assert_eq!(queue.keep_undo(&id), Some("a".to_string()));
+        assert_eq!(queue.keep_undo(&id, false), Some("a".to_string()));
         assert_eq!(shown(&queue), Some(TriageState::Unresolved));
         assert!(read(&queue, &store).gave_way.is_empty());
         let out = send(&queue, &store);
@@ -207,8 +212,8 @@ fn what_cannot_wait_is_refused() {
     store.record("a", DecisionState::Confirmed, "");
     let second = store.record("a", DecisionState::Ignored, "accepted");
     read(&queue, &store);
-    assert_eq!(queue.keep_undo(&second), None);
-    assert_eq!(queue.keep_undo("a record nobody knows"), None);
+    assert_eq!(queue.keep_undo(&second, false), None);
+    assert_eq!(queue.keep_undo("a record nobody knows", false), None);
     let merge = DecisionState::MergedInto("b".into());
     assert!(!queue.keep(&request("a", merge, "same", ""), true));
     let mut answers = confirm("a");

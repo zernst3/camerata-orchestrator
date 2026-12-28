@@ -79,6 +79,7 @@ impl wiremock::Respond for Recorder {
         let mut posted = self.0.lock().expect("the post log");
         posted.push(key.clone());
         ResponseTemplate::new(200).set_body_json(DecisionRecorded {
+            kept: Vec::new(),
             decision: decision(&format!("d{}", posted.len()), key, DecisionState::Confirmed),
             replaced: 0,
             inherited_count: 0,

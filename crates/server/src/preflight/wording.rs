@@ -713,7 +713,7 @@ impl PreflightInputs<'_> {
             repo,
             force_pieces,
             Some(finder_model),
-            self.compares,
+            self.compares.for_code(self.repos),
         )
     }
 }
@@ -991,6 +991,7 @@ mod tests {
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
             left_out: Default::default(),
+            left_out_may_answer: false,
             matched_patterns: Vec::new(),
         }
     }
@@ -1430,6 +1431,7 @@ mod tests {
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
             left_out: Default::default(),
+            left_out_may_answer: false,
             matched_patterns: Vec::new(),
         }
     }
@@ -1539,16 +1541,33 @@ mod tests {
     /// Without it the text is as before.
     #[test]
     fn the_comparison_of_app_and_server_is_priced_and_said_only_when_it_is_on() {
-        let repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
-        let off = build_agent_finder(&inputs(&repos, None), None, FINDER);
-        let with = PreflightInputs {
-            compares: crate::preflight::Compares {
-                app_and_server: true,
-                ..Default::default()
-            },
-            ..inputs(&repos, None)
+        let mut repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
+        let price = |repos: &[RepoScanFacts], on: bool| {
+            let with = PreflightInputs {
+                compares: crate::preflight::Compares {
+                    app_and_server: on,
+                    ..Default::default()
+                },
+                ..inputs(repos, None)
+            };
+            build_agent_finder(&with, None, FINDER)
         };
-        let on = build_agent_finder(&with, None, FINDER);
+        // An app whose server is not there has nothing to compare, so it costs nothing more.
+        repos[0].files[0].1.push_str("fetch('/orders');\n");
+        for (path, _) in &mut repos[0].files {
+            *path = path.replace(".rs", ".ts");
+        }
+        let app = &repos[..1];
+        assert_eq!(price(app, true).text, price(app, false).text);
+        // Unless its server may stand in a file that is left out.
+        repos[0].left_out_may_answer = true;
+        let app = &repos[..1];
+        assert!(price(app, true).estimate_usd > price(app, false).estimate_usd);
+        repos[0].left_out_may_answer = false;
+        repos[1].files[0].0 = "src/server.js".to_string();
+        let route = "app.get('/orders', (req, res) => res.json([]));\n";
+        repos[1].files[0].1.push_str(route);
+        let (off, on) = (price(&repos, false), price(&repos, true));
         assert!(on.estimate_usd.unwrap() > off.estimate_usd.unwrap());
         let said = "comparing the app with its server is in the finder stage";
         assert!(!off.text.contains(said), "{}", off.text);

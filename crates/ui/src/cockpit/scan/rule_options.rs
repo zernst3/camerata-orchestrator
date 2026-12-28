@@ -226,15 +226,18 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             run_to_the_end_of(
                 &project,
                 async move {
-                    super::wire::post_ruling(&folder, &pid, &c.repo, &c.rule_id, &action).await
+                    let seen = c.standard.ruling_id.clone();
+                    super::wire::post_ruling(&folder, &pid, &c.repo, &c.rule_id, &action, seen)
+                        .await
                 },
-                move |stored| match stored {
-                    Ok(()) => {
+                move |stored| {
+                    let changed = camerata_api_types::decisions::RULING_CHANGED_MESSAGE;
+                    if stored.as_ref().err().is_none_or(|why| why == changed) {
                         if let Some(mut r) = shell_refresh {
                             r.0 += 1;
                         }
                     }
-                    Err(msg) => {
+                    if let Err(msg) = stored {
                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg)
                     }
                 },

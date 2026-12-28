@@ -2432,6 +2432,7 @@ async fn a_detail_reply_that_left_a_finding_out_says_so_and_the_clean_reply_stay
                 scan_exclusions: Vec::new(),
                 finder_rule_index: false,
                 compare_app_and_server: false,
+                app_and_server_nothing_to_compare: false,
                 compare_app_and_database: false,
             },
             ai_scan_key: crate::scan_cache::AiScanKey {

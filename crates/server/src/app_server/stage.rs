@@ -5,14 +5,48 @@
 use std::collections::BTreeSet;
 
 use camerata_api_types::app_server::{
-    AppServer, Checked, Comparison, Difference, MapCheck, RepoLists, Saved, SecondLook, What,
+    AppServer, Checked, Comparison, Difference, MapCheck, NotCompared, RepoLists, Saved,
+    SecondLook, What,
 };
 
 use super::entries::OTHER_PART;
+use super::pair::reasons::NO_SERVER;
 use crate::onboard::ScanReport;
 
 /// The rule a difference between an app and its server falls under.
 pub const RULE: &str = "ARCH-APP-SERVER-AGREE-1";
+
+/// The rule of a run whose code shows no call and server to compare: it is not assessed, and it says
+/// why. Nothing is wrong with the app, so it is no failed part.
+pub fn note_nothing_to_compare(report: &mut ScanReport) {
+    for (repo, why) in nothing_to_compare(&report.repos) {
+        report.ledger.note_app_server_open(RULE, &repo, why);
+    }
+}
+
+/// Code saw a call and a server before the lists were asked for, so a list without a call is short.
+const NO_CALL_LISTED: &str =
+    "the app was not compared with its server, because the lists hold no call of the app";
+
+fn nothing_to_compare<'a>(repos: impl IntoIterator<Item = &'a String>) -> Vec<(String, String)> {
+    let why = || super::NOTHING_TO_COMPARE.to_string();
+    repos.into_iter().map(|r| (r.clone(), why())).collect()
+}
+
+/// Whether the ledger says that the inspection has no app and server to compare.
+pub fn has_nothing_to_compare(ledger: &crate::scan_ledger::ScanLedger) -> bool {
+    let mut entries = ledger.rules().filter(|e| e.rule_id == RULE);
+    entries.any(|e| e.app_server_open.as_deref() == Some(super::NOTHING_TO_COMPARE))
+}
+
+/// Whether a run that compares the app with its server had something to compare. `true` while that
+/// is not known, because the inspection is not complete.
+pub fn had_something_to_compare(report: &ScanReport) -> bool {
+    report.app_server.as_ref().is_some_and(|lists| {
+        let done = lists.comparison.as_ref().and_then(Saved::read);
+        done.is_none_or(|done| done.compared > 0)
+    })
+}
 
 /// Note what stays open. The answer is for the operator alone, line by line: the counts, and each
 /// difference that is no row of its own. Empty when the run made no lists.
@@ -26,10 +60,28 @@ pub fn note_in_scan(report: &mut ScanReport) -> Vec<String> {
         lists.repos.entry(repo.clone()).or_insert_with(nothing);
     }
     let done = lists.comparison.as_ref().and_then(Saved::read);
+    // With every list whole, no server in them and none in the code ([`super::in_scan`] looked), none
+    // is part of this inspection. A call to it leaves nothing to look at here.
+    let whole = |saved: &Saved<RepoLists>| saved.read().is_some_and(|l| l.gaps.is_empty());
+    let no_server = lists.repos.values().all(whole);
+    let is_open = |n: &NotCompared| !(no_server && n.reason == NO_SERVER);
+    let mut open = Vec::new();
     for (repo, saved) in &lists.repos {
-        if let Some(why) = left_open(repo, saved, done) {
-            report.ledger.note_app_server_open(RULE, repo, why);
+        let why = left_open(repo, saved, done, is_open);
+        open.extend(why.map(|why| (repo.clone(), why)));
+    }
+    match done {
+        Some(done) if open.is_empty() && done.calls == 0 => {
+            let repos = lists.repos.keys();
+            open.extend(repos.map(|repo| (repo.clone(), NO_CALL_LISTED.to_string())));
         }
+        Some(done) if open.is_empty() && done.compared == 0 => {
+            open = nothing_to_compare(lists.repos.keys());
+        }
+        _ => {}
+    }
+    for (repo, why) in open {
+        report.ledger.note_app_server_open(RULE, &repo, why);
     }
     let Some(done) = done else {
         let why = "App and server: not compared, because the inspection is not complete.";
@@ -81,8 +133,14 @@ fn named(d: &Difference) -> String {
         Some(method) => format!("`{method} {}`", d.address),
         None => format!("`{}`", d.address),
     };
-    let names: Vec<String> = d.names.iter().map(|name| format!("`{name}`")).collect();
-    let names = names.join(", ");
+    let place = |name: &String| {
+        let there = d.other_level.iter().find(|l| l.name == *name);
+        there.map_or(String::new(), |l| {
+            format!(" (there: `{}`)", l.at.join("`, `"))
+        })
+    };
+    let names = d.names.iter().map(|n| format!("`{n}`{}", place(n)));
+    let names = names.collect::<Vec<_>>().join(", ");
     let what = match d.what {
         What::MissingAddress => format!("the address {call}"),
         What::WrongMethod => format!("the method of {call}"),
@@ -97,6 +155,7 @@ fn left_open(
     repo: &str,
     saved: &Saved<RepoLists>,
     comparison: Option<&Comparison>,
+    is_open: impl Fn(&NotCompared) -> bool,
 ) -> Option<String> {
     let Some(lists) = saved.read() else {
         return saved.problem().map(str::to_string);
@@ -120,8 +179,9 @@ fn left_open(
     );
     match comparison {
         Some(done) => {
+            let left = done.not_compared.iter().filter(|n| is_open(n));
             say(
-                done.not_compared.iter().filter(|n| n.repo == repo).count(),
+                left.filter(|n| n.repo == repo).count(),
                 "call could not be compared with the server",
                 "calls could not be compared with the server",
             );
@@ -146,11 +206,19 @@ fn left_open(
                 "differences between the app and its server were not checked",
             );
             let not_confirmed = done.second_look.iter().flat_map(|look| &look.not_confirmed);
+            let not_confirmed: Vec<&str> = not_confirmed
+                .filter(|n| n.difference.repo == repo)
+                .map(|n| n.why.as_str())
+                .collect();
             say(
-                not_confirmed.filter(|n| n.difference.repo == repo).count(),
+                not_confirmed.len(),
                 "difference between the app and its server is not confirmed",
                 "differences between the app and its server are not confirmed",
             );
+            let why = crate::two_ends::given_up(not_confirmed);
+            if let Some(last) = open.last_mut().filter(|_| !why.is_empty()) {
+                last.push_str(why);
+            }
         }
         None => open.push("the app was not compared with its server".to_string()),
     }

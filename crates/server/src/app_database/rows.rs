@@ -59,7 +59,6 @@ pub fn spelled(d: &Difference) -> Spelled {
         line: d.place.line,
         names: format!("`{}`{of} and `{other}`", name_of(d)),
         there,
-        worked_out: false,
     }
 }
 

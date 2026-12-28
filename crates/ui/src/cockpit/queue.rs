@@ -1468,7 +1468,12 @@ pub(crate) fn QueueHost(
             let api = api.clone();
             spawn(async move {
                 match super::tree::revoke_undo(&*api.writes, &entry).await {
-                    Ok(()) => {
+                    Ok(since) => {
+                        if let Some(words) =
+                            camerata_api_types::decisions::decided_since_words(&since)
+                        {
+                            toast.call((crate::toast::ToastKind::Warning, words));
+                        }
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
