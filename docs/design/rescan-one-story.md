@@ -19,10 +19,11 @@ are made from the sum (`onboard/one_way.rs`).
 | No single way | anything | No single way, one row. It says which inspection its counts are from. A place in the files read again stays a row and says "The code has no single way for this." |
 | No single way, every place known | the places of all ways but A are gone | One row for A, as a full inspection says it |
 | Any, every place known | every place is gone | No row about the way |
+| Any, every place known | all places left do it one way | One row for that way, as a full inspection says it |
 | Way A | Way A | One row for A with all places counted |
 | Way A | Way B, or no single way, and A still has two thirds of all places | A stays. The places of B depart from A |
-| Way A | so much of B that A has less than two thirds | No single way, with the counts of both |
-| Way A, every place of it changed or gone | Way B | No single way |
+| Way A, and the rule is a pure decision | so much of B that A has less than two thirds | No single way, with the counts of both |
+| Way A, and the rule has a correct answer of its own | so much of B that A has less than two thirds | The places are measured by the option the project chose, else by the rule's default |
 | Nothing recorded | Way B | Way B, said of "the code read again" |
 | Way A of "the code read again" | Way B | Put together like the rows above, and still said of "the code read again" |
 
@@ -30,7 +31,12 @@ Choices:
 
 1. **A rescan never makes a new way the way of the repository.** It can only keep the earlier one or
    take it away. A full inspection decides. The one exception: every place is known and all of them
-   do it one way.
+   do it one way. A rule that is no pure decision has an answer of its own, so nobody has to choose
+   when the earlier way is lost: the places are then measured by the option the project chose, else by
+   the rule's default, with the same source as in a full inspection
+   (`onboard/one_way/counts.rs`, `goes_by_its_own_answer`). The places in files that did not change get
+   the rows they need for that (`onboard/one_way/departures.rs`): a place of another accepted way
+   departs now, and one that follows the new measure loses its row.
 2. **A place keeps its row under "no single way".** A full inspection has no such rows: it lists the
    counts only. A rescan keeps them, because the reviewer may have decided on them and because it
    shows more. They are not marked as departures, since there is nothing to depart from.
@@ -71,6 +77,14 @@ two it is (`onboard/one_way/wrong_ways.rs`):
   highest severity that the rule's text names, and waits for a person.
 - **Only the files read again take the wrong way.** Nothing is said of the whole app. Each of their
   places gets its own row.
+- **The app row and rows for its places never stand together.** When a file is mended in part, its own
+  review makes a row for the wrong place that is left. That row goes, also one that an earlier rescan
+  kept, because the row for the whole app tells of it.
+- **No place is left.** The row for the whole app goes, also when it names no file and also when the
+  files read again have no place of the rule.
+- **A place in a test file is low** and marked as a test, as in a full inspection. Every row that a
+  rescan makes for a place goes through the same two severity steps. The row for the whole app does
+  not, since a full inspection adds it after them.
 - **An earlier inspection from before such places had rows of their own** gets them with the first
   rescan. A row that was a difference in style is a fault then.
 
@@ -184,7 +198,8 @@ group, so no decision moves.
 3. **The Engine finder can leave places out.** When only the changed files are split, that row is set
    aside, and its places are named only in "1 more place follows B".
 4. **A rescan can ask for a decision that a full inspection doesn't.** It keeps "no single way" where a
-   full inspection says "mostly follows". This is the careful side.
+   full inspection says "mostly follows". This is the careful side. It concerns pure decisions, and the
+   row about a mix of accepted ways, which stays beside a wrong place.
 5. **Notes that the AI review set aside in unchanged files are not carried on.** No problem is among
    them. "Rescan changes" says in its notes how many are missing and which inspection has them. After
    a second rescan it says only that the last full inspection may have them. An incremental run of the
@@ -194,3 +209,15 @@ group, so no decision moves.
    and a row says of a place with B that "most of the code follows A". A full inspection can do that
    too. A rescan keeps it, because both are what the earlier inspection said. To settle it, somebody has
    to decide which of the two the rows are judged by.
+7. **What a rescan still says differently.** A test makes up 600 repositories with up to four rescans
+   each and compares every one with a full inspection of the same code
+   (`onboard/one_way/compared_tests.rs`). Every place that is always wrong is told once, and where both
+   measure by the same way no problem is missing. These differences are known:
+   - A question about a place that could not be checked can stay after a full inspection would have
+     dropped it.
+   - A rescan can list places that a full inspection only counts, because it knows more than ten.
+   - When another way has two thirds now, a full inspection measures by it, and a rescan by the
+     project's option or the default (choice 1).
+   - The few rules without a default keep the earlier way while any place follows it.
+8. **The row for the whole app moves to another place of its way when its file is mended**, and a
+   decision on the row hangs on its place, so the decision does not move along.

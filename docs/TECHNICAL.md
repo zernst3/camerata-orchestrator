@@ -14458,8 +14458,14 @@ read as clean.
   that its text names (`one_way/named_files.rs`), also when a person chose the way. Deleting a
   repository's source removes both this and the counts from the cache.
 - **Ways that are always wrong** (`onboard/one_way/wrong_ways.rs`). A full inspection reports them in one
-  row for the whole app or in a row for each place. The rows change with the joined counts, and no place
-  is without a row in between.
+  row for the whole app or in a row for each place. The rows change with the joined counts, and each
+  place is told once: by its own row or by the one for the app. Rows a rescan makes for a place go
+  through both severity steps of `run.rs`.
+- **What a place departs from** (`onboard/one_way/departures.rs`). When the code lost its way, a rule
+  that is no pure decision goes by the project's option or its default
+  (`one_way/counts.rs`, `goes_by_its_own_answer`), and the rows of all listed places follow, also in
+  files that did not change. `one_way/compared_tests.rs` compares random rescans with
+  a full inspection of the same code.
 - **Files checked** (`earlier_rules::note_files_checked`). `ScopeCoverage` counts all files of the
   repository for a rule that the earlier inspection checked, and the changed files alone for another
   (`changed_files_only`), also for one whose earlier result nobody recorded.
