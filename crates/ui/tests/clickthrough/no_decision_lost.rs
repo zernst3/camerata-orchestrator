@@ -7,9 +7,7 @@
 
 use serde_json::{json, Value};
 
-use super::inspection_history::{
-    decide_what_the_gate_holds, open_project_start_over, open_row, SAVED_INSPECTIONS,
-};
+use super::inspection_history::{open_project_start_over, open_row, SAVED_INSPECTIONS};
 use super::one_table::reach;
 use super::queue_replaced::latest_inspection;
 use super::queue_store::{screen_says, NOT_STORED};
@@ -24,12 +22,35 @@ const GROUP_REASON: &str = "one fix for every one of them";
 const COVERED: &str = "src/reports/weekly.rs";
 
 const SAVED: Seed = Seed::Base.then(save_the_inspection);
+/// Every row that holds an export is decided, and the row in `COVERED` is not.
+const ALMOST_DECIDED: Seed = Seed::Clean.then(save_with_one_row_undecided);
 const MERGED: Seed = Seed::Base.then(save_with_the_row_merged);
 
 fn save_the_inspection(project: &SeededProject) {
     let report = latest_inspection(project);
     let draft = json!({ "scan": report, "audit": report });
     project.post(&project.draft_path(), &draft);
+}
+
+fn save_with_one_row_undecided(project: &SeededProject) {
+    let of_project = format!("/api/projects/{}/decisions", project.project);
+    project.post(
+        &of_project,
+        &json!({ "migrated_from_draft": true, "dispositions": {} }),
+    );
+    save_the_inspection(project);
+    let held = get_json(&format!("{}/decisions", project.api));
+    let of_the_row = |d: &&Value| {
+        let key = d["key"].as_str().unwrap_or_default();
+        key.split('\0').nth(1) == Some(COVERED) && d["revoked_at"].is_null()
+    };
+    let decided = held["decisions"].as_array().expect("decisions");
+    let row = decided.iter().find(of_the_row).expect("its decision");
+    let id = row["id"].as_str().expect("an id");
+    project.post(
+        &format!("{of_project}/{id}/revoke"),
+        &json!({ "whole_row": true }),
+    );
 }
 
 fn save_with_the_row_merged(project: &SeededProject) {
@@ -466,13 +487,19 @@ fn a_decision_on_a_group_that_is_gone_is_taken_back_from_its_line() {
 /// goes out.
 #[test]
 fn a_refused_decision_is_taken_back_where_a_saved_inspection_is_exported() {
-    let stack = open(SAVED);
+    let stack = open(ALMOST_DECIDED);
+    let held = stack.gate_held().pop().expect("the undecided row");
+    let row = Row {
+        key: held["key"].as_str().expect("a key").to_string(),
+        place: format!("{COVERED}:{}", held["line"]),
+    };
     go_to_the_group(&stack);
     stack.cut_writes(Some("/decisions"));
     confirm_the_group(&stack);
     stack.wait_for("it is said", &screen_says(NOT_STORED));
     split_the_group_elsewhere(&stack);
-    decide_what_the_gate_holds(&stack);
+    // Its row is decided there too: nothing but the refused group decision holds the export.
+    false_positive_elsewhere(&stack, &row);
     stack.cut_writes(None);
     let gone = screen_says("This group is not in the latest inspection.");
     stack.wait_for("why", &gone);
@@ -481,7 +508,7 @@ fn a_refused_decision_is_taken_back_where_a_saved_inspection_is_exported() {
     open_project_start_over(&stack, &SAVED_INSPECTIONS);
     let held = get_json(&format!("{}/inspection-history", stack.api));
     open_row(&stack, held["rows"][0]["id"].as_str().expect("an id"));
-    assert!(!stack.js_bool(&gone), "nothing says it before the export");
+    stack.wait_for("the results are left", &format!("!{gone}"));
     start_export(&stack);
     stack.wait_for("why there too", &gone);
     stack.wait_for(
@@ -491,11 +518,12 @@ fn a_refused_decision_is_taken_back_where_a_saved_inspection_is_exported() {
     stack.click(TAKE_BACK, "Take back Confirmed on");
     stack.wait_for(
         "what was done",
-        &screen_says("was taken back. The rows show"),
+        &screen_says("was taken back. The row shows"),
     );
     stack.wait_for("the line has gone", &format!("!{gone}"));
     let export = start_export(&stack);
     assert!(finish_export(&stack, export).starts_with(b"PK"));
+    assert_eq!(state_on(&stack, &row), "false_positive");
     stack.assert_no_model_calls();
 }
 

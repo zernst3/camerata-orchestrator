@@ -10188,7 +10188,9 @@ rows are linked, and the store asks what is on them inside the write. The links 
 inspections that hold a live decision, so a write whose links are older than the decisions is not
 made (`decided_meanwhile`) and the route links again, up to eight times.
 
-**A decision that cannot be saved stays.** All writes of the review go through one queue
+**A decision that cannot be saved stays.** The queues live above the open project (`DecisionDesks`
+in `CockpitShell`), so they outlast a look at the projects and **Start over**, which clears the saved
+draft. All writes of the review go through one queue
 (`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
 `decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every
 few seconds and holds the export. It is also in the saved draft (`waiting_asks`), so it is there after a

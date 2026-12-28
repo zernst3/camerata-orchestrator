@@ -58,7 +58,7 @@ fn run_inspection(stack: &Stack, start_over: bool) {
 /// Rule on every row the export gate holds, through the app's own decision route, so the first
 /// inspection can be exported: the decisions are made while it is the latest, and the older
 /// inspection keeps them as it had them.
-pub(super) fn decide_what_the_gate_holds(stack: &Stack) {
+fn decide_what_the_gate_holds(stack: &Stack) {
     let gate_url = format!("{}/review/export-gate", stack.api);
     for _ in 0..3 {
         let gate = support::get_json(&gate_url);

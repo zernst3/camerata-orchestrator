@@ -10,6 +10,12 @@ So one case is left. The server is gone, a decision waits, and the app is closed
 
 What makes it rare: the app starts its server again when it ends (`crates/ui/src/server_watch.rs`), up to five times in a row. The line at the top says to keep the window open, and why. The case needs a server that does not come back, or a close within the seconds in which it starts. A crash of the app or of the computer in that time has the same effect.
 
+## A second way to the same loss
+
+After a restart the saved draft has the only copy of a decision that waits. **Start over** in the project dialog clears that draft before anything has read it, and the dialog says "your decisions stay". This was found by reading the code, not by running it. While the app stays open it cannot happen: the app keeps what waits by project.
+
+A file of the app's own (B below) closes this too. Without it, **Start over** would have to read what waits in the draft and send it before it clears the draft, or say that it is lost.
+
 ## The choice
 
 | | A. Ask before the app closes | B. The app keeps a file of its own | C. Both |
