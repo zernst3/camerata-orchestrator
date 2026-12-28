@@ -55,23 +55,33 @@ pub(super) fn are_the_same(a: &RuleConvention, b: &RuleConvention) -> bool {
     !b.counted_earlier && counts(a) == counts(b)
 }
 
-/// Whether every place of `c`, which has no single way, is known and all of them do it one way. That
-/// way is its standard then, as a full inspection makes it. Not a way that the rule calls wrong.
+/// Whether all counted places of `c` use one way. That way is its standard then, as a full inspection
+/// makes it. Not a way that the rule calls wrong.
+///
+/// Places that nobody listed are no obstacle: each was counted for that way or is gone. Only their
+/// number is not known, so a listed place has to show that the way is still in use.
 pub(super) fn one_way_is_left(c: &mut RuleConvention) -> bool {
-    if c.counted_earlier || c.standard.left_to_client || has_unlisted_places(c) {
+    if c.standard.left_to_client {
         return false;
     }
     let mut in_use = c.options.iter().filter(|o| o.count.unwrap_or(0) > 0);
     let (Some(way), None) = (in_use.next(), in_use.next()) else {
         return false;
     };
-    if way.violates {
+    let is_known = !c.counted_earlier && !has_unlisted_places(c);
+    if way.violates || !(is_known || way.places.iter().any(|p| p.checked)) {
         return false;
     }
     let id = way.option_id.clone();
     c.observed_option_id = Some(id.clone());
     c.standard = standard_of(c, id, StandardSource::Observed);
     true
+}
+
+/// Whether a rule goes by `s` only because no way held two thirds of the places: by the rule's default,
+/// the project's choice or the most common way.
+pub(super) fn is_a_fallback(s: &StandardState) -> bool {
+    conventions::nobody_chose(s) || s.source == StandardSource::EarlierChoice
 }
 
 fn standard_of(c: &RuleConvention, id: String, source: StandardSource) -> StandardState {

@@ -319,15 +319,18 @@ fn a_way_that_lost_its_majority_becomes_no_single_way() {
     assert_eq!(after.rows.len(), 1, "{:?}", after.texts());
     assert_eq!(after.record().standard.option_id.as_deref(), Some("b"));
 
-    // Not when a place that nobody listed can be among those that changed.
-    let mut unlisted = before.clone();
-    unlisted.options[1].count = Some(2);
-    let after = rescan(&unlisted, Some(&now), &["5"], &["6", "7", "8"], true);
-    assert!(
-        is_no_single_way(after.way().unwrap()),
-        "{:?}",
-        after.texts()
-    );
+    // A place of B that nobody listed is of B too or gone. One of A can still be there.
+    for (unlisted, is_left) in [(1, true), (0, false)] {
+        let mut before = before.clone();
+        *before.options[unlisted].count.as_mut().unwrap() += 1;
+        let after = rescan(&before, Some(&now), &["5"], &["6", "7", "8"], true);
+        let way = after.way().unwrap();
+        assert_eq!(is_no_single_way(way), !is_left, "{:?}", after.texts());
+        if is_left {
+            assert!(way.detail.starts_with(said));
+            assert!(!way.detail.contains("earlier"), "{}", way.detail);
+        }
+    }
 }
 
 /// A place that only counts is taken off with its file, so a fixed place is not counted on.
@@ -789,7 +792,7 @@ fn the_row_about_a_way_gives_no_old_count() {
     assert_eq!(loaded, after.rows);
 }
 
-/// Point 5: every place is known, and one way is left.
+/// Point 5: one way is left.
 #[test]
 fn no_single_way_goes_when_every_place_is_known_and_does_it_one_way() {
     let before = counted(&["1", "2"], &["3", "4"]);

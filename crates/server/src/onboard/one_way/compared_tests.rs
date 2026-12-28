@@ -163,6 +163,17 @@ impl Told {
             .collect()
     }
 
+    /// What the row about the way says, if there is one: no single way, or the way that is followed.
+    fn way(&self) -> Option<String> {
+        let mut ways = self.rows.iter().filter(|f| conventions::is_info_kind(f));
+        let way = ways.next().map(|f| match &f.kind {
+            Some(FindingKind::ConventionObserved(k)) => k.convention_option_id.clone(),
+            _ => NO_SINGLE_WAY.to_string(),
+        });
+        assert!(ways.next().is_none(), "{:#?}", self.rows);
+        way
+    }
+
     /// What the sheet "Rules checked" says of the rule.
     fn on_the_sheet(&self) -> Option<(bool, String, Option<usize>, usize)> {
         let r = self.recommendations.first()?;
@@ -247,13 +258,26 @@ fn each_wrong_place_is_told_once(told: &Told) -> Result<(), String> {
     Ok(())
 }
 
-/// Where a full inspection measures the places by the same way: nothing that it says is missing, and
-/// what a rescan says beside it is one of the accepted kinds.
-fn is_what_a_full_inspection_says(told: &Told, full: &Told) -> Result<(), String> {
+/// Where a full inspection measures the places by the same way, and where all of the code uses one
+/// accepted way: nothing that it says is missing, the row about the way is of the same kind, and what
+/// a rescan says beside it is one of the accepted kinds.
+fn is_what_a_full_inspection_says(told: &Told, full: &Told, code: &Code) -> Result<(), String> {
     let standard = |t: &Told| t.record().map(|c| c.standard.option_id.clone());
     let source = |t: &Told| t.record().map(|c| c.standard.source);
-    if !told.is_exact() || standard(told) != standard(full) || source(told) != source(full) {
+    let ways: BTreeSet<_> = code.values().flatten().map(|(_, way)| *way).collect();
+    let is_one_accepted_way = ways.len() == 1 && ways.iter().all(|way| !way.starts_with("wrong"));
+    let is_the_same_measure = standard(told) == standard(full) && source(told) == source(full);
+    if !told.is_exact() || !(is_the_same_measure || is_one_accepted_way) {
         return Ok(());
+    }
+    // "No single way" can stay beside a problem, where a full inspection shows the problem alone.
+    let is_beside_a_problem = told.way().as_deref() == Some(NO_SINGLE_WAY)
+        && full.way().is_none()
+        && !full.problems().is_empty();
+    // A place that nobody could check does not show the way.
+    let is_shown = code.values().flatten().any(|(n, _)| *n != NOT_IN_THE_FILE);
+    if told.way() != full.way() && !is_beside_a_problem && is_shown {
+        return Err(format!("way {:?} should be {:?}", told.way(), full.way()));
     }
     let (says, should) = (told.problems(), full.problems());
     let missing: Vec<_> = should.difference(&says).collect();
@@ -278,6 +302,7 @@ fn is_what_a_full_inspection_says(told: &Told, full: &Told) -> Result<(), String
     Ok(())
 }
 
+const NO_SINGLE_WAY: &str = "no single way";
 const STORIES: usize = 600;
 
 /// 600 made-up repositories with up to four rescans each: files are changed, added and deleted, for
@@ -326,7 +351,9 @@ fn a_rescan_says_what_a_full_inspection_says() {
                 assert_ne!(standard, Some(false), "nobody has to choose a way: {story}");
             }
             let is_right = each_wrong_place_is_told_once(&told);
-            if let Err(why) = is_right.and_then(|()| is_what_a_full_inspection_says(&told, &full)) {
+            if let Err(why) =
+                is_right.and_then(|()| is_what_a_full_inspection_says(&told, &full, &code))
+            {
                 panic!(
                     "{why}\n{story}\nsays {:#?} {:?}\nin full {:#?} {:?}",
                     told.problems(),

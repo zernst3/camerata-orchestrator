@@ -58,6 +58,16 @@ fn places(of: &[(&str, &[&str])]) -> RuleConvention {
 /// "Rescan changes" under a rule of `kind`: the inspection wrote `before`, and `now` is what came of
 /// the files that it names. One more file has no place.
 fn rescanned(kind: RuleKind, before: &RuleConvention, now: &RuleConvention) -> After {
+    let earlier = After {
+        records: vec![before.clone()],
+        rows: rows_of(before),
+    };
+    rescanned_after(kind, &earlier, now)
+}
+
+/// The same after `earlier`, which can be a rescan too.
+fn rescanned_after(kind: RuleKind, earlier: &After, now: &RuleConvention) -> After {
+    let before = earlier.record();
     let of = |c: &RuleConvention| -> Vec<String> {
         let places = c.options.iter().flat_map(|o| &o.places);
         places.map(|p| p.path.clone()).collect()
@@ -77,15 +87,17 @@ fn rescanned(kind: RuleKind, before: &RuleConvention, now: &RuleConvention) -> A
         .conventions
         .insert(REPO.to_string(), vec![before.clone()]);
     let ways = EarlierWays::of(Some(&prior), REPO, &there, &part).unwrap();
-    let mut kept = rows_of(before);
+    let rows = earlier.rows.iter().cloned();
+    let (mut about, mut kept): (Vec<_>, Vec<_>) = rows.partition(|f| f.path.is_empty());
     kept.retain(|f| unchanged.contains(&f.path));
     let mut fresh = rows_of(now);
     let rows = Rows {
         fresh: &mut fresh,
         kept: &mut kept,
-        about_the_repo: &mut Vec::new(),
+        about_the_repo: &mut about,
     };
     let records = ways.join(Some(&the_rule(kind)), vec![now.clone()], rows);
+    kept.append(&mut about);
     kept.append(&mut fresh);
     kept.sort_by(|a, b| a.path.cmp(&b.path));
     After {
@@ -196,4 +208,78 @@ fn the_places_in_unchanged_files_depart_from_the_default() {
     assert_eq!(after.rows.len(), 1, "{:?}", after.texts());
     assert!(is_no_single_way(&after.rows[0]));
     assert!(conventions::split_rules_without_choice(&after.records).is_empty());
+}
+
+/// The wrong places are mended in two rescans. The first leaves the rule's default or the project's
+/// choice as the measure, and the second finds every place known and one way left: that is the way,
+/// as if one rescan had seen all of it.
+#[test]
+fn mended_in_two_rescans_is_the_same_as_in_one() {
+    let mut before = places(&[("b", &FOUR)]);
+    let half = |way: &'static str, files: &'static [&'static str]| places(&[(way, files)]);
+    for kind in HAS_AN_ANSWER.into_iter().chain([RuleKind::Decision]) {
+        for way in ["a", "c"] {
+            for chosen in ["a", "c"] {
+                before.judged_option_id = Some(chosen.to_string());
+                let first = rescanned(kind, &before, &half(way, &["1", "2"]));
+                let second = rescanned_after(kind, &first, &half(way, &["3", "4"]));
+                let once = rescanned(kind, &before, &half(way, &FOUR));
+                // Any place of the way can stand for it.
+                let says = |after: &After| after.way().unwrap().detail.clone();
+                assert_eq!(says(&second), says(&once), "{kind:?}, {way}, {chosen}");
+                let said = format!("The codebase consistently follows \"way {way}\"");
+                assert!(says(&second).starts_with(&said), "{:?}", second.texts());
+                assert_eq!(second.rows.len(), 1, "{:?}", second.texts());
+                assert_eq!(second.record().standard.source, StandardSource::Observed);
+            }
+        }
+    }
+}
+
+/// Two accepted ways are left after the second rescan. A rule that describes a choice has no single
+/// way then, and the row does not say that most of the code followed the default before.
+#[test]
+fn a_mix_that_is_left_after_two_rescans_is_no_single_way() {
+    let before = places(&[("b", &FOUR)]);
+    let kind = RuleKind::DecisionWithFloor;
+    for (first, second) in [("a", "c"), ("c", "a")] {
+        let half = rescanned(kind, &before, &places(&[(first, &["1", "2"])]));
+        assert!(half.way().is_none(), "{:?}", half.texts());
+        let after = rescanned_after(kind, &half, &places(&[(second, &["3", "4"])]));
+        assert_eq!(after.rows.len(), 1, "{:?}", after.texts());
+        let row = after.way().unwrap();
+        assert!(is_no_single_way(row), "{:?}", after.texts());
+        assert_eq!(row.snippet, "way a (2 sites) / way c (2 sites)");
+        let said = "The 4 places checked are split between the options, and no option holds two \
+                    thirds of them.";
+        assert!(row.detail.ends_with(said), "{}", row.detail);
+        assert!(conventions::split_rules_without_choice(&after.records).is_empty());
+    }
+}
+
+/// More places use C than an inspection lists. The last places of the default change to C, so C is the
+/// one way in use, whoever was not listed: no place departs, and the sheet does not name the default.
+#[test]
+fn one_way_in_use_is_the_way_though_not_every_place_is_listed() {
+    let (a, c) = (names("a", 7), names("c", 12));
+    let mut before = places(&[("a", &of(&a)), ("c", &of(&c))]);
+    listed(&mut before);
+    before.standard.option_id = Some("a".to_string());
+    before.standard.source = StandardSource::RuleDefault;
+    assert_eq!(rows_of(&before).len(), 11, "ten places and the rest");
+    let now = places(&[("c", &of(&a))]);
+    for kind in HAS_AN_ANSWER {
+        let after = rescanned(kind, &before, &now);
+        assert_eq!(after.rows.len(), 1, "{:?}", after.texts());
+        let said = &after.way().unwrap().detail;
+        assert!(said.contains("consistently follows \"way c\""), "{said}");
+        assert!(!said.contains("19"), "nobody counted them today: {said}");
+        assert_eq!(after.record().standard.option_id.as_deref(), Some("c"));
+    }
+    // The places that nobody listed can still be of the default.
+    let mut unlisted = before.clone();
+    unlisted.options[0].count = Some(8);
+    let after = rescanned(RuleKind::DefaultWithExceptions, &unlisted, &now);
+    assert_eq!(after.record().standard.option_id.as_deref(), Some("a"));
+    assert!(after.rows.len() > 10, "{:?}", after.texts());
 }

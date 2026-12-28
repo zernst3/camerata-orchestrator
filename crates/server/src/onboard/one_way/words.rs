@@ -135,7 +135,8 @@ pub(super) fn tell_the_rest_apart(fresh: &mut [Finding], earlier: &[Finding], ru
     }
 }
 
-/// The row of a rule that had one way before and has none now.
+/// The row of a rule whose code follows no single way now. It had one before, unless the standard was
+/// only the rule's default or the project's choice.
 pub(super) fn no_single_way_row(earlier: &RuleConvention, all: &RuleConvention) -> Finding {
     let in_use = all.options.iter().filter(|o| o.count.unwrap_or(0) > 0);
     let observed_options: Vec<ObservedOptionUsage> = in_use
@@ -152,12 +153,16 @@ pub(super) fn no_single_way_row(earlier: &RuleConvention, all: &RuleConvention) 
         .iter()
         .find(|o| Some(o.option_id.as_str()) == way)
         .map_or("", |o| o.label.as_str());
-    let was = if all.read_again_only {
+    let was_followed = earlier.standard.source == StandardSource::Observed;
+    let was = if !was_followed {
+        String::new()
+    } else if all.read_again_only {
         format!("Most of the code read again followed \"{label}\" in an earlier rescan.")
     } else {
         format!("Most of the code followed \"{label}\" in the earlier inspection.")
     };
     let now = match all.assessed_places {
+        places if !was_followed => how_the_places_are_split(all, places),
         Some(places) if !all.counted_earlier => format!(
             "With the files that changed since, less than two thirds of the {places} places \
              checked do."
@@ -170,7 +175,7 @@ pub(super) fn no_single_way_row(earlier: &RuleConvention, all: &RuleConvention) 
     let split = RuleRecommendation {
         repo: all.repo.clone(),
         rule_id: all.rule_id.clone(),
-        recommendation_reasoning: format!("{was} {now}"),
+        recommendation_reasoning: format!("{was} {now}").trim().to_string(),
         applicable: true,
         no_convention: true,
         observed_options,
@@ -180,6 +185,28 @@ pub(super) fn no_single_way_row(earlier: &RuleConvention, all: &RuleConvention) 
     no_convention_findings(&all.repo, &[split])
         .pop()
         .unwrap_or_default()
+}
+
+/// What the counts of `all` say of a mix of ways. The first sentence is that of a full inspection.
+fn how_the_places_are_split(all: &RuleConvention, places: Option<usize>) -> String {
+    let in_use = || {
+        all.options
+            .iter()
+            .filter_map(|o| o.count.filter(|n| *n > 0))
+    };
+    let most = in_use().max().unwrap_or(0);
+    match places.filter(|_| !all.counted_earlier) {
+        Some(places) if most * 3 < places * 2 => format!(
+            "The {places} places checked are split between the options, and no option holds two \
+             thirds of them."
+        ),
+        Some(places) if in_use().count() > 1 => {
+            format!("The {places} places checked are split between the options.")
+        }
+        _ => "Not every place that was counted is known, so this rescan cannot say that the code \
+              follows one way."
+            .to_string(),
+    }
 }
 
 /// The row about no single way does not say that no place is listed when one is.

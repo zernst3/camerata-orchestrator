@@ -32,7 +32,7 @@ async fn corpus() -> camerata_rules::RuleSet {
 
 /// What the package says of `rule`: the result, the way chosen and the place that shows it on the
 /// sheet "Rules checked", then every row about it on the sheet "Not checked".
-async fn cells_of(report: &ScanReport, rule: &str) -> Vec<String> {
+pub(super) async fn cells_of(report: &ScanReport, rule: &str) -> Vec<String> {
     let package = package_of(report, &corpus().await);
     let rules = package.column(v::RULES_CHECKED, v::H_RULE_ID);
     let at = rules.iter().position(|id| id == rule).expect("the rule");
@@ -428,10 +428,10 @@ async fn files_that_nobody_recorded_are_not_counted_as_checked() {
     }
 }
 
-const PARAMS: &str = "ARCH-TYPED-PATH-PARAMS-1";
-const CHECKED_ID: (&str, &str) = ("typed-extraction", "params.typed(");
+pub(super) const PARAMS: &str = "ARCH-TYPED-PATH-PARAMS-1";
+pub(super) const CHECKED_ID: (&str, &str) = ("typed-extraction", "params.typed(");
 /// Always wrong.
-const RAW_ID: (&str, &str) = ("raw-strings-throughout", "params.raw(");
+pub(super) const RAW_ID: (&str, &str) = ("raw-strings-throughout", "params.raw(");
 
 /// The app does it a way that is always wrong, which is one row at one place. When that file is
 /// deleted, and when the app then leaves that way, a rescan has the rows of a full inspection.
@@ -492,101 +492,4 @@ async fn a_way_that_is_always_wrong_has_the_rows_of_a_full_inspection() {
         rows
     };
     assert_eq!(of_places(&left), of_places(&full));
-}
-
-/// Wrong places are mended one after the other. After each rescan the problems and the sheet "Rules
-/// checked" are those of a full inspection of the same code, and nobody has to choose a way first.
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn mending_a_way_that_is_always_wrong_tells_what_a_full_inspection_tells() {
-    type Code<'a> = &'a [(&'a str, &'a [(&'static str, &'static str)])];
-    const A: &str = "src/a.ts";
-    const B: &str = "src/b.ts";
-    const C: &str = "src/c.ts";
-    const TEST: &str = "src/c.test.ts";
-    const TWO_WRONG: &[(&str, &str)] = &[RAW_ID, RAW_ID];
-    let cases: [(&str, Code, &[Code]); 4] = [
-        (
-            "one place of a file is mended",
-            &[(A, TWO_WRONG), (B, TWO_WRONG), (C, TWO_WRONG)],
-            &[&[(C, &[CHECKED_ID, RAW_ID])], &[("src/d.ts", &[])]],
-        ),
-        (
-            "all are mended",
-            &[(A, &[RAW_ID]), (B, &[RAW_ID]), (C, &[RAW_ID])],
-            &[&[(A, &[CHECKED_ID]), (B, &[CHECKED_ID]), (C, &[CHECKED_ID])]],
-        ),
-        (
-            "half of them are mended",
-            &[(A, TWO_WRONG), (B, TWO_WRONG)],
-            &[&[(A, &[CHECKED_ID, CHECKED_ID])], &[("src/d.ts", &[])]],
-        ),
-        (
-            "one that is left is in a test file",
-            &[(A, &[RAW_ID]), (B, &[RAW_ID]), (TEST, &[RAW_ID])],
-            &[
-                &[(A, &[CHECKED_ID]), (B, &[CHECKED_ID])],
-                &[("src/e.ts", &[])],
-            ],
-        ),
-    ];
-    let agent = || Arc::new(StandIn::counting(PARAMS, &[CHECKED_ID, RAW_ID]));
-    let write = |dir: &Path, code: Code| {
-        for (path, ways) in code {
-            let lines = ways.iter().enumerate();
-            let lines =
-                lines.map(|(i, (_, call))| format!("export const id{i} = {call}\"id\");\n"));
-            let text: String = lines.collect();
-            write_file(dir, path, &format!("{text}// {path}\n"));
-        }
-        commit_all(dir, "the routes");
-    };
-    let problems = |report: &ScanReport| {
-        let of_the_rule = report.findings.iter().filter(|f| f.rule_id == PARAMS);
-        let mut rows: Vec<_> = of_the_rule
-            .map(|f| {
-                let place = (f.path.clone(), f.line);
-                (
-                    place,
-                    f.severity.clone(),
-                    f.in_test,
-                    f.needs_review,
-                    f.detail.clone(),
-                )
-            })
-            .collect();
-        rows.sort();
-        rows
-    };
-    let mut wrong = Vec::new();
-    for (what, before, steps) in cases {
-        let rig = rig();
-        write(&rig.fx.checkout, before);
-        select_with_the_agent(&rig, &[PARAMS]);
-        with_agent_override(agent(), inspect_in_full(&rig)).await;
-        let mut rescans = Vec::new();
-        for step in steps {
-            write(&rig.fx.checkout, step);
-            rescans.push(with_agent_override(agent(), rescan(&rig)).await);
-        }
-        // No later step touches a route, so one full inspection is the measure of all of them.
-        with_agent_override(agent(), inspect_in_full(&rig)).await;
-        let full = latest(&rig);
-        for (n, after) in rescans.iter().enumerate() {
-            let (is, should) = (problems(after), problems(&full));
-            if is != should {
-                wrong.push(format!(
-                    "{what}, rescan {n}:\n{is:#?}\nin full:\n{should:#?}"
-                ));
-            }
-            let (is, should) = (cells_of(after, PARAMS).await, cells_of(&full, PARAMS).await);
-            if is[..3] != should[..3] {
-                wrong.push(format!("{what}, rescan {n}: {is:?}, in full: {should:?}"));
-            }
-            if !crate::conventions::split_rules_without_choice(&after.conventions).is_empty() {
-                wrong.push(format!("{what}, rescan {n}: somebody has to choose a way"));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

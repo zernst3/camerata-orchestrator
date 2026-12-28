@@ -8,8 +8,7 @@
 //!
 //! What a rescan may and may not say (`docs/design/rescan-one-story.md`):
 //!
-//! - no single way stays until every file is read again, or until every place is known and one way
-//!   is left of them;
+//! - no single way stays until every file is read again, or until one way is left;
 //! - the way most of the code followed stays while two thirds of all counted places follow it. The
 //!   places of another way in the files read again then depart from it;
 //! - where they do not any more, a rule with a correct answer of its own goes by the project's choice
@@ -307,6 +306,12 @@ impl EarlierWays {
             rows.drop_places_of(rule, all.standard.option_id.as_deref().unwrap_or_default());
             had_no_single_way = false;
         }
+        // Nobody saw the way of before in the code, or only as the most common one, and the last place of
+        // another way went with this rescan.
+        let does_it_one_way = !had_no_single_way
+            && on_record
+            && counts::is_a_fallback(&all.standard)
+            && counts::one_way_is_left(&mut all);
         let other_way_now = || {
             let way = |c: &RuleConvention| c.standard.option_id.clone();
             now.as_ref().is_some_and(|now| way(now) != way(&earlier))
@@ -314,12 +319,13 @@ impl EarlierWays {
         // Two parts of the code that nobody counted, each with a way of its own.
         let parts_differ =
             earlier.read_again_only && all.assessed_places.is_none() && other_way_now();
-        let lost_its_way = !had_no_single_way && (follows_no_way_now(&all) || parts_differ);
+        let lost_its_way =
+            !had_no_single_way && !does_it_one_way && (follows_no_way_now(&all) || parts_differ);
         let by_the_rule = |all: &mut RuleConvention| {
             (on_record && counts::one_way_is_left(all))
                 || counts::goes_by_its_own_answer(all, corpus.and_then(|c| c.get_by_id(rule)))
         };
-        let has_another_standard = lost_its_way && by_the_rule(&mut all);
+        let has_another_standard = does_it_one_way || (lost_its_way && by_the_rule(&mut all));
         let splits = lost_its_way && !has_another_standard;
         if splits {
             counts::has_no_standard(&mut all);
@@ -362,7 +368,7 @@ impl EarlierWays {
         } else if rows.speak_against(&all) {
             // As a full inspection: the rows of the places say which way the code follows.
             rows.drop_ways(rule, |_| true);
-        } else if has_another_standard && counts::is_a_mix_of_accepted_ways(&all, corpus) {
+        } else if counts::is_a_mix_of_accepted_ways(&all, corpus) {
             rows.drop_ways(rule, |_| true);
             rows.fresh.push(words::no_single_way_row(&earlier, &all));
         } else {

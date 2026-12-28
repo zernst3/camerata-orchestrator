@@ -95,6 +95,8 @@ mod rescan_importers_tests;
 #[cfg(test)]
 mod rescan_judgment_tests;
 #[cfg(test)]
+mod rescan_mending_tests;
+#[cfg(test)]
 mod rescan_not_read_tests;
 #[cfg(test)]
 mod rescan_one_story_tests;
