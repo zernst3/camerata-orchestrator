@@ -262,6 +262,9 @@ async fn link_folder(
     }
 }
 
+/// The banner's way to the window that links a repository.
+pub(crate) const LINK_REPO: &str = "link-repo";
+
 /// The persistent paused banner. Shown at the top of every in-project surface when the project is
 /// not fully ready; its single call-to-action re-opens the resolve modal. Renders nothing when the
 /// project is `Ready`.
@@ -276,6 +279,7 @@ pub fn PausedBanner(readiness: Readiness, open_modal: EventHandler<()>) -> Eleme
             span { class: "readiness-banner-text", "{text}" }
             button {
                 class: "btn-run readiness-banner-btn",
+                "data-control": LINK_REPO,
                 onclick: move |_| open_modal.call(()),
                 "Link repo"
             }
@@ -317,6 +321,7 @@ pub fn ResolveModal(
     rsx! {
         div { class: "rule-modal-overlay", onclick: move |_| on_close.call(()),
             div { class: "rule-modal readiness-modal", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "Link this project's repo" }
                     button { class: "rule-modal-close", onclick: move |_| on_close.call(()), "\u{2715}" }

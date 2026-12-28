@@ -16897,6 +16897,25 @@ shell too, one list for each project.
 **The menu's keys** are pure (`MenuCursor::press`): up and down go round, Home and End, Enter opens.
 The handler is on the menu's own element and cancels the browser's default, so Enter opens once.
 
+**Esc** (`cockpit/esc.rs`, plan story C3) is the adapter of the ladder in `console_nav::esc_step`.
+
+- Everything that opens over a page draws one `EscLayer { kind, on_close }` inside itself. It draws a
+  hidden `span[data-layer=<number>]`, registers with the shell's `EscLayers` while it is mounted and
+  knows how to close it. Because it is drawn with the thing, a prompt whose table is not on the
+  screen is no layer. **A new window needs one**: `every_window_in_the_code_has_a_layer` reads the
+  source and names the one without.
+- One listener on `window` (`ESC_JS`, capture phase, so before any handler of the page) notes where
+  the focus is, which layer numbers are drawn and which screen shows, and sends that once the page's
+  own handlers ran. It never stops or changes the event. The focus is often nowhere after a window
+  closed, so no element can listen for it.
+- `EscLayers::pressed` does the step. A layer that closed itself in the meantime used the press up. A
+  press that was made on another screen does nothing, so two quick presses never skip a level. A
+  window without a layer (the question of the Start panel) keeps the page under it.
+- `data-esc="keeps"` marks an element whose Esc is its own, and `data-esc="with-text"` a search box
+  that keeps it only while there is text in it. Every other text field and `select` keeps it.
+- After a move the keyboard has to be somewhere: `focus_when_nothing_has_it` gives it to the page
+  (`#console-page`) and the table takes it when a row is in hand.
+
 **A folder that is not linked closes nothing** (owner's decision of December 26, 2026). There is no
 notice in place of a console any more, and the window to link a repository opens only by **Link repo**.
 `ScanBlock` (`crates/ui-core/src/readiness.rs`) names the repositories whose source was deleted and

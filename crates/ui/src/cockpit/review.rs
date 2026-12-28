@@ -651,6 +651,7 @@ pub(super) fn ReviewStatsModal(
                         on_close.call(());
                     }
                 },
+                crate::cockpit::esc::EscLayer { on_close: on_close }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "{STATS_TITLE}" }
                     button {

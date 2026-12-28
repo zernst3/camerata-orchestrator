@@ -774,6 +774,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
             class: "queue-hdr",
             "data-rule": "{rule}",
             "data-control": "queue-hdr",
+            "data-esc": crate::cockpit::esc::KEEPS_ESC,
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
                     e.stop_propagation();
@@ -939,6 +940,7 @@ pub(in crate::cockpit) fn QueueReasonPrompt(
     let heading = bulk_reason_heading(prompt.state, prompt.count());
     rsx! {
         div { class: "queue-reason-prompt",
+            crate::cockpit::esc::EscLayer { kind: camerata_ui_core::console_nav::Layer::Prompt, on_close: move |()| on_esc.unwrap_or(on_cancel).call(()) }
             label { class: "rule-modal-label", "{heading}" }
             textarea {
                 id: "{input_id}",
@@ -1597,6 +1599,7 @@ pub(in crate::cockpit) fn RuleHubModal(
                         on_close.call(());
                     }
                 },
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "{hub.rule_id}" }
                     button {

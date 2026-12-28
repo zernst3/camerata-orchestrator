@@ -38,6 +38,18 @@ pub(in crate::cockpit) fn focus_element_in_place(id: &str) {
     ));
 }
 
+/// [`focus_element_in_place`], when the keyboard is nowhere: the element that had it is gone, or
+/// only the page around everything has it.
+pub(in crate::cockpit) fn focus_when_nothing_has_it(id: &str) {
+    #[cfg(test)]
+    FOCUS_LOG.with(|l| l.borrow_mut().push(id.to_string()));
+    let page = super::super::app::CONSOLE_PAGE;
+    dioxus::document::eval(&format!(
+        "var el=document.getElementById('{id}'),a=document.activeElement;\
+         if(el&&(!a||a===document.body||a.id==='{page}'))el.focus({{preventScroll:true}});"
+    ));
+}
+
 /// [`focus_element_in_place`], unless the reviewer has gone on to another field meanwhile: a form
 /// that closes after a slow answer does not take the keyboard from what is typed now.
 pub(in crate::cockpit) fn focus_unless_typing(id: &str) {
@@ -377,6 +389,7 @@ pub(in crate::cockpit) fn ViewerRoot() -> Element {
         return rsx! {
             div { class: "rule-modal-overlay cv-overlay", onclick: move |_| on_close.call(()),
                 div { class: "cv-panel cv-empty",
+                    crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                     p { class: "cv-note-text", "No finding focused. Click a row first." }
                     button { class: "btn-edit-sm", onclick: move |_| on_close.call(()), "Close" }
                 }

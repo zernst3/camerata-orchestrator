@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 mod after_another_screen;
+mod esc_from_the_table;
 mod off_screen;
 mod whole;
 
@@ -170,7 +171,8 @@ impl Server {
         };
         let app = Router::new()
             .route("/api/onboard/draft", get(draft).post(save_draft))
-            .route("/api/projects/active", get(active))
+            .route("/api/projects", get(projects))
+            .route("/api/projects/active", get(active).post(opened))
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
             .route("/api/projects/:id/decisions/:of/revoke", post(revoke))
             .route(
@@ -506,6 +508,16 @@ async fn active(State(server): State<Server>) -> Answer {
             json!({ "id": held.active, "name": "Acme", "client_name": "" }),
         )),
     })
+}
+
+/// The Projects home: the one project.
+async fn projects(State(server): State<Server>) -> Json<Value> {
+    let id = server.with(|held| held.active.clone());
+    Json(json!([{ "id": id, "name": "Acme", "client_name": "", "repos": ["acme/api"] }]))
+}
+
+async fn opened() -> Json<Value> {
+    Json(json!({ "ok": true }))
 }
 
 async fn decisions(State(server): State<Server>, Path(id): Path<String>) -> Answer {

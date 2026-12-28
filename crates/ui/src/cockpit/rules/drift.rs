@@ -329,6 +329,7 @@ pub(in crate::cockpit) fn SingleRuleEditor(
     rsx! {
         div { class: "single-rule-editor-overlay", onclick: move |_| on_close.call(()),
             div { class: "single-rule-editor", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 div { class: "single-rule-editor-head",
                     div { class: "single-rule-editor-id-row",
                         span { class: "rule-modal-id", "{rule.id}" }

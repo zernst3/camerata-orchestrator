@@ -1627,6 +1627,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 rsx! {
                     div { class: "rule-modal-overlay", onclick: move |_| detail_finding.set(None),
                         div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                            crate::cockpit::esc::EscLayer { on_close: move |()| detail_finding.set(None) }
                             div { class: "rule-modal-head",
                                 span { class: "rule-modal-id", "{f.rule_id}" }
                                 button { class: "rule-modal-close", onclick: move |_| detail_finding.set(None), "\u{2715}" }

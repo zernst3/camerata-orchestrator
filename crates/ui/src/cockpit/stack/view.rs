@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui_core::console_nav::Layer;
 
 // ── The view ─────────────────────────────────────────────────────────────────────────────
 
@@ -86,6 +87,7 @@ pub(in crate::cockpit) fn StackView(
                     }
                     on_key.call((key, mods));
                 },
+                crate::cockpit::esc::EscLayer { kind: Layer::StackedView, on_close }
                 div { class: "cv-head sk-head",
                     span { class: "cv-path sk-label", "{label}" }
                     span { class: "cv-pos sk-summary", "{summary}" }

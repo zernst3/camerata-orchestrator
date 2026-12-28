@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, SITES_PAGE_SIZE};
+use camerata_ui_core::console_nav::Layer;
 use camerata_ui_core::decide_now::{MayDecide, NEXT_ROW_JUST_CAME};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
@@ -1083,9 +1084,11 @@ fn TreePromptView(
     #[props(default)]
     on_scope: Callback<bool>,
 ) -> Element {
+    let esc = Callback::new(move |()| on_cancel.call(Closed::ByEsc));
     match prompt {
         TreePrompt::Planning { read, total, .. } => rsx! {
             div { class: "queue-reason-prompt",
+                super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
                 p { class: "batch-read",
                     "Reading the sites to plan the batch: {thousands(read)} of {thousands(total)}."
                 }
@@ -1096,6 +1099,7 @@ fn TreePromptView(
         },
         TreePrompt::PlanFailed { message, .. } => rsx! {
             div { class: "queue-reason-prompt",
+                super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
                 p { class: "batch-error", role: "alert", "{message}" }
                 div { class: "queue-prompt-actions",
                     button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(Closed::ByCancel), "Close" }
@@ -1117,6 +1121,7 @@ fn TreePromptView(
             let sentence = plan_sentence(&plan);
             rsx! {
                 div { class: "queue-reason-prompt",
+                    super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
                     if let Some(r) = ruling {
                         super::queue::RulingQuestionView { choice: r, on_scope }
                     }
@@ -1140,6 +1145,7 @@ fn TreePromptView(
             ..
         } => rsx! {
             div { class: "queue-reason-prompt",
+                super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
                 label { class: "rule-modal-label", "Edit the summary of this node" }
                 textarea {
                     class: "addressee-input summary-input",
@@ -1171,6 +1177,7 @@ fn TreePromptView(
             ..
         } => rsx! {
             div { class: "queue-reason-prompt",
+                super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
                 label { class: "rule-modal-label", "Edit: {camerata_ui_core::edits::field_label(field)}" }
                 textarea {
                     class: "addressee-input summary-input",
@@ -1200,6 +1207,7 @@ fn TreePromptView(
             ..
         } => rsx! {
             div { class: "queue-reason-prompt",
+                super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
                 label { class: "rule-modal-label", "Reason for \u{201c}{state.label()}\u{201d} on 1 site (required)" }
                 ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
@@ -1502,6 +1510,17 @@ pub(crate) fn TreeHost(
         if has_rows() && *kept.wants_keyboard.read() {
             kept.wants_keyboard.set(false);
             super::viewer::focus_element_in_place(TREE_REGION_ID);
+        }
+    });
+    // Back from another screen with a row in hand: the keyboard is on that row again.
+    let just_opened = try_use_context::<super::top_bar::JustOpened>();
+    use_effect(move || {
+        let Some(mut opened) = just_opened.filter(|o| has_rows() && *o.0.peek()) else {
+            return;
+        };
+        opened.0.set(false);
+        if state.peek().cursor.is_some() {
+            super::viewer::focus_when_nothing_has_it(TREE_REGION_ID);
         }
     });
     // "Continue where you left off" (#1624): the page opens at the table, not at its top.

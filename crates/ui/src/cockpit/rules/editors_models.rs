@@ -113,6 +113,7 @@ pub(in crate::cockpit) fn ModelProfileEditor(
                     rsx! {
                         div { class: "profile-confirm-overlay",
                             div { class: "profile-confirm-modal",
+                                crate::cockpit::esc::EscLayer { on_close: move |()| confirm_open.set(false) }
                                 p { class: "profile-confirm-title", "Apply \u{201c}{sel}\u{201d} profile?" }
                                 p { class: "profile-confirm-count", "{affected_count} entries will change" }
                                 div { class: "profile-confirm-changes",

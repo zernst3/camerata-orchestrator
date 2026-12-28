@@ -477,6 +477,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                     div {
                         class: "rule-modal mem-edit-modal",
                         onclick: move |e| e.stop_propagation(),
+                        crate::cockpit::esc::EscLayer { on_close: move |()| edit_id.set(None) }
                         div { class: "rule-modal-head",
                             span { class: "rule-modal-id", "Edit learning" }
                             button { class: "rule-modal-close", onclick: move |_| edit_id.set(None), "\u{2715}" }

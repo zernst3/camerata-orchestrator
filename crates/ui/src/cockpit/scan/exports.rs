@@ -167,6 +167,7 @@ fn DeepReportExportPanelBody(project_id: String, soc2_enabled: bool) -> Element 
                     onclick: move |_| report_md.set(None),
                     div { class: "deep-export-modal",
                         onclick: move |e| e.stop_propagation(),
+                        crate::cockpit::esc::EscLayer { on_close: move |()| report_md.set(None) }
                         div { class: "deep-export-modal-head",
                             p { class: "deep-export-modal-title", "Deep security review report (internal working notes)" }
                             button {

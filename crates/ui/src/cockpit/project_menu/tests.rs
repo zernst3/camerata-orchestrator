@@ -19,6 +19,9 @@ use super::{entry_mark, tour_target, ProjectMenu, MENU};
 use crate::click_harness::Mounted;
 use crate::features::{provide_only, Feature};
 
+/// The mark of the menu, which takes the keys.
+pub(in crate::cockpit) const MENU_MARK: &str = MENU;
+
 /// The menu alone, for a test of what it draws.
 #[component]
 pub(in crate::cockpit) fn MenuAlone() -> Element {
@@ -59,7 +62,7 @@ fn window_with(on: &[Feature]) -> Element {
     rsx! { CockpitShell {} }
 }
 
-fn window() -> Element {
+pub(in crate::cockpit) fn window() -> Element {
     window_with(&Feature::ALL)
 }
 
@@ -68,7 +71,7 @@ fn window_v1() -> Element {
 }
 
 /// A server with the projects Acme and Beta. Acme is open, and `readiness` is its folder's state.
-async fn server_with(readiness: Value) -> MockServer {
+pub(in crate::cockpit) async fn server_with(readiness: Value) -> MockServer {
     let server = MockServer::start().await;
     let project = |id: &str, name: &str| json!({ "id": id, "name": name, "repos": ["me/a"], "onboarded": ["me/a"], "client_name": "" });
     let (acme, beta) = (project("p1", "Acme"), project("p2", "Beta"));
@@ -97,24 +100,24 @@ async fn server_with(readiness: Value) -> MockServer {
     server
 }
 
-fn ready() -> Value {
+pub(in crate::cockpit) fn ready() -> Value {
     json!({ "ok": true, "readiness": "ready", "repos": [
         { "repo": "me/a", "resolved": true, "path": "/work/a" }
     ] })
 }
 
-fn unlinked() -> Value {
+pub(in crate::cockpit) fn unlinked() -> Value {
     json!({ "ok": true, "readiness": "unlinked", "repos": [
         { "repo": "me/a", "resolved": false, "path": null }
     ] })
 }
 
-fn on(html: &str, view: CockpitView) -> bool {
+pub(in crate::cockpit) fn on(html: &str, view: CockpitView) -> bool {
     html.contains(&format!("data-screen=\"{}\"", screen_slug(view)))
 }
 
 /// The window with Acme opened from Projects.
-async fn acme_opened(app: fn() -> Element) -> Mounted {
+pub(in crate::cockpit) async fn acme_opened(app: fn() -> Element) -> Mounted {
     let mut page = Mounted::mount_app(app);
     page.until("the projects", |html| html.contains("open-project"))
         .await;
@@ -132,7 +135,7 @@ async fn press(page: &mut Mounted, key: Key) {
     page.pump(50).await;
 }
 
-fn focused() -> Vec<String> {
+pub(in crate::cockpit) fn focused() -> Vec<String> {
     FOCUS_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
 

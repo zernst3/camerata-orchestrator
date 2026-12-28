@@ -631,6 +631,7 @@ pub fn DeleteSourceModalView(
     rsx! {
         div { class: "rule-modal-overlay",
             div { class: "rule-modal src-modal", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| if !busy { on_cancel.call(()) } }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "Delete {repo} from this machine" }
                     if result.is_none() {
@@ -863,6 +864,7 @@ pub fn RefetchDialogView(
     rsx! {
         div { class: "rule-modal-overlay",
             div { class: "rule-modal src-modal", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| if !busy { on_cancel.call(()) } }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "Re-fetch {repo}" }
                     button {
@@ -1171,6 +1173,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
         if open() {
             div { class: "rule-modal-overlay", onclick: move |_| open.set(false),
                 div { class: "rule-modal src-modal", onclick: move |e| e.stop_propagation(),
+                    crate::cockpit::esc::EscLayer { on_close: move |()| open.set(false) }
                     div { class: "rule-modal-head",
                         span { class: "rule-modal-id", "Deletion record" }
                         button { class: "rule-modal-close", onclick: move |_| open.set(false), "\u{2715}" }

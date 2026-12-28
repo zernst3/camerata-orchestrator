@@ -1056,6 +1056,7 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                 role: "dialog",
                 "aria-modal": "true",
                 onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| if !busy { on_cancel.call(()) } }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id",
                         if write_files { "Write to {destination}" } else { "Save rules for {destination}" }

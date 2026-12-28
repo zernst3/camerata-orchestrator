@@ -19,6 +19,11 @@ pub(super) const CRUMB_PROJECT: &str = "crumb-project";
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ComingBack(pub Signal<Option<Landing>>);
 
+/// A console was opened from the menu and has not been asked yet who gets the keyboard: the table
+/// takes it when it comes back with a row in hand.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct JustOpened(pub Signal<bool>);
+
 /// The open project, once the server has said which one it is.
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct OpenProject {
@@ -78,6 +83,7 @@ pub(super) struct NavHere {
     view: Signal<CockpitView>,
     screen: Signal<CockpitScreen>,
     back: Option<ComingBack>,
+    opened: Option<JustOpened>,
     project: Signal<OpenProject>,
 }
 
@@ -89,13 +95,14 @@ pub(super) fn use_nav_here(view: Signal<CockpitView>, project: Signal<OpenProjec
         view,
         screen,
         back,
+        opened: try_use_context::<JustOpened>(),
         project,
     }
 }
 
 impl NavHere {
     /// Routines is a console without an entry: from there one goes up as from any other.
-    fn place(self) -> AppNav {
+    pub(super) fn place(self) -> AppNav {
         let project = ProjectId::new(self.project.peek().id.clone());
         let nav = AppNav::new().open_project(project).nav;
         let shown = super::shown_view(*self.view.peek());
@@ -112,6 +119,9 @@ impl NavHere {
         if let Some(mut back) = self.back.filter(|_| to.focus.is_some()) {
             back.0.set(to.focus);
         }
+        if let Some(mut opened) = self.opened {
+            opened.0.set(matches!(to.nav.place(), Place::Console(..)));
+        }
         match to.nav.place() {
             Place::Projects | Place::Home(_) => screen.set(CockpitScreen::Projects),
             Place::Menu(_) => view.set(CockpitView::Menu),
@@ -121,6 +131,11 @@ impl NavHere {
                 }
             }
         }
+    }
+
+    /// The `data-screen` of what is on.
+    pub(super) fn slug(self) -> &'static str {
+        screen_slug(super::shown_view(*self.view.peek()))
     }
 
     /// One level up: from a console to the menu, from the menu to Projects.

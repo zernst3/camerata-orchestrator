@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui_core::console_nav::Layer;
 
 /// THE CODE VIEWER, props-only. See the module docs.
 #[component]
@@ -131,6 +132,9 @@ pub(in crate::cockpit) fn CodeViewer(
     let search_open = search.as_ref().filter(|s| s.field_open).cloned();
     let highlights = search.filter(|s| !s.needle.is_empty());
 
+    // Esc with the focus outside the viewer does what it does inside.
+    let esc = Callback::new(move |()| on_key.call(("Escape".to_string(), KeyMods::none())));
+
     rsx! {
         div {
             class: "rule-modal-overlay cv-overlay",
@@ -164,6 +168,7 @@ pub(in crate::cockpit) fn CodeViewer(
                     }
                     on_key.call((key, mods));
                 },
+                crate::cockpit::esc::EscLayer { kind: Layer::CodeViewer, on_close: esc }
                 div { class: "cv-head",
                     span { class: "cv-repo", "{finding.repo}" }
                     if !revision.is_empty() {
@@ -213,6 +218,7 @@ pub(in crate::cockpit) fn CodeViewer(
                 }
                 if let Some(s) = search_open {
                     div { class: "cv-search",
+                        crate::cockpit::esc::EscLayer { on_close: move |()| on_search_key.call(SearchKey::Close) }
                         label { class: "rule-modal-label", "Find" }
                         input {
                             class: "input cv-search-input",
@@ -266,6 +272,7 @@ pub(in crate::cockpit) fn CodeViewer(
                         _ => rsx! {},
                     }
                     if let Some(r) = refs {
+                        crate::cockpit::esc::EscLayer { on_close: esc }
                         {refs_panel(&r, on_ref_pick)}
                     }
                     if let Some(p) = popover {
@@ -274,6 +281,7 @@ pub(in crate::cockpit) fn CodeViewer(
                 }
                 if help {
                     div { class: "cv-help",
+                        crate::cockpit::esc::EscLayer { on_close: esc }
                         p { class: "rule-modal-label", "Keys" }
                         table {
                             for row in KEY_ROWS.iter() {
@@ -288,6 +296,7 @@ pub(in crate::cockpit) fn CodeViewer(
                 {children}
                 if let Some(state) = prompt {
                     div { class: "pane-reason-prompt cv-prompt",
+                        crate::cockpit::esc::EscLayer { kind: Layer::Prompt, on_close: on_prompt_esc }
                         label { class: "rule-modal-label",
                             "Reason for \u{201c}{state.label()}\u{201d} (required)"
                         }
@@ -332,6 +341,7 @@ pub(in crate::cockpit) fn CodeViewer(
                 }
                 if let Some(p) = symbol_prompt {
                     div { class: "cv-goto cv-symbol",
+                        crate::cockpit::esc::EscLayer { on_close: on_symbol_cancel }
                         label { class: "rule-modal-label", "Where is this symbol used?" }
                         input {
                             class: "input cv-goto-input cv-symbol-input",
@@ -363,6 +373,7 @@ pub(in crate::cockpit) fn CodeViewer(
                 }
                 if let Some(text) = goto {
                     div { class: "cv-goto",
+                        crate::cockpit::esc::EscLayer { on_close: on_goto_cancel }
                         label { class: "rule-modal-label", "Go to line" }
                         input {
                             class: "input cv-goto-input",

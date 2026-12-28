@@ -192,6 +192,7 @@ pub(crate) fn WordsWindow(
                         on_close.call(());
                     }
                 },
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-title", {words::WORDS_TITLE} }
                     button {

@@ -357,6 +357,7 @@ pub(in crate::cockpit) fn WorkItemDetail(
         // clicks inside don't dismiss. Same overlay/box pattern as the rule detail modal.
         div { class: "rule-modal-overlay", onclick: move |_| on_close.call(()),
             div { class: "rule-modal wi-detail-modal", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 div { class: "wi-detail-head",
                     span { class: "wi-detail-repo", "{item.repo}" }
                     span { class: "wi-detail-num", "#{item.number}" }

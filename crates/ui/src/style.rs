@@ -6528,6 +6528,8 @@ select:not([multiple]):not([size]):disabled {
 .history-search { flex: 1 1 320px; min-width: min(320px, 100%); max-width: 420px; box-sizing: border-box; }
 
 /* ---- Design canvas (2026-07-01) ------------------------------------------ */
+/* It takes the focus when a console opens, as the page and not as a control. */
+.cockpit-scroll:focus { outline: none; }
 .cockpit-scroll-full { display: flex; flex-direction: column; overflow: hidden; flex: 1; }
 .design-canvas { display: flex; height: 100%; overflow: hidden; }
 .design-tree-pane { width: 280px; min-width: 200px; border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow-y: auto; }

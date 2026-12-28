@@ -486,6 +486,7 @@ pub(super) fn ProjectsHome() -> Element {
                 rsx! {
                     div { class: "rule-modal-overlay", onclick: move |_| pending_import_overwrite.set(None),
                         div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                            crate::cockpit::esc::EscLayer { on_close: move |()| pending_import_overwrite.set(None) }
                             div { class: "rule-modal-head",
                                 span { class: "rule-modal-id", "Overwrite project?" }
                                 button {
@@ -551,6 +552,13 @@ pub(super) fn ProjectsHome() -> Element {
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                    crate::cockpit::esc::EscLayer {
+                        on_close: move |()| {
+                            // Neither answer: the project stays closed and its draft as it was.
+                            start_over_armed.set(false);
+                            resume_prompt.set(None);
+                        },
+                    }
                     div { class: "rule-modal-head",
                         span { class: "rule-modal-id", "{dialog.heading}" }
                     }
@@ -620,6 +628,7 @@ pub(super) fn ProjectsHome() -> Element {
                     }
                     input {
                         id: PROJECT_SEARCH,
+                        "data-esc": crate::cockpit::esc::KEEPS_ESC_WITH_TEXT,
                         class: "addressee-input pg-search",
                         "data-control": PROJECT_SEARCH,
                         r#type: "text",

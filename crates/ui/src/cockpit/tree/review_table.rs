@@ -1152,6 +1152,7 @@ fn ReviewToolbar(
                 }
             }
             input {
+                "data-esc": crate::cockpit::esc::KEEPS_ESC_WITH_TEXT,
                 class: "review-search",
                 r#type: "search",
                 placeholder: "Search rule, file or text",

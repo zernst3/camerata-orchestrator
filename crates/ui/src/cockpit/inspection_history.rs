@@ -128,6 +128,7 @@ fn list(
         div { class: "history-controls",
             span { class: "history-count", role: "status", "{page.count_line()}" }
             input {
+                "data-esc": crate::cockpit::esc::KEEPS_ESC_WITH_TEXT,
                 class: "history-search",
                 r#type: "search",
                 placeholder: SEARCH_PLACEHOLDER,

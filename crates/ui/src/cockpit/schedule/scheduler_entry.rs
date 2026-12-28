@@ -329,6 +329,7 @@ pub(crate) fn SchedulerEntryRow() -> Element {
             Some(Dialog::Remove) => rsx! {
                 div { class: "rule-modal-overlay",
                     div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                        crate::cockpit::esc::EscLayer { on_close: move |()| if !busy() { dialog.set(None) } }
                         div { class: "rule-modal-head",
                             span { class: "rule-modal-id", "Remove scheduler entry" }
                         }
@@ -406,6 +407,7 @@ fn EntryDialog(
     rsx! {
         div { class: "rule-modal-overlay",
             div { class: "rule-modal", "data-control": MARK_DIALOG, onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| if !busy { on_close.call(()) } }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "{title}" }
                 }

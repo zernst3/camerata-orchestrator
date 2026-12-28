@@ -818,6 +818,7 @@ fn WalkthroughHostBody() -> Element {
                 if mode == PopupMode::Pointing {
                     span { class: "tour-arrow", style: "{arrow_style}" }
                 }
+                crate::cockpit::esc::EscLayer { kind: camerata_ui_core::console_nav::Layer::Walkthrough, on_close: move |()| handle.exit(true) }
                 div { class: "tour-head",
                     span { class: "tour-count", "Step {n} of {m}" }
                 }

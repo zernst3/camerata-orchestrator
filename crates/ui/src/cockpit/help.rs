@@ -112,6 +112,7 @@ pub(crate) fn HelpDialog(topic: HelpTopic, on_close: EventHandler<()>) -> Elemen
                         let _ = document::eval(&tab_inside_js(topic_id, e.modifiers().shift()));
                     }
                 },
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 h3 { id: "{title}", class: "help-title", "{topic.title}" }
                 div { class: "help-body", tabindex: "0",
                     for (i, para) in topic.body.split("\n\n").enumerate() {

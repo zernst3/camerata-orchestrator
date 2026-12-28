@@ -794,6 +794,7 @@ fn QueuePromptView(
             if let Some(r) = ruling {
                 RulingQuestionView { choice: r, on_scope }
             }
+            crate::cockpit::esc::EscLayer { kind: camerata_ui_core::console_nav::Layer::Prompt, on_close: on_cancel }
             label { class: "rule-modal-label", "{reason_label}" }
             if let Some(sentence) = sentence {
                 p { class: "batch-sentence", "{sentence}" }

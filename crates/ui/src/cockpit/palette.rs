@@ -197,6 +197,7 @@ fn PaletteHost(link: PaletteLink, open: PaletteOpen) -> Element {
                 "aria-modal": "true",
                 "aria-label": "Command palette",
                 onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { kind: camerata_ui_core::console_nav::Layer::Palette, on_close: move |()| close.call(true) }
                 input {
                     id: PALETTE_INPUT_ID,
                     class: "addressee-input pal-input",

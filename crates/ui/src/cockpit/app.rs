@@ -111,6 +111,8 @@ pub fn CockpitShell() -> Element {
     use_context_provider(crate::cockpit::one_table::KeptTables::default);
     use_context_provider(|| super::projects_home::ProjectSearch(Signal::new(String::new())));
     use_context_provider(|| ComingBack(Signal::new(None)));
+    use_context_provider(|| super::top_bar::JustOpened(Signal::new(false)));
+    super::esc::provide_esc_layers();
     use_context_provider(|| PickedRepos(Signal::new(PickedList::default())));
     // The exports go on too, and the texts typed for the next package stay.
     use_context_provider(crate::cockpit::scan::Exports::default);
@@ -123,6 +125,7 @@ pub fn CockpitShell() -> Element {
             CockpitScreen::Projects => rsx! { ProjectGate {} },
             CockpitScreen::InProject => rsx! { CockpitApp {} },
         }
+        super::esc::EscListener {}
         crate::walkthrough::HelpMenuListener {}
         crate::walkthrough::WalkthroughHost {}
     }
@@ -194,6 +197,7 @@ pub(super) fn UsageMeter() -> Element {
             }
             if is_expanded {
                 div { class: "usage-breakdown",
+                    crate::cockpit::esc::EscLayer { on_close: move |()| expanded.set(false) }
                     if by_model.is_empty() {
                         div { class: "usage-breakdown-empty", "No model calls yet." }
                     } else {
@@ -318,6 +322,9 @@ pub(super) fn GateSelfCheck() -> Element {
     }
 }
 
+/// The id of the part of the page under the bar.
+pub(super) const CONSOLE_PAGE: &str = "console-page";
+
 #[component]
 pub fn CockpitApp() -> Element {
     // Which cockpit view (control surface vs routines). Declared first so all hooks
@@ -344,6 +351,11 @@ pub fn CockpitApp() -> Element {
         }
     });
     let nav = use_nav_here(view, project);
+    // Esc on this page goes up by the same steps as Back.
+    let esc = use_context::<super::esc::EscLayers>();
+    let esc_gone = esc.clone();
+    use_hook(move || esc.show_page(nav));
+    use_drop(move || esc_gone.leave_page());
 
     // The active connection (native vs GitHub), shown honestly in the Onboard view.
     let provider_res = use_resource(fetch_provider);
@@ -470,13 +482,20 @@ pub fn CockpitApp() -> Element {
     } else {
         "cockpit-scroll"
     };
+    // The button that opened a console is gone, and with it the focus. The page takes it, so that
+    // the keys that scroll work at once and Tab goes on from here.
+    use_effect(move || {
+        if shown_view(view()) != CockpitView::Menu {
+            super::viewer::focus_when_nothing_has_it(CONSOLE_PAGE);
+        }
+    });
     rsx! {
         div { class: "cockpit", "data-screen": screen_slug(shown),
             AppUpdateBanner {}
             TopBar { nav }
             // The key gives each console a page of its own: it starts at the top.
             for slug in std::iter::once(screen_slug(shown)) {
-                div { class: scroll, key: "{slug}",
+                div { id: CONSOLE_PAGE, class: scroll, tabindex: "-1", key: "{slug}",
                     {gate_chrome.clone()}
                     {console.clone()}
                 }

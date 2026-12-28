@@ -150,6 +150,7 @@ pub fn DeleteProjectModalView(
     rsx! {
         div { class: "rule-modal-overlay",
             div { class: "rule-modal src-modal", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| if !busy { on_cancel.call(()) } }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "Delete project {project_name} and all its data" }
                     if result.is_none() {

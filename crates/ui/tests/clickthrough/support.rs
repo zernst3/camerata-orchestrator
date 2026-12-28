@@ -2168,6 +2168,12 @@ impl Stack {
         if self.js_bool(&format!("T.count({}) === 1", js_str(TO_THE_MENU))) {
             self.click(TO_THE_MENU, "");
         }
+        self.wait_for_menu();
+    }
+
+    /// Wait for the menu of the open project to show.
+    #[allow(dead_code)]
+    pub fn wait_for_menu(&self) {
         self.wait_for(
             "the project menu",
             &format!("T.count({}) === 1", js_str(PROJECT_MENU)),

@@ -556,6 +556,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                 // scoping clause asks for rather than a second mechanism bolted beside it.
                 if let Some(state) = prompt {
                     div { class: "pane-reason-prompt",
+                        crate::cockpit::esc::EscLayer { kind: camerata_ui_core::console_nav::Layer::Prompt, on_close: on_prompt_cancel }
                         label { class: "rule-modal-label",
                             "Reason for \u{201c}{state.label()}\u{201d} (required)"
                         }

@@ -520,7 +520,9 @@ keyboard when the menu opens, and the one you came back from when you return.
 Above the menu and above every part is a bar with **Back** (one step up), a breadcrumb such as
 *Projects / Acme / Rules* whose names take you there, and the token usage meter (§16). Going up asks
 nothing and loses nothing: a running inspection goes on, and ticks, filters, open rows and half a
-typed reason are there when you come back.
+typed reason are there when you come back. **Esc** does what Back does when nothing is open. With
+a window, a prompt or a menu open it closes only the one you opened last, one per press. While you
+type in a field Esc stays in that field.
 
 Before any project is open, the Projects home has its own small nav:
 **Projects · Docs · Settings**. The projects list says how many projects there are and can be
@@ -6357,6 +6359,8 @@ Rules that hold everywhere:
 
 | Where | Key | What it does |
 |---|---|---|
+| Every part of a project | `Esc` | Close what was opened last. With nothing open, go one step up: from a part to the project's menu, from the menu to Projects. In a text field it stays the field's, and an empty search box lets it through |
+| Project menu | `Up` `Down` `Home` `End`, `Enter` | Move, open the part |
 | Results screen | `1` to `6` | Press a button over the table: Queue, Conventions, No convention, Not assessed, Rule options, Patterns across services (not while typing) |
 | Results screen | `1` | Also puts the keyboard in the table, so the arrow keys work at once |
 | Results screen | `S` | Open the settings from the table |

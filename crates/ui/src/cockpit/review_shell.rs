@@ -271,6 +271,7 @@ fn SettingsPanel(on_close: Callback<()>) -> Element {
                     on_close.call(());
                 }
             },
+            crate::cockpit::esc::EscLayer { on_close: on_close }
             div { class: "review-settings-panel-head",
                 h3 { class: "node-title", "Review settings" }
                 button {

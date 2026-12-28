@@ -602,6 +602,7 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                     style: "{place().0.css()} left: max(0px, calc({place().1}px - 360px));",
                     role: "dialog",
                     "aria-label": "Options for {rule_id}",
+                    crate::cockpit::esc::EscLayer { on_close: move |()| open.set(false) }
                     RuleAlternativeControls {
                         row: row.clone(),
                         on_why: Callback::new(move |()| ctx.on_why.call(why_rule.clone())),

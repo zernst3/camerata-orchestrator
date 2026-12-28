@@ -294,6 +294,7 @@ pub(in crate::cockpit) fn RuleWhyModal(
     rsx! {
         div { class: "rule-modal-overlay", onclick: move |_| on_close.call(()),
             div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
+                crate::cockpit::esc::EscLayer { on_close: move |()| on_close.call(()) }
                 div { class: "rule-modal-head",
                     span { class: "rule-modal-id", "{rule_id}" }
                     button { class: "rule-modal-close", onclick: move |_| on_close.call(()), "\u{2715}" }

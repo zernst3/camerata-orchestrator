@@ -154,3 +154,47 @@ fn back_and_the_breadcrumb_keep_half_a_reason() {
     as_before(&stack, &before, "the breadcrumb to Projects");
     stack.assert_no_model_calls();
 }
+
+/// Esc with the keyboard alone: it closes the prompt, then goes up to the menu and to Projects, and
+/// Enter goes the same way down again, to the same row with the same half reason.
+#[test]
+fn esc_goes_up_and_enter_comes_back_to_the_row() {
+    let stack = open(SAVED);
+    set_up(&stack);
+    let focused = "document.activeElement?.textContent.trim()";
+
+    stack.key("Escape");
+    stack.wait_for("the prompt closed", &format!("T.count('{FIELD}') === 0"));
+    assert_eq!(stack.screen_name(), INSPECTION.tab, "one press, one step");
+    let before = look(&stack);
+    stack.key("Escape");
+    stack.wait_for_menu();
+    stack.wait_reads("the entry left by", focused, INSPECTION.tab);
+    stack.key("Escape");
+    stack.wait_for_screen(&PROJECTS_HOME);
+    stack.wait_reads(
+        "the button of the project",
+        "document.activeElement?.closest('.pg-card')?.textContent.includes('Acme Portal') ?? false",
+        true,
+    );
+    // On Projects there is nothing above.
+    stack.key("Escape");
+
+    stack.key("Enter");
+    stack.wait_for_menu();
+    stack.wait_reads("the first entry", focused, INSPECTION.tab);
+    stack.key("Enter");
+    stack.wait_for_screen(&INSPECTION);
+    as_before(&stack, &before, "Esc and Enter");
+    stack.key("i");
+    stack.wait_reads(
+        "half the reason",
+        &format!("document.querySelector('{FIELD}')?.value"),
+        HALF,
+    );
+    // In the field Esc is the prompt's, and what is above the page stays where it is.
+    stack.key("Escape");
+    stack.wait_for("the prompt closed", &format!("T.count('{FIELD}') === 0"));
+    assert_eq!(stack.screen_name(), INSPECTION.tab);
+    stack.assert_no_model_calls();
+}

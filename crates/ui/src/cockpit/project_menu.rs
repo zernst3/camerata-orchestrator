@@ -120,4 +120,4 @@ fn MenuButton(nav: NavHere, line: MenuLine, on_focus: EventHandler<()>) -> Eleme
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(in crate::cockpit) mod tests;
