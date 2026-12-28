@@ -14694,7 +14694,9 @@ read as clean.
   (`scan_ledger::NO_READABLE_FILE_REASON`).
 - **The unit of a difference between the app and its server** (`remediation::retest_verdict`). A rescan
   only asks whether such an earlier difference is still so. The unit then says "not rechecked", neither
-  "still present" nor "gone", also when the call stands in another file or on a line written anew.
+  "still present" nor "gone", also when the call stands in another file or on a line written anew. A
+  question on another line counts only when the line that the unit recorded has the end of the address that
+  the question names, or shows no address (`earlier::may_be_about`).
 
 ### Re-inspection: where lines and files went between two commits (#427)
 

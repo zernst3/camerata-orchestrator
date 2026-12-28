@@ -96,6 +96,13 @@ fn redacted(line: &str) -> String {
     line
 }
 
+/// Whether the question `f` can be about the call that stood on `line`: the line has the end of the
+/// address that the question names. In doubt it can: when either of them shows no address.
+pub(crate) fn may_be_about(f: &Finding, line: &str) -> bool {
+    let is_there = |end: String| holds_whole(line, &end);
+    about::addresses_in(line).is_empty() || end_of_its_address(f).is_none_or(is_there)
+}
+
 /// `/remind` for the call of `POST /api/orders/{}/remind`.
 fn end_of_its_address(f: &Finding) -> Option<String> {
     let called = about::addresses_in(title_and_explanation(f).1);

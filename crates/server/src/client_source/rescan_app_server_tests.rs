@@ -119,6 +119,22 @@ async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
     }
 }
 
+/// Let the reviewer of the groups answer. When it doesn't, the review has a failed part, and a unit
+/// reads "not rechecked" for each finding that is not there.
+fn let_the_groups_be_read(rig: &Rig) {
+    rig.answer(
+        "'Rule group node: '",
+        &serde_json::json!({
+            "summary": "The calls and the server do not agree.",
+            "subgroups": [{
+                "label": "Addresses", "cause": "an address that is not there",
+                "summary": "The app calls an address that the server does not have.",
+            }],
+            "outliers": [], "escalations": [], "disagreements": [],
+        }),
+    );
+}
+
 /// How many findings the cover says were carried on.
 fn carried(report: &ScanReport) -> usize {
     report.ledger.incremental().unwrap().carried_findings
@@ -250,6 +266,7 @@ async fn a_unit_does_not_claim_what_the_rescan_only_asks() {
         ("src/calls.ts", APP, true),
     ] {
         let rig = inspected().await;
+        let_the_groups_be_read(&rig);
         let (state, project) = (&rig.fx.state, &rig.fx.project_id);
         let base = state.inspections.latest(project).unwrap();
         let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
@@ -266,5 +283,48 @@ async fn a_unit_does_not_claim_what_the_rescan_only_asks() {
             result.moved.len(),
         );
         assert_eq!(counts, (0, 0, 1, 0), "{path}: {result:?}");
+        assert!(
+            !result.ai_incomplete,
+            "the review says it, not a failed part"
+        );
+    }
+}
+
+/// The app's file has a second difference, which is not in the unit, and the rescan still asks about
+/// it. The unit's own is settled: the server got the address and the rescan compared the two, or the
+/// call is gone. That neighbour says nothing about it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_unit_is_told_that_its_finding_is_gone_beside_a_question_about_another_one() {
+    let names = ["customers", "invoices", "payments"];
+    let more = names.map(|n| format!("api.get(\"/api/{n}\", API_URL);\n"));
+    let routes = names.map(|n| format!("app.get(\"/api/{n}\", {n});\n"));
+    let server = format!("{SERVER}{}", routes.concat());
+    let app = format!("{APP}export const late = () => api.put(\"/api/orders/late\", API_URL);\n");
+    let mended = format!("{server}app.post(\"/api/orders/remind\", remind);\n");
+    let without = app.replace("api.post(\"/api/orders/remind\")", "undefined");
+    let moved = format!("// Another line.\n{app}");
+    for (server_now, app_now, line) in [(&mended, &moved, 9), (&server, &without, 8)] {
+        let rig = rig();
+        let dir = &rig.fx.checkout;
+        write_file(dir, "src/api.ts", &app);
+        write_file(dir, "src/more.ts", &more.concat());
+        write_file(dir, "src/server.js", &server);
+        commit_all(dir, "an app and its server");
+        select_with_the_agent(&rig, &[RULE]);
+        let_the_groups_be_read(&rig);
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        let (state, project) = (&rig.fx.state, &rig.fx.project_id);
+        let base = state.inspections.latest(project).unwrap();
+        let lines: Vec<_> = rows(&base.report).iter().map(|f| f.line).collect();
+        assert_eq!(lines, [7, 8]);
+        let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
+
+        write_file(dir, "src/server.js", server_now);
+        let after = rescan_of(&rig, "src/api.ts", app_now).await;
+        assert_eq!(told(&after), [("src/api.ts", line, ASKS, true)]);
+        let result = state.uow.get(&unit).unwrap().retests.remove(0);
+        assert_eq!(result.resolved.len(), 1, "{result:?}");
+        assert!(!result.ai_incomplete);
     }
 }

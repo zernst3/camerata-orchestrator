@@ -1026,13 +1026,15 @@ pub(crate) fn retest_verdict(
                 && o.path == path
         })
     };
-    // The question about `sf`, or one on another line of its file that is about none of the others.
+    // The question about `sf`, or one on another line of its file that can be about it and is about
+    // none of the others.
     let is_asked = |sf: &SourceFinding| {
         questions.iter().any(|f| {
             f.repo.eq_ignore_ascii_case(&sf.repo)
                 && (matches_rule(f, sf)
                     || f.path == sf.path
                         && camerata_rules::merged_ids::same_rule(&f.rule_id, &sf.rule_id)
+                        && crate::app_server::earlier::may_be_about(f, &sf.snippet)
                         && !source.findings.iter().any(|o| matches_rule(f, o)))
         })
     };
@@ -1483,6 +1485,50 @@ mod tests {
         let found = finding(RULE, "src/api.ts", 7, "post(a)");
         let got = of(&[&call], vec![found, asked("src/calls.ts", "post(a)")]);
         assert_eq!(got, (none(), fp(&call), none()));
+    }
+
+    /// A question on another line of the file is about a finding only when it can be: the line that the
+    /// unit recorded has the end of the address that the question names, or it shows no address.
+    #[test]
+    fn retest_verdict_takes_no_question_about_another_call_for_the_findings_own() {
+        use crate::ai_audit::agent_finder::reply::{
+            FINDER_PIECE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+        };
+        use crate::ai_audit::agent_finder::run::compare::PIECE;
+        use crate::app_server::{earlier::UNSURE_WHY, stage::RULE};
+        const REMIND: &str = "api.post(\"/api/orders/remind\");";
+        let asked = |called: &str, line: &str| {
+            let mut f = finding(RULE, "src/api.ts", 9, line);
+            let sep = crate::ai_audit::HEADLINE_SEP;
+            f.detail =
+                format!("The app may call it{sep}The app calls `{called}`. It is not there.");
+            for (name, value) in [
+                (FINDER_PIECE_CAPTURE, PIECE),
+                (FINDER_UNSURE_WHY_CAPTURE, UNSURE_WHY),
+            ] {
+                f.captures.insert(name.to_string(), value.to_string());
+            }
+            f
+        };
+        let late = asked("PUT /api/orders/late", "api.put(\"/api/orders/late\");");
+        let anew = asked("POST /api/orders/remind", "\"/api/orders/remind\",");
+        for (recorded, question, is_gone) in [
+            (REMIND, &late, true),
+            (REMIND, &anew, false),
+            ("api.post(\"/api/orders/reminders\");", &anew, true),
+            ("api.post(address);", &late, false),
+            ("api.post(`${base}/orders/remind`);", &late, false),
+        ] {
+            let own = sf(RULE, "src/api.ts", 7, recorded);
+            let source = source_with(vec![own.clone()], &[RULE]);
+            let report = report_with(vec![question.clone()]);
+            let v = retest_verdict(&source, &report, &["acme/api".to_string()]);
+            let got = match is_gone {
+                true => (v.resolved, v.not_rechecked),
+                false => (v.not_rechecked, v.resolved),
+            };
+            assert_eq!(got, (vec![own.fingerprint], vec![]), "{recorded}");
+        }
     }
 
     fn delta_entry(report: ScanReport, repos: &[&str], rules_fp: &str) -> InspectionEntry {
