@@ -93,7 +93,7 @@ async fn run_scan_tools_reports_semgrep_as_attempted_even_when_it_fails() {
     let lookup = lookup_over(&rules);
     let dir = tempfile::tempdir().expect("tempdir");
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "me/api",
         dir.path(),
         &[selected("SEC-NO-RAW-SQL-CONCAT-1")],
@@ -166,7 +166,7 @@ async fn a_client_engagement_skips_clippy_without_running_the_build_script() {
     crate_that_marks_when_built(repo.path(), &marker);
 
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "me/api",
         repo.path(),
         &[selected("RUST-NO-UNWRAP-1")],
@@ -228,7 +228,7 @@ async fn an_opted_in_client_engagement_runs_clippy_and_says_so() {
     crate_that_marks_when_built(repo.path(), &marker);
 
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (_findings, notes, _attempted) = run_scan_tools(
+    let (_findings, notes, _attempted, _) = run_scan_tools(
         "me/api",
         repo.path(),
         &[selected("RUST-NO-UNWRAP-1")],
@@ -270,7 +270,7 @@ async fn missing_tool_emits_note_not_clean() {
     // the pass must emit a coverage NOTE, NOT an empty (clean) result and NOT a finding.
     let dir = std::path::Path::new("/nonexistent-camerata-scan-preview-dir");
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "me/api",
         dir,
         &[selected("PY-A")],
@@ -328,7 +328,7 @@ async fn a_tool_that_is_not_on_the_machine_leaves_a_note_that_is_not_a_failure()
     let lookup = lookup_over(&rules);
     let dir = std::path::Path::new("/nonexistent-camerata-scan-preview-dir");
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (_, notes, _) = run_scan_tools(
+    let (_, notes, _, _) = run_scan_tools(
         "me/api",
         dir,
         &[selected("PY-A")],
@@ -356,7 +356,7 @@ async fn missing_tool_emits_coverage_note_not_finding() {
     let lookup = lookup_over(&rules);
     let dir = std::path::Path::new("/nonexistent-camerata-scan-preview-dir");
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "me/api",
         dir,
         &[selected("PY-A")],
@@ -743,7 +743,7 @@ export function Missing({ roomId, theme }) {
     ];
     let tools = crate::pinned_tools::ToolEnv::product().expect("checked above");
     let tools = LiveTools { env: tools };
-    let (findings, notes, _) = run_scan_tools(
+    let (findings, notes, _, _) = run_scan_tools(
         "me/web",
         dir.path(),
         &selection,
@@ -817,7 +817,7 @@ export function Thing({ id }) {
     // The real pinned tools, read only: the skip above made sure they are installed.
     let tools = crate::pinned_tools::ToolEnv::product().expect("checked above");
     let tools = LiveTools { env: tools };
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "me/web",
         dir.path(),
         &selection,
@@ -902,7 +902,7 @@ async fn live_eslint_reports_a_conditional_hook_and_a_missing_dependency_once_an
     // The real pinned tools, read only: the skip above made sure they are installed.
     let tools = crate::pinned_tools::ToolEnv::product().expect("checked above");
     let tools = LiveTools { env: tools };
-    let (findings, notes, attempted) = run_scan_tools(
+    let (findings, notes, attempted, _) = run_scan_tools(
         "me/web",
         dir.path(),
         &selection,
@@ -1673,7 +1673,7 @@ async fn a_failed_preview_tool_reads_as_not_checked_on_the_panel() {
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let jobs = crate::jobs::JobStore::new();
     let job = jobs.create("scan", None);
-    let (_findings, notes, _attempted) = run_scan_tools(
+    let (_findings, notes, _attempted, _) = run_scan_tools(
         "me/api",
         dir.path(),
         &[selected("SEC-NO-RAW-SQL-CONCAT-1")],
@@ -1720,7 +1720,7 @@ async fn rules_with_no_tool_read_as_not_checked_on_the_panel() {
     let tools = crate::pinned_tools::fixtures::FakeTools::new();
     let jobs = crate::jobs::JobStore::new();
     let job = jobs.create("scan", None);
-    let (_findings, _notes, _attempted) = run_scan_tools(
+    let (_findings, _notes, _attempted, _) = run_scan_tools(
         "me/api",
         dir.path(),
         &[selected("ACME-NO-TOOL-1")],

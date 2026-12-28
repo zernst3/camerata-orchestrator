@@ -68,7 +68,7 @@
 //!   `advisory_partial_pending`, `not_applicable_pending`, `not_a_problem_pending`,
 //!   `not_a_problem_notes`, `input`, `path_hygiene`, `evidence`, `content`, `discarded`,
 //!   `fix_merge`, `place_merge`, `conventions`, `group_review`, `stage_telemetry`,
-//!   `audited_dependency_files`, `client_suppressions_found`, `client_suppression_totals`,
+//!   `audited_dependency_files`, `left_out_for_time`, `client_suppressions_found`, `client_suppression_totals`,
 //!   `client_suppression_places`, `preview_tools_ran`, `rule_scopes`, `runner_notes`,
 //!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`
 //!

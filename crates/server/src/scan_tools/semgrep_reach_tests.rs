@@ -42,7 +42,7 @@ fn told_of(
     write(out.path(), "record.json", &record.to_string());
     let record = Record::read(&out.path().join("record.json")).expect("a whole record");
     let is_reported = |path: &str| !path.starts_with("dist/");
-    let notes = not_looked_at(dir, &record, read_up_to as u64, is_reported);
+    let notes = not_looked_at(dir, &record, read_up_to as u64, is_reported).notes;
     notes.into_iter().map(|n| n.message).collect()
 }
 
@@ -308,6 +308,68 @@ fn a_file_whose_missing_part_is_all_of_it_was_not_read_at_all() {
     );
 }
 
+/// What stands before the code in a file is no code either: a mark, and a comment of any kind, also
+/// one whose lines have no sign.
+#[test]
+fn a_mark_and_a_comment_before_the_missing_part_are_no_code() {
+    let rest = |line: usize, col: usize| {
+        let start = Position { line, col };
+        let end = Position { line: 99, col: 1 };
+        [Span { start, end }]
+    };
+    for (start, at) in [
+        ("\u{feff}", (1, 4)),
+        ("\u{feff}# a comment\n", (2, 1)),
+        ("=begin\nany text\n=end\n", (4, 1)),
+        ("\"\"\"any text\nmore\n\"\"\"\n", (4, 1)),
+        ("'''any text'''\n", (2, 1)),
+        ("/*\nany text\n*/ ", (3, 4)),
+        ("/* any text */\n// more\n\n# more\n", (5, 1)),
+        ("/*\r\n * any text\r\n */\r\n", (4, 1)),
+    ] {
+        let missing = rest(at.0, at.1);
+        let text = format!("{start}def x(\n").into_bytes();
+        assert!(!has_code_beside(&text, &missing), "{start:?}");
+        assert!(has_code_beside(&text, &[]), "{start:?}");
+    }
+    for code in [
+        "/* a */ f()\n",
+        "\"\"\"a\"\"\"\nf()\n",
+        "=begin\n=end\nf\n",
+        "=b\n",
+    ] {
+        assert!(has_code_beside(code.as_bytes(), &[]), "{code:?}");
+    }
+    assert!(!has_code_beside(b"/* never closed\nf()\n", &[]));
+    // Semgrep 1.185.0 gives the end of a part in bytes, also after signs of several.
+    for (after, is_code) in [("", false), (" f", true)] {
+        let start = Position { line: 1, col: 1 };
+        let end = Position { line: 1, col: 19 };
+        let line = format!("x = = )) (( \"äö\"{after}\n");
+        let left = has_code_beside(line.as_bytes(), &[Span { start, end }]);
+        assert_eq!(left, is_code, "{line}");
+    }
+    // Only at the start of the file is it a mark.
+    let later = "\n\u{feff}def x(\n";
+    assert!(has_code_beside(later.as_bytes(), &rest(2, 4)));
+}
+
+/// Semgrep can read nothing in UTF-16 and often does not say so.
+#[test]
+fn a_file_in_utf_16_was_not_read_at_all() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "src/a.cs", "class A { }\n");
+    let units = || "\u{feff}class B { }\n".encode_utf16();
+    let little: Vec<u8> = units().flat_map(u16::to_le_bytes).collect();
+    let big: Vec<u8> = units().flat_map(u16::to_be_bytes).collect();
+    std::fs::write(dir.path().join("src/b.cs"), little).expect("write");
+    std::fs::write(dir.path().join("src/c.cs"), big).expect("write");
+    let told = told(dir.path(), &["src/a.cs", "src/b.cs", "src/c.cs"], &[]);
+    assert_eq!(told.len(), 1, "{told:#?}");
+    let what = "-csharp could read nothing of src/b.cs, src/c.cs. ";
+    assert!(told[0].contains(what), "{told:#?}");
+}
+
 /// After a run that left the large files out, they are told as that, and the others as before.
 #[test]
 fn a_large_file_that_was_left_out_for_its_time_is_named_so() {
@@ -374,9 +436,12 @@ fn nothing_is_written_outside_the_private_copy() {
     assert!(copy.path().join(".semgrepignore/a.js").is_file());
     let record = record_file(copy.path()).expect("a place");
     std::fs::write(&record.path, "{}").expect("write");
-    assert!(!record.path.starts_with(copy.path()) && record.path.starts_with(copy.run_root()));
+    std::fs::write(record.temp.join("files"), "src/a.js").expect("write");
+    for written in [&record.path, &record.temp] {
+        assert!(!written.starts_with(copy.path()) && written.starts_with(copy.run_root()));
+    }
     copy.remove_now().expect("removed");
-    assert!(!run.exists(), "the record goes with the copy");
+    assert!(!run.exists(), "both go with the copy");
 }
 
 /// A run of the real Semgrep on the private copy of `client`: the files with a row of `check`, and
@@ -408,7 +473,7 @@ async fn real_run(semgrep: &Path, client: &Path, run: &Path, check: &str) -> (Ve
         .map(|f| f.path)
         .collect();
     let record = Record::read(&record.path).expect("the record");
-    let notes = not_looked_at(copy.path(), &record, MAX_FILE_BYTES as u64, |_| true);
+    let notes = not_looked_at(copy.path(), &record, MAX_FILE_BYTES as u64, |_| true).notes;
     let notes: Vec<String> = notes.into_iter().map(|n| n.message).collect();
     (found.into_iter().collect(), notes.join("\n"))
 }
@@ -584,6 +649,12 @@ async fn live_semgrep_names_a_file_that_it_could_read_nothing_of() {
     // Semgrep calls the first one read in part, and the part is all of it.
     let broken = "class A\n  def run(\n    eval(params[:x])\nend\n";
     write(client.path(), "src/broken.rb", broken);
+    write(client.path(), "src/marked.rb", &format!("\u{feff}{broken}"));
+    let notice = "=begin\nany text\n=end\n";
+    write(client.path(), "src/notice.rb", &format!("{notice}{broken}"));
+    let utf_16 = "\u{feff}class A { }\n".encode_utf16();
+    let utf_16: Vec<u8> = utf_16.flat_map(u16::to_le_bytes).collect();
+    std::fs::write(client.path().join("src/wide.cs"), utf_16).expect("write");
     write(
         client.path(),
         "src/open.js",
@@ -599,10 +670,15 @@ async fn live_semgrep_names_a_file_that_it_could_read_nothing_of() {
     let check = "taint-command-injection-js";
     let (found, notes) = real_run(&semgrep, client.path(), &run, check).await;
     assert_eq!(found, ["src/part.js"], "{notes}");
-    for (file, check) in [("broken.rb", "taint-ruby-eval-send"), ("open.js", check)] {
-        let list = format!(" could read nothing of src/{file}. ");
+    let of_ruby = "src/broken.rb, src/marked.rb, src/notice.rb";
+    for (files, check) in [
+        (of_ruby, "taint-ruby-eval-send"),
+        ("src/open.js", check),
+        ("src/wide.cs", "taint-sql-injection-csharp"),
+    ] {
+        let list = format!(" could read nothing of {files}. ");
         let note = notes.lines().find(|n| n.contains(&list));
-        assert!(note.is_some_and(|n| n.contains(check)), "{file}: {notes}");
+        assert!(note.is_some_and(|n| n.contains(check)), "{files}: {notes}");
     }
     assert!(!notes.contains("part.js"), "{notes}");
 }
