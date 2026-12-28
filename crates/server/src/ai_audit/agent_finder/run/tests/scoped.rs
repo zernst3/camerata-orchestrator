@@ -129,7 +129,7 @@ impl Reviewer {
         };
         let calls = self.calls();
         let tried = calls.iter().filter(|c| is_it(&c.owed, &c.extra)).count();
-        is_it(room.piece_files(), &room.extra_files()) && tried <= *times
+        is_it(room.piece_files(), room.extra_files()) && tried <= *times
     }
 
     fn acting(&self, room: &Room) -> ScriptedAgent {
