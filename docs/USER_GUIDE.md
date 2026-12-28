@@ -3546,8 +3546,8 @@ machine**. Findings, the review screen and every export stay; only the code goes
   way of your code. When no counted place of the way is left, the rule is neither a problem nor clean.
   Three things stay until a full inspection, because only that reads every file: "No single way", a
   row such as "3 more places follow X" whose places were not recorded, and a problem that names no
-  file, also after you fixed it. "No single way" goes earlier when every place is known and all of
-  them do it one way.
+  file, also after you fixed it. "No single way" goes earlier when all places that
+  were counted do it one way.
   The inspection lists up to ten places of each way. When there were more, a rescan cannot tell which
   of them changed. It then says what most of the code followed "in the earlier inspection" and gives
   no number of places, or says it of today when the listed places alone show it.

@@ -17,9 +17,9 @@ are made from the sum (`onboard/one_way.rs`).
 | Earlier inspection | Files read again | After the rescan |
 |---|---|---|
 | No single way | anything | No single way, one row. It says which inspection its counts are from. A place in the files read again stays a row and says "The code has no single way for this." |
-| No single way, every place known | the places of all ways but A are gone | One row for A, as a full inspection says it |
+| No single way | the places of all ways but A are gone | One row for A, as a full inspection says it |
 | Any, every place known | every place is gone | No row about the way |
-| Any, every place known | all places left do it one way | One row for that way, as a full inspection says it |
+| Any | all places left do it one way | One row for that way, as a full inspection says it |
 | Way A | Way A | One row for A with all places counted |
 | Way A | Way B, or no single way, and A still has two thirds of all places | A stays. The places of B depart from A |
 | Way A, and the rule is a pure decision | so much of B that A has less than two thirds | No single way, with the counts of both |
@@ -30,8 +30,9 @@ are made from the sum (`onboard/one_way.rs`).
 Choices:
 
 1. **A rescan never makes a new way the way of the repository.** It can only keep the earlier one or
-   take it away. A full inspection decides. The one exception: every place is known and all of them
-   do it one way. A rule that is no pure decision has an answer of its own, so nobody has to choose
+   take it away. A full inspection decides. The one exception: all counted places do it one way. A
+   place that nobody listed is no obstacle then, because it was counted for that way or is gone. A
+   listed place has to show the way, and the row gives no number. A rule that is no pure decision has an answer of its own, so nobody has to choose
    when the earlier way is lost: the places are then measured by the option the project chose, else by
    the rule's default, with the same source as in a full inspection
    (`onboard/one_way/counts.rs`, `goes_by_its_own_answer`). The places in files that did not change get
@@ -43,8 +44,10 @@ Choices:
 3. **No "consistently" or "zero violations" beside a row of the same rule.** As in a full inspection,
    the row about the way goes when a place shows the rule. The rows of the places name the way. A
    problem that stands under another rule and breaks this one counts too.
-4. **A standard that is the rule's default or the project's own choice does not depend on counts**,
-   so it stays.
+4. **A standard that is the rule's default or the project's own choice stays while more than one way is
+   in use.** When one accepted way is left, that is the way, also when the wrong places were mended
+   over several rescans. When a mix of accepted ways is left, the row says "no single way", as in a
+   full inspection. It says that most of the code followed a way before only when that was so.
 5. **Counts of an older rescan are not used.** They count the changed files only
    (`IncrementalCarry.conventions_carried` is false). The rows are then the only source.
 6. **A count that can be too high is given as the earlier inspection's.** The record lists at most ten
@@ -82,6 +85,9 @@ two it is (`onboard/one_way/wrong_ways.rs`):
   kept, because the row for the whole app tells of it.
 - **No place is left.** The row for the whole app goes, also when it names no file and also when the
   files read again have no place of the rule.
+- **Places that nobody listed are told for both halves.** The kept files and the files read again can each
+  have a row "10 more places" without a file. One doesn't stand for the other, and the second says
+  where its places are.
 - **A place in a test file is low** and marked as a test, as in a full inspection. Every row that a
   rescan makes for a place goes through the same two severity steps. The row for the whole app does
   not, since a full inspection adds it after them.
@@ -221,3 +227,21 @@ group, so no decision moves.
    - The few rules without a default keep the earlier way while any place follows it.
 8. **The row for the whole app moves to another place of its way when its file is mended**, and a
    decision on the row hangs on its place, so the decision does not move along.
+9. **A problem of the reviewer can hide one place beyond the ten that are listed.** It is counted as the
+   place that nobody listed, although it can be another one. A full inspection does that too.
+10. **One row can say high where the places say medium.** When a wrong way reaches two thirds only after
+    a rescan, its places keep their rows, at the highest severity that the rule's text names. A full
+    inspection writes one row for the app, which starts at high. No place is missing, and the rows wait
+    for a person.
+11. **Whether a rescan should measure by another way that has two thirds now** is for the owner to
+    decide. It could where every place is known and the rule is no pure decision. Until then such an app
+    gets a low row for each place of the way that most of its code follows.
+12. **A rule without a default can keep a wrong way as the way of the app** while places that nobody
+    listed may still follow it, also when the last one is gone. The row then says "in the earlier
+    inspection". This concerns three rules.
+13. **The engine's low row beside a problem of the reviewer can name a way by guess.** When the reviewer
+    listed the line under no way, the row takes the only other way in use. A rescan knows the ways of the
+    files read again only, so it can say "This place uses ..." where a full inspection says "This place
+    does not follow ...". The problem itself is right.
+14. **A way whose only place could not be checked has no row** after a rescan. The sheet "Rules checked"
+    names it.
