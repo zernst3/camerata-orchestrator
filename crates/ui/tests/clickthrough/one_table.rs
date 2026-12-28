@@ -37,7 +37,7 @@ const SPLIT: &str = "ARCH-PAR-1";
 const EVERY_BUTTON: Seed = Seed::Base.then(save_the_draft_of_the_inspection);
 
 /// The app on that project, on the Projects home.
-fn open() -> Stack {
+pub(super) fn open() -> Stack {
     Stack::open_app_with(EVERY_BUTTON, with_something_under_every_button)
 }
 

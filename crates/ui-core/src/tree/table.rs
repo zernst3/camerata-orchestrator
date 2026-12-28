@@ -593,4 +593,18 @@ mod tests {
             "a place only other open groups share is not a reason"
         );
     }
+
+    /// An edit of a text moves no count of its group but the mark of its edits, which is enough to
+    /// read the group again: the table went on showing the text from before the edit.
+    #[test]
+    fn a_closed_group_with_an_edited_text_is_read_again() {
+        let (index, mut state, subs, mut tree) = shared_place_fixture();
+        let edited = &subs[0];
+        let node = tree.nodes.iter_mut().find(|n| n.id == *edited);
+        node.expect("the group").counts.shown_mark = 7;
+        let after = TreeIndex::new(&tree);
+        state.mark_changed_stale(&index, &after);
+        let asked = first_pages_to_read(&after, &mut state);
+        assert!(asked.iter().any(|r| r.node == *edited), "{asked:?}");
+    }
 }

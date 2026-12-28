@@ -1020,6 +1020,7 @@
           "new_since_decision": "number",
           "open": "number",
           "outliers": "number",
+          "shown_mark": "number",
           "sites": "number",
           "stale": "number",
           "unplaced": "number"

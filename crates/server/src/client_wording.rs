@@ -83,6 +83,11 @@ impl ClientTexts {
         Self { by_shown, written }
     }
 
+    /// Whether the reviewer wrote any text of their own.
+    pub(crate) fn wrote_any(&self) -> bool {
+        !self.written.is_empty()
+    }
+
     /// The records whose text `text` is: the reviewer wrote it in place of another, or of several.
     pub(crate) fn written(&self, text: &str) -> impl Iterator<Item = &ClientText> {
         let shown = self.written.get(text).into_iter().flatten();
