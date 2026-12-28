@@ -14652,7 +14652,8 @@ read as clean.
   rescans recorded no places, so only the files they read are counted. Every sentence about a way is
   built from the record (`conventions::way_sentence` and its neighbours) and follows both marks, also
   when a reviewer sets the standard or a saved report is loaded. `ScanManifest.files_gone` tells the
-  engine of deleted files, which the list of "Rescan changes" leaves out. A file of a kind that no
+  engine of deleted files, which the list of "Rescan changes" leaves out. It is saved with the run's
+  baseline, so a rescan that **Run what remains** finishes knows it too. A file of a kind that no
   inspection reads, such as an image, is not one of them.
 - **Ways of a rule** (`onboard/one_way.rs`). `ScanManifest.conventions` holds the counts of the
   earlier inspection. The counts of the unchanged files and those of the files read again are added,
