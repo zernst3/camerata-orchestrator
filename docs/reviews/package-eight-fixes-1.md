@@ -135,6 +135,6 @@ Then two tests: the two rules above keep `service_role` or "secret key" for a Su
 
 ## What I ran, and what not
 
-- The tests of the new modules: all pass. Of the tests of the gate, the export and the review tree 1,877 pass. One fails here because I run as root, on the base too.
+- All tests of the gate, the export, the workbook and the review tree: 2,111 pass, the new ones among them. One fails here because I run as root, on the base too.
 - Format passes. GitHub's clippy and format checks are green for this commit. Its test job ended because the runner was lost, so it says nothing yet: start it again before the merge.
 - Not run: the whole test suite, the PDF as pictures, the app's pictures, the full-size rehearsals and anything with a model.
