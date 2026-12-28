@@ -245,7 +245,12 @@ a story that moves something changes that helper only.
 
 | To | Call |
 |---|---|
-| go to a place of the page (`Main`, `ReviewFindings`, `ClientPackage`, `SavedInspections`, `Schedule`, `ChooseRules`, `InspectionSettings`, `ProjectSettings`) | `Stack::open_inspection(InspectionPlace::Schedule)`; `Main` also leaves the place that shows |
+| go to a place of the page (`Main`, `ReviewFindings`, `ClientPackage`, `SavedInspections`, `Schedule`, `ChooseRules`, `InspectionSettings`, `ProjectSettings`, `RunStatus`, `RunCost`, `Start`, `ReviewSettings`) | `Stack::open_inspection(InspectionPlace::Schedule)`; `Main` also leaves the place that shows |
+| show another list of the one table (`Conventions`, `NoConvention`, `NotAssessed`, `RuleOptions`, `Patterns`) | `Stack::open_inspection(InspectionPlace::Conventions)` from anywhere, `show_view(label)` from the table, `wait_view(label)` after a key or a link; `support::VIEW_BUTTONS` to look at the row itself |
+| open or close the review settings | `Stack::open_review_settings`, `close_review_settings` |
+| go to another screen of the project | `Stack::open_screen(&RULES)`, or `open_screen_meanwhile` while an answer is held back; `support::SCREEN_BUTTON` and `SCREEN_BAR` for a test that they are not there |
+| see which screens the project offers, and which one shows | `Stack::wait_for_consoles`, `screen_name`, `wait_screen_name` |
+| go back to Projects | `Stack::go_to_projects` (waits for the page to go quiet), `go_to_projects_meanwhile` (while an inspection runs) |
 | open a project on the tab | `Stack::open_project(name, &INSPECTION)`, the one copy of that screen |
 | add the seeded repository and propose rules | `Stack::propose_rules`; its halves are `add_repository` and `press_propose_rules` (waits for nothing, for a proposal that fails), with `wait_for_propose_on` and `rules_are_proposed` |
 | press **Inspect code against selected rules** | `Stack::press_inspect` (waits for the figures), `press_inspect_button` (waits for nothing), `open_preflight` (from the empty page) and `inspect_is_on` |
@@ -254,7 +259,8 @@ a story that moves something changes that helper only.
 | see the results | `Stack::open_review` (waits for the tree's rows), `open_review_even_empty` (a run that may find nothing), `wait_for_review_reporting`, `open_queue_tab`; the first and the last also `_by_keyboard`, and `open_review_without_the_server` |
 
 `scripts/check-clickthrough-nav-seam.sh` fails when any other file under `crates/ui/tests` names one
-of those selectors or copies the `INSPECTION` screen, and says which helper to use. Its own test,
+of those selectors (the marks `data-screen`, `data-overlay` and `data-view` of the new navigation
+included) or copies the `INSPECTION` screen, and says which helper to use. Its own test,
 `scripts/test-check-clickthrough-nav-seam.sh`, runs it on the repository in the script tests job.
 `clickthrough/inspection_places.rs` opens every place through the helper.
 

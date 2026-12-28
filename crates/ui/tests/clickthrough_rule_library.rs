@@ -24,7 +24,7 @@ mod rehearsal;
 
 use std::path::{Path, PathBuf};
 
-use support::{get_json, InspectionPlace, Seed, Stack, INSPECTION, PREFLIGHT_START};
+use support::{get_json, InspectionPlace, Seed, Stack, INSPECTION, PREFLIGHT_START, RULES};
 
 const REFUSAL: &str = "Not started: the rule library could not be fully loaded.";
 
@@ -151,7 +151,7 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
     // Show, in the pre-flight: the Rules screen, at that file.
     stack.click("#preflight-rule-library-refusal-show-rule-file", "Show");
     stack.wait_text("#rules-file-problem .rules-file-path", &broken);
-    assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), "Rules");
+    assert_eq!(stack.screen_name(), "Rules");
     let why = stack.text("#rules-file-problem .rules-file-why");
     assert!(why.starts_with("it is not valid TOML"), "{why}");
 
@@ -161,7 +161,7 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
     stack.open_inspection(InspectionPlace::Main);
     stack.press_inspect_button();
     stack.wait_for_start_on();
-    stack.click(".cockpit-nav-tab", "Rules");
+    stack.open_screen(&RULES);
     stack.wait_text(".h1", "Rules");
     assert!(
         !stack.js_bool("!!document.querySelector('#rules-file-problem')"),

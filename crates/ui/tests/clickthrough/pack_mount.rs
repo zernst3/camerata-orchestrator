@@ -9,9 +9,8 @@
 use super::pack::{PROJECT, SAMPLE_REPO};
 use super::support::{get_status, js_str, Seed, Stack, INSPECTION};
 
-/// The in-project nav of the pack's project, in order. #765 adds `Agent Pack` after `Rules`.
+/// The screens the pack's project offers, in order. #765 adds `Agent Pack` after `Rules`.
 const PACK_NAV: &[&str] = &[
-    "\u{2190} Projects",
     "Inspection",
     "Governed Development",
     "Rules",
@@ -39,9 +38,7 @@ fn the_pack_mount_lists_the_nav_tabs_on_the_seeded_client_project() {
     let stack = Stack::open_app(Seed::Pack);
     stack.wait_text(".pg-card-name", PROJECT);
     stack.open_project(PROJECT, &INSPECTION);
-    let tabs =
-        "[...document.querySelectorAll('.cockpit-nav-tab')].map(e => e.textContent.trim()).join('|')";
-    stack.wait_reads("the pack project's nav, in order", tabs, PACK_NAV.join("|"));
+    stack.wait_for_consoles(PACK_NAV);
     // The project is the seed's: one repository, the sample.
     let projects = super::support::get_json(&format!("{}/api/projects", stack.server));
     let project = projects

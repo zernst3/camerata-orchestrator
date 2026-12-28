@@ -172,8 +172,8 @@ pub(super) fn every_row_read(stack: &Stack) {
 
 /// The lists and tables a reviewer sees under the row of buttons, by what each is. The export
 /// panel's own list of held work is the one other list of the page, and it is folded.
-const LISTS: &str = "(() => { \
-    const buttons = document.querySelector('.kind-switch'); \
+const LISTS: &str = "(row => { \
+    const buttons = document.querySelector(row); \
     const roots = '.review-table, .kind-panel, .kind-panel-empty, .rule-options-view, \
 .queue-split-table, .queue-region, .queue-hdr, .queue-row'; \
     const seen = e => e.getClientRects().length > 0 \
@@ -183,17 +183,20 @@ const LISTS: &str = "(() => { \
       .filter(e => !e.parentElement.closest(roots)); \
     const loose = [...document.querySelectorAll('table')].filter(seen) \
       .filter(e => !e.closest(roots)); \
-    return [...lists, ...loose].map(e => e.className || e.nodeName).join(' | '); })()";
+    return [...lists, ...loose].map(e => e.className || e.nodeName).join(' | '); })";
 
 /// There is one list on the page, and one button is on. A second one, under or beside it, fails.
 fn one_list_only(stack: &Stack, after: &str) {
-    let lists = stack.js_string(LISTS);
+    let lists = stack.js_string(&format!("{LISTS}({})", js_str(support::VIEW_BUTTONS)));
     assert!(
         !lists.is_empty() && !lists.contains(" | "),
         "after {after} the page has these lists: {lists:?}"
     );
     assert_eq!(
-        stack.js("T.count('.kind-switch [aria-pressed=\"true\"]')"),
+        stack.js(&format!(
+            "T.count({})",
+            js_str(&format!("{} [aria-pressed='true']", support::VIEW_BUTTONS))
+        )),
         1,
         "after {after}: one button is on"
     );
@@ -254,10 +257,7 @@ fn every_button_shows_its_own_list_alone_with_as_many_rows_as_it_says() {
         ],
         "one repository has nothing to compare, so no Patterns across services"
     );
-    stack.wait_for(
-        "the page on Queue",
-        "T.count('.kind-switch [data-kind=\"Queue\"][aria-pressed=\"true\"]') === 1",
-    );
+    stack.wait_view("Queue");
     one_list_only(&stack, "the page opened");
     for label in stack.view_labels() {
         stack.show_view(&label);
@@ -287,8 +287,7 @@ fn every_button_shows_its_own_list_alone_with_as_many_rows_as_it_says() {
     stack.open_review_settings();
     stack.wait_for("the settings", "T.count('#rs-rate') === 1");
     one_list_only(&stack, "the settings opened");
-    stack.click("[data-control='review-settings-close']", "Close");
-    stack.wait_for("the settings closed", "T.count('#rs-rate') === 0");
+    stack.close_review_settings();
     stack.assert_no_model_calls();
 }
 
@@ -307,17 +306,11 @@ fn the_digits_press_the_buttons_and_s_opens_the_settings() {
     stack.wait_for("the settings closed", "T.count('#rs-rate') === 0");
     arm(&stack);
     stack.key("3");
-    stack.wait_for(
-        "No convention",
-        "T.count('.kind-switch [data-kind=\"No convention\"][aria-pressed=\"true\"]') === 1",
-    );
+    stack.wait_view("No convention");
     one_list_only(&stack, "the key 3");
     // The keyboard went along to the button, so the next key works with no click in between.
     stack.key("1");
-    stack.wait_for(
-        "the Queue",
-        "T.count('.kind-switch [data-kind=\"Queue\"][aria-pressed=\"true\"]') === 1",
-    );
+    stack.wait_view("Queue");
     // And the table has it as soon as it is there: the arrows work with no click either.
     stack.wait_for(
         "the keyboard in the table",
@@ -358,10 +351,7 @@ fn the_keys_of_the_page_work_after_a_click_on_a_row() {
     stack.click(".site-row.focused .col-loc", "");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
     stack.key("5");
-    stack.wait_for(
-        "Rule options",
-        "T.count('.kind-switch [data-kind=\"Rule options\"][aria-pressed=\"true\"]') === 1",
-    );
+    stack.wait_view("Rule options");
     stack.assert_no_model_calls();
 }
 
@@ -419,10 +409,7 @@ fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
     // By the keys: `2` and `5` from where the keyboard is, and `1` back.
     for (key, label) in [("2", "Conventions"), ("5", "Rule options"), ("1", "Queue")] {
         stack.key(key);
-        stack.wait_text(
-            &format!(".kind-switch [data-kind='{label}'][aria-pressed='true']"),
-            "",
-        );
+        stack.wait_view(label);
     }
     every_row_read(&stack);
     stack.wait_for_reporting(

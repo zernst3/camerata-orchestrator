@@ -55,11 +55,23 @@ plant 'stack.click("#review-open", "Review");' open_review
 plant "stack.js(\"document.getElementById('review-open').click()\");" open_review
 plant 'stack.click(".kind-tab", "Queue");' open_queue_tab
 plant "stack.click(\"[data-control='inspection-view-schedule-health']\", \"\");" InspectionPlace::Schedule
+plant "stack.wait_text(\".kind-switch [data-kind='Queue']\", \"\");" wait_view
+plant "stack.click(\"[data-control='kind-tab-Conventions']\", \"\");" show_view
+plant 'stack.click("#view-no-convention", "");' show_view
+plant "stack.click(\"[data-control='review-settings']\", \"\");" open_review_settings
+plant "stack.click(\"[data-control='review-settings-close']\", \"Close\");" close_review_settings
+plant 'stack.click(".cockpit-nav-tab.back", "Projects");' go_to_projects
+plant 'assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), "Rules");' screen_name
+plant 'stack.wait_reads("no nav", "T.count(.cockpit-nav)", 0);' support::SCREEN_BUTTON
+plant "stack.click(\"[data-control='nav-projects']\", \"\");" go_to_projects
+plant "stack.wait_text(\"[data-screen='project-menu']\", \"\");" open_screen
+plant "stack.wait_text(\"[data-overlay='run-status']\", \"\");" open_inspection
+plant "stack.wait_text(\"[data-view='patterns']\", \"\");" show_view
 plant '    shows: (".onboard-title", "Inspection"),' support::INSPECTION
 
 # A longer name that only holds a guarded one is another element, and another screen of the
 # Inspection tab (a paused project's) is not a copy of the Inspection screen.
-printf 'stack.click(".kind-tabs, #review-opened, .my-onboard-cta", "");\n    tab: "Inspection",\n' > "$planted"
+printf 'stack.click(".kind-tabs, #review-opened, .my-onboard-cta, .review-settings-bad, .cockpit-nav-toggle", "");\n    tab: "Inspection",\n' > "$planted"
 out="$(bash "$CHECK" "$T" 2>&1)" || fail "a longer name was taken for a guarded one: $out"
 
 # A file that is not valid UTF-8 (a byte of another encoding on the very line) hides nothing: its

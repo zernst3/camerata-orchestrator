@@ -239,10 +239,7 @@ fn the_same_look_at_another_list_by_keyboard() {
     stack.key("c");
     for (key, label) in [("5", "Rule options"), ("1", "Queue")] {
         stack.key(key);
-        stack.wait_text(
-            &format!(".kind-switch [data-kind='{label}'][aria-pressed='true']"),
-            "",
-        );
+        stack.wait_view(label);
     }
     stack.wait_for_store("the decision", "decisions", |held| {
         on_the_row(held).len() == 1

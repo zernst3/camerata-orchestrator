@@ -179,7 +179,7 @@ fn a_project_that_scanned_the_repository_is_named_in_the_confirm_though_it_lists
     wait_for_saved_draft_of(&stack, "acme/portal");
 
     // Back to Projects and into Acme Portal, which has the same repository.
-    stack.click(".cockpit-nav-tab", "\u{2190} Projects");
+    stack.go_to_projects();
     stack.open_project("Acme Portal", &INSPECTION);
     let before = saved_folder(&stack);
     let other = stack.data.path().join("elsewhere/acme-portal");

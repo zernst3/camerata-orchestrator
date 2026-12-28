@@ -40,10 +40,7 @@ fn a_finished_inspection_opens_on_the_table_with_one_line_for_each_rule() {
     stack.press_inspect();
     stack.wait_for_start_on();
     stack.press_start();
-    stack.wait_for(
-        "the page on Queue",
-        "T.count('.kind-switch [data-kind=\"Queue\"][aria-pressed=\"true\"]') === 1",
-    );
+    stack.wait_view("Queue");
     every_row_read(&stack);
     // Every area opened: a rule is one line, whatever its number of findings.
     let closed =
@@ -344,8 +341,8 @@ fn ten_thousand_findings_are_all_there_and_answer_the_keys_with_a_search_on() {
     stack.wait_for(
         "the button to count every row of the table: none is cut",
         &format!(
-            "parseInt((document.querySelector('.kind-switch [data-kind=\"Queue\"] .triage-tab-count') \
-             || {{ textContent: '' }}).textContent.replace(/,/g, ''), 10) === {all}"
+            "({})('Queue') === {all}",
+            super::support::TABLE_BUTTON_NUMBER
         ),
     );
 

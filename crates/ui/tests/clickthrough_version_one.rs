@@ -55,14 +55,7 @@ fn every_screen_of_version_one_opens_and_an_inspection_reaches_review_with_nothi
     let _parts = camerata_test_env::EnvGuard::set(app_server::PARTS_AS_SHIPPED_ENV, "1");
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
-    let expected: Vec<&str> = std::iter::once("\u{2190} Projects")
-        .chain(VERSION_ONE.iter().map(|s| s.tab))
-        .collect();
-    stack.wait_reads(
-        "the nav's tabs, in order",
-        "T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')",
-        expected.join("|"),
-    );
+    stack.wait_for_consoles(&VERSION_ONE.map(|s| s.tab));
 
     // Inspection is showing already, so it is opened last, where the inspection starts.
     for screen in VERSION_ONE[1..].iter().chain([&INSPECTION]) {

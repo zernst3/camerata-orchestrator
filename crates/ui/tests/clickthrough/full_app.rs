@@ -11,18 +11,12 @@ use serde_json::json;
 
 use super::support::{post_json, Screen, Seed, Stack};
 
-pub use super::support::INSPECTION;
+pub use super::support::{INSPECTION, RULES};
 
 pub const GOVERNED_DEVELOPMENT: Screen = Screen {
     tab: "Governed Development",
     shows: (".govdev-nav-top-title", "Issue Management"),
     boot_reads: &["/api/uows", "/api/clarifications"],
-};
-
-pub const RULES: Screen = Screen {
-    tab: "Rules",
-    shows: (".h1", "Rules"),
-    boot_reads: &["/rule-drift", "/repo-health"],
 };
 
 pub const ROUTINES: Screen = Screen {
@@ -75,24 +69,13 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
 
     // The seeded project opens on its Inspection tab (nothing is onboarded yet).
     stack.open_project("Acme Portal", &INSPECTION);
-    let expected: Vec<&str> = std::iter::once("\u{2190} Projects")
-        .chain(IN_PROJECT.iter().map(|s| s.tab))
-        .collect();
-    stack.wait_reads(
-        "the nav's tabs, in order",
-        "T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')",
-        expected.join("|"),
-    );
+    stack.wait_for_consoles(&IN_PROJECT.map(|s| s.tab));
 
     // Every in-project tab, each to its own screen. Inspection is already showing (a tab that is
     // showing reads nothing again), so it is clicked last, where the inspection starts.
     for screen in IN_PROJECT[1..].iter().chain([&INSPECTION]) {
         stack.open_screen(screen);
-        stack.wait_reads(
-            &format!("the {:?} tab to be the one lit", screen.tab),
-            "T.text('.cockpit-nav-tab.on').trim()",
-            screen.tab,
-        );
+        stack.wait_screen_name(screen.tab);
     }
 
     // Start an inspection on the seeded repository, as a person does: browse to its folder (the

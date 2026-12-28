@@ -51,7 +51,9 @@ use serde_json::{json, Value};
 use super::script::{PullRequestEnd, Script};
 use super::seed::shop_project;
 use super::shop_planted::{self, PROJECT, REPOSITORIES};
-use super::support::{get_json, js_str, Screen, Seed, Stack, INSPECTION};
+use super::support::{
+    get_json, js_str, Screen, Seed, Stack, INSPECTION, SCREEN_BUTTON, SCREEN_NAME,
+};
 
 /// How long a step waits for what the flow says it shows: the harness's own patience with a page.
 const STEP_PATIENCE: Duration = Duration::from_secs(30);
@@ -439,14 +441,14 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     walk.gate(START, "body", "Fix engagement");
     let sent = walk.press(START, "button", "Start Fix engagement");
     assert_eq!(sent.len(), 1, "one start request: {sent:?}");
-    walk.gate(START, ".cockpit-nav-tab.on", "Console");
+    walk.gate(START, SCREEN_NAME, "Console");
     walk.gate(START, "button", "Readiness");
 
     // ── 2. Get ready ──
     walk.gate(READY, "body", "Engagement budget: not set");
     walk.gate(READY, "body", "Client tests: off");
     walk.click(READY, "button", "Set budget");
-    walk.gate(READY, ".cockpit-nav-tab.on", "Settings");
+    walk.gate(READY, SCREEN_NAME, "Settings");
     walk.gate(READY, "body", "Run limits");
     // Settings opens with the engagement budget row focused: type into it.
     stack.type_into(":focus", "", BUDGET);
@@ -456,7 +458,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
             .any(|s| s.starts_with("POST ") && s.ends_with("/limits")),
         "Save limits sends the limits: {sent:?}"
     );
-    walk.click(READY, ".cockpit-nav-tab", "Console");
+    walk.click(READY, SCREEN_BUTTON, "Console");
     require(
         READY,
         HARNESS.container_double,
@@ -555,13 +557,13 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
 
     // ── A restart in the middle brings everything back ──
     restart_app(&stack);
-    walk.gate(RESTART, ".cockpit-nav-tab", "Console");
+    walk.gate(RESTART, SCREEN_BUTTON, "Console");
     assert_eq!(
         server_state(&stack, &shop_id),
         approved,
         "the engagement, Families, evidence and approvals came back"
     );
-    walk.click(RESTART, ".cockpit-nav-tab", "Console");
+    walk.click(RESTART, SCREEN_BUTTON, "Console");
     for delivery in &script.deliveries {
         walk.gate(RESTART, "tr", &delivery.id);
     }

@@ -70,7 +70,7 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
     stack.start_and_finish();
 
     // Back on the Projects screen the card says so.
-    stack.click(".cockpit-nav-tab.back", "Projects");
+    stack.go_to_projects_meanwhile();
     stack.wait_for(
         "the card to say the project was inspected",
         &format!(
@@ -132,7 +132,7 @@ fn the_dialog_says_that_an_inspection_runs() {
         "/^0\\/[1-9][0-9]* passes/.test((document.querySelector('.job-progress-label') || \
          { textContent: '' }).textContent.trim())",
     );
-    stack.click(".cockpit-nav-tab.back", "Projects");
+    stack.go_to_projects_meanwhile();
     stack.wait_for(
         "the card to say that the inspection runs",
         &format!(

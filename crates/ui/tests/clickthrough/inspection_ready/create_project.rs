@@ -34,7 +34,7 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
     // Type the name and press Create & open: the new project opens on its Inspection screen.
     stack.create_project(NAME, &INSPECTION);
     assert_eq!(
-        stack.text(".cockpit-nav-tab.on").trim(),
+        stack.screen_name(),
         "Inspection",
         "the new project lands on the Inspection tab"
     );
@@ -89,8 +89,7 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
 
     // Back to the Projects home: both projects are listed, the new one with no repository and
     // nothing onboarded.
-    stack.click(".cockpit-nav-tab.back", "Projects");
-    stack.wait_text(".project-gate .h1", "Your projects");
+    stack.go_to_projects();
     stack.wait_for(
         "the new project's card",
         &format!("T.has('.pg-card', {})", js_str(NAME)),

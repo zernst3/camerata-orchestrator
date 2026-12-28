@@ -100,7 +100,7 @@ fn a_client_engagement_refuses_push_and_ship_in_repository_workspace_and_sends_n
     );
     stack.wait_for("the Docs view", "!!document.querySelector('.docs-view')");
     stack.wait_text(".docs-view", "Delivery to a client's repository");
-    assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), DOCS.tab);
+    assert_eq!(stack.screen_name(), DOCS.tab);
     stack.assert_no_model_calls();
 }
 
@@ -156,6 +156,6 @@ fn a_client_engagement_refuses_emit_with_push_on_the_rules_screen_and_sends_noth
     );
     stack.wait_for("the Docs view", "!!document.querySelector('.docs-view')");
     stack.wait_text(".docs-view", "Delivery to a client's repository");
-    assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), DOCS.tab);
+    assert_eq!(stack.screen_name(), DOCS.tab);
     stack.assert_no_model_calls();
 }

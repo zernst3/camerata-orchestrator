@@ -504,7 +504,7 @@ fn a_refused_decision_is_taken_back_where_a_saved_inspection_is_exported() {
     let gone = screen_says("This group is not in the latest inspection.");
     stack.wait_for("why", &gone);
 
-    stack.click(".cockpit-nav-tab.back", "Projects");
+    stack.go_to_projects();
     open_project_start_over(&stack, &SAVED_INSPECTIONS);
     let held = get_json(&format!("{}/inspection-history", stack.api));
     open_row(&stack, held["rows"][0]["id"].as_str().expect("an id"));

@@ -507,8 +507,8 @@ fn liveview_serves_only_the_review_lanes() {
     stack.wait_reads("no lane tabs", "T.count('.triage-tab')", 0);
     stack.wait_reads("the review shell", "T.count('.review-shell')", 1);
     for foreign in [
-        ".cockpit-nav",
-        ".cockpit-nav-tab",
+        support::SCREEN_BAR,
+        support::SCREEN_BUTTON,
         ".chat-bubble",
         ".terminal-bubble",
         ".onboard-panel",

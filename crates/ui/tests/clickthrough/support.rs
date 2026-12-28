@@ -1379,6 +1379,14 @@ pub const INSPECTION: Screen = Screen {
     boot_reads: &["/api/inspections", "/api/corpus-rules"],
 };
 
+/// The Rules screen of a project.
+#[allow(dead_code)]
+pub const RULES: Screen = Screen {
+    tab: "Rules",
+    shows: (".h1", "Rules"),
+    boot_reads: &["/rule-drift", "/repo-health"],
+};
+
 /// The places of the Inspection page, by the names of the navigation map (#1178). Today they are
 /// sections of one long page; when a story moves one to a screen or an overlay of its own, only
 /// [`Stack::open_inspection`] learns the new way there.
@@ -1393,6 +1401,21 @@ pub enum InspectionPlace {
     ChooseRules,
     InspectionSettings,
     ProjectSettings,
+    /// The other lists of the one table, one per button. `ReviewFindings` is the Queue.
+    Conventions,
+    NoConvention,
+    NotAssessed,
+    RuleOptions,
+    /// Only with more than one repository.
+    Patterns,
+    /// The run's progress, while one goes.
+    RunStatus,
+    /// What the run costs: the estimate before it, the actual cost after.
+    RunCost,
+    /// The pre-flight with the button that starts a run and spends money.
+    Start,
+    /// The review's own settings, behind the gear on its strip.
+    ReviewSettings,
 }
 
 impl InspectionPlace {
@@ -1408,6 +1431,42 @@ impl InspectionPlace {
             Self::ChooseRules => ("[data-tour='rules']", "1. Choose rules"),
             Self::InspectionSettings => (".onboard-inspection-settings", "Inspection settings"),
             Self::ProjectSettings => (".onboard-repo-block", "Repositories"),
+            Self::Conventions => (
+                ".kind-switch [data-kind='Conventions'][aria-pressed='true']",
+                "",
+            ),
+            Self::NoConvention => (
+                ".kind-switch [data-kind='No convention'][aria-pressed='true']",
+                "",
+            ),
+            Self::NotAssessed => (
+                ".kind-switch [data-kind='Not assessed'][aria-pressed='true']",
+                "",
+            ),
+            Self::RuleOptions => (
+                ".kind-switch [data-kind='Rule options'][aria-pressed='true']",
+                "",
+            ),
+            Self::Patterns => (
+                ".kind-switch [data-kind='Patterns across services'][aria-pressed='true']",
+                "",
+            ),
+            Self::RunStatus => (".job-progress-label", ""),
+            Self::RunCost => (".audit-cost-label", ""),
+            Self::Start => (PREFLIGHT_START, ""),
+            Self::ReviewSettings => (REVIEW_SETTINGS_SHOW, ""),
+        }
+    }
+
+    /// The button over the one table that shows this place, for a place that is a list of it.
+    fn view_label(self) -> Option<&'static str> {
+        match self {
+            Self::Conventions => Some("Conventions"),
+            Self::NoConvention => Some("No convention"),
+            Self::NotAssessed => Some("Not assessed"),
+            Self::RuleOptions => Some("Rule options"),
+            Self::Patterns => Some("Patterns across services"),
+            _ => None,
         }
     }
 }
@@ -1415,6 +1474,26 @@ impl InspectionPlace {
 /// What says that the review of an inspection is read: the gear on its strip, or the lane tabs of
 /// the old screens ([`Stack::show_old_screens`]).
 pub const REVIEW_SHOWS: &str = "[data-control='review-settings'], #review-lane-tree";
+/// The first field of the review settings.
+const REVIEW_SETTINGS_SHOW: &str = "#rs-rate";
+
+/// The row of buttons over the one table, for a test that looks at the row itself.
+#[allow(dead_code)]
+pub const VIEW_BUTTONS: &str = ".kind-switch";
+
+/// What takes a person from one screen of a project to another, for a test that reads it or asks
+/// that it is not there. A test goes to a screen with [`Stack::open_screen`].
+#[allow(dead_code)]
+pub const SCREEN_BUTTON: &str = ".cockpit-nav-tab";
+/// The name of the screen that shows ([`Stack::screen_name`]).
+#[allow(dead_code)]
+pub const SCREEN_NAME: &str = ".cockpit-nav-tab.on";
+/// The bar the screens of a project have above them.
+#[allow(dead_code)]
+pub const SCREEN_BAR: &str = ".cockpit-nav";
+/// The way back to Projects, in [`SCREEN_BAR`].
+const BACK_TO_PROJECTS: &str = ".cockpit-nav-tab.back";
+
 /// The Escalated filter of the one table (it was the Escalations lane).
 #[allow(dead_code)]
 pub const ESCALATED_CHIP: &str = "[data-chip='escalated']";
@@ -1444,6 +1523,15 @@ pub const PREFLIGHT_START: &str = "#preflight-start";
 pub const TABLE_BUTTON_NUMBER: &str = r#"(button) => [...document.querySelectorAll('.kind-tab')]
     .map(e => e.textContent.trim().match(/^([A-Za-z ]*[a-z])\s*([\d,]+)$/))
     .filter(m => m && m[1] === button).map(m => parseInt(m[2].replace(/,/g, ''), 10))[0] || 0"#;
+
+/// JavaScript: a function that answers with the name of the one button above the results' table
+/// that is on, and with a text no button has when there is none or more than one.
+const VIEW_ON: &str = "() => { const on = T.all('.kind-switch [aria-pressed=\"true\"]'); \
+    return on.length === 1 ? on[0].dataset.kind : `${on.length} buttons on`; }";
+
+/// JavaScript: whether a button above the one table other than **Queue** is on.
+const ANOTHER_VIEW_ON: &str =
+    "T.all('.kind-switch [aria-pressed=\"true\"]').some(e => e.dataset.kind !== 'Queue')";
 
 /// A switched-off Start is `disabled`, or `aria-disabled` when it must still say why on focus.
 fn start_is_on_js() -> String {
@@ -2071,7 +2159,11 @@ impl Stack {
         let before = self.mark();
         self.click_marked(
             &format!("the {:?} tab", screen.tab),
-            &format!("T.markExact('.cockpit-nav-tab', {})", js_str(screen.tab)),
+            &format!(
+                "T.markExact({}, {})",
+                js_str(SCREEN_BUTTON),
+                js_str(screen.tab)
+            ),
             |_| {},
         );
         self.wait_for_screen(screen);
@@ -2084,10 +2176,62 @@ impl Stack {
     pub fn open_screen_meanwhile(&self, screen: &Screen) {
         self.click_marked(
             &format!("the {:?} tab", screen.tab),
-            &format!("T.markExact('.cockpit-nav-tab', {})", js_str(screen.tab)),
+            &format!(
+                "T.markExact({}, {})",
+                js_str(SCREEN_BUTTON),
+                js_str(screen.tab)
+            ),
             |_| {},
         );
         self.wait_for_screen(screen);
+    }
+
+    /// Leave the open project for the Projects home, and wait for it to show and settle.
+    #[allow(dead_code)]
+    pub fn go_to_projects(&self) {
+        let before = self.mark();
+        self.go_to_projects_meanwhile();
+        self.settle(before, PROJECTS_HOME.boot_reads);
+    }
+
+    /// [`Self::go_to_projects`] while something goes on that keeps the page from going quiet, such
+    /// as an inspection that runs or an answer that is held back.
+    #[allow(dead_code)]
+    pub fn go_to_projects_meanwhile(&self) {
+        self.click(BACK_TO_PROJECTS, "Projects");
+        self.wait_for_screen(&PROJECTS_HOME);
+    }
+
+    /// Wait for the open project to offer exactly the screens `names`, in this order.
+    #[allow(dead_code)]
+    pub fn wait_for_consoles(&self, names: &[&str]) {
+        let offered: Vec<&str> = std::iter::once("\u{2190} Projects")
+            .chain(names.iter().copied())
+            .collect();
+        self.wait_reads(
+            "the screens of the project, in order",
+            &format!(
+                "T.all({}).map(e => e.textContent.trim()).join('|')",
+                js_str(SCREEN_BUTTON)
+            ),
+            offered.join("|"),
+        );
+    }
+
+    /// The name of the project's screen that shows.
+    #[allow(dead_code)]
+    pub fn screen_name(&self) -> String {
+        self.text(SCREEN_NAME).trim().to_string()
+    }
+
+    /// Wait for the project's screen named `name` to be the one that shows.
+    #[allow(dead_code)]
+    pub fn wait_screen_name(&self, name: &str) {
+        self.wait_reads(
+            &format!("the screen {name:?} to be the one that shows"),
+            &format!("T.text({}).trim()", js_str(SCREEN_NAME)),
+            name,
+        );
     }
 
     /// From here on the page draws the screens the one table replaced (#1624): the lane tabs, the
@@ -2140,16 +2284,35 @@ impl Stack {
     #[allow(dead_code)]
     pub fn open_review_settings(&self) {
         self.click("[data-control='review-settings']", "");
-        self.wait_for("the settings", "T.count('#rs-rate') === 1");
+        self.wait_text(REVIEW_SETTINGS_SHOW, "");
+    }
+
+    /// Close the review settings with their button and wait for them to go.
+    #[allow(dead_code)]
+    pub fn close_review_settings(&self) {
+        self.click("[data-control='review-settings-close']", "Close");
+        self.wait_for(
+            "the settings closed",
+            &format!("T.count({}) === 0", js_str(REVIEW_SETTINGS_SHOW)),
+        );
     }
 
     /// Press one of the buttons above the one table (**Queue**, **Conventions** and the others)
     /// and wait for it to be the one that is on.
     #[allow(dead_code)]
     pub fn show_view(&self, label: &str) {
-        let button = format!(".kind-switch [data-kind='{label}']");
-        self.click(&button, "");
-        self.wait_text(&format!("{button}[aria-pressed='true']"), "");
+        self.click(&format!("{VIEW_BUTTONS} [data-kind='{label}']"), "");
+        self.wait_view(label);
+    }
+
+    /// Wait for the button `label` above the one table to be the one that is on, however it got
+    /// there (a key, a link, the end of a run).
+    #[allow(dead_code)]
+    pub fn wait_view(&self, label: &str) {
+        self.wait_for(
+            &format!("the table on {label}"),
+            &format!("({VIEW_ON})() === {}", js_str(label)),
+        );
     }
 
     /// The number on one of the buttons above the one table.
@@ -2388,16 +2551,19 @@ impl Stack {
     /// for the place to show. A place that already shows is left as it is.
     ///
     /// Some places are there only once the inspection got to them: [`InspectionPlace::ChooseRules`]
-    /// after [`Self::propose_rules`], [`InspectionPlace::ReviewFindings`] and
-    /// [`InspectionPlace::ClientPackage`] after a run, [`InspectionPlace::SavedInspections`] when
-    /// the project has a saved run and no results open.
+    /// and [`InspectionPlace::Start`] after [`Self::propose_rules`], [`InspectionPlace::RunStatus`]
+    /// while a run goes, [`InspectionPlace::ReviewFindings`], the other lists of the table,
+    /// [`InspectionPlace::ReviewSettings`] and [`InspectionPlace::ClientPackage`] after a run,
+    /// [`InspectionPlace::SavedInspections`] when the project has a saved run and no results open.
     #[allow(dead_code)]
     pub fn open_inspection(&self, place: InspectionPlace) {
-        if !self.js_bool("T.has('.cockpit-nav-tab.on', 'Inspection')") {
+        if !self.js_bool(&format!("T.has({}, 'Inspection')", js_str(SCREEN_NAME))) {
             self.open_screen(&INSPECTION);
         }
         self.wait_for_screen(&INSPECTION);
         let schedule_shows = self.js_bool(&format!("T.count({}) > 0", js_str(SCHEDULE_SHOWS)));
+        let (selector, text) = place.shows();
+        let shown = format!("T.has({}, {})", js_str(selector), js_str(text));
         match place {
             // The Schedule health view is the one place that opens over the page: leaving it is
             // its own button pressed again.
@@ -2411,14 +2577,26 @@ impl Stack {
             InspectionPlace::Schedule if !schedule_shows => {
                 self.click(SCHEDULE_TOGGLE, "Schedule health");
             }
+            InspectionPlace::Start if !self.js_bool(&shown) => self.press_inspect(),
+            InspectionPlace::ReviewSettings if !self.js_bool(&shown) => {
+                self.open_inspection(InspectionPlace::ReviewFindings);
+                self.open_review_settings();
+            }
+            // Another list of the table shows: the Queue is read already, so its button is enough.
+            InspectionPlace::ReviewFindings if self.js_bool(ANOTHER_VIEW_ON) => {
+                self.show_view("Queue");
+            }
             InspectionPlace::ReviewFindings
                 if !self.js_bool(&format!("T.count({}) > 0", js_str(REVIEW_SHOWS))) =>
             {
                 self.open_review();
             }
-            _ => {}
+            _ => {
+                if let (Some(label), false) = (place.view_label(), self.js_bool(&shown)) {
+                    self.show_view(label);
+                }
+            }
         }
-        let (selector, text) = place.shows();
         self.wait_text(selector, text);
     }
 
