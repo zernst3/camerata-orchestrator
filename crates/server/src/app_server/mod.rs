@@ -10,6 +10,7 @@
 //! report changes. The same holds for code that does not show both ends ([`Signs`]).
 
 pub mod address;
+pub(crate) mod earlier;
 pub mod entries;
 mod fields;
 mod fit;

@@ -481,6 +481,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("prior_sha", Drop),
             ("importers_read", Number),
             ("judgments_carried", Bool),
+            ("conventions_carried", Bool),
         ],
     );
     t.leaves(

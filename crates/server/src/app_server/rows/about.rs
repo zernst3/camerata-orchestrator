@@ -71,8 +71,8 @@ fn stands(row: &Reported, d: &Difference, repos: &Repos) -> Stands {
     }
 }
 
-/// The addresses a text names.
-fn addresses_in(text: &str) -> Vec<String> {
+/// The addresses a text names, in its order.
+pub(crate) fn addresses_in(text: &str) -> Vec<String> {
     let begins = |before: Option<char>| {
         before.is_none_or(|c| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '(' | '\u{201c}'))
     };

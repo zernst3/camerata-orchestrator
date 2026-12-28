@@ -71,7 +71,7 @@
 //!   `fix_merge`, `place_merge`, `conventions`, `group_review`, `stage_telemetry`,
 //!   `audited_dependency_files`, `left_out_for_time`, `client_suppressions_found`, `client_suppression_totals`,
 //!   `client_suppression_places`, `preview_tools_ran`, `rule_scopes`, `runner_notes`,
-//!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`
+//!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`, `joined`
 //!
 //! `ScanReport` in `server/src/onboard.rs`
 //! - compared: `provenance`, `ledger`

@@ -1067,7 +1067,8 @@ const EXPECTED_CORPUS_TEXTS: usize = 872;
 /// 35 since the patched version of a dependency: `dep_audit/fixed_version_tests.rs` holds one.
 /// 36 since the client wording of saved texts: one more test row carries a fix text.
 /// 37 since the package was held to the table: `tests/package_row_parity.rs` holds one.
-const EXPECTED_FIXTURE_TEXTS: usize = 37;
+/// 38 since #1839: `app_server/earlier/tests.rs` holds one ("Make the two sides agree.").
+const EXPECTED_FIXTURE_TEXTS: usize = 38;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

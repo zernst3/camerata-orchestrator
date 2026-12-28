@@ -289,6 +289,8 @@ pub use digest_parse::*;
 mod document_placeholder;
 mod severity_rules;
 pub use severity_rules::*;
+mod carried_severity;
+pub(crate) use carried_severity::{settle_kept_rows, uncap_what_is_no_deviation};
 mod token_caps;
 pub(crate) use token_caps::*;
 mod alternatives;

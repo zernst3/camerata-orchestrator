@@ -73,6 +73,10 @@ pub struct CollapsedRow {
     pub rule_id: String,
     /// The rule id of the row it was collapsed into.
     pub into_rule_id: String,
+    /// The place of the collapsed row in the list that went in, and that of the row it was
+    /// collapsed into.
+    pub from: usize,
+    pub into: usize,
 }
 
 /// What [`collapse_identical`] returns. `rows_in == rows.len() + collapsed.len()`, always.
@@ -469,6 +473,8 @@ fn collapse(
                 collapsed.push(CollapsedRow {
                     rule_id: src.rule_id.clone(),
                     into_rule_id: row.rule_id.clone(),
+                    from: s,
+                    into: i,
                 });
                 row.flagged_by.push(FlaggedBy {
                     rule_id: src.rule_id.clone(),

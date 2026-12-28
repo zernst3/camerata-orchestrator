@@ -86,6 +86,41 @@ pub fn title(one: &Confirmed) -> &'static str {
     }
 }
 
+/// The same as a question, for a difference that an earlier inspection found and nobody has looked at
+/// since. A title from another build becomes the one that fits them all.
+pub fn asking_title(title: &str) -> &'static str {
+    const ASKING: [(&str, &str); 5] = [
+        (
+            "The app calls an address the server does not have",
+            "The app may call an address the server does not have",
+        ),
+        (
+            "The app calls the server with a method it does not answer",
+            "The app may call the server with a method it does not answer",
+        ),
+        (
+            "The app leaves out what the server asks for",
+            "The app may leave out what the server asks for",
+        ),
+        (
+            "The app reads what the server does not send",
+            "The app may read what the server does not send",
+        ),
+        (
+            "The app and the server do not agree where a name stands",
+            "The app and the server may not agree where a name stands",
+        ),
+    ];
+    const SPELLING: &str = "The app and the server may write a name differently";
+    if title == SPELLING {
+        return SPELLING;
+    }
+    let mut known = ASKING.iter();
+    known
+        .find(|(said, asks)| [said, asks].contains(&&title))
+        .map_or("The app and the server may not agree", |(_, asks)| asks)
+}
+
 pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem {
     let d = &one.difference;
     let stands = one.read_at.as_ref().unwrap_or(&d.place);

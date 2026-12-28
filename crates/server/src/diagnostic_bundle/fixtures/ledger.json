@@ -341,7 +341,7 @@
     "client_tooling_opt_in": false,
     "client_tooling_allowed": false
   },
-  "incremental": {"changed": 3, "carried_files": 100, "carried_findings": 7, "prior_sha": "0a1b2c3d4e5f", "importers_read": 2, "judgments_carried": true},
+  "incremental": {"changed": 3, "carried_files": 100, "carried_findings": 7, "prior_sha": "0a1b2c3d4e5f", "importers_read": 2, "judgments_carried": true, "conventions_carried": true},
   "client_suppressions_found": 2,
   "client_suppression_totals": [{"repo": "acme-web", "kind": "ruff", "entries": 1, "places": 1}],
   "left_out_for_time": [{"repo": "acme-web", "path": "src/billing/bundle.js"}],

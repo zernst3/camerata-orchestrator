@@ -27,6 +27,7 @@ use std::path::Path;
 use axum::extract::{Path as AxPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use camerata_api_types::audit::RuleConvention;
 use camerata_api_types::rescan::{RescanRules, NOTHING_CHANGED};
 use camerata_rules::rule_names::carries_made_up_mark;
 
@@ -34,6 +35,7 @@ use super::git::{self, commit_exists, head_sha};
 use super::resolution::source_deleted_refusal;
 use super::status::{deleted_record, project_and_repo, resolve_dir, source_status};
 use super::{rescan_rules, Refusal};
+use crate::ai_audit::RuleRecommendation;
 use crate::inspections::InspectionEntry;
 use crate::onboard::earlier_rules::judgments_of;
 use crate::onboard::{Finding, ScanReport};
@@ -145,7 +147,7 @@ pub fn parse_porcelain_z(stdout: &[u8]) -> HashSet<String> {
 /// meaning as `ScanManifest::ai_covered`: an AI-off, blocked or AI-errored run must never be
 /// treated as "the AI looked and found nothing".
 fn ai_covered(report: &ScanReport) -> bool {
-    report.provenance.audit_model.is_some()
+    report.ai_review_ran_or_had_no_file_to_read()
         && report.ai_review_complete()
         && report.ai_blocked_reason.is_none()
         && !report.blocked
@@ -182,22 +184,35 @@ pub(super) struct RepoDelta {
     pub(super) unchanged: BTreeMap<String, String>,
     /// How many current files differ from the inspection.
     pub(super) changed: usize,
-    /// How many files did not change and are read again all the same ([`joined_with_the_reviewer`]).
+    /// How many files did not change and are read again all the same ([`joined_with_the_reviewer`]),
+    /// while others are not.
     pub(super) read_again: usize,
-    /// The inspection's AI findings for the files in `unchanged`.
+    /// The inspection's AI findings for the files in `unchanged`, and all that the comparison of the
+    /// app with its server made.
     pub(super) carried: Vec<Finding>,
 }
 
-/// The files of `repo` with a row of a check or a linter that took in a row of the reviewer
-/// (`review_tree::collapse`). The row is made again by its check alone, and the reviewer's row is
-/// saved nowhere: its severity and its words come back only when the reviewer reads the file.
-fn joined_with_the_reviewer(repo: &str, report: &ScanReport) -> HashSet<String> {
-    let rows = report.findings.iter().filter(|f| {
-        f.repo.eq_ignore_ascii_case(repo)
-            && !is_ai_advisory(f, report)
-            && f.flagged_by.iter().any(|by| by.tool.is_none())
-    });
-    rows.map(|f| f.path.clone()).collect()
+/// The rows of the reviewer in `repo` that a row of a check or a linter took in
+/// (`review_tree::collapse`), and the files where nobody can say what such a row was. The check's
+/// row is made again by its check alone. The reviewer's row is saved with the inspection
+/// (`scan_ledger::JoinedRows`) and carried on; where it is not, as in an inspection from before
+/// they were saved, its severity and its words come back only when the reviewer reads the file.
+fn joined_with_the_reviewer(repo: &str, report: &ScanReport) -> (Vec<Finding>, HashSet<String>) {
+    let mut rows: Vec<Finding> = Vec::new();
+    let mut read_again = HashSet::new();
+    let of_a_check = report
+        .findings
+        .iter()
+        .filter(|f| f.repo.eq_ignore_ascii_case(repo) && !is_ai_advisory(f, report));
+    for host in of_a_check {
+        match report.ledger.joined().taken_in_by(host) {
+            Some(taken) => rows.extend(taken.into_iter().cloned()),
+            None => {
+                read_again.insert(host.path.clone());
+            }
+        }
+    }
+    (rows, read_again)
 }
 
 /// Build the prior for one repo from the current tree and the set of changed paths.
@@ -207,7 +222,7 @@ pub(super) fn repo_delta(
     changed: &HashSet<String>,
     entry: &InspectionEntry,
 ) -> RepoDelta {
-    let joined = joined_with_the_reviewer(repo, &entry.report);
+    let (taken_in, joined) = joined_with_the_reviewer(repo, &entry.report);
     let is_kept = |path: &String| !changed.contains(path) && !joined.contains(path);
     let unchanged: BTreeMap<String, String> = current
         .iter()
@@ -223,14 +238,19 @@ pub(super) fn repo_delta(
         .findings
         .iter()
         .filter(|f| {
+            // A row about an app and its server is about two places, so the engine decides it.
             f.repo.eq_ignore_ascii_case(repo)
-                && is_kept(&f.path)
+                && (is_kept(&f.path) || crate::app_server::earlier::is_of_the_comparison(f))
                 && is_ai_advisory(f, &entry.report)
         })
         .cloned()
+        .chain(taken_in.into_iter().filter(|f| is_kept(&f.path)))
         .collect();
     RepoDelta {
-        read_again: current.len() - changed_count - unchanged.len(),
+        read_again: match unchanged.len() {
+            0 => 0,
+            kept => current.len() - changed_count - kept,
+        },
         unchanged,
         changed: changed_count,
         carried,
@@ -240,16 +260,56 @@ pub(super) fn repo_delta(
 /// What the inspection's AI review made of each rule in `repo` (#1798). Empty for an inspection
 /// that was itself made of an earlier one before the judgments came along: what it says of a rule
 /// is not known to be true of the files it did not read.
-fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
+pub(super) fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
     let ledger = &report.ledger;
     if ledger.incremental().is_some_and(|c| !c.judgments_carried) {
         return RuleJudgments::new();
     }
     let rules = report.provenance.audited_rule_ids.iter();
     let rules = rules.map(String::as_str);
-    judgments_of(ledger, repo, rules, &report.findings, |f| {
-        is_ai_advisory(f, report)
-    })
+    // A row of the reviewer that a check's row took in is carried on by itself, so what the check's
+    // row says of it hides nothing.
+    let (taken_in, _) = joined_with_the_reviewer(repo, report);
+    let own = report.findings.iter().map(|f| {
+        let mut f = f.clone();
+        if !is_ai_advisory(&f, report) && ledger.joined().taken_in_by(&f).is_some() {
+            f.flagged_by.retain(|by| by.tool.is_some());
+        }
+        f
+    });
+    let rows: Vec<Finding> = own.chain(taken_in).collect();
+    judgments_of(ledger, repo, rules, &rows, |f| is_ai_advisory(f, report))
+}
+
+/// The places the inspection counted for each way of a rule in `repo` (#1839). `None` when nobody
+/// recorded them, or when they count a part of the files only: a rescan from before the earlier
+/// counts came along.
+pub(super) fn earlier_conventions(repo: &str, report: &ScanReport) -> Option<Vec<RuleConvention>> {
+    let carried = report.ledger.incremental();
+    if carried.is_some_and(|c| !c.conventions_carried) {
+        return None;
+    }
+    let records: Vec<RuleConvention> = report
+        .conventions
+        .iter()
+        .filter(|c| c.repo.eq_ignore_ascii_case(repo))
+        .cloned()
+        .collect();
+    let recorded = records.iter().any(|c| c.places_recorded);
+    recorded.then_some(records)
+}
+
+/// The way that the inspection chose for each rule with options in `repo`.
+pub(super) fn earlier_recommendations(repo: &str, report: &ScanReport) -> Vec<RuleRecommendation> {
+    let is_here = |r: &&RuleRecommendation| r.repo.is_empty() || r.repo.eq_ignore_ascii_case(repo);
+    if report.recommendations_by_repo.is_empty() {
+        // An older report keeps one for each rule.
+        let mut by_rule: Vec<_> = report.recommendations.values().filter(is_here).collect();
+        by_rule.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+        return by_rule.into_iter().cloned().collect();
+    }
+    let by_repo = report.recommendations_by_repo.iter();
+    by_repo.filter(is_here).cloned().collect()
 }
 
 /// Every path that differs between the commit `from` and the working tree at `to`: what `git
@@ -556,6 +616,7 @@ async fn start_delta(
         ..ScanManifest::default()
     };
     let mut notes = Vec::new();
+    let mut kept_files_notes = Vec::new();
     let mut changed_files = 0usize;
     let mut anything_differs = false;
     let mut requested: Option<(String, String, Option<u64>)> = None;
@@ -659,19 +720,34 @@ async fn start_delta(
             searches.insert(name.clone(), search);
         }
         if delta.read_again > 0 {
-            let files = match delta.read_again {
-                1 => "1 file that did not change is".to_string(),
-                n => format!("{n} files that did not change are"),
-            };
-            notes.push(format!(
-                "{name}: {files} read again, because a check and the AI review found the same \
-                 problem there."
-            ));
+            kept_files_notes.push(read_again_note(&name, delta.read_again));
         }
+        kept_files_notes.extend(set_aside_note(
+            &name,
+            inspected,
+            &delta.unchanged,
+            &entry.report,
+        ));
         prior.files.insert(name.clone(), delta.unchanged);
+        // A file of a kind that no inspection reads, such as an image, held no place that was
+        // counted. One that is there and is not read any more, such as a file over the size limit,
+        // may have held some.
+        let there: HashSet<&str> = current.iter().map(|(path, _)| path.as_str()).collect();
+        let is_gone = |path: &String| {
+            !there.contains(path.as_str()) && crate::onboard::is_admissible_text(path)
+        };
+        if changed.iter().any(is_gone) {
+            prior.files_gone.insert(name.clone());
+        }
         prior
             .judgments
             .insert(name.clone(), earlier_judgments(&name, &entry.report));
+        if let Some(records) = earlier_conventions(&name, &entry.report) {
+            prior.conventions.insert(name.clone(), records);
+        }
+        prior
+            .recommendations
+            .insert(name.clone(), earlier_recommendations(&name, &entry.report));
         prior.findings.extend(delta.carried);
         // H11: the carried findings come from this inspection, so the incremental run can say
         // which commit they were last found at. Not when the inspection ran on a dirty tree:
@@ -721,9 +797,13 @@ async fn start_delta(
         .map_err(|e| {
             Refusal::conflict("scan_in_progress", format!("could not build the scan: {e}"))
         })?;
-    let rules = compared(rescan_rules::Code::Changed(unchanged_files(
-        state, &project, &request, &corpus, &prior,
-    )));
+    let unchanged = unchanged_files(state, &project, &request, &corpus, &prior);
+    // Where every file is read again, a file read for a reason of its own is no news, and the notes
+    // of the AI review are made again.
+    if matches!(unchanged, rescan_rules::UnchangedFiles::Kept) {
+        notes.extend(kept_files_notes);
+    }
+    let rules = compared(rescan_rules::Code::Changed(unchanged));
 
     let job_id = crate::start_audit_job(
         state,
@@ -756,6 +836,54 @@ async fn start_delta(
         importers: importers_read,
         rules,
     })
+}
+
+/// Why files that did not change are read again.
+fn read_again_note(repo: &str, files: usize) -> String {
+    let files = match files {
+        1 => "1 file that did not change is".to_string(),
+        n => format!("{n} files that did not change are"),
+    };
+    format!(
+        "{repo}: {files} read again, because a check's finding there took in another one, which \
+         may be the AI review's."
+    )
+}
+
+/// Why notes that the AI review set aside are missing after the rescan: they are not carried on for
+/// the files of `repo` in `unchanged`. `report` is the inspection of commit `inspected`. When that
+/// was a rescan itself, nobody counted what it left out.
+fn set_aside_note(
+    repo: &str,
+    inspected: &str,
+    unchanged: &BTreeMap<String, String>,
+    report: &ScanReport,
+) -> Option<String> {
+    if unchanged.is_empty() {
+        return None;
+    }
+    if report.ledger.incremental().is_some() {
+        return Some(format!(
+            "{repo}: notes that the AI review set aside in files that did not change are not \
+             carried on. The last full inspection may have them."
+        ));
+    }
+    let set_aside = report.discarded.iter().filter(|f| {
+        f.repo.eq_ignore_ascii_case(repo)
+            && unchanged.contains_key(&f.path)
+            && is_ai_advisory(f, report)
+    });
+    let (notes, them) = match set_aside.count() {
+        0 => return None,
+        1 => ("1 note".to_string(), "it"),
+        n => (format!("{n} notes"), "them"),
+    };
+    let commit: String = inspected.chars().take(7).collect();
+    let are = if them == "it" { "is" } else { "are" };
+    Some(format!(
+        "{repo}: {notes} that the AI review set aside in files that did not change {are} not carried \
+         on. The inspection of commit {commit} has {them}."
+    ))
 }
 
 /// What the job that `request` starts does with the files `prior` lists as unchanged: keep the
