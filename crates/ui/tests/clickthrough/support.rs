@@ -2359,12 +2359,12 @@ impl Stack {
 
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
-        self.tab
-            .evaluate(HELPERS_JS, false)
-            .expect("the helpers install");
-        self.tab
-            .evaluate(PRESS_JS, false)
-            .expect("the press helpers install");
+        for (helpers, script) in [("helpers", HELPERS_JS), ("press helpers", PRESS_JS)] {
+            self.tab.evaluate(script, false).unwrap_or_else(|e| {
+                let failure = format!("installing the page's {helpers} failed: {e}");
+                panic!("{}", self.with_chrome(failure))
+            });
+        }
     }
 
     // ── Reaching the inspection (#1509) ──
