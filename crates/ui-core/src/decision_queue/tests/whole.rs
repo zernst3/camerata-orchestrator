@@ -47,6 +47,12 @@ pub(super) fn held(queue: &DecisionQueue) -> Vec<(String, UnsyncedKind)> {
     waits.map(|c| (c.key, c.change)).collect()
 }
 
+/// When each change that holds an export was decided, as the export says it.
+pub(super) fn held_since(queue: &DecisionQueue) -> Vec<String> {
+    let waits = queue.unsynced_here().into_iter();
+    waits.map(|c| c.decided_at).collect()
+}
+
 /// What the screen says about the ones the server did not take.
 pub(super) fn said(queue: &DecisionQueue) -> Vec<String> {
     let lines = queue.not_taken(str::to_string).into_iter();
@@ -88,6 +94,7 @@ fn each_way_to_decide_waits_and_is_stored_once() {
             }
             let keys: Vec<_> = held(&queue).into_iter().map(|(key, _)| key).collect();
             assert_eq!(keys, rows);
+            assert!(held_since(&queue).iter().all(|at| at == NOW));
             assert!(!queue.is_empty());
 
             assert!(rounds(&queue, &store).is_empty());
@@ -182,6 +189,11 @@ fn undo_takes_a_waiting_group_decision_back() {
         assert_eq!(waits(&queue, "a"), Some(Some(DecisionState::Confirmed)));
         assert_eq!(waits(&queue, "b"), Some(None));
         assert_eq!(held(&queue)[0].1, UnsyncedKind::Undo);
+        assert_eq!(
+            held_since(&queue)[0],
+            "",
+            "the decision's moment is not the undo's"
+        );
         rounds(&queue, &store);
         assert_eq!(store.holds("a").0, Some(DecisionState::Confirmed));
         assert_eq!(store.holds("b").0, None);
@@ -341,6 +353,7 @@ fn an_apply_to_kept_rows_waits() {
     };
     assert_eq!(queue.keep_apply(&node, &req), ["a"]);
     assert_eq!(waits(&queue, "a"), Some(Some(DecisionState::Ignored)));
+    assert_eq!(held_since(&queue), [NOW]);
     rounds(&queue, &store);
     assert_eq!(*store.applied.borrow(), [(node, req)]);
     assert!(queue.waiting_rows().is_empty());

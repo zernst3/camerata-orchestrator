@@ -10229,9 +10229,19 @@ package is still in it: the server cannot know that it was taken back.
 Under **Saved inspections** no results are on the screen, so the panel takes the project's desk from
 `DecisionDesks` and does the same (`DecisionDesks::off_screen` in `cockpit/scan/decision_desk.rs`).
 After a restart that desk has not seen the saved draft, so its first read starts from the draft. When
-the draft cannot be read, or the server has another project open by now, nothing is exported. An
-earlier inspection is exported with the decisions it had when the next one replaced it, so nothing is
-read for it. The page in a browser has no queue of its own.
+the draft cannot be read nothing is exported. The same goes when the server has another project open
+by now, or none: the panel then says that the project has to be opened again
+(`export_panel::PROJECT_NOT_OPEN`). The page in a browser has no queue of its own. Under a refused
+export the panel has the lines of the results screen with their buttons, so a decision the server
+refused is named there and can be taken back (`NotTakenBesideAnExport`).
+
+An earlier inspection is exported with the decisions it had when the next one replaced it, and one of
+those may still wait in the app. Each change in the request says when it was decided
+(`UnsyncedChange.decided_at`), and the server lets only those hold the export that were decided by
+that moment (`AsOf::keep_what_is_missing` in `crates/server/src/earlier_export.rs`). One without a
+readable moment holds it too. An undo never does: the store dates it when it arrives, so for an
+earlier inspection it always comes too late. A decision that was taken back before the next inspection
+replaced this one, with an undo that arrived afterwards, is therefore still in its package.
 
 Known limit: a decision that waits is lost when the app is closed while the server is gone, because
 the saved draft is the server's file. The choice this needs is in

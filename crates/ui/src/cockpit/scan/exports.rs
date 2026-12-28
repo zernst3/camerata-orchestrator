@@ -438,12 +438,6 @@ const EXPORT_WAITS: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(5)
 };
 
-/// Whether `inspection` is the project's latest. When the server does not say, it may be.
-async fn is_latest(project_id: &str, inspection: Option<&str>) -> bool {
-    let latest = super::running_export::saved_id(project_id, None).await;
-    latest.is_none() || latest.as_deref() == inspection
-}
-
 /// The export button's `data-control` mark, for a test to press it.
 pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
 
@@ -513,7 +507,6 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
         // Not a task of the panel: one of those would end with it, and the export with the task.
         dioxus::core::spawn_forever(async move {
             // Asked now: the latest inspection may be another one than when the panel was drawn.
-            let is_opened = opened.is_some();
             let inspection = super::running_export::saved_id(&pid, opened).await;
             if let Ok(mut saved_id) = saved_id.try_write() {
                 saved_id.clone_from(&inspection);
@@ -556,19 +549,15 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             // answer. A package made meanwhile would not hold it.
             let mut saved = writes.over(&pid, EXPORT_WAITS).await;
             let is_on_page = desk.is_some();
-            let mut is_read = true;
+            let mut not_read = None;
             let to_read = match (desk, desks) {
                 _ if !saved => None,
                 (Some(desk), _) => Some((desk, Default::default())),
-                // Saved inspections. An earlier one is exported with the decisions it had when the
-                // next one replaced it, so nothing that waits now belongs in it.
-                (None, Some(desks))
-                    if !pid.is_empty()
-                        && (!is_opened || is_latest(&pid, inspection.as_deref()).await) =>
-                {
+                // Saved inspections. An earlier one is told what waits too: the server knows what
+                // was decided before the next one replaced it.
+                (None, Some(desks)) if !pid.is_empty() => {
                     let found = desks.off_screen(&folder, &pid, toasts).await;
-                    is_read = found.is_some();
-                    found
+                    found.map_err(|why| not_read = Some(why)).ok()
                 }
                 _ => None,
             };
@@ -588,23 +577,22 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 // A decision that was taken back while it waited may have arrived since the last
                 // read: only a read finds it, and it is taken back before the package is made.
                 desk.read(&waiting).await;
-                is_read =
-                    desk.queue.availability() == camerata_ui_core::decisions::Availability::Live;
-                if is_read {
+                if desk.queue.availability() == camerata_ui_core::decisions::Availability::Live {
                     desk.store_once().await;
                     unsynced = match is_on_page {
                         true => desk.queue.unsynced(&decided()),
                         false => desk.queue.unsynced_here(),
                     };
                     saved = !writes.any(&pid);
+                } else {
+                    not_read = Some(camerata_ui_core::export_panel::DECISIONS_NOT_READ);
                 }
                 if !is_on_page {
                     // Nobody else sees to it here that what is left is sent again.
                     desk.store_what_waits();
                 }
             }
-            if !is_read {
-                let why = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
+            if let Some(why) = not_read {
                 export_refusal.set(Some(why.to_string()));
                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
                 running.set(None);
@@ -701,7 +689,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             // The release gate refuses a package while a row needs a decision. When it does, the
             // button gives way to one line and a button; the rows are marked in the triage table.
             crate::cockpit::export_gate::ExportGateHost {
-                project_id: gate_project,
+                project_id: gate_project.clone(),
                 inspection: gate_inspection,
                 no_project,
                 crate::cockpit::export_words::ExportButton {
@@ -725,6 +713,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 div { class: "export-refusal", role: "alert", id: "export-refusal",
                     p { class: "export-refusal-head", "{camerata_ui_core::export_panel::REFUSED_HEAD}" }
                     pre { class: "export-refusal-text", tabindex: "0", "{refusal}" }
+                }
+                for of in std::iter::once(gate_project.clone()) {
+                    super::decision_desk::NotTakenBesideAnExport { key: "{of}", project_id: of }
                 }
                 super::ReinstallToolButton { id: "export-reinstall".to_string(), text: refusal }
             }

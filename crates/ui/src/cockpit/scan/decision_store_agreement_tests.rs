@@ -94,6 +94,8 @@ struct Held {
     hold_found: bool,
     /// How many changes the last export was told are not stored.
     unsynced_at_export: usize,
+    /// When each of them was decided.
+    decided_at_export: Vec<String>,
     /// Every export that arrived, with the number of records the store held for it.
     exports: Vec<usize>,
     /// How many of the records the last export found were in force.
@@ -455,6 +457,8 @@ async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (Status
         held.in_force_at_export = held.records.iter().filter(|d| d.is_active()).count();
         let unsynced = req["options"]["unsynced_changes"].as_array();
         held.unsynced_at_export = unsynced.map_or(0, Vec::len);
+        let at = |c: &Value| c["decided_at"].as_str().unwrap_or_default().to_string();
+        held.decided_at_export = unsynced.into_iter().flatten().map(at).collect();
     });
     let refusal = json!({ "gate": "evidence_recheck_hold", "message": EVIDENCE_GONE });
     (StatusCode::UNPROCESSABLE_ENTITY, Json(refusal))

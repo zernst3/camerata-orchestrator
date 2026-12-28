@@ -13,7 +13,7 @@ use super::{finish_export, start_export, workbook_text};
 
 /// The Saved inspections screen of a project: the list under the Inspection tab (the future
 /// sub-screen of #1178 mounts the same component).
-const SAVED_INSPECTIONS: Screen = Screen {
+pub(super) const SAVED_INSPECTIONS: Screen = Screen {
     tab: "Inspection",
     shows: (
         ".saved-inspections-screen .history-heading",
@@ -27,7 +27,7 @@ const READ_ONLY: &str = "This is an earlier inspection. It is read only.";
 /// Open the project when the app holds an unfinished onboarding of it: the app asks "Continue
 /// where you left off" or "Start over", with neither chosen for the operator. Start over asks once
 /// more, clears the saved draft and shows the Inspection screen with nothing on it but the list.
-fn open_project_start_over(stack: &Stack, landing: &Screen) {
+pub(super) fn open_project_start_over(stack: &Stack, landing: &Screen) {
     let before = stack.mark();
     stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
     stack.click(".onboard-leave-actions button", "Start over");
@@ -58,7 +58,7 @@ fn run_inspection(stack: &Stack, start_over: bool) {
 /// Rule on every row the export gate holds, through the app's own decision route, so the first
 /// inspection can be exported: the decisions are made while it is the latest, and the older
 /// inspection keeps them as it had them.
-fn decide_what_the_gate_holds(stack: &Stack) {
+pub(super) fn decide_what_the_gate_holds(stack: &Stack) {
     let gate_url = format!("{}/review/export-gate", stack.api);
     for _ in 0..3 {
         let gate = support::get_json(&gate_url);
@@ -106,7 +106,7 @@ fn saved_row(stack: &Stack, id: &str) -> Value {
         .clone()
 }
 
-fn open_row(stack: &Stack, id: &str) {
+pub(super) fn open_row(stack: &Stack, id: &str) {
     stack.click(
         &format!(".history-row[data-inspection='{id}'] .history-open"),
         "",

@@ -190,10 +190,10 @@ async fn a_decision_the_server_fails_to_write_keeps_no_other_one_back() {
     assert_eq!((server.holds(FIRST).1, server.holds(SECOND).1), (1, 1));
 }
 
-const LOCKED: &str = "The project is locked.";
+pub(super) const LOCKED: &str = "The project is locked.";
 
 /// Press **Take it back** on the only line there is, and wait until it says so and is gone.
-async fn take_it_back(screen: &mut Mounted, label: &str) {
+pub(super) async fn take_it_back(screen: &mut Mounted, label: &str) {
     let html = screen
         .until("the line and its button", |html| {
             html.contains(LOCKED) && html.contains(label)

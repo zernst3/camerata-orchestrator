@@ -7,11 +7,14 @@
 
 use serde_json::{json, Value};
 
+use super::inspection_history::{
+    decide_what_the_gate_holds, open_project_start_over, open_row, SAVED_INSPECTIONS,
+};
 use super::one_table::reach;
 use super::queue_replaced::latest_inspection;
 use super::queue_store::{screen_says, NOT_STORED};
 use super::support::{get_json, js_str, post_json, Seed, SeededProject, Stack};
-use super::{node_path_of, open_subgroup, token, LIVE_DOCK_UNDO};
+use super::{finish_export, node_path_of, open_subgroup, start_export, token, LIVE_DOCK_UNDO};
 
 const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 const FILE: &str = "src/orders/export.rs";
@@ -416,6 +419,16 @@ fn an_apply_whose_group_decision_was_taken_back_ends_and_says_so() {
     stack.assert_no_model_calls();
 }
 
+/// The other window splits the group up: it is not in the inspection any more.
+fn split_the_group_elsewhere(stack: &Stack) {
+    let (_, _, sub, _) = node_path_of(stack, RULE, FILE, LINE);
+    let page = get_json(&format!("{}/review/sites?node={sub}&limit=500", stack.api));
+    let rows = page["rows"].as_array().expect("rows");
+    let keys: Vec<&Value> = rows.iter().map(|r| &r["site_key"]).collect();
+    let split = json!({ "keys": keys, "subgroup": "other cause", "reason": "another fix" });
+    elsewhere(stack, "edits/split", &split);
+}
+
 /// Must-fix 2: a group decision waits, and the group is gone meanwhile. The server refuses it for
 /// good. The line says why, also after the window was opened again, and its button takes it back.
 #[test]
@@ -428,12 +441,7 @@ fn a_decision_on_a_group_that_is_gone_is_taken_back_from_its_line() {
     stack.wait_for("it is said", &screen_says(NOT_STORED));
     let waits = wait_for_the_draft(&stack);
     let covered = waits["rows"].as_object().expect("rows").len();
-    let (_, _, sub, _) = node_path_of(&stack, RULE, FILE, LINE);
-    let page = get_json(&format!("{}/review/sites?node={sub}&limit=500", stack.api));
-    let rows = page["rows"].as_array().expect("rows");
-    let keys: Vec<&Value> = rows.iter().map(|r| &r["site_key"]).collect();
-    let split = json!({ "keys": keys, "subgroup": "other cause", "reason": "another fix" });
-    elsewhere(&stack, "edits/split", &split);
+    split_the_group_elsewhere(&stack);
     stack.cut_writes(None);
     let gone = screen_says("This group is not in the latest inspection.");
     stack.wait_for("why", &gone);
@@ -450,6 +458,44 @@ fn a_decision_on_a_group_that_is_gone_is_taken_back_from_its_line() {
     let (category, rule, sub, rows) = node_path_of(&stack, RULE, FILE, LINE);
     open_subgroup(&stack, &category, &rule, &sub, rows);
     free_for_the_next_decision(&stack, &row);
+    stack.assert_no_model_calls();
+}
+
+/// The same with the results left: the export under **Saved inspections** is refused, says which
+/// decision the server did not take and why, and the button there takes it back. The next export
+/// goes out.
+#[test]
+fn a_refused_decision_is_taken_back_where_a_saved_inspection_is_exported() {
+    let stack = open(SAVED);
+    go_to_the_group(&stack);
+    stack.cut_writes(Some("/decisions"));
+    confirm_the_group(&stack);
+    stack.wait_for("it is said", &screen_says(NOT_STORED));
+    split_the_group_elsewhere(&stack);
+    decide_what_the_gate_holds(&stack);
+    stack.cut_writes(None);
+    let gone = screen_says("This group is not in the latest inspection.");
+    stack.wait_for("why", &gone);
+
+    stack.click(".cockpit-nav-tab.back", "Projects");
+    open_project_start_over(&stack, &SAVED_INSPECTIONS);
+    let held = get_json(&format!("{}/inspection-history", stack.api));
+    open_row(&stack, held["rows"][0]["id"].as_str().expect("an id"));
+    assert!(!stack.js_bool(&gone), "nothing says it before the export");
+    start_export(&stack);
+    stack.wait_for("why there too", &gone);
+    stack.wait_for(
+        "what holds it",
+        &screen_says("has not reached the decision store"),
+    );
+    stack.click(TAKE_BACK, "Take back Confirmed on");
+    stack.wait_for(
+        "what was done",
+        &screen_says("was taken back. The rows show"),
+    );
+    stack.wait_for("the line has gone", &format!("!{gone}"));
+    let export = start_export(&stack);
+    assert!(finish_export(&stack, export).starts_with(b"PK"));
     stack.assert_no_model_calls();
 }
 
