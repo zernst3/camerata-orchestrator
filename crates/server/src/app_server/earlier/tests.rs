@@ -1,5 +1,5 @@
 use camerata_api_types::app_server::{
-    Base, Call, Fields, NotConfirmed, On, Route, SecondLook, Shown,
+    Base, Call, ComparedWith, Fields, NotConfirmed, On, Route, SecondLook, Shown,
 };
 
 use super::*;
@@ -235,4 +235,54 @@ fn a_call_that_went_outside_the_lists_is_not_settled() {
     let done = lists.comparison.as_ref().and_then(Saved::read).unwrap();
     assert_eq!((done.outside, done.not_compared.len()), (1, 0));
     assert!(!is_settled(&lists));
+}
+
+/// Two servers have the address. The app reaches them by a setting, and the calls show which one is
+/// meant. Only the server that the row names settles the row.
+#[test]
+fn only_the_server_that_the_row_names_settles_it() {
+    let setting = || Some(Base::Setting("API_URL".to_string()));
+    let others = ["/api/customers", "/api/invoices", "/api/payments"];
+    let calls = others.iter().map(|a| entry(setting(), 1, "GET", a));
+    let calls = calls.chain([entry(setting(), 7, "POST", REMIND)]);
+    let routes = others.iter().map(|a| entry(None, 1, "GET", a));
+    let routes = routes.chain([entry(None, 9, "POST", REMIND)]);
+    let of = |entries: Vec<Entry>| {
+        let lists = RepoLists {
+            entries,
+            ..RepoLists::default()
+        };
+        Saved::Read(lists)
+    };
+    let repos = [
+        ("acme/app".to_string(), of(calls.collect())),
+        ("acme/lib".to_string(), of(routes.collect())),
+    ];
+    let repos = repos.into();
+    let comparison = Some(Saved::Read(pair::compare(&repos)));
+    let now = AppServer { repos, comparison };
+    let now = Compared::of(&now).unwrap();
+
+    // `row` has no closest address, so only its text names the server.
+    let names_app = row(SAYS);
+    assert!(!now.has_settled(&names_app));
+    let mut names_lib = names_app.clone();
+    names_lib.detail = names_app
+        .detail
+        .replace("server in acme/app", "server in acme/lib");
+    assert!(now.has_settled(&names_lib));
+    // With one, the row says it itself.
+    let mut with_closest = |repo: &str| {
+        names_lib.compared_with = Some(ComparedWith {
+            repo: repo.to_string(),
+            path: "src/server.js".to_string(),
+            line: 1,
+        });
+        now.has_settled(&names_lib)
+    };
+    assert!(!with_closest("acme/app"));
+    assert!(with_closest("acme/lib"));
+    names_lib.compared_with = None;
+    names_lib.detail = names_app.detail.replace("The server in acme/app", "Nobody");
+    assert!(!now.has_settled(&names_lib), "the text names no server");
 }

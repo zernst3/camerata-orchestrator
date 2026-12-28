@@ -151,10 +151,11 @@ fn is_found_again(f: &Finding, findings: &[Finding]) -> bool {
 struct Compared<'a> {
     lists: &'a AppServer,
     /// The calls that the comparison left open, by repository. It says of each in one of its lists that
-    /// it was not compared, or not all of it, or that nobody confirmed what differs. A call that goes
-    /// outside the app is only counted there. It is open too: the app's own server under its public name
-    /// is outside when its file was not read again.
+    /// it was not compared, or not all of it, or that nobody confirmed what differs.
     open: Vec<(String, Place)>,
+    /// The server of each call. A call that goes outside the app has none here: the app's own server
+    /// under its public name is outside when its file was not read again.
+    held_against: Vec<pair::HeldAgainst>,
 }
 
 impl<'a> Compared<'a> {
@@ -171,14 +172,19 @@ impl<'a> Compared<'a> {
             // Without a second look nothing is confirmed, and no difference has a row.
             .chain(done.differences.iter().filter(|_| look.is_none()));
         open.extend(differs.map(|d| (d.repo.clone(), d.place.clone())));
-        open.extend(pair::outside(&lists.repos));
-        Some(Compared { lists, open })
+        Some(Compared {
+            lists,
+            open,
+            held_against: pair::held_against(&lists.repos),
+        })
     }
 
-    /// Whether this rescan compared the call that `f` names: the list of its file has a call with the
-    /// same method and address, and none of these is open.
+    /// Whether this rescan compared the call that `f` names with the server that it names: the list of
+    /// its file has a call with the same method and address, none of these is open, and each was held
+    /// against that server. Where a setting names the server, the calls show which one it is, and with
+    /// fewer files read they can show another one.
     fn has_settled(&self, f: &Finding) -> bool {
-        let Some((method, address)) = called_by(f) else {
+        let (Some((method, address)), Some(server)) = (called_by(f), server_of(f)) else {
             return false;
         };
         let entries = |lists: &'a RepoLists| lists.entries.iter();
@@ -196,8 +202,15 @@ impl<'a> Compared<'a> {
                 .iter()
                 .any(|(repo, p)| *repo == f.repo && p == place)
         };
+        let is_the_server = |place: &Place| {
+            let there = self.held_against.iter();
+            there
+                .filter(|held| held.repo == f.repo && held.place == *place)
+                .all(|held| held.server.as_deref() == Some(server))
+        };
         let mut same = same.peekable();
-        same.peek().is_some() && !same.any(|call| is_open(&call.place))
+        same.peek().is_some()
+            && same.all(|call| !is_open(&call.place) && is_the_server(&call.place))
     }
 }
 
@@ -206,6 +219,16 @@ impl<'a> Compared<'a> {
 fn called_by(f: &Finding) -> Option<(&str, &str)> {
     let (_, called) = title_and_explanation(f).1.split_once("The app calls `")?;
     called.split_once('`')?.0.split_once(' ')
+}
+
+/// The repository of the server that a row names: beside its own place or, when no address of the
+/// server comes close, in its text ([`super::rows::as_problem`]).
+fn server_of(f: &Finding) -> Option<&str> {
+    if let Some(to) = &f.compared_with {
+        return Some(&to.repo);
+    }
+    let (_, said) = title_and_explanation(f).1.split_once("The server in ")?;
+    Some(said.split_once(" has no such address")?.0)
 }
 
 /// Add the `earlier` rows of all repositories to the report as questions, after the comparison of this

@@ -184,6 +184,58 @@ async fn a_difference_whose_call_is_gone_is_not_asked_about() {
     assert_eq!(told(&after), []);
 }
 
+/// The app calls a server whose address is a setting. Two servers could be the one, and `acme/lib`
+/// answers more of the calls. It doesn't give the name that the app reads. A rescan reads only the
+/// app's repository, so it holds the calls against the small server there, which gives it. That says
+/// nothing about the earlier difference, and the question stays.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_with_another_server_is_not_settled_by_the_one_that_was_read() {
+    const LATE: &str = "app.get(\"/api/orders/late\", (_, r) => r.json({ id, due }));\n";
+    let calls = ["orders", "customers", "invoices", "payments"];
+    let call =
+        |name: &str| format!("export const {name} = () => api.get(\"/api/{name}\", API_URL);\n");
+    let route = |name: &str| format!("app.get(\"/api/{name}\", {name});\n");
+    let app: String = calls.map(call).concat();
+    let app = format!(
+        "{app}export const late = () =>
+  api.get(\"/api/orders/late\", API_URL).then(({{ id, due }}) => [id, due]);\n"
+    );
+    let small = format!(
+        "{LATE}{}",
+        calls[..3].iter().map(|c| route(c)).collect::<String>()
+    );
+    let main = LATE.replace("id, due", "id") + &calls.map(route).concat();
+
+    let rig = rig();
+    let lib = rig.fx.add_repo(LIB);
+    write_file(&lib, "src/server.js", &main);
+    commit_all(&lib, "the main server");
+    write_file(&rig.fx.checkout, "src/api.ts", &app);
+    write_file(&rig.fx.checkout, "src/server.js", &small);
+    commit_all(&rig.fx.checkout, "an app and a small server");
+    select_with_the_agent(&rig, &[RULE]);
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    let says = "The app reads what the server does not send";
+    let before = latest(&rig);
+    assert_eq!(told(&before), [("src/api.ts", 6, says, false)]);
+    let server = |report: &ScanReport| rows(report)[0].compared_with.clone().unwrap().repo;
+    assert_eq!(server(&before), LIB);
+
+    write_file(
+        &rig.fx.checkout,
+        "src/server.js",
+        &format!("// Small.\n{small}"),
+    );
+    let after = rescan_of(&rig, "src/api.ts", &format!("// Calls.\n{app}")).await;
+    let asks = "The app may read what the server does not send";
+    assert_eq!(told(&after), [("src/api.ts", 7, asks, true)]);
+    assert_eq!((server(&after).as_str(), carried(&after)), (LIB, 1));
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), [("src/api.ts", 7, says, false)]);
+}
+
 /// A unit made of such a row. The rescan only asks about it, so the unit says that nobody looked:
 /// when the server got the address, which is the fix, and when the call is still there in other words
 /// or in another file.
