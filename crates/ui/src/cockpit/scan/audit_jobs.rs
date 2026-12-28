@@ -85,16 +85,21 @@ impl AuditJob {
 /// this long hangs.
 pub(crate) const START_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// What the screen says once [`START_ANSWER_LIMIT`] is over.
-pub(crate) const START_NOT_ANSWERED: &str = "the app's server did not answer for 10 minutes, so \
-    Camerata stopped waiting. Press Start again: if the inspection did start, it is shown then and \
-    no second one is started.";
+/// What the screen says once [`START_ANSWER_LIMIT`] is over. `button` is the one that was pressed.
+fn start_not_answered(button: &str) -> String {
+    format!(
+        "the app's server did not answer for 10 minutes, so Camerata stopped waiting. Press \
+         \"{button}\" again: if the inspection did start, it is shown then and no second one is \
+         started."
+    )
+}
 
-/// Send `request`, the start of an inspection. Start is off until this has its answer, so it never
+/// Send `request`, the start of an inspection by `button`. Start is off until this has its answer, so it never
 /// waits longer than [`START_ANSWER_LIMIT`].
 pub(crate) async fn start_sent(
     folder: &AppFolder,
     request: reqwest::RequestBuilder,
+    button: &str,
 ) -> Result<reqwest::Response, String> {
     let answer = sent(folder, request);
     match tokio::time::timeout(START_ANSWER_LIMIT, answer).await {
@@ -102,7 +107,7 @@ pub(crate) async fn start_sent(
         Err(_) => {
             // The server may be gone: it is looked at before anything else is sent to it.
             crate::server_line::LINE.lost_a_request();
-            Err(START_NOT_ANSWERED.to_string())
+            Err(start_not_answered(button))
         }
     }
 }
@@ -305,10 +310,26 @@ mod tests {
             let rescan = crate::source_ui::rescan_changes(folder, "p1", "me/a");
             rescan.await.unwrap_err().message
         };
-        let all = async { [start.await, resume.await, rescan.await] };
+        let of_card = async {
+            let rescan = crate::source_ui::rescan_changes_with(folder, "p1", "me/a", true);
+            rescan.await.unwrap_err().message
+        };
+        let approved = async {
+            let resume = resume_start_at(folder, "r1", Some(9.0), "Approve and continue");
+            resume.await.unwrap_err().why
+        };
+        let all = async {
+            [
+                ("Start inspection", start.await),
+                ("Run what remains", resume.await),
+                ("Rescan changes for me/a", rescan.await),
+                ("Rescan changes", of_card.await),
+                ("Approve and continue", approved.await),
+            ]
+        };
         let said = tokio::time::timeout(START_ANSWER_LIMIT * 10, all).await;
-        for why in said.expect("every start stops waiting") {
-            assert!(why.contains(START_NOT_ANSWERED), "{why}");
+        for (button, why) in said.expect("every start stops waiting") {
+            assert!(why.contains(&format!("Press \"{button}\" again:")), "{why}");
         }
     }
 }

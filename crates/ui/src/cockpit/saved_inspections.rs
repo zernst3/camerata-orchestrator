@@ -124,7 +124,7 @@ pub(super) async fn start_again_on_this_build(
         "{}/api/inspections/{run_id}/restart?max_cost_usd={limit}",
         crate::bff_base()
     ));
-    let resp = super::scan::start_sent(folder, request).await?;
+    let resp = super::scan::start_sent(folder, request, "Start again on this build").await?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {

@@ -454,7 +454,7 @@ pub(super) fn FindingsSourceSection(
     let mut refused = use_signal(|| Option::<crate::source_ui::ApiError>::None);
     // The last press's answer when only the rules changed (#1635).
     let mut rules_answer = use_signal(|| Option::<camerata_api_types::rescan::RescanRules>::None);
-    let rescan_label = format!("Rescan changes for {repo}");
+    let rescan_label = crate::source_ui::unit_rescan_label(&repo);
     let active = move || project.read().clone().flatten().map(|p| p.id);
     let unit_project = project_id;
     let of_unit = rescan_project_id(unit_project.as_deref(), active());

@@ -381,6 +381,11 @@ pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
 /// **Rescan changes** on the Workspace card (#791).
 pub const CTRL_READ_IMPORTERS: &str = "read-importers";
 
+/// The button in a unit that checks its fixes in `repo`.
+pub(crate) fn unit_rescan_label(repo: &str) -> String {
+    format!("Rescan changes for {repo}")
+}
+
 /// Start the delta retest of everything that changed since the inspection, reading the changed
 /// files only. A Fix verification (the unit's retest) calls this: it never widens its scope.
 pub async fn rescan_changes(
@@ -388,7 +393,8 @@ pub async fn rescan_changes(
     project_id: &str,
     repo: &str,
 ) -> Result<RescanStarted, ApiError> {
-    rescan_request(folder, project_id, repo, serde_json::json!({})).await
+    let button = unit_rescan_label(repo);
+    rescan_request(folder, project_id, repo, serde_json::json!({}), &button).await
 }
 
 /// The Workspace card's **Rescan changes**, with its **Also read files that import a changed
@@ -404,6 +410,7 @@ pub async fn rescan_changes_with(
         project_id,
         repo,
         serde_json::json!({ "read_importers": read_importers }),
+        "Rescan changes",
     )
     .await
 }
@@ -446,11 +453,12 @@ async fn rescan_request(
     project_id: &str,
     repo: &str,
     request: serde_json::Value,
+    button: &str,
 ) -> Result<RescanStarted, ApiError> {
     let request = reqwest::Client::new()
         .post(repo_url(project_id, repo, "rescan-changes"))
         .json(&request);
-    let body = read_answer(start_sent(folder, request).await).await?;
+    let body = read_answer(start_sent(folder, request, button).await).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(&body, "The rescan could not start."));
     }

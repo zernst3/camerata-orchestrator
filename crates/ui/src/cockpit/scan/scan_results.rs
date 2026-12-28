@@ -216,12 +216,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             said.set(None);
         }
     };
-    let resume = move |run_id: String, limit: Option<f64>| async move {
+    let resume = move |run_id: String, limit: Option<f64>, button: &'static str| async move {
         let project = project_of(project_here, &app_folder())
             .await
             .unwrap_or_default();
         jobs.begin(app_folder(), project, move |folder, _| async move {
-            resume_start_at(&folder, &run_id, limit).await
+            resume_start_at(&folder, &run_id, limit, button).await
         })
         .await
     };
@@ -242,8 +242,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             let result = run_what_remains(
                 loading_count,
                 || async move {
-                    match resume_on_approval(step, &cp, &run_id, |id, usd| resume(id, Some(usd)))
-                        .await
+                    match resume_on_approval(step, &cp, &run_id, |id, usd| {
+                        resume(id, Some(usd), "Approve and continue")
+                    })
+                    .await
                     {
                         Some(started) => started,
                         None => Err("the approval was not confirmed".to_string()),
@@ -267,7 +269,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         approve_step.set(ApproveStep::default());
         auditing.set(true);
         spawn(async move {
-            let result = run_what_remains(loading_count, || resume(run_id, limit), follow).await;
+            let result = run_what_remains(
+                loading_count,
+                || resume(run_id, limit, "Run what remains"),
+                follow,
+            )
+            .await;
             if let Err(why) = result {
                 auditing.set(false);
                 job_failed_message.set(Some(why));
