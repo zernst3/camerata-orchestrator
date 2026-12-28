@@ -161,7 +161,7 @@ pub(super) fn plan_problems(entries: &Entries, report: &AuditReportJson) -> Vec<
             out.push(problem(
                 "PDF data",
                 location,
-                "the entries are not in the order of the Fix plan".to_string(),
+                "the entries are not in the order of the Fix plan",
             ));
         }
     };
@@ -268,7 +268,7 @@ pub(super) fn plan_problems(entries: &Entries, report: &AuditReportJson) -> Vec<
         out.push(problem(
             "PDF data",
             "three_things.work_lines",
-            "the sentences do not say the totals".to_string(),
+            "the sentences do not say the totals",
         ));
     }
     let upgrades_first = match box_places_end(things, &position) {

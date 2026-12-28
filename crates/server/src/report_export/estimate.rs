@@ -113,10 +113,13 @@ pub struct WorkEstimate {
     pub first: Total,
 }
 
+/// One Fix of the plan as the totals see it: `(critical, first, name, hours)`.
+pub(crate) type PlannedFix = (bool, bool, String, Option<(u32, u32)>);
+
 impl WorkEstimate {
-    /// Of the Fixes of the plan `(critical, first, name, hours)`.
-    pub(crate) fn of(plan: &[(bool, bool, String, Option<(u32, u32)>)]) -> Self {
-        let sum = |which: fn(&(bool, bool, String, Option<(u32, u32)>)) -> bool| {
+    /// Of the Fixes of the plan.
+    pub(crate) fn of(plan: &[PlannedFix]) -> Self {
+        let sum = |which: fn(&PlannedFix) -> bool| {
             Total::of(
                 plan.iter()
                     .filter(|f| which(f))

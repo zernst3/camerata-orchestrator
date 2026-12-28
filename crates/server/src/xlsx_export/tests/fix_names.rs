@@ -44,7 +44,6 @@ fn reviewed_of(rows: Vec<Finding>, ruled: &[(&str, usize, &str)]) -> ReviewedRep
                 confirmed_by_client: state == "Ignored",
                 bucket: bucket.to_string(),
                 reason: "The risk is small".to_string(),
-                ..DispositionWire::default()
             };
             Some((finding_key(f), wire))
         })

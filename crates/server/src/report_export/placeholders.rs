@@ -152,7 +152,7 @@ pub(crate) fn instantiate_remediation(
     let mut out = String::with_capacity(remediation.len());
     let mut names_to_put_in = false;
     // Odd parts are the insides of code spans. A text with an unpaired backtick is prose.
-    let paired = remediation.matches('`').count() % 2 == 0;
+    let paired = remediation.matches('`').count().is_multiple_of(2);
     for (i, part) in remediation.split('`').enumerate() {
         let in_code = paired && i % 2 == 1;
         if in_code && is_only_tokens(part) {

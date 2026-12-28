@@ -60,7 +60,7 @@ The three things are the first three of that order with different causes. Depend
 - **Conventions.** The status says "Followed, with the exceptions listed on the Departures sheet" as soon as one place departs. The sentence about it names the number.
 - **What is healthy.** A healthy rule stays in the list. When a rule on the same matter reported a problem, the line names it. Two rules are on the same matter when their titles share at least four words and half of the shorter title, or when a small table says so. The table holds one matter so far: things that arrive twice. The code is `report_export/neighbours.rs`.
 - **Scorecard.** A sentence under it gives both sums and the reason. The words for the rules of an area now add up.
-- **Versions.** The title, the instruction and the example of an upgrade read one field.
+- **Versions.** The title and the instruction of an upgrade read one field.
 - **The checks.** `release_gate/contradictions.rs` refuses a package in which one of the four comes back. These are errors of the engine, so the message names the sheet and the row.
 
 ### Point 7: page 2
@@ -114,7 +114,7 @@ All of these need the owner's yes. "New" means that nothing stood there. Names, 
 | 21 | Under the scorecard | A problem can be in more than one area. | The areas add up to 76 and the total is 75, because a problem in several areas counts once in the total. | Both sums and the reason |
 | 22 | Scorecard, column | Rules clean | Rules of the area | The cell holds more than the clean ones |
 | 23 | Scorecard, rules of an area | 8 checked, 4 clean, 6 with nothing to check | 14 rules: 4 clean, 4 with something reported, 6 with nothing to check | It adds up |
-| 24 | Upgrade, example | Upgrade lodash to 4.17.21. | Upgrade lodash to >= 4.18.0. | One version from one field |
+| 24 | Upgrade, What to do | Upgrade lodash to 4.17.21. | Upgrade lodash@4.17.0 to >= 4.18.0. This upgrade closes 2 advisories. | One version from one field |
 | 25 | Page 2, first words | The engine analyzed 145 files and found 328 problems. | The code has critical problems: 5 critical tasks are open and should be done before anything else. | How serious it is comes first |
 | 26 | The same, only a question is critical | New | The code may have a critical problem: 1 critical problem still waits for a decision, so please settle that first. | Never harmless |
 | 27 | The same, nothing critical | New | No critical problem is open, but the code has serious ones: 3 high severity tasks are open and should be done soon. | The same |
@@ -170,3 +170,24 @@ An export of 2,000 made-up findings, a debug build, before and after side by sid
 | 2 | 50.6 s | 52.0 s |
 
 The machine was busy with other work, so only the two numbers of one row can be compared. The new code costs one to three in a hundred. The test `large.rs` holds all points over 3,000 rows, and the bound of `export_speed_tests.rs` (twice the findings, at most about twice the work) still holds.
+
+## 7. The PDF as pictures
+
+The package of the small test app was made into a PDF and every changed page was looked at as a picture. Nothing overlapped or was cut off.
+
+- **Page 1:** the box "Confidential" holds the new text on sharing.
+- **Page 2:** it opens with the critical problems, who can use them and the secret in the code, then the sentence on the live app, then the numbers and one line that points to the notes at the back.
+- **Page 4:** the SQL injection, the table without row level security and the committed password, in that order, each with its estimate and its reason. The two totals follow. The rules of an area in the scorecard add up.
+- **Page 5:** the matrix and the most serious problems, without the review budget and with the line on what waits for the client.
+- **Page 8:** the lines of the tools, without backticks.
+
+## 8. Recorded outputs that changed
+
+| Output | What changed |
+|---|---|
+| `count_surfaces/before.json` | An unconfirmed risk counts as open, and there is a new number of what waits for the client |
+| `framework_citations/before.json` | Only the row a source stands on, because the order changed. No rule lost or won a source: this was compared for all 496 entries |
+| `export_faults/900.txt` | The same numbers, the new places of the rows and the new words of the warning |
+| The glossary in `docs/CLIENT_PACKAGE.md` | The sentences 8, 9, 11 and 17 |
+
+Older tests that meant an accepted risk now confirm it by the client. The comparison of the exports before and after the list of model stages takes the changes of this page back first, so its own recording stays as it was.
