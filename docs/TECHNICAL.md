@@ -8135,7 +8135,8 @@ never loaded. How that holds depends on the transport.
 ### Secret redaction before the model sees code
 
 `find_repo` runs `crate::onboard::redact::files_for_model` on the whole file set first, in one
-canonical order. `Room::build` redacts again, so a room built from raw text still serves no
+canonical order. `Room::build` redacts the files it shows again (not the whole repository, which cost
+minutes on a slow build), so a room built from raw text still serves no
 credential value. The line numbers are kept, so a `path:line` the model cites still resolves. The
 switch is the operator-only flag `model_prompt_redaction` (default on, read from the environment
 variable `CAMERATA_FEATURE_MODEL_PROMPT_REDACTION` only, see section 6c). On the CLI transport the
