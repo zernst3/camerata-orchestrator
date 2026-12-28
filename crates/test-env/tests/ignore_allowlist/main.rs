@@ -9,8 +9,9 @@
 //! 1. an `#[ignore]`d test with no row (the refusal names the test and its file);
 //! 2. a row whose test no longer exists or is no longer ignored;
 //! 3. a row whose reason is not one of the permitted ones;
-//! 4. a wall time row that names no gate step, or a step that is not defined on the list or
-//!    whose command does not run that test with `--ignored` as a plain word list;
+//! 4. a row whose gate step is missing when wall time requires one, or a step that is not
+//!    defined on the list or whose command does not run that test with `--ignored` as a plain
+//!    word list;
 //! 5. a reason that names a vendor or a client;
 //! 6. an ignore whose own reason reads as a known failure (bug, flaky, an issue number and the
 //!    like), whatever its row says.

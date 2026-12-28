@@ -186,8 +186,8 @@ fn index_rows<'a>(
     rows
 }
 
-/// Every wall time row's step exists and has a command that runs the test with `--ignored`,
-/// and every step runs at least one wall time row.
+/// Every row that names a gate step has a step that exists and a command that runs the test
+/// with `--ignored`, and every step is named by at least one row.
 fn check_steps(
     root: &Path,
     list: &Allowlist,
@@ -198,8 +198,10 @@ fn check_steps(
 ) {
     let mut used = Vec::new();
     for row in rows.values() {
-        let Reason::WallTime { step } = &row.reason else {
-            continue;
+        let step = match &row.reason {
+            Reason::WallTime { step } => step,
+            Reason::Plain { step: Some(step) } => step,
+            Reason::Plain { step: None } => continue,
         };
         used.push(step.as_str());
         let commands: Vec<&str> = list
@@ -235,8 +237,8 @@ fn check_steps(
     for step in &list.steps {
         if !used.contains(&step.name.as_str()) {
             refusals.push(format!(
-                "{label} line {}: the gate step {} has no wall time row that names it; remove \
-                 the step or give its test a row.",
+                "{label} line {}: the gate step {} has no row that names it; remove the step or \
+                 give its test a row.",
                 step.line, step.name
             ));
         }

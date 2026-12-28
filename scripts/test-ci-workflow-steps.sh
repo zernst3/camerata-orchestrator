@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Shell test: every gate step has a runner in CI (#1258).
+# Shell test: every wall time gate step has a runner in CI (#1258).
 #
-# Each `gate step <name>: <command>` line of .config/test-ignore-allowlist.txt is a command the
-# release gate must run (a wall time test ignored in the normal suite). This test fails when no
-# workflow under .github/workflows runs that exact command, so a new `gate step` row with no
-# runner fails the build. It also checks the liveview clippy command, which the owner's Mac gate
-# ran and no workflow did.
+# Each `gate step <name>: <command>` line of .config/test-ignore-allowlist.txt that a wall time
+# row names is a command the release gate must run (a wall time test ignored in the normal
+# suite). This test fails when no workflow under .github/workflows runs that exact command, so
+# a new wall time `gate step` row with no runner fails the build. A gate step named only by
+# another permitted reason (for example a live network row) is for the local gate, which runs
+# only the steps written into it by hand, so this test checks no CI runner for it. It also
+# checks the liveview clippy command, which the owner's Mac gate ran and no workflow did.
 #
 #   scripts/test-ci-workflow-steps.sh
 #
@@ -39,7 +41,25 @@ if [ ! -s "$T/code" ]; then
   exit 1
 fi
 
+# The gate steps that a wall time row names; only those must have a CI runner.
+WALL_STEPS="$T/wall-steps"
+: > "$WALL_STEPS"
+while IFS= read -r line; do
+  case "$line" in
+    ""|"#"*) continue ;;
+    "gate step "*) continue ;;
+  esac
+  case "$line" in
+    *"# wall time (gate step "*)
+      step="${line#*# wall time (gate step }"
+      step="${step%%)*}"
+      printf '%s\n' "$step" >> "$WALL_STEPS"
+      ;;
+  esac
+done < "$ALLOWLIST"
+
 steps=0
+checked=0
 while IFS= read -r line; do
   case "$line" in
     "gate step "*:*) ;;
@@ -49,14 +69,20 @@ while IFS= read -r line; do
   name="${name%%:*}"
   cmd="${line#*: }"
   steps=$((steps + 1))
-  if ! grep -F -q -- "$cmd" "$T/code"; then
-    echo "FAIL: no workflow runs the gate step '$name': $cmd" >&2
-    failures=$((failures + 1))
+  if grep -F -x -q -- "$name" "$WALL_STEPS"; then
+    checked=$((checked + 1))
+    if ! grep -F -q -- "$cmd" "$T/code"; then
+      echo "FAIL: no workflow runs the wall time gate step '$name': $cmd" >&2
+      failures=$((failures + 1))
+    fi
   fi
 done < "$ALLOWLIST"
 
 if [ "$steps" -eq 0 ]; then
   echo "FAIL: $ALLOWLIST has no 'gate step' line" >&2
+  failures=$((failures + 1))
+elif [ "$checked" -eq 0 ]; then
+  echo "FAIL: $ALLOWLIST has no wall time gate step command to check" >&2
   failures=$((failures + 1))
 fi
 
@@ -69,4 +95,4 @@ if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
 fi
-echo "test-ci-workflow-steps: $steps gate step command(s) and the liveview clippy command all have a runner"
+echo "test-ci-workflow-steps: $checked wall time gate step command(s) and the liveview clippy command all have a runner ($steps gate step command(s) total)"
