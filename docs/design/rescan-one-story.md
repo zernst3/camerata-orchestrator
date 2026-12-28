@@ -207,8 +207,15 @@ compared again and that somebody has to check it or run a full inspection. The s
 does the row when a further rescan comes.
 
 - **The file of the call changed.** The question stays while the file still has the line that the row
-  quotes, or a line with the last word of the address (`/remind`). It moves to that line. In doubt it
-  stays.
+  quotes, or a line with the last word of the address (`/remind`). It moves to that line.
+  - **A row that stands where a name is read** (`show(order.due)`) moves to the nearest line with that name.
+    The call is often in another file, so its address says nothing here. The row goes when the file has the
+    name no more.
+  - **The file shows neither line** when the address stands in another file (`api.post(paths.remind)`). The
+    list that this rescan made of the file decides. The question stands at the call with the same method and
+    address. It goes when the list is whole and none of its calls can be the one: a call whose address could
+    not be read can be. In any other case it stays with its old line, and the check of the quotes says that
+    the line isn't there any more.
 - **The file of the call was renamed.** The question moves to the changed file that holds the quoted line.
 - **The call is gone.** Then there is nothing to ask.
 - **The rescan compared the call itself.** One commit often mends both sides, and the rescan reads both files.
@@ -227,6 +234,12 @@ The cover counts the questions that are in the report as findings carried on, an
 
 This holds also when neither side of the row changed: the row is a question then too, because the change can
 be in a file that puts a prefix in front of the address. A full inspection says nothing new of all this.
+
+**A unit that was made from such a row** says "not rechecked" while the report asks about it. The question can
+stand on another line than the one that the unit recorded, and the words of that line don't show whose it is.
+So the unit asks the inspection it was made from: when that one had another difference at the line of the
+question, the question is about that one. In any other case the unit's finding stays open, also when the
+inspection is not saved any more (`remediation::retest_verdict`).
 
 ## Two groups with one name
 

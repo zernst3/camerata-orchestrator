@@ -96,6 +96,8 @@ impl StandIn {
         for (path, lines) in room.piece_line_counts() {
             let text = room.read(&path, 1, lines).map(|r| r.text);
             for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                // An address that stands in another file.
+                let line = line.replace("(paths.remind", "(\"/api/orders/remind\"");
                 for (object, is_call) in [("api.", true), ("app.", false)] {
                     let Some((_, said)) = line.split_once(object) else {
                         continue;
@@ -135,6 +137,21 @@ impl StandIn {
         found
     }
 
+    /// The line that reads one of the `names` from an order: `order.due`.
+    fn read_at(room: &Room, names: &[serde_json::Value]) -> Option<serde_json::Value> {
+        let mut names = names.iter().filter_map(|n| n.as_str());
+        names.find_map(|name| {
+            let read = format!("order.{name}");
+            room.piece_line_counts()
+                .into_iter()
+                .find_map(|(path, lines)| {
+                    let text = room.read(&path, 1, lines).ok()?.text;
+                    let at = text.lines().position(|line| line.contains(&read))?;
+                    Some(serde_json::json!({"path": path, "line": at + 1}))
+                })
+        })
+    }
+
     /// The second look at each call that no address answers, or that reads a name the server does not
     /// give.
     fn second_look(room: &Room) -> Vec<ScriptStep> {
@@ -166,10 +183,13 @@ impl StandIn {
         let answers: Vec<_> = (1..)
             .zip(&found)
             .map(|(n, (call, server))| {
+                let given = names(&server["gives"]);
+                let mut lacking = names(&call["reads"]);
+                lacking.retain(|n| !given.contains(n));
                 serde_json::json!({
                     "n": n, "call": {
                         "method": call["method"], "address": call["address"],
-                        "reads": call["reads"],
+                        "reads": call["reads"], "read_at": Self::read_at(room, &lacking),
                     },
                     "server": server, "answer": "differ", "why": "the server does not have it",
                     "severity": "medium",

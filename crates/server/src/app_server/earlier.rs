@@ -4,14 +4,14 @@
 //! that an address is missing. Such a row is about two places, and either can change without the
 //! other: the server gets the address, and the file of the call stays as it was. So an earlier row is
 //! no claim any more and doesn't go away either. It becomes a question that says where it comes from
-//! ([`add`]). It goes when no file holds the call any more ([`where_it_stands`]), when the rescan
-//! compared the call itself ([`Compared`]): then it fits, or the difference has a row of its own. And it
-//! goes with a full inspection.
+//! ([`add`]). It goes when no file holds the call any more ([`where_it_stands`],
+//! [`Compared::in_its_list`]), when the rescan compared the call itself ([`Compared`]): then it fits, or
+//! the difference has a row of its own. And it goes with a full inspection.
 //!
 //! Only the rows that the comparison made are meant. A problem that a review agent wrote under the rule
 //! is carried on like any other one.
 
-use camerata_api_types::app_server::{AppServer, Entry, Place, RepoLists, Saved};
+use camerata_api_types::app_server::{AppServer, Call, Entry, Place, RepoLists, Saved};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
@@ -23,7 +23,7 @@ use crate::two_ends::in_scan::{InScan, Inspected};
 
 use super::rows::{about, asking_title};
 use super::stage::RULE;
-use super::{address, fit, pair};
+use super::{address, entries, every_part_is_listed, fit, pair};
 
 /// What the explanation of such a row begins with.
 const FOUND_THEN: &str = "An earlier inspection compared the app with its server and found this:";
@@ -39,6 +39,8 @@ pub(crate) const UNSURE_WHY: &str =
 pub(crate) struct Earlier {
     pub repo: Inspected,
     pub rows: Vec<Finding>,
+    /// The rows that their changed file shows nowhere ([`Stands::NotShown`]).
+    pub not_shown: Vec<Finding>,
 }
 
 /// Whether the comparison of an app and its server made `f`.
@@ -49,17 +51,25 @@ pub(crate) fn is_of_the_comparison(f: &Finding) -> bool {
     f.rule_id.eq_ignore_ascii_case(RULE) && part == Some(PIECE)
 }
 
-/// `f` where it stands in `changed`, the files that changed or are new, or `None` when its call is gone.
-/// `is_there` says that its own file still is.
+/// Where an earlier row stands now.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Stands {
+    /// At this place.
+    At(Finding),
+    /// Its file is still there and shows it nowhere, which doesn't say that it is gone: the address can
+    /// stand in another file. The lists of the rescan decide ([`Compared::in_its_list`]).
+    NotShown(Finding),
+    Gone,
+}
+
+/// Where `f` stands in `changed`, the files that changed or are new. `is_there` says that its own file
+/// still is.
 ///
 /// In its own file the line that the row quotes says so or, when that was written anew, a line with the
-/// last word of the call's address. In doubt it stands: a person looks at it. When its own file is gone,
-/// it was perhaps renamed, and another file with the quoted line is where the call is now.
-pub(crate) fn where_it_stands(
-    f: &Finding,
-    changed: &[(String, String)],
-    is_there: bool,
-) -> Option<Finding> {
+/// last word of the call's address. A row that stands where the app reads a name is looked for by that
+/// name, and is gone when the file has it no more. When its own file is gone, it was perhaps renamed,
+/// and another file with the quoted line is where the call is now.
+pub(crate) fn where_it_stands(f: &Finding, changed: &[(String, String)], is_there: bool) -> Stands {
     let quoted = f.snippet.trim();
     let is_quoted = |line: &str| {
         let line = line.trim();
@@ -70,37 +80,57 @@ pub(crate) fn where_it_stands(
     let nearest = |text: &str, is_it: &dyn Fn(&str) -> bool| {
         let there = (1usize..).zip(text.lines()).filter(|(_, line)| is_it(line));
         let nearest = there.min_by_key(|(n, _)| n.abs_diff(f.line));
-        nearest.map(|(n, line)| (n, redacted(line.trim())))
+        nearest.map(|(n, _)| n)
     };
-    let (path, (line, code)) = if is_there {
-        let (path, text) = changed.iter().find(|(path, _)| *path == f.path)?;
-        let end = end_of_its_address(f);
-        let names_it = |line: &str| end.as_deref().is_some_and(|end| holds_whole(line, end));
-        let place = nearest(text, &is_quoted).or_else(|| nearest(text, &names_it));
-        (path, place?)
-    } else {
+    if !is_there {
         let mut all = changed.iter();
-        all.find_map(|(path, text)| Some((path, nearest(text, &is_quoted)?)))?
+        let found = all.find_map(|(path, text)| Some((path, text, nearest(text, &is_quoted)?)));
+        return found.map_or(Stands::Gone, |(path, text, line)| {
+            Stands::At(at_line(f, path, text, line))
+        });
+    }
+    let Some((path, text)) = changed.iter().find(|(path, _)| *path == f.path) else {
+        return Stands::NotShown(f.clone());
     };
-    Some(Finding {
-        path: path.clone(),
+    let end = end_of_its_address(f);
+    let names_it = |line: &str| end.as_deref().is_some_and(|end| holds_whole(line, end));
+    let read = names_read(f);
+    let reads_it = |line: &str| read.iter().any(|name| entries::spells_name(line, name));
+    let is_where_it_is_read = reads_it(quoted) && !names_it(quoted);
+    let line = nearest(text, &is_quoted).or_else(|| match is_where_it_is_read {
+        true => nearest(text, &reads_it),
+        false => nearest(text, &names_it),
+    });
+    match line {
+        Some(line) => Stands::At(at_line(f, path, text, line)),
+        None if is_where_it_is_read => Stands::Gone,
+        None => Stands::NotShown(f.clone()),
+    }
+}
+
+/// `f` at this line of the file, with the code that stands there.
+fn at_line(f: &Finding, path: &str, text: &str, line: usize) -> Finding {
+    let code = line.checked_sub(1).and_then(|at| text.lines().nth(at));
+    Finding {
+        path: path.to_string(),
         line,
-        snippet: code,
+        snippet: redacted(code.unwrap_or_default().trim()),
         ..f.clone()
-    })
+    }
+}
+
+/// The names that the text of a row says the app reads from the answer ([`super::rows::as_problem`]).
+fn names_read(f: &Finding) -> Vec<&str> {
+    let said = title_and_explanation(f).1.split_once("` and reads ");
+    let names = said.and_then(|(_, behind)| behind.split_once(" from the answer."));
+    let names = names.into_iter().flat_map(|(names, _)| names.split(", "));
+    names.map(|name| name.trim_matches('`')).collect()
 }
 
 fn redacted(line: &str) -> String {
     let mut line = line.to_string();
     redact::redact_string(&mut line);
     line
-}
-
-/// Whether the question `f` can be about the call that stood on `line`: the line has the end of the
-/// address that the question names. In doubt it can: when either of them shows no address.
-pub(crate) fn may_be_about(f: &Finding, line: &str) -> bool {
-    let is_there = |end: String| holds_whole(line, &end);
-    about::addresses_in(line).is_empty() || end_of_its_address(f).is_none_or(is_there)
 }
 
 /// `/remind` for the call of `POST /api/orders/{}/remind`.
@@ -194,16 +224,8 @@ impl<'a> Compared<'a> {
         let (Some((method, address)), Some(server)) = (called_by(f), server_of(f)) else {
             return false;
         };
-        let entries = |lists: &'a RepoLists| lists.entries.iter();
-        let list = self.lists.repos.get(&f.repo).and_then(Saved::read);
-        let same = list.into_iter().flat_map(entries).filter_map(|e| match e {
-            Entry::Call(call) => Some(call).filter(|c| {
-                c.place.path == f.path
-                    && c.method.get().is_some_and(|m| m == method)
-                    && c.address.get().is_some_and(|a| a == address)
-            }),
-            _ => None,
-        });
+        let calls = self.calls_of_its_file(f).into_iter();
+        let same = calls.filter(|call| is_call(call, method, address));
         let is_open = |place: &Place| {
             self.open
                 .iter()
@@ -219,6 +241,48 @@ impl<'a> Compared<'a> {
         same.peek().is_some()
             && same.all(|call| !is_open(&call.place) && is_the_server(&call.place))
     }
+
+    fn list_of(&self, f: &Finding) -> Option<&'a RepoLists> {
+        self.lists.repos.get(&f.repo).and_then(Saved::read)
+    }
+
+    /// The calls that the lists have in the file of `f`.
+    fn calls_of_its_file(&self, f: &Finding) -> Vec<&'a Call> {
+        let entries = |lists: &'a RepoLists| lists.entries.iter();
+        let entries = self.list_of(f).into_iter().flat_map(entries);
+        let calls = entries.filter_map(|e| match e {
+            Entry::Call(call) => Some(call),
+            _ => None,
+        });
+        calls.filter(|call| call.place.path == f.path).collect()
+    }
+
+    /// `f`, which its file shows nowhere, at the call that the list of the file has. `None` when the call
+    /// is gone: the list is whole, and none of its calls can be the one. In doubt `f` stays as it is.
+    fn in_its_list(&self, f: Finding, files: &[(String, String)]) -> Option<Finding> {
+        let Some((method, address)) = called_by(&f) else {
+            return Some(f);
+        };
+        let calls = self.calls_of_its_file(&f);
+        let same = calls.iter().filter(|call| is_call(call, method, address));
+        let lines = same.map(|call| call.place.line);
+        let text = files.iter().find(|(path, _)| *path == f.path);
+        if let (Some(line), Some((path, text))) = (lines.min_by_key(|n| n.abs_diff(f.line)), text) {
+            return Some(at_line(&f, path, text, line));
+        }
+        let can_be = |call: &&Call| {
+            call.method.get().is_none_or(|m| m == method)
+                && call.address.get().is_none_or(|a| a == address)
+        };
+        let is_whole = self.list_of(&f).is_some_and(every_part_is_listed);
+        (!is_whole || calls.iter().any(can_be)).then_some(f)
+    }
+}
+
+/// Whether the list shows that `call` has this method and address.
+fn is_call(call: &Call, method: &str, address: &str) -> bool {
+    call.method.get().is_some_and(|m| m == method)
+        && call.address.get().is_some_and(|a| a == address)
 }
 
 /// The method and the address that the text of a row says the app calls ([`super::rows::as_problem`]).
@@ -248,8 +312,18 @@ pub(crate) fn add(earlier: Vec<Earlier>, now: Option<&AppServer>, scan: &mut InS
     let now = now.and_then(Compared::of);
     let is_settled = |f: &Finding| now.as_ref().is_some_and(|now| now.has_settled(f));
     let mut added = 0;
-    for Earlier { repo, rows } in earlier {
-        let rows = rows.into_iter().filter(|f| !is_settled(f));
+    for Earlier {
+        repo,
+        rows,
+        not_shown,
+    } in earlier
+    {
+        let not_shown = not_shown.into_iter().filter_map(|f| match &now {
+            Some(now) => now.in_its_list(f, &repo.files),
+            None => Some(f),
+        });
+        let rows = rows.into_iter().chain(not_shown);
+        let rows = rows.filter(|f| !is_settled(f));
         let mut rows: Vec<Finding> = rows.map(as_question).collect();
         rows.retain(|f| !is_found_again(f, scan.findings));
         added += rows.len();

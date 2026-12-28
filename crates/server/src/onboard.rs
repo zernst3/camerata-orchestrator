@@ -4132,9 +4132,12 @@ pub async fn audit_repos_with_llm_controlled(
                         carried.len(),
                         prior_commit.clone(),
                     );
-                    if !part.compared.is_empty() {
+                    if !(part.compared.is_empty() && part.compared_not_shown.is_empty()) {
                         let mut rows = part.compared.clone();
-                        crate::scan_cache::mark_carried(&mut rows, prior_commit.as_deref());
+                        let mut not_shown = part.compared_not_shown.clone();
+                        for rows in [&mut rows, &mut not_shown] {
+                            crate::scan_cache::mark_carried(rows, prior_commit.as_deref());
+                        }
                         earlier_differences.push(crate::app_server::earlier::Earlier {
                             repo: crate::two_ends::in_scan::Inspected {
                                 repo: spec.to_string(),
@@ -4142,6 +4145,7 @@ pub async fn audit_repos_with_llm_controlled(
                                 root: repo_root_for_history.clone(),
                             },
                             rows,
+                            not_shown,
                         });
                     }
                     ai_for_repo = carried.clone();

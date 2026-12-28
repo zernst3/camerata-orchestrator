@@ -1,5 +1,5 @@
 use camerata_api_types::app_server::{
-    Base, Call, ComparedWith, Fields, NotConfirmed, On, Route, SecondLook, Shown,
+    Base, Call, ComparedWith, Fields, Gap, NotConfirmed, On, Route, SecondLook, Shown, ThrownOut,
 };
 
 use super::*;
@@ -50,7 +50,14 @@ fn a_changed_file_says_whether_the_call_still_stands_there() {
     let f = row(SAYS);
     let line_of = |text: &str| {
         let changed = [(f.path.clone(), text.to_string())];
-        where_it_stands(&f, &changed, true).map(|f| (f.line, f.snippet))
+        match where_it_stands(&f, &changed, true) {
+            Stands::At(f) => Some((f.line, f.snippet)),
+            stands => {
+                // Its own file doesn't say that the call is gone.
+                assert_eq!(stands, Stands::NotShown(f.clone()));
+                None
+            }
+        }
     };
     let at = |line: usize, code: &str| Some((line, code.to_string()));
     let moved = format!("\n\n  {CALL}\n");
@@ -60,14 +67,63 @@ fn a_changed_file_says_whether_the_call_still_stands_there() {
     assert_eq!(line_of(&twice), at(9, CALL));
     let anew = "api.post(\n  `/api/orders/${order.id}/remind`,\n);\n";
     assert_eq!(line_of(anew), at(2, "`/api/orders/${order.id}/remind`,"));
-    for gone in [
+    for not_shown in [
         "",
+        "export const remind = () => api.post(paths.remind);\n",
         "export const list = () => api.get(\"/api/orders\");\n",
         "const reminder = 1; // remind them\n",
         "api.post(\"/api/reminders\");\n",
     ] {
-        assert_eq!(line_of(gone), None, "{gone}");
+        assert_eq!(line_of(not_shown), None, "{not_shown}");
     }
+}
+
+/// A row that stands where the app reads a name is looked for by the name. The call can be in another
+/// file, and an address on the line can be another one.
+#[test]
+fn a_row_where_a_name_is_read_is_looked_for_by_the_name() {
+    let of = |line: &str| {
+        let mut f = row("The app reads what the server does not send");
+        f.snippet = line.to_string();
+        f.detail = f.detail.replace(
+            ". The server in acme/app has no such address.",
+            " and reads `customer.due_on`, `total` from the answer. The answer of the server in \
+             acme/app (`src/server.js`, line 1) does not hold it. The call is in `src/calls.ts`, \
+             line 3.",
+        );
+        f
+    };
+    let stands = |f: &Finding, text: &str| {
+        let changed = [(f.path.clone(), text.to_string())];
+        where_it_stands(f, &changed, true)
+    };
+    let at = |f: &Finding, text: &str| match stands(f, text) {
+        Stands::At(f) => f.line,
+        other => panic!("{other:?}"),
+    };
+    let own = of("show(order.customer.due_on);");
+    assert_eq!(at(&own, "\nshow(\n  order.customer.due_on,\n);\n"), 3);
+    assert_eq!(at(&own, "// remind\nlink(\"/remind\");\nsum(total);\n"), 3);
+    for without in [
+        "show(order.customer.name);\n",
+        "link(\"/remind\", due_once);\n",
+        "",
+    ] {
+        assert_eq!(stands(&own, without), Stands::Gone, "{without}");
+    }
+    // The line of the call, which reads the name too.
+    let call = of("api.post(`/api/orders/${id}/remind`).then(({ total }) => total);");
+    assert_eq!(
+        at(
+            &call,
+            "sum(total);\napi.post(`/api/orders/${id}/remind`);\n"
+        ),
+        2
+    );
+    assert_eq!(
+        stands(&call, "sum(total);\n"),
+        Stands::NotShown(call.clone())
+    );
 }
 
 /// A file that is gone was perhaps renamed. Only the quoted line says where the call is now: the
@@ -81,9 +137,11 @@ fn a_call_is_found_again_in_a_renamed_file() {
         file("server.js", server),
         file("src/calls.ts", &format!("\n{CALL}\n")),
     ];
-    let found = where_it_stands(&f, &changed, false).unwrap();
+    let Stands::At(found) = where_it_stands(&f, &changed, false) else {
+        panic!("the quoted line is there");
+    };
     assert_eq!((found.path.as_str(), found.line), ("src/calls.ts", 2));
-    assert_eq!(where_it_stands(&f, &changed[..1], false), None);
+    assert_eq!(where_it_stands(&f, &changed[..1], false), Stands::Gone);
 }
 
 /// Every title that the comparison gives has one that asks, and asking twice changes nothing.
@@ -196,6 +254,74 @@ fn a_call_that_was_compared_and_fits_is_settled() {
     let mut lists = compared(vec![entry(own(), 7, "POST", REMIND), server.clone()]);
     lists.comparison = None;
     assert!(!is_settled(&lists));
+}
+
+/// The file of the row shows neither its line nor the address. The list of the file says where the call
+/// is, or that it is gone when the list is whole and none of its calls can be the one.
+#[test]
+fn the_list_of_its_file_says_whether_a_call_that_it_does_not_show_is_gone() {
+    let own = || Some(Base::SameOrigin);
+    let files = [("src/api.ts".to_string(), "a\n  b\nc\nd\n".to_string())];
+    let line_of = |now: &AppServer| {
+        let now = Compared::of(now).unwrap();
+        let found = now.in_its_list(row(SAYS), &files);
+        found.map(|f| (f.line, f.snippet))
+    };
+    let server = || entry(None, 1, "GET", "/api/orders");
+    let other = || entry(own(), 1, "GET", "/api/orders");
+    let is = |line: usize, code: &str| Some((line, code.to_string()));
+    let twice = [2, 4].map(|line| entry(own(), line, "POST", REMIND));
+    let listed = compared([server()].into_iter().chain(twice).collect());
+    assert_eq!(line_of(&listed), is(4, "d"), "the nearest one");
+    let as_it_was = is(7, CALL);
+
+    // One of the calls can be it.
+    let mut hidden = entry(own(), 2, "POST", REMIND);
+    if let Entry::Call(call) = &mut hidden {
+        let not_shown = "it is put together".to_string();
+        call.address = Shown::NotShown { not_shown };
+    }
+    assert_eq!(line_of(&compared(vec![server(), hidden])), as_it_was);
+
+    let whole = compared(vec![server(), other()]);
+    assert_eq!(line_of(&whole), None);
+    let with = |change: &dyn Fn(&mut RepoLists)| {
+        let mut now = whole.clone();
+        let Some(Saved::Read(list)) = now.repos.get_mut("acme/app") else {
+            unreachable!()
+        };
+        change(list);
+        line_of(&now)
+    };
+    let gap = |part: &str, reason: &str| Gap {
+        part: part.to_string(),
+        reason: reason.to_string(),
+        only_calls: false,
+    };
+    let thrown_out = |kind: &str, reason: &str| ThrownOut {
+        kind: kind.to_string(),
+        reason: reason.to_string(),
+        count: 1,
+    };
+    let unread = "3 files were not listed: unchanged since the last inspection";
+    assert_eq!(
+        with(&|list| {
+            list.gaps.push(gap("the whole repository", unread));
+            list.thrown_out.push(thrown_out("route", "it does not fit"));
+            list.thrown_out
+                .push(thrown_out("call", entries::OTHER_PART));
+        }),
+        None
+    );
+    for (part, reason) in [
+        ("the whole repository", "it was not reviewed"),
+        ("src", "1 of its files were not read in full"),
+    ] {
+        let left = with(&|list| list.gaps.push(gap(part, reason)));
+        assert_eq!(left, as_it_was, "{reason}");
+    }
+    let left = with(&|list| list.thrown_out.push(thrown_out("call", "it does not fit")));
+    assert_eq!(left, as_it_was);
 }
 
 /// The lists say that it differs. Until a reviewer confirmed that, no row says it.

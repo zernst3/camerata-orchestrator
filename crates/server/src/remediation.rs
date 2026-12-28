@@ -52,7 +52,7 @@ use camerata_rules::rule_names::carries_made_up_mark;
 use camerata_worktracker::{CanonicalStory, FeatureStatus};
 use serde::{Deserialize, Serialize};
 
-use crate::inspections::{InspectionEntry, InspectionKind};
+use crate::inspections::{InspectionEntry, InspectionKind, InspectionStore};
 use crate::lifecycle::UowStage;
 use crate::onboard::{Finding, ScanReport};
 use crate::remediation_plan::{PlanFinding, PlanOptions, PlannedUnit, RuleInfo};
@@ -989,9 +989,11 @@ fn only_asks_about_earlier(f: &Finding) -> bool {
 /// fix. A finding in a repository the retest did not cover is neither resolved nor open. When
 /// the retest's AI review did not finish, an absent semantic-tier finding is not rechecked
 /// rather than resolved. A finding that the retest only asks about ([`only_asks_about_earlier`]),
-/// at its place, in another file or on a line written anew, is not rechecked either.
+/// at its place, in another file or on a line written anew, is not rechecked either. `made_from` are the
+/// findings of the inspection that the unit was made from, or none when it is not saved any more.
 pub(crate) fn retest_verdict(
     source: &FindingsSource,
+    made_from: &[Finding],
     report: &ScanReport,
     covered_repos: &[String],
 ) -> Verdict {
@@ -1026,15 +1028,25 @@ pub(crate) fn retest_verdict(
                 && o.path == path
         })
     };
-    // The question about `sf`, or one on another line of its file that can be about it and is about
-    // none of the others.
+    // Whether the inspection of the unit had the difference of the question `f` at this line of the file.
+    let is_known = |f: &Finding| {
+        let quoted = fingerprint(&f.rule_id, &f.snippet);
+        made_from.iter().any(|o| {
+            o.repo.eq_ignore_ascii_case(&f.repo)
+                && o.path == f.path
+                && camerata_rules::merged_ids::same_rule(&o.rule_id, &f.rule_id)
+                && fingerprint(&f.rule_id, &o.snippet) == quoted
+        })
+    };
+    // The question about `sf`, or one on another line of its file that is about none of the others.
+    // What the words of a line show doesn't decide: an address can be put together from parts.
     let is_asked = |sf: &SourceFinding| {
         questions.iter().any(|f| {
             f.repo.eq_ignore_ascii_case(&sf.repo)
                 && (matches_rule(f, sf)
                     || f.path == sf.path
                         && camerata_rules::merged_ids::same_rule(&f.rule_id, &sf.rule_id)
-                        && crate::app_server::earlier::may_be_about(f, &sf.snippet)
+                        && !is_known(f)
                         && !source.findings.iter().any(|o| matches_rule(f, o)))
         })
     };
@@ -1081,6 +1093,7 @@ pub(crate) fn retest_verdict(
 /// inspection's, "" when unknown) is only the fallback for a unit that recorded none.
 pub(crate) fn record_retest_evidence(
     uow: &UowStore,
+    inspections: &InspectionStore,
     project_id: &str,
     entry: &InspectionEntry,
     base_rules_fingerprint: &str,
@@ -1119,7 +1132,11 @@ pub(crate) fn record_retest_evidence(
             src.rules_fingerprint.as_str()
         };
         let rules_changed = !compared.is_empty() && compared != entry.rules_fingerprint;
-        let verdict = retest_verdict(src, &entry.report, &covered);
+        let verdict = inspections.read(project_id, |saved| {
+            let made_from = saved.iter().find(|e| e.id == src.inspection_id);
+            let made_from = made_from.map_or(&[][..], |e| &e.report.findings);
+            retest_verdict(src, made_from, &entry.report, &covered)
+        });
         let total = src.findings.len();
         let mut text = format!(
             "Delta retest {} at {}: {} of {total} findings gone, {} still present",
@@ -1383,7 +1400,7 @@ mod tests {
         let src = source_with(vec![gone.clone(), moved.clone(), other.clone()], &["A-1"]);
         // The moved finding sits on a different line now; the fingerprint still matches.
         let report = report_with(vec![finding("A-1", "src/moved.rs", 31, "moved snippet")]);
-        let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
+        let v = retest_verdict(&src, &[], &report, &["acme/api".to_string()]);
         assert_eq!(v.resolved, vec![gone.fingerprint]);
         assert_eq!(v.still_open, vec![moved.fingerprint]);
         assert_eq!(v.not_rechecked, vec![other.fingerprint]);
@@ -1400,7 +1417,7 @@ mod tests {
             finding("B-2", "src/a.rs", 1, "same"),
             finding("B-2", "src/elsewhere.rs", 1, "same"),
         ]);
-        let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
+        let v = retest_verdict(&src, &[], &report, &["acme/api".to_string()]);
         assert_eq!((v.resolved.len(), v.still_open.len()), (1, 0));
     }
 
@@ -1423,7 +1440,7 @@ mod tests {
             ),
             row,
         ]);
-        let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
+        let v = retest_verdict(&src, &[], &report, &["acme/api".to_string()]);
         assert!(v.resolved.is_empty(), "{:?}", v.resolved);
         assert_eq!(v.still_open, vec![own.fingerprint, demoted.fingerprint]);
     }
@@ -1436,7 +1453,7 @@ mod tests {
         let mut merged = finding("A-1", "src/a.rs", 4, "shared line");
         merged.also_matches = vec!["B-2".to_string()];
         let report = report_with(vec![merged]);
-        let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
+        let v = retest_verdict(&src, &[], &report, &["acme/api".to_string()]);
         assert!(v.resolved.is_empty(), "{:?}", v.resolved);
         assert_eq!(v.still_open, vec![secondary.fingerprint]);
     }
@@ -1465,7 +1482,7 @@ mod tests {
         let other = sf(RULE, "src/api.ts", 9, "post(b)");
         let of = |unit: &[&SourceFinding], rows: Vec<Finding>| {
             let source = source_with(unit.iter().map(|&f| f.clone()).collect(), &[RULE]);
-            let v = retest_verdict(&source, &report_with(rows), &["acme/api".to_string()]);
+            let v = retest_verdict(&source, &[], &report_with(rows), &["acme/api".to_string()]);
             assert!(v.moved.is_empty(), "{:?}", v.moved);
             (v.resolved, v.still_open, v.not_rechecked)
         };
@@ -1487,8 +1504,9 @@ mod tests {
         assert_eq!(got, (none(), fp(&call), none()));
     }
 
-    /// A question on another line of the file is about a finding only when it can be: the line that the
-    /// unit recorded has the end of the address that the question names, or it shows no address.
+    /// A question on another line of the file is about another finding when the inspection that the unit
+    /// was made from had one at that line. The words of the line don't decide: an address can be put
+    /// together from parts, and two of them can end alike.
     #[test]
     fn retest_verdict_takes_no_question_about_another_call_for_the_findings_own() {
         use crate::ai_audit::agent_finder::reply::{
@@ -1496,8 +1514,7 @@ mod tests {
         };
         use crate::ai_audit::agent_finder::run::compare::PIECE;
         use crate::app_server::{earlier::UNSURE_WHY, stage::RULE};
-        const REMIND: &str = "api.post(\"/api/orders/remind\");";
-        let asked = |called: &str, line: &str| {
+        let found = |called: &str, line: &str| {
             let mut f = finding(RULE, "src/api.ts", 9, line);
             let sep = crate::ai_audit::HEADLINE_SEP;
             f.detail =
@@ -1510,24 +1527,35 @@ mod tests {
             }
             f
         };
-        let late = asked("PUT /api/orders/late", "api.put(\"/api/orders/late\");");
-        let anew = asked("POST /api/orders/remind", "\"/api/orders/remind\",");
-        for (recorded, question, is_gone) in [
-            (REMIND, &late, true),
-            (REMIND, &anew, false),
-            ("api.post(\"/api/orders/reminders\");", &anew, true),
-            ("api.post(address);", &late, false),
-            ("api.post(`${base}/orders/remind`);", &late, false),
+        let beside = found("PUT /api/orders", "api.put(\"/api/orders\");");
+        let anew = found("POST /api/orders/remind", "\"/api/orders/remind\",");
+        for recorded in [
+            "api.post(\"/api/orders/remind\");",
+            "api.get(\"/api/orders\");",
+            "api.post(\"/api/orders\" + REMIND);",
+            "api.post(`/api/orders${REMIND}`);",
+            "api.post(url(\"/orders\", \"remind\"));",
+            "api.post(ORDERS_REMIND);",
+            "link(\"/orders/1\", order.due);",
         ] {
             let own = sf(RULE, "src/api.ts", 7, recorded);
             let source = source_with(vec![own.clone()], &[RULE]);
-            let report = report_with(vec![question.clone()]);
-            let v = retest_verdict(&source, &report, &["acme/api".to_string()]);
-            let got = match is_gone {
-                true => (v.resolved, v.not_rechecked),
-                false => (v.not_rechecked, v.resolved),
-            };
-            assert_eq!(got, (vec![own.fingerprint], vec![]), "{recorded}");
+            let made_from = [found("POST /api/orders/remind", recorded), beside.clone()];
+            for (question, made_from, is_gone) in [
+                (&beside, &made_from[..], true),
+                (&anew, &made_from[..], false),
+                // Nobody can say what the unit was made from.
+                (&beside, &[], false),
+            ] {
+                let report = report_with(vec![question.clone()]);
+                let v = retest_verdict(&source, made_from, &report, &["acme/api".to_string()]);
+                let got = match is_gone {
+                    true => (v.resolved, v.not_rechecked),
+                    false => (v.not_rechecked, v.resolved),
+                };
+                let fingerprint = own.fingerprint.clone();
+                assert_eq!(got, (vec![fingerprint], vec![]), "{recorded}");
+            }
         }
     }
 
@@ -1587,7 +1615,13 @@ mod tests {
             &["acme/api"],
             "rules-new",
         );
-        record_retest_evidence(&store, "proj-1", &entry, "rules-old");
+        record_retest_evidence(
+            &store,
+            &InspectionStore::new(),
+            "proj-1",
+            &entry,
+            "rules-old",
+        );
 
         let got = store.get(&unit.story_id).unwrap();
         assert_eq!(got.retests.len(), 1);
@@ -1611,7 +1645,13 @@ mod tests {
 
         // The same rules: no change flag, and a full-inspection entry records nothing.
         let same = delta_entry(report_with(vec![]), &["acme/api"], "rules-old");
-        record_retest_evidence(&store, "proj-1", &same, "rules-old");
+        record_retest_evidence(
+            &store,
+            &InspectionStore::new(),
+            "proj-1",
+            &same,
+            "rules-old",
+        );
         let got = store.get(&unit.story_id).unwrap();
         assert_eq!(got.retests.len(), 2);
         assert!(!got.retests[1].rules_changed);
@@ -1623,7 +1663,13 @@ mod tests {
             .contains("2 of 2 findings gone, 0 still present."));
         let mut full = same;
         full.kind = InspectionKind::Full;
-        record_retest_evidence(&store, "proj-1", &full, "rules-old");
+        record_retest_evidence(
+            &store,
+            &InspectionStore::new(),
+            "proj-1",
+            &full,
+            "rules-old",
+        );
         assert_eq!(store.get(&unit.story_id).unwrap().retests.len(), 2);
     }
 
@@ -1641,7 +1687,7 @@ mod tests {
             ))),
         );
         let entry = delta_entry(report_with(vec![]), &["acme/web"], "r");
-        record_retest_evidence(&store, "proj-1", &entry, "r");
+        record_retest_evidence(&store, &InspectionStore::new(), "proj-1", &entry, "r");
         assert!(store.get(&unit.story_id).unwrap().retests.is_empty());
     }
 
@@ -1749,7 +1795,7 @@ mod tests {
             .record_rule("", "ARCH-9", RuleTier::Semantic, true, None, 1, 0);
 
         // A complete AI review: absent means resolved.
-        let ok = retest_verdict(&src, &report, &covered);
+        let ok = retest_verdict(&src, &[], &report, &covered);
         assert!(!ok.ai_incomplete);
         assert_eq!(ok.resolved.len(), 3);
 
@@ -1759,7 +1805,7 @@ mod tests {
         ] {
             let mut report = report.clone();
             break_it(&mut report);
-            let v = retest_verdict(&src, &report, &covered);
+            let v = retest_verdict(&src, &[], &report, &covered);
             assert!(v.ai_incomplete);
             assert_eq!(
                 v.not_rechecked,
@@ -1797,7 +1843,7 @@ mod tests {
         let mut report = report_with(vec![]);
         report.ai_error = Some("boom".to_string());
         let entry = delta_entry(report, &["acme/api"], "r");
-        record_retest_evidence(&store, "proj-1", &entry, "r");
+        record_retest_evidence(&store, &InspectionStore::new(), "proj-1", &entry, "r");
         let got = store.get(&unit.story_id).unwrap();
         assert!(got.retests[0].ai_incomplete);
         assert_eq!(got.retests[0].not_rechecked.len(), 1);
@@ -1815,7 +1861,7 @@ mod tests {
         let covered = ["acme/api".to_string()];
         // The same line now lives in src/new.rs.
         let report = report_with(vec![finding("SEC-A-1", "src/new.rs", 5, "risky call")]);
-        let v = retest_verdict(&src, &report, &covered);
+        let v = retest_verdict(&src, &[], &report, &covered);
         assert!(v.resolved.is_empty());
         assert_eq!(v.still_open, vec![old.fingerprint.clone()]);
         assert_eq!(v.moved.get(&old.fingerprint).unwrap(), "src/new.rs");
@@ -1824,7 +1870,7 @@ mod tests {
         // finding's, not the old one moved: the old one is genuinely gone.
         let twin = sf("SEC-A-1", "src/new.rs", 5, "risky call");
         let src = source_with(vec![old.clone(), twin], &["SEC-A-1"]);
-        let v = retest_verdict(&src, &report, &covered);
+        let v = retest_verdict(&src, &[], &report, &covered);
         assert_eq!(v.resolved, vec![old.fingerprint]);
         assert!(v.moved.is_empty());
     }
@@ -1847,7 +1893,7 @@ mod tests {
             &["acme/api"],
             "r",
         );
-        record_retest_evidence(&store, "proj-1", &entry, "r");
+        record_retest_evidence(&store, &InspectionStore::new(), "proj-1", &entry, "r");
         let got = store.get(&unit.story_id).unwrap();
         assert_eq!(got.retests[0].moved.len(), 1);
         assert!(got
@@ -1876,7 +1922,13 @@ mod tests {
         let entry = delta_entry(report_with(vec![]), &["acme/api"], "rules-now");
         // The base inspection's fingerprint differs from the retest's, but each unit that
         // recorded its own is judged by it.
-        record_retest_evidence(&store, "proj-1", &entry, "rules-base");
+        record_retest_evidence(
+            &store,
+            &InspectionStore::new(),
+            "proj-1",
+            &entry,
+            "rules-base",
+        );
         let flag = |id: &str| store.get(id).unwrap().retests[0].rules_changed;
         assert!(!flag(&same), "the unit's own fingerprint matches");
         assert!(flag(&older), "the unit's own fingerprint differs");

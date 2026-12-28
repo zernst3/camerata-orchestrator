@@ -14695,8 +14695,9 @@ read as clean.
 - **The unit of a difference between the app and its server** (`remediation::retest_verdict`). A rescan
   only asks whether such an earlier difference is still so. The unit then says "not rechecked", neither
   "still present" nor "gone", also when the call stands in another file or on a line written anew. A
-  question on another line counts only when the line that the unit recorded has the end of the address that
-  the question names, or shows no address (`earlier::may_be_about`).
+  question on another line of the file is about another finding only when the inspection that the unit was
+  made from (`source.inspection_id`) had a difference at that line. When it had none, or is not saved any
+  more, the unit's finding stays open.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 
