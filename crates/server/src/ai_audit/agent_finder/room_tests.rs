@@ -256,7 +256,8 @@ fn a_room_from_raw_text_is_the_room_from_masked_text() {
         f("src/b.ts", &format!("export const b = \"{secret}\"\n{long}")),
         f(
             "src/uses.ts",
-            &format!("import {{ m }} from './main'\nexport const u = \"{secret}\"\n"),
+            // In a name: an outline shows names and no values.
+            &format!("import {{ m }} from './main'\nexport const {secret} = 1\n"),
         ),
         f("src/far.ts", &format!("export const far = \"{secret}\"\n")),
     ];
