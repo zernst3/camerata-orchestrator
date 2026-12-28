@@ -26,6 +26,7 @@ mod order;
 mod pdf_pages;
 mod questions;
 mod texts;
+mod waived_line;
 
 type Entries = BTreeMap<String, Vec<u8>>;
 

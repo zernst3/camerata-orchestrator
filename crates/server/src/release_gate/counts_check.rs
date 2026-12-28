@@ -1383,7 +1383,8 @@ fn summary_problems(findings_json: Option<&Value>, want: &ReportCounts) -> Vec<P
 /// Check 6: every row with status `carried-baseline` or `waived-inline` has a reviewer's decision
 /// this session. A row nobody decided is still read as accepted by its baseline record or waiver
 /// alone, which closes a problem without anyone ruling on it. The row's disposition says which:
-/// `BaselineAccepted` and `WaivedInline` are the dispositions with no decision behind them.
+/// `BaselineAccepted` and `WaivedInline` are the dispositions with no decision behind them. A row
+/// the reviewer merged into another keeps its disposition, and the merge is the decision.
 fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
@@ -1399,7 +1400,7 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
             matches!(
                 text(r, "disposition_kind").as_str(),
                 "BaselineAccepted" | "WaivedInline"
-            )
+            ) && text(r, "merged_into").is_empty()
         })
         .map(|r| {
             problem(
@@ -1422,7 +1423,9 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
 /// Check 7: in every place with more than one open problem row, all rows but the head carry
 /// `carried_by` naming the head's `site_id`. A row the reviewer ignored is under a closing ruling,
 /// like a false positive: it neither carries nor is carried (#333), so it is not one of them,
-/// whether or not the client confirmed the risk yet.
+/// whether or not the client confirmed the risk yet. Neither is a row a waiver comment or a baseline
+/// record covers, whatever the reviewer decided on it: it is no part of the merge either
+/// (`review_tree::places`).
 fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
@@ -1435,6 +1438,7 @@ fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
             crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
         })
         .filter(|r| !["Ignored", "AwaitsClient"].contains(&text(r, "disposition_kind").as_str()))
+        .filter(|r| !crate::finding_status::is_suppressed(&text(r, "status")))
     {
         at.entry(place_key_of(r)).or_default().push(r);
     }

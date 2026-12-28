@@ -571,11 +571,9 @@ pub(crate) fn classify(finding: &Finding, wire: Option<&DispositionWire>) -> Dis
     match d.state.as_str() {
         "Confirmed" => Disposition::Confirmed,
         "Ignored" if d.confirmed_by_client => Disposition::Ignored,
-        // A baseline record or a waiver in the code is an acceptance of its own.
-        "Ignored" => match from_status() {
-            accepted if accepted.is_accepted() => accepted,
-            _ => Disposition::AwaitsClient,
-        },
+        // Also beside a waiver in the code or a baseline record: the reviewer's word is newer, and
+        // the review screen counts the row as waiting for the client too.
+        "Ignored" => Disposition::AwaitsClient,
         "TechDebt" => {
             if d.bucket == "Now" {
                 Disposition::TechDebtNow
