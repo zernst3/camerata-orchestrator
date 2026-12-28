@@ -21,6 +21,24 @@ happens.
 | The day the inspection started | A run over chosen files names the day of the saved run in every brief. A run that is not saved names today, and one whose record cannot be read names none. | As in a full inspection. |
 | Severities that are settled when the app opens | A severity that changes makes a review of the fixes outdated. The owner verifies again. | The review was about another report. |
 
+## With both features off
+
+Checked on 2026-12-28 against the state before the join (`1b01cc3aa`). A temporary recorder, not part
+of this branch, wrote down every text that the server's unit tests gave the reviewer, put into a
+package or saved as an inspection, on both sides. Times, ids and temporary paths were replaced first,
+because they differ in every run.
+
+| Recorded | Before the join | Found again after it |
+|---|---|---|
+| Prompts for the reviewer | 5,659 | 5,659 |
+| Files of the packages (report, workbook, data files, README) | 149,235 | 149,235 |
+| Saved inspections | 1,233 | 1,232 |
+
+The one that differs is the record of an import test that reads a folder all tests share. It holds the
+digest of the rules or none, depending on the test that runs beside it, and before the join as well.
+The PDF is compared by the data that it is drawn from. No golden file changed. The prompts of a full
+inspection are also pinned in `every_file_chosen.rs`.
+
 ## For the owner
 
 1. **Should a difference between the app and its server be compared again after the fixes?**
