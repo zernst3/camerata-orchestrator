@@ -1,0 +1,200 @@
+//! The spend limit field of "2. Inspect", typed into as a person does. An operator typed a limit,
+//! deleted it later and pressed Inspect: the old limit was back in the field and the pre-flight
+//! was refused because of it. A limit that was deleted stays deleted, however it was deleted and
+//! whatever the screen was doing then.
+
+use std::time::Duration;
+
+use super::full_app::{DOCS, INSPECTION};
+use super::support::{js_str, Seed, Stack};
+
+const FIELD: &str = "#inspection-spend-limit";
+const PLAN: &str = "/api/onboard/plan";
+const START: &str = "/api/onboard/audit/start";
+
+/// How a person empties the field.
+#[derive(Clone, Copy, Debug)]
+enum Delete {
+    /// Select all, then Delete.
+    SelectAll,
+    /// Select all, then Backspace.
+    SelectAllBackspace,
+    /// The cursor behind the text and Backspace for each letter, waiting for each.
+    BackspaceSlow,
+    /// The same with no wait between.
+    BackspaceFast,
+}
+
+fn field_is(stack: &Stack, value: &str) {
+    stack.wait_reads(
+        "the spend limit field",
+        &format!("document.querySelector({}).value", js_str(FIELD)),
+        value,
+    );
+}
+
+fn empty_the_field(stack: &Stack, how: Delete) {
+    let at_the_end = matches!(how, Delete::BackspaceSlow | Delete::BackspaceFast);
+    stack.js(&format!(
+        "(() => {{ const f = document.querySelector({}); f.focus(); \
+         if ({at_the_end}) f.setSelectionRange(f.value.length, f.value.length); else f.select(); }})()",
+        js_str(FIELD)
+    ));
+    let (key, presses) = match how {
+        Delete::SelectAll => ("Delete", 1),
+        Delete::SelectAllBackspace => ("Backspace", 1),
+        Delete::BackspaceSlow | Delete::BackspaceFast => ("Backspace", 2),
+    };
+    for _ in 0..presses {
+        stack.key(key);
+        if matches!(how, Delete::BackspaceSlow) {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    }
+}
+
+/// Press Inspect, read the pre-flight that comes, and hold it to "no limit".
+fn inspect_and_expect_no_limit(stack: &Stack, when: &str) {
+    stack.press_inspect();
+    // Longer than every late redraw, so an old text that comes last is seen.
+    std::thread::sleep(Duration::from_millis(600));
+    let shown = stack.js_string(&format!("document.querySelector({}).value", js_str(FIELD)));
+    assert_eq!(shown, "", "the field after Inspect, {when}");
+    let sent = stack.app_server().screen.limits_sent_to(PLAN);
+    assert_eq!(
+        sent.last(),
+        Some(&None),
+        "the limit asked for, {when}: {sent:?}"
+    );
+    let lines = stack.preflight_figures();
+    assert!(
+        lines.iter().any(|l| l == "Spend limit: none"),
+        "{when}: {lines:?}"
+    );
+}
+
+#[test]
+fn a_deleted_spend_limit_stays_deleted() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    let when = |how: Delete, then: &str| format!("deleted by {how:?} {then}");
+
+    // Before a pre-flight was asked for.
+    let how = Delete::SelectAll;
+    stack.enter(FIELD, "70");
+    empty_the_field(&stack, how);
+    inspect_and_expect_no_limit(&stack, &when(how, "before a pre-flight"));
+
+    // After a pre-flight with the limit.
+    let how = Delete::BackspaceFast;
+    stack.enter(FIELD, "70");
+    stack.press_inspect();
+    field_is(&stack, "70");
+    empty_the_field(&stack, how);
+    inspect_and_expect_no_limit(&stack, &when(how, "after a pre-flight"));
+
+    // While the pre-flight with the limit is being worked out.
+    let how = Delete::SelectAllBackspace;
+    stack.enter(FIELD, "70");
+    let held = stack.app_server().screen.plan_gate.hold();
+    stack.press_inspect_button();
+    stack.wait_text("#inspection-preflight", "Working out the pre-flight");
+    empty_the_field(&stack, how);
+    drop(held);
+    inspect_and_expect_no_limit(&stack, &when(how, "while a pre-flight is worked out"));
+
+    // After a look at another screen.
+    let how = Delete::BackspaceSlow;
+    stack.enter(FIELD, "70");
+    empty_the_field(&stack, how);
+    stack.open_screen(&DOCS);
+    stack.open_screen(&INSPECTION);
+    stack.wait_for(
+        "the field",
+        &format!("!!document.querySelector({})", js_str(FIELD)),
+    );
+    inspect_and_expect_no_limit(&stack, &when(how, "before a look at another screen"));
+    assert!(stack.app_server().screen.limits_sent_to(START).is_empty());
+    stack.assert_no_model_calls();
+}
+
+/// The same on a machine that draws every change late.
+#[test]
+fn a_deleted_spend_limit_stays_deleted_on_a_slow_screen() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    super::fast_typing::make_redraws_late(&stack);
+    for (how, wait_ms) in [
+        (Delete::BackspaceFast, 0),
+        (Delete::BackspaceSlow, 0),
+        (Delete::SelectAll, 700),
+        (Delete::SelectAllBackspace, 2_500),
+    ] {
+        stack.enter(FIELD, "70");
+        std::thread::sleep(Duration::from_millis(wait_ms));
+        empty_the_field(&stack, how);
+        inspect_and_expect_no_limit(&stack, &format!("deleted by {how:?} {wait_ms} ms later"));
+    }
+    stack.assert_no_model_calls();
+}
+
+/// Dispatch `keys` on whatever has the focus after a press on Inspect, though each was pressed before
+/// it: the desktop window delivers them that way when the page is busy, because keys wait for their
+/// turn and a press does not. The limit field had the focus and `select` says what was selected.
+fn keys_the_press_overtakes(stack: &Stack, select: &str, keys: &[&str]) -> String {
+    stack.js_string(&format!(
+        "(async () => {{ const f = document.querySelector({field}); f.focus(); {select}; \
+         const pressed = {keys}.map(k => new KeyboardEvent('keydown', \
+           {{ key: k, bubbles: true, cancelable: true }})); \
+         await new Promise(r => setTimeout(r, 30)); \
+         const other = document.querySelector(\"[data-tour='run-inspection']\"); \
+         other.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); \
+         other.focus(); \
+         const focus = []; \
+         for (const e of pressed) {{ document.activeElement.dispatchEvent(e); \
+           focus.push(document.activeElement === other); }} \
+         return f.value + '|' + focus.every(x => x); }})()",
+        field = js_str(FIELD),
+        keys = serde_json::to_string(keys).expect("the keys encode"),
+    ))
+}
+
+/// Found on the real desktop window: with 70 in the field, Backspace, Backspace and a quick press on
+/// Inspect left the 7 there and the pre-flight was made with it.
+#[test]
+fn a_key_pressed_before_the_press_on_inspect_still_reaches_the_field() {
+    const END: &str = "f.setSelectionRange(f.value.length, f.value.length)";
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    for (select, keys, left) in [
+        (END, &["Backspace", "Backspace"][..], ""),
+        ("f.select()", &["Delete"][..], ""),
+        (END, &["Backspace", "5"][..], "75"),
+        (END, &["ArrowLeft"][..], "70"),
+    ] {
+        stack.enter(FIELD, "70");
+        let after = keys_the_press_overtakes(&stack, select, keys);
+        assert_eq!(after, format!("{left}|true"), "{keys:?} on 70");
+        // The app holds the same text, and the button that was pressed keeps the focus.
+        stack.press_inspect();
+        let want: Option<f64> = left.parse().ok();
+        let sent = stack.app_server().screen.limits_sent_to(PLAN);
+        assert_eq!(sent.last(), Some(&want), "{keys:?} on 70: {sent:?}");
+    }
+    // A key pressed after it is the button's own.
+    stack.enter(FIELD, "70");
+    let shown = stack.js_string(&format!(
+        "(() => {{ const f = document.querySelector({}); f.focus(); \
+         const other = document.querySelector(\"[data-tour='run-inspection']\"); \
+         other.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); other.focus(); \
+         const until = performance.now() + 20; while (performance.now() < until) {{}} \
+         other.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Backspace', bubbles: true }})); \
+         return f.value; }})()",
+        js_str(FIELD)
+    ));
+    assert_eq!(shown, "70");
+    stack.assert_no_model_calls();
+}

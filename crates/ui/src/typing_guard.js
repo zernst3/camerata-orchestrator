@@ -98,6 +98,46 @@
   }
   document.addEventListener('keydown', function (e) { if (e.key === 'Enter') mark(); }, true);
   document.addEventListener('pointerdown', mark, true);
+
+  // The desktop window hands the page one key at a time and waits until the page is done with it. A
+  // press of the mouse doesn't wait, so on a busy page it overtakes the keys pressed before it: they
+  // arrive at the button that was pressed, and the text the person deleted is still in the field.
+  // Every event says when it happened, so such a key is given to the field it was meant for.
+  var left = null; // the field that had the focus at the last press outside it, and the time
+  document.addEventListener('pointerdown', function (e) {
+    var field = document.activeElement;
+    if (isTypedInto(field) && field !== e.target) left = { field: field, at: e.timeStamp };
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (!left || e.timeStamp >= left.at || e.target === left.field) return;
+    var field = left.field;
+    if (!field.isConnected || field.disabled || field.readOnly) return;
+    var act = editOf(e);
+    if (!act) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var pressed = document.activeElement;
+    field.focus({ preventScroll: true });
+    act(field);
+    if (pressed && pressed !== document.body) pressed.focus({ preventScroll: true });
+    else field.blur();
+  }, true);
+
+  // What a key does to the text of a field; nothing for a key that doesn't change it.
+  function editOf(e) {
+    var command = e.metaKey || e.ctrlKey;
+    if (command && !e.altKey && e.key.toLowerCase() === 'a') {
+      return function (field) { field.select(); };
+    }
+    if (command) return null;
+    // With Alt these delete a word on a Mac: not an edit to guess at.
+    if (e.altKey && (e.key === 'Backspace' || e.key === 'Delete')) return null;
+    if (e.key === 'Backspace') return function () { document.execCommand('delete'); };
+    if (e.key === 'Delete') return function () { document.execCommand('forwardDelete'); };
+    if (e.key.length === 1) return function () { document.execCommand('insertText', false, e.key); };
+    return null;
+  }
+
   // Nobody types in a field that has lost the focus: whatever the app writes there is its own.
   document.addEventListener('focusout', function (e) { typed.delete(e.target); }, true);
 

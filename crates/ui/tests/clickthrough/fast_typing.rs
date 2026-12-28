@@ -12,7 +12,7 @@ use super::support::{get_json, js_str, Seed, Stack};
 const REDRAW_LATE_MS: u32 = 120;
 const KEY_MS: u32 = 25;
 
-fn make_redraws_late(stack: &Stack) {
+pub fn make_redraws_late(stack: &Stack) {
     stack.js(&format!(
         "(() => {{ const i = window.interpreter; const run = i.run_from_bytes; \
          i.run_from_bytes = function (b) {{ \

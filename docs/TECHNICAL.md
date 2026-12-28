@@ -14368,6 +14368,11 @@ Any other write goes through, also one that empties the field after Enter or a p
 has lost the focus every write is the app's own (another row in the same field), also one with a text
 typed a moment ago. Click-through:
 `fast_typing.rs`, with every redraw 120 ms late.
+The desktop web view has a second gap: it hands the page one key at a time, and a press of the mouse
+overtakes the keys still waiting. A person who deleted the spend limit and pressed Inspect at once then
+had the last key arrive at the button, and the old number stayed in the field. An event carries the
+time it happened, so a key older than the last press outside a field is given to the field that had the
+focus then. Click-through: `spend_limit.rs`, with the events in that order.
 
 *Ordered draft saves.* The server replaces the whole draft blob on every save, so two saves in
 flight could land out of order and an older draft could undo a decision. The draft's auto-save now
