@@ -75,9 +75,10 @@ async fn a_resume_asks_only_for_the_part_that_failed() {
     // The part that failed was paid for too: its first conversation is named and covers nothing.
     assert_eq!(resumed[1].opened, [TWO[1]]);
     assert!(resumed[1].files.is_empty() && !resumed[1].finished);
+    // The limit counts both: the finished part and the attempt that failed.
     let used = meter.snapshot();
     assert!(
-        (used.resumed_cost_usd - 1.0).abs() < 1e-9,
+        (used.resumed_cost_usd - 2.0).abs() < 1e-9,
         "{}",
         used.resumed_cost_usd
     );
@@ -332,10 +333,10 @@ async fn a_discarded_look_between_the_parts_is_named_too() {
     }
 }
 
-/// A part that left its room twice is no reviewed part. Every attempt stays named, over as many
-/// starts of the run as it takes, and each is paid for once.
+/// A part that left its room twice is no reviewed part. Both attempts are named by the start that
+/// made them. Nothing of them is stored, so a resume begins the part anew.
 #[tokio::test]
-async fn attempts_that_came_to_nothing_stay_named_over_a_resume() {
+async fn attempts_that_came_to_nothing_are_named_by_the_start_that_made_them() {
     let project = Project::of_forty();
     let dir = tempfile::tempdir().unwrap();
     let ask = ask(&project, &dir);

@@ -120,3 +120,39 @@ fn the_finished_inspection_has_the_link_of_its_run() {
     report.run_id = None;
     assert_eq!(kept(&report).earlier, None);
 }
+
+/// "Run what remains": the run is opened again, and the inspection that the stop left and the one
+/// that the resume finishes both have the link.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_stopped_inspection_and_the_one_that_finishes_it_have_the_link() {
+    use crate::inspections::InspectionKind;
+    let state = tempfile::tempdir().expect("state");
+    let _guard = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let repo = tempfile::tempdir().expect("repo");
+    let store = crate::run_store::rule_snapshot::tests::new_run(repo.path(), None, None)
+        .expect("the run is created");
+    let run = store.run_id();
+    store.record_earlier(earlier("insp-1")).expect("recorded");
+    drop(store);
+
+    let data = tempfile::tempdir().expect("data");
+    let app = crate::AppState::from_data_dir(data.path());
+    let mut report = crate::tests::client_package::inspected("acme/api", Vec::new());
+    report.provenance.audited_refs = vec![crate::onboard::AuditedRef {
+        repo: "acme/api".to_string(),
+        ..Default::default()
+    }];
+    report.run_id = Some(run.clone());
+    app.set_stopped_scan("p", report.clone(), InspectionKind::Full);
+    drop(RunStore::open(&run).expect("the run opens again"));
+    app.record_inspection("p", &report, InspectionKind::Full);
+
+    let links: Vec<_> = app
+        .inspections
+        .list("p")
+        .into_iter()
+        .map(|entry| entry.earlier.map(|e| e.inspection.0))
+        .collect();
+    assert_eq!(links, [Some("insp-1".into()), Some("insp-1".into())]);
+}

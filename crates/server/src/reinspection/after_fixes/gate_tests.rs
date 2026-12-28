@@ -401,3 +401,26 @@ async fn many_problems_with_many_reasons_still_fit() {
     let text = squeezed(&pdf_pages(&report.pdf).join("\n"));
     assert!(text.contains(&squeezed("There are 2 more reasons.")));
 }
+
+/// A client may call a folder by a word that would be ours in a sentence. As a path of the
+/// inspection it is printed as it is; anywhere else the same word holds the report back.
+#[test]
+fn a_word_of_ours_in_a_path_of_the_client_is_no_hit() {
+    let path = "homework/hw (problem 3) solution.ts";
+    let case = Case::new()
+        .row(row("p1", Severity::High, RULE, (path, 10), "db.run(raw)"))
+        .edited(path, (10, 1, 10, 1))
+        .file(path, FileRead::InFull, "db.query(QUERY)")
+        .answer("p1", 0, Verdict::NoLongerPresent, "db.query(QUERY)");
+    let reviewed = confirmed(&case);
+    let paths = client_paths(&reviewed, &case.delivered);
+    let mut page = page(&reviewed);
+    assert!(page_text(&page).contains(path), "the path is on the page");
+    assert!(checked(&reviewed, &case.delivered, &page, &paths).is_ok());
+    page.remaining
+        .push("It is the same as (problem 4).".to_string());
+    let Err(refused) = checked(&reviewed, &case.delivered, &page, &paths) else {
+        panic!("our own word was let through")
+    };
+    assert!(checks(&refused).contains(&Check::Text), "{refused:?}");
+}

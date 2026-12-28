@@ -166,13 +166,14 @@ const KEYS: [&str; 3] = [
 /// The brief and the limits of the first part. Both runs below go through the same code, so a
 /// change there shows only against a fixed text. When a brief or a limit is changed on purpose,
 /// this changes with it.
-const FIRST_BRIEF: (usize, &str) = (3911, "cd89540727531d59");
+const FIRST_BRIEF: (usize, &str) = (4104, "358baa058b795b76");
 const FIRST_LIMITS: &str =
     "PieceLimits { max_turns: 60, max_turn_tokens: 32000, ceiling_usd: 13.3569695904 }";
 
 /// Everything the three calls are given, without and with the names of files no room shows. The
-/// values were taken on the branch this work starts from, which has no run over chosen files.
-const GIVEN: [&str; 2] = ["d3702786db57fe8b", "9e753d4d69c062ed"];
+/// values were taken on the state this work was joined with (1b01cc3aa), which has no run over
+/// chosen files.
+const GIVEN: [&str; 2] = ["74acd40642810310", "4f8465895edeeff4"];
 
 fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
