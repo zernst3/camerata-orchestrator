@@ -1275,8 +1275,21 @@ impl AppState {
         report: &crate::onboard::ScanReport,
         kind: crate::inspections::InspectionKind,
     ) -> Result<Option<crate::inspections::InspectionEntry>, std::io::Error> {
+        match self.sealed_entry(project_id, report, kind) {
+            Some(entry) => self.inspections.append(entry).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The entry `report` is stored as, or `None` when it is not a real inspection.
+    pub(crate) fn sealed_entry(
+        &self,
+        project_id: &str,
+        report: &crate::onboard::ScanReport,
+        kind: crate::inspections::InspectionKind,
+    ) -> Option<crate::inspections::InspectionEntry> {
         if report.gated || report.blocked || report.provenance.audited_refs.is_empty() {
-            return Ok(None);
+            return None;
         }
         // The stored report is the sealed artifact every export is built from, so it carries
         // only redacted text: sweep a CLONE (the caller's copy is left as handed in) before
@@ -1287,7 +1300,7 @@ impl AppState {
         // The rules the run kept, copied beside the inspection (#560): an imported run (#562)
         // keeps them the same way as an app scan.
         entry.rule_digest = self.keep_run_rule_snapshot(project_id, report.run_id.as_deref());
-        self.inspections.append(entry).map(Some)
+        Some(entry)
     }
 
     /// Remember Claude Code sessions that model calls made AFTER the inspection finished (the
@@ -4094,6 +4107,9 @@ pub(crate) async fn start_audit_job(
                 )
                 .await;
             }
+            // Every step had its turn, and what is left is to save. A stop that came before this
+            // point stopped the run; one that comes after it is too late and changes nothing.
+            let stopped = !body_jobs.close_to_stops(&body_jid);
             // The tool causes, the dependency rows and the Not reviewed rows (#937): the job's last
             // steps, in one function (`settle_for_the_app`).
             report.settle_for_the_app(corpus.as_ref(), &sources);
@@ -4164,6 +4180,12 @@ pub(crate) async fn start_audit_job(
             // scan was submitted (or no project was active at submission time).
             report.assign_site_keys();
             match (&project_id, &delta) {
+                // The person stopped it: saved, and never in the place of a finished inspection.
+                (Some(id), delta) if stopped => {
+                    let kind = delta.as_ref().map(DeltaRetest::kind).unwrap_or_default();
+                    scan_state.set_stopped_scan(id, report.clone(), kind);
+                }
+                (None, _) if stopped => {}
                 // A delta retest is recorded as its own kind of inspection, naming the
                 // inspection it was computed from and the two commits between.
                 (Some(id), Some(d)) => {
@@ -4176,15 +4198,7 @@ pub(crate) async fn start_audit_job(
                         .find(|e| e.id == d.base_inspection_id)
                         .map(|e| e.rules_fingerprint)
                         .unwrap_or_default();
-                    if let Some(entry) = scan_state.record_inspection(
-                        id,
-                        &report,
-                        crate::inspections::InspectionKind::DeltaRetest {
-                            base_inspection_id: d.base_inspection_id.clone(),
-                            from_sha: d.from_sha.clone(),
-                            to_sha: d.to_sha.clone(),
-                        },
-                    ) {
+                    if let Some(entry) = scan_state.record_inspection(id, &report, d.kind()) {
                         // Units created from findings learn which of their findings are gone.
                         crate::remediation::record_retest_evidence(
                             &scan_state.uow,
@@ -4201,14 +4215,7 @@ pub(crate) async fn start_audit_job(
                     // (when it has one for these repos) even if no screen is mounted to
                     // receive it: a run finished while the screen was closed must still be
                     // reopenable with "Continue where you left off".
-                    if let Some(stored) = state.get_last_scan(id) {
-                        state.draft.adopt_audit(
-                            id,
-                            &stored.repos,
-                            &stored.provenance.finished_at,
-                            || serde_json::to_value(&stored).unwrap_or(serde_json::Value::Null),
-                        );
-                    }
+                    scan_state.adopt_last_scan_into_draft(id);
                 }
                 // No project: only the project-agnostic fallback can hold it, and there is no
                 // project to key a persisted inspection to.
@@ -6556,6 +6563,9 @@ mod restart_spend_tests;
 
 #[cfg(test)]
 mod one_inspection_tests;
+
+#[cfg(test)]
+mod stopped_inspection_tests;
 
 #[cfg(test)]
 mod resume_batch_gate_tests;

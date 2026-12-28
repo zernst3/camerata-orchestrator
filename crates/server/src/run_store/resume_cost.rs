@@ -429,7 +429,9 @@ impl ResumeEstimate {
             ));
         }
         let figure = match self.kind() {
-            EstimateKind::Known => format!("up to ${:.2} ({})", self.usd, self.basis),
+            // An estimate, and no upper bound: the work can cost more. Nothing left is no estimate.
+            EstimateKind::Known if self.usd < NOTHING_USD => format!("$0.00 ({})", self.basis),
+            EstimateKind::Known => format!("about ${:.2} ({})", self.usd, self.basis),
             EstimateKind::NotKnown => format!(
                 "not known ({}; not priced: {})",
                 self.basis,
@@ -468,8 +470,8 @@ impl ResumeEstimate {
             "a spend limit counts it".to_string()
         } else {
             format!(
-                "${:.2} more went to calls that failed or whose replies were not kept; a spend \
-                 limit counts both",
+                "up to ${:.2} more went to calls that failed or whose replies were not kept; a \
+                 spend limit counts both",
                 self.not_kept_usd
             )
         };

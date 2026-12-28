@@ -2362,6 +2362,17 @@ pub(crate) struct DeltaRetest {
     pub importers_read: usize,
 }
 
+impl DeltaRetest {
+    /// The kind of inspection the retest is recorded as.
+    pub(crate) fn kind(&self) -> crate::inspections::InspectionKind {
+        crate::inspections::InspectionKind::DeltaRetest {
+            base_inspection_id: self.base_inspection_id.clone(),
+            from_sha: self.from_sha.clone(),
+            to_sha: self.to_sha.clone(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Issue 342: a run in both state folders reaches the scan screen with both locations, and

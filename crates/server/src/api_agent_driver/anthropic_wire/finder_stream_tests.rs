@@ -298,6 +298,22 @@ async fn a_tool_call_cut_off_at_the_token_limit_is_a_cut_off_reply() {
     }
 }
 
+/// The context window was full in the middle of a tool call: the same request would end the same
+/// way, so this is no damaged reply that is asked for again.
+#[tokio::test]
+async fn a_tool_call_cut_off_by_a_full_context_window_is_no_damaged_reply() {
+    for closed in [false, true] {
+        let message = fold(unfinished_tool_call(
+            closed,
+            "model_context_window_exceeded",
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("closed {closed}: {e:?}"));
+        assert_eq!(message["stop_reason"], "model_context_window_exceeded");
+        assert_eq!(message["content"][1]["input"], json!({}), "closed {closed}");
+    }
+}
+
 #[tokio::test]
 async fn an_unfinished_tool_call_of_a_reply_that_was_not_cut_off_still_fails_closed() {
     for closed in [false, true] {

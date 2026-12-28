@@ -25,7 +25,7 @@ use camerata_llm::failure::AttemptRecord;
 use camerata_llm::retry::{Attempt, Failure, RetryReason};
 use tokio::time::Instant;
 
-use super::{ApiPieceAgent, FinderWire};
+use super::{ApiPieceAgent, FinderControl, FinderWire};
 use crate::ai_audit::agent_finder::{Piece, PieceAgent, PieceLimits, Room};
 use crate::ai_audit::UsageMeter;
 use crate::api_agent_driver::{reply_from_stream, AnthropicPostError, ChunkError, FinderChunks};
@@ -530,7 +530,15 @@ async fn one_attempt(reply: Reply) -> (Failure, AttemptRecord) {
     let wire = Scripted::new(&jobs, &id, vec![Answer::Reply(reply)]);
     let agent =
         ApiPieceAgent::new(MODEL, "sk-test-not-a-real-key").with_wire(wire as Arc<dyn FinderWire>);
-    match agent.attempt(&json!({"model": MODEL}), false).await {
+    let control = FinderControl {
+        agent: &agent,
+        provider_wait: std::sync::Mutex::new(None),
+        unanswered: Mutex::default(),
+    };
+    match agent
+        .attempt(&control, &json!({"model": MODEL}), false)
+        .await
+    {
         Attempt::Retry {
             failure, record, ..
         } => (failure, record),

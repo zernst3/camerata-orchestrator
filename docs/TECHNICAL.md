@@ -214,12 +214,17 @@ When you run `cargo run -p camerata-ui`:
    A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`).
-   **An inspection is known by its data folder, its project and its id.** Job ids count from `job-1`
-   on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
+   **An inspection is known by its data folder, its project and its id.** A job id is
+   `job-<mark>-<number>`: the mark is new for every start of the server (`jobs/stop.rs`), so an old
+   window never acts on a job of a newer server. `AuditJob` holds the three, and
    `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
    folder and waits while the hold is set, and a job of another project under the same id counts as
    unknown, like one the server lost. `AuditJob::stop` names the project (`cancel?project_id=`), and the
-   server answers 409 and stops nothing when the id is another project's by now. `AuditJobs` is the window's list of the inspections it started.
+   server answers 409 and stops nothing when the id is another project's by now, when the server does not know the id and when the job was over
+   before the stop came (`Stopped`). A job closes to stops right before its report is saved, so a stop
+   either ends the run or leaves its result alone. A stopped run's part of a report never takes the
+   place of a finished inspection that is saved (`InspectionStore::append_stopped`): it stands beside
+   it in the list. A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
    It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
    `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
    (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
@@ -18094,14 +18099,13 @@ refused one-file piece is not run again, and the checkpoint cannot tell it from 
 is counted as still to run: the figure is then a little high, never low. The figure is
 reached in this order:
 
-1. No model work remains (every model part done, no call owed): "up to $0.00".
+1. No model work remains (every model part done, no call owed): "$0.00".
 2. The engine finder's run recorded its pre-flight estimate of the whole run: that estimate less
    everything already spent (the finder's pieces included), "projected at API prices from the run's
    own pre-flight estimate". A part that failed counts as left to do, as one that never started does.
    This is the figure `--plan-only` prints for those stages.
 3. Otherwise part by part: calls owed again at the average of the stored ones whose cost is known (a
-   stored reply that cannot be priced is left out of the average, not counted in it as $0, so "up
-   to" stays an upper bound of the priced replies), and the agent finder's
+   stored reply that cannot be priced is left out of the average, not counted in it as $0), and the agent finder's
    pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):

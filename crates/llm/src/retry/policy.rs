@@ -108,6 +108,12 @@ impl RetryReason {
         )
     }
 
+    /// True for a reply that began and is of no use: it stalled or cannot be read. The provider may
+    /// have billed it, so it has a schedule and a count of its own.
+    fn is_about_a_reply(self) -> bool {
+        matches!(self, Self::StreamStall | Self::UnreadableReply)
+    }
+
     /// True for a rate limit or an overload: what a policy with a [`WaitOut`] waits out.
     fn is_waited_out(self) -> bool {
         matches!(self, Self::HttpStatus(429)) || self.is_overloaded()
@@ -212,10 +218,7 @@ impl RetryPolicy {
 
     /// The counted schedule for this kind of failure.
     pub(crate) fn schedule_for(&self, reason: RetryReason) -> &'static [u64] {
-        if matches!(
-            reason,
-            RetryReason::StreamStall | RetryReason::UnreadableReply
-        ) {
+        if reason.is_about_a_reply() {
             self.stream_stall
         } else if reason.is_overloaded() {
             self.overloaded
@@ -249,7 +252,8 @@ impl RetryPolicy {
             return Ok(d);
         }
         let schedule = self.schedule_for(failure.reason);
-        if let Some(&secs) = schedule.get(state.counted as usize) {
+        let taken = state.taken(failure.reason);
+        if let Some(&secs) = schedule.get(*taken as usize) {
             let mut d = match failure.retry_after {
                 Some(d) => self.spread_up(d.min(self.max_retry_after), random),
                 None => self.jittered(Duration::from_secs(secs), random),
@@ -265,7 +269,7 @@ impl RetryPolicy {
                     d = d.min(remaining);
                 }
             }
-            state.counted += 1;
+            *state.taken(failure.reason) += 1;
             state.waited += d;
             return Ok(d);
         }
@@ -315,12 +319,28 @@ fn is_paced(reason: RetryReason, retry_after: Option<Duration>) -> bool {
 /// What one call has waited so far.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RetryState {
-    /// Steps of the counted schedule taken (a waited-out failure takes none).
+    /// Steps of the counted schedule taken (a waited-out failure takes none, and neither does a
+    /// reply counted in `replies`).
     pub counted: u32,
+    /// Repeats made because a reply stalled or could not be read. Counted apart from `counted`:
+    /// lost connections before it must not use up the one repeat of a damaged reply, and a damaged
+    /// reply must not use up a wait for the network.
+    pub replies: u32,
     /// Steps of the long network wait taken.
     pub network_steps: usize,
     /// Every wait made, summed.
     pub waited: Duration,
+}
+
+impl RetryState {
+    /// How many steps of `reason`'s schedule the call has taken.
+    fn taken(&mut self, reason: RetryReason) -> &mut u32 {
+        if reason.is_about_a_reply() {
+            &mut self.replies
+        } else {
+            &mut self.counted
+        }
+    }
 }
 
 /// One failed attempt, as the policy reads it.

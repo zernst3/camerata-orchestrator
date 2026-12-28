@@ -125,6 +125,20 @@ pub fn suggested_limit_usd(projected: Option<f64>, minimum: Option<f64>) -> Opti
     ))
 }
 
+/// What a limit the check accepts and that is under the suggested one means. The projection is an
+/// estimate: the first part that costs more than expected takes the run over a limit that only just
+/// covers it, and the run then pauses right after its start.
+pub(super) fn little_room(limit: f64, suggested: f64) -> Option<String> {
+    (limit < suggested).then(|| {
+        format!(
+            "WARNING: the spend limit of ${limit:.2} is accepted but leaves little room. The \
+             projected cost is an estimate and the run can cost more. It then pauses before it \
+             goes over the limit, which can be soon after the start. What is finished by then is \
+             kept. The suggested limit is ${suggested:.2}."
+        )
+    })
+}
+
 /// Why no limit is suggested, when the models the run will use include one with no list price:
 /// what its calls cost cannot be counted, so no limit can be enforced and a limit typed in is
 /// refused. The text is the clause that follows "none, because" (the plan text and the panel

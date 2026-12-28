@@ -251,7 +251,7 @@ fn assert_one_new_figure(places: &Places, qualifier: &str) {
         places.resume_plan
     );
     let plan_words = if qualifier == "about" {
-        "up to"
+        "about"
     } else {
         "at least"
     };
@@ -317,7 +317,7 @@ async fn every_place_shows_one_figure_for_one_run() {
     assert!(
         resumed
             .resume_plan
-            .contains(&format!("up to ${:.2}", resumed.saved_offer_usd)),
+            .contains(&format!("about ${:.2}", resumed.saved_offer_usd)),
         "{}",
         resumed.resume_plan
     );

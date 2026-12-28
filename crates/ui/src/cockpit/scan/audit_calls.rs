@@ -1101,7 +1101,7 @@ pub(in crate::cockpit) async fn audit_job_start(
         .post(format!("{}/api/onboard/audit/start", crate::bff_base()))
         .query(&[("project_id", project)])
         .json(&body);
-    let resp = crate::server_line::sent(folder, request).await?;
+    let resp = start_sent(folder, request).await?;
     let answer: serde_json::Value = resp.json().await.unwrap_or_default();
     match answer["job_id"].as_str() {
         Some(id) => Ok(id.to_string()),
@@ -1184,12 +1184,8 @@ pub(in crate::cockpit) async fn resume_start_at(
     run_id: &str,
     limit: Option<f64>,
 ) -> Result<String, NotStarted> {
-    let resp = crate::server_line::sent(
-        folder,
-        reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit)),
-    )
-    .await
-    .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let request = reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit));
+    let resp = start_sent(folder, request).await?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {

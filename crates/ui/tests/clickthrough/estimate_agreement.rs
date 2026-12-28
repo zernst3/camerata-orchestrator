@@ -171,7 +171,7 @@ fn every_screen_shows_the_preflight_number_for_one_project() {
         "estimated cost of the remaining work:",
     );
     let plan = stack.text(".scan-resume-plan-text");
-    let remaining = figure(&plan, "estimated cost of the remaining work: up to $");
+    let remaining = figure(&plan, "estimated cost of the remaining work: about $");
 
     // The Inspection screen's estimate, over the saved draft.
     save_the_draft(&stack);

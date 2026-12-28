@@ -10,7 +10,7 @@ use super::*;
 /// so the two can never disagree about what a response means.
 ///
 /// `text` concatenates the content's text blocks; cost is computed from usage times the model's
-/// list price (the API reports no dollar figure); `truncated` is `stop_reason == "max_tokens"`.
+/// list price (the API reports no dollar figure); `truncated` is [`is_cut_off`].
 pub(super) fn messages_response(
     msg: &serde_json::Value,
     model: &str,
@@ -52,8 +52,18 @@ pub(super) fn messages_response(
         cache_read_input_tokens: cache_read,
         cache_creation_input_tokens: cache_creation,
         or_cache_discount: None,
-        truncated: msg["stop_reason"].as_str() == Some("max_tokens"),
+        truncated: is_cut_off(msg["stop_reason"].as_str()),
     }
+}
+
+/// The stop reason of a reply that ended because the model's context window was full, before the
+/// request's own output limit.
+pub const WINDOW_FULL_STOP: &str = "model_context_window_exceeded";
+
+/// Whether a reply with this stop reason ends in the middle: at the output limit, or because the
+/// context window was full. Its text is a part of an answer, never a malformed one.
+fn is_cut_off(stop_reason: Option<&str>) -> bool {
+    matches!(stop_reason, Some("max_tokens" | WINDOW_FULL_STOP))
 }
 
 /// The shared `reqwest::Client` for every Anthropic API call (`complete_api` + the

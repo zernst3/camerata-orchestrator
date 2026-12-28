@@ -186,7 +186,7 @@ fn a_run_that_stored_nothing_is_priced_from_its_own_preflight_estimate() {
     assert!(estimate.not_priced.is_empty(), "{estimate:?}");
     let text = estimate.render();
     let line = estimate_line(&text);
-    assert!(line.contains("up to $10.00"), "{text}");
+    assert!(line.contains("about $10.00"), "{text}");
     assert!(line.contains("projected at API prices"), "{text}");
     assert!(!text.contains('\u{2014}'), "{text}");
 }
@@ -222,7 +222,7 @@ fn a_resume_with_only_the_export_left_is_priced_at_nothing() {
     assert_eq!(estimate.calls_to_send_again, 0, "the scan finished");
     assert!(estimate.not_priced.is_empty(), "{estimate:?}");
     assert!(
-        estimate_line(&estimate.render()).contains("up to $0.00"),
+        estimate_line(&estimate.render()).contains("work: $0.00"),
         "{}",
         estimate.render()
     );
@@ -610,7 +610,7 @@ fn an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan() {
     );
     let text = estimate.render();
     let line = estimate_line(&text);
-    assert!(line.contains("up to $2.90"), "{text}");
+    assert!(line.contains("about $2.90"), "{text}");
     assert!(!line.contains("at least"), "{text}");
     assert!(
         line.contains("acme/api: fix text and group review at $0.80, projected at API prices by the pre-flight"),
@@ -651,7 +651,7 @@ fn a_partly_finished_agent_finder_run_prices_only_the_stages_left() {
     assert!(estimate.not_priced.is_empty(), "{estimate:?}");
     assert!((estimate.usd - 0.2).abs() < 1e-9, "{estimate:?}");
     let text = estimate.render();
-    assert!(estimate_line(&text).contains("up to $0.20"), "{text}");
+    assert!(estimate_line(&text).contains("about $0.20"), "{text}");
     assert!(
         !text.contains("not in this figure"),
         "the finder is done, so the judge and the duplicate check have run: {text}"
@@ -770,7 +770,7 @@ fn resume_scales_later_stages_by_problems_found() {
         "the basis names the problems found and assumed: {}",
         estimate.basis
     );
-    assert!(estimate_line(&estimate.render()).contains("up to $0.40"));
+    assert!(estimate_line(&estimate.render()).contains("about $0.40"));
 }
 
 /// #1104: when the finder finds more problems than the pre-flight assumed, the resume scales the
@@ -799,7 +799,7 @@ fn resume_with_more_problems_than_assumed_never_under_counts() {
         "more problems than assumed scales the later stages up: {estimate:?}"
     );
     assert!(estimate.usd > 0.8, "{estimate:?}");
-    assert!(estimate_line(&estimate.render()).contains("up to $1.60"));
+    assert!(estimate_line(&estimate.render()).contains("about $1.60"));
 }
 
 /// #1104, fail closed: a stored finder piece written before the problem count was recorded does
@@ -1527,7 +1527,8 @@ fn a_resume_counts_what_a_failed_piece_cost_against_the_limit() {
     assert!((counted - 3.5).abs() < 1e-6, "{counted}");
     let text = estimate_of(&store).render();
     assert!(
-        text.contains("the stored calls cost $1.50") && text.contains("$2.00 more went to calls"),
+        text.contains("the stored calls cost $1.50")
+            && text.contains("up to $2.00 more went to calls"),
         "{text}"
     );
 
