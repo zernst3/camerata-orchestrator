@@ -17327,9 +17327,9 @@ later crash reopening find places by it (ruling Q6). `check_slugs::<S, O>()` fai
 `SlugProblem` when a slug is not kebab-case, two places share one, a slug does not round-trip or
 the main screen is not listed. Each console's tests call it once.
 
-**State.** `ConsoleNav<S, O>` holds the screen showing, the overlay open over it (at most one) and
-two return targets: where focus goes on the main screen when the sub-screen closes, and where it
-goes on the screen when the overlay closes. A `FocusTarget` is the stable id of the item, tile or
+**State.** `ConsoleNav<S, O>` holds the screen showing, the overlays opened from one another over it
+(only the last one shows) and the return targets: where focus goes on the main screen when the
+sub-screen closes, and where it goes when each overlay closes. A `FocusTarget` is the stable id of the item, tile or
 control the user left from; the core treats it as opaque. The fields are private, so only a
 transition changes the state. The adapter keeps one `ConsoleNav` per console in a shared session
 context, never in a hidden mounted screen (ruling Q5).
@@ -17339,32 +17339,57 @@ and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-T
 
 | Call | What it does | Focus returned |
 |---|---|---|
-| `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers the tile under an open overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlay. | the overlay's tile when one closed, the main screen's place for Back |
-| `open_overlay(o, from)` | Opens `o` over the screen. A second overlay replaces the first and focus still returns to the first one's tile. | none |
-| `close_overlay()` | Closes the overlay; nothing when none is open. | what opened it |
-| `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen (ruling Q8). | the tile or menu item left from |
+| `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers what opened the first overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlays. | what opened the first overlay when one closed, the main screen's place for Back |
+| `show_another(row)` | Another item on the sub-screen showing, such as a second earlier inspection. Closes the overlays, and Back then lands on `row`. Nothing on the main screen. | none |
+| `open_overlay(o, from)` | Opens `o` over the screen. One opened from another takes its place. Opening one that is open already goes back to it. | none |
+| `close_overlay()` | Closes the overlay showing and brings back the one it was opened from; nothing when none is open. | what opened it |
+| `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen: the level above is `AppNav`'s. | the tile or menu item left from |
 
 `breadcrumb()` is the main screen, then the sub-screen when one shows; an overlay is not a level.
-`key_legend()` lists the menu keys on the main screen, `Esc Back` on a sub-screen and `Esc Close`
-over an overlay. Esc is listed only where it does something.
+`key_legend()` lists the menu keys and `Esc Back` on the main screen, `Esc Back` on a sub-screen and
+`Esc Close` over an overlay.
 
-**The Esc ladder.** `esc_step(&Layers)` decides what one press closes, from what is open above the
-navigation (`Layers`: where text focus is, the code viewer, the stacked view, the palette, a
-prompt and the walkthrough) and from the navigation itself. Innermost first:
+**The Esc ladder.** `esc_step(&Layers)` decides what one press closes. `Layers` holds where text
+focus is and `open`: every open layer (overlay, code viewer, stacked view, palette, prompt, any other
+window, walkthrough) in the order it was opened. In this order:
 
-1. A text field that keeps Esc (`TextFocus::KeepsEsc`, a search or name box) keeps it: `Ignore`.
-   A field that already uses Esc to cancel its holder (`TextFocus::PassesEsc`, the reason
-   prompt's text, the viewer's go-to-line box) lets the ladder go on.
-2. The code viewer, then the stacked view, then the command palette.
-3. A reason prompt, correction form or modal.
-4. The walkthrough (ruling Q8: Esc during the walkthrough exits it, on any screen).
-5. The overlay, then the sub-screen (`Back`).
-6. The main screen with nothing open: `Ignore`.
+1. A text field that has a use for Esc (`TextFocus::KeepsEsc`, a name box, a search box with text in
+   it) keeps it: `Ignore`. The others (`TextFocus::PassesEsc`, the reason prompt's text, the viewer's
+   go-to-line box, an empty search box) let the ladder go on. `TextFocus::search_box(text)` tells the
+   two apart.
+2. The layer opened last: `Close(layer)`, or `CloseOverlay` for an overlay. So a reason typed in the
+   code viewer closes before the viewer, and an overlay opened over a prompt closes before the
+   prompt. The one exception is the walkthrough, which exits before the overlay it stands over
+   (ruling Q8).
+3. The sub-screen (`Back`), then the main screen up to the project menu (`UpToMenu`), then the menu
+   or a screen of the home up to Projects (`UpToProjects`). On Projects: `Ignore`.
 
-The adapter performs the step: it closes its own layer for the first five kinds and calls
-`back()` for `CloseOverlay` and `Back`. Because `Back` is answered only when nothing above the
-screen is open, Esc never leaves a screen from under a prompt, the palette, the viewer, the stack
-or the walkthrough.
+A prompt is a layer only while it is on the screen: `Layer::prompt(on_screen)` answers none for one
+whose table is not drawn. Nothing asks before a place is left. The text of a prompt is kept above the
+page, by its place in the code, and is there when the person comes back (owner's decision of 2026-12-26).
+
+The adapter performs the step: it closes the last layer of the kind named, calls `back()` for
+`CloseOverlay` and `Back` and `AppNav::up()` for the two that go up. Because a step that leaves a
+place is answered only when nothing is open over it, a window that is not in `open` would lose the
+page under it: every new window has to be a `Layer`.
+
+**The levels above a console.** `AppNav` (`crates/ui-core/src/app_nav.rs`) holds where the person
+is: Projects, a screen of the home, a project's menu or one of its consoles. `up()` goes one level
+up, `up_to(level)` follows the breadcrumb, and both answer what gets the focus there (`Landing`: the
+project's card or the menu entry that was left). `breadcrumb(name, below)` gives
+`Projects / name / console` and the step below it, each part with what a press does (`CrumbPress`):
+up to a level, or to the console's main screen, which is `ConsoleNav::open_screen`. `saved()` is written down at every move and
+`reopen()` opens it after a crash; Exit writes `SavedPlace::after_exit()`, so the next start is on
+Projects. A project that is gone opens Projects and a console that is off or closed opens the menu.
+`open_entry(entry, menu)` refuses an entry that is closed or not listed, whoever asks for it.
+`project_menu` gives the entries of the menu and why one is closed. Nothing is closed while the
+folders are still being checked, and a folder that is not linked closes only the Inspection of a
+project that has neither an inspection nor a run (`MenuFacts::has_inspection`): the rest can be read
+without it, and each console holds the actions that need it. `inspection_strip` gives the words
+of the strip, the run chip and the notice line. Status, Cost and Start speak of the `Run`, Export of
+the `Results`: the latest inspection with a report, which a second run without one does not hide. `Run::from_server` makes the `Run` from the server's
+state, for the strip and the list of inspections alike. A run cut off by a crash is `Stopped`, like
+one the person stopped, and offers "Run what remains" unless `resume_holds` names what is missing. No component uses them yet.
 
 **The menu cursor.** `MenuCursor` is the focused item of a screen's menu, given as one `enabled`
 flag per item. `press(MenuKey, &enabled)` answers `Move(cursor)`, `Open(index)` or `Nothing`. Up
@@ -17372,16 +17397,19 @@ and Down skip disabled items and stop at the ends (no wrap); Home and End go to 
 enabled items; Enter opens only an enabled item. `MenuCursor::on(index, &enabled)` puts focus back
 on the item the user left from, or the nearest enabled one when it is gone or disabled.
 
-**Inspection.** The first user: `InspectionScreen` (`inspection`, `review-findings`,
-`client-package`, `saved-inspections`, `schedule`, `choose-rules` interim) and
-`InspectionOverlay` (`inspection-settings`, `project-settings`), with `InspectionNav` the state.
+**Inspection.** The first user: `InspectionScreen` (`inspection`, `earlier-inspection`, `schedule`
+and, until the list is a view of the one table, `saved-inspections`) and `InspectionOverlay`
+(`run-status`, `run-cost`, `start`, `client-package`, `inspection-settings`, `notices`), with
+`InspectionNav` the state. `the_places_match_the_map` reads the Inspection table of
+`docs/NAVIGATION_MAP.md`, so the map and the code cannot disagree.
 
 Tests: `crates/ui-core/src/console_nav/tests.rs` (every transition, Back from every screen and
 overlay, focus return, breadcrumb, legend, slugs and a broken console that `check_slugs`
-refuses), `tests_esc.rs` (the ladder from every screen and overlay under all 32 combinations of
-open layers, each text focus and a press-by-press walk down the whole ladder) and
+refuses), `tests_esc.rs` (the ladder from every screen and overlay with up to three open layers in
+every order, each text focus and a press-by-press walk out) and
 `tests_menu.rs` (each key, disabled items and every menu of up to six items). Run
-`cargo test -p camerata-ui-core console_nav`.
+`cargo test -p camerata-ui-core console_nav`. `app_nav`, `project_menu` and `inspection_strip` have
+their tests beside them.
 
 ---
 

@@ -9,6 +9,7 @@
 
 pub mod add_by_address;
 pub mod adopt;
+pub mod app_nav;
 pub mod backend;
 pub mod chat_router;
 pub mod console_nav;
@@ -32,6 +33,7 @@ pub mod held_tree;
 pub mod help;
 pub mod inspection_history;
 pub mod inspection_settings;
+pub mod inspection_strip;
 pub mod inspection_views;
 pub mod latest_read;
 pub mod lenient;
@@ -44,6 +46,7 @@ pub mod patterns;
 pub mod product_export;
 pub mod progress;
 pub mod project_inspection;
+pub mod project_menu;
 pub mod propose_failure;
 pub mod provider_safety;
 pub mod queue;
