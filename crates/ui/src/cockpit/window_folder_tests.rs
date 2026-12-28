@@ -410,7 +410,10 @@ async fn results_opened_while_the_server_is_away_never_replace_the_saved_draft()
     let mut screen = Mounted::mount_app(results);
     let html = screen.until("the reason", |html| html.contains(SAYS)).await;
     assert!(html.contains("Nothing is saved until it is read"), "{html}");
-    assert!(!html.contains("Start over"), "nothing to work on: {html}");
+    assert!(
+        !html.contains("Set up a new inspection"),
+        "nothing to work on: {html}"
+    );
     drop(gone);
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     shows_and_saves_the_stored_review(&mut screen, &server).await;
@@ -479,7 +482,10 @@ async fn a_running_inspection_can_be_stopped_while_the_draft_cannot_be_read() {
             })
             .await;
         assert_eq!(html.matches("Stop inspection").count(), 1, "{html}");
-        assert!(!html.contains("Start over"), "nothing to work on: {html}");
+        assert!(
+            !html.contains("Set up a new inspection"),
+            "nothing to work on: {html}"
+        );
         screen.click("stop-inspection");
         let stop = "POST /api/onboard/audit/job/job-1/cancel";
         asked_for(&mut screen, &server, stop).await;

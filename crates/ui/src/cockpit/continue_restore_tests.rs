@@ -249,7 +249,7 @@ async fn opening_a_project_whose_draft_cannot_be_read_says_so_and_does_not_prete
     );
 }
 
-/// **Start over** in the prompt enters the project only when its draft was cleared.
+/// **Set up a new inspection** in the prompt enters the project only when its draft was cleared.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn start_over_stays_on_the_prompt_until_the_draft_is_cleared() {
@@ -374,11 +374,11 @@ async fn a_project_with_an_inspection_says_so_and_start_over_asks_once_more() {
         dialog.contains("This project has an inspection"),
         "{dialog}"
     );
-    // What Start over throws away, and what it leaves.
+    // What Set up a new inspection throws away, and what it leaves.
     for part in [
         "the rules you ticked",
         "your own rules that are not saved yet",
-        "saved inspections and your decisions stay",
+        "Your earlier inspections and decisions are kept.",
     ] {
         assert!(dialog.contains(part), "{part}: {dialog}");
     }
@@ -393,7 +393,7 @@ async fn a_project_with_an_inspection_says_so_and_start_over_asks_once_more() {
     };
     assert!(!cleared().await, "one press clears nothing");
     let text = visible_text(&dioxus_ssr::render(&vdom));
-    assert!(text.contains("Confirm: clear and start over"), "{text}");
+    assert!(text.contains("Confirm: set up a new inspection"), "{text}");
     w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 300).await;
     assert!(cleared().await, "the second press does");

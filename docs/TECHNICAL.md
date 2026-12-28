@@ -185,7 +185,7 @@ When you run `cargo run -p camerata-ui`:
    launch it stays, and `BuildGuard` shows the mismatch screen. `Line::holds` is set
    from the look that finds the server gone, or the first request that does not reach it, until a
    look finds a server of the app's build and folders. While it is set the decision queue and the
-   draft save send nothing, and **Start over** clears nothing and says so.
+   draft save send nothing, and **Set up a new inspection** clears nothing and says so.
    **Each write names its data folder.** The look is every two seconds, and project ids count from
    `proj-1` in every folder, so neither the hold nor the project's id keeps a draft out of another
    folder. `data_folder_id` keeps a random id in the folder (`folder-id`; a folder without one gets
@@ -255,7 +255,7 @@ When you run `cargo run -p camerata-ui`:
    for the status (`poll_job`) belongs to it and not to the results screen, so a run is followed while
    the reviewer is on another screen of the project or on the Projects home, and the results screen
    shows the run at once when it comes back. The screen is still taken down when it is left; only the
-   session stays. **Propose rules** with no results on the screen, **Start over** and an import over the
+   session stays. **Propose rules** with no results on the screen, **Set up a new inspection** and an import over the
    project begin a new session (`KeptAbovePage::start_anew`). `Sessions<T>` is the one way to keep something per
    project; `use_kept` gives a component that is mounted alone, in a test, a session of its own.
    Tests: `run_session_tests.rs` and `job_of_project_tests.rs`.
@@ -10377,7 +10377,7 @@ inspections that hold a live decision, so a write whose links are older than the
 made (`decided_meanwhile`) and the route links again, up to eight times.
 
 **A decision that cannot be saved stays.** The queues live above the open project (`DecisionDesks`
-in `CockpitShell`), so they outlast a look at the projects and **Start over**, which clears the saved
+in `CockpitShell`), so they outlast a look at the projects and **Set up a new inspection**, which clears the saved
 draft. All writes of the review go through one queue
 (`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
 `decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every

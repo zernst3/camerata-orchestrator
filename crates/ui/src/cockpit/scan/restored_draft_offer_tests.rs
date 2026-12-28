@@ -268,7 +268,7 @@ async fn a_run_that_lists_as_live_is_offered_once_it_lists_as_interrupted() {
 
 /// The server crashes under a running inspection and the app, which stays open, starts another:
 /// the new server does not know the job and lists the run as interrupted. The way to go on is then
-/// on the same screen, over the open rules, with no restart and no **Start over**.
+/// on the same screen, over the open rules, with no restart and no **Set up a new inspection**.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_server_that_came_back_without_the_job_brings_the_offer_to_the_open_screen() {

@@ -204,7 +204,7 @@ going on:
 
 **When the server stops while the app is open.** Keep the window open: what you decided and the
 server has not stored is only kept there, and it is sent when a server answers again. While no
-server of this app is there, the screen sends nothing, and **Start over** clears nothing and says so.
+server of this app is there, the screen sends nothing, and **Set up a new inspection** clears nothing and says so.
 Drafts, decisions and the review name the data folder of the window. So do **Reset onboarding**,
 **Remove from list**, **Complete onboarding**, opening and importing a project, and everything that
 deletes or replaces something, stops a run or starts paid work, **Rescan changes** included. A server
@@ -462,14 +462,16 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   inspection. It names the one that runs now, else the newest complete one, else the newest one that
   saved findings.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
-  that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
-  When the project's inspection is complete, Continue opens the page at the review table.
-  Start over throws away the unfinished draft: the rules you ticked, the option you chose for a rule,
-  your own rules that are not saved yet (a rule of your own is saved when you complete the
-  onboarding) and the time the review timer counted. Saved inspections and your decisions stay, also a
-  decision that the server refused or did not answer. The exception is one that could not be saved before
-  Camerata was last closed: only the draft has it, so continue first to keep it. The button stands apart from the other one and asks once more (**Confirm:
-  clear and start over**). While an inspection runs the dialog is called **An inspection is running**
+  that was not finished, a dialog asks whether to **Continue where you left off** or
+  **Set up a new inspection**. When the project's inspection is complete, Continue opens the page at
+  the review table.
+  Set up a new inspection throws away the unfinished draft: the rules you ticked, the option you chose
+  for a rule, your own rules that are not saved yet (a rule of your own is saved when you complete the
+  onboarding) and the time the review timer counted. Your earlier inspections and decisions are kept,
+  also a decision that the server refused or did not answer. The exception is one that could not be
+  saved before Camerata was last closed: only the draft has it, so continue first to keep it. The
+  button stands apart from the other one and asks once more (**Confirm: set up a new inspection**).
+  The results screen has the same button at the bottom, with the same second press. While an inspection runs the dialog is called **An inspection is running**
   and still names an earlier one that can be opened. It is called **This project has an inspection**
   when one can be opened, and **Onboarding in progress** otherwise.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
@@ -6741,7 +6743,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Projects home | **Create & open**, project name field | 1 |
 | Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
-| Projects home | "Onboarding in progress", "This project has an inspection" or "An inspection is running": **Continue where you left off**, **Start over** (**Confirm: clear and start over**) | 1, 3 |
+| Projects home | "Onboarding in progress", "This project has an inspection" or "An inspection is running": **Continue where you left off**, **Set up a new inspection** (**Confirm: set up a new inspection**) | 1, 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
 | Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
 | Nav row | Usage meter (click to expand), rate-limit badge | 16 |

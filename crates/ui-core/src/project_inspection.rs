@@ -77,14 +77,23 @@ pub struct DraftDialog {
     pub stand: &'static str,
 }
 
-/// What **Start over** throws away and what it does not touch, in the dialog. A decision that waits
-/// for the server outlives it in the open app. After a restart only the draft has it, until the
-/// results are opened.
-pub const START_OVER: &str = "Continue where you left off, or start over. Starting over removes \
-    the rules you ticked, the option you chose for a rule, your own rules that are not saved yet \
-    and the time the review timer counted. Your saved inspections and your decisions stay, with one \
-    exception: a decision that could not be saved before Camerata was last closed is only in this \
-    draft. To keep it, continue first.";
+/// The button that throws the unfinished draft away, in the dialog over an opened project and on the
+/// results screen. It was called "Start over", which read as if everything went.
+pub const SET_UP_ANEW: &str = "Set up a new inspection";
+/// The same button after the first press.
+pub const SET_UP_ANEW_CONFIRM: &str = "Confirm: set up a new inspection";
+/// What the button leaves, beside it on the results screen and in [`START_OVER`].
+pub const EARLIER_ARE_KEPT: &str = "Your earlier inspections and decisions are kept.";
+
+/// What **Set up a new inspection** throws away and what it does not touch, in the dialog. A decision
+/// that waits for the server outlives it in the open app. After a restart only the draft has it,
+/// until the results are opened.
+pub const START_OVER: &str =
+    "Continue where you left off, or set up a new inspection. Your earlier \
+    inspections and decisions are kept. A new inspection starts without the rules you ticked, the \
+    option you chose for a rule, your own rules that are not saved yet and the time the review \
+    timer counted. One decision can go with them: one that could not be saved before Camerata was \
+    last closed is only in this draft. To keep it, continue first.";
 
 impl DraftDialog {
     /// The dialog for a project with these inspections (`None`: they could not be read). A running
@@ -195,11 +204,12 @@ mod tests {
             "option you chose for a rule",
             "own rules that are not saved yet",
             "review timer",
-            "saved inspections and your decisions stay",
+            EARLIER_ARE_KEPT,
             "could not be saved before Camerata was last closed",
         ] {
             assert!(START_OVER.contains(part), "{part}: {START_OVER}");
         }
+        assert!(START_OVER.contains("or set up a new inspection"));
         // One that the server refused in the open app is kept.
         assert!(!START_OVER.contains("decisions that could not be saved yet"));
         assert!(!START_OVER.contains('\u{2014}') && !START_OVER.contains("  "));

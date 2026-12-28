@@ -112,10 +112,10 @@ fn the_search_over_the_saved_inspections_shows_its_whole_hint_in_a_small_window(
     };
     let before = stack.mark();
     stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
-    stack.click(".onboard-leave-actions button", "Start over");
+    stack.click(".onboard-leave-actions button", "Set up a new inspection");
     stack.click(
         ".onboard-leave-actions button",
-        "Confirm: clear and start over",
+        "Confirm: set up a new inspection",
     );
     stack.wait_for_screen(&landing);
     stack.settle(before, landing.boot_reads);

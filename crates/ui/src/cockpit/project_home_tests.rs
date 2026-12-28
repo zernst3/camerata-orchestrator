@@ -518,7 +518,7 @@ async fn the_draft_dialog_never_shows_an_older_state() {
     for _ in 0..60 {
         pump(&mut vdom, &mut w, 50).await;
         let html = dioxus_ssr::render(&vdom);
-        if html.contains("Start over") {
+        if html.contains("Set up a new inspection") {
             assert!(html.contains("An inspection is running"), "{html}");
             assert!(html.contains("the option you chose for a rule"), "{html}");
             said = html;

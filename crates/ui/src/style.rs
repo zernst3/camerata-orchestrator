@@ -2026,7 +2026,7 @@ html, body {
 .pg-card-actions .btn-run { margin-bottom: 0; padding: 8px 16px; }
 /* Secondary button that MATCHES .btn-run's geometry (same padding/font/radius) so a
    primary + secondary pair in a modal/action row are balanced, not mismatched sizes.
-   `.danger` tints the hover red for destructive actions (e.g. Start over). */
+   `.danger` tints the hover red for destructive actions (e.g. Set up a new inspection). */
 .btn-secondary {
   border: 1px solid var(--line); background: var(--surface); color: var(--ink);
   font-size: 13px; font-weight: 700; padding: 9px 16px; border-radius: 8px;
@@ -2640,7 +2640,8 @@ html, body {
   margin: 12px 0 4px;
 }
 .onboard-actionbar-spacer { flex: 1 1 auto; }
-/* Drop btn-run's standalone bottom margin so "Complete onboarding" lines up with "Start over". */
+.onboard-anew-hint { font-size: 11.5px; color: var(--ink-soft); }
+/* Drop btn-run's standalone bottom margin so "Complete onboarding" lines up with "Set up a new inspection". */
 .onboard-actionbar .btn-run { margin-bottom: 0; }
 .onboard-saved {
   font-size: 12px; font-weight: 600; color: #2f8f5b;

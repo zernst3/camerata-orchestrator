@@ -85,7 +85,7 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
         "{words}"
     );
 
-    // Opening it offers the way on, and Start over apart from it, with a second press before
+    // Opening it offers the way on, and Set up a new inspection apart from it, with a second press before
     // anything is thrown away.
     stack.click_in(".pg-card", NAME, "[data-test='open-project']");
     stack.wait_text(".rule-modal-head", "This project has an inspection");
@@ -95,7 +95,7 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
         "the option you chose for a rule",
         "your own rules that are not saved yet",
         "the time the review timer counted",
-        "Your saved inspections and your decisions stay",
+        "Your earlier inspections and decisions are kept.",
     ] {
         assert!(dialog.contains(part), "{part}: {dialog}");
     }
@@ -104,10 +104,13 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
                  .getBoundingClientRect(); return b.left - a.right > 40; })()";
     assert!(
         stack.js_bool(apart),
-        "Start over stands apart from Continue"
+        "Set up a new inspection stands apart from Continue"
     );
-    stack.click("[data-test='start-over']", "Start over");
-    stack.wait_text("[data-test='start-over']", "Confirm: clear and start over");
+    stack.click("[data-test='start-over']", "Set up a new inspection");
+    stack.wait_text(
+        "[data-test='start-over']",
+        "Confirm: set up a new inspection",
+    );
     stack.click(
         "[data-test='continue-onboarding']",
         "Continue where you left off",

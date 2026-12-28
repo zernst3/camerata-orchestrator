@@ -171,7 +171,9 @@ async fn a_proposal_does_not_clear_a_draft_that_was_not_read() {
         .mount(&server)
         .await;
     let html = screen
-        .until("the saved draft", |html| html.contains("Start over"))
+        .until("the saved draft", |html| {
+            html.contains("Set up a new inspection")
+        })
         .await;
     assert!(!html.contains(says), "{html}");
     screen.pump(300).await;

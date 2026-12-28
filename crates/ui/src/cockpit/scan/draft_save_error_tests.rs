@@ -375,7 +375,7 @@ async fn a_window_names_the_folder_it_was_opened_on_whoever_answers_later() {
     }
 }
 
-/// The results of a scan until **Start over**, with the message it may leave.
+/// The results of a scan until **Set up a new inspection**, with the message it may leave.
 fn results_until_started_over() -> Element {
     let toasts = use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     let scan = use_context_provider(|| {
@@ -398,16 +398,21 @@ fn results_until_started_over() -> Element {
 
 async fn start_over(screen: &mut crate::click_harness::Mounted) {
     screen
-        .until("the button", |html| html.contains("Start over"))
+        .until("the button and what it leaves", |html| {
+            html.contains("Set up a new inspection")
+                && html.contains("Your earlier inspections and decisions are kept.")
+        })
         .await;
     screen.click(CTRL_START_OVER);
     screen
-        .until("the question", |html| html.contains("Confirm: discard"))
+        .until("the question", |html| {
+            html.contains("Confirm: set up a new inspection")
+        })
         .await;
     screen.click(CTRL_START_OVER);
 }
 
-/// **Start over** leaves the results only when the draft was cleared.
+/// **Set up a new inspection** leaves the results only when the draft was cleared.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn start_over_clears_nothing_and_says_so_when_the_server_is_not_there() {
@@ -441,7 +446,7 @@ pub(crate) async fn why_no_draft_was_read(folder: &AppFolder) -> Option<String> 
     read.err().map(|e| e.message)
 }
 
-/// What **Start over** asks of the server.
+/// What **Set up a new inspection** asks of the server.
 pub(crate) async fn clear_the_draft(folder: &AppFolder, project: &str) -> Result<(), String> {
     clear_onboarding_draft(folder, project).await
 }

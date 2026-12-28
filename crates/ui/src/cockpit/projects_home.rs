@@ -432,12 +432,12 @@ pub(super) fn ProjectsHome() -> Element {
     let import_mark = "import-project";
     let overwrite_mark = "import-overwrite";
     // True when the just-opened project has an in-progress onboarding draft: show the
-    // "continue or start over" prompt before entering (the project is already active on
+    // "continue or set up a new inspection" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
     // With the project go what the dialog says and whether its inspection is complete, both read
     // when the project was opened.
     let mut resume_prompt = use_signal(|| Option::<(String, DraftDialog, bool)>::None);
-    // Start over throws the draft away, so it asks once more: true after the first press.
+    // Setting up a new inspection throws the draft away, so it asks once more: true after the first press.
     let mut start_over_armed = use_signal(|| false);
     let folder = use_app_folder();
     // What the window keeps of a project's inspection goes with its saved draft.
@@ -559,7 +559,7 @@ pub(super) fn ProjectsHome() -> Element {
                                     screen.set(CockpitScreen::InProject);
                                 });
                             },
-                            if start_over_armed() { "Confirm: clear and start over" } else { "Start over" }
+                            if start_over_armed() { {project_inspection::SET_UP_ANEW_CONFIRM} } else { {project_inspection::SET_UP_ANEW} }
                         }
                         button {
                             class: "btn-run",

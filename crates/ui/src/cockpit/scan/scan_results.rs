@@ -3,6 +3,7 @@
 use super::*;
 use crate::delivery_notice::Delivery;
 use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
+use camerata_ui_core::project_inspection;
 
 /// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
 /// the same switch, so while it is open no triage view is lit.
@@ -378,11 +379,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Tech debt. The architect moves findings between them until nothing is Unresolved, then
     // Processes the ignored + tech-debt buckets. State is LOCAL until Process.
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    // The shared scan state (reset to None to "start over") + the cockpit view (so
+    // The shared scan state (reset to None for a new inspection) + the cockpit view (so
     // "Complete onboarding" can switch the tab to Governed Development).
     let mut onboard_scan = use_context::<Signal<Option<ScanReportView>>>();
     let mut view = use_context::<Signal<CockpitView>>();
-    // When the draft last auto-saved (shown with a check), the two-click "start over"
+    // When the draft last auto-saved (shown with a check), the two-click "Set up a new inspection"
     // arm, and the in-flight "complete onboarding" flag.
     let mut last_saved = review_now.last_saved;
     // Why the last draft save failed (#1579): shown in one line in place of the check, so a draft
@@ -1849,6 +1850,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "onboard-save-error", role: "status", {WAITS_FOR_THE_DRAFT} }
                 }
                 div { class: "onboard-actionbar-spacer" }
+                span { class: "onboard-anew-hint", {project_inspection::EARLIER_ARE_KEPT} }
                 button {
                     class: "btn-secondary danger",
                     "data-control": CTRL_START_OVER,
@@ -1882,7 +1884,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             restart_arm.set(true);
                         }
                     },
-                    if restart_arm() { "Confirm: discard & rescan?" } else { "Start over" }
+                    if restart_arm() { {project_inspection::SET_UP_ANEW_CONFIRM} } else { {project_inspection::SET_UP_ANEW} }
                 }
                 button {
                     class: "btn-run",

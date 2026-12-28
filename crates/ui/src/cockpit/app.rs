@@ -95,7 +95,7 @@ pub fn CockpitShell() -> Element {
     // reports wait for their own.
     use_context_provider(AuditJobs::default);
     // The decisions of each project that are not stored yet. A look at the projects must not drop
-    // them: **Start over** clears the saved draft, which has the only other copy.
+    // them: **Set up a new inspection** clears the saved draft, which has the only other copy.
     use_context_provider(DecisionDesks::default);
     use_context_provider(crate::cockpit::tree::WritesOut::default);
     // What was chosen for the next inspection of each project, so it survives a look at another
