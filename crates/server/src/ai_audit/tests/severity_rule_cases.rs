@@ -1062,6 +1062,39 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
     assert_eq!(out.severity, "medium");
 }
 
+/// A full compromise counts in every form of its verb: "takes over any account" says what "take over
+/// any account" says.
+#[test]
+fn severity_floor_reads_a_full_compromise_in_every_form_of_its_verb() {
+    for effect in [
+        "Whoever sends the request can take over any account.",
+        "Whoever sends the request takes over any account.",
+        "It allows taking over any user's account.",
+        "Whoever sends the request takes over any user's account.",
+        "Whoever sends the request impersonates any user.",
+        "It allows impersonating any user.",
+        "Whoever sends the request assumes any user's identity.",
+    ] {
+        let f = finding_with_detail("AI-RESET-1", "medium", effect);
+        let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+        assert_eq!(out.severity, "critical", "{effect}");
+    }
+    // "Assuming" also opens a condition ("assuming the attacker knows ..."), and a condition stops at
+    // high.
+    let f = finding_with_detail(
+        "AI-RESET-3",
+        "medium",
+        "It allows assuming any user's identity.",
+    );
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "high");
+    // One account is no full compromise, so the rating stays with whoever gave it.
+    let one = "Whoever finds the phone takes over the account that is signed in on it.";
+    let f = finding_with_detail("AI-RESET-2", "medium", one);
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "medium");
+}
+
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
 /// inflation failure) must cap at High, not stay Critical.
 #[test]

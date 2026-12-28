@@ -38,9 +38,17 @@ pub(super) const UNAUTHENTICATED_OR_FULL_COMPROMISE_PHRASES: &[&str] = &[
     "complete account compromise",
     "account takeover",
     "take over any account",
+    "takes over any account",
+    "taking over any account",
     "take over any user's account",
+    "takes over any user's account",
+    "taking over any user's account",
     "impersonate any user",
+    "impersonates any user",
+    "impersonating any user",
     "assume any user's identity",
+    "assumes any user's identity",
+    "assuming any user's identity",
 ];
 
 /// Phrases marking an AUTHENTICATED cross-tenant/cross-user READ — the plan's "High by default"
@@ -87,9 +95,17 @@ const FULL_COMPROMISE_PHRASES: &[&str] = &[
     "complete account compromise",
     "account takeover",
     "take over any account",
+    "takes over any account",
+    "taking over any account",
     "take over any user's account",
+    "takes over any user's account",
+    "taking over any user's account",
     "impersonate any user",
+    "impersonates any user",
+    "impersonating any user",
     "assume any user's identity",
+    "assumes any user's identity",
+    "assuming any user's identity",
 ];
 
 /// Owner ruling R-8: an agent finder problem (it carries the `finder-problem` capture) that only
