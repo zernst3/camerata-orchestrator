@@ -2941,8 +2941,8 @@ the panel:
   names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
 While the pre-flight is worked out the panel says "Working out the pre-flight... Start is off until it
-is ready." Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) makes
-the pre-flight an old one. The panel stays and says so ("The spend limit changed. Work out the
+is ready." Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) or the
+ticked rules makes the pre-flight an old one. The panel stays and says so ("The spend limit changed. Work out the
 pre-flight again before you start."), and **Start inspection** is off, so the inspection sent is always
 the one the pre-flight was shown for. Press **Work out the pre-flight again** in the panel: it takes the
 choices and the ticked rules as they are then. The earlier figures stay readable under "What follows is

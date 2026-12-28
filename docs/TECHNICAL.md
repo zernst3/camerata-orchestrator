@@ -14402,7 +14402,17 @@ The desktop web view has a second gap: it hands the page one key at a time, and 
 overtakes the keys still waiting. A person who deleted the spend limit and pressed Inspect at once then
 had the last key arrive at the button, and the old number stayed in the field. An event carries the
 time it happened, so a key older than the last press outside a field is given to the field that had the
-focus then. Click-through: `spend_limit.rs`, with the events in that order.
+focus then. The first key that can't be given to it (an arrow, Tab, a paste) ends this until the next
+press: a key may get lost, but it never lands in the wrong place. Click-through: `spend_limit.rs`, with
+the events in that order.
+The two spend limit fields go further (`OwnTextField` in `crates/ui/src/own_text_field.rs`): the app reads
+what is typed and never writes it back, so no redraw can bring an older number. Only a limit the app chose
+itself (the one kept for another project) is put in, by a new field.
+
+*A pre-flight is for the choices it was made with.* A changed limit, check or mode, and a changed rule
+(ticked, unticked, another alternative, a custom rule) switch Start off and the panel says so.
+`scan_results.rs` compares the rules a press on Inspect would send now (`StartPanel`'s `would_inspect`)
+with the ones that wait for Start, after each change and again when Start is pressed.
 
 *Ordered draft saves.* The server replaces the whole draft blob on every save, so two saves in
 flight could land out of order and an older draft could undo a decision. The draft's auto-save now

@@ -5,24 +5,59 @@ All measurements are on made-up repositories. No model was called.
 
 ## 1. A cleared spend limit comes back
 
-**Only in the desktop window.** In a browser it does not happen: the click-through deletes the number by
-select all and Delete, by select all and Backspace, and by Backspace twice, fast and slow, before a
-pre-flight, after one, while one is worked out, after a look at another screen, and with every redraw
-120 ms late (`crates/ui/tests/clickthrough/spend_limit.rs`).
+**Three causes, and two of them are in a browser too.** An earlier version of this note said that it happens
+only in the desktop window. A review showed that this was wrong.
 
-**Cause found.** The desktop web view hands the page one key at a time and waits until the page is done
-with it. A press of the mouse does not wait. On a busy page a quick press on Inspect overtakes the keys
-pressed before it: the last key arrives at the button. The field never hears of it, and the old number is
-used. Seen in the real app on WebKit: 70, Backspace, Backspace, a press on Inspect left 7 in the field and
-the pre-flight ran with $7.00. With select all and one Delete the lost key leaves all of 70.
+1. *A press overtakes a key (desktop window).* The web view hands the page one key at a time and waits until
+   the page is done with it. A press of the mouse does not wait. On a busy page a quick press on Inspect
+   overtakes the keys pressed before it: the last key arrives at the button, the field never hears of it, and
+   the old number is used. Seen in the real app on WebKit: 70, Backspace, Backspace, a press on Inspect left 7
+   in the field and the pre-flight ran with $7.00. With select all and one Delete the lost key leaves all of 70.
+2. *A late redraw brings an older text (everywhere).* The app drew the text of the field again after each key.
+   On a busy page that redraw comes late. The guard against it (`typing_guard.js`) did not know the text from
+   before the first key, and it forgot a text at the first redraw that brought it, though a second one can come.
+3. *The first repair made a new gap.* A redraw between two keys that were given back to the field undid the
+   first one (700, three Backspaces 100 ms apart, left 7). A key that can't be given back, such as an arrow, was
+   skipped and the next one landed in the wrong place (70 became 705).
 
-**Fix.** Every event carries the time it happened. `typing_guard.js` gives a key that is older than the
-last press outside the field to the field that had the focus then. The button keeps the press. Checked
-again in the real app: the field stays empty and the pre-flight says "Spend limit: none".
+**The rule.** This is a spend limit. A key may get lost. A number that nobody typed must never be used.
 
-**What is not proven.** The check ran on WebKit for Linux, not on a Mac. The report says that the field
-was empty first and that 70 came back after the press. The lost key explains that when the press followed
-the deletion at once. If it is seen again after a pause, there is another cause.
+**Fix.**
+
+- *The app no longer writes in the limit field while a person types* (`OwnTextField` in
+  `crates/ui/src/own_text_field.rs`). It reads what is typed and draws nothing back, so no redraw, late or not,
+  can bring an older number. This is the simpler way, and it does not depend on the guard. Only a limit the app
+  chose itself, such as the one kept for another project, is put in, by a new field. The limit of **Start again
+  on this build** uses the same field.
+- *A key a press has overtaken* is given to the field that had the focus then. Every event carries the time it
+  happened, so such a key can be told. The button keeps the press. The first key that can't be given back
+  (an arrow, Home, Tab, a paste) ends this until the next press, and the keys after it are lost.
+- *The guard for all other fields* now starts with the text from before the first key and keeps a text until a
+  later one was seen. A field that is being given keys keeps its list of older texts.
+
+The other way that was weighed, to let the press on Inspect wait until all keys have arrived, has no signal to
+wait for: the page can't ask the web view whether keys are still on their way.
+
+**What is left.** On a busy page a press on **Start inspection** right after a key in the limit field can come
+before that key. The run then starts with the limit the pre-flight on screen names. That number was typed and
+shown, but it is not the last one.
+
+**Proof by repetition.** The click-throughs of the limit, of fast typing and of an unticked rule (ten tests)
+ran 22 times on a machine kept busy, four cores with a load of 4 to 7. No run failed. They wait for events and no
+longer for a fixed time.
+
+**What is not proven.** The check in the real app ran on WebKit for Linux, not on a Mac.
+
+**Known and left as it is**, from the review:
+
+- The last press is remembered for good. If the clock of the computer jumps back, letters typed in another
+  field go to the earlier one until the clock has caught up. Forgetting the press at the first key that is not
+  older is enough.
+- After two quick presses (another field, then a button) a key meant for the first field goes to the second.
+- A field that is hidden or disabled by its `fieldset` can't take the focus, and the key then goes into the
+  field that was pressed. A check that the focus arrived would close it.
+- A key of an input method (`isComposing`, key code 229) is typed as a plain letter.
+- The unit test of the guard passes without a word when `node` is not installed.
 
 **A gap in a file this work leaves alone.** `run_choices.rs` reads the kept choices again when the project
 is known only after the screen was drawn, and it takes "nothing was changed" to mean "equal to the
@@ -37,6 +72,12 @@ and has one button, **Work out the pre-flight again**, which takes the ticked ru
 are then. The earlier figures stay readable, marked as from before the change. Start is off, and a plan
 that arrives after the change is thrown away. The other choices of a run closed the panel the same way and
 now do the same. While a plan is worked out, Start is off and the panel says why.
+
+The rules are part of the plan as well. A rule ticked or unticked after the pre-flight was still started with
+the old list. The screen now compares the rules a press on Inspect would send at this moment with the ones the
+plan was made for: which rules, for which repositories, with which alternative, custom rules too. If they
+differ the panel says "The choices for this run changed. Work out the pre-flight again before you start."
+Start compares once more when it is pressed. A look at another repository's rules changes nothing.
 
 ## 3. Two estimates on one screen
 
