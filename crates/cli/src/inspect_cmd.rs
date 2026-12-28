@@ -1960,6 +1960,9 @@ async fn run_inspect_pipeline_as(
     for line in camerata_server::app_server::stage::note_in_scan(&mut report) {
         eprintln!("{line}");
     }
+    if let Some(store) = &store {
+        store.note_app_and_server_compared(&report);
+    }
     // The same for the app and its database.
     for line in camerata_server::app_database::note_in_scan(&mut report) {
         eprintln!("{line}");

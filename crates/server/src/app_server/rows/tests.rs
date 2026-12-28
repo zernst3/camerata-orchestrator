@@ -2,6 +2,7 @@ mod covered;
 mod held_rows;
 mod one_cause;
 mod recorded;
+mod texts;
 
 use std::sync::Arc;
 
@@ -159,7 +160,7 @@ async fn a_confirmed_difference_is_a_row_that_names_both_places() {
         rows,
         [
             (4, "medium", 2),
-            (5, "medium", 2),
+            (5, "medium", 3),
             (6, "medium", 4),
             (3, "low", 2)
         ]
@@ -170,8 +171,17 @@ async fn a_confirmed_difference_is_a_row_that_names_both_places() {
         "{}",
         text[0]
     );
-    assert!(text[0].contains("worked out from the calls of the app"));
-    assert!(text[1].contains("answers only `PATCH`") || text[1].contains("`GET`, `PATCH`"));
+    // How the server was found is for the operator, who has it in the saved comparison.
+    for text in &text {
+        assert!(!text.contains("worked out"), "{text}");
+    }
+    let mut differences = after.done().differences.iter();
+    assert!(differences.all(|d| d.worked_out_from.is_some()));
+    assert!(
+        text[1].contains("answers only `GET`, `PATCH`"),
+        "{}",
+        text[1]
+    );
     assert!(text[2].contains("without `customer`"), "{}", text[2]);
     assert!(
         text[3].contains("reads `due_on` from the answer"),
@@ -295,6 +305,77 @@ async fn a_resume_reads_the_stored_answer_and_pays_for_nothing() {
     assert!(matches!(again.lists.comparison, Some(Saved::Read(_))));
 }
 
+/// An agent whose calls the transport gave up on, after two attempts.
+struct GivenUp;
+
+#[async_trait::async_trait]
+impl PieceAgent for GivenUp {
+    async fn run(&self, _: &Room, _: &str, _: &PieceLimits) -> anyhow::Result<AgentRun> {
+        use camerata_llm::failure::{AttemptRecord, FailureClass, LlmCallFailure};
+        let attempts = ["first", "second"].map(|n| {
+            let mut one = AttemptRecord::new("api", "a-model");
+            one.message = format!("the {n} attempt was cut off");
+            one
+        });
+        Err(LlmCallFailure {
+            class: FailureClass::Transport,
+            message: "the provider could not be reached".to_string(),
+            attempts: attempts.to_vec(),
+            retryable: true,
+            http: None,
+            elapsed_ms: None,
+        }
+        .into())
+    }
+
+    async fn follow_up(
+        &self,
+        _: &Room,
+        _: &AgentRun,
+        _: &FollowUp,
+        _: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        unreachable!("the first call failed")
+    }
+}
+
+/// Like any other part: every attempt is on its record, its class says that a resume helps, and the
+/// resume asks again and reports what it finds.
+#[tokio::test]
+async fn a_call_the_transport_gave_up_on_is_a_failed_part_that_a_resume_asks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |agent: Arc<dyn PieceAgent>| {
+        let whole = crate::cost_cap::RunControls::default();
+        let one = run_over(
+            code(""),
+            agent,
+            Vec::new(),
+            |_, _| {},
+            &[WEB, API],
+            whole,
+            0.0,
+        );
+        crate::checkpoint::with_run_checkpoints(Some(dir.path().to_path_buf()), one)
+    };
+    let first = at(Arc::new(GivenUp)).await;
+    assert!(first.findings.is_empty());
+    let [failed] = &first.failed[..] else {
+        panic!("{:?}", first.failed);
+    };
+    assert_eq!(failed.class, crate::ai_audit::FailureClass::Transport);
+    let attempts: Vec<&str> = failed.attempts.iter().map(|a| a.message.as_str()).collect();
+    assert_eq!(
+        attempts,
+        [
+            "the first attempt was cut off",
+            "the second attempt was cut off"
+        ]
+    );
+    let again = at(Arc::new(reviewer(&right_answers()))).await;
+    assert!(again.failed.is_empty(), "{:?}", again.failed);
+    assert_eq!(again.findings.len(), 4);
+}
+
 /// A row of the review at a line of the app or the server.
 fn known(repo: &str, path: &str, line: usize, severity: &str, detail: &str) -> Finding {
     Finding {
@@ -360,13 +441,7 @@ async fn an_address_behind_a_gateway_that_the_reviewer_calls_missing_keeps_its_d
     let after = run(reviewer(&answers), Vec::new(), |_, _| {}).await;
     let row = &after.findings[0];
     assert_eq!(row.severity, "medium", "{}", row.detail);
-    assert!(
-        row.detail
-            .contains("The code does not show which server answers"),
-        "{}",
-        row.detail
-    );
-    assert!(row.detail.contains("worked out from the calls of the app"));
+    assert_eq!(after.done().differences[0].worked_out_from, Some(4));
 }
 
 /// An agent that plays the script of the sheet it is given.
@@ -558,4 +633,73 @@ async fn a_repair_turn_that_fails_takes_no_settled_answer_away() {
     assert!(left.contains("did not search the server's code"), "{left}");
     assert_eq!(after.failed.len(), 1, "a resume asks again");
     assert!(after.failed[0].reason.contains("cut off"));
+}
+
+/// A step that breaks makes the inspection incomplete once, so a resume asks again. When it breaks
+/// there too, no resume helps: the differences stay not confirmed and nothing holds the export.
+#[tokio::test]
+async fn a_step_that_breaks_again_on_a_resume_is_given_up_without_a_failed_part() {
+    let refused = AgentStop::Refused("no".to_string());
+    let broken = AgentStop::Failed("cut off".to_string());
+    for (stop, why) in [
+        (refused, crate::two_ends::reasons::REFUSED_AGAIN),
+        (broken, crate::two_ends::reasons::FAILED_AGAIN),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |agent| {
+            let dir = Some(dir.path().to_path_buf());
+            crate::checkpoint::with_run_checkpoints(dir, run(agent, Vec::new(), |_, _| {}))
+        };
+        let breaks = || ScriptedAgent::new(Vec::new()).with_stop(stop.clone());
+        assert_eq!(
+            at(breaks()).await.failed.len(),
+            1,
+            "a resume may still help"
+        );
+        let again = at(breaks()).await;
+        assert!(again.failed.is_empty(), "{:?}", again.failed);
+        assert!(again.findings.is_empty());
+        let look = again.done().second_look.as_ref().unwrap();
+        assert_eq!((look.left_open, look.not_confirmed.len()), (4, 4));
+        assert!(look.not_confirmed.iter().all(|n| n.why == why), "{look:?}");
+        // A later attempt that works is still taken.
+        assert_eq!(at(reviewer(&right_answers())).await.findings.len(), 4);
+    }
+}
+
+/// An outage is no answer: however often it happens, the next resume may finish the step.
+#[tokio::test]
+async fn an_outage_is_never_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    for _ in 0..3 {
+        let whole = crate::cost_cap::RunControls::default();
+        let one = run_over(
+            code(""),
+            Arc::new(GivenUp),
+            Vec::new(),
+            |_, _| {},
+            &[WEB, API],
+            whole,
+            0.0,
+        );
+        let after =
+            crate::checkpoint::with_run_checkpoints(Some(dir.path().to_path_buf()), one).await;
+        assert_eq!(after.failed.len(), 1);
+    }
+}
+
+/// The lists hold no address of a server and its code is there: the calls stay open.
+#[tokio::test]
+async fn an_empty_list_beside_the_code_of_a_server_leaves_its_calls_open() {
+    let no_routes = |_: &mut Vec<Value>, api: &mut Vec<Value>| api.clear();
+    let after = run(reviewer(&right_answers()), Vec::new(), no_routes).await;
+    let left = &after.done().not_compared;
+    assert!(!left.is_empty());
+    for one in left {
+        assert_ne!(
+            one.reason,
+            super::super::pair::reasons::NO_SERVER,
+            "{one:?}"
+        );
+    }
 }
