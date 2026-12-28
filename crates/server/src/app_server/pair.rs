@@ -147,16 +147,30 @@ enum Ended {
     NotCompared(&'static str),
 }
 
-/// The calls that go to an address outside the app as these lists show it. A [`Comparison`] only counts
-/// them. A call to the app's own server by its public name is one too, when the lists don't hold that
-/// server.
-pub fn outside(repos: &BTreeMap<String, Saved<RepoLists>>) -> Vec<(String, Place)> {
+/// One call, and the repository of the server that it was held against.
+pub struct HeldAgainst {
+    pub repo: String,
+    pub place: Place,
+    /// `None` when the lists don't show it, or when the call goes to an address outside the app. A
+    /// [`Comparison`] only counts those. A call to the app's own server by its public name is one too,
+    /// when the lists don't hold that server.
+    pub server: Option<String>,
+}
+
+/// The server of each call, worked out as [`compare`] does it.
+pub fn held_against(repos: &BTreeMap<String, Saved<RepoLists>>) -> Vec<HeldAgainst> {
     let servers = servers(repos);
     let calls = calls(repos, &servers);
     let targets = whom_they_ask(&calls, &servers).into_iter().zip(&calls);
-    let outside = targets.filter(|(target, _)| *target == Target::Outside);
-    outside
-        .map(|(_, asked)| (asked.repo.to_string(), asked.call.place.clone()))
+    targets
+        .map(|(target, asked)| HeldAgainst {
+            repo: asked.repo.to_string(),
+            place: asked.call.place.clone(),
+            server: match target {
+                Target::Server { server, .. } => Some(servers[server].repo.to_string()),
+                Target::Outside | Target::NotKnown(_) => None,
+            },
+        })
         .collect()
 }
 

@@ -217,7 +217,9 @@ does the row when a further rescan comes.
   is a call that was not compared or not in all its names, and one with a difference that nobody
   confirmed. **A call to an address outside the app is open too** (choice made: the question stays). When the
   app calls its own server by its public name and only the app's file was read, the comparison takes that
-  server for somebody else's.
+  server for somebody else's. **The call must have been held against the server that the row names.** When
+  the address of the server is a setting, the calls show which server it is, and with fewer files read they
+  can show another one. When the server can't be told, the question stays.
 - **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
 - **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
 
@@ -298,6 +300,12 @@ group, so no decision moves.
       whole list.
     - The question also stays when the server has the address now and the names of the call could not all be
       compared.
+    - When a file calls one address twice and the list lost one of the two calls, the other one settles the
+      row of the lost one when it fits. A full inspection with such a list misses the difference too. It
+      would be safer when one of the listed calls has to stand at the line of the row.
+    - When a name is read in another file than the one with the call, the row stands where the name is read.
+      The rescan looks for the call in that file, so the question stays, also when all sides were read and
+      compared. It only shows more.
 16. **A confirmed row stays confirmed when it becomes a question.** The export does not ask about it again,
     although the title says "may" now. A note on the row that it was decided before it became a question
     would help.

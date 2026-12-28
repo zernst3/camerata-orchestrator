@@ -82,7 +82,9 @@ impl StandIn {
     }
 
     /// And that lists each `api.post("/address")` as a call of the app and each
-    /// `app.post("/address")` as an address of its server.
+    /// `app.post("/address")` as an address of its server. A call goes to the app's own server or, with
+    /// `API_URL` on its line, to the one that this setting names. The names in `({ due })` are what the
+    /// call reads and what the server gives.
     pub(crate) fn and_listing_both_ends(mut self) -> Self {
         self.lists_both_ends = true;
         self
@@ -102,17 +104,26 @@ impl StandIn {
                         continue;
                     };
                     let address = said.split('"').next().unwrap_or_default();
+                    let names = said
+                        .split_once("({ ")
+                        .and_then(|(_, n)| n.split_once(" })"));
+                    let names: Vec<_> = names.map_or(vec![], |(n, _)| n.split(", ").collect());
                     let none = serde_json::json!({"names": [], "all": true});
+                    let names = serde_json::json!({"names": names, "all": true});
+                    let base = match line.contains("API_URL") {
+                        true => serde_json::json!({"setting": "API_URL"}),
+                        false => serde_json::json!("same_origin"),
+                    };
                     let mut entry = serde_json::json!({
                         "method": method.to_uppercase(), "address": format!("/{address}"),
                         "path": path, "line": i + 1, "end_line": i + 1,
                     });
                     let more = match is_call {
                         true => serde_json::json!({
-                            "kind": "call", "base": "same_origin", "sends": none, "reads": none,
+                            "kind": "call", "base": base, "sends": none, "reads": names,
                         }),
                         false => serde_json::json!({
-                            "kind": "route", "on": "server", "needs": none, "gives": none,
+                            "kind": "route", "on": "server", "needs": none, "gives": names,
                         }),
                     };
                     let more = more.as_object().unwrap().clone();
@@ -124,35 +135,61 @@ impl StandIn {
         found
     }
 
-    /// The second look at the one call that no address answers.
+    /// The second look at each call that no address answers, or that reads a name the server does not
+    /// give.
     fn second_look(room: &Room) -> Vec<ScriptStep> {
         let (calls, routes): (Vec<_>, Vec<_>) =
             Self::both_ends(room).into_iter().partition(|(is, _)| *is);
-        let is_answered = |call: &serde_json::Value| {
-            let mut routes = routes.iter();
-            routes
-                .any(|(_, r)| (&r["method"], &r["address"]) == (&call["method"], &call["address"]))
+        let names = |list: &serde_json::Value| list["names"].as_array().unwrap().clone();
+        let lacks = |call: &serde_json::Value, route: &serde_json::Value| {
+            let given = names(&route["gives"]);
+            names(&call["reads"]).iter().any(|n| !given.contains(n))
         };
-        let call = calls.iter().find(|(_, call)| !is_answered(call));
-        let call = &call.expect("a call without an address").1;
-        let word = call["address"].as_str().unwrap().rsplit('/').next();
-        let answer = serde_json::json!([{
-            "n": 1, "call": {"method": call["method"], "address": call["address"]},
-            "server": routes[0].1, "answer": "differ", "why": "no address answers the call",
-            "severity": "medium",
-        }]);
-        vec![
-            ScriptStep::Read {
-                path: crate::two_ends::sheet::SHEET_PATH.to_string(),
-                first_line: 1,
-                count: 1_000,
-            },
-            ScriptStep::Grep(word.unwrap().to_string()),
-            ScriptStep::Write {
-                path: "_camerata/out/answers-1.json".to_string(),
-                text: answer.to_string(),
-            },
-        ]
+        let differs = |call: &serde_json::Value| {
+            let is_same = |r: &serde_json::Value| {
+                (&r["method"], &r["address"]) == (&call["method"], &call["address"])
+            };
+            let there: Vec<_> = routes.iter().filter(|(_, r)| is_same(r)).collect();
+            match there.is_empty() {
+                true => Some(routes[0].1.clone()),
+                false => there
+                    .iter()
+                    .find(|(_, r)| lacks(call, r))
+                    .map(|(_, r)| r.clone()),
+            }
+        };
+        let found = calls.iter();
+        let found: Vec<_> = found
+            .filter_map(|(_, call)| Some((call, differs(call)?)))
+            .collect();
+        assert!(!found.is_empty(), "a call that does not fit");
+        let answers: Vec<_> = (1..)
+            .zip(&found)
+            .map(|(n, (call, server))| {
+                serde_json::json!({
+                    "n": n, "call": {
+                        "method": call["method"], "address": call["address"],
+                        "reads": call["reads"],
+                    },
+                    "server": server, "answer": "differ", "why": "the server does not have it",
+                    "severity": "medium",
+                })
+            })
+            .collect();
+        let mut steps = vec![ScriptStep::Read {
+            path: crate::two_ends::sheet::SHEET_PATH.to_string(),
+            first_line: 1,
+            count: 1_000,
+        }];
+        steps.extend(found.iter().map(|(call, _)| {
+            let word = call["address"].as_str().unwrap().rsplit('/').next();
+            ScriptStep::Grep(word.unwrap().to_string())
+        }));
+        steps.push(ScriptStep::Write {
+            path: "_camerata/out/answers-1.json".to_string(),
+            text: serde_json::Value::Array(answers).to_string(),
+        });
+        steps
     }
 
     /// The problems of the room's files, and what they are cited to.

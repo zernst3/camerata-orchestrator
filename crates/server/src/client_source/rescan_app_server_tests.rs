@@ -119,6 +119,22 @@ async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
     }
 }
 
+/// Let the reviewer of the groups answer. When it doesn't, the review has a failed part, and a unit
+/// reads "not rechecked" for each finding that is not there.
+fn let_the_groups_be_read(rig: &Rig) {
+    rig.answer(
+        "'Rule group node: '",
+        &serde_json::json!({
+            "summary": "The calls and the server do not agree.",
+            "subgroups": [{
+                "label": "Addresses", "cause": "an address that is not there",
+                "summary": "The app calls an address that the server does not have.",
+            }],
+            "outliers": [], "escalations": [], "disagreements": [],
+        }),
+    );
+}
+
 /// How many findings the cover says were carried on.
 fn carried(report: &ScanReport) -> usize {
     report.ledger.incremental().unwrap().carried_findings
@@ -184,6 +200,58 @@ async fn a_difference_whose_call_is_gone_is_not_asked_about() {
     assert_eq!(told(&after), []);
 }
 
+/// The app calls a server whose address is a setting. Two servers could be the one, and `acme/lib`
+/// answers more of the calls. It doesn't give the name that the app reads. A rescan reads only the
+/// app's repository, so it holds the calls against the small server there, which gives it. That says
+/// nothing about the earlier difference, and the question stays.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_with_another_server_is_not_settled_by_the_one_that_was_read() {
+    const LATE: &str = "app.get(\"/api/orders/late\", (_, r) => r.json({ id, due }));\n";
+    let calls = ["orders", "customers", "invoices", "payments"];
+    let call =
+        |name: &str| format!("export const {name} = () => api.get(\"/api/{name}\", API_URL);\n");
+    let route = |name: &str| format!("app.get(\"/api/{name}\", {name});\n");
+    let app: String = calls.map(call).concat();
+    let app = format!(
+        "{app}export const late = () =>
+  api.get(\"/api/orders/late\", API_URL).then(({{ id, due }}) => [id, due]);\n"
+    );
+    let small = format!(
+        "{LATE}{}",
+        calls[..3].iter().map(|c| route(c)).collect::<String>()
+    );
+    let main = LATE.replace("id, due", "id") + &calls.map(route).concat();
+
+    let rig = rig();
+    let lib = rig.fx.add_repo(LIB);
+    write_file(&lib, "src/server.js", &main);
+    commit_all(&lib, "the main server");
+    write_file(&rig.fx.checkout, "src/api.ts", &app);
+    write_file(&rig.fx.checkout, "src/server.js", &small);
+    commit_all(&rig.fx.checkout, "an app and a small server");
+    select_with_the_agent(&rig, &[RULE]);
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    let says = "The app reads what the server does not send";
+    let before = latest(&rig);
+    assert_eq!(told(&before), [("src/api.ts", 6, says, false)]);
+    let server = |report: &ScanReport| rows(report)[0].compared_with.clone().unwrap().repo;
+    assert_eq!(server(&before), LIB);
+
+    write_file(
+        &rig.fx.checkout,
+        "src/server.js",
+        &format!("// Small.\n{small}"),
+    );
+    let after = rescan_of(&rig, "src/api.ts", &format!("// Calls.\n{app}")).await;
+    let asks = "The app may read what the server does not send";
+    assert_eq!(told(&after), [("src/api.ts", 7, asks, true)]);
+    assert_eq!((server(&after).as_str(), carried(&after)), (LIB, 1));
+
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), [("src/api.ts", 7, says, false)]);
+}
+
 /// A unit made of such a row. The rescan only asks about it, so the unit says that nobody looked:
 /// when the server got the address, which is the fix, and when the call is still there in other words
 /// or in another file.
@@ -198,6 +266,7 @@ async fn a_unit_does_not_claim_what_the_rescan_only_asks() {
         ("src/calls.ts", APP, true),
     ] {
         let rig = inspected().await;
+        let_the_groups_be_read(&rig);
         let (state, project) = (&rig.fx.state, &rig.fx.project_id);
         let base = state.inspections.latest(project).unwrap();
         let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
@@ -214,5 +283,48 @@ async fn a_unit_does_not_claim_what_the_rescan_only_asks() {
             result.moved.len(),
         );
         assert_eq!(counts, (0, 0, 1, 0), "{path}: {result:?}");
+        assert!(
+            !result.ai_incomplete,
+            "the review says it, not a failed part"
+        );
+    }
+}
+
+/// The app's file has a second difference, which is not in the unit, and the rescan still asks about
+/// it. The unit's own is settled: the server got the address and the rescan compared the two, or the
+/// call is gone. That neighbour says nothing about it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_unit_is_told_that_its_finding_is_gone_beside_a_question_about_another_one() {
+    let names = ["customers", "invoices", "payments"];
+    let more = names.map(|n| format!("api.get(\"/api/{n}\", API_URL);\n"));
+    let routes = names.map(|n| format!("app.get(\"/api/{n}\", {n});\n"));
+    let server = format!("{SERVER}{}", routes.concat());
+    let app = format!("{APP}export const late = () => api.put(\"/api/orders/late\", API_URL);\n");
+    let mended = format!("{server}app.post(\"/api/orders/remind\", remind);\n");
+    let without = app.replace("api.post(\"/api/orders/remind\")", "undefined");
+    let moved = format!("// Another line.\n{app}");
+    for (server_now, app_now, line) in [(&mended, &moved, 9), (&server, &without, 8)] {
+        let rig = rig();
+        let dir = &rig.fx.checkout;
+        write_file(dir, "src/api.ts", &app);
+        write_file(dir, "src/more.ts", &more.concat());
+        write_file(dir, "src/server.js", &server);
+        commit_all(dir, "an app and its server");
+        select_with_the_agent(&rig, &[RULE]);
+        let_the_groups_be_read(&rig);
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        let (state, project) = (&rig.fx.state, &rig.fx.project_id);
+        let base = state.inspections.latest(project).unwrap();
+        let lines: Vec<_> = rows(&base.report).iter().map(|f| f.line).collect();
+        assert_eq!(lines, [7, 8]);
+        let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
+
+        write_file(dir, "src/server.js", server_now);
+        let after = rescan_of(&rig, "src/api.ts", app_now).await;
+        assert_eq!(told(&after), [("src/api.ts", line, ASKS, true)]);
+        let result = state.uow.get(&unit).unwrap().retests.remove(0);
+        assert_eq!(result.resolved.len(), 1, "{result:?}");
+        assert!(!result.ai_incomplete);
     }
 }
