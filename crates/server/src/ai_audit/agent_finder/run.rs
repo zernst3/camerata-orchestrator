@@ -1927,7 +1927,10 @@ pub async fn find_repo(
         .violates
         .into_iter()
         .filter_map(|f| match record_of(&f.rule_id, &conv.records) {
-            Some(c) => crate::conventions::row_for_the_app(f, c, &as_filed),
+            // It goes only when the problems say it as they are filed in the report, and would say it
+            // without the agent's statement too. Else a rule that most of the code breaks has no row.
+            Some(c) => crate::conventions::row_for_the_app(f.clone(), c, &as_filed)
+                .or_else(|| crate::conventions::row_for_the_app(f, c, &verified)),
             None => Some(f),
         })
         .collect();

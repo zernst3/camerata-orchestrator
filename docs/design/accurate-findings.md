@@ -79,15 +79,18 @@ Decisions:
     a place a fault anyway, so it is not marked. A mark would take the place out of the count of that way, and
     the engine would then report "1 more place" for a place that has its row. Each further place of the
     problem is looked at alone, so one that no way lists gets the mark and is as severe as the main one.
+    The same holds for a further place that the finder listed under the right way or an accepted exception.
+    It contradicts itself there, and a main place at such a way is treated the same.
   - *A named fault can also stand under another rule.* When the finder cited a second rule that allows more,
     the problem stands there, also when the statement was about the first one. A problem that is only a
     departure under one rule goes to the one that names its fault. The limit is then the maximum of the rule
     that it stands under, and the finder's own rating can't go beyond that.
-  - *The row for the whole app* ("This codebase was judged to follow ...") doesn't depend on the statement.
-    It goes when a problem about that way stands under its rule anyway, or when every place is reported. A
-    problem about another way of the rule doesn't take it away, and neither does one whose way nobody knows.
-    A problem that only came to the rule by the statement speaks for its own places. A problem that the
-    statement kept away from the rule brings no row back.
+  - *The row for the whole app* ("This codebase was judged to follow ...") never goes by the statement
+    alone. It goes when a problem about that way stands under its rule anyway, or when every place is
+    reported. A problem about another way of the rule doesn't take it away, and neither does one whose way
+    nobody knows. A problem that only came to the rule by the statement speaks for its own places. When the
+    statement keeps a problem away from the rule, or moves it from there, the row stays: otherwise nothing
+    under that rule would say that most of the code breaks it.
   - *A rule that only notes the app's way* (`note_only`) names no fault and takes no problem.
   - *What it reaches is little.* For 83 of the 134 rules the finder records no use of the ways, because
     another check covers them or they aren't judged by the code alone. Nothing departs there. Of the other 51,

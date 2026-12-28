@@ -8988,8 +8988,8 @@ it: nothing is marked there. Nor is a place of a way that is always wrong: it is
 a mark would take it out of the count of that way (`tag_decides`). The checklist asks for `named_fault`
 under every rule and says to leave it out for a place that is only done another way. A fault named for one
 rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
-The further places of the problem are marked one by one, and the engine's row for the whole app is decided as
-if the statement had not been made (`run/statements.rs`).
+The further places of the problem are marked one by one. The engine's row for the whole app goes only when the
+problems say it both as they are filed and as they would be without the statement (`run/statements.rs`).
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another

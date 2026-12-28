@@ -65,8 +65,9 @@ impl Statements {
     }
 
     /// The rows with each problem under the rule it would stand under without the statement. The row
-    /// for the whole app is decided on these ([`crate::conventions::row_for_the_app`]): a problem that
-    /// only stands under a rule by the statement speaks there for its own places, not for the whole app.
+    /// for the whole app ([`crate::conventions::row_for_the_app`]) goes only when these rows let it go
+    /// and the real ones do: a problem that only stands under a rule by the statement speaks there for
+    /// its own places, and one that stands elsewhere by it speaks for nothing here.
     pub(super) fn rows_without_it(&self, rows: &[Finding]) -> Vec<Finding> {
         let mut rows = rows.to_vec();
         for f in &mut rows {

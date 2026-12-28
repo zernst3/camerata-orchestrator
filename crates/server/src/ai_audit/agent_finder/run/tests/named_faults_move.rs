@@ -152,20 +152,26 @@ async fn a_problem_that_stood_there_anyway_still_speaks_for_the_whole_app() {
 
 /// The other way round: without the statement the problem leaves the first rule, whose accepted way its
 /// place uses, for the second one and speaks for the whole app there. The statement keeps it under the
-/// first rule. The row for the whole app doesn't come back by that.
+/// first rule. Then nothing under the second rule says that the app breaks it, so its row stays. It
+/// goes when the problem reports every place of the wrong way.
 #[tokio::test]
-async fn a_problem_that_the_statement_kept_brings_back_no_row_for_the_whole_app() {
-    for (said, rule) in [(None, SECOND), (Some(json!(true)), RULE)] {
+async fn a_problem_that_the_statement_kept_leaves_the_row_for_the_whole_app() {
+    for (said, further, rule, expect) in [
+        (None, &[][..], SECOND, vec![]),
+        (Some(json!(true)), &[], RULE, vec![SECOND]),
+        (Some(json!(true)), &[3], RULE, vec![SECOND]),
+        (Some(json!(true)), &[3, 4, 5], RULE, vec![]),
+    ] {
         let c = vec![
             cites(RULE, "critical", said),
             cites(SECOND, "critical", None),
         ];
         let first = ways(&[], &[], &[2, 3, 4, 5]);
         let seen = ways(&[], &[2, 3, 4, 5], &[]);
-        let (rows, _, corpus) = review(&[], c, first, seen).await;
-        let expect = vec![(rule.to_string(), 2, "critical".to_string())];
-        assert_eq!(of_the_problem(&rows, &corpus), expect);
-        assert_eq!(for_the_app(&rows), Vec::<&str>::new(), "{rule}");
+        let (rows, _, corpus) = review(further, c, first, seen).await;
+        let main = of_the_problem(&rows, &corpus).remove(0);
+        assert_eq!(main, (rule.to_string(), 2, "critical".to_string()));
+        assert_eq!(for_the_app(&rows), expect, "{rule}, {further:?}");
     }
 }
 
