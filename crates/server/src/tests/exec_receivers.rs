@@ -534,22 +534,19 @@ fn the_command_rule_reads_every_call_with_a_type_argument() {
     }
 }
 
-/// The marks are what the pinned semgrep reports with the bundled rules. Skips where it is not
-/// installed; nothing is installed or written into the tooling folder.
+/// The marks are what the pinned semgrep reports with the bundled rules. Nothing is installed or
+/// written into the tooling folder.
 #[tokio::test]
 async fn live_semgrep_reports_every_marked_line() {
-    let installed = crate::pinned_tools::ToolEnv::product()
-        .ok()
-        .filter(crate::pinned_tools::semgrep_is_installed);
-    let Some(tools) = installed else {
-        eprintln!("skipping live_semgrep_reports_every_marked_line: no pinned semgrep here");
+    let test = "live_semgrep_reports_every_marked_line";
+    let Some(semgrep) = crate::scan_tools::live_semgrep::program(test) else {
         return;
     };
     let dir = tempfile::tempdir().expect("tempdir");
     write_files(dir.path());
     let home = tempfile::tempdir().expect("tempdir");
     let rules = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/semgrep-rules");
-    let out = tokio::process::Command::new(crate::pinned_tools::semgrep_bin(&tools.tooling))
+    let out = tokio::process::Command::new(semgrep)
         .args([
             "--sarif",
             "--metrics=off",

@@ -286,6 +286,7 @@ mod usage_meter;
 pub use usage_meter::*;
 mod digest_parse;
 pub use digest_parse::*;
+mod document_placeholder;
 mod severity_rules;
 pub use severity_rules::*;
 mod carried_severity;
@@ -434,6 +435,15 @@ mod fn_batch_a_tests;
 
 #[cfg(test)]
 mod smoke_findings_tests;
+
+#[cfg(test)]
+mod document_placeholder_tests;
+
+#[cfg(test)]
+mod document_severity_tests;
+
+#[cfg(test)]
+mod severity_rules_tests;
 
 #[cfg(test)]
 mod drift_tests;

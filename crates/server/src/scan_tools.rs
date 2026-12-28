@@ -55,6 +55,8 @@ mod parsers;
 mod routing;
 mod rule_text;
 mod semgrep_gaps;
+mod semgrep_reach;
+mod semgrep_run;
 
 pub use eslint::*;
 pub use invoke::*;
@@ -62,8 +64,11 @@ pub use languages::*;
 pub use parsers::*;
 pub use routing::*;
 pub(crate) use rule_text::*;
+#[cfg(test)]
+pub(crate) use semgrep_gaps::notes_for_test as semgrep_notes_for_test;
 pub(crate) use semgrep_gaps::{
-    unfinished_check_of, FILE_LISTS as UNFINISHED_FILE_LISTS, UNFINISHED_CHECK_NOTE_TOOL,
+    id_of_bundled, unfinished_checks_of, unfinished_reason, FILE_LISTS as UNFINISHED_FILE_LISTS,
+    FILE_LIST_ENDS as UNFINISHED_FILE_LIST_ENDS, UNFINISHED_CHECK_NOTE_TOOL,
 };
 
 /// The deterministic tools the scan preview can drive. Each maps to a known
@@ -300,6 +305,8 @@ pub async fn run_scan_tools<'r>(
 /// What [`run_scan_tools`] returns for one repo: `(findings, coverage_notes, attempted_tools)`.
 pub type ScanToolsOutcome = (Vec<Finding>, Vec<CoverageNote>, HashSet<&'static str>);
 
+#[cfg(test)]
+pub(crate) mod live_semgrep;
 #[cfg(test)]
 mod provisioned_tools_tests;
 #[cfg(test)]

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::function_access::Stmt;
 use super::rls_blocks::{Block, Step};
+use super::rls_loops::EachTable;
 use super::splitter::SqlStatement;
 use super::sql_parse::{parse_ident, parse_qualified_name, skip_ws, ParsedStmt};
 use super::table_rights::RightsReplay;
@@ -18,9 +19,11 @@ use super::timeline::{
 #[derive(Debug, Clone, Default)]
 pub(super) struct Replay {
     pub(super) rights: RightsReplay,
-    /// The first block or event trigger that switches Row Level Security on or writes a policy, and
-    /// that isn't read in full. A finding names it.
+    /// The last block or event trigger that may switch Row Level Security on and isn't read in full.
+    /// A finding names it.
     pub(super) not_read: Option<Location>,
+    /// The blocks that may write a policy which the timeline doesn't hold, in order.
+    pub(super) policies_not_read: Vec<Location>,
 }
 
 impl Replay {
@@ -84,8 +87,16 @@ impl Timeline {
     }
 
     /// Replay a statement that [`super::sql_parse`] has no form for. Anything else is left alone.
-    /// `closes`: it surely runs, so what it takes away is gone.
-    pub(super) fn replay_other(&mut self, file: &str, definition: &SqlStatement, closes: bool) {
+    /// `in_series`: its file surely runs. `stays`: nothing in the file undoes it. With both, what it
+    /// takes away is gone.
+    pub(super) fn replay_other(
+        &mut self,
+        file: &str,
+        definition: &SqlStatement,
+        in_series: bool,
+        stays: bool,
+    ) {
+        let closes = in_series && stays;
         let raw: Vec<char> = definition.text.chars().collect();
         let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
         let stmt = Stmt {
@@ -102,7 +113,7 @@ impl Timeline {
             let schemas: BTreeSet<String> = self.tables.keys().map(|(s, _)| s.clone()).collect();
             let schemas: Vec<String> = schemas.into_iter().collect();
             if let Some(block) = Block::read(&definition.text, &schemas) {
-                self.run_block(&block, closes, at);
+                self.run_block(&block, in_series, stays, at);
             }
         } else if first(&["GRANT"]).is_some()
             || first(&["REVOKE"]).is_some()
@@ -116,7 +127,7 @@ impl Timeline {
         } else if first(&["CREATE"]).is_some() {
             let lower = definition.text.to_lowercase();
             if lower.contains("event_trigger") && lower.contains("enable row level security") {
-                self.replay.not_read.get_or_insert_with(|| at(0));
+                self.replay.not_read = Some(at(0));
             }
         } else if !closes {
             // The rest moves or drops tables.
@@ -154,7 +165,14 @@ impl Timeline {
         }
     }
 
-    fn run_block(&mut self, block: &Block, closes: bool, at: impl Fn(usize) -> Location) {
+    fn run_block(
+        &mut self,
+        block: &Block,
+        in_series: bool,
+        stays: bool,
+        at: impl Fn(usize) -> Location,
+    ) {
+        let closes = in_series && stays;
         for step in &block.steps {
             match step {
                 Step::Plain { stmt, sure, line } => {
@@ -169,19 +187,7 @@ impl Timeline {
                     };
                     self.change_rights(&stmt, closes, &at(*line));
                 }
-                Step::EnableEach(tables) if closes => {
-                    let all = self.tables.iter_mut();
-                    for (_, state) in all.filter(|(name, _)| tables.holds(&name.0, &name.1)) {
-                        state.rls_maybe_off = None;
-                        if !state.rls_enabled {
-                            state.rls_enabled = true;
-                            state.rls_unsure = None;
-                            state.rls_established_at = Some(at(0));
-                            state.rls_by = Some(at(0));
-                        }
-                    }
-                }
-                Step::EnableEach(_) => {}
+                Step::EnableEach(tables) => self.enable_each(tables, closes, stays, &at(0)),
                 Step::MayDisable(statement) => {
                     for (name, state) in &mut self.tables {
                         if block.may_reach(statement, &name.0, &name.1) {
@@ -191,8 +197,38 @@ impl Timeline {
                 }
             }
         }
-        if block.not_read {
-            self.replay.not_read.get_or_insert_with(|| at(0));
+        if block.switch_not_read {
+            self.replay.not_read = Some(at(0));
+        }
+        if block.policy_not_read {
+            self.replay.policies_not_read.push(at(0));
+        }
+    }
+
+    /// A loop that switches Row Level Security on for `tables`. In a file that may not run it counts
+    /// as the plain statement does there.
+    fn enable_each(&mut self, tables: &EachTable, closes: bool, stays: bool, at: &Location) {
+        let known = self.tables.keys();
+        let reached = known.filter(|(schema, table)| tables.holds(schema, table));
+        for name in reached.cloned().collect::<Vec<_>>() {
+            let plain = ParsedStmt::AlterRls {
+                schema: name.0.clone(),
+                table: name.1.clone(),
+                enabled: true,
+            };
+            if !closes && !self.may_apply(&at.file, at.line, stays, &plain) {
+                continue;
+            }
+            let Some(state) = self.tables.get_mut(&name) else {
+                continue;
+            };
+            state.rls_maybe_off = None;
+            if !state.rls_enabled {
+                state.rls_enabled = true;
+                state.rls_unsure = None;
+                state.rls_established_at = Some(at.clone());
+                state.rls_by = Some(at.clone());
+            }
         }
     }
 

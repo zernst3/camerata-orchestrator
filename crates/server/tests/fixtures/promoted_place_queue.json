@@ -81,15 +81,18 @@
           "place_members": [
             {
               "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
-              "held": false
+              "held": false,
+              "severity": "medium"
             },
             {
               "key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
-              "held": false
+              "held": false,
+              "severity": "medium"
             },
             {
               "key": "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000",
-              "held": false
+              "held": false,
+              "severity": "low"
             }
           ],
           "carries": [
@@ -263,15 +266,18 @@
             {
               "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
               "held": false,
-              "decision": "dec-000001"
+              "decision": "dec-000001",
+              "severity": "medium"
             },
             {
               "key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
-              "held": false
+              "held": false,
+              "severity": "medium"
             },
             {
               "key": "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000",
-              "held": false
+              "held": false,
+              "severity": "low"
             }
           ],
           "carries": [

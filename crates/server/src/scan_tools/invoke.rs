@@ -1,4 +1,6 @@
 use super::semgrep_gaps::unfinished_checks;
+use super::semgrep_reach::{code_in, let_our_lists_decide, not_looked_at, record_file, Record};
+use super::semgrep_run::{run_within, time_for};
 use super::*;
 
 /// The [`CoverageNote::tool`] of the note that tells the report a step executed the client's own
@@ -365,7 +367,20 @@ pub(super) fn ruff_args(select: &str) -> Vec<String> {
 ///
 /// `--timeout-threshold 0`: without it, Semgrep leaves out every other check for a file on which
 /// three have run out of time, and says nothing about them.
-pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
+///
+/// `--max-target-bytes`: `read_up_to`, first the inspection's own limit
+/// ([`crate::onboard::files::MAX_FILE_BYTES`]). Semgrep's is lower, and it leaves out a file between
+/// the two without a word.
+///
+/// `--project-root`: the folder whose `.semgrepignore` counts. Without it, Semgrep takes the one of
+/// a git checkout that the private copy happens to be in.
+///
+/// `--json-output`: what Semgrep read, which files it could not read at all and which functions a
+/// check gave up on, written to `record` beside the results ([`super::semgrep_reach`]). Nothing else
+/// tells it. `--time` asks for the last of the three by name. 1.185.0 writes it without that too.
+pub(super) fn semgrep_args(rules_dir: &str, record: &Path, read_up_to: u64) -> Vec<String> {
+    let limit = read_up_to.to_string();
+    let record = format!("--json-output={}", record.to_string_lossy());
     [
         "--sarif",
         "--metrics=off",
@@ -375,6 +390,12 @@ pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
         "30",
         "--timeout-threshold",
         "0",
+        "--max-target-bytes",
+        &limit,
+        "--project-root",
+        ".",
+        "--time",
+        &record,
         "--config",
         rules_dir,
         "--quiet",
@@ -661,31 +682,40 @@ pub(super) async fn run_one_tool<'r>(
                 .map_err(|e| provisioning_error(ScanTool::Semgrep, e.into()))?;
             let rules_str = rules_dir.to_string_lossy().into_owned();
             let bin_str = semgrep_bin.to_string_lossy().into_owned();
-            let args = semgrep_args(&rules_str);
-            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let_our_lists_decide(dir)?;
+            let record = record_file(dir)?;
             // No compiled module is written into the pinned CPython or the venv (#709): see
             // `pinned_tools::semgrep`'s `python_child`.
             let semgrep_env: [(&str, &Path); 2] = [
                 ("PATH", child_path.as_path()),
                 ("PYTHONDONTWRITEBYTECODE", Path::new("1")),
             ];
-            let (stdout, _ok, stderr) = run_capture_stdout_env(
+            let limit = tools
+                .semgrep_time
+                .unwrap_or_else(|| time_for(code_in(dir).values().sum()));
+            let run = run_within(
+                limit,
                 dir,
                 &bin_str,
-                &arg_refs,
+                &rules_str,
+                &record.path,
                 &semgrep_env,
                 on_progress.as_ref(),
             )
             .await?;
-            match parse_sarif(repo, ScanTool::Semgrep, &stdout) {
+            match parse_sarif(repo, ScanTool::Semgrep, &run.stdout) {
                 Ok(fs) => {
                     let is_reported = |path: &str| is_in_repo_scope(dir, path);
-                    Ok((fs, unfinished_checks(&stdout, is_reported)))
+                    let record = Record::read(&record.path)?;
+                    let unread = record.not_read_at_all(dir);
+                    let mut gaps = unfinished_checks(&run.stdout, &unread, is_reported);
+                    gaps.extend(not_looked_at(dir, &record, run.read_up_to, is_reported));
+                    Ok((fs, gaps))
                 }
                 Err(e) => Err(tool_output_error(
                     ScanTool::Semgrep,
-                    &stdout,
-                    &stderr,
+                    &run.stdout,
+                    &run.stderr,
                     Some(&e),
                 )),
             }

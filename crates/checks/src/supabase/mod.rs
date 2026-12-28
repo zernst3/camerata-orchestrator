@@ -14,8 +14,8 @@
 //! - `replay_files`, `do_block`: which files run and in which order, and the text of a `DO` block.
 //! - `parameter_types`, `role_members`: which overload a statement means, and which roles stand
 //!   behind `anon` and `authenticated`.
-//! - `rls_blocks`, `rls_replay`, `table_rights`: what the timeline also reads for the table rules:
-//!   blocks and one plain loop that switch protection on, and who has rights on a table.
+//! - `rls_blocks`, `rls_loops`, `rls_replay`, `table_rights`: what the timeline also reads for the
+//!   table rules: blocks and one plain loop that switch protection on, and who has rights on a table.
 //! - [`config`]: the exposed schemas (`api.schemas`) from the Supabase settings file in force:
 //!   `config.jsonc`, `config.json` or `config.toml`.
 //! - [`function_access`]: who can call each function, replayed from the statements that grant and
@@ -62,6 +62,7 @@ mod query_text;
 pub(crate) mod replay_files;
 mod rls_blocks;
 pub mod rls_checker;
+mod rls_loops;
 mod rls_replay;
 mod role_members;
 pub mod search_path_checker;
@@ -80,6 +81,8 @@ mod dynamic_sql_text_tests;
 mod function_rules_tests;
 #[cfg(test)]
 mod read_in_full_tests;
+#[cfg(test)]
+mod rls_loop_tests;
 #[cfg(test)]
 mod rls_text_tests;
 #[cfg(test)]
