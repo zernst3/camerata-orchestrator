@@ -178,7 +178,16 @@ requests.
   as no file and no choice changed.
 - The search for secrets could use several cores. Each file is searched on its own.
 
+## What is done and what waits
+
+| Part | State |
+|---|---|
+| The four must-fixes of the first review | done |
+| A test for a file that imports the piece (first "Later" of the review) | done |
+| The other "Later" points | written down under point 1 |
+| One cost figure (point 3) | **not done**: it needs files the owner of the project put out of reach |
+
 ## Open questions
 
-1. Point 3: may the files named there be changed?
+1. Point 3: may `run_plan.rs`, `run_choices.rs`, `cost_cap` and `ui-core/src/scan.rs` be changed for it?
 2. Point 4: is one of the three proposals wanted?
