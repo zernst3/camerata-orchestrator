@@ -656,6 +656,14 @@ pub struct AuditedDependencyFile {
     pub vendored: bool,
 }
 
+/// One file that a tool did not read because it took too long.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutFile {
+    pub repo: String,
+    /// Repo-relative, `/`-separated.
+    pub path: String,
+}
+
 /// The scan-wide evaluation ledger: per-rule execution facts + per-stage row accounting,
 /// accumulated during a scan (see `onboard::audit_repos`, `ai_audit::audit_repo`) and carried
 /// into the report build (`report_export::build_report_json`). See the module doc comment.
@@ -835,6 +843,10 @@ pub struct ScanLedger {
     /// section of every export. `serde(default)` so an older ledger still loads.
     #[serde(default)]
     audited_dependency_files: Vec<AuditedDependencyFile>,
+    /// Every file that Semgrep was not given again after a run that took too long. The coverage
+    /// notes and the reasons of the rules name only the first of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left_out_for_time: Vec<LeftOutFile>,
     /// H11: set when this run re-audited only the files that changed since an earlier
     /// inspection and carried the rest of that inspection's findings forward. The exporters
     /// state it on the cover, so a reader never takes a partial re-audit for a full one.
@@ -2563,6 +2575,22 @@ impl ScanLedger {
     /// The dependency files the audit was given, across repos, in the order recorded.
     pub fn audited_dependency_files(&self) -> &[AuditedDependencyFile] {
         &self.audited_dependency_files
+    }
+
+    /// Record the files of `repo` that a tool did not read because it took too long, in the place of
+    /// what an earlier pass over it recorded.
+    pub fn record_left_out_for_time(&mut self, repo: &str, files: Vec<String>) {
+        self.left_out_for_time.retain(|f| f.repo != repo);
+        let files = files.into_iter().map(|path| LeftOutFile {
+            repo: repo.to_string(),
+            path,
+        });
+        self.left_out_for_time.extend(files);
+    }
+
+    /// The files that a tool did not read because it took too long, across repos.
+    pub fn left_out_for_time(&self) -> &[LeftOutFile] {
+        &self.left_out_for_time
     }
 
     /// Record the engagement this scan ran under. Overwrites: one scan, one record.

@@ -411,7 +411,11 @@ async fn show_entry_opens_the_file_as_it_is_on_disk_read_only_with_copy() {
         !has_mark(&h, "scheduler-entry-confirm-install"),
         "Show entry installs nothing"
     );
-    click(&mut m, "scheduler-entry-copy").await;
+    m.click("scheduler-entry-copy");
+    m.until("the dialog says that it copied", |h| {
+        has_mark(h, "scheduler-entry-copied")
+    })
+    .await;
     assert!(
         platform.calls().iter().any(|c| matches!(
             c,

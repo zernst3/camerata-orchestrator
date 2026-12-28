@@ -63,6 +63,7 @@ mod tests {
             unsynced_changes: vec![UnsyncedChange {
                 key: "k".to_string(),
                 change: UnsyncedKind::Undo,
+                decided_at: String::new(),
             }],
             ..ProductExportOptions::default()
         });

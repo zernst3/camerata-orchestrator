@@ -1527,7 +1527,7 @@ pub struct Faults {
 /// The environment of a zero-token run.
 pub fn zero_token_env(state: &Path) -> Vec<camerata_test_env::EnvGuard> {
     // A real HTTP client built for a provider would find a closed port, and no keychain is asked.
-    vec![
+    let mut env = vec![
         camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state),
         camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
         camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_SEMGREP", "1"),
@@ -1535,10 +1535,9 @@ pub fn zero_token_env(state: &Path) -> Vec<camerata_test_env::EnvGuard> {
         camerata_test_env::EnvGuard::set(camerata_server::credentials::NO_KEYCHAIN_ENV, "1"),
         // No download, ever (#587): the tools come from the rig's fixture source.
         camerata_test_env::EnvGuard::set(camerata_server::pinned_tools::OFFLINE_ENV, "1"),
-        camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
-        camerata_test_env::EnvGuard::set("HTTP_PROXY", "http://127.0.0.1:9"),
-        camerata_test_env::EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
-    ]
+    ];
+    env.extend(camerata_test_env::net::no_way_out());
+    env
 }
 
 /// Everything one rehearsal needs: the fixture, the scripts and the seams.

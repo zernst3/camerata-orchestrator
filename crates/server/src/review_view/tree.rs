@@ -14,7 +14,9 @@ use camerata_api_types::review_view::{
 };
 
 use super::ReviewComposer;
+use crate::ai_audit::title_and_explanation;
 use crate::onboard::Finding;
+use crate::report_export::overlay::current_value;
 use crate::report_export::tree_view::prose_flags_of;
 use crate::report_export::ReviewedReport;
 use crate::review_tree::{is_thrown_out_id, NodeKind, NodeLevel, ReviewTree, TextSource, TreeNode};
@@ -96,6 +98,19 @@ fn site_order(f: &Finding) -> (u8, &str, usize, &str) {
     )
 }
 
+/// The share of one thing on the site `key` in [`NodeCountsView::shown_mark`]: FNV-1a, never 0, so
+/// the first one under a node always moves it.
+fn mark_of(key: &str, what: &str, value: &str) -> u32 {
+    let bytes = [key, "\0", what, "\0", value];
+    let hash = bytes
+        .iter()
+        .flat_map(|part| part.bytes())
+        .fold(0x811c_9dc5_u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        });
+    hash.max(1)
+}
+
 /// Counts for one node as they accumulate.
 #[derive(Default, Clone, Copy)]
 struct Tally(NodeCountsView);
@@ -133,6 +148,51 @@ impl<'a> ReviewComposer<'a> {
         Some(out)
     }
 
+    /// What a reviewer put on the site `key`, as one number that changes with it
+    /// ([`NodeCountsView::shown_mark`]).
+    fn shown_mark(&self, key: &str) -> u32 {
+        let mut mark = 0_u32;
+        let mut add = |what: &str, value: &str| {
+            mark = mark.wrapping_add(mark_of(key, what, value));
+        };
+        for edit in self.edits_of(key) {
+            add("edit", &edit.id);
+        }
+        if let Some(standing) = self.index.standings.get(key) {
+            if let Some(d) = &standing.decision {
+                add("decision", &d.decision_id);
+                // The same record can change: its reason in the wording window, the client's word.
+                if let Some(record) = self.record(&d.decision_id) {
+                    add("reason", &record.reason);
+                    if record.confirmed_by_client.is_some() {
+                        add("client", &record.id);
+                    }
+                }
+            }
+            if let Some(d) = &standing.stale {
+                add("stale", &d.decision_id);
+            }
+        }
+        if let Some(reason) = self.hold_of(key) {
+            add("held", &format!("{reason:?}"));
+        }
+        let texts = self.inputs.reviewed.client_texts();
+        if let Some(f) = self.row(key).filter(|_| texts.wrote_any()) {
+            // The window rewrites the title and the explanation each as a whole. The title is
+            // compared as it stands: the headline on the screen is cut.
+            let (title, explanation) = title_and_explanation(f);
+            let business = current_value(f, EditField::Business);
+            let fix = f.fix_specific.as_deref().unwrap_or_default();
+            let difference = f.review.outlier_why.as_str();
+            for text in [title, explanation, business.as_str(), fix, difference] {
+                if texts.written(text).next().is_some() {
+                    add("text", text);
+                }
+            }
+        }
+        mark
+    }
+
     /// The counts every node shows, worked out in one pass over the nodes that hold sites and
     /// then added up the tree.
     fn node_counts(&self) -> HashMap<&'a str, Tally> {
@@ -163,6 +223,7 @@ impl<'a> ReviewComposer<'a> {
                     usize::from(standing.is_some_and(|s| s.new_since_decision.is_some()));
                 let stale_edit = self.edits_of(key).any(|e| self.stale_edit(&e.id).is_some());
                 t.stale += usize::from(standing.is_some_and(|s| s.stale.is_some()) || stale_edit);
+                t.shown_mark = t.shown_mark.wrapping_add(self.shown_mark(key));
                 t.held += usize::from(self.hold_of(key).is_some());
                 let decision = standing.and_then(|s| s.decision.as_ref());
                 t.decided += usize::from(decision.is_some());
@@ -196,6 +257,7 @@ impl<'a> ReviewComposer<'a> {
                 sum.0.decided += tally.0.decided;
                 sum.0.open += tally.0.open;
                 sum.0.unplaced += tally.0.unplaced;
+                sum.0.shown_mark = sum.0.shown_mark.wrapping_add(tally.0.shown_mark);
                 at = self
                     .index
                     .node_at

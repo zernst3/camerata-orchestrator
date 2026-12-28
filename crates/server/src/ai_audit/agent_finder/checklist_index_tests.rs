@@ -366,6 +366,7 @@ fn problem() -> Problem {
         business: String::new(),
         unsure_why: String::new(),
         only_another_way: false,
+        named_by: Vec::new(),
         places: Vec::new(),
     }
 }

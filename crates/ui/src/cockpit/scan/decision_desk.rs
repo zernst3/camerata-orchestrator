@@ -61,6 +61,48 @@ pub(super) fn NotTakenLines(
     }
 }
 
+/// The same lines under an export that was refused where no results are on the screen: without them
+/// nobody could see there which decision holds the export, nor take it back.
+#[component]
+pub(super) fn NotTakenBesideAnExport(project_id: String) -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let desk = use_signal(|| {
+        // The results screen shows them itself.
+        let is_shown = try_consume_context::<DeskOnScreen>().is_some();
+        let desks = try_consume_context::<DecisionDesks>().filter(|_| !is_shown)?;
+        desks.read_before(&project_id)
+    });
+    let lines = use_signal(|| {
+        desk.peek()
+            .as_ref()
+            .map_or_else(Vec::new, |d| d.not_taken())
+    });
+    let beside = Beside { lines, toasts };
+    use_hook(|| {
+        if let Some(desk) = &*desk.peek() {
+            desk.beside.set(Some(beside));
+        }
+    });
+    use_drop(move || {
+        // Another may be up already.
+        if let Some(desk) = desk.peek().as_ref() {
+            if desk.beside.get() == Some(beside) {
+                desk.beside.set(None);
+            }
+        }
+    });
+    rsx! {
+        NotTakenLines { lines, desk }
+    }
+}
+
+/// Where the lines go while no results are on the screen.
+#[derive(Clone, Copy, PartialEq)]
+struct Beside {
+    lines: Signal<Vec<NotTaken>>,
+    toasts: Signal<Vec<crate::toast::Toast>>,
+}
+
 /// The desks of the projects opened since the app started.
 #[derive(Clone, Default)]
 pub(in crate::cockpit) struct DecisionDesks(Rc<RefCell<HashMap<String, DecisionDesk>>>);
@@ -74,22 +116,29 @@ impl DecisionDesks {
             .clone()
     }
 
+    /// The desk of `project_id` when its decisions were read since the app started.
+    fn read_before(&self, project_id: &str) -> Option<DecisionDesk> {
+        let desk = self.0.borrow().get(project_id).cloned();
+        desk.filter(|desk| desk.queue.was_read())
+    }
+
     /// The desk of `project_id` for an export with no results on the screen, and what its next read
-    /// starts from: after a restart the desk has not seen yet what waits in the saved draft. `None`
-    /// when nobody can say what waits.
+    /// starts from: after a restart the desk has not seen yet what waits in the saved draft. When
+    /// nobody can say what waits: why.
     pub(super) async fn off_screen(
         &self,
         folder: &AppFolder,
         project_id: &str,
         toasts: Signal<Vec<crate::toast::Toast>>,
-    ) -> Option<(DecisionDesk, DraftQueue)> {
+    ) -> Result<(DecisionDesk, DraftQueue), &'static str> {
+        use camerata_ui_core::export_panel::{DECISIONS_NOT_READ, PROJECT_NOT_OPEN};
         let desk = self.of(folder, project_id);
         if desk.queue.was_read() {
-            return Some((desk, DraftQueue::default()));
+            return Ok((desk, DraftQueue::default()));
         }
         let waiting = match load_onboarding_draft(&desk.folder).await {
             Ok(draft) => draft.map(|d| d.waiting()).unwrap_or_default(),
-            Err(e) if e.kind == DraftLoadKind::NotRead => return None,
+            Err(e) if e.kind == DraftLoadKind::NotRead => return Err(DECISIONS_NOT_READ),
             // As on the results screen: it is said, the draft stays as it is, and the store counts.
             Err(e) => {
                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, e.message);
@@ -97,8 +146,11 @@ impl DecisionDesks {
             }
         };
         // The server gives the draft of the project that is open, whichever that is by now.
-        let open = open_project_id(&desk.folder).await;
-        (open.as_deref() == Some(project_id)).then_some((desk, waiting))
+        match open_project_id(&desk.folder).await {
+            Some(open) if open == project_id => Ok((desk, waiting)),
+            Some(_) => Err(PROJECT_NOT_OPEN),
+            None => Err(DECISIONS_NOT_READ),
+        }
     }
 }
 
@@ -138,6 +190,8 @@ pub(super) struct DecisionDesk {
     project_id: Rc<RefCell<String>>,
     pub(super) queue: Rc<DecisionQueue>,
     screen: Rc<Cell<Option<DeskScreen>>>,
+    /// An export that was refused with no results on the screen.
+    beside: Rc<Cell<Option<Beside>>>,
     /// The screen that is up shows the queue. Until its first read it shows nothing, and nothing
     /// must not be taken for "every decision was taken back".
     shows: Rc<Cell<bool>>,
@@ -162,6 +216,7 @@ impl DecisionDesk {
             project_id: Rc::new(RefCell::new(project_id.to_string())),
             queue: Rc::default(),
             screen: Rc::default(),
+            beside: Rc::default(),
             shows: Rc::default(),
             sending: Rc::default(),
             unsent: Rc::default(),
@@ -241,8 +296,9 @@ impl DecisionDesk {
         let Some(said) = self.queue.take_back(request, &now, words) else {
             return;
         };
-        if let Some(screen) = self.screen.get() {
-            crate::toast::push_toast(screen.toasts, crate::toast::ToastKind::Info, said);
+        let toasts = self.screen.get().map(|screen| screen.toasts);
+        if let Some(toasts) = toasts.or(self.beside.get().map(|beside| beside.toasts)) {
+            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, said);
         }
         match request {
             Request::Row(key) => self.follow(key),
@@ -396,24 +452,34 @@ impl DecisionDesk {
     }
 
     fn tell(&self, out: &SyncOutcome) {
+        self.tell_refused();
         let Some(mut screen) = self.screen.get() else {
             return;
         };
         screen.replaced.note(&out.posted);
-        self.tell_refused();
         if out.stored_any || !out.changed.is_empty() || !out.told.is_empty() {
             screen.stored += 1;
             screen.refresh += 1;
         }
     }
 
+    fn not_taken(&self) -> Vec<NotTaken> {
+        self.queue.not_taken(|key| self.in_words(key))
+    }
+
     /// A change the server did not take is shown until it is stored or taken back. Each new one is
     /// also toasted once.
     fn tell_refused(&self) {
+        if let Some(mut beside) = self.beside.get() {
+            let lines = self.not_taken();
+            if *beside.lines.peek() != lines {
+                beside.lines.set(lines);
+            }
+        }
         let Some(mut screen) = self.screen.get() else {
             return;
         };
-        let lines = self.queue.not_taken(|key| self.in_words(key));
+        let lines = self.not_taken();
         for NotTaken { text, .. } in &lines {
             if !screen.refused.peek().iter().any(|line| line.text == *text) {
                 crate::toast::push_toast(

@@ -117,11 +117,19 @@ fn left_open(
                 "differences between the app and its database were not checked",
             );
             let not_confirmed = done.second_look.iter().flat_map(|look| &look.not_confirmed);
+            let not_confirmed: Vec<&str> = not_confirmed
+                .filter(|n| n.difference.repo == repo)
+                .map(|n| n.why.as_str())
+                .collect();
             say(
-                not_confirmed.filter(|n| n.difference.repo == repo).count(),
+                not_confirmed.len(),
                 "difference between the app and its database is not confirmed",
                 "differences between the app and its database are not confirmed",
             );
+            let why = crate::two_ends::given_up(not_confirmed);
+            if let Some(last) = open.last_mut().filter(|_| !why.is_empty()) {
+                last.push_str(why);
+            }
         }
         None => open.push("the app was not compared with its database".to_string()),
     }

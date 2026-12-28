@@ -59,7 +59,6 @@ pub fn spelled(d: &Difference) -> Spelled {
         line: d.place.line,
         names: format!("`{}`{of} and `{other}`", name_of(d)),
         there,
-        worked_out: false,
     }
 }
 
@@ -259,6 +258,7 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
         business: String::new(),
         unsure_why,
         only_another_way: false,
+        named_by: Vec::new(),
         places: Vec::new(),
     }
 }

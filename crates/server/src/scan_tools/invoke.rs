@@ -618,7 +618,8 @@ pub const DISABLE_SEMGREP_ENV_VAR: &str = "CAMERATA_DISABLE_SEMGREP";
 /// `JobStore::touch_activity`. The combined effect: even a completely quiet compile
 /// keeps `last_activity_ms` updated, so the stall-detection idle counter stays low
 /// and the UI banner never false-fires for a legitimately busy tool.
-/// Returns `(findings, partial_gaps)`. `partial_gaps` is non-empty when the tool
+/// Returns `(findings, partial_gaps, left_out)`. `left_out` holds every file that the tool was not
+/// given again after it took too long, of which a gap names only the first. `partial_gaps` is non-empty when the tool
 /// RAN but could not cover part of what was selected — today: an eslint rule whose
 /// plugin package is absent from the provisioned workspace, and an eslint run that
 /// could not parse any file it read. These are disclosed as [`CoverageNote`]s by
@@ -633,7 +634,7 @@ pub(super) async fn run_one_tool<'r>(
     lookup: &(dyn Fn(&str) -> Option<&'r Rule> + Send + Sync),
     on_progress: Option<HeartbeatFn>,
     tools: &crate::pinned_tools::ToolEnv,
-) -> anyhow::Result<(Vec<Finding>, Vec<CoverageNote>)> {
+) -> anyhow::Result<(Vec<Finding>, Vec<CoverageNote>, Vec<String>)> {
     // Every provisioned tool starts with Camerata's own runtimes first on `PATH`, then the
     // operating system's base folders: never the user's `PATH` (see `crate::pinned_tools`).
     let child_path = PathBuf::from(tools.child_path());
@@ -698,7 +699,7 @@ pub(super) async fn run_one_tool<'r>(
                 dir,
                 &bin_str,
                 &rules_str,
-                &record.path,
+                &record,
                 &semgrep_env,
                 on_progress.as_ref(),
             )
@@ -709,8 +710,9 @@ pub(super) async fn run_one_tool<'r>(
                     let record = Record::read(&record.path)?;
                     let unread = record.not_read_at_all(dir);
                     let mut gaps = unfinished_checks(&run.stdout, &unread, is_reported);
-                    gaps.extend(not_looked_at(dir, &record, run.read_up_to, is_reported));
-                    Ok((fs, gaps))
+                    let not_seen = not_looked_at(dir, &record, run.read_up_to, is_reported);
+                    gaps.extend(not_seen.notes);
+                    Ok((fs, gaps, not_seen.left_out.into_iter().collect()))
                 }
                 Err(e) => Err(tool_output_error(
                     ScanTool::Semgrep,
@@ -741,7 +743,7 @@ pub(super) async fn run_one_tool<'r>(
                 run_capture_stdout_env(dir, &ruff, &arg_refs, &path_env, on_progress.as_ref())
                     .await?;
             match parse_ruff_json(repo, &stdout) {
-                Ok(fs) => Ok((fs, Vec::new())),
+                Ok(fs) => Ok((fs, Vec::new(), Vec::new())),
                 Err(e) => Err(tool_output_error(
                     ScanTool::Ruff,
                     &stdout,
@@ -773,7 +775,7 @@ pub(super) async fn run_one_tool<'r>(
                 ClippyBuild::Killed => return Err(clippy_killed()),
             }
             match parse_clippy_json(repo, &stdout) {
-                Ok(fs) => Ok((fs, Vec::new())),
+                Ok(fs) => Ok((fs, Vec::new(), Vec::new())),
                 Err(e) => Err(tool_output_error(
                     ScanTool::Clippy,
                     &stdout,
@@ -879,7 +881,7 @@ pub(super) async fn run_one_tool<'r>(
                         const_declarations =
                             Some(count_const_declarations(&eslint_file_paths(&stdout)));
                     }
-                    Ok((rows, gaps))
+                    Ok((rows, gaps, Vec::new()))
                 }
                 Err(e) => Err(tool_output_error(
                     ScanTool::Eslint,
@@ -896,7 +898,7 @@ pub(super) async fn run_one_tool<'r>(
     // output under `target/`, generated files, and bundled dist directories.
     // The filter is pure and applied here once rather than per-parser so new
     // tool arms inherit it automatically.
-    .map(|(mut findings, mut gaps)| {
+    .map(|(mut findings, mut gaps, not_read)| {
         findings.retain(|f| is_in_repo_scope(dir, &f.path));
         // W21: normalise in the SAME uniform pass, for the reason the comment above gives for
         // filtering here — a new tool arm inherits it automatically instead of each parser
@@ -921,6 +923,6 @@ pub(super) async fn run_one_tool<'r>(
             findings = keep_const_rows_of_a_mixed_codebase(findings, count, &mut left_out);
         }
         gaps.extend(left_out.notes(&corpus_rules));
-        (findings, gaps)
+        (findings, gaps, not_read)
     })
 }

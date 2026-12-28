@@ -7,18 +7,20 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 
+use camerata_test_env::net::OwnAddress;
 use camerata_test_env::planted::{PlantedGrandchild, CEILING};
 
 struct Server {
     child: Child,
     lines: Receiver<String>,
     addr: String,
+    _own: OwnAddress,
     _dir: tempfile::TempDir,
 }
 
@@ -36,13 +38,9 @@ impl Server {
         let program = dir.path().join("claude");
         std::fs::write(&program, format!("#!/bin/sh\n{claude}\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // A port that was free a moment ago: the server prints the address it was given, so it
-        // cannot be asked to pick one.
-        let addr = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
+        // The server prints the address it was given, so it cannot be asked to pick one.
+        let own = OwnAddress::take();
+        let addr = own.addr().to_string();
         let mut child = camerata_test_env::offline_command("sh")
             .arg("-c")
             .arg(format!("{wrap} exec \"$0\""))
@@ -73,6 +71,7 @@ impl Server {
             child,
             lines,
             addr,
+            _own: own,
             _dir: dir,
         };
         server.line_with("listening on");

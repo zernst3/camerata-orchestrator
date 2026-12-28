@@ -964,14 +964,20 @@ impl DecisionBridge {
     /// refuses an export while there are any.
     pub fn unsynced(&self, desired: &HashMap<String, Disposition>) -> Vec<UnsyncedChange> {
         let waits: BTreeMap<String, Disposition> = self.pending(desired).into_iter().collect();
+        let stamps = self.draft_queue(desired).stamps;
+        let decided_at = |key: &str| stamps.get(key).map(|s| s.at.clone()).unwrap_or_default();
         waits
             .into_iter()
-            .map(|(key, d)| UnsyncedChange {
-                key,
-                change: if d.state.is_decided() {
-                    UnsyncedKind::Decision
-                } else {
-                    UnsyncedKind::Undo
+            .map(|(key, d)| match d.state.is_decided() {
+                true => UnsyncedChange {
+                    decided_at: decided_at(&key),
+                    key,
+                    change: UnsyncedKind::Decision,
+                },
+                false => UnsyncedChange {
+                    key,
+                    change: UnsyncedKind::Undo,
+                    decided_at: String::new(),
                 },
             })
             .collect()

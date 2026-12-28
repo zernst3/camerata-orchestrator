@@ -1208,13 +1208,10 @@ mod tests {
     #[tokio::test]
     async fn a_refused_connection_is_recorded_as_never_sent() {
         // A local port nothing listens on: the connection is refused, nothing is sent.
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
+        let nobody = camerata_test_env::net::OwnAddress::take();
         let sleeper = RecordingSleeper::default();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let url = format!("http://127.0.0.1:{port}/acme/batches");
+        let url = format!("http://{}/acme/batches", nobody.addr());
         let e = execute_traced(|| client.post(&url), &sleeper, "claude-sonnet-5-5")
             .await
             .err()

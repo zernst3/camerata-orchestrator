@@ -67,6 +67,8 @@ fn a_folder_with_the_name_of_our_owner_stays_in_a_file_no_row_is_about() {
             path: "non_github/yarn.lock".to_string(),
             vendored: false,
         }]);
+    let left_out = vec!["non_github/bundle.js".to_string()];
+    report.ledger.record_left_out_for_time(REPO, left_out);
     let files = ["non_github/a.ts".to_string()];
     report.coverage_notes =
         vec![crate::scan_mirror::not_copied_note(REPO, "private-copy", &files).unwrap()];
@@ -75,6 +77,9 @@ fn a_folder_with_the_name_of_our_owner_stays_in_a_file_no_row_is_about() {
     let checked = &named.ledger.audited_dependency_files()[0];
     assert_eq!(checked.repo, "orders");
     assert_eq!(checked.path, "non_github/yarn.lock");
+    let left_out = &named.ledger.left_out_for_time()[0];
+    assert_eq!(left_out.repo, "orders");
+    assert_eq!(left_out.path, "non_github/bundle.js");
     let note: &CoverageNote = &named.coverage_notes[0];
     assert_eq!(note.repo.as_deref(), Some("orders"));
     assert!(note.message.ends_with(": non_github/a.ts."), "{note:?}");

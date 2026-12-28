@@ -3454,6 +3454,10 @@ pub struct FindingsExport {
     /// and the release gate takes the names of the client's files from this document.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dependency_files_checked: Vec<crate::report_export::AuditedDependencyFileJson>,
+    /// Every file that Semgrep did not read because it took too long; absent when there were none.
+    /// The notes and the workbook name only the first of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files_left_out_for_time: Vec<crate::scan_ledger::LeftOutFile>,
     /// Where the services of a multi-repo project differ on a rule, reused verbatim from
     /// `report_json.patterns_across_services`. An observation: it is never inside `findings`,
     /// carries no severity and is in no count. The key is absent for a one-repo project.
@@ -3751,6 +3755,7 @@ pub fn build_findings_export(
         findings,
         coverage: report_json.coverage_gaps.clone(),
         dependency_files_checked: report_json.dependency_snapshot.audited_files.clone(),
+        files_left_out_for_time: reviewed.report().ledger.left_out_for_time().to_vec(),
         patterns_across_services: report_json.patterns_across_services.clone(),
         tree: TreeJson {
             nodes: crate::report_export::tree_view::tree_view(reviewed, report_json.internal),

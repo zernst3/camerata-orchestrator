@@ -1225,7 +1225,8 @@ pub(crate) fn has_departing_finder_row(c: &RuleConvention, rows: &[Finding]) -> 
         is_finder_row(r)
             && r.repo == c.repo
             && cites_rule(r, &c.rule_id)
-            && row_status(c, &c.standard, r) == PlaceStatus::Departs
+            && (row_status(c, &c.standard, r) == PlaceStatus::Departs
+                || is_named_fault_of(r, &c.rule_id))
     })
 }
 

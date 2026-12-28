@@ -3,12 +3,14 @@
 
 use camerata_api_types::app_server::{ComparedWith, Difference, What};
 
+use super::methods;
 use super::review::Confirmed;
 use super::stage::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
 use crate::two_ends::spelling::Spelled;
 
 pub mod about;
+mod level;
 
 pub fn other_place(d: &Difference) -> Option<ComparedWith> {
     d.compared_with.as_ref().map(|to| ComparedWith {
@@ -22,7 +24,8 @@ pub fn other_place(d: &Difference) -> Option<ComparedWith> {
 pub fn is_one_problem(a: &Difference, b: &Difference) -> bool {
     (a.what, &a.repo, &a.server, &a.method, &a.address, &a.names)
         == (b.what, &b.repo, &b.server, &b.method, &b.address, &b.names)
-        && a.compared_with == b.compared_with
+        && (&a.compared_with, &a.other_level, a.whole_moved)
+            == (&b.compared_with, &b.other_level, b.whole_moved)
 }
 
 /// Where a call writes names in another way than the server, and both ways.
@@ -37,7 +40,6 @@ pub fn spelled(d: &Difference) -> Spelled {
         line: d.place.line,
         names: pairs.join(", "),
         there,
-        worked_out: d.worked_out_from.is_some(),
     }
 }
 
@@ -72,6 +74,9 @@ fn call(d: &Difference) -> String {
 pub fn title(one: &Confirmed) -> &'static str {
     if one.held.is_some() {
         return "The app and the server may write a name differently";
+    }
+    if level::only(&one.difference) {
+        return "The app and the server do not agree where a name stands";
     }
     match one.difference.what {
         What::MissingAddress => "The app calls an address the server does not have",
@@ -126,27 +131,29 @@ pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem
             "The server refuses the request every time the app sends it.",
         ),
         What::NotSent => (
-            format!("The app calls {call} without {names}. For this request {at} asks for it."),
+            match level::sentence(d, &at) {
+                None => format!(
+                    "The app calls {call} without {names}. For this request {at} asks for it."
+                ),
+                Some(where_it_is) => format!(
+                    "The app calls {call}. For this request {at} asks for {names}. {where_it_is}"
+                ),
+            },
             "The server refuses the request when it is missing.",
         ),
         What::NotGiven => (
-            format!(
-                "The app calls {call} and reads {names} from the answer. The answer of {at} does \
-                 not hold it.{called}"
-            ),
+            match level::sentence(d, &at) {
+                None => format!(
+                    "The app calls {call} and reads {names} from the answer. The answer of {at} \
+                     does not hold it.{called}"
+                ),
+                Some(where_it_is) => format!(
+                    "The app calls {call} and reads {names} from the answer. {where_it_is}{called}"
+                ),
+            },
             "Where the app uses it, it shows nothing or a wrong value.",
         ),
     };
-    let doubt = d.worked_out_from.map_or_else(String::new, |calls| {
-        let calls = match calls {
-            1 => "1 other call fits".to_string(),
-            n => format!("{n} calls fit"),
-        };
-        format!(
-            " The code does not show which server answers the call. That it is this one was worked \
-             out from the calls of the app: {calls} it."
-        )
-    });
     let spelled: Vec<String> = d.other_spelling.iter().map(|n| format!("`{n}`")).collect();
     let spelled = match spelled.is_empty() {
         true => String::new(),
@@ -172,10 +179,24 @@ pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem
             "Make the two sides agree: either the call in `{file}`, line {line}, uses an address \
              the server has, or {at} gets the address {call}."
         ),
-        What::WrongMethod => format!(
-            "Make the two sides agree: either the call in `{file}`, line {line}, uses {names}, or \
-             {at} answers {call}."
-        ),
+        // Only a method that does the work of the call is named as the way out.
+        What::WrongMethod => match there.and_then(|to| to.method.as_deref()).filter(|to| {
+            let own = d.method.as_deref().unwrap_or_default();
+            methods::fits(own, to).is_some()
+        }) {
+            Some(method) => format!(
+                "Make the two sides agree: either the call in `{file}`, line {line}, uses \
+                 `{method}`, or {at} answers {call}."
+            ),
+            None => format!(
+                "No method that the server answers here does what this call is for. Either {at} \
+                 answers {call}, or the call in `{file}`, line {line}, uses the address that does \
+                 it."
+            ),
+        },
+        What::NotSent | What::NotGiven if !d.other_level.is_empty() => {
+            level::fix(d, &at, &format!("`{file}`, line {line}"), &call)
+        }
         What::NotSent => format!(
             "Make the two sides agree: either the call in `{file}`, line {line}, sends {names}, or \
              {at} no longer asks for it."
@@ -193,7 +214,7 @@ pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem
         severity: one.severity.clone(),
         title: title(one).to_string(),
         code,
-        what: format!("{what}{spelled}{doubt}{held}"),
+        what: format!("{what}{spelled}{held}"),
         why: why.to_string(),
         fix: match one.held {
             None => fix,
@@ -205,6 +226,7 @@ pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem
         business: String::new(),
         unsure_why,
         only_another_way: false,
+        named_by: Vec::new(),
         places: Vec::new(),
     }
 }

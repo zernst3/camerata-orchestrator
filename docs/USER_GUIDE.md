@@ -63,7 +63,6 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `walkthrough` | The guided walkthrough |
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
-| `compare_app_and_server` | Comparing the calls an app makes with the addresses its server answers, also when they are two repositories. A difference is reported only after the code at both places was read again. What could not be compared is counted, and the rule then never reads as clean |
 | `compare_app_and_database` | Comparing the queries an app makes with supabase-js with the tables, columns and functions its SQL files make. Reading both sides calls no model. With the AI review on, a reviewer reads each difference again (at least one more paid call when there are differences), and what it confirms is a finding. What could not be compared is in the notes of the run |
 | `compare_messages` | Comparing the messages an app sends (queues, web sockets) with the code that receives them, across all repositories of the project. This and the next four call no model and write only notes of the run for you: no finding, and nothing in the client package |
 | `compare_settings` | Comparing the settings the code reads with the example files |
@@ -72,9 +71,11 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `count_stored_data` | Counting stored data that is only written or only read |
 | `parked_languages` | The rules written for .NET, Go, Java, Ruby and Rust, in inspections (see below) |
 
+**One comparison is on: the app with its server.** Every inspection with the agent finder compares the calls an app makes with the addresses its server answers, also when they are two repositories. A difference is reported only after the code at both places was read again. What could not be compared is counted, and the rule then never reads as clean. It reads as "not reviewed", with the reason, also when there was nothing to compare or when the check of a difference failed again after a resume. It makes the inspection a little more expensive, and the estimate before the run holds that. An app is not compared, and pays nothing for it, only when the inspected code shows no call or nothing that could be a server. Code in a server's language (Go, Java, Python, PHP, Ruby, Rust, C#, Scala) counts as one unless it plainly is not, such as a script, a test or an app on a phone, and so does a file that is left out and may hold a server. To switch it off, set `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false` before you start Camerata. An inspection that was stopped and is continued keeps the setting it started with.
+
 **Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
 
-To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
+To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` switches a part on; any other value means off. No config file can switch a part on.
 
 ### Languages with rules of their own
 
@@ -1862,8 +1863,10 @@ empty export panel; open the earlier one to read what was said of it.
 
 **An export waits for your decisions.** It first reads the stored decisions again. If they cannot be
 read, nothing is exported and the page says so. This also goes for an export from **Saved
-inspections**. An earlier inspection keeps the decisions it had when the next one replaced it, so its
-export waits for nothing. If you press an export while a decision, an Undo, a text, an
+inspections**. If the server refuses one of your decisions, the export is refused too, and the line
+under it names the decision, says why and has a button that takes it back. If another project was
+opened since, open this one again and then export. An earlier inspection keeps the decisions it had
+when the next one replaced it, so its export waits only for those. If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
 five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
 still being saved." A group decision or a text without an answer counts as being saved until the

@@ -1,13 +1,14 @@
-//! The parts of Camerata that are switched off unless the operator switches them on.
+//! The parts of Camerata that the operator switches on or off.
 //!
 //! One name per part, shared by the server (which refuses the part's addresses), the app (which
-//! hides its controls) and the command line. All are OFF by default and are switched on by the
-//! environment only: `CAMERATA_FEATURE_<NAME>=true`, the exact value `true`.
+//! hides its controls) and the command line. All are OFF by default but the ones of
+//! [`Feature::is_on_by_default`], and are switched by the environment only:
+//! `CAMERATA_FEATURE_<NAME>=true`. The exact value `true` means on, any other value means off.
 
 /// The one sentence a switched-off part answers with.
 pub const SWITCHED_OFF_SENTENCE: &str = "This part of Camerata is switched off in this version.";
 
-/// A part that is off by default.
+/// A part with a switch of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Feature {
     /// Units of work, issues, agent runs that write code, remediation runs.
@@ -115,14 +116,24 @@ impl Feature {
         )
     }
 
-    /// The environment variable that switches the part on.
+    /// Whether the part is on while its variable is not set: the comparison of an app with its
+    /// server alone.
+    pub fn is_on_by_default(self) -> bool {
+        matches!(self, Feature::CompareAppAndServer)
+    }
+
+    /// The environment variable that switches the part on or off.
     pub fn env_var(self) -> String {
         format!("CAMERATA_FEATURE_{}", self.name().to_uppercase())
     }
 
-    /// Whether the environment switches the part on: the exact value `true`, nothing else.
+    /// Whether the part is on: the exact value `true` and nothing else, and without a value what
+    /// it is by default. So a value nobody can read never switches a part on.
     pub fn on_in_environment(self) -> bool {
-        std::env::var(self.env_var()).is_ok_and(|v| v == "true")
+        match std::env::var_os(self.env_var()) {
+            Some(value) => value == "true",
+            None => self.is_on_by_default(),
+        }
     }
 }
 
