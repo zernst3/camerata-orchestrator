@@ -38,7 +38,7 @@ are then. The earlier figures stay readable, marked as from before the change. S
 that arrives after the change is thrown away. The other choices of a run closed the panel the same way and
 now do the same. While a plan is worked out, Start is off and the panel says why.
 
-## 3. Two estimates on one screen: a decision is needed
+## 3. Two estimates on one screen
 
 **Cause.** Both figures use the same number of problems, the same fix model and the same arithmetic. They
 differ in the prices for a project whose Backend is **CLI**:
@@ -65,25 +65,40 @@ A made-up repository of 35,963 lines with 311 rules on the CLI backend:
 The fix stage is most of the gap, as in the run that was reported. On the API backend both agree
 (`estimate_agreement.rs`).
 
-**Which one is wrong.** The arithmetic of neither. For a CLI project the box is the wrong guide to a spend
-limit, because the limit is compared with what the command line tool reports. The label of the pre-flight
-is wrong: it says "projected, API prices" (`run_plan::BASIS`), and for a CLI project the stages after the
-finder are not at API prices. The user guide says both that the screen and the pre-flight read one figure
-and that they do not.
+**Which one is wrong: the pre-flight.** An earlier version of this note said that a limit is compared with
+what the command line tool reports, and called the box the wrong guide. That was not right. What a run has
+spent is worked out from the recorded tokens at list prices, on both backends (`usage_cost_usd` in
+`crates/llm/src/llm/pricing.rs`, called by `cli_run.rs`; `UsageMeter::record` adds it up). The tool's own
+figure is only kept beside it (`cli_cost_usd`). So a fix stage on Haiku counts at Haiku's price, and the
+special price in the pre-flight is out of date.
 
-**Not changed here.** One figure means that #336 no longer holds for the box, or that the plan changes,
-and with it the lowest accepted limit. The first needs its owner's word. The code of both is in files this
-work leaves alone.
+Two real costs of the CLI backend stay in the spent figure, because they are tokens and not prices: what the
+tool adds to each call, and cache writes that last one hour, which cost twice the input price. An estimate at
+plain API prices leaves both out.
 
-- **A (recommended).** On a CLI project the box shows the figure of the pre-flight, with a line that says
-  it is what the command line tool reports. One figure, and the one the limit is held to. #336 then covers
-  API projects only.
-- **B.** The box stays at API prices and names the second figure beside it. #336 holds, and two numbers
-  stay on the screen.
-- **C.** Only the label of the pre-flight is corrected. The smallest change. The two numbers stay
-  unexplained.
+**First measured point.** A run of an open source app: CLI backend, about 35,000 lines, 311 rules. The spent
+figures come from the run's `run_spend.json`. They were handed over for this note and not measured again here.
 
-With A or B the label must be corrected too.
+| Stage | Box (API prices) | Pre-flight | Spent |
+|---|---|---|---|
+| Finder | $41.33 | $41.33 | $52.60 |
+| Group review | $10.38 | $10.06 | $8.51 |
+| Rule fit judge | $8.55 | $15.89 | $0.84 |
+| Fix stage (Haiku) | $0.77 | $19.49 | $0.43 |
+| Duplicate check | $1.18 | $2.08 | $0.52 |
+| Clone judge | under $0.01 | $0.08 | $0.04 |
+| **Whole run** | **$62.20** | **$88.92** | **$62.94** |
+
+The box is close for the whole run, but not stage by stage: the finder cost more than estimated and the later
+stages less. One run is not enough to fit the shares of the stages again, so they stay as they are.
+
+**What follows.** The recorded decision (#336) holds, and the pre-flight, the command line's plan and the
+lowest accepted limit should use the prices of the box, for both backends. `CLI_FAST_MODEL_BILLED_AS_CALIBRATION`
+and the extra CLI prices of the stages after the finder then go, and the label "projected, API prices" is true.
+The rule for the lowest accepted limit stays; its figure goes down with the estimate.
+
+**Not done yet.** The change is in files this work was told to leave alone (`run_plan.rs`, the wording of the
+pre-flight's prices and `ui-core/src/scan.rs`). It waits for the word of the person who set that limit.
 
 ## 4. The pre-flight took long
 
@@ -124,5 +139,5 @@ requests.
 
 ## Open questions
 
-1. Point 3: A, B or C?
+1. Point 3: may the files named there be changed?
 2. Point 4: is one of the three proposals wanted?
