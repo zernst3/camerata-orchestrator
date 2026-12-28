@@ -289,7 +289,7 @@ enum Work {
     /// With what the attempts before it cost, when the piece is one file. Such a piece can't be cut
     /// in two, so every resume asks once more for it, also when the model refused it: left out, it
     /// would keep the run incomplete for good.
-    Fresh(Piece, Earlier),
+    Fresh(Piece, Box<Earlier>),
     Stored(Piece, StoredPiece),
 }
 
@@ -353,7 +353,7 @@ fn expand(
     if piece.files.len() < 2 || earlier.lines().next().is_none() {
         // One file cannot be halved: it runs again whole and, if it ends the same way, stays a
         // named failed part.
-        out.push(Work::Fresh(piece, earlier));
+        out.push(Work::Fresh(piece, Box::new(earlier)));
         return;
     }
     split_parents.extend(earlier.lines().cloned());
