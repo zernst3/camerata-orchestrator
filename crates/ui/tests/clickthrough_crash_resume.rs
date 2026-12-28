@@ -51,7 +51,7 @@ use std::time::{Duration, Instant};
 use camerata_server::run_store::{liveness_of, Liveness};
 use serde_json::{json, Value};
 
-use support::{get_json, Seed, Stack, INSPECTION};
+use support::{get_json, Seed, Stack, INSPECTION, TABLE_BUTTON_NUMBER};
 
 /// How many finder pieces run, and are stored, before the cut.
 const PIECES_BEFORE_THE_CUT: usize = 2;
@@ -297,14 +297,12 @@ fn every_row_read(stack: &Stack) {
              && T.count('[data-control="review-feed-progress"]') === 0
              && T.count('[data-control="review-unread"]') === 0
              && (() => {{
-               const number = (text) => parseInt((text || '').replace(/,/g, ''), 10);
-               const on = (button) => [...document.querySelectorAll('.kind-tab')]
-                 .map(e => e.textContent.trim().match(/^([A-Za-z ]*[a-z])\s*([\d,]+)$/))
-                 .filter(m => m && m[1] === button).map(m => number(m[2]))[0] || 0;
+               const on = {TABLE_BUTTON_NUMBER};
                const all = on('Queue') + on('Conventions') + on('No convention') + on('Not assessed');
                const line = document.querySelector('.onboard').innerText
                  .match(/^\s*([\d,]+) findings\s*$/m);
-               return all === {findings} && !!line && number(line[1]) === on('Queue');
+               return all === {findings} && !!line
+                 && parseInt(line[1].replace(/,/g, ''), 10) === on('Queue');
              }})()"#
         ),
     );

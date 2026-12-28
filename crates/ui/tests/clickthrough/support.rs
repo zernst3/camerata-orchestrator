@@ -1424,6 +1424,13 @@ const PROPOSE_RULES: &str = ".onboard-cta";
 #[allow(dead_code)]
 pub const PREFLIGHT_START: &str = "#preflight-start";
 
+/// JavaScript: a function that takes the name of a button above the results' table ("Queue") and
+/// answers with the number on it, 0 when there is no such button.
+#[allow(dead_code)]
+pub const TABLE_BUTTON_NUMBER: &str = r#"(button) => [...document.querySelectorAll('.kind-tab')]
+    .map(e => e.textContent.trim().match(/^([A-Za-z ]*[a-z])\s*([\d,]+)$/))
+    .filter(m => m && m[1] === button).map(m => parseInt(m[2].replace(/,/g, ''), 10))[0] || 0"#;
+
 /// A switched-off Start is `disabled`, or `aria-disabled` when it must still say why on focus.
 fn start_is_on_js() -> String {
     format!("!!document.querySelector('{PREFLIGHT_START}:not([aria-disabled]):not([disabled])')")
