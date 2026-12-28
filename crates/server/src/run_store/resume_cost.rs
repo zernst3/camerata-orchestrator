@@ -198,6 +198,10 @@ enum FinderLine {
 /// What the checkpoint line under `key` is (see `split_key` and `refused_key` in
 /// `ai_audit/agent_finder/run.rs` for the markers, `expand` there for the halves).
 fn finder_line(key: &str) -> FinderLine {
+    // A second look that failed: it holds no answer and no cost.
+    if key.ends_with(compare::FAILED_BEFORE) {
+        return FinderLine::Marker;
+    }
     if key == "joints" || key.starts_with("joints:") || key.starts_with(compare::KEY_START) {
         return FinderLine::Joints;
     }

@@ -4,7 +4,7 @@ Status: accepted by Engineering on 2026-12-23; the answers are below and worked 
 
 ## Engineering's answers
 
-1. **A base address from a setting** (`VITE_API_URL` in the web app of PR 1759) is compared when at least 3 other calls on the same base fit one server and they outnumber those that don't. Two servers that fit equally well: not compared. A missing address found this way is at most medium. The report says that the server was worked out from the calls.
+1. **A base address from a setting** (`VITE_API_URL` in the web app of PR 1759) is compared when at least 3 other calls on the same base fit one server and they outnumber those that don't. Two servers that fit equally well: not compared. A missing address found this way is at most medium. The report said that the server was worked out from the calls until 2026-12-27; now only the saved comparison does, for the operator (section 8).
 2. **The second place is shown and not counted**: `compared_with` (point 4). The fix names both places and doesn't claim which side is wrong when the code doesn't show it.
 3. **PR 1725** is waited for and nothing of it is copied. Engineering merges it into `integrate/v1-rules`, and PR 1799 (parked languages) the same way.
 4. **The key of PR 1759** gets the new rule ids and low for the due date. Where a case moves to another rule, that rule's own text decides, and the commit quotes the sentence. The proof tool reads the "not compared" list; clients get no extra row. **After slice 1 the key is closed:** a case that isn't found is a fault to report, never a reason to change the key.
@@ -30,7 +30,7 @@ One entry for each address or call, saved in `report.json` under `app_server`, b
 
 In `_camerata/out/app-server-<n>.json`, on the road of `leads.json` and `card.md`: read in `reply.rs`, one repair turn, stored with the part. They come after the agent's own problems and before the checklist: it still has the files in view, and its own review isn't disturbed. Code checks each entry against the file and line and redacts it. A list that stays unusable doesn't fail the part; the repository then has a gap.
 
-**Tokens:** about 90 output tokens an entry. The test pair has about 51 entries in 51 files, so about 90 a file on average: 0 for more than half, about 1,000 for a file with a dozen calls. That is about 3 percent more output for the pair, plus about 500 tokens of brief a part. The estimate before a run holds the longer answers and the second look while the flag is on (`AgentFinderEstimate::with_comparison`), calculated and set on the high side: 4,000 output tokens for each 1,000 lines, and one call of the second look for each 10,000 lines, at least one a repository.
+**Tokens:** about 90 output tokens an entry. The test pair has about 51 entries in 51 files, so about 90 a file on average: 0 for more than half, about 1,000 for a file with a dozen calls. That is about 3 percent more output for the pair, plus about 500 tokens of brief a part. The estimate before a run holds the longer answers and the second look when the code shows both ends (`AgentFinderEstimate::with_comparison`), calculated and set on the high side: 4,000 output tokens for each 1,000 lines, and one call of the second look for each 10,000 lines, at least one a repository.
 
 ## 3. Where the comparison runs
 
@@ -78,7 +78,7 @@ Before a difference is a problem, a reviewer reads the code at both places again
 - **At most medium** for every difference when the server was worked out from the other calls, whatever the reviewer says.
 - **Names that differ only in their spelling** (`dueDate` and `due_date`) are never certain, because a setting, an alias, a serializer or a helper around the requests may change them and code can't prove that none does (`review/spelling.rs`). The question lists the lines that could do it, as help. The difference becomes a row that is held for a person's decision: what was read, which places could convert the names, and the one check that settles it (one real answer in the browser's network view). It stays unconfirmed only when the framework of the server converts the names by itself. A line that the reviewer names as the converter stands in the row, because code can't check it. All such differences of one app, one server and one kind (sent or read) are one row that lists every call: one converter would explain them all (fifth look). A decision about it is kept for exactly these calls. With another call the row is open again, shows the earlier decision and names the new calls (last review).
 - **A difference that nobody confirmed** keeps its kind, its reason and its place on the server, and reads "differs, not confirmed" with why. It is never counted among the calls that could not be compared.
-- **A step that fails** (an error, a stop, the spending limit) leaves its differences "differs, not confirmed" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing. When only the turn that asks again fails, the answers that were settled before it count, the rest stays open, and the run is incomplete all the same.
+- **A step that fails** (an error, a stop, the spending limit) leaves its differences "differs, not confirmed" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing. A refusal or a failure that comes back on a resume is given up: the differences stay not confirmed, the rule stays open with the reason, and nothing holds the export (2026-12-27). When only the turn that asks again fails, the answers that were settled before it count, the rest stays open, and the run is incomplete all the same.
 - One call of the reviewer takes 20 questions.
 
 ## 4. One finding, two places
@@ -97,7 +97,7 @@ With `compared_with`, decisions, triage and the Fix work as they do now, and `pl
 
 `compare(sides, reviewer)` takes lists, commits, gaps and a way to search the code. It knows no run and no report, and returns rows and counts. A post-fix inspection passes new lists. An inspection of changed code replaces the entries of the changed files (the agent finder can't inspect only those today, so that caller comes later). Messages and jobs add the kinds `send` and `handle` with a name for the address, under `ARCH-MESSAGE-BOTH-ENDS-1`.
 
-The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold every prompt byte for byte. A whole saved inspection holds nothing of the comparison, loads and saves to the same bytes, and differs from one with the flag on only by the comparison's own block. `camerata repeatability` never asks for the lists: it compares rows. With it on, the rule never reads as clean while calls are left over, and found = compared + not compared by reason.
+The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. It is on by default since 2026-12-27; `false` switches it off. With it off, tests hold every prompt byte for byte. A whole saved inspection holds nothing of the comparison, loads and saves to the same bytes, and differs from one with the flag on only by the comparison's own block. `camerata repeatability` never asks for the lists: it compares rows. With it on, the rule never reads as clean while calls are left over, and found = compared + not compared by reason.
 
 ## 7. Slices
 
@@ -135,3 +135,23 @@ The key was corrected before slice 1 landed and is closed since:
 - `invoice-read-from-any-account` moved to `ARCH-FETCH-THEN-AUTHORIZE-1`.
 - `discount-capped-only-in-the-editor` moved to `ARCH-SERVER-COMPUTED-AMOUNT-1`: the discount comes from the request and goes into the stored total. That left `ARCH-SERVER-ENFORCED-RULES-1` with a trap and no planted case in this key, so the rule would have passed without proving anything. It left the key with its trap; the shop's key still plants it. The trap does not come back: the length of a title is the shape of input, which that rule gives to `ARCH-BOUNDARY-VALIDATION-1`, and neither rule has a planted case in this key.
 - The report page (`not followed`) needs no row for the client: the proof tool reads the "not compared" list.
+
+## 8. On for every inspection (2026-12-27)
+
+The comparison is part of every inspection with the agent finder. What changed with that:
+
+- **No cost without two ends.** Before the first part is reviewed, code looks for a call of an app and for a server in everything that is inspected (`app_server/signs.rs`). Without both, no agent is asked for a list and the estimate holds nothing for it. The rule then reads as not reviewed, with the reason "there was nothing to compare: no call to a server of this inspection was seen", in the report and in the client's package. The page routing of an app is no sign of a server.
+- **"No server" needs proof.** Code in a language of servers counts as one unless nothing in it can answer, and so does a file that is left out and may hold one. One sign too many costs a list for each part; one too few loses the whole comparison, and nobody would see it.
+- **A server that is not inspected leaves no call open.** Its calls are counted, and the rule says that there was nothing to compare. The calls stay open when a list has a gap, when code reads an address that the lists don't hold, or when a file shows a server.
+- **A name at another level is not missing.** When the server sends `{ data: { items } }` and the app reads `items`, the row says where the name stands and that one of the two sides has to change its level. That is said only when the whole answer moved: the part around the names is a known wrapper (`data`, `result`, `payload`, `body`), or it holds everything the server sends and at least two names, all that the app reads, and no name stands at its own level. In every other case the row says that the name is not there at that level, gives the like-named field as a hint and asks for a look at one real answer first. The fix never names that field: the customer's `id` is not the order's.
+- **An app that reads one level too deep** (`customer.id` where the server sends `id`) is certain only with a known wrapper, also when two names moved. The two names can't tell a wrapper from a customer.
+- **The fix of a wrong method names one method**, the one that does the work of the call: `PATCH` for a `PUT`. When none does (`DELETE` where the server only reads), the fix says so.
+- **How the server was worked out** is no longer in the client's text. It stays in the saved comparison, and such a difference is still medium at most.
+
+**Ideas, not built:**
+
+- A rescan reads only the changed files, so the lists have a gap for all others: no missing address and no wrong method is reported there, and the rule reads as open. The lists of the last full inspection could stand in for the unchanged files.
+- A server that only calls other companies' servers shows both ends and pays for the lists. So does a library in a server's language beside an app: only what plainly can't answer is left out.
+- One plain value weakens a missing name. When the server sends a single `ok` or `message`, a name that is simply missing reads "does not show whether it stands inside". A list of names that never hold others would settle it.
+- Six planted faults lost their rule when the short list of the rule fit judge began to read the whole rule texts: `ARCH-BOUNDED-LIST-READS-1`, `ARCH-MISSING-VALUE-1`, `ARCH-SERVER-ENFORCED-RULES-1` (two), `FIREBASE-APP-CHECK-1` and `JAVASCRIPT-ASYNC-REJECTION-HANDLED-1`. Counting the length of a text brought some back (`crates/cli/tests/rule_fit_list.rs`); the others share no telling word with their rule.
+- With the comparison switched off nobody looks for a server, so its rule keeps the ninth place on the short list.

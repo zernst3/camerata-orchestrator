@@ -67,6 +67,7 @@
 pub mod judge;
 pub(crate) mod reply;
 mod rounds;
+pub mod shortlist;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -645,42 +646,6 @@ pub fn engine_fit(
     ))
 }
 
-/// The library rules the judge is shown for `id`: the allowed rules that share at least one word
-/// with the id or the headlines of its sample rows, the most shared words first, then the rules
-/// of the rows' own category, then by rule id; at most [`SHORTLIST_SIZE`]. Empty when no allowed
-/// rule shares a word. The category only orders the list here: it is worked out from a rule's id
-/// alone, which is too coarse to keep a rule from a judge who reads the rule itself.
-///
-/// Checklist rules are on the list too (PO ruling on #695): a finding that really belongs to a
-/// rule the inspection reports on must not sit under a made-up name while that rule reads clean.
-pub fn shortlist<'a>(id: &InventedId, corpus: &'a RuleSet) -> Vec<&'a camerata_rules::Rule> {
-    let mut words = text_words(&id.id);
-    for (_, _, headline, _) in &id.samples {
-        words.extend(text_words(headline));
-    }
-    let mut scored: Vec<(usize, bool, &camerata_rules::Rule)> = allowed_rules(id, corpus)
-        .into_iter()
-        .filter_map(|r| {
-            let mut rule_words = text_words(r.id_str());
-            rule_words.extend(text_words(&r.title));
-            let shared = rule_words.intersection(&words).count();
-            let same_category = crate::ai_audit::categorize_rule_id(r.id_str())
-                .is_some_and(|c| id.categories.contains(&c));
-            (shared > 0).then_some((shared, same_category, r))
-        })
-        .collect();
-    scored.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| a.2.id_str().cmp(b.2.id_str()))
-    });
-    scored
-        .into_iter()
-        .take(SHORTLIST_SIZE)
-        .map(|(_, _, r)| r)
-        .collect()
-}
-
 /// One invented id the judge is to be asked about, with the rules it is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeItem {
@@ -771,6 +736,8 @@ pub fn settle_by_engine(
         return Vec::new();
     };
     let mut for_judge = Vec::new();
+    let mut words = None;
+    let nothing_to_compare = checked.is_some_and(crate::app_server::stage::has_nothing_to_compare);
     for id in invented_ids(findings) {
         if block.of(&id.id).is_some_and(RuleFitDecision::is_settled) {
             continue;
@@ -788,7 +755,9 @@ pub fn settle_by_engine(
             });
             continue;
         }
-        let rules: Vec<ListedRule> = shortlist(&id, corpus)
+        let rules: Vec<ListedRule> = words
+            .get_or_insert_with(|| shortlist::RuleWords::of(corpus))
+            .shortlist(&id, selected, nothing_to_compare)
             .into_iter()
             .map(|r| ListedRule::of(r, &id, selected, checked))
             .collect();
@@ -1358,5 +1327,7 @@ pub fn candidates_of_saved_run(run_id: &str) -> Result<RuleCandidateList, String
 mod full_text_tests;
 #[cfg(test)]
 mod item_by_item_tests;
+#[cfg(test)]
+mod shortlist_tests;
 #[cfg(test)]
 mod tests;

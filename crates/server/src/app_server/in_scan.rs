@@ -12,7 +12,8 @@ use camerata_api_types::app_server::{
 
 use super::review::sheet::{Question, Reported, Sheet};
 use super::review::{self, Confirmed, Ended, Lists, RepoCode};
-use super::{pair, rows, stage::RULE};
+use super::signs::shows_a_server;
+use super::{pair, pair::reasons, rows, stage::RULE};
 use crate::ai_audit::agent_finder::brief_text::COMPARE_BRIEF;
 use crate::ai_audit::agent_finder::reply::Problem;
 use crate::ai_audit::agent_finder::room::Room;
@@ -113,6 +114,14 @@ pub(crate) async fn compare(lists: &mut AppServer, repos: Vec<Inspected>, scan: 
     let mut done = pair::compare(&lists.repos);
     let repos = Arc::new(repos);
     done.map_check = map_check(&lists.repos, &repos, scan.run.controls).await;
+    if a_server_is_there(done.map_check.as_ref(), &repos) {
+        // The lists are short, so they do not show that the server is somewhere else.
+        for left in &mut done.not_compared {
+            if left.reason == reasons::NO_SERVER {
+                left.reason = reasons::NO_ADDRESS_LISTED.to_string();
+            }
+        }
+    }
     if !done.differences.is_empty() {
         let model_files = |r: &Inspected| crate::onboard::redact::files_for_model(&r.files);
         let code = RepoCode::of_run(repos.iter().map(|r| (r.repo.clone(), model_files(r))));
@@ -136,6 +145,15 @@ pub(crate) async fn compare(lists: &mut AppServer, repos: Vec<Inspected>, scan: 
         }
     }
     lists.comparison = Some(Saved::Read(done));
+}
+
+/// Whether code sees a server, whatever the lists say: an address in the map it reads by itself, or a
+/// sign in a file. Without the map nobody can say that there is none.
+fn a_server_is_there(map: Option<&MapCheck>, repos: &[Inspected]) -> bool {
+    let Some(map) = map else { return true };
+    let mapped = map.routes.same + map.routes.different.len() + map.routes.only_map.len();
+    let mut files = repos.iter().flat_map(|r| &r.files);
+    mapped > 0 || files.any(|(path, text)| shows_a_server(path, text))
 }
 
 /// The lists against the map code reads. Its work is done on a thread of its own, and a failure

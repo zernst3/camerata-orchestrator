@@ -15,6 +15,7 @@ use camerata_api_types::app_server::{
 
 use super::fields;
 use super::fit::{fits, meets_a_parameter, most_exact, shows_it_means, Hole, Parts};
+use super::methods;
 use super::rewrites::{self, lead, Leads, Rule};
 use super::servers::{servers, Answer, Server};
 use super::target::{targets, Target};
@@ -29,6 +30,8 @@ const STOP_FROM: usize = 4;
 /// Why a call was not compared. The words follow "not compared:".
 pub mod reasons {
     pub const NO_SERVER: &str = "no server code for this app is in the inspected code";
+    pub const NO_ADDRESS_LISTED: &str =
+        "the inspected code shows a server, and the lists hold no address of one";
     pub const ADDRESS_AT_RUN_TIME: &str = "the address is put together while the app runs";
     pub const BASE_AT_RUN_TIME: &str = "the code does not show where the address starts";
     pub const METHOD_AT_RUN_TIME: &str = "the method is chosen while the app runs";
@@ -325,6 +328,8 @@ impl Pair<'_> {
                         for lacking in names.lacking {
                             out.differences.push(Difference {
                                 other_spelling: lacking.other_spelling,
+                                other_level: lacking.other_level,
+                                whole_moved: lacking.whole_moved,
                                 ..self.difference(lacking.what, Some(answer), lacking.names)
                             });
                         }
@@ -373,7 +378,12 @@ impl Pair<'_> {
             .filter(|a| shows_it_means(whole, &a.parts))
             .copied()
             .collect();
-        let Some(first) = meant.first() else {
+        // The one the call most likely means, so that the row can name it.
+        let near = |a: &&&Answer<'_>| {
+            let own = a.route.method.get().map(String::as_str);
+            methods::fits(method, own.unwrap_or_default()).unwrap_or(usize::MAX)
+        };
+        let Some(first) = meant.iter().min_by_key(near) else {
             return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
         };
         let methods: BTreeSet<&String> =
@@ -481,6 +491,8 @@ impl Pair<'_> {
             }),
             names,
             other_spelling: Vec::new(),
+            other_level: Vec::new(),
+            whole_moved: false,
             worked_out_from: self.worked_out_from,
         }
     }

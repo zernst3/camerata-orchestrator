@@ -84,6 +84,15 @@ impl InScan<'_> {
                         offered[at] = numbers.to_vec();
                     }
                 }
+                Looked::GivenUp { refused } => {
+                    let why = match refused {
+                        true => reasons::REFUSED_AGAIN,
+                        false => reasons::FAILED_AGAIN,
+                    };
+                    for at in these {
+                        ended[*at] = Ended::Open(why.to_string());
+                    }
+                }
                 Looked::Failed(failed) => {
                     if !is_a_stop(&failed) {
                         for at in these {
