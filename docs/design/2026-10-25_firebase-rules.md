@@ -982,6 +982,17 @@ emitted per function, `max_severity = "high"` with `min_severity = "medium"`:
   Admin SDK." Firebase's callable guide shows the check (`if (!request.auth) { throw new
   HttpsError(...) }`) and notes callables "automatically ... validate auth tokens" (a present token
   is validated; an absent one is not rejected unless the handler checks).
+- **Rights for a person whom the request names** (`claims.rs`). `setCustomUserClaims(request.data.uid,
+  { admin: true })` counts as such a write in both kinds of function and in the routes of an app, also when
+  nothing else is written. The id is followed through names, patterns, a loop, a lookup of the user and
+  helpers in the same file. An id the reader can't follow gives no row, and so do the caller's own verified
+  id, a new account and code outside a function that a request starts. With an `authPolicy` that asks only
+  for a sign in the row stays, because every user could give rights then.
+  - An earlier call named like a check for an admin (`requireAdmin(request)`) makes it silent. It must get the
+    request itself, stand under no condition of its own and have no body in the same file.
+  - **A callable that reads `request.auth` gives no row**, also when it asks only for a sign in. That holds for
+    every other write of this check too (choice made: the same measure for both). The AI review judges it.
+  - Not followed: an id that a helper in another file gives back, and the context of Hono (`c.req.json()`).
 
 **Why review-graded.** Public HTTP endpoints and public callables are legitimate (webhooks, health
 checks, public counters). The guards below remove the known legitimate shapes; what remains is a

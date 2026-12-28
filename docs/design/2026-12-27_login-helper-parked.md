@@ -46,11 +46,9 @@ calls or a verified address taken for a right; a role that the caller sends or t
 owner of another record compared; an id out of `request.data` with a name of its own; `??`, `||`, a loop or
 a `let` in front of the caller's id; a storage path; keys that the caller sends.
 
-Two gaps are older than this work and still there:
-
-- `boat.ref.delete()` is not seen as a write with the Admin SDK, so a function whose only write is that
-  call gets no row.
-- `setCustomUserClaims` alone gives no row either.
+One gap is older than this work and still there: `boat.ref.delete()` is not seen as a write with the Admin
+SDK, so a function whose only write is that call gets no row. (`setCustomUserClaims` alone gave no row
+either. It does now when the request names the person, see `claims.rs`.)
 
 ## If somebody tries again
 
