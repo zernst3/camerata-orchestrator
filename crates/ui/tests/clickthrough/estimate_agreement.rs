@@ -243,6 +243,7 @@ fn changing_the_fix_model_reprices_the_estimate_on_the_same_screen() {
     .parse()
     .expect("a figure");
 
+    stack.open_settings();
     stack.wait_for(
         "the Fix model row",
         "!!document.querySelector('#is-model-fix option[value=\"claude-haiku-5-5\"]')",

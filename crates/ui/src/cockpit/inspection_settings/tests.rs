@@ -858,6 +858,9 @@ async fn the_opus_recipe_is_set_on_the_inspection_start_screen_before_any_run() 
         html.contains("Choose rules, inspect, then review and export."),
         "the start screen\n{html}"
     );
+    screen.click(crate::cockpit::settings_overlay::SETTINGS_GEAR);
+    screen.pump(300).await;
+    let html = screen.html();
     assert!(html.contains("Finder and models"), "{html}");
     assert!(
         select_of(&html, "is-model-finder").contains("value=\"agent\" selected"),

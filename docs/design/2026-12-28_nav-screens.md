@@ -10,7 +10,8 @@
 - Leaving a screen loses nothing. A running inspection goes on, and ticks, filters, open rows, the selected row and half a typed reason are there when you come back.
 - A chip in the bar says on every screen what an inspection does.
 - "Start over" is now **Set up a new inspection**, with the line "Your earlier inspections and decisions are kept." It does what it did.
-- The Inspection page itself still looks as before. The strip and the overlays are group D.
+- The settings of an inspection open over the page from a gear, with S or from a refusal that names one. The page says the choices of the next run in one line.
+- The rest of the Inspection page still looks as before. The strip and the other overlays are group D.
 
 ## Built
 
@@ -24,6 +25,7 @@
 | C2 (#1253, without #1180) | The project menu, Back, the breadcrumb and one frame for every screen. A folder that is not linked closes no screen | `project_menu.rs`, `top_bar.rs`, `app.rs` |
 | C3 | Esc closes what was opened last, then goes one level up. The keyboard is always somewhere useful | `esc.rs` |
 | C4 (#1514) | The run chip in the bar and on Projects | `run_chip.rs` |
+| D1 (#1520) | One frame for everything that opens over a page, and all settings of an inspection in it | `overlay.rs`, `settings_overlay.rs`, `scan/this_run.rs` |
 
 ## Open
 
@@ -77,6 +79,14 @@ Made without asking, each the careful way.
 - "Inspection failed" stays until the next start, also for a start that was refused. The reason is one press away.
 - "Status open" is the part of today's page that says what the run does. The Status overlay (D2) takes its place.
 
+**Settings**
+
+- Until the strip is built (D2) there are two gears: one at the top of the page, and the one in the progress line that opens the settings of the review.
+- The choices of a run show in the settings once there are rules to run with, as before.
+- Changing a choice of the run still closes the pre-flight.
+- The way to the setting stands above the pre-flight and not in it, because that file belongs to another branch. "Add the Anthropic API key" keeps its own button.
+- The two steps of the walkthrough about the client name and the spend limit now point at the gear and at "Change", because the fields themselves are behind them.
+
 **Checks**
 
 - The server tests ran in batches, because all of them at once need more disk space than there was.
@@ -104,6 +114,7 @@ Made without asking, each the careful way.
 5. Untick a rule on the results, go to Rules at once and come back. The tick is still off.
 6. Open a project whose folder isn't linked. Read the results and export. Only starting an inspection is held, with the reason.
 7. On Projects, search by name.
+8. On the Inspection page press **Settings**, type a spend limit and press **Back**. The line "This run" says it. Clear the client name, try to export and press **Change the client name**.
 
 ## Pictures
 
@@ -113,4 +124,6 @@ New states, to approve on a Mac with `scripts/visual-approve.sh`:
 
 - `nav/project-menu`
 - `nav/console-breadcrumb`, with a long project name and the run chip
+- `nav/chip-paused`, `nav/chip-failed`
+- `nav/settings-overlay`
 

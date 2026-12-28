@@ -35,7 +35,7 @@ pub mod target {
     pub const NAV_ONBOARD: &str = "nav-onboard";
     /// The button that browses for the client repository.
     pub const REPO_ADD: &str = "repo-add";
-    /// The client name field.
+    /// The gear that opens the settings, which hold the client name.
     pub const CLIENT_NAME: &str = "client-name";
     /// **Settings** in the same menu (credentials and the model backend live behind it).
     pub const SETTINGS: &str = "settings";
@@ -159,8 +159,8 @@ pub const STEPS: [Step; 12] = [
         target: target::CLIENT_NAME,
         screen: Screen::Scan,
         title: "Client name and setup",
-        body: "The client name fills the confidentiality line on every page of the report. Export stays blocked until it is set.",
-        how_to_get_there: "Scan the repository first. The client name field sits above the cost estimate.",
+        body: "The settings behind this gear hold the client name, which fills the confidentiality line on every page of the report. Export stays blocked until it is set.",
+        how_to_get_there: "Open Inspection. The client name is in the settings behind the gear at its top.",
         advance: Advance::Next,
         focus_on_exit: ExitFocus::Control,
     },
@@ -189,8 +189,8 @@ pub const STEPS: [Step; 12] = [
         target: target::SPEND_LIMIT,
         screen: Screen::Scan,
         title: "Spend limit and estimate",
-        body: "Set a spend limit and the run stops between passes once it is reached. The estimate below is this run's model cost, and the line count is what the quote is priced on.",
-        how_to_get_there: "Scan the repository first. The spend limit is in the scan settings, above the client name and the estimate.",
+        body: "Behind Change you set a spend limit, and the run stops between passes once it is reached. The estimate below is this run's model cost, and the line count is what the quote is priced on.",
+        how_to_get_there: "Propose rules first. The line \u{201c}This run\u{201d} below them says the spend limit, and Change beside it opens the settings.",
         advance: Advance::Next,
         focus_on_exit: ExitFocus::Control,
     },

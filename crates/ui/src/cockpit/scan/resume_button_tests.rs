@@ -4,6 +4,7 @@
 //! saved job now. These tests mount the real results screen and the real banner against a stub
 //! server.
 
+use super::inspection_screen_tests::{open_settings, rules_proposed, stub_server, Screen, Sizes};
 use super::*;
 use dioxus::dioxus_core::{ElementId, Mutation, Mutations};
 use std::time::Duration;
@@ -405,9 +406,7 @@ async fn the_audit_button_in_default_mode_starts_a_saved_job_and_run_what_remain
     // The screen is on Run mode Default (one small repo: the recommended mode is `auto`).
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        html.contains(
-            "<select id=\"inspection-run-mode\" class=\"audit-model-select\" value=\"auto\">"
-        ),
+        html.contains("run mode Default"),
         "Run mode is Default: {html}"
     );
 
@@ -520,23 +519,13 @@ async fn a_rule_index_refusal_is_shown_as_the_servers_own_refusal_with_no_backen
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_run_mode_options_say_what_is_true_of_the_engine() {
-    let server = MockServer::start().await;
-    // Run mode is the Engine finder's control; the first mock mounted wins.
-    Mock::given(method("GET"))
-        .and(path("/api/projects/active"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": "p-1", "name": "Hearth", "repos": ["me/api"],
-            "review": { "finder": "engine" },
-            "backend": "api", "client_engagement": true, "client_name": "",
-        })))
-        .mount(&server)
-        .await;
-    stub_for_a_scan_run(&server).await;
+    // Run mode is the Engine finder's control.
+    let (server, _) = stub_server("engine", Sizes::Back).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let mut vdom = VirtualDom::new(results_with_a_selected_rule);
-    vdom.rebuild_in_place();
-    pump(&mut vdom, 800).await;
-    let html = dioxus_ssr::render(&vdom);
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(800).await;
+    open_settings(&mut screen).await;
+    let html = screen.html();
     assert!(
         html.contains("Default (batch on the API backend, else parallel)"),
         "{html}"

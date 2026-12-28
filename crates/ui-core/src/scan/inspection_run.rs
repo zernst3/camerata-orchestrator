@@ -108,6 +108,40 @@ pub fn full_inspection(finder: ProjectFinder, ticked: bool) -> FullInspectionSta
     }
 }
 
+/// The choices of the next inspection in one line, for the page: they are made in the settings.
+/// `mode` is the run mode in effect, `limit` the spend limit as typed.
+pub fn this_run_line(
+    finder: ProjectFinder,
+    checks: ChecksToRun,
+    full_ticked: bool,
+    mode: &str,
+    limit: &str,
+    deep: bool,
+) -> String {
+    let mut parts = vec![checks.label().to_string()];
+    parts.push(if full_inspection(finder, full_ticked).checked {
+        "every file".to_string()
+    } else {
+        "only what changed since the last inspection".to_string()
+    });
+    if checks != ChecksToRun::DeterministicOnly {
+        if finder == ProjectFinder::Engine {
+            if let Some((_, label)) = RUN_MODES.iter().find(|(value, _)| *value == mode) {
+                parts.push(format!("run mode {label}"));
+            }
+        }
+        parts.push(match super::parse_spend_limit(limit) {
+            Ok(None) => "no spend limit".to_string(),
+            Ok(Some(_)) => format!("spend limit ${}", limit.trim().trim_start_matches('$')),
+            Err(_) => format!("spend limit \u{201c}{}\u{201d}", limit.trim()),
+        });
+        if deep {
+            parts.push("deep security review".to_string());
+        }
+    }
+    parts.join(", ")
+}
+
 /// The request's `incremental` flag. Always false for the Agent finder, whatever the box held
 /// before the finder changed, because the Agent finder refuses an incremental run.
 pub fn incremental_flag(finder: ProjectFinder, ticked: bool) -> bool {
@@ -828,5 +862,29 @@ mod tests {
             assert!(!w.contains(", and "), "{w}");
             assert!(!w.to_lowercase().contains("audit"), "{w}");
         }
+    }
+
+    #[test]
+    fn this_run_in_one_line_says_what_will_be_sent() {
+        use ChecksToRun::{All, DeterministicOnly};
+        use ProjectFinder::{Agent, Engine};
+        assert_eq!(
+            this_run_line(Agent, All, false, "parallel", " 25 ", false),
+            "All checks, every file, spend limit $25"
+        );
+        assert_eq!(
+            this_run_line(Engine, All, false, "parallel", "", true),
+            "All checks, only what changed since the last inspection, run mode Parallel (real \
+             time), no spend limit, deep security review"
+        );
+        assert_eq!(
+            this_run_line(Engine, DeterministicOnly, true, "auto", "25", true),
+            "Deterministic checks only, every file",
+            "a run that calls no model spends nothing"
+        );
+        assert!(
+            this_run_line(Agent, All, false, "auto", "a lot", false).contains("a lot"),
+            "a limit that is no number is not called no limit"
+        );
     }
 }

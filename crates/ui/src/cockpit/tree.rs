@@ -37,6 +37,7 @@ use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
 use camerata_ui_core::kept_text::{HalfTyped, TextOf};
 use camerata_ui_core::palette::PaletteAction;
+use camerata_ui_core::settings_place::SettingsPlace;
 use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
@@ -2847,11 +2848,11 @@ pub(crate) fn TreeHost(
                 }
             }
         }
-        // `S` opens the settings above the table.
+        // `S` opens the settings of the review over the page.
         let plain = !(mods.ctrl || mods.alt || mods.meta);
-        if let (Some(mut page), true) = (page, *focus.peek() == PaneFocus::Cursor && plain) {
+        if let (Some(page), true) = (page, *focus.peek() == PaneFocus::Cursor && plain) {
             if key.eq_ignore_ascii_case("s") {
-                page.settings_open.set(true);
+                page.settings.open(SettingsPlace::Review, TREE_REGION_ID);
                 return;
             }
         }
@@ -3194,8 +3195,8 @@ pub(crate) fn TreeHost(
             super::one_table::EscalationBar {
                 view,
                 on_settings: move |()| {
-                    if let Some(mut page) = page {
-                        page.settings_open.set(true);
+                    if let Some(page) = page {
+                        page.settings.open(SettingsPlace::Review, TREE_REGION_ID);
                     }
                 },
             }

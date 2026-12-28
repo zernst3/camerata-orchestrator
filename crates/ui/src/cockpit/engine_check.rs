@@ -29,6 +29,7 @@ use camerata_ui_core::engine_check::{
     yes_request, CardState, Correction, CorrectionKind, EngineCommand, KeyPhase, LaneState, Phase,
     NO_CARDS, OFF_TEXT, SEVERITIES, SUBTITLE, TEXT_FIELDS,
 };
+use camerata_ui_core::settings_place::SettingsPlace;
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::shell::{lane_for_key, Lane};
 use camerata_ui_core::tree::{
@@ -1381,8 +1382,8 @@ pub(crate) fn EngineHost() -> Element {
             on_commit: commit,
             on_cancel: move |()| step.call(Then::Stay),
             on_settings: move |()| {
-                if let Some(mut page) = page {
-                    page.settings_open.set(true);
+                if let Some(page) = page {
+                    page.settings.open(SettingsPlace::Review, ENGINE_REGION_ID);
                 } else if let Some(mut lanes) = lanes {
                     lanes.0.set(Lane::Settings);
                 }

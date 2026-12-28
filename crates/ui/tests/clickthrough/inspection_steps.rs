@@ -78,14 +78,34 @@ impl Stack {
         );
     }
 
-    /// Set the Spend limit field of the "This run" block to `limit` (blank clears it), as a person
-    /// types it (#1193). The pre-flight must be closed.
+    /// Set the Spend limit in the settings of this run to `limit` (blank clears it), as a person
+    /// types it (#1193): **Change** beside the line "This run" leads to it, and **Back** returns.
     pub fn set_spend_limit(&self, limit: &str) {
-        if limit.is_empty() {
-            self.clear_field("#inspection-spend-limit");
+        self.change_this_run(|| {
+            if limit.is_empty() {
+                self.clear_field("#inspection-spend-limit");
+            } else {
+                self.enter("#inspection-spend-limit", limit);
+            }
+        });
+        let says = if limit.is_empty() {
+            "no spend limit".to_string()
         } else {
-            self.enter("#inspection-spend-limit", limit);
-        }
+            format!("spend limit ${limit}")
+        };
+        self.wait_text(".this-run-line", &says);
+    }
+
+    /// Open the choices of this run with **Change**, do `with_them` and go back to the page.
+    pub fn change_this_run(&self, with_them: impl FnOnce()) {
+        self.click("[data-control='change-this-run']", "Change");
+        self.wait_settings();
+        self.wait_for(
+            "the choices of this run",
+            "!!document.querySelector('#inspection-checks')",
+        );
+        with_them();
+        self.close_settings();
     }
 
     /// Close the pre-flight (**Back**), set the Spend limit field to `limit` (blank clears it) and

@@ -37,12 +37,6 @@ pub(crate) struct ResultOnScreen(pub Signal<bool>);
 #[derive(Clone, Copy)]
 pub(in crate::cockpit) struct ResumePlanShown(pub Signal<Option<(String, ResumePlanView)>>);
 
-/// Present below the Inspection screen, which shows the Inspection settings at its top. A second
-/// copy (Review > Settings) would repeat every control id on the page, so it points to the top
-/// panel instead.
-#[derive(Clone, Copy)]
-pub(crate) struct InspectionPanelOnScreen;
-
 /// The html ids the tests and the walkthrough find the controls by.
 pub(crate) const RUN_BLOCK_ID: &str = "inspection-run";
 pub(crate) const CHECKS_ID: &str = "inspection-checks";
@@ -160,7 +154,6 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
             // Spend limit.
             div {
                 class: "audit-model-row",
-                "data-tour": camerata_ui_core::walkthrough::target::SPEND_LIMIT,
                 label { class: "audit-model-label", r#for: SPEND_LIMIT_ID, "Spend limit (USD)" }
                 div { class: "audit-run-control",
                     input {

@@ -1,0 +1,144 @@
+//! The one frame of everything that opens over a screen of a console (navigation plan D1): the
+//! backdrop, the title, **Back** at the bottom left and Esc. The keyboard stays inside while it is
+//! open and goes back to what opened it.
+//!
+//! Which overlay is open is the owner's of the frame. The frame says which one it is
+//! (`data-overlay`, the slug of the navigation model).
+
+use dioxus::prelude::*;
+
+use super::esc::EscLayer;
+use super::viewer::{focus_element, focus_element_in_place, focus_when_there};
+
+/// The id of **Back**, the last stop of the keyboard in the frame.
+pub(crate) const OVERLAY_BACK: &str = "overlay-back";
+/// The id of the frame, which has the keyboard when it opens.
+pub(crate) const OVERLAY_PANEL: &str = "overlay-panel";
+/// The two stops around the content: Tab off either end comes in again at the other.
+const BEFORE: &str = "overlay-before";
+const AFTER: &str = "overlay-after";
+
+#[component]
+pub(crate) fn Overlay(
+    /// The slug of the place.
+    slug: &'static str,
+    title: String,
+    /// The id of what opened it: the keyboard goes back there.
+    opened_by: String,
+    /// What the keyboard goes on to from the frame, as soon as it is there.
+    #[props(default)]
+    first: Option<String>,
+    on_close: Callback<()>,
+    children: Element,
+) -> Element {
+    let close = use_callback(move |()| on_close.call(()));
+    use_effect(move || {
+        focus_element(OVERLAY_PANEL);
+        if let Some(first) = &first {
+            focus_when_there(first);
+        }
+    });
+    use_drop(move || focus_element_in_place(&opened_by));
+    rsx! {
+        div {
+            class: "rule-modal-overlay nav-overlay",
+            "data-overlay": slug,
+            onclick: move |_| close.call(()),
+            section {
+                id: OVERLAY_PANEL,
+                class: "nav-overlay-panel",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "{title}",
+                tabindex: "-1",
+                onclick: move |e| e.stop_propagation(),
+                // A window like the others: `Layer::Overlay` is for one the navigation itself holds.
+                EscLayer { on_close: close }
+                span {
+                    "data-control": BEFORE,
+                    tabindex: "0",
+                    onfocus: move |_| focus_element(OVERLAY_BACK),
+                }
+                h2 { class: "nav-overlay-title", "{title}" }
+                div { class: "nav-overlay-body", {children} }
+                div { class: "nav-overlay-foot",
+                    button {
+                        id: OVERLAY_BACK,
+                        "data-control": OVERLAY_BACK,
+                        class: "btn-secondary",
+                        title: "Back (Esc)",
+                        onclick: move |_| close.call(()),
+                        "\u{2190} Back"
+                    }
+                }
+                span {
+                    "data-control": AFTER,
+                    tabindex: "0",
+                    onfocus: move |_| focus_element(OVERLAY_PANEL),
+                }
+            }
+        }
+    }
+}
+
+/// The frame over a page, for the gallery, with the choices of a run in it.
+#[component]
+pub(crate) fn OverlayPage(slug: &'static str, title: String, children: Element) -> Element {
+    super::esc::provide_esc_layers();
+    rsx! {
+        Overlay { slug, title, opened_by: "", on_close: move |()| {}, {children} }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::click_harness::Mounted;
+    use crate::cockpit::viewer::FOCUS_LOG;
+
+    const DOOR: &str = "the-door";
+
+    fn page() -> Element {
+        super::super::esc::provide_esc_layers();
+        let mut open = use_signal(|| false);
+        rsx! {
+            button { id: DOOR, "data-control": DOOR, onclick: move |_| open.set(true), "Open" }
+            if open() {
+                Overlay {
+                    slug: "inspection-settings",
+                    title: "Settings",
+                    opened_by: DOOR,
+                    on_close: move |()| open.set(false),
+                    p { "inside" }
+                }
+            }
+        }
+    }
+
+    fn went_to() -> Vec<String> {
+        FOCUS_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_overlay_keeps_the_focus_inside_and_gives_it_back() {
+        let mut page = Mounted::mount_app(page);
+        went_to();
+        page.click(DOOR);
+        let html = page.until("the overlay", |h| h.contains("inside")).await;
+        assert!(html.contains("aria-modal=\"true\""), "{html}");
+        page.pump(20).await;
+        assert_eq!(went_to(), [OVERLAY_PANEL], "the keyboard comes in");
+        // Tab off the last stop comes in again at the frame, and Shift Tab off the first one at
+        // Back.
+        page.focus(AFTER);
+        page.pump(20).await;
+        assert_eq!(went_to(), [OVERLAY_PANEL]);
+        page.focus(BEFORE);
+        page.pump(20).await;
+        assert_eq!(went_to(), [OVERLAY_BACK]);
+        page.click(OVERLAY_BACK);
+        page.until("the page alone", |h| !h.contains("inside"))
+            .await;
+        assert_eq!(went_to(), [DOOR], "and goes back to what opened it");
+    }
+}

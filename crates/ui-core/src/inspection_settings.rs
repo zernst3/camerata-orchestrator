@@ -485,7 +485,7 @@ pub fn engagement_model_conflicts(values: &InspectionValues) -> Vec<String> {
 }
 
 /// The read-only "Each run" lines: what is chosen for each run, and the
-/// stored escalation numbers that Review > Settings edits once an inspection has finished. The lines
+/// stored escalation numbers that the settings of the review edit once an inspection has finished. The lines
 /// stand on the Inspection screen, in Settings and in Review, so they read right on each.
 pub fn each_run_lines(finder: ProjectFinder, review: &ReviewSettings) -> Vec<String> {
     let full = match finder {
@@ -500,7 +500,7 @@ pub fn each_run_lines(finder: ProjectFinder, review: &ReviewSettings) -> Vec<Str
             .to_string(),
         format!(
             "Escalation budget and Engine Check sample: {} per 1,000 lines, floor {}, sample {}. \
-             Change them in Review > Settings once an inspection has finished.",
+             Change them under Settings on the Inspection page once an inspection has finished.",
             review.escalation_rate_per_kloc, review.escalation_floor, review.sample_size_per_run
         ),
     ]

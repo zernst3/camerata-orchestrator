@@ -105,12 +105,14 @@ fn the_preflight_shows_the_estimate_the_spend_limit_and_every_refusal_before_sta
         "the pre-flight to close",
         "!document.querySelector('#inspection-preflight')",
     );
+    stack.open_settings();
     stack.click("#client-engagement-toggle", "");
     stack.wait_for(
         "the engagement to be on",
         "document.querySelector('#client-engagement-toggle').checked && \
          T.has('.client-engagement-editor', 'On. Client work runs only')",
     );
+    stack.close_settings();
     stack.set_spend_limit("");
     stack.press_inspect();
     stack.wait_for(
@@ -132,12 +134,14 @@ fn the_preflight_shows_the_estimate_the_spend_limit_and_every_refusal_before_sta
 
     // An exclusion that matches no file is refused before Start, naming the pattern.
     stack.click("#preflight-back", "Back");
+    stack.open_settings();
     stack.enter("#scan-exclusions-text", "portal/no-such-folder/**");
     stack.click("#scan-exclusions-save", "Save list");
     stack.wait_for(
         "the exclusion to be saved",
         "T.has('.scan-exclusions-editor .review-settings-bad', 'matches no file')",
     );
+    stack.close_settings();
     stack.press_inspect_button();
     stack.wait_for(
         "the pre-flight's own refusal",

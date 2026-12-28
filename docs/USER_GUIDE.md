@@ -1954,8 +1954,14 @@ asks for is above the card. The keys that open a form of the row (`E`, `M`, `A`,
 pane and say so while the filter is on. There is no button for it when the sample size is 0. There are no lane tabs and there is no separate Flat view: pick **Flat** in
 the **Order** select.
 
-**The settings.** The gear in the progress line, or the key `S`, opens the settings over the table.
-**Close** or Esc puts them away and the table is as it was.
+**The settings.** Everything that can be set for an inspection is in one place that opens over the
+page: the finder and the models, where it runs, the client name, the excluded files, the choices of
+this run and the settings of the review. **Settings** at the top of the page opens it. The gear in the
+progress line and the key `S` open it at the settings of the review, and **Change** beside the line
+"This run" opens it at the choices of this run. When a start or an export is refused because of a
+setting, a button beside the reason, for example **Change the spend limit**, leads to that field.
+**Back** or Esc puts the settings away and the page is as it was. A formula, a list or a limit that
+was typed and not applied is there again the next time.
 
 **The progress strip.** Under the buttons one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
@@ -2602,12 +2608,10 @@ Everything after the finder is the same for both: the possible-duplicate check, 
 
 ### How to choose it
 
-- **In the app:** open **Review** (§3a), then the **Settings** tab (key `5`) and pick **Finder**:
+- **In the app:** press **Settings** at the top of the Inspection page and pick **Finder**:
   **Agent (one model reviews each part)** or **Engine (rule by rule)**. The row's note reads "agent:
   one model reviews each part; engine: rule by rule". The choice is saved on the project the moment it
-  is picked, and it can be changed only while no run is in flight. The **Review** button appears once a
-  scan has produced a result. A deterministic-only scan (untick **AI architectural review**) calls no
-  model, so it can be used to get to the Review screen before the first paid scan.
+  is picked, and it can be changed only while no run is in flight.
 - **On the command line:** `camerata inspect` (the default finder is `agent`; `--finder engine` picks the scan passes instead). `--finder-model
   <ID>` sets its model. The command line refuses `--finder agent` together with `--consensus`, and
   refuses an incremental re-inspection ("--finder agent needs a full inspection ... Pass --full"), so
@@ -2704,7 +2708,7 @@ as the engine finder does.
 ### The rule index (experimental, off by default)
 
 The **Rule index** row sits under **Finder model** in the project's Inspection settings ("Finder and
-models", on the inspection start screen, in Settings > This project and in Review > Settings). It is
+models", behind **Settings** at the top of the Inspection page and in Settings > This project). It is
 shown for the Agent finder only and offers two choices: **Off (the whole checklist)**, which is
 the default, or **On (experimental: an index, each rule opened when relevant)**. The choice is saved on the project the
 moment it is picked, like the other rows. On the command line, `camerata inspect --finder-rule-index`
@@ -2858,8 +2862,8 @@ incomplete.
 
 ### The stage models (the settings of the table)
 
-Every model the engine calls can be set on the project, one row each, in **Review > Settings >
-Stage models**. Each row is a select; a change saves at once. The first option of a row that has a
+Every model the engine calls can be set on the project, one row each, in the **settings** of the
+Inspection page (§3a) under **Finder and models**. Each row is a select; a change saves at once. The first option of a row that has a
 run-time default is **(not set)**, which clears the project's setting so the default applies. The
 default is **not** written into the project, so a change in the built-in default is picked up
 automatically.
@@ -2900,7 +2904,7 @@ OpenRouter id cannot slip through when a model list is empty.
 
 1. Project **Settings** (nav): **Backend** is **API**, the Anthropic API key is saved and **Client
    engagement** can stay on (Opus 5.5 is an Anthropic model).
-2. **Review** (after any scan result) > **Settings** tab.
+2. **Inspection**, then **Settings** at the top of the page.
 3. **Finder**: choose **Agent (one model reviews each part)**.
 4. **Finder model**: choose **Claude Opus 5.5**.
 5. **Group review (stage 2)**: choose **Claude Opus 5.5**.
@@ -2916,7 +2920,7 @@ OpenRouter id cannot slip through when a model list is empty.
 **The same run for an internal session (the operator's own development).** Project **Settings**:
 **Backend** CLI and **Client engagement** off. Pieces run one at a time on the CLI, so it is slower.
 Claude Code must be new enough for the models a run calls (a model such as `claude-fable-5-2` needs 2.1.290 or newer; see §22). The built-in defaults are Opus 5.5 and Sonnet 5.5.
-Then Review > Settings: **Finder** Agent, **Finder model** and **Group review (stage 2)** Claude Opus
+Then **Settings** on the Inspection page: **Finder** Agent, **Finder model** and **Group review (stage 2)** Claude Opus
 5.5 and run.
 
 On the command line the same run is `camerata inspect --repo <PATH> --client "<CLIENT>" --finder agent
@@ -2933,13 +2937,14 @@ This is the order of a paid run, with every control the scan screen shows.
 
 - **Backend** (project Settings): **API** with an Anthropic key for client work (§0). A client
   engagement refuses the CLI backend and any non-Anthropic model before any file is read (§3b).
-- **Client name** (a field above the cost estimate on the scan screen, placeholder "Required before
+- **Client name** (a field in the settings of the Inspection page, placeholder "Required before
   export"; saved with the project when the operator leaves the field; "Client name saved." toast).
   The export is refused without it (§11a).
 - **Finder** and the stage models: §3b.
 - **Rules**: tick the rules to check (§3). The finder reviews only the selected rules.
 
-**2. The scan settings** (under the heading that starts "Step 2" and ends "audit the code against your selected rules (optional)"):
+**2. The choices of this run.** The Inspection page says them in one line, for example "This run: All
+checks, every file, spend limit $25". **Change** beside it opens the settings at these controls:
 
 | Control | What it does |
 |---|---|
@@ -4904,7 +4909,7 @@ the limit. Without a limit such a model runs as before.
 
 With `--batch` the limit is checked BEFORE the batch is submitted (a submitted batch cannot be
 cancelled cheaply); if the estimate would pass the limit, nothing is submitted and every pass is
-reported as not run. The desktop app has the same control as "Spend limit (USD)" in the scan settings.
+reported as not run. The desktop app has the same control as "Spend limit (USD)" in the settings of this run.
 When any pass or stage did not run, for any reason (the limit, or a failure), the app's results screen
 shows an "Incomplete" banner listing them, a short reminder beside the export button and the progress
 line counts them as NOT RUN rather than done. A rule that was checked on only part of the code is
@@ -6376,7 +6381,7 @@ Rules that hold everywhere:
 | Project menu | `Up` `Down` `Home` `End`, `Enter` | Move, open the part |
 | Results screen | `1` to `6` | Press a button over the table: Queue, Conventions, No convention, Not assessed, Rule options, Patterns across services (not while typing) |
 | Results screen | `1` | Also puts the keyboard in the table, so the arrow keys work at once |
-| Results screen | `S` | Open the settings from the table |
+| Results screen | `S` | Open the settings at the ones of the review |
 | Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette: decide the row in hand, Undo, next and previous, code viewer, stacked view, Rule Hub, timer, walkthrough and the page's buttons |
 | Command palette | `Up` `Down`, `Enter`, `Esc` | Move, run the highlighted line, close and give the keyboard back |
 | Command palette | `Tab` `Shift+Tab` | Stay inside the palette |
@@ -6563,9 +6568,9 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Run a first guided inspection | The **Guided inspection** switch in Inspection, or Help > **Start walkthrough** (§2a). |
 | Run scheduled inspections with the app closed (Mac) | Inspection > **Schedule health** > **Install scheduler entry** (§3e). |
 | Onboard a repo | Inspection > browse to the folder > pick rules > audit (§3). |
-| Choose the agent finder | Review > Settings > **Finder** (§3b). |
+| Choose the agent finder | Inspection > **Settings** > **Finder** (§3b). |
 | Run Opus 5.5 as finder and group reviewer | §3b, "How to run a project with Opus 5.5". |
-| Change a stage's model | Review > Settings > **Stage models** (§3b), or Settings > **Helper-agent models** (§17). |
+| Change a stage's model | Inspection > **Settings** > **Stage models** (§3b), or Settings > **Helper-agent models** (§17). |
 | Stop an inspection | **■ Stop inspection** (§3c). |
 | Limit what a scan can spend | **Spend limit (USD)** on the scan screen, or `--max-cost-usd` (§3c). |
 | Keep going after a cost pause | **Approve and continue**, then **Confirm and resume** (§3c). |
@@ -6585,7 +6590,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Read the code of a finding | **Code** or `O` (§3). |
 | Review many rows of one rule together | **Stack** or `B` (§3). |
 | Change the escalation budget | The gear > Escalation formula, or **Change** in the line over the **Escalated** filter (§3a). |
-| Turn the Engine Check off or on | Review > Settings > **Sample size per run** (0 is off) (§3a). |
+| Turn the Engine Check off or on | Inspection > **Settings** > **Sample size per run** (0 is off) (§3a). |
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
 | Release a held row | In the export panel open **Held work by Fix**, open its Area and Fix, then **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
 | Apply a group decision to rows I decided myself | After the decision, press **Apply to them too** in the bar or on the node head (§3a). Without it they keep their own decision. |

@@ -55,6 +55,7 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
     );
 
     // Client engagement is ticked, and the line beside it says what that means.
+    stack.open_settings();
     stack.wait_for(
         "the Inspection settings to load",
         "!!document.querySelector('#client-engagement-toggle')",
@@ -79,6 +80,7 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
         "a new project's blank client name says it is required before export: {}",
         stack.text(".inspection-client-row")
     );
+    stack.close_settings();
 
     // The server holds the same project: client engagement on, nothing linked.
     let project = listed(&stack).expect("the server lists the new project");

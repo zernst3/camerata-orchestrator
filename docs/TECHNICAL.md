@@ -14428,6 +14428,16 @@ value than the text (the model bands without their blanks, a rule form that is e
 `stored_as` with what was sent. `NotSavedLine` beside each **Save** says "Not saved yet." while
 `Field::is_unsaved`: without it a kept limit looks like the one in use.
 
+*The settings of an inspection.* They open in the one overlay frame (`cockpit/overlay.rs`), and nowhere
+else on the Inspection page (`cockpit/settings_overlay.rs`). `OnboardView` provides a `SettingsDoor`
+and draws the overlay; the gears, `S`, the line "This run" (`scan/this_run.rs`) and `OpenTheSetting`
+beside a refusal call `door.open(place, opened_by)`. The place is a part or a field, and the pure
+`ui_core::settings_place::SettingsField::named_in` reads the field out of the sentence of a refusal.
+The review registers its `ReviewApi` with the door while it is on the page, so its settings join the
+overlay, and an applied formula reaches it through the door too. A review that stands alone provides
+its own door. The frame gives the keyboard back to the element `opened_by`, wraps Tab at both ends and
+closes through `EscLayer`.
+
 *Typed text and late redraws.* The app redraws a text field after each key, and the framework
 applies that redraw one animation frame later. A key pressed in between used to be lost, because the
 redraw wrote the older text over it: rarely on a fast screen, often on a busy one or in a window that

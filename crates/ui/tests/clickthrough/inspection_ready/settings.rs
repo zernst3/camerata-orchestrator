@@ -43,6 +43,7 @@ fn select_value(stack: &Stack, selector: &str) -> String {
 fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_settings();
     stack.wait_for(
         "the Inspection settings to load",
         "!!document.querySelector('#is-model-finder_model')",
@@ -183,6 +184,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
     // Reload the app: every change is read back from the server.
     stack.reload();
     stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_settings();
     stack.wait_for(
         "the Inspection settings to load",
         "!!document.querySelector('#is-model-finder_model') && \
@@ -200,7 +202,9 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
 
     // The run's own controls come with the proposed rules: checks, spend limit (and run mode,
     // for the Engine choice).
+    stack.close_settings();
     stack.propose_rules();
+    stack.open_settings();
     stack.wait_for(
         "the run block",
         "!!document.querySelector('#inspection-run')",
@@ -238,6 +242,13 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
     );
     // Run mode belongs to the Engine choice: not shown for the Agent choice.
     assert!(stack.js_bool("!document.querySelector('#inspection-run-mode')"));
+    stack.close_settings();
+    stack.wait_text(".this-run-line", "Deterministic checks only");
+    stack.open_settings();
+    stack.wait_for(
+        "the settings to be read again",
+        "!!document.querySelector('#is-model-finder_model')",
+    );
 
     // No placeholder on this path: nothing on the Inspection screen says a setting takes effect
     // later or does nothing yet.

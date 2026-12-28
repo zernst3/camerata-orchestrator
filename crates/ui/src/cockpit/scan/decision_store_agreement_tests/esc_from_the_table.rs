@@ -6,8 +6,12 @@ use camerata_ui_core::project_menu::MenuEntry;
 use super::*;
 use crate::cockpit::esc::tests::{press_esc, Focus};
 use crate::cockpit::one_table::PANE_RULE_HUB;
+use crate::cockpit::overlay::{OVERLAY_BACK, OVERLAY_PANEL};
 use crate::cockpit::project_menu::tests::on;
 use crate::cockpit::project_menu::{entry_mark, tests::MENU_MARK};
+use crate::cockpit::review_shell::REVIEW_SETTINGS;
+use crate::cockpit::scan::CHANGE_THIS_RUN;
+use crate::cockpit::settings_overlay::SETTINGS_GEAR;
 use crate::cockpit::tree::{PROMPT_REASON, TREE_REGION_ID};
 use crate::cockpit::viewer::FOCUS_LOG;
 use crate::cockpit::CockpitShell;
@@ -133,17 +137,53 @@ async fn esc_over_a_hidden_prompt_closes_only_the_overlay() {
     assert!(on(&html, CockpitView::Menu), "{html}");
 }
 
-/// The settings above the table take Esc themselves, and also when the focus has left them.
+const SETTINGS: &str = "data-overlay=\"inspection-settings\"";
+
+/// Where the keyboard was sent last since the last look.
+fn focused() -> Option<String> {
+    FOCUS_LOG
+        .with(|l| std::mem::take(&mut *l.borrow_mut()))
+        .pop()
+}
+
+/// Every way in leads to the same overlay, each to its own part, and **Back** gives the keyboard
+/// back to the way in that was used.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn the_settings_above_the_table_close_before_the_page_is_left() {
+async fn settings_open_by_gear_by_s_and_by_link() {
     let (mut page, _server, _env) = on_the_table().await;
-    page.click(crate::cockpit::review_shell::REVIEW_SETTINGS);
-    page.until("the settings", |html| {
-        html.contains("review-settings-panel")
-    })
-    .await;
+    let table = page.keyed_regions()[0];
+    for (way_in, first) in [
+        (SETTINGS_GEAR, OVERLAY_PANEL),
+        (CHANGE_THIS_RUN, "settings-this-run"),
+        (REVIEW_SETTINGS, "settings-review"),
+        (TREE_REGION_ID, "settings-review"),
+    ] {
+        focused();
+        if way_in == TREE_REGION_ID {
+            page.press_key(table, Key::Character("s".into()));
+        } else {
+            page.click(way_in);
+        }
+        page.until(way_in, |html| html.contains(SETTINGS)).await;
+        page.pump(100).await;
+        assert_eq!(focused().as_deref(), Some(first), "{way_in}");
+        page.click(OVERLAY_BACK);
+        page.until("the page alone", |html| !html.contains(SETTINGS))
+            .await;
+        assert_eq!(focused().as_deref(), Some(way_in));
+    }
+}
+
+/// The settings over the table take Esc, and also when the focus has left them.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_settings_over_the_table_close_before_the_page_is_left() {
+    let (mut page, _server, _env) = on_the_table().await;
+    page.click(REVIEW_SETTINGS);
+    page.until("the settings", |html| html.contains(SETTINGS))
+        .await;
     let html = press_esc(&mut page, Focus::Nowhere).await;
-    assert!(!html.contains("review-settings-panel"), "{html}");
+    assert!(!html.contains(SETTINGS), "{html}");
     assert!(on(&html, CockpitView::Onboard), "{html}");
 }

@@ -6,8 +6,8 @@
 //!
 //! [`ReviewShell`] is props-only (the gallery renders it from fixtures); [`ReviewShellHost`] owns
 //! the shell read and mounts the table. The escalations and the Engine Check are filters of that
-//! table (#1592), and the settings open above it from the gear or with `S`; the table stays
-//! mounted under them. The row of lane tabs they used to be is drawn only for the tests that ask
+//! table (#1592), and the settings open over the page from the gear or with `S`
+//! ([`super::settings_overlay`]); the table stays mounted under them. The row of lane tabs they used to be is drawn only for the tests that ask
 //! for the old screens ([`super::old_screens`]).
 
 use camerata_api_types::review_view::{ReviewShellView, EARLIER_INSPECTION_READ_ONLY};
@@ -25,12 +25,14 @@ use super::one_table::{ReviewPage, ReviewTimeDoor, ViewControl};
 use super::queue::{AppliedBudget, QueueHost};
 use super::review_settings::ReviewSettingsHost;
 use super::scan::AuditJobs;
+use super::settings_overlay::{SettingsDoor, SettingsOverlay};
 use super::tree::{DoorRequest, SharedReads, ShellRefresh, TreeHost};
 use camerata_api_types::review_view::EscalationBudgetOutcome;
 use camerata_ui::app_folder::use_app_folder;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
 use camerata_ui_core::review_settings::effect_sentence;
+use camerata_ui_core::settings_place::SettingsPlace;
 use camerata_ui_core::tree::facets::TableTotals;
 use camerata_ui_core::tree::jump::{lane_origin_after_door, LaneOrigin};
 
@@ -50,10 +52,9 @@ pub(crate) const OPEN_LATEST: &str = "open-latest";
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OpenInspection(pub Signal<Option<String>>);
 
-/// The `data-control` marks of the gear, of the settings it opens and of their Close.
+/// The id and the `data-control` mark of the gear on the strip.
 pub(crate) const REVIEW_SETTINGS: &str = "review-settings";
-pub(crate) const REVIEW_SETTINGS_PANEL: &str = "review-settings-panel";
-pub(crate) const REVIEW_SETTINGS_CLOSE: &str = "review-settings-close";
+const LANE_SETTINGS_LINK: &str = "lane-inspection-settings";
 
 /// The lane signal of the old screens, provided by the host so a lane can switch to another with
 /// `1` to `5`.
@@ -239,6 +240,7 @@ pub(crate) fn ReviewShell(
 fn SettingsGear(open: bool, on_press: Callback<()>) -> Element {
     rsx! {
         button {
+            id: REVIEW_SETTINGS,
             "data-control": REVIEW_SETTINGS,
             class: if open { "btn-edit-sm review-gear on" } else { "btn-edit-sm review-gear" },
             "aria-expanded": "{open}",
@@ -246,43 +248,6 @@ fn SettingsGear(open: bool, on_press: Callback<()>) -> Element {
             onclick: move |_| on_press.call(()),
             span { "aria-hidden": "true", "\u{2699} " }
             "Settings"
-        }
-    }
-}
-
-/// The settings, above the table and in its page: the table stays where it was. Escape or Close
-/// puts them away and gives the keyboard back to the table.
-#[component]
-fn SettingsPanel(on_close: Callback<()>) -> Element {
-    rsx! {
-        section {
-            class: "review-settings-panel",
-            "data-control": REVIEW_SETTINGS_PANEL,
-            "aria-label": "Review settings",
-            tabindex: "-1",
-            onmounted: move |e| {
-                spawn(async move {
-                    let _ = e.set_focus(true).await;
-                });
-            },
-            onkeydown: move |e: KeyboardEvent| {
-                e.stop_propagation();
-                if e.key() == Key::Escape {
-                    on_close.call(());
-                }
-            },
-            crate::cockpit::esc::EscLayer { on_close: on_close }
-            div { class: "review-settings-panel-head",
-                h3 { class: "node-title", "Review settings" }
-                button {
-                    class: "btn-edit-sm",
-                    "data-control": REVIEW_SETTINGS_CLOSE,
-                    title: "Close the settings (Esc)",
-                    onclick: move |_| on_close.call(()),
-                    "Close"
-                }
-            }
-            SettingsLane {}
         }
     }
 }
@@ -326,6 +291,8 @@ fn ShellOnInspection(
 ) -> Element {
     let folder = use_app_folder();
     let project_of_texts = project_id.clone();
+    let project_of_settings = project_id.clone();
+    let jobs = try_use_context::<AuditJobs>();
     let api = use_context_provider(|| {
         ReviewApi::http_keeping(
             &crate::bff_base(),
@@ -385,7 +352,7 @@ fn ShellOnInspection(
 
     let reads = use_hook(SharedReads::default);
     let load = use_callback({
-        let api = api;
+        let api = api.clone();
         let of = of.clone();
         move |()| {
             let api = api.clone();
@@ -419,8 +386,20 @@ fn ShellOnInspection(
         load.call(());
     });
 
-    // What the shell and its table share: the settings above it, and the Engine Check sample.
-    let mut settings_open = use_signal(|| false);
+    // The settings open over the page. A shell that stands alone draws them itself.
+    let page_door = try_use_context::<SettingsDoor>();
+    let settings = use_hook(|| page_door.unwrap_or_else(SettingsDoor::new));
+    settings.use_review(&api);
+    let mut seen_applied = use_signal(|| settings.applied().0);
+    use_effect(move || {
+        let (count, outcome) = settings.applied();
+        if count != *seen_applied.peek() {
+            seen_applied.set(count);
+            applied.set(outcome);
+            refresh += 1;
+        }
+    });
+    // What the shell and its table share: the settings, and the Engine Check sample.
     let sampled = use_memo(move || {
         let read = shell.read();
         let counts = &read.ready()?.lanes;
@@ -429,17 +408,13 @@ fn ShellOnInspection(
     use_hook(|| {
         if !lanes {
             provide_context(ReviewPage {
-                settings_open,
+                settings,
                 sampled: sampled.into(),
                 card: Signal::new(None),
                 wanted_card: Signal::new(None),
             });
             provide_context(ShownInspection(of));
         }
-    });
-    let close_settings = use_callback(move |()| {
-        settings_open.set(false);
-        super::viewer::focus_element_in_place(super::tree::TREE_REGION_ID);
     });
     let page_view = try_use_context::<ViewControl>();
     let review_time = try_use_context::<ReviewTimeDoor>().map(|d| d.0);
@@ -575,7 +550,9 @@ fn ShellOnInspection(
                         control.view.set(view);
                     }
                 }
-                PaletteAction::OpenReviewSettings => settings_open.set(true),
+                PaletteAction::OpenReviewSettings => {
+                    settings.open(SettingsPlace::Review, super::tree::TREE_REGION_ID);
+                }
                 PaletteAction::ToggleTimer => {
                     if let Some(timer) = &timer {
                         timer.toggle();
@@ -655,15 +632,9 @@ fn ShellOnInspection(
                 status: shell.read().clone(),
                 active,
                 lanes,
-                settings_open: settings_open(),
+                settings_open: settings.is_open(),
                 totals: page_view.filter(|_| !lanes).and_then(|c| (c.totals)()),
-                on_settings: move |()| {
-                    if settings_open() {
-                        close_settings.call(());
-                    } else {
-                        settings_open.set(true);
-                    }
-                },
+                on_settings: move |()| settings.open(SettingsPlace::Review, REVIEW_SETTINGS),
                 on_commands: (!lanes && palette_slot.is_some())
                     .then(|| Callback::new(move |()| toggle_palette.call(false))),
                 on_review_time: review_time,
@@ -698,8 +669,12 @@ fn ShellOnInspection(
                         }
                     }
                 }
-                if settings_open() {
-                    SettingsPanel { on_close: close_settings }
+                if page_door.is_none() && !lanes {
+                    SettingsOverlay {
+                        door: settings,
+                        project_id: project_of_settings.clone(),
+                        run_in_flight: jobs.is_some_and(|j| j.of(Some(&project_of_settings)).is_some()),
+                    }
                 }
                 if let Some(run) = earlier_run {
                     super::kept_texts::HalfTypedHere { project_id: project_of_texts, inspection: run }
@@ -757,10 +732,15 @@ fn SettingsLane() -> Element {
     rsx! {
         // The Inspection settings read the PROJECT, so they show before the first inspection has
         // a result; the lane below them is the part that waits for one.
-        // On the Inspection screen the same panel is already at the top, and a second copy would
-        // repeat every control id on the page; the lane says where it is instead.
-        if try_use_context::<super::scan::InspectionPanelOnScreen>().is_some() {
-            p { class: "audit-model-hint", "The Inspection settings are at the top of this screen." }
+        // On the Inspection screen they open over the page, and a second copy would repeat every
+        // control id; the lane has the way there instead.
+        if let Some(door) = try_use_context::<SettingsDoor>() {
+            button {
+                id: LANE_SETTINGS_LINK,
+                class: "btn-edit-sm",
+                onclick: move |_| door.open(SettingsPlace::Top, LANE_SETTINGS_LINK),
+                "Open the Inspection settings"
+            }
         } else {
             super::inspection_settings::InspectionSettingsHost {
                 project_id: String::new(),
@@ -856,20 +836,20 @@ mod tests {
         api: ReviewApi,
     }
 
-    /// The lane as it sits on the Inspection screen: below the panel that screen already shows.
+    /// The lane as it sits on the Inspection screen, which opens the settings over the page.
     fn under_the_inspection_screen(case: UnderTheScreen) -> Element {
-        use_context_provider(|| crate::cockpit::scan::InspectionPanelOnScreen);
+        use_context_provider(SettingsDoor::new);
         harness(Case {
             lane: Lane::Settings,
             api: case.api,
         })
     }
 
-    /// The Inspection screen shows the Inspection settings at its top, so Review > Settings does
-    /// not draw a second copy: every control id on the page stays unique, and the lane says where
-    /// the settings are.
+    /// The Inspection screen opens the Inspection settings over the page, so Review > Settings does
+    /// not draw a second copy: every control id on the page stays unique, and the lane links to
+    /// them.
     #[test]
-    fn review_settings_on_the_inspection_screen_points_to_the_top_panel_and_repeats_no_id() {
+    fn review_settings_on_the_inspection_screen_link_to_the_overlay_and_repeat_no_id() {
         let fixture = Rc::new(FixtureReviewSource::base());
         let html = crate::test_harness::render_fragment(
             under_the_inspection_screen,
@@ -890,10 +870,7 @@ mod tests {
                 "{repeated} is drawn twice: {html}"
             );
         }
-        assert!(
-            html.contains("The Inspection settings are at the top of this screen."),
-            "{html}"
-        );
+        assert!(html.contains("Open the Inspection settings"), "{html}");
         // The part that is the lane's own is still there.
         assert!(html.contains("class=\"review-settings\""), "{html}");
     }

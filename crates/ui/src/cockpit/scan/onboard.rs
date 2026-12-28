@@ -1,6 +1,8 @@
 //! The onboarding view and the greenfield form and result.
 
 use super::*;
+use crate::cockpit::settings_overlay::{SettingsDoor, SettingsOverlay, SETTINGS_GEAR};
+use camerata_ui_core::settings_place::SettingsPlace;
 
 /// Which onboarding path the user is setting up.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -582,7 +584,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // What the settings last saved, shared with the results' run block (see `LiveProject`).
     let mut live_project = use_signal(|| None::<ProjectView>);
     use_context_provider(|| LiveProject(live_project));
-    use_context_provider(|| InspectionPanelOnScreen);
+    let settings = use_context_provider(SettingsDoor::new);
     let run_in_flight = jobs.busy(project.read().as_deref());
     // Read the saved inspections again when a run ends (#1188). A run the operator stopped, or one
     // that failed, is listed as unfinished from then on; the list read when the screen opened
@@ -694,6 +696,19 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             }
         }
     });
+    // The choices of the next run, once there are rules to run with.
+    let this_run = scan.read().as_ref().filter(|s| !s.gated).map(|report| {
+        let live = live_project.read();
+        let finder = live.as_ref().or(active_project.as_ref());
+        rsx! {
+            ThisRunSettings {
+                project_id: project.read().clone().unwrap_or_default(),
+                finder: finder.map(|p| p.review.finder).unwrap_or_default(),
+                recommended_mode: recommend_scan_mode(report),
+                busy: run_in_flight,
+            }
+        }
+    });
     let results_shown = path() == OnboardPath::Brownfield
         && project_known()
         && scan.read().as_ref().is_some_and(|s| !s.gated);
@@ -734,6 +749,18 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         lines
                     }
                 }
+                button {
+                    id: SETTINGS_GEAR,
+                    "data-control": SETTINGS_GEAR,
+                    "data-tour": camerata_ui_core::walkthrough::target::CLIENT_NAME,
+                    class: "btn-secondary settings-gear",
+                    title: "The settings of the inspection: finder and models, where it runs, the client name and this run",
+                    "aria-haspopup": "dialog",
+                    disabled: active_project.is_none(),
+                    onclick: move |_| settings.open(SettingsPlace::Top, SETTINGS_GEAR),
+                    span { "aria-hidden": "true", "\u{2699} " }
+                    "Settings"
+                }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
                 if crate::features::on(crate::features::Feature::ScheduledInspections) {
@@ -752,24 +779,17 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 super::super::schedule::ScheduleHealthView {}
             }
 
-            // The Inspection settings: the finder, every model, where it runs and the client name,
-            // set before the first run and still here once rules are proposed. The one shared
-            // component, reading the project. It tells the run block below when something changes,
-            // so the estimate and the controls follow without a remount. Client name lives here
-            // only: the results below do not carry a second field.
+            // The Inspection settings: the finder, every model, where it runs, the client name and
+            // the choices of the next run. They tell the page when something changes, so the
+            // estimate and the line "This run" follow. Client name lives here only: the results do
+            // not carry a second field.
             if let Some(p) = active_project.as_ref() {
-                div { class: "onboard-inspection-settings",
-                    p { class: "scan-section-h", "Inspection settings" }
-                    // A list of one: `key` is honoured only among list children, so another
-                    // project is then a fresh host.
-                    for project_id in [p.id.clone()] {
-                        super::super::inspection_settings::InspectionSettingsHost {
-                            key: "{project_id}",
-                            project_id: project_id.clone(),
-                            run_in_flight,
-                            on_changed: move |changed: ProjectView| live_project.set(Some(changed)),
-                        }
-                    }
+                SettingsOverlay {
+                    door: settings,
+                    project_id: p.id.clone(),
+                    run_in_flight,
+                    on_changed: move |changed: ProjectView| live_project.set(Some(changed)),
+                    this_run: this_run.clone(),
                 }
             }
 

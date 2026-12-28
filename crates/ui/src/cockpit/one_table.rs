@@ -264,7 +264,7 @@ pub(crate) fn use_latest_table(project: Option<&str>) -> KeptTable {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ReviewPage {
     /// The settings are open above the table.
-    pub settings_open: Signal<bool>,
+    pub settings: super::settings_overlay::SettingsDoor,
     /// How many rows the engine's sample has, as the shell read it. `None` when the check is off.
     pub sampled: ReadSignal<Option<usize>>,
     /// The site key of the sample card on screen, and the one the table's cursor asks for.

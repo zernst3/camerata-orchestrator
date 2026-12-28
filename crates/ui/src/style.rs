@@ -7121,6 +7121,22 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
      1100  .rule-modal-overlay  the rule hub and the finding modal, which open above both
    The stack carries `rule-modal-overlay` for its backdrop, so the selector is doubled to beat
    that rule's 1100 whatever order the stylesheet is concatenated in. */
+/* The frame of everything that opens over a screen (overlay.rs). It lies below the dialogs, so a
+   question asked from inside it is on top of it. */
+.rule-modal-overlay.nav-overlay { z-index: 1080; }
+.nav-overlay-panel {
+  display: flex; flex-direction: column; width: 100%; max-width: 980px; max-height: 88vh;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: var(--r-md); box-shadow: var(--shadow-pop); outline: none;
+}
+.nav-overlay-title { margin: 0; padding: 16px 22px 12px; font-size: 18px; border-bottom: 1px solid var(--line); }
+.nav-overlay-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 22px; }
+.nav-overlay-foot { padding: 10px 22px; border-top: 1px solid var(--line); }
+.settings-part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); outline: none; }
+.settings-part:focus-visible, .backend-editor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.this-run-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 10px 0; }
+.open-the-setting { margin-top: 8px; }
+
 .rule-modal-overlay.sk-overlay { z-index: 1085; }
 .sk-head { gap: 10px; }
 .sk-label { font-weight: 700; overflow-wrap: anywhere; }
@@ -7524,15 +7540,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .tree-kept-names-buttons { display: flex; gap: 8px; }
 .batch-major ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
 .batch-major li { margin: 0 0 2px; overflow-wrap: anywhere; }
-/* The gear at the end of the strip, and the settings it opens over the table. */
+/* The gear at the end of the strip. */
 .progress-strip .review-gear { margin-left: auto; }
 .review-gear.on { border-color: var(--accent); color: var(--ink); }
 .review-strip-empty { justify-content: flex-end; }
-.review-settings-panel {
-  margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px;
-  background: var(--surface); outline: none;
-}
-.review-settings-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
 .node-outliers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 12px; }
 .node-outliers-label { color: var(--ink-soft); font-weight: 700; }

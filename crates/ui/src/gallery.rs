@@ -230,7 +230,17 @@ const SPEC: &[(&str, &str, &[&str])] = &[
     ),
     ("detected-stack", "#370", &["ai-app"]),
     ("app", "build-guard", &["build-mismatch"]),
-    ("nav", "#1253", &["project-menu", "console-breadcrumb"]),
+    (
+        "nav",
+        "#1253",
+        &[
+            "project-menu",
+            "console-breadcrumb",
+            "chip-paused",
+            "chip-failed",
+            "settings-overlay",
+        ],
+    ),
     (
         "rescan-rules",
         "#1635",

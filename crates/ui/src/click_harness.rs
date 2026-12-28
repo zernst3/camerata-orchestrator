@@ -249,6 +249,24 @@ impl Mounted {
         }
     }
 
+    /// The keyboard comes to the most recently drawn element with the mark `mark`.
+    pub(crate) fn focus(&self, mark: &str) {
+        let marks = self.marks.borrow();
+        let all = self.listeners.borrow();
+        let id = all
+            .iter()
+            .rev()
+            .find(|(name, id)| name == "focus" && marks.get(id).is_some_and(|m| m == mark))
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("nothing takes the focus as {mark}: {marks:?}"));
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFocusData::default(),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("focus", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
     /// Click the most recently drawn element with the mark `mark`.
     pub(crate) fn click(&self, mark: &str) {
         self.click_nth_last(mark, 0);

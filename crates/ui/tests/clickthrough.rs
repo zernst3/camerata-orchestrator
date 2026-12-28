@@ -176,6 +176,9 @@ mod chat_panel;
 #[path = "clickthrough/fast_typing.rs"]
 mod fast_typing;
 /// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
+#[path = "clickthrough/inspection_nav.rs"]
+mod inspection_nav;
+
 #[path = "clickthrough/inspection_places.rs"]
 mod inspection_places;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
@@ -1997,6 +2000,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
         )),
         "two candidates were below the line and now are not: {toast}"
     );
+    stack.close_review_settings();
 
     // The queue's budget sentence and counts follow.
     stack.click(support::ESCALATED_CHIP, "");
@@ -2527,7 +2531,13 @@ fn the_command_palette_opens_from_the_review_shell_and_needed_lands_on_the_first
     stack.type_into(".pal-input", "", "settings");
     stack.wait_for("one line", "T.count('.pal-row') === 1");
     stack.key("Enter");
+    // They lie over the table, and like over every dialog the palette stays shut until they close.
     stack.wait_for("the settings", "T.count('#rs-rate') === 1");
+    stack.ctrl_key("k");
+    stack.wait_text(".toast", "Close the open dialog first");
+    assert!(stack.js_bool("T.count('.pal-overlay') === 0"));
+    // The app's shell, which hears Esc, isn't around this page.
+    stack.close_settings();
     stack.ctrl_key("k");
     stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
     stack.key("Escape");

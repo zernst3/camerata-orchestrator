@@ -260,14 +260,16 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
 
     // Start an inspection as a person does.
     stack.propose_rules();
+    stack.open_settings();
     stack.type_into("#inspection-client-name", "", CLIENT);
     stack.key("Tab");
     choose(&stack, "#inspection-checks", "deterministic");
+    stack.type_into("#inspection-spend-limit", "", "1");
+    stack.close_settings();
     stack.wait_for(
         "the estimate to say no model is called",
         "T.has('.audit-cost', 'Estimated cost')",
     );
-    stack.type_into("#inspection-spend-limit", "", "1");
     stack.press_inspect();
     stack.wait_for_start_on();
     let before_start = stack.mark();

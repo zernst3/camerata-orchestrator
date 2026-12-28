@@ -39,6 +39,7 @@ fn rule_index_on_server(stack: &Stack) -> bool {
 fn the_rule_index_row_starts_off_and_one_pick_of_on_saves_it_on_the_server() {
     let stack = Stack::open_app(Seed::AgentFinder);
     stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_settings();
     stack.wait_for(
         "the Rule index row",
         &format!("!!document.querySelector('{ROW}')"),
@@ -78,6 +79,7 @@ fn the_rule_index_row_starts_off_and_one_pick_of_on_saves_it_on_the_server() {
     // After a reload the row reads On from the server.
     stack.reload();
     stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_settings();
     stack.wait_for(
         "the Rule index row to read On",
         &format!(

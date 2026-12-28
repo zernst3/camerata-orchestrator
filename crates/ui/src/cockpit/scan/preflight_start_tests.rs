@@ -8,7 +8,8 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::inspection_screen_tests::{
-    mount_job, requests_to, rules_proposed, stub_server, tag_of, visible_text, Screen, Sizes,
+    close_settings, mount_job, open_settings, requests_to, rules_proposed, stub_server, tag_of,
+    visible_text, Screen, Sizes,
 };
 
 const REFUSAL: &str = "This client inspection did not start: it needs a spend limit. Enter a \
@@ -16,7 +17,7 @@ const REFUSAL: &str = "This client inspection did not start: it needs a spend li
                        start again. Nothing was read and no model was called.";
 
 /// A plan with figures the screen can be checked against.
-fn plan(start_refusal: Option<&str>) -> Value {
+pub(super) fn plan(start_refusal: Option<&str>) -> Value {
     json!({
         "ok": true,
         "client_engagement": true,
@@ -53,7 +54,7 @@ pub(super) async fn mount_open_plan(server: &MockServer) {
 }
 
 /// This test's own plan, ahead of the open plan the shared stub server mounts.
-async fn mount_plan(server: &MockServer, body: Value) {
+pub(super) async fn mount_plan(server: &MockServer, body: Value) {
     Mock::given(method("POST"))
         .and(path("/api/onboard/plan"))
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -66,8 +67,10 @@ async fn mount_plan(server: &MockServer, body: Value) {
 async fn inspect_with_limit(limit: &str) -> Screen {
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     screen.type_into("inspection-spend-limit", limit);
     screen.pump(200).await;
+    close_settings(&mut screen).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
     screen
@@ -183,8 +186,10 @@ async fn changing_the_spend_limit_closes_the_preflight() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = inspect_with_limit("50").await;
     assert!(screen.html().contains("id=\"inspection-preflight\""));
+    open_settings(&mut screen).await;
     screen.type_into("inspection-spend-limit", "5");
     screen.pump(300).await;
+    close_settings(&mut screen).await;
     assert!(
         !screen.html().contains("id=\"inspection-preflight\""),
         "a new limit needs a new pre-flight"

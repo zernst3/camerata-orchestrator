@@ -3,6 +3,7 @@
 use super::package_place::PackageSave;
 use super::running_export::{use_reread_after_a_refusal, use_saved_id};
 use super::*;
+use crate::cockpit::settings_overlay::OpenTheSetting;
 use camerata_ui_core::export_progress::Running;
 
 /// The `inspection` query of an export request: the opened inspection's id (#790), or nothing
@@ -316,7 +317,6 @@ pub(super) fn ClientNameField(
     rsx! {
         div {
             class: "audit-model-row inspection-client-row",
-            "data-tour": camerata_ui_core::walkthrough::target::CLIENT_NAME,
             label { class: "audit-model-label", r#for: "inspection-client-name", "Client name" }
             input {
                 id: "inspection-client-name",
@@ -735,6 +735,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 div { class: "export-refusal", role: "alert", id: "export-refusal",
                     p { class: "export-refusal-head", "{camerata_ui_core::export_panel::REFUSED_HEAD}" }
                     pre { class: "export-refusal-text", tabindex: "0", "{refusal}" }
+                    OpenTheSetting { id: "export-open-setting", refusal: refusal.clone() }
                 }
                 for of in std::iter::once(gate_project.clone()) {
                     super::decision_desk::NotTakenBesideAnExport { key: "{of}", project_id: of }

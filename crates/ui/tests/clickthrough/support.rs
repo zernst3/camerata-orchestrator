@@ -1433,7 +1433,7 @@ impl InspectionPlace {
             Self::SavedInspections => (".saved-inspections", ""),
             Self::Schedule => (SCHEDULE_SHOWS, ""),
             Self::ChooseRules => ("[data-tour='rules']", "1. Choose rules"),
-            Self::InspectionSettings => (".onboard-inspection-settings", "Inspection settings"),
+            Self::InspectionSettings => (SETTINGS_SHOW, "Inspection settings"),
             Self::ProjectSettings => (".onboard-repo-block", "Repositories"),
             Self::Conventions => (
                 ".kind-switch [data-kind='Conventions'][aria-pressed='true']",
@@ -1480,6 +1480,9 @@ impl InspectionPlace {
 pub const REVIEW_SHOWS: &str = "[data-control='review-settings'], #review-lane-tree";
 /// The first field of the review settings.
 const REVIEW_SETTINGS_SHOW: &str = "#rs-rate";
+/// The one overlay with every setting of the inspection.
+#[allow(dead_code)]
+pub const SETTINGS_SHOW: &str = "[data-overlay='inspection-settings']";
 
 /// The row of buttons over the one table, for a test that looks at the row itself.
 #[allow(dead_code)]
@@ -2313,14 +2316,45 @@ impl Stack {
         self.wait_text(REVIEW_SETTINGS_SHOW, "");
     }
 
-    /// Close the review settings with their button and wait for them to go.
+    /// Close the review settings and wait for them to go.
     #[allow(dead_code)]
     pub fn close_review_settings(&self) {
-        self.click("[data-control='review-settings-close']", "Close");
+        self.close_settings();
+    }
+
+    /// Open the settings of the inspection with the gear at the head of the page, and wait for
+    /// what the server answers them.
+    #[allow(dead_code)]
+    pub fn open_settings(&self) {
+        self.click("[data-control='inspection-settings-gear']", "Settings");
+        self.wait_settings();
+    }
+
+    /// Wait for the settings to be open and read.
+    #[allow(dead_code)]
+    pub fn wait_settings(&self) {
+        self.wait_text(SETTINGS_SHOW, "Finder and models");
+    }
+
+    /// **Back** in the settings, and wait for them to go.
+    #[allow(dead_code)]
+    pub fn close_settings(&self) {
+        self.click(
+            &format!("{SETTINGS_SHOW} [data-control='overlay-back']"),
+            "Back",
+        );
         self.wait_for(
             "the settings closed",
-            &format!("T.count({}) === 0", js_str(REVIEW_SETTINGS_SHOW)),
+            &format!("T.count({}) === 0", js_str(SETTINGS_SHOW)),
         );
+    }
+
+    /// Open the settings, do `with_them` and close them again.
+    #[allow(dead_code)]
+    pub fn in_settings(&self, with_them: impl FnOnce()) {
+        self.open_settings();
+        with_them();
+        self.close_settings();
     }
 
     /// Press one of the buttons above the one table (**Queue**, **Conventions** and the others)
@@ -2605,6 +2639,12 @@ impl Stack {
                 self.click(SCHEDULE_TOGGLE, "Schedule health");
             }
             InspectionPlace::Start if !self.js_bool(&shown) => self.press_inspect(),
+            InspectionPlace::InspectionSettings if !self.js_bool(&shown) => self.open_settings(),
+            InspectionPlace::Main
+                if self.js_bool(&format!("T.count({}) > 0", js_str(SETTINGS_SHOW))) =>
+            {
+                self.close_settings();
+            }
             InspectionPlace::ReviewSettings if !self.js_bool(&shown) => {
                 self.open_inspection(InspectionPlace::ReviewFindings);
                 self.open_review_settings();

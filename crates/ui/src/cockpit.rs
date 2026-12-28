@@ -71,6 +71,7 @@ pub(crate) mod nav_page;
 mod old_screens;
 pub(crate) mod one_table;
 mod outside_runs;
+pub(crate) mod overlay;
 mod palette;
 mod pane_context;
 mod place_viewer;
@@ -87,6 +88,7 @@ mod saved_inspections;
 pub mod scan;
 pub(crate) mod scan_exclusions;
 pub(crate) mod schedule;
+pub(crate) mod settings_overlay;
 pub(crate) mod site_detail;
 mod stack;
 /// Two decisions in quick succession never leave a review screen on the older answer.

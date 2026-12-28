@@ -27,6 +27,7 @@ use super::{
     GROUP_UNRESOLVED, PROMPT_ABOUT, PROMPT_COMMIT, PROMPT_REASON,
 };
 use crate::click_harness::Mounted;
+use crate::cockpit::settings_overlay::SettingsDoor;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
 use crate::cockpit::stack::StackSlot;
 
@@ -40,7 +41,7 @@ mod scroll;
 type Toasts = Signal<Vec<crate::toast::Toast>>;
 /// What a test reads of the page: its buttons, the kept table, the toasts and whether the
 /// settings are open.
-type Shared = (ViewControl, KeptTable, Toasts, Signal<bool>);
+type Shared = (ViewControl, KeptTable, Toasts, SettingsDoor);
 type Cards = (Signal<Option<String>>, Signal<Option<String>>);
 
 thread_local! {
@@ -99,11 +100,11 @@ fn app() -> Element {
         }
     });
     let sampled = use_memo(|| Some(dataset_base().engine.cards.len()));
-    let settings_open = use_signal(|| false);
+    let settings = use_hook(SettingsDoor::new);
     let (card, wanted_card) = (use_signal(|| None), use_signal(|| None));
     CARDS.with(|c| *c.borrow_mut() = Some((card, wanted_card)));
     use_context_provider(|| ReviewPage {
-        settings_open,
+        settings,
         sampled: sampled.into(),
         card,
         wanted_card,
@@ -123,7 +124,7 @@ fn app() -> Element {
     STACK.with(|s| *s.borrow_mut() = Some(stack));
     LINK.with(|l| *l.borrow_mut() = Some(link));
     let mut on = use_signal(|| true);
-    PAGE.with(|p| *p.borrow_mut() = Some((control, kept, toasts, settings_open)));
+    PAGE.with(|p| *p.borrow_mut() = Some((control, kept, toasts, settings)));
     let switch = "table-on";
     rsx! {
         button { "data-control": switch, onclick: move |_| on.toggle() }

@@ -24,6 +24,7 @@ fn every_place_of_the_inspection_opens_through_the_one_helper() {
     for place in [
         InspectionPlace::Main,
         InspectionPlace::InspectionSettings,
+        InspectionPlace::Main,
         InspectionPlace::ProjectSettings,
     ] {
         stack.open_inspection(place);

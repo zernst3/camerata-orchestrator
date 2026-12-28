@@ -437,7 +437,7 @@ pub(in crate::cockpit) fn BackendEditor(
     };
 
     rsx! {
-        div { class: "tier-map-editor backend-editor",
+        div { id: "backend-editor", class: "tier-map-editor backend-editor", tabindex: "-1",
             // One short line below; the longer text is the help topic behind the "?".
             div { class: "export-heading",
                 p { class: "tier-map-heading", "Backend" }

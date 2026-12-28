@@ -13,6 +13,7 @@ fn the_deep_tier_is_named_deep_security_review_on_the_inspection_screen() {
     stack.open_project("Acme Portal", &INSPECTION);
     stack.propose_rules();
 
+    stack.open_settings();
     // All checks call a model, so the deep tier is offered.
     stack.wait_for(
         "the Checks to run select",

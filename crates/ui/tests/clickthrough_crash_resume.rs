@@ -172,9 +172,9 @@ fn wait_for_results(stack: &Stack) {
 }
 
 /// How many of the inspection settings' controls are locked (a run is in flight).
-const LOCKED_SETTINGS: &str = "document.querySelectorAll('.onboard-inspection-settings \
-     select:disabled, .onboard-inspection-settings input:disabled, \
-     .onboard-inspection-settings button:disabled').length";
+const LOCKED_SETTINGS: &str = "document.querySelectorAll('.inspection-settings \
+     select:disabled, .inspection-settings input:disabled, \
+     .inspection-settings button:disabled').length";
 
 /// Wait until the first element matching `selector` has held the same place on the page for three
 /// looks in a row, so a press on it lands where it was read. A restored draft draws in steps (the
@@ -678,11 +678,15 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
         );
         // While the job runs the inspection settings are locked. Once it has ended, with the
         // notice still up and Retry not pressed, the screen lets go of it: they are free again.
+        stack.open_settings();
+        stack.wait_for(
+            "the settings to be locked while the job runs",
+            &format!("{LOCKED_SETTINGS} > 0"),
+        );
         let locked: usize = stack
             .js_string(&format!("String({LOCKED_SETTINGS})"))
             .parse()
             .unwrap();
-        assert!(locked > 0, "the settings are locked while the job runs");
         stack.app_process().open_gate();
         wait_for_the_job_to_end(&stack);
         stack.wait_for(
@@ -693,6 +697,7 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
             stack.js_bool("T.count('.propose-failure') === 1"),
             "the notice is still up: nothing pressed Retry"
         );
+        stack.close_settings();
         stack.click(".propose-failure .propose-retry", "Retry");
         stack.wait_for(
             "the notice to go once the rules are proposed",

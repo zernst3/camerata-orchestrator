@@ -137,6 +137,7 @@ mod running_export;
 mod running_inspection;
 mod scan_results;
 mod start_panel;
+mod this_run;
 mod view_buttons;
 mod wire;
 pub use audit_calls::*;
@@ -165,6 +166,7 @@ use running_export::{export_and_tell, ExportProgressNote, ExportState};
 pub(in crate::cockpit) use running_inspection::*;
 pub use scan_results::*;
 pub(super) use start_panel::*;
+pub(in crate::cockpit) use this_run::*;
 pub(super) use wire::*;
 
 /// The export dialog has no triage log box (the log left the client package) and offers it in an
@@ -215,6 +217,9 @@ mod finding_detail_follows_the_finding;
 mod propose_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod settings_overlay_tests;
 
 #[cfg(test)]
 mod render_tests;

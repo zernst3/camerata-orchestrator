@@ -119,6 +119,13 @@ impl SettingsDraft {
         }
     }
 
+    /// Whether the formula is another one than the saved one. The sample size has a line of its own.
+    pub fn formula_is_unsaved(&self, view: &ReviewSettingsView) -> bool {
+        let saved = Self::from_view(view);
+        (&self.rate, &self.floor) != (&saved.rate, &saved.floor)
+            || with_locked(&self.reasons) != saved.reasons
+    }
+
     /// The saved fields with the formula replaced by `req` (a draft the reviewer has typed).
     pub fn with_req(view: &ReviewSettingsView, req: &EscalationBudgetReq) -> Self {
         Self {

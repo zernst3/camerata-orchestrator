@@ -109,26 +109,27 @@ async fn the_latest_inspection_shows_no_read_only_banner() {
     assert_eq!(shell_reads(&server).await, vec![String::new()]);
 }
 
-/// #1592: the settings are no tab. The gear opens them over the table and Close puts them away,
+/// #1592: the settings are no tab. The gear opens them over the table and Back puts them away,
 /// and the table is on the page the whole time.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn the_gear_opens_the_settings_over_the_table_and_close_puts_them_away() {
-    use super::{REVIEW_SETTINGS, REVIEW_SETTINGS_CLOSE, REVIEW_SETTINGS_PANEL};
+async fn the_gear_opens_the_settings_over_the_table_and_back_puts_them_away() {
+    use super::REVIEW_SETTINGS;
+    use crate::cockpit::overlay::OVERLAY_BACK;
     let server = server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut page = Mounted::mount_app(the_latest);
-    let panel = format!("data-control=\"{REVIEW_SETTINGS_PANEL}\"");
+    let panel = "data-overlay=\"inspection-settings\"";
     let html = page
         .until("the gear", |h| h.contains(REVIEW_SETTINGS))
         .await;
-    assert!(!html.contains(&panel), "closed at first: {html}");
+    assert!(!html.contains(panel), "closed at first: {html}");
     assert!(!html.contains("role=\"tablist\""), "no lane tabs: {html}");
     page.click(REVIEW_SETTINGS);
-    let html = page.until("the settings", |h| h.contains(&panel)).await;
+    let html = page.until("the settings", |h| h.contains(panel)).await;
     assert!(html.contains("tree-lane"), "the table stays: {html}");
-    page.click(REVIEW_SETTINGS_CLOSE);
-    page.until("no settings", |h| !h.contains(&panel)).await;
+    page.click(OVERLAY_BACK);
+    page.until("no settings", |h| !h.contains(panel)).await;
 }
 
 /// The shell's answers to its reads in turn: held, held (late), then nothing held.

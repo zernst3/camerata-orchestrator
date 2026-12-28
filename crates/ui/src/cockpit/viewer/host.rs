@@ -38,6 +38,22 @@ pub(in crate::cockpit) fn focus_element_in_place(id: &str) {
     ));
 }
 
+/// [`focus_element`] on something that is drawn a moment later, for as long as the keyboard stays
+/// where it is now. A field that is locked is no place for it; the page shows it all the same.
+pub(in crate::cockpit) fn focus_when_there(id: &str) {
+    #[cfg(test)]
+    FOCUS_LOG.with(|l| l.borrow_mut().push(id.to_string()));
+    dioxus::document::eval(&format!(
+        "var from=null,tries=0;(function look(){{\
+            if(tries===1)from=document.activeElement;\
+            var el=document.getElementById('{id}');\
+            if(tries>1&&document.activeElement!==from)return;\
+            if(el&&tries>0){{el.scrollIntoView({{block:'center'}});el.focus({{preventScroll:true}});return;}}\
+            if(tries++<100)setTimeout(look,50);\
+        }})();"
+    ));
+}
+
 /// [`focus_element_in_place`], when the keyboard is nowhere: the element that had it is gone, or
 /// only the page around everything has it.
 pub(in crate::cockpit) fn focus_when_nothing_has_it(id: &str) {

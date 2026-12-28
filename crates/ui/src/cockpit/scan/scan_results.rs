@@ -1,6 +1,7 @@
 //! The scan results component.
 
 use super::*;
+use crate::cockpit::settings_overlay::OpenTheSetting;
 use crate::delivery_notice::Delivery;
 use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
 use camerata_ui_core::project_inspection;
@@ -13,6 +14,15 @@ pub(in crate::cockpit) fn triage_tab_active(
     rule_options_open: bool,
 ) -> bool {
     current == st && !rule_options_open
+}
+
+/// Why the pre-flight lets nothing start, when it says so.
+fn refusal_of(state: PreflightState) -> Option<String> {
+    match state {
+        PreflightState::Ready { start_refusal, .. } => start_refusal,
+        PreflightState::Failed(why) => Some(why),
+        PreflightState::Loading | PreflightState::Refused { .. } => None,
+    }
 }
 
 /// The html id of the button that shows the one table: Queue, or the old screens' Review button.
@@ -124,7 +134,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // AUTO-SELECTED by the scan's scale; the user can override.
     let recommended_mode = recommend_scan_mode(&report);
     // What the operator chose for the run, kept while another screen is open.
-    let mut run_choices = use_run_choices(&project_id);
+    let run_choices = use_run_choices(&project_id);
     let choices = run_choices.get();
     let audit_mode = choices.mode.clone().unwrap_or(recommended_mode.clone());
     // Full scan: when ON, ignore the incremental cache and re-audit every file. Off by default
@@ -133,7 +143,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let audit_full_scan = choices.full;
     // Spend limit (USD): blank = none. The run stops between passes once actual spend reaches
     // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
-    let audit_spend_limit = choices.spend_limit.clone();
     // Deep security review tier (#55): opt-in, the most expensive tier.
     // Runs three extra whole-repo passes (SOC-2 gap analysis, deep security audit,
     // threat model) after the standard audit and attaches the results as `report.deep`.
@@ -143,6 +152,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
+    let mut planned_for = use_signal(|| choices.clone());
+    use_effect(move || {
+        let now = run_choices.get();
+        if *planned_for.peek() != now {
+            planned_for.set(now);
+            preflight.set(None);
+            pending_start.set(None);
+        }
+    });
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
     let checks = choices.checks;
@@ -2162,41 +2180,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             div { class: "audit-cta",
                 p { class: "scan-section-h", "2. Inspect" }
                 p { class: "scan-section-sub", "Tick the rules above, then press \u{201c}Inspect code against selected rules\u{201d}." }
-                InspectionRunControls {
+                ThisRunLine {
+                    project_id: project_id.clone(),
                     finder,
-                    checks: checks,
-                    on_checks: move |c| {
-                        run_choices.change(|r| r.checks = c);
-                        preflight.set(None);
-                        pending_start.set(None);
-                    },
-                    run_mode: audit_mode.clone(),
                     recommended_mode: recommended_mode.clone(),
-                    on_run_mode: move |m: String| {
-                        run_choices.change(|r| r.mode = Some(m));
-                        preflight.set(None);
-                        pending_start.set(None);
-                    },
-                    full_ticked: audit_full_scan,
-                    on_full: move |v| {
-                        run_choices.change(|r| r.full = v);
-                        preflight.set(None);
-                        pending_start.set(None);
-                    },
-                    spend_limit: audit_spend_limit.clone(),
-                    on_spend_limit: move |v: String| {
-                        run_choices.change(|r| r.spend_limit = v);
-                        preflight.set(None);
-                        pending_start.set(None);
-                    },
-                    deep_available: feature_flags.soc2 && checks.uses_a_model(),
-                    deep: audit_deep,
-                    on_deep: move |v| {
-                        run_choices.change(|r| r.deep = v);
-                        preflight.set(None);
-                        pending_start.set(None);
-                    },
-                    busy: is_running(),
+                }
+                if let Some(refusal) = preflight().and_then(refusal_of) {
+                    OpenTheSetting { id: "preflight-open-setting", refusal }
                 }
                 if let Some(state) = preflight() {
                     PreflightPanel {

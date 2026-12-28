@@ -1,6 +1,7 @@
 //! The scan banners and the conventions, no-convention, not-assessed and patterns panels.
 
 use super::*;
+use crate::cockpit::settings_overlay::OpenTheSetting;
 
 /// The background-JOB failure banner: renders when an async audit job ends in the
 /// `failed` state (the server's `jobs.fail` — see `run_job_body_with_panic_guard` and the
@@ -44,6 +45,7 @@ pub(crate) fn ScanJobFailedBanner(
                             }
                             // A tool whose install changed (#709): its way out (#1115).
                             ReinstallToolButton { id: "job-failed-reinstall".to_string(), text: msg.clone() }
+                            OpenTheSetting { id: "job-failed-open-setting", refusal: msg.clone() }
                             if let Some(file) = show {
                                 button {
                                     id: "{RULE_FILE_SHOW_ID}",

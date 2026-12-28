@@ -125,6 +125,13 @@ pub(in crate::cockpit) fn use_run_choices(project: &str) -> RunChoicesHere {
         here.now.set(choices);
         here.keep();
     }));
+    // The settings change them over the page that shows them.
+    use_effect(move || {
+        let of_project = kept.and_then(|k| k.0.read().get(&*here.project.read()).cloned());
+        if let Some(choices) = of_project.filter(|c| *c != *here.now.peek()) {
+            here.now.set(choices);
+        }
+    });
     here
 }
 

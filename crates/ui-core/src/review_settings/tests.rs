@@ -632,3 +632,24 @@ fn the_fixture_settings_hold_the_seven_default_over_budget_reasons() {
         "the fixture mirrors the server's default set, evidence unverified included"
     );
 }
+
+#[test]
+fn a_formula_that_is_not_applied_is_unsaved_and_the_sample_does_not_count() {
+    let v = view();
+    let saved = draft(&v);
+    assert!(!saved.formula_is_unsaved(&v));
+    let other_rate = SettingsDraft {
+        rate: "7.5".into(),
+        ..saved.clone()
+    };
+    assert!(other_rate.formula_is_unsaved(&v));
+    let unticked = toggle_reason(&saved, EscalationReason::SecretExposure);
+    assert!(unticked.formula_is_unsaved(&v));
+    let ticked_again = toggle_reason(&unticked, EscalationReason::SecretExposure);
+    assert!(!ticked_again.formula_is_unsaved(&v));
+    let other_sample = SettingsDraft {
+        sample: "3".into(),
+        ..saved
+    };
+    assert!(!other_sample.formula_is_unsaved(&v));
+}

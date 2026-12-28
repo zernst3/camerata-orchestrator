@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use super::inspection_screen_tests::{tag_of, Screen};
+use super::inspection_screen_tests::{close_settings, open_settings, tag_of, Screen};
 use super::{RESUME_CONFIRM_CONTROL, RUN_WHAT_REMAINS_CONTROL};
 use crate::cockpit::{CockpitScreen, CockpitShell};
 
@@ -318,8 +318,10 @@ async fn pre_flight_of_p1() -> Screen {
 async fn open_the_pre_flight(screen: &mut Screen) {
     until(screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(300).await;
+    open_settings(screen).await;
     screen.type_into("inspection-spend-limit", "50");
     screen.pump(200).await;
+    close_settings(screen).await;
     screen.click_tour("run-inspection");
     until(screen, "the pre-flight", |html| {
         html.contains("Projected cost")
@@ -727,18 +729,26 @@ async fn two_projects_keep_their_own_spend_limits() {
     };
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(300).await;
+    open_settings(&mut screen).await;
     screen.type_into("inspection-spend-limit", "50");
     screen.pump(200).await;
+    close_settings(&mut screen).await;
 
     open(&mut screen, "p2").await;
-    let html = until(&mut screen, "the rules of p2", |html| html.contains(START)).await;
+    until(&mut screen, "the rules of p2", |html| html.contains(START)).await;
+    open_settings(&mut screen).await;
+    let html = screen.html();
     assert_ne!(limit(&html), "50", "the limit of p1 is not the one of p2");
     screen.type_into("inspection-spend-limit", "20");
     screen.pump(200).await;
+    close_settings(&mut screen).await;
 
     for (project, usd) in [("p1", 50.0), ("p2", 20.0)] {
         open(&mut screen, project).await;
-        let html = until(&mut screen, "its rules", |html| html.contains(START)).await;
+        until(&mut screen, "its rules", |html| html.contains(START)).await;
+        open_settings(&mut screen).await;
+        let html = screen.html();
+        close_settings(&mut screen).await;
         assert_eq!(limit(&html).parse::<f64>().unwrap(), usd, "{project}");
         screen.click_tour("run-inspection");
         until(&mut screen, "the pre-flight", |html| {

@@ -27,10 +27,14 @@ use camerata_ui_core::review_settings::{
 };
 use dioxus::prelude::*;
 
+use super::kept_forms::{use_field, Field as KeptField, NotSavedLine};
 use super::tree::{run_to_the_end, LeftBehind};
 
 use camerata_ui::review_io::{ReviewApi, ReviewWrites};
 use camerata_ui::review_source::ReviewSource;
+
+/// The html id of the rate of the escalation formula.
+pub(crate) const RATE_ID: &str = "rs-rate";
 
 /// The line beside Apply: what applying does.
 pub(crate) const APPLY_NOTE: &str =
@@ -97,10 +101,10 @@ pub fn ReviewSettingsView(props: ReviewSettingsViewProps) -> Element {
             // ── Escalation formula ──
             h3 { class: "scan-section-h", "Escalation formula" }
             div { class: "audit-model-row",
-                label { class: "audit-model-label", r#for: "rs-rate", "Rate per 1,000 lines" }
+                label { class: "audit-model-label", r#for: RATE_ID, "Rate per 1,000 lines" }
                 div { class: "review-settings-inline",
                     input {
-                        id: "rs-rate",
+                        id: RATE_ID,
                         class: "review-settings-num",
                         r#type: "text",
                         inputmode: "decimal",
@@ -171,6 +175,7 @@ pub fn ReviewSettingsView(props: ReviewSettingsViewProps) -> Element {
                         onclick: move |_| on_event.call(SettingsEvent::Apply),
                         "{apply_label}"
                     }
+                    NotSavedLine { when: props.draft.formula_is_unsaved(&props.view) }
                 }
             }
 
@@ -263,6 +268,9 @@ pub(crate) async fn save_sample(
 pub struct ReviewSettingsHostProps {
     /// Reads and writes of the project's review settings.
     pub api: ReviewApi,
+    /// Whose they are. What is typed and not applied is kept for it; blank keeps nothing.
+    #[props(default)]
+    pub project_id: String,
     /// A run is in flight (the scan panel's flag): the lane's controls lock.
     #[props(default)]
     pub run_in_flight: bool,
@@ -277,7 +285,12 @@ pub struct ReviewSettingsHostProps {
 pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
     let mut view = use_signal(|| None::<SettingsData>);
     let mut load_error = use_signal(|| None::<String>);
-    let mut draft = use_signal(|| None::<SettingsDraft>);
+    let kept = use_field(
+        &props.project_id,
+        "review-settings",
+        || None::<SettingsDraft>,
+    );
+    let mut draft = kept.text;
     let preview = use_signal(|| None::<EscalationBudgetOutcome>);
     let mut saving = use_signal(|| false);
     let mut save_error = use_signal(|| None::<String>);
@@ -288,8 +301,15 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
         async move {
             match load(api.reads.as_ref()).await {
                 Ok(v) => {
-                    draft.set(Some(SettingsDraft::from_view(&v)));
-                    view.set(Some(v));
+                    let saved = SettingsDraft::from_view(&v);
+                    view.set(Some(v.clone()));
+                    // A formula that was typed and not applied is there again, with what it does.
+                    if *draft.peek() == *kept.saved.peek() {
+                        draft.set(Some(saved.clone()));
+                    } else if let Some(typed) = draft.peek().clone() {
+                        request_preview(&api, &v, &typed, view, draft, preview);
+                    }
+                    kept.stored(Some(saved));
                 }
                 Err(message) => load_error.set(Some(message)),
             }
@@ -346,6 +366,7 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                                 match saved {
                                     Ok(reloaded) => {
                                         draft.set(Some(SettingsDraft::from_view(&reloaded)));
+                                        kept.stored(Some(SettingsDraft::from_view(&reloaded)));
                                         view.set(Some(reloaded));
                                     }
                                     Err(message) => save_error.set(Some(message)),
@@ -362,7 +383,7 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                             current,
                             run_in_flight,
                             view,
-                            draft,
+                            kept,
                             preview,
                             saving,
                             save_error,
@@ -384,7 +405,7 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                     current,
                     run_in_flight,
                     view,
-                    draft,
+                    kept,
                     preview,
                     saving,
                     save_error,
@@ -459,12 +480,13 @@ fn apply(
     current: SettingsDraft,
     run_in_flight: bool,
     mut view: Signal<Option<SettingsData>>,
-    mut draft: Signal<Option<SettingsDraft>>,
+    kept: KeptField<Option<SettingsDraft>>,
     mut preview: Signal<Option<EscalationBudgetOutcome>>,
     mut saving: Signal<bool>,
     mut save_error: Signal<Option<String>>,
     on_applied: EventHandler<EscalationBudgetOutcome>,
 ) {
+    let mut draft = kept.text;
     let source = source.clone();
     saving.set(true);
     save_error.set(None);
@@ -488,6 +510,7 @@ fn apply(
                     let mut next = SettingsDraft::from_view(&reloaded);
                     next.sample = sample;
                     draft.set(Some(next));
+                    kept.stored(Some(SettingsDraft::from_view(&reloaded)));
                     view.set(Some(reloaded));
                     preview.set(None);
                     on_applied.call(outcome);

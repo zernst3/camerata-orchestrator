@@ -233,10 +233,15 @@ impl Screen {
     }
 
     fn escape(&self, html_id: &str) {
+        self.press(html_id, Key::Escape);
+    }
+
+    /// Press `pressed` in the element with html id `html_id`.
+    pub(super) fn press(&self, html_id: &str, pressed: Key) {
         let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
             SerializedKeyboardData::new(
-                Key::Escape,
-                Code::Escape,
+                pressed,
+                Code::Unidentified,
                 Location::Standard,
                 false,
                 Modifiers::empty(),
@@ -518,6 +523,8 @@ fn block(html: &str, id: &str) -> String {
         .unwrap_or_else(|| panic!("no block {id} in {html}"));
     let rest = &html[start..];
     let end = [
+        "id=\"settings-review\"",
+        "class=\"nav-overlay-foot\"",
         "id=\"inspection-estimate\"",
         "class=\"job-progress\"",
         "class=\"audit-thinking\"",
@@ -527,6 +534,18 @@ fn block(html: &str, id: &str) -> String {
     .min()
     .unwrap_or(rest.len());
     rest[..end].to_string()
+}
+
+/// Press the gear at the head of the page. The settings are read from the server first.
+pub(super) async fn open_settings(screen: &mut Screen) {
+    screen.click_control(crate::cockpit::settings_overlay::SETTINGS_GEAR);
+    screen.pump(600).await;
+}
+
+/// **Back** in the settings.
+pub(super) async fn close_settings(screen: &mut Screen) {
+    screen.click_control(crate::cockpit::overlay::OVERLAY_BACK);
+    screen.pump(100).await;
 }
 
 /// The opening tag of the element with html id `id`.
@@ -571,6 +590,7 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     let html = screen.html();
     let run = block(&html, RUN);
     let text = visible_text(&run);
@@ -678,6 +698,7 @@ async fn an_engine_project_shows_run_mode_a_free_full_inspection_and_its_own_est
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     let html = screen.html();
     let run = block(&html, RUN);
     let text = visible_text(&run);
@@ -755,8 +776,10 @@ async fn deterministic_checks_only_costs_nothing_for_both_finders() {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let mut screen = Screen::mount(rules_proposed);
         screen.pump(900).await;
+        open_settings(&mut screen).await;
         screen.pick("inspection-checks", "deterministic");
         screen.pump(200).await;
+        close_settings(&mut screen).await;
         let html = screen.html();
         let estimate = visible_text(&block(&html, "inspection-estimate"));
         assert!(
@@ -845,8 +868,10 @@ async fn the_local_checks_are_named_only_in_a_run_that_has_them() {
         let mut screen = Screen::mount(rules_proposed);
         screen.pump(900).await;
         if checks == "ai" {
+            open_settings(&mut screen).await;
             screen.pick("inspection-checks", checks);
             screen.pump(200).await;
+            close_settings(&mut screen).await;
         }
         screen.click_tour("run-inspection");
         screen.pump(1500).await;
@@ -874,9 +899,11 @@ async fn an_engine_run_sends_the_pickers_it_still_has_and_never_a_model() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     screen.pick("inspection-run-mode", "parallel");
     screen.pick("inspection-checks", "ai");
     screen.pump(200).await;
+    close_settings(&mut screen).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
     // Start in the pre-flight panel sends the inspection (#564).
@@ -907,9 +934,11 @@ async fn full_inspection_and_the_spend_limit_reach_the_request_for_the_engine_fi
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     screen.pick("inspection-full", "true");
     screen.type_into("inspection-spend-limit", "5");
     screen.pump(200).await;
+    close_settings(&mut screen).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
     // Start in the pre-flight panel sends the inspection (#564).
@@ -949,14 +978,22 @@ async fn the_spend_limit_and_the_other_run_choices_survive_a_look_at_another_scr
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed_and_another_screen);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     screen.pick("inspection-full", "true");
     screen.type_into("inspection-spend-limit", "35");
     screen.pump(200).await;
+    close_settings(&mut screen).await;
     screen.click_control("other-screen");
     screen.pump(300).await;
-    assert!(!screen.html().contains("inspection-spend-limit"));
+    assert!(!screen.html().contains("this-run-line"));
     screen.click_control("other-screen");
     screen.pump(900).await;
+    let line = visible_text(&screen.html());
+    assert!(
+        line.contains("every file") && line.contains("spend limit $35"),
+        "{line}"
+    );
+    open_settings(&mut screen).await;
     let html = screen.html();
     let at = html
         .find("id=\"inspection-spend-limit\"")
@@ -964,6 +1001,7 @@ async fn the_spend_limit_and_the_other_run_choices_survive_a_look_at_another_scr
     let field = &html[html[..at].rfind('<').unwrap_or(0)..at + html[at..].find('>').unwrap()];
     assert!(field.contains("value=\"35\""), "{field}");
     // The run goes out with it.
+    close_settings(&mut screen).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
     screen.click(super::PREFLIGHT_START_ID);
@@ -985,11 +1023,13 @@ async fn an_agent_run_after_an_engine_pick_still_sends_every_file_and_the_defaul
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     screen.pick("inspection-run-mode", "batch");
     screen.pick("inspection-full", "false");
     screen.pump(200).await;
     screen.pick("is-model-finder", "agent");
     screen.pump(900).await;
+    close_settings(&mut screen).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
     // Start in the pre-flight panel sends the inspection (#564).
@@ -1021,7 +1061,7 @@ fn repeated_ids(html: &str) -> Vec<String> {
 }
 
 /// A server whose scan has a finished inspection (so the Review tab is there) and a review shell.
-async fn stub_with_a_review(finder: &str) -> (MockServer, SharedProject) {
+pub(super) async fn stub_with_a_review(finder: &str) -> (MockServer, SharedProject) {
     let (server, shared) = stub_server(finder, Sizes::Back).await;
     let shell = camerata_ui_core::test_support::review_fixtures::fixture("shell/held-count")
         .expect("the shell fixture")
@@ -1092,12 +1132,8 @@ async fn opening_review_settings_repeats_no_control_id_and_a_finder_change_still
     );
     assert_eq!(html.matches("id=\"inspection-client-name\"").count(), 1);
     assert_eq!(html.matches("id=\"is-model-finder\"").count(), 1);
-    assert!(
-        html.contains("The Inspection settings are at the top of this screen."),
-        "{html}"
-    );
 
-    // The panel the lane points to is the one that moves the run block, with the lane open.
+    // The same overlay moves the run block, with the review's settings under it.
     screen.pick("is-model-finder", "engine");
     screen.pump(900).await;
     let html = screen.html();
@@ -1129,6 +1165,7 @@ async fn changing_the_finder_redraws_the_run_block_and_the_estimate_without_a_re
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     assert!(!screen.html().contains("id=\"inspection-run-mode\""));
     assert!(visible_text(&block(&screen.html(), "inspection-estimate"))
         .contains("Finder stage about $4.20"));
@@ -1165,29 +1202,29 @@ async fn changing_the_finder_redraws_the_run_block_and_the_estimate_without_a_re
     assert!(visible_text(&block(&html, "inspection-estimate")).contains("Finder stage about $4.20"));
 }
 
-// ── The settings are on the screen after rules are proposed too ─────────────────────────────
+// ── The settings before and after rules are proposed ────────────────────────────────────────
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn the_inspection_settings_stay_on_the_screen_once_rules_are_proposed_with_one_client_name() {
+async fn the_settings_open_before_and_after_rules_are_proposed_with_one_client_name() {
     let (server, _) = stub_server("agent", Sizes::Back).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let mut screen = Screen::mount(rules_proposed);
-    screen.pump(900).await;
-    let html = screen.html();
-    assert!(html.contains("Finder and models"), "{html}");
-    assert!(html.contains("id=\"is-model-finder\""), "{html}");
-    assert_eq!(
-        html.matches("id=\"inspection-client-name\"").count(),
-        1,
-        "exactly one Client name field"
-    );
-    // The same before any scan.
-    let mut start = Screen::mount(start_screen);
-    start.pump(900).await;
-    let html = start.html();
-    assert!(html.contains("Finder and models"), "{html}");
-    assert_eq!(html.matches("id=\"inspection-client-name\"").count(), 1);
+    for (app, has_a_run) in [
+        (start_screen as fn() -> Element, false),
+        (rules_proposed, true),
+    ] {
+        let mut screen = Screen::mount(app);
+        screen.pump(900).await;
+        assert!(!screen.html().contains("id=\"inspection-client-name\""));
+        open_settings(&mut screen).await;
+        let html = screen.html();
+        assert!(html.contains("Finder and models"), "{html}");
+        assert_eq!(html.matches("id=\"is-model-finder\"").count(), 1);
+        assert_eq!(html.matches("id=\"inspection-client-name\"").count(), 1);
+        // The choices of a run come with the rules to run.
+        assert_eq!(html.contains("id=\"inspection-run\""), has_a_run, "{html}");
+        assert_eq!(repeated_ids(&html), Vec::<String>::new());
+    }
 }
 
 // ── Help behind "?" ─────────────────────────────────────────────────────────────────────────
@@ -1224,6 +1261,7 @@ async fn the_long_explanations_are_behind_question_mark_buttons_that_open_and_cl
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     let page = screen.html();
     // The long text is not on the page.
     for long in [
@@ -1247,7 +1285,8 @@ async fn the_long_explanations_are_behind_question_mark_buttons_that_open_and_cl
         screen.click(&button);
         screen.pump(100).await;
         let open = screen.html();
-        assert!(open.contains("role=\"dialog\""), "{label} opens a dialog");
+        let drawn = format!("id=\"{dialog}\"");
+        assert!(open.contains(&drawn), "{label} opens a dialog");
         assert!(
             open.contains(sentence),
             "{label} dialog holds its text: {sentence}"
@@ -1255,10 +1294,7 @@ async fn the_long_explanations_are_behind_question_mark_buttons_that_open_and_cl
         screen.escape(&dialog);
         screen.pump(100).await;
         let closed = screen.html();
-        assert!(
-            !closed.contains("role=\"dialog\""),
-            "{label}: Esc closes it"
-        );
+        assert!(!closed.contains(&drawn), "{label}: Esc closes it");
         assert!(
             closed.contains(&format!("id=\"{button}\"")),
             "{label}: the button is there for focus to return to"
@@ -1277,6 +1313,7 @@ async fn run_mode_has_its_own_help_button_for_the_engine_finder() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
+    open_settings(&mut screen).await;
     let page = screen.html();
     assert!(page.contains("aria-label=\"About Run mode\""), "{page}");
     for long in [
@@ -1291,7 +1328,7 @@ async fn run_mode_has_its_own_help_button_for_the_engine_finder() {
     assert!(screen.html().contains("flat 50% discount"));
     screen.escape("help-dialog-run-mode");
     screen.pump(100).await;
-    assert!(!screen.html().contains("role=\"dialog\""));
+    assert!(!screen.html().contains("id=\"help-dialog-run-mode\""));
 }
 
 // ── The words ───────────────────────────────────────────────────────────────────────────────
@@ -1312,6 +1349,9 @@ async fn no_string_the_inspection_screen_renders_says_audit_or_uses_a_dash_or_a_
         screen.pump(900).await;
         let text = visible_text(&screen.html());
         assert!(!whole_word_audit(&text), "{finder}: {text}");
+        open_settings(&mut screen).await;
+        let text = visible_text(&screen.html());
+        assert!(!whole_word_audit(&text), "{finder}, the settings: {text}");
         let run = visible_text(&block(&screen.html(), RUN));
         assert!(!run.contains(['\u{2013}', '\u{2014}']), "{finder}: {run}");
         assert!(!run.contains(", and "), "{finder}: {run}");

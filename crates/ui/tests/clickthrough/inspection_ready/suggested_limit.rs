@@ -42,10 +42,13 @@ fn the_spend_limit_is_still_there_after_a_look_at_another_screen() {
     stack.set_spend_limit("35");
     stack.open_screen(&SETTINGS);
     stack.open_screen(&INSPECTION);
-    stack.wait_for(
-        "the spend limit",
-        "document.querySelector('#inspection-spend-limit')?.value === '35'",
-    );
+    stack.wait_text(".this-run-line", "spend limit $35");
+    stack.change_this_run(|| {
+        stack.wait_for(
+            "the spend limit",
+            "document.querySelector('#inspection-spend-limit')?.value === '35'",
+        );
+    });
     stack.press_inspect();
     assert!(
         stack
