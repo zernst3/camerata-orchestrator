@@ -998,103 +998,6 @@ fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
     }
 }
 
-/// A finding that names a second, worse effect beside the redirect keeps its severity. The ceiling
-/// may still lift one that is rated below a mere redirect.
-#[test]
-fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
-    for effect in [
-        "A `javascript:` value makes it cross-site scripting as well.",
-        "A `javascript:` address passes too and runs in the page.",
-        "`javascript:alert(1)` passes too and runs in the page.",
-        "A link with `javascript:fetch('/me')` passes too.",
-        "JavaScript:location=1 passes too.",
-        "The same parameter reaches the query, which is an SQL injection.",
-        "The target can also hold code, so the page executes JavaScript of a stranger.",
-    ] {
-        for text in [OPEN_REDIRECT_TEXT, CHAINED_REDIRECT_TEXT] {
-            let text = format!("{text} {effect}");
-            for (rated, expect) in [("critical", "critical"), ("low", "medium")] {
-                let f = finding_with_detail("AI-REDIRECT-AND-MORE-1", rated, &text);
-                let out = apply_severity_ceiling_rule(f);
-                let expect = match rated {
-                    "low" if text.starts_with(CHAINED_REDIRECT_TEXT) => "high",
-                    _ => expect,
-                };
-                assert_eq!(out.severity, expect, "{text}");
-            }
-        }
-    }
-}
-
-/// Taking over an account is worse than being sent on, so a finding that names it beside a redirect
-/// keeps its severity, and a mild rating is still lifted to that of the redirect.
-#[test]
-fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
-    for effect in [
-        "Anybody can set a new password for any member.",
-        "A stranger takes over the account of any user.",
-        "The same request sets a new password without the old one.",
-        "With the code a stranger can take over the account.",
-        "Taking over another user's account needs one more click.",
-    ] {
-        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
-        for (rated, expect) in [
-            ("critical", "critical"),
-            ("high", "high"),
-            ("medium", "medium"),
-            ("low", "medium"),
-        ] {
-            let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-1", rated, &text);
-            let out = apply_severity_ceiling_rule(f);
-            assert_eq!(out.severity, expect, "{rated}: {effect}");
-        }
-    }
-    // The noun counts for the floor, which makes such a finding critical whatever it was.
-    let text = format!("{OPEN_REDIRECT_TEXT} It ends in an account takeover.");
-    let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-2", "medium", &text);
-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
-    assert_eq!(out.severity, "critical");
-    // A redirect that merely stands behind a page on passwords stays a redirect.
-    let text =
-        format!("{OPEN_REDIRECT_TEXT} It is used after the password page and the account page.");
-    let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-3", "critical", &text);
-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
-    assert_eq!(out.severity, "medium");
-}
-
-/// A full compromise counts in every form of its verb: "takes over any account" says what "take over
-/// any account" says.
-#[test]
-fn severity_floor_reads_a_full_compromise_in_every_form_of_its_verb() {
-    for effect in [
-        "Whoever sends the request can take over any account.",
-        "Whoever sends the request takes over any account.",
-        "It allows taking over any user's account.",
-        "Whoever sends the request takes over any user's account.",
-        "Whoever sends the request impersonates any user.",
-        "It allows impersonating any user.",
-        "Whoever sends the request assumes any user's identity.",
-    ] {
-        let f = finding_with_detail("AI-RESET-1", "medium", effect);
-        let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
-        assert_eq!(out.severity, "critical", "{effect}");
-    }
-    // "Assuming" also opens a condition ("assuming the attacker knows ..."), and a condition stops at
-    // high.
-    let f = finding_with_detail(
-        "AI-RESET-3",
-        "medium",
-        "It allows assuming any user's identity.",
-    );
-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
-    assert_eq!(out.severity, "high");
-    // One account is no full compromise, so the rating stays with whoever gave it.
-    let one = "Whoever finds the phone takes over the account that is signed in on it.";
-    let f = finding_with_detail("AI-RESET-2", "medium", one);
-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
-    assert_eq!(out.severity, "medium");
-}
-
 /// A rule that the customer wrote rates its redirect like a rule of the library, but only with the
 /// severities that its own text names. Whoever wrote it may start them with a capital letter, and the
 /// model may repeat its name in other letters.
@@ -1175,50 +1078,68 @@ async fn the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redir
     }
 }
 
-/// SEC-NO-OPEN-REDIRECT-1 says "An open redirect is medium, also after a sign-in", so that its route
-/// needs no sign-in is no reason to lift it. What makes the redirect worse still does.
+/// A finding that names a second, worse effect beside the redirect keeps its severity. The ceiling
+/// may still lift one that is rated below a mere redirect.
 #[test]
-fn severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule() {
-    let own = "SEC-NO-OPEN-REDIRECT-1";
-    let plain = "The route redirects the browser to any address in `to`, without authentication.";
-    let rated = |id: &str, severity: &str, text: &str, by_the_agent: bool| {
-        let mut f = finding_with_detail(id, severity, text);
-        if by_the_agent {
-            let capture = crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
-            f.captures.insert(capture.to_string(), "1".to_string());
-        }
-        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
-    };
-    for by_the_agent in [true, false] {
-        assert_eq!(rated(own, "medium", plain, by_the_agent), "medium");
-        // The agent's own higher rating is not taken away.
-        assert_eq!(rated(own, "high", plain, by_the_agent), "high");
-        for worse in [
-            "The session token goes along in the address.",
-            "A `javascript:` address passes too.",
-            "Whoever follows it loses the account: a full account takeover.",
-            "The same request can delete the entry.",
-        ] {
-            let text = format!("{plain} {worse}");
-            let out = rated(own, "medium", &text, by_the_agent);
-            assert!(
-                ["high", "critical"].contains(&out.as_str()),
-                "{out}: {worse}"
-            );
-        }
-        // A row filed there that is about something else is lifted as before.
-        let other = "The route can be reached without authentication and lists every order.";
-        assert_ne!(rated(own, "medium", other, by_the_agent), "medium");
-        // Only the rule whose text names the severity.
-        for other in ["SUPABASE-STORAGE-OBJECT-POLICY-1", "AI-REDIRECT-1"] {
-            let text = "The list can be read without authentication.";
-            assert_ne!(
-                rated(other, "medium", text, by_the_agent),
-                "medium",
-                "{other}"
-            );
+fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
+    for effect in [
+        "A `javascript:` value makes it cross-site scripting as well.",
+        "A `javascript:` address passes too and runs in the page.",
+        "`javascript:alert(1)` passes too and runs in the page.",
+        "A link with `javascript:fetch('/me')` passes too.",
+        "JavaScript:location=1 passes too.",
+        "The same parameter reaches the query, which is an SQL injection.",
+        "The target can also hold code, so the page executes JavaScript of a stranger.",
+    ] {
+        for text in [OPEN_REDIRECT_TEXT, CHAINED_REDIRECT_TEXT] {
+            let text = format!("{text} {effect}");
+            for (rated, expect) in [("critical", "critical"), ("low", "medium")] {
+                let f = finding_with_detail("AI-REDIRECT-AND-MORE-1", rated, &text);
+                let out = apply_severity_ceiling_rule(f);
+                let expect = match rated {
+                    "low" if text.starts_with(CHAINED_REDIRECT_TEXT) => "high",
+                    _ => expect,
+                };
+                assert_eq!(out.severity, expect, "{text}");
+            }
         }
     }
+}
+
+/// Taking over an account is worse than being sent on, so a finding that names it beside a redirect
+/// keeps its severity, and a mild rating is still lifted to that of the redirect.
+#[test]
+fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
+    for effect in [
+        "Anybody can set a new password for any member.",
+        "A stranger takes over the account of any user.",
+        "The same request sets a new password without the old one.",
+        "With the code a stranger can take over the account.",
+        "Taking over another user's account needs one more click.",
+    ] {
+        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
+        for (rated, expect) in [
+            ("critical", "critical"),
+            ("high", "high"),
+            ("medium", "medium"),
+            ("low", "medium"),
+        ] {
+            let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-1", rated, &text);
+            let out = apply_severity_ceiling_rule(f);
+            assert_eq!(out.severity, expect, "{rated}: {effect}");
+        }
+    }
+    // The noun counts for the floor, which makes such a finding critical whatever it was.
+    let text = format!("{OPEN_REDIRECT_TEXT} It ends in an account takeover.");
+    let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-2", "medium", &text);
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "critical");
+    // A redirect that merely stands behind a page on passwords stays a redirect.
+    let text =
+        format!("{OPEN_REDIRECT_TEXT} It is used after the password page and the account page.");
+    let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-3", "critical", &text);
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "medium");
 }
 
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
@@ -1529,6 +1450,39 @@ fn the_word_unauthenticated_in_a_convention_rows_message_does_not_floor_it_to_cr
     assert_eq!(out.calibration_rationale, None);
 }
 
+/// A full compromise counts in every form of its verb: "takes over any account" says what "take over
+/// any account" says.
+#[test]
+fn severity_floor_reads_a_full_compromise_in_every_form_of_its_verb() {
+    for effect in [
+        "Whoever sends the request can take over any account.",
+        "Whoever sends the request takes over any account.",
+        "It allows taking over any user's account.",
+        "Whoever sends the request takes over any user's account.",
+        "Whoever sends the request impersonates any user.",
+        "It allows impersonating any user.",
+        "Whoever sends the request assumes any user's identity.",
+    ] {
+        let f = finding_with_detail("AI-RESET-1", "medium", effect);
+        let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+        assert_eq!(out.severity, "critical", "{effect}");
+    }
+    // "Assuming" also opens a condition ("assuming the attacker knows ..."), and a condition stops at
+    // high.
+    let f = finding_with_detail(
+        "AI-RESET-3",
+        "medium",
+        "It allows assuming any user's identity.",
+    );
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "high");
+    // One account is no full compromise, so the rating stays with whoever gave it.
+    let one = "Whoever finds the phone takes over the account that is signed in on it.";
+    let f = finding_with_detail("AI-RESET-2", "medium", one);
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+    assert_eq!(out.severity, "medium");
+}
+
 /// Every row of a non-security corpus rule is left alone, whatever its message says.
 #[test]
 fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
@@ -1540,6 +1494,52 @@ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
         let f = finding_with_detail("ARCH-STRUCTURED-ERRORS-1", "low", detail);
         let out = apply_severity_calibration_rule(f);
         assert_eq!(out.severity, "low", "{detail}");
+    }
+}
+
+/// SEC-NO-OPEN-REDIRECT-1 says "An open redirect is medium, also after a sign-in", so that its route
+/// needs no sign-in is no reason to lift it. What makes the redirect worse still does.
+#[test]
+fn severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule() {
+    let own = "SEC-NO-OPEN-REDIRECT-1";
+    let plain = "The route redirects the browser to any address in `to`, without authentication.";
+    let rated = |id: &str, severity: &str, text: &str, by_the_agent: bool| {
+        let mut f = finding_with_detail(id, severity, text);
+        if by_the_agent {
+            let capture = crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE;
+            f.captures.insert(capture.to_string(), "1".to_string());
+        }
+        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+    };
+    for by_the_agent in [true, false] {
+        assert_eq!(rated(own, "medium", plain, by_the_agent), "medium");
+        // The agent's own higher rating is not taken away.
+        assert_eq!(rated(own, "high", plain, by_the_agent), "high");
+        for worse in [
+            "The session token goes along in the address.",
+            "A `javascript:` address passes too.",
+            "Whoever follows it loses the account: a full account takeover.",
+            "The same request can delete the entry.",
+        ] {
+            let text = format!("{plain} {worse}");
+            let out = rated(own, "medium", &text, by_the_agent);
+            assert!(
+                ["high", "critical"].contains(&out.as_str()),
+                "{out}: {worse}"
+            );
+        }
+        // A row filed there that is about something else is lifted as before.
+        let other = "The route can be reached without authentication and lists every order.";
+        assert_ne!(rated(own, "medium", other, by_the_agent), "medium");
+        // Only the rule whose text names the severity.
+        for other in ["SUPABASE-STORAGE-OBJECT-POLICY-1", "AI-REDIRECT-1"] {
+            let text = "The list can be read without authentication.";
+            assert_ne!(
+                rated(other, "medium", text, by_the_agent),
+                "medium",
+                "{other}"
+            );
+        }
     }
 }
 

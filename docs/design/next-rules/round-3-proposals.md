@@ -576,4 +576,27 @@ SUPABASE-EXPOSURE-MATVIEW-1, SUPABASE-REALTIME-AUTHORIZATION-1 and SUPABASE-REAL
 
 ## What was run
 
-@@RUN@@
+On this branch, with the library as it is:
+
+| Check | Result |
+| --- | --- |
+| Tests of `camerata-rules` | 608 of 608 pass |
+| Tests of `camerata-server`, without the two `30k_site` tests | 11,439 of 11,439 pass |
+| Free check of the cases of `prove-rule` in the library | 18 of 18 pass |
+| `cargo clippy --workspace --all-targets` with `RUSTFLAGS="-D warnings"` | No warning |
+| `scripts/ci-script-tests.sh` | 32 of 32 pass |
+
+With all 24 patches and ten cases in place, in a copy that isn't on the branch:
+
+- The lock took 24 new versions, and all 608 tests of `camerata-rules` pass.
+- The tests of `camerata-server` pass, with the recorded snapshot written again. After the last changes of wording I ran the
+  integration tests again and, of the unit tests, those on severity, advice, reports and recorded outputs.
+- The free check of the cases passes for all of them, the ten new ones included.
+
+The checks ran on Linux and not on a Mac:
+
+- Three tests of the server start `cargo`, which only the administrator can do on that machine. They passed there on their own.
+- The test of the disk guard needs the `df` of a Mac. It ran with a small stand-in for it.
+
+**Not run:** `camerata prove-rule` itself, because it costs money, and the patches one by one. They touch different places and
+each applies alone.
