@@ -7,6 +7,23 @@ use crate::cockpit::rules::{
     TicksOnScreen, RUN_INSPECTION_ID, SINGLE_REPO_SELECTION_KEY,
 };
 
+/// Gives the rules a press on **Inspect code against selected rules** would send at this moment.
+pub(in crate::cockpit) type RulesNow = Callback<(), Vec<SelectedAuditRule>>;
+
+/// Whether two lists ask for the same rules, each with the same text for the same repositories. The
+/// order they were ticked in doesn't matter.
+pub(in crate::cockpit) fn same_rules(a: &[SelectedAuditRule], b: &[SelectedAuditRule]) -> bool {
+    let sorted = |rules: &[SelectedAuditRule]| {
+        let mut all: Vec<_> = rules
+            .iter()
+            .map(|r| (r.id.clone(), r.repos.clone(), r.directive.clone()))
+            .collect();
+        all.sort();
+        all
+    };
+    a.len() == b.len() && sorted(a) == sorted(b)
+}
+
 /// The missing source notice, the read limit notice, **Inspect code against selected rules**,
 /// **Add rules to repo(s)** with its overwrite confirm, **Open governance PR** and the note under
 /// them.
@@ -35,6 +52,10 @@ pub(in crate::cockpit) fn StartPanel(
     /// ask for the same as a press on Inspect, with the rules as they are ticked then.
     #[props(default)]
     ask_again: Option<Signal<u32>>,
+    /// Where the panel leaves the way to ask for the rules a press on Inspect would send now, so the
+    /// screen can tell that a pre-flight was made with other ones.
+    #[props(default)]
+    would_inspect: Option<Signal<Option<RulesNow>>>,
     auditing: bool,
     /// Set when an audited repo's source was deleted from this machine: audit, apply and
     /// open-PR then need source that is not there, so they are disabled (the notice carries the
@@ -197,7 +218,7 @@ pub(in crate::cockpit) fn StartPanel(
     let view_repo_audit = view_repo.clone();
     let rules_audit = rules.clone();
 
-    let inspect = use_callback(move |()| {
+    let rules_now: RulesNow = use_callback(move |()| {
         // Build the audit request from EVERY repo's saved selection, so one scan
         // covers all repos, each against its own chosen rules.
         // Resolve a rule's adopted directive for a SPECIFIC repo (choices are per-repo).
@@ -221,7 +242,7 @@ pub(in crate::cockpit) fn StartPanel(
             }
         };
         let live_ids = ticks_in_view(&view_repo_audit, &rules_audit);
-        let chosen_rules: Vec<SelectedAuditRule> = if view_repo_audit.is_empty() {
+        if view_repo_audit.is_empty() {
             // Single-repo / non-split: audit the ticked rules, each carrying
             // the rule's own repo binding (a rule bound to every repo = project-level).
             live_ids
@@ -255,7 +276,15 @@ pub(in crate::cockpit) fn StartPanel(
                 }
             }
             out
-        };
+        }
+    });
+    use_hook(move || {
+        if let Some(mut would_inspect) = would_inspect {
+            would_inspect.set(Some(rules_now));
+        }
+    });
+    let inspect = use_callback(move |()| {
+        let chosen_rules = rules_now.call(());
         if chosen_rules.is_empty() {
             crate::toast::push_toast(
                 toasts,

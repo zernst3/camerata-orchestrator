@@ -140,6 +140,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
     };
     let mut ask_again = use_signal(|| 0_u32);
+    let would_inspect = use_signal(|| Option::<RulesNow>::None);
+    // Whether a press on Inspect would now send other rules than the inspection that waits for Start:
+    // one was ticked or unticked, another alternative was chosen or a custom rule changed.
+    let rules_changed = move || {
+        let now = *would_inspect.peek();
+        pending_start.peek().as_ref().is_some_and(|waiting| {
+            now.is_some_and(|now| !same_rules(&waiting.rules, &now.call(())))
+        })
+    };
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
     let checks = choices.checks;
@@ -365,6 +374,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // from the active project's existing custom rules (so re-opening shows them); the draft
     // restore below overlays any in-flight onboarding additions.
     let custom_rules = use_signal(Vec::<CustomRuleView>::new);
+    // A plan is for the rules it was made with too. The table puts each tick in the map one step
+    // later, so this hears of a tick when the panel can already tell the rules of now.
+    use_effect(move || {
+        let _ = (repo_selection.read(), chosen.read(), custom_rules.read());
+        let _ = would_inspect.read();
+        if rules_changed() {
+            plan_is_old(ChangedChoice::Other);
+        }
+    });
     use_context_provider(|| custom_rules);
 
     // Per-rule repo placement OVERRIDE (rule id -> repos it installs into). Starts EMPTY:
@@ -2046,6 +2064,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         repo_selection,
                         findings: findings.clone(),
                         ask_again,
+                        would_inspect,
                         auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
@@ -2197,6 +2216,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         on_again: move |()| ask_again += 1,
                         on_start: move |()| {
                             if is_running() {
+                                return;
+                            }
+                            // A tick of this very moment, before the screen was drawn again.
+                            if rules_changed() {
+                                plan_is_old(ChangedChoice::Other);
                                 return;
                             }
                             let Some(p) = pending_start.take() else {

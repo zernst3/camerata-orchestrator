@@ -10,6 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::inspection_screen_tests::{
     mount_job, requests_to, rules_proposed, stub_server, tag_of, visible_text, Screen, Sizes,
 };
+use super::*;
 
 const REFUSAL: &str = "This client inspection did not start: it needs a spend limit. Enter a \
                        spend limit above zero in US dollars (the pre-flight suggests one), then \
@@ -295,6 +296,108 @@ async fn another_changed_choice_is_said_too() {
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1]["incremental"], json!(false), "{}", asked[1]);
     assert_eq!(asked[1]["max_cost_usd"], json!(60.0), "{}", asked[1]);
+}
+
+/// The inspection screen with two rules proposed and ticked.
+fn two_rules_proposed() -> Element {
+    let rule = |id: &str| {
+        json!({
+            "id": id, "title": format!("Rule {id}"), "kind": "semantic", "scope": "repo-local",
+            "repos": ["me/api"], "is_auto_recommended": true, "recommended": true,
+            "verification": "grounded"
+        })
+    };
+    let report = serde_json::from_value(json!({
+        "repos": ["me/api"], "files_scanned": 10, "code_chars": 4000, "findings": [],
+        "gated": false, "proposed_rules": [rule("R-1"), rule("R-2")]
+    }));
+    super::inspection_screen_tests::providers(Some(report.expect("a scan with two rules")));
+    rsx! { OnboardView { connection: None } }
+}
+
+/// A rule unticked after the pre-flight was still started, without a word from the panel. The ticks
+/// are a part of the plan as well, also when Start is pressed before the screen was drawn again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_rule_unticked_after_the_preflight_is_never_started() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan(None)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    for start_at_once in [false, true] {
+        let mut screen = Screen::mount(two_rules_proposed);
+        screen.pump(900).await;
+        if screen.html().contains("Expand all groups") {
+            screen.click_title("Expand all groups");
+            screen.pump(300).await;
+        }
+        screen.click_tour("run-inspection");
+        screen.pump(1500).await;
+        assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+        screen.click_row_box("R-2");
+        if start_at_once {
+            screen.click("preflight-start");
+        }
+        screen.pump(500).await;
+        let html = screen.html();
+        let said =
+            "The choices for this run changed. Work out the pre-flight again before you start.";
+        assert!(visible_text(&html).contains(said), "{html}");
+        assert!(start_is_off_for(&html, "preflight-changed"), "{html}");
+        let started = requests_to(&server, "/api/onboard/audit/start").await;
+        assert!(started.is_empty(), "{started:?}");
+
+        screen.click(AGAIN);
+        screen.pump(1500).await;
+        let asked = requests_to(&server, "/api/onboard/plan").await;
+        let rules = asked.last().unwrap()["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1, "{rules:?}");
+        assert_eq!(rules[0]["id"], "R-1");
+        assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+    }
+}
+
+/// The inspection screen of two repositories, each with its own rule ticked.
+fn two_repositories_proposed() -> Element {
+    let rule = |id: &str, repo: &str| {
+        json!({
+            "id": id, "title": format!("Rule {id}"), "kind": "semantic", "scope": "repo-local",
+            "repos": [repo], "is_auto_recommended": true, "recommended": true,
+            "verification": "grounded"
+        })
+    };
+    let report = serde_json::from_value(json!({
+        "repos": ["me/api", "me/web"], "files_scanned": 10, "code_chars": 4000, "findings": [],
+        "gated": false, "proposed_rules": [rule("R-1", "me/api"), rule("R-2", "me/web")]
+    }));
+    super::inspection_screen_tests::providers(Some(report.expect("a scan of two repositories")));
+    rsx! { OnboardView { connection: None } }
+}
+
+/// A look at the other repository's rules changes nothing of the run, so the plan still counts.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_look_at_another_repositorys_rules_leaves_the_preflight_as_it_is() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan(None)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(two_repositories_proposed);
+    screen.pump(900).await;
+    screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    for (shown, repo) in [("me/api", "me/web"), ("me/web", "me/api")] {
+        screen.pick_from(shown, repo);
+        screen.pump(900).await;
+        let html = screen.html();
+        assert!(!html.contains("id=\"preflight-changed\""), "{repo}: {html}");
+        assert!(!tag_of(&html, "preflight-start").contains("disabled"));
+    }
+    screen.click("preflight-start");
+    screen.pump(900).await;
+    let started = requests_to(&server, "/api/onboard/audit/start").await;
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["rules"].as_array().map(Vec::len), Some(2));
 }
 
 /// The panel's words follow the client text rules: no dashes, no serial comma.

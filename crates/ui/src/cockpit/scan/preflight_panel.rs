@@ -47,7 +47,8 @@ const LOADING_LINE: &str = "Working out the pre-flight\u{2026} Start is off unti
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::cockpit) enum ChangedChoice {
     SpendLimit,
-    /// Another choice of the run (the checks, the mode, Full inspection, Deep), or more than one.
+    /// Another choice of the run (the ticked rules, the checks, the mode, Full inspection, Deep), or more
+    /// than one.
     Other,
 }
 
