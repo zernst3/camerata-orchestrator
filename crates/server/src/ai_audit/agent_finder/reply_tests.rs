@@ -49,6 +49,7 @@ pub(super) fn problem_for(n: u32, label: &str) -> Problem {
         business: String::new(),
         unsure_why: String::new(),
         only_another_way: false,
+        named_by: Vec::new(),
         places: Vec::new(),
     }
 }
@@ -558,16 +559,19 @@ fn every_rule_a_problem_cites_is_recorded_not_only_the_first() {
             problem: 1,
             rule: "ARCH-STRICT-LAYERING-1".into(),
             severity: None,
+            named_fault: false,
         },
         super::checklist::Citation {
             problem: 1,
             rule: "SEC-NO-RAW-SQL-CONCAT-1".into(),
             severity: None,
+            named_fault: false,
         },
         super::checklist::Citation {
             problem: 1,
             rule: "arch-strict-layering-1".into(),
             severity: None,
+            named_fault: false,
         },
     ];
     let map = citation_map(&super::checklist::Checklist::default(), &cites, &[]);
@@ -672,6 +676,7 @@ fn cite(problem: u32, rule: &str) -> super::checklist::Citation {
         problem,
         rule: rule.to_string(),
         severity: None,
+        named_fault: false,
     }
 }
 
@@ -679,6 +684,7 @@ fn cite(problem: u32, rule: &str) -> super::checklist::Citation {
 fn rated(problem: u32, rule: &str, severity: &str) -> super::checklist::Citation {
     super::checklist::Citation {
         severity: Some(severity.to_string()),
+        named_fault: false,
         ..cite(problem, rule)
     }
 }

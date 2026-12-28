@@ -9060,6 +9060,8 @@ Such a place has its row whatever the standard is (`conventions/wrong_ways.rs`):
 standard, after a reviewer accepted a way, after the choice was left to the client and after a ruling was
 changed. A ruling only answers which accepted way the app uses. There are two exceptions: a rule that only
 notes the app's way, and a wrong way that is what the app does, which one row reports for the whole app.
+That row goes when a problem under the rule tells of this way or covers a place of it, and when problems
+under other rules report every place (`row_for_the_app`). A problem about another way leaves it.
 
 One fault gets one row. When a problem that stands under another rule was cited to this one and its place
 uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
@@ -9069,6 +9071,17 @@ this rule is only the library's own policy. When a check reports the same line u
 engine's row is collapsed into the check's (`gives_way_to`): the higher severity counts and the row stays
 asserted. Two rows stay when they say different things: a problem that wasn't cited to the rule, one about
 another way and a fault that the rule's text names.
+
+A rule with one right way and exceptions (`default_with_exceptions`) needs more, because a problem cited to
+it is as a rule only a departure from that way. There the agent has to add `named_fault: true` to the
+citation (`Citation::named_fault`, `Problem::named_by`), and the text of a way that is right has to name a
+fault (`choice_rules::names_a_fault_beside_its_default`). A rule that sets a `deviation_ceiling` itself keeps
+it: nothing is marked there. Nor is a place of a way that is always wrong: it is a fault without a mark, and
+a mark would take it out of the count of that way (`tag_decides`). The checklist asks for `named_fault`
+under every rule and says to leave it out for a place that is only done another way. A fault named for one
+rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
+The further places of the problem are marked one by one. The engine's row for the whole app goes only when the
+problems say it both as they are filed and as they would be without the statement (`run/statements.rs`).
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
@@ -9087,7 +9100,7 @@ a title each (`are_two_problems`, section 6l).
 A problem that is cited to this rule and stands under another one gets a row of the engine here when its
 place departs to another accepted way. It gets none when the finder listed the place under the standard: that row could only say
 that the place uses what most of the code uses. The report still doesn't say "Zero violations" of a rule
-that such a problem was cited to (`has_departing_finder_row`). The engine's row and a problem
+that such a problem was cited to, nor of one that has a named fault (`has_departing_finder_row`). The engine's row and a problem
 that the finder wrote are never one row, wherever they stand (`is_the_finders_problem`): the row has the
 engine's text, a deviation's ceiling at medium, and a ruling on the standard removes it (`resolve`).
 
