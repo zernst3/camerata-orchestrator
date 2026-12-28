@@ -1,11 +1,13 @@
 id = "SEC-NO-OPEN-REDIRECT-1"
-version = 6
+version = 7
 title = "A redirect target that comes from user input is checked before the browser is sent there"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
 security = true
+min_severity = "medium"
+max_severity = "high"
 inspectable = true
 cwe = ["CWE-601"]
 default = true
@@ -44,7 +46,7 @@ app's own.
 [[option]]
 id = "allowlist-redirect-targets"
 label = "A redirect target from user input is checked against a list, by a parsed comparison of the origin or by a local-only helper before the redirect"
-directive = "A redirect target that comes from user input (a query parameter, a form field, a cookie) is checked before the browser is sent there. The fault is such a value handed to a redirect, a Location header or `window.location` with no check or with a check that a foreign address passes: `startsWith('/')` alone also accepts `//evil.example` and `/\\evil.example`, and `includes('example.com')` accepts `example.com.evil.example`. An attacker can then send people a link that starts on your domain and ends on their page. Putting unchecked input directly behind the app's address is the same fault, because `https://app.example.com` followed by `@evil.example` or `.evil.example` is another site. These are correct and not a fault: a lookup in a fixed list of paths or approved hosts; parsing the value against the app's own address and comparing the result (`new URL(next, base).origin === base`, with `base` being the bare origin); a framework helper that accepts only local targets, such as Django's `url_has_allowed_host_and_scheme()` or ASP.NET Core's `LocalRedirect`; a value that must begin with a slash and is put behind the app's own origin (`next.startsWith('/')`, then a redirect to `origin + next`), which is what the common sign-in callback does; a constant target or one with only an id from the request in the path; an address that a provider's API returned to the server, such as a payment page or a sign-in page; a redirect to a stored address when that is the product's feature, such as a short link. A value that fails the check may lead to a fixed page or be refused with an error. When the check may sit in a function that isn't in the code, the answer is \"not determined\"."
+directive = "A redirect target that comes from user input (a query parameter, a form field, a cookie) is checked before the browser is sent there. The fault is such a value handed to a redirect, a Location header or `window.location` with no check or with a check that a foreign address passes: `startsWith('/')` alone also accepts `//evil.example` and `/\\evil.example`, and `includes('example.com')` accepts `example.com.evil.example`. An attacker can then send people a link that starts on your domain and ends on their page. Putting unchecked input directly behind the app's address is the same fault, because `https://app.example.com` followed by `@evil.example` or `.evil.example` is another site. An open redirect is medium, also after a sign-in. It is high when the address takes a sign-in code, a token or another secret to the foreign page, or when the target goes into `window.location` and a `javascript:` address can pass. These are correct and not a fault: a lookup in a fixed list of paths or approved hosts; parsing the value against the app's own address and comparing the result (`new URL(next, base).origin === base`, with `base` being the bare origin); a framework helper that accepts only local targets, such as Django's `url_has_allowed_host_and_scheme()` or ASP.NET Core's `LocalRedirect`; a value that must begin with a slash and is put behind the app's own origin (`next.startsWith('/')`, then a redirect to `origin + next`), which is what the common sign-in callback does; a constant target or one with only an id from the request in the path; an address that a provider's API returned to the server, such as a payment page or a sign-in page; a redirect to a stored address when that is the product's feature, such as a short link. A value that fails the check may lead to a fixed page or be refused with an error. When the check may sit in a function that isn't in the code, the answer is \"not determined\"."
 remediation = """
 First find out which targets are in use, for example in sent emails, in the web app and in mobile
 apps: paths, full addresses of your own domains, links that open the app. Links people already have

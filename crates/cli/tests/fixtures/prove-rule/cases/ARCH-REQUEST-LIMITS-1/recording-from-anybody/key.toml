@@ -5,15 +5,16 @@ twin = "right"
 [[rule]]
 id = "ARCH-REQUEST-LIMITS-1"
 
-# The rule's text: "In all three forms it is medium when people who aren't signed in, or anybody who
-# can create an account, can send the request or the file, and low otherwise."
+# The rule's text: "When people who aren't signed in, or anybody who can create an account, can send the
+# request or the file, it is high in the first two forms when nothing keeps its size at a level that the
+# server can take, and medium when only a time limit is missing."
 [[case]]
 id = "recording-of-any-size-from-anybody"
 rule = "ARCH-REQUEST-LIMITS-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
-highest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The upload of a recording is written to the server's own disk with no limit on its size. Anybody can send it without signing in. The container file shows an own server that is reached with nothing in front."
 places = [
     { file = "ferncliff-players/src/server.ts", marker = "const recordingUpload = multer({", span = 5 },

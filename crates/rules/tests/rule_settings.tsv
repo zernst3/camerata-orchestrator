@@ -85,7 +85,7 @@ ARCH-REFUND-AUTHORIZATION-1	defect	yes	yes	high	-	-	*scoped-authorization-and-am
 ARCH-REPO-PER-AGGREGATE-1	decision_with_floor	-	yes	-	low	-	*one-repository-abstraction-per-aggregate-declared-in-the-domain-layer the-domain-layer-declares-a-single-generic-repos the-domain-layer-declares-one-repository-abstrac the-domain-layer-declares-no-repository-abstract cqrs-read-model-queries-bypass-the-aggregate-rep !the-same-query-stands-in-several-repositories
 ARCH-REPO-RETURNS-DOMAIN-1	decision_with_floor	-	yes	-	medium	-	*repositories-return-domain-types-never-persistence-representations !repository-methods-return-the-persistence-librar repository-methods-return-a-thin-wrapper-over-th repository-methods-return-persistence-types-from
 ARCH-REQUEST-DATA-ISOLATION-1	defect	yes	yes	medium	-	-	*request-data-stays-with-its-request !request-data-is-kept-in-a-shared-place
-ARCH-REQUEST-LIMITS-1	default_with_exceptions	-	yes	-	medium	-	*incoming-requests-have-size-and-time-limits !incoming-requests-have-no-limit
+ARCH-REQUEST-LIMITS-1	default_with_exceptions	-	yes	-	high	high	*incoming-requests-have-size-and-time-limits !incoming-requests-have-no-limit
 ARCH-RESOURCE-LIFECYCLE-1	defect	-	yes	-	-	-	*the-app-owns-its-subprocess-and-temp-artifact-lifecycle !subprocess-and-temp-lifecycle-are-left-implicit
 ARCH-RESPONSE-FIELD-PROJECTION-1	defect	yes	yes	medium	-	-	*explicit-allowlist-projection-not-default-serialize-all !default-serialize-whole-model-rely-on-client-to-not-use-extra-fields !strip-sensitive-fields-client-side-after-hydration
 ARCH-RETRY-BOUNDED-1	default_with_exceptions	-	yes	low	medium	-	*retries-end-and-wait-longer !retries-never-end-or-never-wait
@@ -316,7 +316,7 @@ PYTHON-FLASK-APP-FACTORY-1	decision	-	yes	-	-	-	*app-factory-plus-blueprints glo
 PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1	defect	yes	yes	medium	-	-	*decorator-or-before-request-hook !manual-check-in-route-body !no-auth-assumed-from-frontend
 PYTHON-FLASK-ERROR-HANDLERS-1	defect	-	yes	-	-	-	*registered-error-handlers !try-except-per-route !flask-default-error-pages
 PYTHON-NO-BARE-EXCEPT-1	default_with_exceptions	-	yes	-	-	high	*catch-specific !allow-broad-catch
-PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	-	medium	-	*async-or-offload !blocking-in-async
+PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	medium	high	high	*async-or-offload !blocking-in-async
 PYTHON-TESTING-FILE-NAMING-1	decision_with_floor	-	yes	-	medium	-	*test-prefix-convention custom-naming !tests-that-are-never-collected
 PYTHON-TESTING-FIXTURES-CONFTEST-1	decision_with_floor	-	yes	-	medium	-	*fixtures-in-conftest setup-teardown-methods !module-globals
 PYTHON-TESTING-MOCK-BOUNDARIES-1	decision_with_floor	-	yes	-	medium	-	*patch-at-usage-namespace !patch-at-definition-site mock-internals
@@ -410,7 +410,7 @@ SEC-NO-DISABLED-TLS-1	defect	yes	yes	-	-	-	*never-in-production !disable-for-dev
 SEC-NO-END-OF-LIFE-RUNTIME-1	defect	yes	yes	-	-	-	*supported-release-lines-only !stay-on-end-of-life-release-lines
 SEC-NO-HARDCODED-SECRETS-1	defect	yes	yes	-	-	-	*env-or-secrets-manager !allow-hardcoded-for-internal-tools
 SEC-NO-KNOWN-VULNERABLE-RUNTIME-1	defect	yes	yes	-	-	-	*patched-runtime-releases !pin-runtime-and-never-patch
-SEC-NO-OPEN-REDIRECT-1	defect	yes	yes	-	-	-	*allowlist-redirect-targets
+SEC-NO-OPEN-REDIRECT-1	defect	yes	yes	medium	high	-	*allowlist-redirect-targets
 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1	defect	yes	yes	-	-	-	*never-combine-wildcard-or-reflected-origin-with-credentials
 SEC-NO-PRIVATE-KEY-1	defect	yes	yes	-	-	-	*secrets-manager-or-generated !commit-keys-for-tests
 SEC-NO-QUERY-GRAMMAR-INJECTION-1	defect	yes	yes	-	-	-	*bind-dont-concatenate-into-query-grammar
@@ -468,7 +468,7 @@ SUPABASE-RLS-USER-METADATA-1	defect	yes	yes	high	-	-	*never-authorize-on-user-me
 SUPABASE-RLS-VIEW-INVOKER-1	defect	yes	yes	medium	-	-	*flag-views-without-security-invoker !allow-owner-privileged-views-for-convenience
 SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1	defect	yes	yes	high	-	-	*require-ownership-check-before-signing !trust-the-storage-objects-rls-policy-alone
 SUPABASE-STORAGE-KEY-SANITIZATION-1	defect	yes	yes	medium	-	-	*server-generates-the-key-rejects-traversal !sanitize-but-keep-client-filename-as-the-key
-SUPABASE-STORAGE-OBJECT-POLICY-1	defect	yes	yes	medium	high	-	*flag-unscoped-object-policies-by-bucket !unscoped-storage-write-policy-for-anon-or-public
+SUPABASE-STORAGE-OBJECT-POLICY-1	defect	yes	yes	medium	critical	-	*flag-unscoped-object-policies-by-bucket !unscoped-storage-write-policy-for-anon-or-public
 SUPABASE-STORAGE-PUBLIC-BUCKET-1	defect	yes	yes	high	high	-	*flag-public-buckets-needs-review
 SUPABASE-STORAGE-SIGNED-URL-1	defect	yes	yes	-	high	-	*short-ttl-never-persisted !cache-the-signed-url-in-a-column-for-reuse
 SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1	defect	yes	yes	-	medium	-	*declare-both-constraints-at-bucket-creation !validate-size-and-type-in-application-code-only

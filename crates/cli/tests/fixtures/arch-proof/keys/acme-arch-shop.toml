@@ -250,7 +250,7 @@ severity = ["low", "medium"]
 [[rule]]
 id = "ARCH-REQUEST-LIMITS-1"
 story = 1791
-severity = ["low", "medium"]
+severity = ["low", "high"]
 
 [[rule]]
 id = "ARCH-GRACEFUL-SHUTDOWN-1"
