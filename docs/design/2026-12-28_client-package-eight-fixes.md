@@ -1,6 +1,6 @@
 # Eight fixes in the client package
 
-Status 2026-12-28: built, waiting for a review and for the owner's yes to the sentences in part 3.
+Status 2026-12-28: built and tested, waiting for a review and for the owner's yes to the sentences in part 3.
 
 **In short:** two independent reviewers read the package of a made-up test app as a founder would. The findings convinced them, the package read like a draft. This page says what changed, how it works, which sentences are new and what stays open. No rule, severity or prompt changed and no model call was added.
 
@@ -205,3 +205,10 @@ The line of counts at the top of the review screen now ends with "4 of the ignor
 - **Shell:** `held-count`
 
 The window with the texts to look at and the help of the export have no picture.
+
+## 10. What could not be run here
+
+- **The comparison of the app's pictures.** The approved pictures come from macOS. Part 9 names what changes.
+- **The full-size rehearsals** (about 200,000 lines) and the test of 30,000 places. They are off by default. The small rehearsal ran and passes.
+- **A run with real model calls.** This change makes none.
+- **One script test**, `test-cargo-disk-guard.sh`, fails on this Linux machine. It is about removing build folders, and this change touches no script.
