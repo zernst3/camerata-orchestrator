@@ -396,7 +396,7 @@ fn every_choice_opens_a_correction_that_builds_a_request_or_says_what_is_missing
             run
         )
     );
-    assert_eq!(d.scope, Scope::Site);
+    assert_eq!(d.scope, camerata_api_types::decisions::Scope::Site);
 
     // Wrong severity: an edit of the severity, to one that differs.
     let mut c = Correction::start(EngineCheckError::WrongSeverity, &card);
@@ -943,7 +943,7 @@ fn confirming_the_throw_out_needs_a_reason_and_posts_a_false_positive() {
         panic!("a decision");
     };
     assert_eq!(d.state, DecisionState::FalsePositive);
-    assert_eq!(d.scope, Scope::Site);
+    assert_eq!(d.scope, camerata_api_types::decisions::Scope::Site);
     assert_eq!(d.key, card.site.site_key);
     assert_eq!(d.reason, "a copy of a row we already report");
     // Not a put-back: the row must not return to review.

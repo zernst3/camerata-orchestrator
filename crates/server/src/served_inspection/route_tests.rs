@@ -316,6 +316,7 @@ impl Fixture {
                 note: "accepted".to_string(),
             }),
             "/api/projects/:id/standards" => json!(PostStandardReq {
+                seen_ruling: None,
                 repo: REPO.to_string(),
                 rule_id: "SEC-NO-COMMAND-INJECTION-1".to_string(),
                 choice: StandardChoice::LeaveToClient,
@@ -365,6 +366,9 @@ impl Fixture {
                 target: self.earlier_key(),
                 reason: "the same problem".to_string(),
                 by: "reviewer".to_string(),
+                seen_decision: None,
+                replaces: None,
+                decided_at: String::new(),
             }),
             "/api/projects/:id/audit-report" | "/api/projects/:id/product-export" => json!({}),
             other => panic!("no body written for {} {other}", route.method),

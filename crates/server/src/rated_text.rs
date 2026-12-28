@@ -4,7 +4,8 @@
 //! otherwise." The agent finder reads that and picks the case that fits. The engine cannot, so its
 //! own row at a place of a way that is always wrong starts at the highest severity of the text and
 //! waits for a person ([`wrong_way_severity`]). In doubt a severity is rather too high than too low
-//! (owner's decision of December 27, 2026).
+//! (owner's decision of December 27, 2026). The row that speaks for the whole app waits for a person too
+//! when the text names more than one severity ([`names_several`]).
 
 use camerata_rules::Rule;
 
@@ -66,6 +67,14 @@ pub(crate) fn wrong_way_severity(rule: &Rule) -> Option<String> {
     ))
 }
 
+/// Whether the texts of a rule's ways name more than one severity, so that somebody has to look at a
+/// place to say how serious it is there.
+pub(crate) fn names_several<'a>(texts: impl Iterator<Item = &'a str>) -> bool {
+    let words: Vec<&str> = texts.flat_map(str::split_whitespace).collect();
+    let text = words.join(" ");
+    SEVERITIES.iter().filter(|s| names(&text, s)).count() > 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +124,21 @@ mod tests {
         ] {
             let got = wrong_way_severity(&rule(&ways, max));
             assert_eq!(got.as_deref(), expect, "{ways:?}, {max:?}");
+        }
+    }
+
+    #[test]
+    fn several_severities_are_counted_over_all_ways() {
+        for (texts, expect) in [
+            (
+                &["It is high for anyone.", "It is\nlow otherwise."][..],
+                true,
+            ),
+            (&["It is high for anyone.", "It is high here too."], false),
+            (&["Medium work in a critical section, which is low."], false),
+            (&["Check it.", "None."], false),
+        ] {
+            assert_eq!(names_several(texts.iter().copied()), expect, "{texts:?}");
         }
     }
 

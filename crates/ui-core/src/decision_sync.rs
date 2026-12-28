@@ -12,15 +12,17 @@
 //! - The old draft's dispositions are migrated only when the server accepts them; a refusal
 //!   (no scan rows yet, or the server down) leaves the draft as it was.
 //! - One queue for each project ([`crate::decision_queue`]) holds what is not stored yet.
-//! - The sync loop is per key. A change the store refuses is remembered and shown, and the next
-//!   key goes on. Only an unreachable store ends the pass.
+//! - The sync loop is per key. A change the store refuses, or fails at, is remembered and shown,
+//!   and the next key goes on. Only an unreachable store ends the pass.
 //! - A request without an answer may have been stored. It is remembered until a read of the store
 //!   has shown what became of it ([`Unanswered`](crate::decisions::Unanswered)).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use camerata_api_types::decisions::{DecisionsResp, MigrateDraftReq, NewDecisionReq};
+use camerata_api_types::decisions::{
+    ApplyKeptReq, Decision, DecisionsResp, MigrateDraftReq, NewDecisionReq,
+};
 
 use crate::decisions::{
     dispositions_from_decisions, migration_request, overlay_pending, settle, Availability,
@@ -52,8 +54,11 @@ pub enum OpError {
     /// outage, and the draft's queue stays as it is until rows exist.
     NoRows(String),
     /// The row was decided again since this screen read it (`409 decision_changed`). The newer
-    /// decision stands.
-    Changed,
+    /// decision stands. The server's words name the row and what it is now.
+    Changed(String),
+    /// The server answered that it failed at this one, in these words. The change stays queued and
+    /// is sent again, and the ones beside it go on.
+    Failed(String),
 }
 
 /// The store, as the UI reaches it.
@@ -65,8 +70,11 @@ pub trait DecisionTransport {
     async fn migrate(&self, req: &MigrateDraftReq) -> Result<(), OpError>;
     /// `POST .../decisions` with one site decision; returns what the store recorded.
     async fn post(&self, req: &NewDecisionReq) -> Result<Stored, OpError>;
-    /// `POST .../decisions/:id/revoke`.
-    async fn revoke(&self, decision_id: &str) -> Result<(), OpError>;
+    /// `POST .../decisions/:id/revoke`; with `whole_row` everything on the record's row.
+    /// [`OpError::Changed`] when a decision made since stands on the row.
+    async fn revoke(&self, decision_id: &str, whole_row: bool) -> Result<(), OpError>;
+    /// `POST .../decisions/:id/apply-to-kept`.
+    async fn apply(&self, decision_id: &str, req: &ApplyKeptReq) -> Result<(), OpError>;
 }
 
 /// What the store answered for one site decision it recorded.
@@ -90,6 +98,8 @@ pub struct Loaded {
     pub ours: HashMap<String, String>,
     /// Rows whose waiting decision gave way to a newer word from elsewhere.
     pub gave_way: Vec<String>,
+    /// Every record the store holds, revoked ones included. Empty when it was not read.
+    pub decisions: Vec<Decision>,
 }
 
 impl Loaded {
@@ -160,12 +170,14 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
         bridge.hold_legacy(queue);
     }
     bridge.set_run_id(&got.latest_run_id);
+    bridge.set_stale(&got.standings);
     Loaded {
         shown: overlay_pending(stored, &settled.queue.pending),
         bridge,
         banner: None,
         ours: settled.ours,
         gave_way: settled.gave_way,
+        decisions: got.decisions,
     }
 }
 
@@ -177,6 +189,7 @@ fn unreachable_store(queue: &DraftQueue) -> Loaded {
             banner: Some(LAST_KNOWN_BANNER),
             ours: HashMap::new(),
             gave_way: Vec::new(),
+            decisions: Vec::new(),
         },
         None => Loaded {
             shown: queue
@@ -189,6 +202,7 @@ fn unreachable_store(queue: &DraftQueue) -> Loaded {
             banner: Some(UNKNOWN_BANNER),
             ours: HashMap::new(),
             gave_way: Vec::new(),
+            decisions: Vec::new(),
         },
     }
 }
@@ -207,6 +221,12 @@ pub struct SyncOutcome {
     /// Every site decision the store recorded in this run, by key, in order, with whether it
     /// replaced a stale decision (#1007). A key decided twice is here twice.
     pub posted: Vec<(String, bool)>,
+    /// The server answered that it failed at one of them. It is sent again after a moment.
+    pub failed: bool,
+    /// Whole requests ([`crate::decision_queue::Ask`]) that are over: stored, or given way.
+    pub asks_over: bool,
+    /// What became of a whole request that gave way, in words.
+    pub told: Vec<String>,
 }
 
 /// Make the requests the bridge plans until the store equals the screen, re-reading the screen
@@ -268,11 +288,11 @@ where
                         out.posted.push((key.clone(), stored.replaced));
                         out.stored_any = true;
                     }
-                    Err(OpError::Changed) if bridge.borrow().may_be_ours(key) => {
+                    Err(OpError::Changed(_)) if bridge.borrow().may_be_ours(key) => {
                         bridge.borrow_mut().lost_touch();
                         break 'passes;
                     }
-                    Err(OpError::Changed) => {
+                    Err(OpError::Changed(_)) => {
                         bridge.borrow_mut().give_up(key, disposition);
                         out.changed.push(key.clone());
                     }
@@ -283,6 +303,10 @@ where
                         let mut bridge = bridge.borrow_mut();
                         bridge.nack(&op, &site_of(key), &message);
                         bridge.refused_until_read(key);
+                    }
+                    Err(OpError::Failed(message)) => {
+                        failed_at(bridge, &op, &site_of(key), &message);
+                        out.failed = true;
                     }
                     Err(OpError::Unreachable(e)) => {
                         out.unreachable = Some(e);
@@ -295,9 +319,20 @@ where
                 }
                 BridgeOp::Revoke { key, decision_ids } => {
                     match sent(bridge, &op, revoke_all(t, decision_ids)).await {
-                        Ok(()) | Err(OpError::Changed) => {
+                        Ok(()) => {
                             bridge.borrow_mut().ack_revoke(key);
                             out.stored_any = true;
+                        }
+                        // Decided again since, and that stands: the reviewer took back another
+                        // decision than the one on the row.
+                        Err(OpError::Changed(_)) => {
+                            bridge.borrow_mut().ack_revoke(key);
+                            out.stored_any = true;
+                            out.changed.push(key.clone());
+                        }
+                        Err(OpError::Failed(message)) => {
+                            failed_at(bridge, &op, &site_of(key), &message);
+                            out.failed = true;
                         }
                         Err(OpError::Refused { message, .. }) => {
                             bridge.borrow_mut().nack(&op, &site_of(key), &message);
@@ -320,6 +355,15 @@ where
     out
 }
 
+/// The server failed at `op`. It may have done it all the same, so the note that it is out stays:
+/// the store is read before it is sent again.
+fn failed_at(bridge: &RefCell<DecisionBridge>, op: &BridgeOp, site: &str, message: &str) {
+    let mut bridge = bridge.borrow_mut();
+    bridge.nack(op, site, message);
+    let (BridgeOp::Post { key, .. } | BridgeOp::Revoke { key, .. }) = op;
+    bridge.refused_until_read(key);
+}
+
 /// Make the request of `op`, noted as out until it is answered. With no answer the note stays.
 async fn sent<R>(
     bridge: &RefCell<DecisionBridge>,
@@ -328,15 +372,19 @@ async fn sent<R>(
 ) -> Result<R, OpError> {
     bridge.borrow_mut().sending(op);
     let answer = request.await;
-    if matches!(&answer, Err(e) if !matches!(e, OpError::Unreachable(_))) {
+    let unknown = |e: &OpError| matches!(e, OpError::Unreachable(_) | OpError::Failed(_));
+    if matches!(&answer, Err(e) if !unknown(e)) {
         bridge.borrow_mut().not_stored(op);
     }
     answer
 }
 
 async fn revoke_all<T: DecisionTransport>(t: &T, decision_ids: &[String]) -> Result<(), OpError> {
+    let mut changed = Ok(());
     for id in decision_ids {
-        match t.revoke(id).await {
+        match t.revoke(id, false).await {
+            // The others of the row are to be taken back all the same.
+            Err(OpError::Changed(message)) => changed = Err(OpError::Changed(message)),
             // Already gone, or already revoked: as good as revoked.
             Ok(())
             | Err(OpError::Refused {
@@ -345,7 +393,7 @@ async fn revoke_all<T: DecisionTransport>(t: &T, decision_ids: &[String]) -> Res
             Err(e) => return Err(e),
         }
     }
-    Ok(())
+    changed
 }
 
 /// What the screen shows of the decisions, looked at again before every request.

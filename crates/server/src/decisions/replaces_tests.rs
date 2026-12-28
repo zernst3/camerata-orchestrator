@@ -5,7 +5,8 @@
 use axum::http::StatusCode;
 
 use super::tests::{
-    app_with_project, call, ctx, entry_of, node_req, row, rule_node, site_req, to_json,
+    app_with_project, call, call_unfilled, ctx, entry_of, node_req, row, rule_node, site_req,
+    to_json,
 };
 use super::*;
 use crate::inspections::InspectionEntry;
@@ -163,7 +164,7 @@ fn a_decision_from_an_out_of_date_screen_never_replaces_a_newer_one() {
         .expect("nothing was decided and nothing was seen");
     let refused = store.record_site("p", &late, ctx("run-1"));
     assert!(
-        matches!(refused, Err(DecisionStoreError::DecisionChanged)),
+        matches!(refused, Err(DecisionStoreError::DecisionChanged(_))),
         "{refused:?}"
     );
     assert_eq!(store.active("p"), std::slice::from_ref(&first));
@@ -188,7 +189,10 @@ fn a_decision_from_an_out_of_date_screen_never_replaces_a_newer_one() {
         &from_a_screen_that_saw(&second.id, DecisionState::Confirmed, ""),
         ctx("run-1"),
     );
-    assert!(matches!(refused, Err(DecisionStoreError::DecisionChanged)));
+    assert!(matches!(
+        refused,
+        Err(DecisionStoreError::DecisionChanged(_))
+    ));
     assert!(store.active("p").is_empty());
 }
 
@@ -214,7 +218,7 @@ fn a_decision_after_an_undo_is_made_over_the_merge_that_is_in_force_again() {
     assert_eq!(store.active("p"), std::slice::from_ref(&merge));
 
     let blind = record(&on_the_row("", DecisionState::FalsePositive));
-    assert!(matches!(blind, Err(DecisionStoreError::DecisionChanged)));
+    assert!(matches!(blind, Err(DecisionStoreError::DecisionChanged(_))));
     let next = record(&on_the_row(&merge.id, DecisionState::FalsePositive)).unwrap();
     assert_eq!(store.active("p"), [merge, next]);
 }
@@ -233,7 +237,7 @@ fn a_row_that_was_put_back_is_decided_by_a_screen_that_saw_no_decision() {
     record(DecisionState::Confirmed).expect("a put-back row has no decision on it");
     assert!(matches!(
         record(DecisionState::Ignored),
-        Err(DecisionStoreError::DecisionChanged)
+        Err(DecisionStoreError::DecisionChanged(_))
     ));
 }
 
@@ -259,7 +263,7 @@ async fn standings(app: &axum::Router, pid: &str) -> DecisionsResp {
 }
 
 #[tokio::test]
-async fn a_decision_on_a_moved_row_records_what_it_replaces_even_when_the_request_does_not_say() {
+async fn a_decision_on_a_moved_row_is_refused_until_it_names_what_it_replaces() {
     let (state, app, pid) = app_with_project();
     let (_, new_key, earlier_id, second) = moved_after_a_decision(&state, &app, &pid).await;
     let before = standings(&app, &pid).await;
@@ -270,18 +274,20 @@ async fn a_decision_on_a_moved_row_records_what_it_replaces_even_when_the_reques
         "the earlier decision waits on the moved row as a stale one"
     );
 
-    // An old screen, or any caller that does not name it: the server links it all the same.
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
-            &new_key,
-            DecisionState::Confirmed,
-            "",
-        ))))),
-    )
-    .await;
+    // A sender that does not name it has not seen it, so nothing is replaced (#1713).
+    let uri = format!("/api/projects/{pid}/decisions");
+    let decided = to_json(&PostDecisionsReq::Decide(Box::new(site_req(
+        &new_key,
+        DecisionState::Confirmed,
+        "",
+    ))));
+    let (status, body) = call_unfilled(&app, "POST", &uri, Some(decided.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], REPLACES_CHANGED_CODE);
+    assert_eq!(standings(&app, &pid).await.decisions.len(), 1);
+
+    // An up to date screen names it, and the record links it.
+    let (status, body) = call(&app, "POST", &uri, Some(decided)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let done: DecisionRecorded = serde_json::from_value(body).unwrap();
     assert_eq!(done.decision.replaces.as_deref(), Some(earlier_id.as_str()));

@@ -38,9 +38,12 @@ mod migrate;
 #[cfg(test)]
 mod replaces_tests;
 pub(crate) mod routes;
+mod seen;
+#[cfg(test)]
+mod seen_tests;
 pub(crate) mod stale;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod wo8_tests;
 
@@ -51,6 +54,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::stamped::{Stamp, Stamped, StampedGuard};
+
+use seen::{is_this_decision, row_now, unseen_on, was_taken_back, written_before};
+pub use seen::{Moves, Written};
 
 pub(crate) use apply::made_last;
 pub use apply::{
@@ -90,14 +96,34 @@ pub enum DecisionStoreError {
     MergeTargetInvalid,
     #[error("a merge is decided one site at a time, never for a whole group")]
     NodeMerge,
-    #[error("there is no tree node {0}")]
+    #[error("This group is not in the latest inspection.")]
     UnknownNode(String),
-    #[error("the tree node {0} has no sites")]
+    #[error("This group has no rows to decide.")]
     EmptyNode(String),
-    #[error("there is no decision {0}")]
+    #[error("This decision is not there any more.")]
     NotFound(String),
+    /// The store has this very decision and it was taken back. It came late, or a second time.
+    #[error("{TAKEN_BACK_BEFORE_MESSAGE}")]
+    TakenBackBefore,
+    /// A decision landed at the same moment on an inspection whose rows were not linked yet. The
+    /// routes link again and write again; a sender hears of it only when that goes on and on.
+    #[error(
+        "Another decision was stored at the same moment and yours was not recorded. Decide again."
+    )]
+    DecidedMeanwhile,
+    /// Rows the write would have decided (or taken back) were decided elsewhere since the sender
+    /// saw them. Each is given with what stands on it now. Nothing was written.
     #[error("{DECISION_CHANGED_MESSAGE}")]
-    DecisionChanged,
+    DecisionChanged(Vec<RowNow>),
+    /// A stale decision waits on these rows that the sender's screen did not show.
+    #[error("{REPLACES_CHANGED_MESSAGE}")]
+    StaleChanged(Vec<RowNow>),
+    /// Another ruling on the standard is in force than the one the sender's screen showed.
+    #[error("{RULING_CHANGED_MESSAGE}")]
+    RulingChanged,
+    /// The record was taken back before. The row is given with what stands on it now.
+    #[error("this decision was already taken back")]
+    AlreadyTakenBack(RowNow),
     #[error("decision {0} is already revoked")]
     AlreadyRevoked(String),
     #[error("only an Ignored decision can be acknowledged by the client, and {0} is not one")]
@@ -127,7 +153,12 @@ impl DecisionStoreError {
             Self::UnknownNode(_) => "unknown_node",
             Self::EmptyNode(_) => "empty_node",
             Self::NotFound(_) => "not_found",
-            Self::DecisionChanged => DECISION_CHANGED_CODE,
+            Self::DecisionChanged(_) => DECISION_CHANGED_CODE,
+            Self::StaleChanged(_) => REPLACES_CHANGED_CODE,
+            Self::RulingChanged => "ruling_changed",
+            Self::TakenBackBefore => ALREADY_TAKEN_BACK_CODE,
+            Self::DecidedMeanwhile => "decided_meanwhile",
+            Self::AlreadyTakenBack(_) => "already_revoked",
             Self::AlreadyRevoked(_) => "already_revoked",
             Self::AckNeedsIgnored(_) => "ack_needs_ignored",
             Self::AckNeedsWho => "ack_needs_who",
@@ -153,15 +184,6 @@ struct ProjectDecisions {
     /// 2026-11-20, section 5). No file version bump: an older file reads with none.
     #[serde(default)]
     standards: Vec<camerata_api_types::decisions::StandardRuling>,
-}
-
-/// Whether `d` is the record of `req` itself: the same decision made at the same moment.
-fn is_this_decision(d: &Decision, req: &NewDecisionReq) -> bool {
-    d.inherited_from.is_none()
-        && d.state == req.state
-        && d.reason == req.reason.trim()
-        && !req.decided_at.trim().is_empty()
-        && d.decided_at == stamp_time(&req.decided_at, "")
 }
 
 /// File-backed store of decisions, one file per project. `Clone` is a shallow handle.
@@ -294,6 +316,21 @@ impl DecisionStore {
         req: &NewDecisionReq,
         ctx: DecisionCtx<'_>,
     ) -> Result<Decision, DecisionStoreError> {
+        self.record_site_moved(project_id, req, None, ctx)
+    }
+
+    /// [`Self::record_site`] on a row of an inspection that has earlier ones. `moves` says which
+    /// rows of those this row was and, for a decision made on an earlier inspection, which row it
+    /// became. What is decided on them is asked in the same write: an earlier decision that waits
+    /// on the row must be the one the request names (#798), and a decision on the row it became
+    /// stands.
+    pub fn record_site_moved(
+        &self,
+        project_id: &str,
+        req: &NewDecisionReq,
+        moves: Option<&Moves>,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<Decision, DecisionStoreError> {
         let key = req.key.trim();
         if key.is_empty() {
             return Err(DecisionStoreError::KeyRequired);
@@ -328,20 +365,22 @@ impl DecisionStore {
             .filter(|r| !r.is_empty())
             .map(str::to_string);
         self.mutate(project_id, |pd| {
-            if let Some(seen) = &req.seen_decision {
-                let live = latest_on_row(&pd.decisions, key);
-                // A row put back after the engine threw it out is shown undecided, so its screen
-                // names no decision.
-                let undecided = live.is_none_or(|d| d.state == DecisionState::EngineRestored);
-                let as_seen = live.is_some_and(|d| d.id == seen.trim())
-                    || (undecided && seen.trim().is_empty());
-                if !as_seen {
-                    // The answer to the first try was lost: this decision is the live one.
-                    return live
-                        .filter(|d| is_this_decision(d, req))
-                        .cloned()
-                        .ok_or(DecisionStoreError::DecisionChanged);
-                }
+            // The answer to the first try was lost: this decision is the live one.
+            let live = latest_on_row(&pd.decisions, key).filter(|d| is_this_decision(d, req));
+            if let Some(there) = live {
+                return Ok(there.clone());
+            }
+            if was_taken_back(&pd.decisions, req) {
+                return Err(DecisionStoreError::TakenBackBefore);
+            }
+            if let Some(moves) = moves {
+                moves.check_row(&pd.decisions, key, replaces.as_deref())?;
+            }
+            // A decision never takes the place of one its sender has not seen (#1713). Saying
+            // nothing about it is saying that none was seen.
+            let seen = req.seen_decision.as_deref().unwrap_or_default();
+            if let Some(now) = unseen_on(&pd.decisions, key, seen) {
+                return Err(DecisionStoreError::DecisionChanged(vec![now]));
             }
             if let Some(earlier) = &replaces {
                 if !pd
@@ -418,18 +457,21 @@ impl DecisionStore {
             node_id,
             members,
             kept_own,
-            &BTreeMap::new(),
+            &Moves::default(),
             req,
             ctx,
         )
-        .map(|(node, written, _)| (node, written))
+        .map(|w| (w.node, w.written))
     }
 
-    /// [`Self::record_node_keeping`], naming `stale`: for each member whose earlier decision is
-    /// still waiting as a stale one (a moved row), that decision's id. The member's per-site
-    /// record carries it as [`Decision::replaces`] (#798), so a group decision never retires a
-    /// stale decision silently. Returns the node record, how many per-site records it wrote and
-    /// how many of them replace an earlier decision.
+    /// [`Self::record_node_keeping`], with the `moves` of its members. A member whose earlier
+    /// decision still waits as a stale one (a moved row) gets a per-site record that carries that
+    /// decision's id as [`Decision::replaces`] (#798), so a group decision never retires a stale
+    /// decision silently. Which ones wait is asked in the same write.
+    ///
+    /// Every row it writes must still have the decision the request says its screen showed
+    /// (`seen_members`), checked in the same write (#1713): one row decided elsewhere since and
+    /// nothing is written. A row that is left out keeps what it has, so it is not asked.
     #[allow(clippy::too_many_arguments)]
     pub fn record_node_replacing(
         &self,
@@ -437,10 +479,10 @@ impl DecisionStore {
         node_id: &str,
         members: &[String],
         kept_own: &[String],
-        stale: &BTreeMap<String, String>,
+        moves: &Moves,
         req: &NewDecisionReq,
         ctx: DecisionCtx<'_>,
-    ) -> Result<(Decision, usize, usize), DecisionStoreError> {
+    ) -> Result<Written, DecisionStoreError> {
         if matches!(req.state, DecisionState::MergedInto(_)) {
             return Err(DecisionStoreError::NodeMerge);
         }
@@ -468,7 +510,17 @@ impl DecisionStore {
         if covered.is_empty() {
             return Err(DecisionStoreError::EmptyNode(node_id.to_string()));
         }
+        let decided_at = stamp_time(&req.decided_at, ctx.now);
         self.mutate(project_id, |pd| {
+            if let Some(there) = written_before(&pd.decisions, node_id, req) {
+                return Ok(there);
+            }
+            if was_taken_back(&pd.decisions, req) {
+                return Err(DecisionStoreError::TakenBackBefore);
+            }
+            moves.check_linked(&pd.decisions)?;
+            let stale = moves.waiting(&pd.decisions);
+            seen::check_members(&pd.decisions, &covered, &stale, req)?;
             let id = next_top_level_id(&pd.decisions);
             let reason = req.reason.trim().to_string();
             let decided_by = decider(&req.decided_by);
@@ -483,7 +535,7 @@ impl DecisionStore {
                 except: left_out.clone(),
                 inherited_from: None,
                 decided_by: decided_by.clone(),
-                decided_at: ctx.now.to_string(),
+                decided_at: decided_at.clone(),
                 run_id: ctx.run_id.to_string(),
                 engine_version: ctx.engine_version.to_string(),
                 needed_me: None,
@@ -528,7 +580,7 @@ impl DecisionStore {
                     except: Vec::new(),
                     inherited_from: Some(id.clone()),
                     decided_by: decided_by.clone(),
-                    decided_at: ctx.now.to_string(),
+                    decided_at: decided_at.clone(),
                     run_id: ctx.run_id.to_string(),
                     engine_version: ctx.engine_version.to_string(),
                     needed_me: None,
@@ -539,7 +591,11 @@ impl DecisionStore {
                     revoked_at: None,
                 });
             }
-            Ok((node, covered.len(), replaced))
+            Ok(Written {
+                node,
+                written: covered.len(),
+                replaced,
+            })
         })
     }
 
@@ -550,11 +606,16 @@ impl DecisionStore {
     /// the group decision changed. The row's own record stays in the file. The node record's
     /// `applies_to`, `except` and `kept_own` follow. Returns the updated node record and how many
     /// rows it applied to; a decision with nothing left to apply to answers zero.
+    ///
+    /// `seen` is the own decision each row had in the offer the reviewer pressed. A row that has
+    /// another one now was decided elsewhere since: nothing is written (#1713). A row that is not
+    /// in `seen` was not offered and is left alone.
     pub fn apply_to_kept(
         &self,
         project_id: &str,
         decision_id: &str,
         allowed: &std::collections::HashSet<String>,
+        seen: &[KeptRow],
         ctx: DecisionCtx<'_>,
     ) -> Result<(Decision, usize), DecisionStoreError> {
         self.mutate(project_id, |pd| {
@@ -566,6 +627,7 @@ impl DecisionStore {
                 return Err(DecisionStoreError::NotFound(decision_id.to_string()));
             };
             let node = pd.decisions[at].clone();
+            seen::check_kept(&pd.decisions, &node, seen)?;
             // The rows apply would still change: still decided alone, with the own record the
             // group decision found, not merged, and not held for another reason (`allowed`, from
             // the same hold check the decision route made).
@@ -573,7 +635,7 @@ impl DecisionStore {
                 let live = camerata_api_types::decisions::live_by_key(&pd.decisions);
                 camerata_api_types::decisions::kept_own_applicable(&pd.decisions, &node)
                     .into_iter()
-                    .filter(|k| allowed.contains(k))
+                    .filter(|k| allowed.contains(k) && seen.iter().any(|s| s.key == *k))
                     .filter_map(|k| {
                         let own_id = live.get(k.as_str())?.last()?.id.clone();
                         Some((k, own_id))
@@ -635,7 +697,10 @@ impl DecisionStore {
                 return Err(DecisionStoreError::NotFound(decision_id.to_string()));
             };
             if target.revoked_at.is_some() {
-                return Err(DecisionStoreError::AlreadyRevoked(decision_id.to_string()));
+                return Err(DecisionStoreError::AlreadyTakenBack(row_now(
+                    &pd.decisions,
+                    &target.key,
+                )));
             }
             let mut revoked = Vec::new();
             for d in pd.decisions.iter_mut().filter(|d| {
@@ -647,6 +712,72 @@ impl DecisionStore {
             }
             Ok(revoked)
         })
+    }
+
+    /// Take the whole row of `decision_id` back to Unresolved: that record and every earlier one
+    /// of its row, on that row only, in one write. Only while the record is the one in force
+    /// there. Decided or taken back elsewhere since, the row keeps what it has now (#1713). A
+    /// finding the reviewer put back after the engine threw it out stays put back: that is no
+    /// decision. Returns the ids revoked.
+    pub fn revoke_row(
+        &self,
+        project_id: &str,
+        decision_id: &str,
+        now: &str,
+    ) -> Result<Vec<String>, DecisionStoreError> {
+        self.mutate(project_id, |pd| {
+            let Some(target) = pd.decisions.iter().find(|d| d.id == decision_id) else {
+                return Err(DecisionStoreError::NotFound(decision_id.to_string()));
+            };
+            let key = target.key.clone();
+            if let Some(changed) = unseen_on(&pd.decisions, &key, decision_id) {
+                return Err(DecisionStoreError::DecisionChanged(vec![changed]));
+            }
+            let mut revoked = Vec::new();
+            let of_row = |d: &&mut Decision| d.is_active() && !d.is_node_record() && d.key == key;
+            for d in pd.decisions.iter_mut().rev().filter(of_row) {
+                if d.state == DecisionState::EngineRestored {
+                    break;
+                }
+                d.revoked_at = Some(now.to_string());
+                revoked.push(d.id.clone());
+            }
+            Ok(revoked)
+        })
+    }
+
+    /// The rows of the records `revoked` that have a decision made after them: what an undo of
+    /// those records left standing.
+    pub fn decided_since(&self, project_id: &str, revoked: &[String]) -> Vec<RowNow> {
+        seen::decided_since(&self.list(project_id), revoked)
+    }
+
+    /// The record of the group decision `req` itself, when the store has it: the request came a
+    /// second time because the answer to the first was lost.
+    pub(crate) fn node_written_before(
+        &self,
+        project_id: &str,
+        node_id: &str,
+        req: &NewDecisionReq,
+    ) -> Option<Written> {
+        let guard = self.lock();
+        written_before(&guard.get(project_id)?.decisions, node_id, req)
+    }
+
+    /// Whether the store has `req` itself, a decision on a row or a group, as taken back.
+    pub(crate) fn was_taken_back(&self, project_id: &str, req: &NewDecisionReq) -> bool {
+        let guard = self.lock();
+        guard
+            .get(project_id)
+            .is_some_and(|pd| was_taken_back(&pd.decisions, req))
+    }
+
+    /// The rows an apply of the group decision `node` to its kept rows would still change, with
+    /// the decision each has: what the offer sends back.
+    pub(crate) fn kept_rows(&self, project_id: &str, node: &Decision) -> Vec<KeptRow> {
+        let guard = self.lock();
+        let of = guard.get(project_id);
+        of.map_or_else(Vec::new, |pd| seen::kept_rows(&pd.decisions, node))
     }
 
     /// Record that the client acknowledged an Ignored decision after delivery (design 5.4):
@@ -752,12 +883,23 @@ impl DecisionStore {
         ctx: DecisionCtx<'_>,
     ) -> Result<camerata_api_types::decisions::StandardRuling, DecisionStoreError> {
         self.mutate(project_id, |pd| {
-            for earlier in pd.standards.iter_mut().filter(|r| {
+            let on_this = |r: &camerata_api_types::decisions::StandardRuling| {
                 r.is_active()
                     && r.repo == req.repo
                     && r.rule_id.eq_ignore_ascii_case(&req.rule_id)
                     && r.run_id == ctx.run_id
-            }) {
+            };
+            let in_force = pd.standards.iter().rev().find(|r| on_this(r));
+            if in_force.map(|r| &r.id) != req.seen_ruling.as_ref().filter(|s| !s.is_empty()) {
+                return match in_force {
+                    // The same word twice, an answer that was lost for example.
+                    Some(r) if r.choice == req.choice && r.reason == req.reason.trim() => {
+                        Ok(r.clone())
+                    }
+                    _ => Err(DecisionStoreError::RulingChanged),
+                };
+            }
+            for earlier in pd.standards.iter_mut().filter(|r| on_this(r)) {
                 earlier.revoked_at = Some(ctx.now.to_string());
             }
             let ruling = camerata_api_types::decisions::StandardRuling {
@@ -797,17 +939,24 @@ impl DecisionStore {
     }
 
     /// Write the records a draft migration produced and remember that it has run. Nothing is
-    /// written, and `Ok(false)` returned, when the project was migrated before.
+    /// written, and `None` returned, when the project was migrated before. Otherwise the keys
+    /// written: a row that was decided since the draft was saved keeps that decision (#1713).
     pub fn record_migration(
         &self,
         project_id: &str,
         records: Vec<Decision>,
         now: &str,
-    ) -> Result<bool, DecisionStoreError> {
+    ) -> Result<Option<Vec<String>>, DecisionStoreError> {
         self.mutate(project_id, |pd| {
             if pd.migrated_from_draft_at.is_some() {
-                return Ok(false);
+                return Ok(None);
             }
+            // The draft is older than whatever was decided on the row since: that stands.
+            let records: Vec<Decision> = records
+                .into_iter()
+                .filter(|r| latest_on_row(&pd.decisions, &r.key).is_none())
+                .collect();
+            let written = records.iter().map(|r| r.key.clone()).collect();
             pd.decisions.reserve(records.len());
             let first = top_level_count(&pd.decisions) + 1;
             for (i, mut record) in records.into_iter().enumerate() {
@@ -815,7 +964,7 @@ impl DecisionStore {
                 pd.decisions.push(record);
             }
             pd.migrated_from_draft_at = Some(now.to_string());
-            Ok(true)
+            Ok(Some(written))
         })
     }
 

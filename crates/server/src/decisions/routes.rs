@@ -18,10 +18,11 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 
 use super::{
-    disposition_state, translate_draft, Decision, DecisionCtx, DecisionError, DecisionRecorded,
-    DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition, MigrateDraftReq,
-    MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, Scope, MIGRATED_BY,
-    MIGRATED_DATED_BY, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
+    decision_changed_words, disposition_state, rows_now_words, translate_draft, ApplyKeptReq,
+    Decision, DecisionCtx, DecisionError, DecisionRecorded, DecisionState, DecisionStoreError,
+    DecisionsResp, DraftDisposition, KeptRow, MigrateDraftReq, MigrationOutcome, Moves,
+    NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope,
+    ALREADY_TAKEN_BACK_START, MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
 };
 use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
@@ -37,6 +38,93 @@ fn refusal(status: StatusCode, code: &str, message: impl Into<String>) -> Respon
             ok: false,
             code: code.to_string(),
             message: message.into(),
+            rows: Vec::new(),
+        }),
+    )
+        .into_response()
+}
+
+/// Give each row its place in the latest inspection, as the screens show it (a row the reviewer
+/// added has one too).
+fn placed(state: &AppState, id: &str, rows: &[RowNow]) -> Vec<RowNow> {
+    let review = state
+        .inspections
+        .named(id, None)
+        .and_then(|latest| crate::kept_review::review(state, id, &latest.id));
+    let findings = review
+        .iter()
+        .flat_map(|r| &r.reviewed().report().findings)
+        .filter(|f| rows.iter().any(|row| row.key == f.site_key))
+        .map(|f| (f.site_key.as_str(), format!("{}:{}", f.path, f.line)))
+        .collect::<BTreeMap<&str, String>>();
+    rows.iter()
+        .map(|row| RowNow {
+            place: findings.get(row.key.as_str()).cloned().unwrap_or_default(),
+            ..row.clone()
+        })
+        .collect()
+}
+
+/// The refusal for a write the store did not take, with the rows named where it was one row's
+/// own state that refused it.
+pub(crate) fn refusal_of(state: &AppState, id: &str, e: &DecisionStoreError) -> Response {
+    let with_rows = |rows: Vec<RowNow>, message: String| {
+        (
+            StatusCode::CONFLICT,
+            Json(DecisionError {
+                ok: false,
+                code: e.code().to_string(),
+                message,
+                rows,
+            }),
+        )
+            .into_response()
+    };
+    match e {
+        DecisionStoreError::DecisionChanged(rows) => {
+            let rows = placed(state, id, rows);
+            let message = decision_changed_words(&rows);
+            with_rows(rows, message)
+        }
+        DecisionStoreError::StaleChanged(rows) => with_rows(placed(state, id, rows), e.to_string()),
+        DecisionStoreError::AlreadyTakenBack(row) => {
+            let rows = placed(state, id, std::slice::from_ref(row));
+            let message = format!("{ALREADY_TAKEN_BACK_START}{}.", rows_now_words(&rows));
+            with_rows(rows, message)
+        }
+        _ => store_refusal(e),
+    }
+}
+
+/// The same for a group decision: the words say of the group what they say of a row, and hold
+/// the words the app closes its prompt and reads the group again on.
+fn group_refusal(state: &AppState, id: &str, what: &str, e: &DecisionStoreError) -> Response {
+    let (rows, about) = match e {
+        DecisionStoreError::DecisionChanged(rows) => {
+            let rows = placed(state, id, rows);
+            let about = decision_changed_words(&rows);
+            (rows, about)
+        }
+        DecisionStoreError::StaleChanged(rows) => {
+            let rows = placed(state, id, rows);
+            let places: Vec<&str> = rows.iter().map(|r| r.place.as_str()).take(5).collect();
+            let about = format!(
+                "An earlier decision that you did not see waits on {} of its rows: {}. Look \
+                 again and decide.",
+                rows.len(),
+                places.join(", ")
+            );
+            (rows, about)
+        }
+        _ => return store_refusal(e),
+    };
+    (
+        StatusCode::CONFLICT,
+        Json(DecisionError {
+            ok: false,
+            code: e.code().to_string(),
+            message: format!("This {what} {MEMBERS_CHANGED_FRAGMENT}. {about}"),
+            rows,
         }),
     )
         .into_response()
@@ -54,8 +142,13 @@ fn store_refusal(e: &DecisionStoreError) -> Response {
             StatusCode::NOT_FOUND
         }
         DecisionStoreError::EmptyNode(_)
+        | DecisionStoreError::DecidedMeanwhile
         | DecisionStoreError::AlreadyRevoked(_)
-        | DecisionStoreError::DecisionChanged
+        | DecisionStoreError::DecisionChanged(_)
+        | DecisionStoreError::StaleChanged(_)
+        | DecisionStoreError::RulingChanged
+        | DecisionStoreError::TakenBackBefore
+        | DecisionStoreError::AlreadyTakenBack(_)
         | DecisionStoreError::AckNeedsIgnored(_)
         | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
         DecisionStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -146,6 +239,75 @@ pub(crate) async fn post_decisions(
     }
 }
 
+/// Write one decision on one site of the latest inspection (`latest` by entry id): the one way a
+/// route does it, for a decision and a merge alike.
+///
+/// The request says what its screen showed on the row, and is refused when something else is there
+/// now (#1713): another decision, a stale decision it did not name (#798), or, for a decision made
+/// on an earlier inspection whose row moved, a decision on the row it became. The store asks all of
+/// it in the write itself. Here only the rows are linked, which no decision changes.
+#[allow(clippy::result_large_err)]
+pub(crate) fn write_site(
+    state: &AppState,
+    id: &str,
+    latest: &str,
+    req: &NewDecisionReq,
+) -> Result<DecisionRecorded, Response> {
+    let key = req.key.trim();
+    let when = now();
+    let run = req.run_id.trim();
+    let to = (!run.is_empty() && run != latest)
+        .then(|| became(state, id, latest, run, key))
+        .flatten();
+    let ctx = DecisionCtx {
+        run_id: latest,
+        engine_version: env!("CARGO_PKG_VERSION"),
+        now: &when,
+    };
+    let moved_onto = || Moves {
+        to: to.clone(),
+        ..crate::kept_review::moved_onto(state, id, latest, Some(key))
+    };
+    let written = linked_as_written(moved_onto, |moves| {
+        state.decisions.record_site_moved(id, req, Some(moves), ctx)
+    });
+    written
+        .map(|decision| DecisionRecorded {
+            replaced: usize::from(decision.replaces.is_some()),
+            decision,
+            inherited_count: 0,
+            kept: Vec::new(),
+        })
+        .map_err(|e| refusal_of(state, id, &e))
+}
+
+/// `write` with the rows linked as they are when it is made: linked again when a decision landed
+/// meanwhile on an inspection that was not. Each turn needs another such decision, so a few do.
+fn linked_as_written<T>(
+    link: impl Fn() -> Moves,
+    write: impl Fn(&Moves) -> Result<T, DecisionStoreError>,
+) -> Result<T, DecisionStoreError> {
+    for _ in 0..8 {
+        match write(&link()) {
+            Err(DecisionStoreError::DecidedMeanwhile) => {}
+            done => return done,
+        }
+    }
+    Err(DecisionStoreError::DecidedMeanwhile)
+}
+
+/// The row that the site `key` of the inspection `run` became in `latest`; `None` when it is there
+/// still, or gone.
+fn became(state: &AppState, id: &str, latest: &str, run: &str, key: &str) -> Option<String> {
+    let there = state.inspections.get(id, latest)?;
+    if there.report.findings.iter().any(|f| f.site_key == key) {
+        return None;
+    }
+    let (links, _) = super::stale::moved_between(state, id, latest, &[run.to_string()]);
+    let link = links.into_iter().find(|l| l.old_key == key)?;
+    Some(link.new_key)
+}
+
 async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     let Some(latest) = state.inspections.named(id, None) else {
         return no_inspection();
@@ -207,50 +369,26 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    let recorded = match &req.scope {
-        Scope::Site => {
-            // The stale decision waiting on a moved row of the latest run (#798), by the rule the
-            // screens read (#1012). A new decision on such a row replaces the stale one and says
-            // so in its record; it never retires it silently.
-            let pending =
-                crate::kept_review::stale_waiting_on(state, id, &latest.id, req.key.trim());
-            let sent = req
-                .replaces
-                .as_deref()
-                .map(str::trim)
-                .filter(|r| !r.is_empty());
-            // The screen named the stale decision it showed: it must still be the one waiting,
-            // or the reviewer decided against a screen that is out of date (fail closed).
-            if let Some(sent) = sent {
-                if pending.as_deref() != Some(sent) {
-                    return refusal(
-                        StatusCode::CONFLICT,
-                        REPLACES_CHANGED_CODE,
-                        REPLACES_CHANGED_MESSAGE,
-                    );
-                }
-            }
-            let with_link = NewDecisionReq {
-                replaces: pending,
-                ..req.clone()
-            };
-            state
-                .decisions
-                .record_site(id, &with_link, ctx)
-                .map(|decision| DecisionRecorded {
-                    replaced: usize::from(decision.replaces.is_some()),
-                    decision,
-                    inherited_count: 0,
-                })
-        }
+    let done = match &req.scope {
+        Scope::Site => match write_site(state, id, &latest.id, req) {
+            Ok(done) => done,
+            Err(refused) => return refused,
+        },
         Scope::Node(node_id) => {
+            // Sent again because the first answer was lost: the store has it, and what it did to
+            // the rows is no reason to refuse it.
+            if let Some(there) = state.decisions.node_written_before(id, node_id, req) {
+                return Json(recorded(state, id, there)).into_response();
+            }
+            if state.decisions.was_taken_back(id, req) {
+                return store_refusal(&DecisionStoreError::TakenBackBefore);
+            }
             // The reviewed report the screens show: the group's rows, its holds and the stale
             // decisions its rows replace are all read from it.
             let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
                 return no_inspection();
             };
             let reviewed = review.reviewed();
-            let stale = super::stale::pending_stale(review.standings());
             // The tree the screens show: the reviewed report's, which holds the rows the reviewer
             // added and the splits made. The sealed tree lacks both, so a place with an added
             // finding had no member to write (#1215).
@@ -384,7 +522,7 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 };
                 place.head(&closed_before) == key
             };
-            let hold_changed = members
+            let hold_changed: Vec<&String> = members
                 .iter()
                 .filter(|m| {
                     let key = m.as_str();
@@ -393,8 +531,19 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                         .expect("every member is in the seen list after the added check");
                     held != held_now.contains(key) && !(held && head_ruled_by_this_commit(key))
                 })
-                .count();
-            if hold_changed > 0 {
+                .collect();
+            if !hold_changed.is_empty() {
+                // A decision made elsewhere is what usually lets a row go. The person is told which
+                // row and what it is now, and not only that a hold changed.
+                let named = members
+                    .iter()
+                    .filter(|m| hold_changed.contains(m) || !req.except.contains(m));
+                let decided = super::seen::unseen_members(&active, named, req);
+                if !decided.is_empty() {
+                    let changed = DecisionStoreError::DecisionChanged(decided);
+                    return group_refusal(state, id, what, &changed);
+                }
+                let hold_changed = hold_changed.len();
                 return refusal(
                     StatusCode::CONFLICT,
                     "members_changed",
@@ -471,19 +620,29 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             {
                 return refused;
             }
-            state
-                .decisions
-                .record_node_replacing(id, node_id, &members, &kept_own, &stale, &with_held, ctx)
-                .map(|(decision, inherited_count, replaced)| DecisionRecorded {
-                    decision,
-                    inherited_count,
-                    replaced,
-                })
+            let moved_onto = || crate::kept_review::moved_onto(state, id, &latest.id, None);
+            let written = linked_as_written(moved_onto, |moves| {
+                state
+                    .decisions
+                    .record_node_replacing(id, node_id, &members, &kept_own, moves, &with_held, ctx)
+            });
+            match written {
+                Ok(done) => recorded(state, id, done),
+                Err(e) => return group_refusal(state, id, what, &e),
+            }
         }
     };
-    match recorded {
-        Ok(done) => (StatusCode::OK, Json(done)).into_response(),
-        Err(e) => store_refusal(&e),
+    (StatusCode::OK, Json(done)).into_response()
+}
+
+/// The answer to a group decision: what it wrote, and the rows it left alone with the decision
+/// each has.
+fn recorded(state: &AppState, id: &str, done: super::Written) -> DecisionRecorded {
+    DecisionRecorded {
+        kept: state.decisions.kept_rows(id, &done.node),
+        decision: done.node,
+        inherited_count: done.written,
+        replaced: done.replaced,
     }
 }
 
@@ -671,25 +830,28 @@ fn migrate(state: &AppState, id: &str, req: &MigrateDraftReq) -> Response {
         .chain(translation.unmatched.iter())
         .filter_map(|(key, d)| record(key, d))
         .collect();
-    let migrated = records.len();
     match state.decisions.record_migration(id, records, &when) {
         // Saved: only now is it safe to blank the draft.
-        Ok(true) => {
+        Ok(Some(written)) => {
             blank_draft_dispositions(state, id);
             Json(MigrationOutcome {
                 already_migrated: false,
-                migrated,
+                migrated: written.len(),
                 unmatched: translation
                     .unmatched
                     .iter()
                     .map(|(k, _)| k.clone())
                     .collect(),
                 skipped: translation.skipped,
-                dispositions: translation.matched.into_iter().collect(),
+                dispositions: translation
+                    .matched
+                    .into_iter()
+                    .filter(|(key, _)| written.contains(key))
+                    .collect(),
             })
             .into_response()
         }
-        Ok(false) => Json(MigrationOutcome {
+        Ok(None) => Json(MigrationOutcome {
             already_migrated: true,
             migrated: 0,
             unmatched: Vec::new(),
@@ -733,7 +895,7 @@ pub(crate) async fn revoke_decision(
         return corrupt_response();
     }
     // The body is optional: `{}` or nothing at all both mean "revoke".
-    let _req: RevokeReq = if body.is_empty() {
+    let req: RevokeReq = if body.is_empty() {
         RevokeReq::default()
     } else {
         match serde_json::from_slice(&body) {
@@ -742,22 +904,19 @@ pub(crate) async fn revoke_decision(
         }
     };
     let when = now();
-    match state.decisions.revoke(&id, &decision_id, &when) {
+    let done = match req.whole_row {
+        true => state.decisions.revoke_row(&id, &decision_id, &when),
+        false => state.decisions.revoke(&id, &decision_id, &when),
+    };
+    match done {
         Ok(revoked) => Json(RevokeResp {
+            decided_since: placed(&state, &id, &state.decisions.decided_since(&id, &revoked)),
             revoked,
             revoked_at: when,
         })
         .into_response(),
-        Err(e) => store_refusal(&e),
+        Err(e) => refusal_of(&state, &id, &e),
     }
-}
-
-/// The optional body of apply-to-kept: the per-repository Fix whose rows the action is for. It is
-/// required when the decision was made on a Fix before the split by repository (#612).
-#[derive(Debug, Default, serde::Deserialize)]
-pub(crate) struct ApplyKeptReq {
-    #[serde(default)]
-    pub fix: Option<String>,
 }
 
 /// `POST /api/projects/:id/decisions/:decision_id/apply-to-kept`: the explicit action a group
@@ -770,6 +929,7 @@ pub(crate) async fn apply_to_kept(
     Query(q): Query<InspectionQuery>,
     body: Option<Json<ApplyKeptReq>>,
 ) -> Response {
+    let req = body.map(|Json(b)| b).unwrap_or_default();
     if state.projects.get(&id).is_none() {
         return no_project();
     }
@@ -779,6 +939,16 @@ pub(crate) async fn apply_to_kept(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
+    // The rows the offer named and the decision each had then (#1713). Without them nobody can
+    // say whether the reviewer saw what the action would replace.
+    let Some(seen) = req.seen.as_deref() else {
+        return refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "rows_not_sent",
+            "This did not say which rows the screen showed with their own decisions, so nothing \
+             was changed. Look again and decide.",
+        );
+    };
     let Some(latest) = state.inspections.latest(&id) else {
         return no_inspection();
     };
@@ -835,7 +1005,7 @@ pub(crate) async fn apply_to_kept(
     // repository is split on load, so both routes answer "was this Fix split" the same way.
     if let Some(tree) = reviewed.report().tree.as_ref() {
         if tree.is_split_origin(&node_id) {
-            let fix = body.and_then(|Json(b)| b.fix).unwrap_or_default();
+            let fix = req.fix.clone().unwrap_or_default();
             let bare = fix
                 .strip_prefix(crate::review_tree::FIX_PREFIX)
                 .unwrap_or(&fix);
@@ -856,7 +1026,11 @@ pub(crate) async fn apply_to_kept(
             allowed.retain(|k| own.contains(k.as_str()));
         }
     }
-    let when = now();
+    if let Some(refused) = raised_since_shown(reviewed, seen, &allowed) {
+        return refused;
+    }
+    // One that waited was decided when the reviewer asked for it, not when it arrived.
+    let when = super::stamp_time(&req.decided_at, &now());
     let ctx = DecisionCtx {
         run_id: &latest.id,
         engine_version: env!("CARGO_PKG_VERSION"),
@@ -864,17 +1038,62 @@ pub(crate) async fn apply_to_kept(
     };
     match state
         .decisions
-        .apply_to_kept(&id, &decision_id, &allowed, ctx)
+        .apply_to_kept(&id, &decision_id, &allowed, seen, ctx)
     {
         Ok((decision, inherited_count)) => Json(DecisionRecorded {
+            kept: state.decisions.kept_rows(&id, &decision),
             decision,
             inherited_count,
             // Each row the apply wrote replaces the row's own record.
             replaced: inherited_count,
         })
         .into_response(),
-        Err(e) => store_refusal(&e),
+        Err(e) => refusal_of(&state, &id, &e),
     }
+}
+
+/// The refusal of an apply over a row that is critical or high now and was less severe on the screen
+/// the reviewer pressed it on ([`KeptRow::severity`]). A group decision is refused there too, because
+/// it names the holds. `allowed` are the rows the apply would change.
+fn raised_since_shown(
+    reviewed: &crate::report_export::ReviewedReport,
+    seen: &[KeptRow],
+    allowed: &std::collections::HashSet<String>,
+) -> Option<Response> {
+    use crate::severity_bounds::settle::{is_major, rank_of};
+    const NAMED: usize = 5;
+    let shown: BTreeMap<&str, &str> = seen
+        .iter()
+        .filter(|s| !s.severity.trim().is_empty() && allowed.contains(&s.key))
+        .map(|s| (s.key.as_str(), s.severity.trim()))
+        .collect();
+    let raised: Vec<String> = reviewed
+        .report()
+        .findings
+        .iter()
+        .filter_map(|f| {
+            let was = *shown.get(f.site_key.as_str())?;
+            let now = f.severity.as_str();
+            (is_major(now) && rank_of(now) < rank_of(was))
+                .then(|| format!("{}:{} is {now} now and was {was}", f.path, f.line))
+        })
+        .collect();
+    if raised.is_empty() {
+        return None;
+    }
+    let more = match raised.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    let named = raised[..raised.len().min(NAMED)].join(", ");
+    Some(refusal(
+        StatusCode::CONFLICT,
+        "members_changed",
+        format!(
+            "How severe a row is {MEMBERS_CHANGED_FRAGMENT}: {named}{more}. Nothing was changed. \
+             Look again and decide."
+        ),
+    ))
 }
 
 /// `POST /api/projects/:id/decisions/:decision_id/needed-me`: set the "Needed me" flag on one

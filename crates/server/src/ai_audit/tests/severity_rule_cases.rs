@@ -976,6 +976,56 @@ fn severity_ceiling_open_redirect_does_not_demote_unauthenticated_exposure() {
     );
 }
 
+/// The owner's decision of December 27, 2026: a rule of the library rates its redirect itself, so the
+/// ceiling neither lowers nor lifts its finding. An id that a model made up has no rule behind it.
+#[test]
+fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
+    for text in [OPEN_REDIRECT_TEXT, CHAINED_REDIRECT_TEXT] {
+        for severity in ["critical", "high", "medium", "low"] {
+            for rule in [
+                "SEC-NO-OPEN-REDIRECT-1",
+                "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
+            ] {
+                let out = apply_severity_ceiling_rule(finding_with_detail(rule, severity, text));
+                assert_eq!(out.severity, severity, "{rule}");
+                assert!(out.calibration_rationale.is_none(), "{rule}: {out:?}");
+            }
+            let made_up = finding_with_detail("SEC-MADE-UP-REDIRECT-1", severity, text);
+            let out = apply_severity_ceiling_rule(made_up);
+            let is_chained = text == CHAINED_REDIRECT_TEXT;
+            assert_eq!(out.severity, if is_chained { "high" } else { "medium" });
+        }
+    }
+}
+
+/// A finding that names a second, worse effect beside the redirect keeps its severity. The ceiling
+/// may still lift one that is rated below a mere redirect.
+#[test]
+fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
+    for effect in [
+        "A `javascript:` value makes it cross-site scripting as well.",
+        "A `javascript:` address passes too and runs in the page.",
+        "`javascript:alert(1)` passes too and runs in the page.",
+        "A link with `javascript:fetch('/me')` passes too.",
+        "JavaScript:location=1 passes too.",
+        "The same parameter reaches the query, which is an SQL injection.",
+        "The target can also hold code, so the page executes JavaScript of a stranger.",
+    ] {
+        for text in [OPEN_REDIRECT_TEXT, CHAINED_REDIRECT_TEXT] {
+            let text = format!("{text} {effect}");
+            for (rated, expect) in [("critical", "critical"), ("low", "medium")] {
+                let f = finding_with_detail("AI-REDIRECT-AND-MORE-1", rated, &text);
+                let out = apply_severity_ceiling_rule(f);
+                let expect = match rated {
+                    "low" if text.starts_with(CHAINED_REDIRECT_TEXT) => "high",
+                    _ => expect,
+                };
+                assert_eq!(out.severity, expect, "{text}");
+            }
+        }
+    }
+}
+
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
 /// inflation failure) must cap at High, not stay Critical.
 #[test]

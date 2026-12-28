@@ -555,6 +555,16 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     running.set(None);
                     return;
                 }
+                // A decision that was taken back while it waited may have arrived since the last
+                // read: only a read finds it, and it is taken back before the package is made.
+                desk.read(&Default::default()).await;
+                if desk.queue.availability() != camerata_ui_core::decisions::Availability::Live {
+                    let why = camerata_ui_core::export_panel::DECISIONS_NOT_READ;
+                    export_refusal.set(Some(why.to_string()));
+                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                    running.set(None);
+                    return;
+                }
                 desk.store_once().await;
                 unsynced = desk.queue.unsynced(&decided());
                 saved = !writes.any(&pid);

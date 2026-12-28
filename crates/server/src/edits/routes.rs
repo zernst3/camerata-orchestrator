@@ -28,7 +28,7 @@ use camerata_api_types::edits::{
 use camerata_api_types::review_view::{ClientTextsRecorded, ClientTextsReq};
 
 use super::{added_finding_from_request, EditCtx, EditDraft, EditStoreError, DEFAULT_EDITOR};
-use crate::decisions::{restored_keys_of, DecisionCtx, DecisionStoreError};
+use crate::decisions::restored_keys_of;
 use crate::inspections::InspectionEntry;
 use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::report_export::overlay::current_value;
@@ -63,28 +63,6 @@ fn store_refusal(e: &EditStoreError) -> Response {
         EditStoreError::AlreadyDiscarded(_) => StatusCode::CONFLICT,
         EditStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,
         EditStoreError::Corrupt => StatusCode::SERVICE_UNAVAILABLE,
-    };
-    refusal(status, e.code(), e.to_string())
-}
-
-fn decision_refusal(e: &DecisionStoreError) -> Response {
-    let status = match e {
-        DecisionStoreError::ReasonRequired(_)
-        | DecisionStoreError::KeyRequired
-        | DecisionStoreError::MergeTargetInvalid
-        | DecisionStoreError::NodeMerge
-        | DecisionStoreError::AckNeedsWho
-        | DecisionStoreError::NeededMeNeedsSite(_) => StatusCode::UNPROCESSABLE_ENTITY,
-        DecisionStoreError::UnknownNode(_) | DecisionStoreError::NotFound(_) => {
-            StatusCode::NOT_FOUND
-        }
-        DecisionStoreError::EmptyNode(_)
-        | DecisionStoreError::AlreadyRevoked(_)
-        | DecisionStoreError::DecisionChanged
-        | DecisionStoreError::AckNeedsIgnored(_)
-        | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
-        DecisionStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        DecisionStoreError::Corrupt => StatusCode::SERVICE_UNAVAILABLE,
     };
     refusal(status, e.code(), e.to_string())
 }
@@ -788,15 +766,12 @@ pub(crate) async fn post_merge(
             );
         }
     }
-    // A merge on a moved row with a stale decision waiting replaces it and says so in its
-    // record, as a decision through `/decisions` does (#798).
-    let replaces = crate::decisions::stale::pending_stale(review.standings())
-        .get(req.key.trim())
-        .cloned();
+    // A merge is a decision on the row that is merged away, so it is written as every other one
+    // is: over what its sender saw there, naming the stale decision it replaces (#798, #1713).
     let decision = NewDecisionReq {
-        seen_decision: None,
+        seen_decision: req.seen_decision.clone(),
         seen_members: None,
-        replaces,
+        replaces: req.replaces.clone(),
         ruling_scope: None,
         scope: Scope::Site,
         key: req.key.clone(),
@@ -811,20 +786,11 @@ pub(crate) async fn post_merge(
         sample_verdict: None,
         except: Vec::new(),
         run_id: String::new(),
-        decided_at: String::new(),
+        decided_at: req.decided_at.clone(),
     };
-    let when = now();
-    match state.decisions.record_site(
-        &id,
-        &decision,
-        DecisionCtx {
-            run_id: &latest.id,
-            engine_version: env!("CARGO_PKG_VERSION"),
-            now: &when,
-        },
-    ) {
-        Ok(decision) => (StatusCode::OK, Json(decision)).into_response(),
-        Err(e) => decision_refusal(&e),
+    match crate::decisions::routes::write_site(&state, &id, &latest.id, &decision) {
+        Ok(done) => (StatusCode::OK, Json(done.decision)).into_response(),
+        Err(refused) => refused,
     }
 }
 
@@ -867,7 +833,7 @@ pub(crate) async fn client_ack(
             also_acknowledged,
         })
         .into_response(),
-        Err(e) => decision_refusal(&e),
+        Err(e) => crate::decisions::routes::refusal_of(&state, &id, &e),
     }
 }
 

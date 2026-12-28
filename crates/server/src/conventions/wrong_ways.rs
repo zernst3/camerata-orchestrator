@@ -175,12 +175,14 @@ pub(crate) fn row_for_the_app(
         return Some(row);
     };
     let is_told = |p: &CensusPlace| citing.iter().any(|r| reports_place(c, o, p, r));
-    let told = o.places.iter().filter(|p| is_told(p)).count();
-    let told_beyond_the_list = citing
+    // A problem beyond the list tells of a counted place that isn't listed, never of a listed one.
+    let told_beyond_the_list: HashSet<(&str, usize)> = citing
         .iter()
         .filter(|r| tells_of(c, r, o) && !o.places.iter().any(|p| reports_place(c, o, p, r)))
-        .count();
-    if o.count.unwrap_or(o.places.len()) <= told + told_beyond_the_list {
+        .map(|r| (plain_path(&r.path), r.line))
+        .collect();
+    let places_known = o.places.len() + told_beyond_the_list.len();
+    if o.places.iter().all(is_told) && o.count.unwrap_or(o.places.len()) <= places_known {
         return None;
     }
     if let Some(p) = o.places.iter().find(|p| p.checked && !is_told(p)) {

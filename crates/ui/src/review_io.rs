@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use crate::app_folder::AppFolder;
 use camerata_api_types::decisions::{
-    Decision, DecisionError, DecisionRecorded, DecisionState, NeededMeReq, NewDecisionReq,
+    Decision, DecisionError, DecisionRecorded, DecisionState, KeptRow, NeededMeReq, NewDecisionReq,
     RevokeResp,
 };
 use camerata_api_types::edits::{
@@ -39,7 +39,7 @@ use serde::Serialize;
 use crate::review_source::{ReviewSource, ReviewSourceError, SourceFuture, SourceWindow};
 
 mod waiting;
-pub use waiting::WaitingDecisions;
+pub use waiting::{now, WaitingDecisions};
 
 // ── The write side ────────────────────────────────────────────────────────────────────────
 
@@ -50,6 +50,11 @@ pub trait ReviewWrites {
     fn post_decision(&self, req: NewDecisionReq) -> SourceFuture<'_, DecisionRecorded>;
     /// `POST /api/projects/:id/decisions/:id/revoke`: the undo bar's button.
     fn revoke_decision<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp>;
+    /// The same for everything on the row of the decision, in one write: the row is Unresolved
+    /// after it. Refused when the decision is not the one in force there any more.
+    fn revoke_row<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
+        self.revoke_decision(decision_id)
+    }
     /// `POST /api/projects/:id/edits`: a field of a site, or a node's summary.
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded>;
 
@@ -78,8 +83,13 @@ pub trait ReviewWrites {
         unsupported("adding a finding")
     }
     /// `POST /api/projects/:id/decisions/:id/apply-to-kept`: apply a group decision to the rows
-    /// that kept their own decision. The explicit action; nothing else changes such a row.
-    fn apply_to_kept<'a>(&'a self, _decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
+    /// that kept their own decision. The explicit action; nothing else changes such a row. `seen`
+    /// is what the reviewer saw on each of them. Answers how many rows it changed.
+    fn apply_to_kept<'a>(
+        &'a self,
+        _decision_id: &'a str,
+        _seen: Vec<KeptRow>,
+    ) -> SourceFuture<'a, usize> {
         unsupported("applying a group decision to rows with their own decision")
     }
     /// `POST /api/projects/:id/decisions/:id/client-ack`: the client accepted an Ignored row.
@@ -359,10 +369,14 @@ pub fn refusal_message(status: u16, body: &[u8]) -> String {
     if code.as_deref() == Some("fix_was_split") {
         return FIX_WAS_SPLIT_MESSAGE.to_string();
     }
-    // The row's stale decision changed since it was read (#798): the lanes know these words and
-    // read the row again, so they are the shared ones whatever the body says.
+    // The row's stale decision changed since it was read (#798): the server's words when they name
+    // the rows and the lanes know them, since they read the rows again on them.
     if code.as_deref() == Some(camerata_api_types::decisions::REPLACES_CHANGED_CODE) {
-        return camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE.to_string();
+        let known = |m: &String| camerata_ui_core::edits::replaces::read_again_after(m);
+        let shared = camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE;
+        return said_reason(body)
+            .filter(known)
+            .unwrap_or_else(|| shared.to_string());
     }
     if let Ok(e) = serde_json::from_slice::<ReviewViewError>(body) {
         return e.message;
@@ -512,7 +526,11 @@ impl ReviewWrites for HttpReviewSource {
     }
 
     fn revoke_decision<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
-        Box::pin(self.take_back(decision_id))
+        Box::pin(self.take_back(decision_id, false))
+    }
+
+    fn revoke_row<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
+        Box::pin(self.take_back(decision_id, true))
     }
 
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded> {
@@ -523,14 +541,12 @@ impl ReviewWrites for HttpReviewSource {
         Box::pin(async move { self.post_json("client-texts", &req).await })
     }
 
-    fn apply_to_kept<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
-        Box::pin(async move {
-            self.post_json(
-                &format!("decisions/{decision_id}/apply-to-kept"),
-                &serde_json::json!({}),
-            )
-            .await
-        })
+    fn apply_to_kept<'a>(
+        &'a self,
+        decision_id: &'a str,
+        seen: Vec<KeptRow>,
+    ) -> SourceFuture<'a, usize> {
+        Box::pin(self.apply(decision_id, seen))
     }
 
     fn discard_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
@@ -651,6 +667,8 @@ pub(crate) fn step_models_outcome(reply: &serde_json::Value) -> Result<(), Revie
 pub enum Written {
     Decision(NewDecisionReq),
     Revoke(String),
+    /// Everything on the row of the decision, taken back in one write.
+    RevokeRow(String),
     Edit(NewEditReq),
     /// A budget preview (writes nothing on the server).
     PreviewBudget(EscalationBudgetReq),
@@ -671,7 +689,7 @@ pub enum Written {
     /// The Needed me flag, as (decision id, value).
     NeededMe(String, bool),
     /// The group decision with this id was applied to the rows that kept their own decision.
-    ApplyToKept(String),
+    ApplyToKept(String, Vec<KeptRow>),
 }
 
 /// A write side that records what it is given and answers with a made-up record. For tests and
@@ -737,6 +755,26 @@ impl RecordingWrites {
             })
     }
 
+    fn taken_back(
+        &self,
+        decision_id: &str,
+        as_written: fn(String) -> Written,
+    ) -> SourceFuture<'_, RevokeResp> {
+        let id = decision_id.to_string();
+        let result = match self.refused() {
+            Some(e) => Err(e),
+            None => {
+                self.log.borrow_mut().push(as_written(id.clone()));
+                Ok(RevokeResp {
+                    revoked: vec![id],
+                    revoked_at: "2026-11-04T09:00:05Z".to_string(),
+                    decided_since: Vec::new(),
+                })
+            }
+        };
+        self.in_time(result)
+    }
+
     fn next_id(&self) -> String {
         format!("dec-{:06}", self.log.borrow().len() + 1)
     }
@@ -780,64 +818,37 @@ impl ReviewWrites for RecordingWrites {
                     replaced,
                     decision,
                     inherited_count: 0,
+                    kept: Vec::new(),
                 })
             }
         };
         self.in_time(result)
     }
 
-    fn apply_to_kept<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {
+    fn apply_to_kept<'a>(
+        &'a self,
+        decision_id: &'a str,
+        seen: Vec<KeptRow>,
+    ) -> SourceFuture<'a, usize> {
         let result = match self.refused() {
             Some(e) => Err(e),
             None => {
                 let applied = std::mem::take(&mut *self.kept_own.borrow_mut());
                 self.log
                     .borrow_mut()
-                    .push(Written::ApplyToKept(decision_id.to_string()));
-                Ok(DecisionRecorded {
-                    replaced: 0,
-                    decision: Decision {
-                        ruling_scope: None,
-                        id: decision_id.to_string(),
-                        key: "node".to_string(),
-                        state: DecisionState::Confirmed,
-                        reason: "r".to_string(),
-                        scope: camerata_api_types::decisions::Scope::Node("node".to_string()),
-                        applies_to: applied.clone(),
-                        except: Vec::new(),
-                        inherited_from: None,
-                        decided_by: "reviewer".to_string(),
-                        decided_at: "2026-11-04T09:00:00Z".to_string(),
-                        run_id: "insp-1".to_string(),
-                        engine_version: "0.0.0-test".to_string(),
-                        needed_me: None,
-                        sample_verdict: None,
-                        confirmed_by_client: None,
-                        kept_own: Vec::new(),
-                        replaces: None,
-                        revoked_at: None,
-                    },
-                    inherited_count: applied.len(),
-                })
+                    .push(Written::ApplyToKept(decision_id.to_string(), seen));
+                Ok(applied.len())
             }
         };
         self.in_time(result)
     }
 
     fn revoke_decision<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
-        let result = match self.refused() {
-            Some(e) => Err(e),
-            None => {
-                self.log
-                    .borrow_mut()
-                    .push(Written::Revoke(decision_id.to_string()));
-                Ok(RevokeResp {
-                    revoked: vec![decision_id.to_string()],
-                    revoked_at: "2026-11-04T09:00:05Z".to_string(),
-                })
-            }
-        };
-        self.in_time(result)
+        self.taken_back(decision_id, Written::Revoke)
+    }
+
+    fn revoke_row<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
+        self.taken_back(decision_id, Written::RevokeRow)
     }
 
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded> {

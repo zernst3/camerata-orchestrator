@@ -1830,19 +1830,29 @@ table. A tick in one list is never used by the actions of another. A decision th
 way is stored all the same, its Undo bar is there when you are back and an open reason prompt keeps
 what you typed. After the key `1` the arrow keys work in the table at once.
 
-**When the server does not answer.** A decision on one row is kept and sent again every few seconds.
-Until it is stored the row says "not stored yet" and a line over the table says that your last
-decisions wait. The numbers of the progress line count what is stored. You can take a waiting
-decision back or change it. If the row was decided in another window meanwhile, the newer decision
-stands and a message names the row. A decision on a group is not kept this way: its prompt stays
-open with your reason and says that it is not known whether it was stored. The table is read again
-as soon as the server answers, so look at the group before you press Commit again. The same is said
-when nobody answered a text of a group, an Undo of a group, **Take the group decision back** or
-**Apply to them too**. Camerata gives the server a minute to answer before it says so.
-When the server refuses a decision that waited, the row says "not stored" with the reason. Camerata
-does not send that one again by itself: decide the row again to send it again. When the server
-refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
+**When the server does not answer.** Your decision is kept and sent again every few seconds, whether
+it is on a row, a group or a Fix, a merge, a row put back, an Undo or **Apply to them too**. Until it
+is stored each row says "not stored yet" and a line over the table says that your last decisions
+wait. Keep the app open until then: what waits is also kept in your saved review, but that can only be
+written while the server answers. The numbers of the progress line count what is stored. You can take a waiting decision back or change it. Camerata gives the server a minute
+to answer before it says so. Only a text of a group is not kept this way: its prompt stays open and
+says that it is not known whether it was stored, so look at the group before you press Commit again.
+When the server refuses a decision that waited, a line over the table says so with the reason, and a
+row decided alone says "not stored". Camerata does not send that one again by itself, and an export
+waits for it. The button on the line, for example **Take back Confirmed on 12 rows**, takes it back:
+the rows show what is stored, you can decide them again, and a message says what was taken back. You
+can also decide a row again to send it again. When a group decision was taken back while its **Apply
+to them too** still waited, nothing is applied. The page says so, and the rows keep the decisions
+they had. When the server refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
 export.
+
+**When a row was decided in another window.** Camerata never puts a decision over one you have not
+seen. If a row was decided, or its decision was taken back, in another window after you looked, that
+stands and yours is not recorded. This goes for a row, a group, a Fix, a merge, an Undo, **Move to
+Unresolved**, **Apply to them too** and a choice in Rule options. The message names the rows and says
+what they are now, and the table shows them. If you do not agree, decide again. **Apply to them too**
+is also refused when a row became high or critical after you looked: the message names the row and how
+severe it was.
 
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
@@ -1850,7 +1860,8 @@ asked where to save the package when it is ready. If it is refused, a message sa
 stand under the export button of that inspection when you come back. A new inspection starts with an
 empty export panel; open the earlier one to read what was said of it.
 
-**An export waits for your decisions.** If you press an export while a decision, an Undo, a text, an
+**An export waits for your decisions.** It first reads the stored decisions again. If they cannot be
+read, nothing is exported and the page says so. If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
 five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
 still being saved." A group decision or a text without an answer counts as being saved until the
@@ -2566,7 +2577,12 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    reviewed. It is started again by itself, once, in a fresh room, unless you stopped the run or the
    spend limit is reached. Nothing of the first attempt is used, its cost counts, and the run's
    record says that it was discarded and why. If the second attempt does the same, the piece is a
-   failed part.
+   failed part. On every backend, a piece whose list of problems cannot be read, not even after the
+   agent was asked once to write it again, is started again the same way, and so is the look at the
+   joints between the pieces. A piece gets one such second attempt altogether, so what it can cost
+   has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
+   piece is a failed part. The report then keeps the problems of the attempt that named more of them,
+   or of the first when both named as many, and says how many the other one had named.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -2767,7 +2783,17 @@ only for the known escalation and outlier reason names; (2) a **lone rule group*
 rule groups still need members. Already read: JSON inside a code fence or prose; when several objects
 appear the last whole one counts (a valid object followed by a malformed correction is refused, never
 read as the stale first one); an escalation with no rank keeps the engine's order. A reply that is
-still not usable after the re-ask is a failed part, with a reason that says where the JSON broke.
+still not usable after the last try is a failed part, with a reason that says where the JSON broke.
+
+A reply that is not in the right form is asked for again, at most twice. From the second reply on, a rule
+group or an outlier that cannot be read is left out and the rest counts; the rule then carries a flag such
+as "The group review of this rule could be read only in part: 3 places stay as they were grouped before".
+When remarks about single places were lost, the flag names up to five of the places and counts the
+others, so you can look at them yourself. A business or technical reason that cannot be read is left out
+in the same way, and its rule group stays.
+An escalation or a disagreement is never left out: when one cannot be read, or stands in the wrong list,
+the whole reply is refused, and after the last try the rule is a part that failed and the inspection is
+incomplete.
 
 ### The stage models (the settings of the table)
 
@@ -6566,8 +6592,12 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
 | "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. The row says "not stored yet" until then. | Keep the app open until the line leaves. |
 | "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
+| "The stored decisions could not be read just now..." | You pressed an export and the server did not answer when Camerata read your decisions. Nothing was exported. | Export again in a moment. |
+| "How severe a row is changed since you opened it: ..." | You pressed **Apply to them too** on a row that became high or critical after you looked. Nothing was changed. | Look at the row and decide it by itself. |
 | "A decision is still being saved. Nothing was exported..." | You pressed an export while a decision of yours was on its way to the server. | Look in the Queue that the decision is there, then export again. |
 | "not stored" on a row, with "The server refused it" beside the table | The server took no decision on this row, for the reason it gives. It is in no export. | Solve the reason, then decide the row again. |
+| "Your decision Ignored on 12 rows was not stored: ... Take it back here to decide the rows again." | The server took no decision on this group, for the reason it gives, for example because the group is not in the latest inspection. An export waits for it. | Press the button on the line, then decide the rows again. |
+| "This decision was taken back before, so it was not recorded again." | The same decision arrived a second time, after it was taken back. | Decide again if you want it. |
 | "The undo was refused: ... The earlier decision still stands, also in an export." | The server did not take your decision back, for the reason it gives. | Solve the reason, then use **Move to Unresolved** or **Take the group decision back**. |
 | "This group is still being saved as..." | You made another decision or changed a text on a group before its last one was saved. The second one was not sent. | Wait a moment and do it again. |
 | "This inspection has no findings to review." | The inspection is there and found nothing. | Nothing to do. |
