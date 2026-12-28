@@ -1101,7 +1101,9 @@ pub(in crate::cockpit) async fn audit_job_start(
         .post(format!("{}/api/onboard/audit/start", crate::bff_base()))
         .query(&[("project_id", project)])
         .json(&body);
-    let resp = start_sent(folder, request, "Start inspection").await?;
+    // The panel with **Start inspection** closes at the press, and the first button opens it again.
+    let buttons = ["Inspect code against selected rules", "Start inspection"];
+    let resp = start_sent(folder, request, &buttons).await?;
     let answer: serde_json::Value = resp.json().await.unwrap_or_default();
     match answer["job_id"].as_str() {
         Some(id) => Ok(id.to_string()),
@@ -1197,7 +1199,7 @@ pub(in crate::cockpit) async fn resume_start_at(
     button: &str,
 ) -> Result<String, NotStarted> {
     let request = reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit));
-    let resp = start_sent(folder, request, button).await?;
+    let resp = start_sent(folder, request, &[button]).await?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {

@@ -466,8 +466,9 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   When the project's inspection is complete, Continue opens the page at the review table.
   Start over throws away the unfinished draft: the rules you ticked, the option you chose for a rule,
   your own rules that are not saved yet (a rule of your own is saved when you complete the
-  onboarding), the time the review timer counted and the decisions that could not be saved yet. Saved
-  inspections and saved decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  onboarding) and the time the review timer counted. Saved inspections and your decisions stay, also a
+  decision that the server refused or did not answer. The exception is one that could not be saved before
+  Camerata was last closed: only the draft has it, so continue first to keep it. The button stands apart from the other one and asks once more (**Confirm:
   clear and start over**). While an inspection runs the dialog is called **An inspection is running**
   and still names an earlier one that can be opened. It is called **This project has an inspection**
   when one can be opened, and **Onboarding in progress** otherwise.
@@ -1643,7 +1644,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
    visible while the inspection is running; the operator does not have to wait for a stall to stop
-   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. When
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. If
+   every step was done by then and nothing is missing, it ends as a finished inspection instead. When
    it could not be stopped, the reason is beside the button and the inspection goes on: press it again.
    When it had just ended as you pressed, its result is kept and shown. What a stopped inspection found
    never replaces an earlier finished inspection: the finished one stays the latest and the stopped one is
@@ -1661,7 +1663,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    inspection with its **Stop inspection**. Another project can be inspected at the same time. The check of a
    unit's fixes (**Rescan changes for** a repository) counts as an inspection too and has its own **Stop
    inspection** in the unit. When the app's server does not answer a start for 10 minutes, the screen says
-   so, names the button to press again, and that button is on again.
+   so and names what to press again. For a first start that is **Inspect code against selected rules** and
+   then **Start inspection**.
 
    **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
    take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its

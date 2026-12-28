@@ -378,7 +378,7 @@ async fn a_project_with_an_inspection_says_so_and_start_over_asks_once_more() {
     for part in [
         "the rules you ticked",
         "your own rules that are not saved yet",
-        "saved inspections and your saved decisions stay",
+        "saved inspections and your decisions stay",
     ] {
         assert!(dialog.contains(part), "{part}: {dialog}");
     }

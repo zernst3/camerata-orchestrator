@@ -77,11 +77,14 @@ pub struct DraftDialog {
     pub stand: &'static str,
 }
 
-/// What **Start over** throws away and what it does not touch, in the dialog.
+/// What **Start over** throws away and what it does not touch, in the dialog. A decision that waits
+/// for the server outlives it in the open app. After a restart only the draft has it, until the
+/// results are opened.
 pub const START_OVER: &str = "Continue where you left off, or start over. Starting over removes \
-    the rules you ticked, the option you chose for a rule, your own rules that are not saved yet, \
-    the time the review timer counted and the decisions that could not be saved yet. Your saved \
-    inspections and your saved decisions stay.";
+    the rules you ticked, the option you chose for a rule, your own rules that are not saved yet \
+    and the time the review timer counted. Your saved inspections and your decisions stay, with one \
+    exception: a decision that could not be saved before Camerata was last closed is only in this \
+    draft. To keep it, continue first.";
 
 impl DraftDialog {
     /// The dialog for a project with these inspections (`None`: they could not be read). A running
@@ -192,11 +195,13 @@ mod tests {
             "option you chose for a rule",
             "own rules that are not saved yet",
             "review timer",
-            "decisions that could not be saved yet",
-            "saved inspections and your saved decisions stay",
+            "saved inspections and your decisions stay",
+            "could not be saved before Camerata was last closed",
         ] {
             assert!(START_OVER.contains(part), "{part}: {START_OVER}");
         }
+        // One that the server refused in the open app is kept.
+        assert!(!START_OVER.contains("decisions that could not be saved yet"));
         assert!(!START_OVER.contains('\u{2014}') && !START_OVER.contains("  "));
     }
 }

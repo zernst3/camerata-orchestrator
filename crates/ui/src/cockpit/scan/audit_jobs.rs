@@ -85,21 +85,24 @@ impl AuditJob {
 /// this long hangs.
 pub(crate) const START_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// What the screen says once [`START_ANSWER_LIMIT`] is over. `button` is the one that was pressed.
-fn start_not_answered(button: &str) -> String {
+/// What the screen says once [`START_ANSWER_LIMIT`] is over. `buttons` are the ones to press for the
+/// same start.
+fn start_not_answered(buttons: &[&str]) -> String {
+    let buttons = buttons.join("\" and then \"");
     format!(
         "the app's server did not answer for 10 minutes, so Camerata stopped waiting. Press \
-         \"{button}\" again: if the inspection did start, it is shown then and no second one is \
+         \"{buttons}\" again: if the inspection did start, it is shown then and no second one is \
          started."
     )
 }
 
-/// Send `request`, the start of an inspection by `button`. Start is off until this has its answer, so it never
-/// waits longer than [`START_ANSWER_LIMIT`].
+/// Send `request`, the start of an inspection by `buttons`: the one that was pressed, after the one
+/// that has to bring it back on the screen. Start is off until this has its answer, so it never waits
+/// longer than [`START_ANSWER_LIMIT`].
 pub(crate) async fn start_sent(
     folder: &AppFolder,
     request: reqwest::RequestBuilder,
-    button: &str,
+    buttons: &[&str],
 ) -> Result<reqwest::Response, String> {
     let answer = sent(folder, request);
     match tokio::time::timeout(START_ANSWER_LIMIT, answer).await {
@@ -107,7 +110,7 @@ pub(crate) async fn start_sent(
         Err(_) => {
             // The server may be gone: it is looked at before anything else is sent to it.
             crate::server_line::LINE.lost_a_request();
-            Err(start_not_answered(button))
+            Err(start_not_answered(buttons))
         }
     }
 }
@@ -320,7 +323,11 @@ mod tests {
         };
         let all = async {
             [
-                ("Start inspection", start.await),
+                // The panel with **Start inspection** closed at the press.
+                (
+                    "Inspect code against selected rules\" and then \"Start inspection",
+                    start.await,
+                ),
                 ("Run what remains", resume.await),
                 ("Rescan changes for me/a", rescan.await),
                 ("Rescan changes", of_card.await),

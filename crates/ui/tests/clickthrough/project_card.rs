@@ -95,8 +95,7 @@ fn a_project_whose_inspection_finished_is_shown_as_inspected_with_its_repositori
         "the option you chose for a rule",
         "your own rules that are not saved yet",
         "the time the review timer counted",
-        "the decisions that could not be saved yet",
-        "Your saved inspections and your saved decisions stay",
+        "Your saved inspections and your decisions stay",
     ] {
         assert!(dialog.contains(part), "{part}: {dialog}");
     }

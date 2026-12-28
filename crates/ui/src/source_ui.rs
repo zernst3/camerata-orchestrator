@@ -458,7 +458,7 @@ async fn rescan_request(
     let request = reqwest::Client::new()
         .post(repo_url(project_id, repo, "rescan-changes"))
         .json(&request);
-    let body = read_answer(start_sent(folder, request, button).await).await?;
+    let body = read_answer(start_sent(folder, request, &[button]).await).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(&body, "The rescan could not start."));
     }
