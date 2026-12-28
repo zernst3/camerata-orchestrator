@@ -23,8 +23,10 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use camerata_api_types::audit::RuleConvention;
 use serde::{Deserialize, Serialize};
 
+use crate::ai_audit::RuleRecommendation;
 use crate::onboard::Finding;
 
 /// Bump if the fingerprint scheme or manifest shape changes in a way that should invalidate
@@ -200,6 +202,20 @@ pub struct ScanManifest {
     /// judgment, which is never read as clean.
     #[serde(default)]
     pub judgments: BTreeMap<String, RuleJudgments>,
+    /// #1839: `repo` -> the places the AI review counted for each way of a rule, so that the ways
+    /// of the unchanged files and those of the files read again are told as one. A repo that is
+    /// missing has no usable record. `serde(default)` and additive.
+    #[serde(default)]
+    pub conventions: BTreeMap<String, Vec<RuleConvention>>,
+    /// #1839: `repo` -> the way chosen for each rule with options, with the place that shows it.
+    /// The AI review is asked about the changed files only and says it of those. A repo that is
+    /// missing has none. `serde(default)` and additive.
+    #[serde(default)]
+    pub recommendations: BTreeMap<String, Vec<RuleRecommendation>>,
+    /// The repositories a file is gone from since, where [`Self::files`] cannot tell: "Rescan
+    /// changes" lists the unchanged files only.
+    #[serde(skip)]
+    pub files_gone: std::collections::BTreeSet<String>,
 }
 
 /// The judgment of each rule in one repository, by rule id.
@@ -268,6 +284,20 @@ impl ScanManifest {
             .and_then(|(_, rules)| rules.get(rule_id))
     }
 
+    /// The convention records of `repo` (see [`Self::conventions`]), if there are any.
+    pub(crate) fn conventions_of(&self, repo: &str) -> Option<&[RuleConvention]> {
+        let mut all = self.conventions.iter();
+        all.find(|(key, _)| key.eq_ignore_ascii_case(repo))
+            .map(|(_, records)| records.as_slice())
+    }
+
+    /// The way chosen for each rule in `repo` (see [`Self::recommendations`]).
+    pub(crate) fn recommendations_of(&self, repo: &str) -> &[RuleRecommendation] {
+        let mut all = self.recommendations.iter();
+        all.find(|(key, _)| key.eq_ignore_ascii_case(repo))
+            .map_or(&[], |(_, recs)| recs.as_slice())
+    }
+
     /// The fingerprint recorded for a file on the last scan, if any.
     fn fingerprint_of(&self, repo: &str, path: &str) -> Option<&str> {
         self.files
@@ -288,6 +318,10 @@ pub struct Partition {
     /// Cached AI rows of this repo that name no file (a rule with no file to look at, a pattern
     /// with no single way): they are about the repo, so no file decides whether they still hold.
     pub about_the_repo: Vec<Finding>,
+    /// Cached rows of the comparison of an app with its server, of an unchanged file or of a changed one
+    /// that still holds the call. They are about two places, so an unchanged file does not decide
+    /// whether they still hold ([`crate::app_server::earlier`]). None of them is in `carried`.
+    pub compared: Vec<Finding>,
     /// How many of the repo's files were unchanged (and so skipped by the AI audit).
     pub unchanged_count: usize,
 }
@@ -322,6 +356,7 @@ pub fn partition(
             changed: files.to_vec(),
             carried: Vec::new(),
             about_the_repo: Vec::new(),
+            compared: Vec::new(),
             unchanged_count: 0,
         };
     };
@@ -339,8 +374,24 @@ pub fn partition(
     }
 
     // Carry forward only findings for THIS repo's unchanged, still-present files.
+    use crate::app_server::earlier;
     let here = |f: &&Finding| f.repo.eq_ignore_ascii_case(repo);
+    let of_the_comparison = |f: &&Finding| earlier::is_of_the_comparison(f);
+    let compared: Vec<Finding> = prior
+        .findings
+        .iter()
+        .filter(here)
+        .filter(of_the_comparison)
+        .filter_map(|f| {
+            if unchanged_paths.contains(&f.path) {
+                return Some(f.clone());
+            }
+            let is_there = files.iter().any(|(path, _)| *path == f.path);
+            earlier::where_it_stands(f, &changed, is_there)
+        })
+        .collect();
     let of_the_repo = prior.findings.iter().filter(here);
+    let of_the_repo = of_the_repo.filter(|f| !of_the_comparison(f));
     let carried: Vec<Finding> = of_the_repo
         .clone()
         .filter(|f| unchanged_paths.contains(&f.path))
@@ -352,6 +403,7 @@ pub fn partition(
         changed,
         carried,
         about_the_repo,
+        compared,
         unchanged_count: unchanged_paths.len(),
     }
 }
@@ -364,15 +416,42 @@ pub const CARRIED_FROM_UNKNOWN: &str = "an earlier inspection";
 /// read by `report_export::carried_from`). A finding that already carries the mark was carried on
 /// from an earlier incremental run and keeps its commit: the commit where its file was last
 /// actually audited, not the commit of the run that merely passed it along.
+///
+/// The part of the inspection a row came from is marked too ([`carried_piece`]): the AI numbers
+/// its problems anew within a part, and a part has the same name in every run that reads the same
+/// files, so "problem 9" of this run would otherwise be one with "problem 9" of an earlier one.
 pub fn mark_carried(carried: &mut [Finding], prior_commit: Option<&str>) {
     let source = prior_commit
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(CARRIED_FROM_UNKNOWN);
     for f in carried {
+        let before = f
+            .captures
+            .get(crate::report_export::CARRIED_FROM_CAPTURE)
+            .cloned();
+        if let Some(piece) = f
+            .captures
+            .get_mut(crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE)
+        {
+            *piece = carried_piece(piece, before.as_deref(), source);
+        }
         f.captures
             .entry(crate::report_export::CARRIED_FROM_CAPTURE.to_string())
             .or_insert_with(|| source.to_string());
+    }
+}
+
+/// The name a part of an earlier inspection has among the rows of this one: `part^commit`, with one
+/// `^` more for every further rescan that kept the row. So the rows of one earlier part stay
+/// together, and no two parts share a name: not an earlier and a new one, and not two of different
+/// earlier runs of one commit.
+fn carried_piece(piece: &str, carried_before: Option<&str>, source: &str) -> String {
+    match carried_before {
+        None => format!("{piece}^{source}"),
+        Some(_) if piece.contains('^') => format!("{piece}^"),
+        // Kept by a rescan from before parts were marked.
+        Some(first) => format!("{piece}^{first}^"),
     }
 }
 
@@ -408,6 +487,11 @@ impl CarryTally {
         }
     }
 
+    /// Whether any repo carried a file: then this scan has not seen all the code.
+    pub fn is_partial(&self) -> bool {
+        self.carried_files > 0
+    }
+
     /// `None` when no repo carried a file (a full scan). The source commit is named only when
     /// every carrying repo came from the same one; with several, the cover says "an earlier
     /// inspection" rather than naming one commit for rows that came from different repos.
@@ -422,6 +506,7 @@ impl CarryTally {
             },
             importers_read: 0,
             judgments_carried: true,
+            conventions_carried: true,
         })
     }
 }
@@ -442,6 +527,8 @@ pub struct ManifestBuilder {
     clone_verdicts: crate::onboard::clone_advisory::VerdictCache,
     commits: BTreeMap<String, String>,
     judgments: BTreeMap<String, RuleJudgments>,
+    conventions: BTreeMap<String, Vec<RuleConvention>>,
+    recommendations: BTreeMap<String, Vec<RuleRecommendation>>,
 }
 
 impl ManifestBuilder {
@@ -531,6 +618,21 @@ impl ManifestBuilder {
         self.judgments.insert(repo.to_string(), judgments);
     }
 
+    /// Record what the AI review counted of each rule's ways in `repo` (see
+    /// [`ScanManifest::conventions`]).
+    pub fn record_conventions(&mut self, repo: &str, records: Vec<RuleConvention>) {
+        self.conventions.insert(repo.to_string(), records);
+    }
+
+    /// Record the way chosen for each rule in `repo` (see [`ScanManifest::recommendations`]).
+    /// Their text is the model's, so a credential in it is redacted before it is saved.
+    pub fn record_recommendations(&mut self, repo: &str, mut recs: Vec<RuleRecommendation>) {
+        for rec in &mut recs {
+            crate::onboard::redact::redact_recommendation(rec);
+        }
+        self.recommendations.insert(repo.to_string(), recs);
+    }
+
     /// Finalize into a persistable manifest stamped with the current schema version.
     pub fn finish(self) -> ScanManifest {
         ScanManifest {
@@ -543,6 +645,9 @@ impl ManifestBuilder {
             clone_verdicts: self.clone_verdicts,
             commits: self.commits,
             judgments: self.judgments,
+            conventions: self.conventions,
+            recommendations: self.recommendations,
+            files_gone: Default::default(),
         }
     }
 }
@@ -587,6 +692,15 @@ fn repo_slice_stats(manifest: &ScanManifest, repo: &str) -> RemovedFromCache {
     if !findings.is_empty() {
         stats.had_entry = true;
         stats.bytes += serde_json::to_vec(&findings).map_or(0, |b| b.len() as u64);
+    }
+    if let Some(records) = manifest.conventions_of(repo).filter(|all| !all.is_empty()) {
+        stats.had_entry = true;
+        stats.bytes += serde_json::to_vec(records).map_or(0, |b| b.len() as u64);
+    }
+    let recs = manifest.recommendations_of(repo);
+    if !recs.is_empty() {
+        stats.had_entry = true;
+        stats.bytes += serde_json::to_vec(recs).map_or(0, |b| b.len() as u64);
     }
     stats
 }
@@ -683,6 +797,13 @@ impl ScanCacheStore {
             .retain(|k, _| !k.eq_ignore_ascii_case(repo));
         manifest
             .judgments
+            .retain(|k, _| !k.eq_ignore_ascii_case(repo));
+        // Both hold lines or places of the code.
+        manifest
+            .conventions
+            .retain(|k, _| !k.eq_ignore_ascii_case(repo));
+        manifest
+            .recommendations
             .retain(|k, _| !k.eq_ignore_ascii_case(repo));
         manifest
             .findings
@@ -1349,6 +1470,9 @@ mod tests {
             clone_verdicts: Default::default(),
             commits: Default::default(),
             judgments: Default::default(),
+            conventions: Default::default(),
+            recommendations: Default::default(),
+            files_gone: Default::default(),
         };
 
         let p = partition(Some(&stale), "me/api", &files);
@@ -1469,6 +1593,86 @@ mod tests {
         let mut unknown = vec![std::mem::take(&mut fresh)];
         mark_carried(&mut unknown, None);
         assert_eq!(unknown[0].captures["carried_from"], CARRIED_FROM_UNKNOWN);
+    }
+
+    /// The AI numbers its problems anew in every run, and a part has the same name in every run: a
+    /// kept row never shares its part with a new row or with one of another earlier run.
+    #[test]
+    fn a_kept_row_never_shares_its_part_with_a_row_of_another_run() {
+        use crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE;
+        let row = || {
+            let mut f = Finding::default();
+            f.captures
+                .insert(FINDER_PIECE_CAPTURE.to_string(), "joints".to_string());
+            f
+        };
+        let piece = |f: &Finding| f.captures[FINDER_PIECE_CAPTURE].clone();
+        // Two rows of one part stay together; a fresh one of the next run is another part.
+        let mut first = vec![row(), row()];
+        mark_carried(&mut first, Some("aaa1111"));
+        assert_eq!(piece(&first[0]), piece(&first[1]));
+        assert_ne!(piece(&first[0]), piece(&row()));
+        // The next rescan of the same commit keeps both runs' rows.
+        let mut second = vec![first.remove(0), row()];
+        mark_carried(&mut second, Some("aaa1111"));
+        assert_ne!(piece(&second[0]), piece(&second[1]));
+        // A row a rescan kept before parts were marked.
+        let mut older = row();
+        older
+            .captures
+            .insert("carried_from".to_string(), "aaa1111".to_string());
+        let mut third = vec![older, row()];
+        mark_carried(&mut third, Some("aaa1111"));
+        assert_ne!(piece(&third[0]), piece(&third[1]));
+        // A row of no part gets none.
+        let mut check = vec![Finding::default()];
+        mark_carried(&mut check, Some("aaa1111"));
+        assert!(!check[0].captures.contains_key(FINDER_PIECE_CAPTURE));
+    }
+
+    /// The places of one problem share one Fix, and a decision on a Fix counts for all its places.
+    /// Problem 9 of an earlier run and problem 9 of this one are two problems.
+    #[test]
+    fn a_kept_and_a_new_problem_of_one_number_are_two_fixes() {
+        use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+        let row = |path: &str, line, snippet: &str, detail: &str| {
+            let mut f = Finding {
+                line,
+                snippet: snippet.to_string(),
+                detail: detail.to_string(),
+                severity: "medium".to_string(),
+                ..finding("me/api", path, "ARCH-LAYERS-1")
+            };
+            for (name, value) in [
+                (FINDER_PIECE_CAPTURE, "joints"),
+                (FINDER_PROBLEM_CAPTURE, "9"),
+            ] {
+                f.captures.insert(name.to_string(), value.to_string());
+            }
+            f
+        };
+        let kept = |path: &str| {
+            let detail = "Orders are read twice: The list loads every order again per page.";
+            row(path, 3, "await loadOrders(page)", detail)
+        };
+        let mut findings = vec![kept("src/orders.ts"), kept("lib/shop/list.ts")];
+        mark_carried(&mut findings, Some("aaa1111"));
+        findings.push(row(
+            "server/mail/send.ts",
+            80,
+            "smtp.connect(host)",
+            "Mail without a limit: A slow mail host blocks the request.",
+        ));
+        let (rows, groups) = crate::review_tree::group_semantic(
+            findings,
+            &[],
+            &crate::review_tree::ToolMap::builtin(),
+            &mut crate::review_tree::SubgroupAllocator::new(),
+        );
+        let group_of = |i: usize| rows[i].group_path.clone();
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(group_of(0), group_of(1), "the two kept places");
+        assert_ne!(group_of(0), group_of(2), "another problem of that number");
     }
 
     #[test]

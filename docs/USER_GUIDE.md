@@ -1169,9 +1169,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
    it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
    sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
-   "Rescan changes" also reads a file again that did not change when a check and the AI review found
-   the same problem in it, so that the finding keeps the severity and the words of the AI review.
-   The notes of the run say how many files that is.
+   "Rescan changes" also reads a file again that did not change when a check's finding there took in
+   another one, which may be the AI review's, and the earlier inspection did not save that one. Then
+   the finding keeps the severity and the words of the AI review. The notes of the run say how many
+   files that is. An inspection saves such findings now, so this only happens after an older one.
+   A finding of a file that did not change keeps its text, and its severity is settled again by
+   today's rules without asking the AI.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
@@ -3538,10 +3541,21 @@ machine**. Findings, the review screen and every export stay; only the code goes
   calling it a problem says the same after the rescan, in the app and in the client package. When an
   older inspection did not record that, the rule is not shown as clean and the reason is given: run
   a full inspection to have it checked.
-  A problem goes when its file was deleted, and the rule stops counting it. When the deleted file was
-  the example of the way your code follows, the rule is neither a problem nor clean until a full
-  inspection. When your repository does something in more than one way, that stays as it was: the
-  few files of this rescan can add a problem, but they never decide for the whole repository.
+  A finding that is kept has the severity that today's rules give it. No AI is asked for that.
+  A problem goes when its file was deleted, and the rule stops counting it.
+  How your code does something is counted over all files, also after a rescan. A file that does it
+  another way than most of the code is a departure. When less than two thirds of the places still
+  follow the way, the rule has no single way. The few files of a rescan never make another way the
+  way of your code. When no counted place of the way is left, the rule is neither a problem nor clean.
+  Three things stay until a full inspection, because only that reads every file: "No single way", a
+  row such as "3 more places follow X" whose places were not recorded, and a problem that names no
+  file, also after you fixed it. "No single way" goes earlier when all places that
+  were counted do it one way.
+  The inspection lists up to ten places of each way. When there were more, a rescan cannot tell which
+  of them changed. It then says what most of the code followed "in the earlier inspection" and gives
+  no number of places, or says it of today when the listed places alone show it.
+  The sheet "Rules checked" of the client package keeps the way chosen for each rule and the place
+  that shows it. A row with older numbers names the commit they were counted at.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
@@ -4922,7 +4936,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). Places departing is the number of places under **Where**, and of the places a row counts without saying where, so a departure you rule out is in none of the numbers here, in the PDF or in the machine files. |
 | **Dependencies** | The dependency audit. **Decision so far** shows what you decided about an advisory; one you accepted as a risk stays here, on no list of first tasks and on no ticket. |
-| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
+| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". "Nothing to report, not counted as clean" means that the rule was looked at everywhere, no problem was found and still nobody can say that the code keeps it; the line below says why. A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
 | **Framework items** | Only when a problem relates to a published framework item: one row for each such item, with how many problems relate to it and their Row ids. A very long list is cut: the cell shows the first ids, says how many more there are and names `json/inspection.json`, which lists every one. A problem counts once and a ruled-out problem does not count; an item no problem relates to is not listed. The disclaimer and the limits note sit above the header, and the PDF's executive summary adds one sentence for each framework ("Findings in this inspection relate to 3 items of the EU AI Act."). |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. "No single way" means that the code of the service does it in several ways and none was chosen: no place has a problem, and it is not clean. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |

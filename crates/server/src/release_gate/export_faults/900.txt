@@ -47,7 +47,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a key in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [secrets     ] acme-inspection-findings.xlsx › shared string #7806
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7808
                  Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a key in the PDF's data
@@ -71,7 +71,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a recorded key value in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [secrets     ] acme-inspection-findings.xlsx › shared string #7806
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7808
                  holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a recorded key value in the PDF's data
@@ -95,7 +95,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a long dash in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [client text style] acme-inspection-findings.xlsx › shared string #7806
+  [client text style] acme-inspection-findings.xlsx › shared string #7808
                  an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a long dash in the PDF's data
@@ -119,7 +119,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a claim in the workbook
 WARNING: the package holds words that sound like a certificate. Read these places before you send it:
-  acme-inspection-findings.xlsx › shared string #7806: the product is certified
+  acme-inspection-findings.xlsx › shared string #7808: the product is certified
 === a claim in the PDF's data
 WARNING: the package holds words that sound like a certificate. Read these places before you send it:
   PDF data (data.json) › $.a_field_added_tomorrow: the product is certified

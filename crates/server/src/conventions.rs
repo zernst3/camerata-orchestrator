@@ -20,13 +20,15 @@ use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_END_LINE_CAPTURE, FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE,
-    FINDER_RULES_CAPTURE, FINDER_START_LINE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+    FINDER_RULES_CAPTURE, FINDER_RULE_BY_ITSELF_CAPTURE, FINDER_START_LINE_CAPTURE,
+    FINDER_UNSURE_WHY_CAPTURE,
 };
 use crate::onboard::Finding;
 
 mod wrong_ways;
 pub(crate) use wrong_ways::{
-    give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way_row, row_for_the_app,
+    give_way, gives_way_to, is_at_a_wrong_way, is_wrong_way, is_wrong_way_row, make_wrong,
+    row_for_the_app,
 };
 
 /// The capture an engine departure row carries: the option id of the place it stands for. A
@@ -86,7 +88,7 @@ pub(crate) fn row_range(f: &Finding) -> (usize, usize) {
 
 /// The place a convention-place capture stands for: the option and, for a remainder row, the
 /// number of places it stands for.
-fn place_capture(f: &Finding) -> Option<(&str, Option<usize>)> {
+pub(crate) fn place_capture(f: &Finding) -> Option<(&str, Option<usize>)> {
     let v = f.captures.get(CONVENTION_PLACE_CAPTURE)?;
     match v.split_once('~') {
         Some((option, k)) => Some((option, k.parse().ok())),
@@ -258,7 +260,7 @@ pub(crate) fn usable_standard(c: &RuleConvention) -> Option<&OptionCensus> {
         .filter(|o| !o.violates)
 }
 
-fn standard_sentence(label: &str, source: StandardSource) -> String {
+pub(crate) fn standard_sentence(label: &str, source: StandardSource) -> String {
     match source {
         StandardSource::Reviewer => format!("The convention set by the reviewer is \"{label}\"."),
         StandardSource::RuleDefault => format!("The rule's default is \"{label}\"."),
@@ -270,6 +272,78 @@ fn standard_sentence(label: &str, source: StandardSource) -> String {
     }
 }
 
+/// When the counts of `c` were made, for a record that holds counts of an earlier inspection.
+fn when_counted(c: &RuleConvention) -> Option<&'static str> {
+    c.counted_earlier.then_some(if c.read_again_only {
+        "in an earlier rescan"
+    } else {
+        "in the earlier inspection"
+    })
+}
+
+/// Whether two thirds of the places follow the way `label` even when every place that was counted
+/// and is not listed does it another way: a listed place is in a file that is there as it was
+/// read. The count itself can be too high, but what most of the code does is known.
+fn most_places_are_seen_to_follow(c: &RuleConvention, label: &str) -> bool {
+    let Some(assessed) = c.assessed_places else {
+        return false;
+    };
+    let Some(way) = c.options.iter().find(|o| o.label == label) else {
+        return false;
+    };
+    let seen = way.places.iter().filter(|p| p.checked).count();
+    let of_other_ways: usize = c
+        .options
+        .iter()
+        .filter(|o| o.option_id != way.option_id)
+        .map(|o| o.count.unwrap_or(0).max(o.places.len()))
+        .sum();
+    // Places of a way that nobody named are in the total alone.
+    let others = of_other_ways.max(assessed.saturating_sub(way.count.unwrap_or(0)));
+    seen > 0 && seen * 3 >= (seen + others) * 2
+}
+
+/// [`standard_sentence`] of the way `label` as far as the counts of `c` go: a way seen in the code
+/// is said of the code that was counted, and of the time it was counted.
+pub(crate) fn way_sentence(c: &RuleConvention, label: &str) -> String {
+    let (who, follow) = match c.standard.source {
+        StandardSource::Observed | StandardSource::None => ("Most of the code", "follows"),
+        StandardSource::MostCommon => ("Most places", "follow"),
+        set => return standard_sentence(label, set),
+    };
+    let who = match (c.read_again_only, follow) {
+        (false, _) => who.to_string(),
+        (true, "follow") => format!("{who} in the code read again"),
+        (true, _) => format!("{who} read again"),
+    };
+    match when_counted(c).filter(|_| !most_places_are_seen_to_follow(c, label)) {
+        Some(when) => format!("{who} followed \"{label}\" {when}."),
+        None => format!("{who} {follow} \"{label}\"."),
+    }
+}
+
+/// Every sentence a row can have about the way `label` as the one seen in the code.
+pub(crate) fn way_sentences(label: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for source in [StandardSource::Observed, StandardSource::MostCommon] {
+        for (read_again_only, counted_earlier) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let c = RuleConvention {
+                read_again_only,
+                counted_earlier,
+                standard: StandardState {
+                    source,
+                    ..StandardState::default()
+                },
+                ..RuleConvention::default()
+            };
+            all.push(way_sentence(&c, label));
+        }
+    }
+    all
+}
+
 /// The departure row of one place: the place's own path, line and line of code. A scan row and an
 /// overlay row for one place have the same rule id and snippet, hence the same site key.
 pub fn departure_row(
@@ -278,8 +352,7 @@ pub fn departure_row(
     place: &CensusPlace,
     option_id: &str,
     option_label: &str,
-    standard_label: &str,
-    source: StandardSource,
+    standard: &str,
 ) -> Finding {
     let mut f = Finding {
         repo: repo.to_string(),
@@ -288,10 +361,7 @@ pub fn departure_row(
         rule_id: rule_id.to_string(),
         severity: "low".to_string(),
         snippet: place.text.trim().to_string(),
-        detail: format!(
-            "This place uses \"{option_label}\". {}",
-            standard_sentence(standard_label, source)
-        ),
+        detail: format!("This place uses \"{option_label}\". {standard}"),
         located: true,
         ..Finding::default()
     };
@@ -312,11 +382,11 @@ fn departure_row_at_finder(
         Some(o) => format!(
             "This place uses \"{}\". {}",
             label_of(c, o),
-            standard_sentence(standard_label, c.standard.source)
+            way_sentence(c, standard_label)
         ),
         None => format!(
             "This place does not follow \"{standard_label}\". {}",
-            standard_sentence(standard_label, c.standard.source)
+            way_sentence(c, standard_label)
         ),
     };
     let mut f = Finding {
@@ -337,6 +407,24 @@ fn departure_row_at_finder(
     f
 }
 
+const NOT_RECORDED_WHERE: &str = "This inspection did not record where.";
+
+/// `f`, a row of counted places that are not listed, says whose count it is. A rescan cannot look
+/// for such places: nobody knows where they are. The snippet stays, since a decision hangs on it.
+pub(crate) fn say_the_rest_was_counted_earlier(f: &mut Finding) {
+    for (now, then) in [
+        ("1 more place follows \"", "1 more place followed \""),
+        (" more places follow \"", " more places followed \""),
+    ] {
+        f.detail = f.detail.replacen(now, then, 1);
+    }
+    f.detail = f.detail.replacen(
+        &format!(". {NOT_RECORDED_WHERE}"),
+        " in the earlier inspection. This rescan did not look for them.",
+        1,
+    );
+}
+
 /// The one row with no location for places that were counted but not listed.
 fn remainder_row(
     c: &RuleConvention,
@@ -353,17 +441,20 @@ fn remainder_row(
         rule_id: c.rule_id.clone(),
         severity: "low".to_string(),
         snippet: format!(
-            "{k} more {places} {verb} \"{}\". This inspection did not record where.",
+            "{k} more {places} {verb} \"{}\". {NOT_RECORDED_WHERE}",
             option.label
         ),
         detail: format!(
-            "{k} more {places} {verb} \"{}\". This inspection did not record where. {}",
+            "{k} more {places} {verb} \"{}\". {NOT_RECORDED_WHERE} {}",
             option.label,
-            standard_sentence(standard_label, c.standard.source)
+            way_sentence(c, standard_label)
         ),
         located: false,
         ..Finding::default()
     };
+    if c.counted_earlier {
+        say_the_rest_was_counted_earlier(&mut f);
+    }
     f.captures.insert(
         CONVENTION_PLACE_CAPTURE.to_string(),
         format!("{}~{k}", option.option_id),
@@ -555,7 +646,7 @@ pub(crate) fn is_engine_departure(f: &Finding) -> bool {
     f.captures.contains_key(CONVENTION_PLACE_CAPTURE)
 }
 
-fn is_info_kind(f: &Finding) -> bool {
+pub(crate) fn is_info_kind(f: &Finding) -> bool {
     matches!(
         f.kind,
         Some(FindingKind::ConventionObserved(_) | FindingKind::NoConvention(_))
@@ -779,8 +870,7 @@ pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {
                 p,
                 &o.option_id,
                 &o.label,
-                &standard_label,
-                s.source,
+                &way_sentence(c, &standard_label),
             );
             out.push((o.option_id.clone(), f.path.clone(), f.line, f));
         }
@@ -866,7 +956,10 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
         let mut deviating = 0usize;
         let mut counted: Vec<usize> = Vec::new();
         for (i, row) in rows.iter().enumerate() {
-            if row.repo != c.repo || is_info_kind(row) {
+            // A row that says that a check had no file to look at is no place.
+            let no_place =
+                is_info_kind(row) || matches!(row.kind, Some(FindingKind::NotAssessed(_)));
+            if row.repo != c.repo || no_place {
                 continue;
             }
             let own = same_rule(&row.rule_id, &c.rule_id);
@@ -891,9 +984,12 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
         if deviating == 0 {
             continue;
         }
+        // Counts that can be too high are no "n of m".
+        let is_current = !c.counted_earlier;
         let beyond = places_counted_beyond(c);
         let assessed = c
             .assessed_places
+            .filter(|_| is_current)
             .map(|t| t.saturating_sub(beyond).max(deviating));
         for i in counted {
             if crate::ai_audit::is_objective_fault_row(&rows[i])
@@ -913,7 +1009,7 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
                 convention_label: standard.label.clone(),
                 standard_source: Some(s.source),
                 differs_from_default: s.differs_from_default.clone(),
-                following_sites: standard.count,
+                following_sites: standard.count.filter(|_| is_current),
             }));
             rows[i].evaluated_option_id = Some(standard.option_id.clone());
         }
@@ -1157,11 +1253,57 @@ pub(crate) fn followed_sentence(
     }
 }
 
+/// [`followed_sentence`] as far as the counts of `c` go. That nothing else was found stays true
+/// whenever it was counted.
+fn followed_sentence_of(
+    c: &RuleConvention,
+    label: &str,
+    rule_id: &str,
+    followed: usize,
+    others: usize,
+) -> String {
+    match when_counted(c).filter(|_| others > 0) {
+        None => followed_sentence(label, rule_id, followed, others),
+        Some(when) if followed > others => {
+            format!("The codebase mostly followed \"{label}\" for {rule_id} {when}.")
+        }
+        Some(when) => format!("Part of the codebase followed \"{label}\" for {rule_id} {when}."),
+    }
+}
+
+/// `f`, the row about the way of `c`, says what `c` counted, in place of what it said before.
+pub(crate) fn say_what_is_followed(
+    f: &mut Finding,
+    c: &RuleConvention,
+    label: &str,
+    (followed, others): (usize, usize),
+) {
+    let is = followed_sentence_of(c, label, &f.rule_id, followed, others);
+    for counted_earlier in [false, true] {
+        for read_again_only in [false, true] {
+            let before = RuleConvention {
+                counted_earlier,
+                read_again_only,
+                ..RuleConvention::default()
+            };
+            for (followed, others) in [(1, 0), (2, 1), (1, 1)] {
+                let was = followed_sentence_of(&before, label, &f.rule_id, followed, others);
+                if was != is && f.detail.contains(&was) {
+                    f.detail = f.detail.replace(&was, &is);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// The places of a rule that follow another option than the convention.
-struct OtherPlaces {
+pub(crate) struct OtherPlaces {
     /// They follow the rule's own default, beside an observed standard (A2: no departure).
     by_default: usize,
     another: usize,
+    /// When they were counted, if not now.
+    when: Option<&'static str>,
     /// Listed and not found in the file: each is a question of its own ([`open_places_of`]).
     open: usize,
     /// Listed under a right way as well, where they count ([`right_way_at`]).
@@ -1171,7 +1313,7 @@ struct OtherPlaces {
 
 impl OtherPlaces {
     /// Counted, not read off the departures: an option can be counted without a listed place.
-    fn beside(c: &RuleConvention, standard: &OptionCensus) -> Self {
+    pub(crate) fn beside(c: &RuleConvention, standard: &OptionCensus) -> Self {
         // How many places the ways hold, and how many of them count elsewhere.
         let places_of = |by_default: bool| -> (usize, usize) {
             c.options
@@ -1196,6 +1338,7 @@ impl OtherPlaces {
             open: open_places(c),
             twice_by_default,
             twice_another,
+            when: when_counted(c),
         }
     }
 
@@ -1210,22 +1353,48 @@ impl OtherPlaces {
             open: self.open - open,
             twice_by_default: 0,
             twice_another: 0,
+            when: self.when,
         }
     }
 
     /// The places somebody looked at that do it another way.
-    fn total(&self) -> usize {
+    pub(crate) fn total(&self) -> usize {
         self.by_default + self.another
     }
 
+    /// The places that could not be checked.
+    pub(crate) fn open(&self) -> usize {
+        self.open
+    }
+
     /// The places that are not known to follow the convention.
-    fn not_following(&self) -> usize {
+    pub(crate) fn not_following(&self) -> usize {
         self.total() + self.open
     }
 
-    fn sentences(&self) -> Vec<String> {
+    pub(crate) fn sentences(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(when) = self.when {
+            let places = |n: usize| if n == 1 { "place" } else { "places" };
+            if self.by_default > 0 {
+                out.push(format!(
+                    "{} {} followed the rule's default instead {when}, which is not counted as a \
+                     departure.",
+                    self.by_default,
+                    places(self.by_default)
+                ));
+            }
+            if self.another > 0 {
+                out.push(format!(
+                    "{} {} did it another way {when}.",
+                    self.another,
+                    places(self.another)
+                ));
+            }
+        }
+        let is_now = self.when.is_none();
         match self.by_default {
+            _ if !is_now => {}
             0 => {}
             1 => out.push(
                 "1 place follows the rule's default instead, which is not counted as a departure."
@@ -1236,6 +1405,7 @@ impl OtherPlaces {
             )),
         }
         match self.another {
+            _ if !is_now => {}
             0 => {}
             1 => out.push("1 place does it another way.".to_string()),
             n => out.push(format!("{n} places do it another way.")),
@@ -1286,11 +1456,11 @@ pub(crate) fn complete_observed_rows(rows: &mut [Finding], conventions: &[RuleCo
         let others = OtherPlaces::beside(c, standard);
         kind.other_places = others.total();
         kind.open_places = others.open;
-        kind.checked_places = Some(followed + others.total());
+        kind.checked_places = checked_places(c, followed + others.total());
         kind.differs_from_default
             .clone_from(&c.standard.differs_from_default);
         let follows =
-            |others: usize| followed_sentence(&standard.label, &f.rule_id, followed, others);
+            |others: usize| followed_sentence_of(c, &standard.label, &f.rule_id, followed, others);
         let is = follows(others.not_following());
         for with_questions in [true, false] {
             // A row saved while a question, or a place under two right ways, was counted as a place
@@ -1322,6 +1492,17 @@ pub(crate) fn complete_observed_rows(rows: &mut [Finding], conventions: &[RuleCo
     }
 }
 
+/// How many places were checked, for the row about a way. `None` when the count can be too high.
+fn checked_places(c: &RuleConvention, counted: usize) -> Option<usize> {
+    (!c.counted_earlier).then_some(counted)
+}
+
+/// [`observed_row`] of the standard of `c`, when a recorded place still follows it.
+pub(crate) fn followed_row(c: &RuleConvention) -> Option<Finding> {
+    let standard = usable_standard(c).filter(|o| o.places.iter().any(|p| p.checked))?;
+    Some(observed_row(c, standard))
+}
+
 /// The one information row of a rule whose standard is followed with no departure.
 fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
     let place = standard.places.iter().find(|p| p.checked);
@@ -1341,12 +1522,15 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
             "Convention set by the reviewer: \"{}\". No exceptions found.",
             standard.label
         ),
+        (StandardSource::Reviewer, _) if c.counted_earlier => {
+            format!("Convention set by the reviewer: \"{}\".", standard.label)
+        }
         (StandardSource::Reviewer, _) => format!(
             "Convention set by the reviewer: \"{}\". {followed}{} follow it.",
             standard.label,
             places_checked(followed + others.total())
         ),
-        (_, others) => followed_sentence(&standard.label, &c.rule_id, followed, others),
+        (_, others) => followed_sentence_of(c, &standard.label, &c.rule_id, followed, others),
     };
     for sentence in others.sentences() {
         reason.push(' ');
@@ -1369,7 +1553,7 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
             differs_from_default: c.standard.differs_from_default.clone(),
             other_places: others.total(),
             open_places: others.open,
-            checked_places: Some(followed + others.total()),
+            checked_places: checked_places(c, followed + others.total()),
         })),
         ..Finding::default()
     };
@@ -1503,8 +1687,7 @@ pub fn upgrade(report: &mut crate::onboard::ScanReport) {
             options,
             standard: StandardState::default(),
             finder_rows: Vec::new(),
-            note_only: false,
-            wrong_way_severity: None,
+            ..RuleConvention::default()
         };
         c.standard = match &observed {
             Some(o) => StandardState {
@@ -1579,8 +1762,7 @@ mod tests {
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
-            note_only: false,
-            wrong_way_severity: None,
+            ..RuleConvention::default()
         }
     }
 
@@ -1939,8 +2121,7 @@ mod tests {
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
-            note_only: false,
-            wrong_way_severity: None,
+            ..RuleConvention::default()
         }
     }
 

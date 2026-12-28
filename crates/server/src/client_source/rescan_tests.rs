@@ -149,8 +149,8 @@ pub(super) async fn wait_for_job(fx: &Fx, job_id: &str) -> String {
     panic!("job {job_id} did not finish");
 }
 
-/// Run the first, full inspection through the same job path the scan button uses.
-pub(super) async fn first_inspection(rig: &Rig) -> crate::inspections::InspectionEntry {
+/// Run a full inspection through the same job path the scan button uses.
+pub(super) async fn inspect_in_full(rig: &Rig) -> crate::inspections::InspectionEntry {
     let job = start_audit_job(
         &rig.fx.state,
         scan_request(&rig.fx).await,
@@ -161,12 +161,13 @@ pub(super) async fn first_inspection(rig: &Rig) -> crate::inspections::Inspectio
     )
     .await;
     assert_eq!(wait_for_job(&rig.fx, &job).await, "done");
-    let entry = rig
-        .fx
-        .state
-        .inspections
-        .latest(&rig.fx.project_id)
-        .expect("the first inspection is recorded");
+    let latest = rig.fx.state.inspections.latest(&rig.fx.project_id);
+    latest.expect("the inspection is recorded")
+}
+
+/// The first inspection, with what the fake model finds in it.
+pub(super) async fn first_inspection(rig: &Rig) -> crate::inspections::InspectionEntry {
+    let entry = inspect_in_full(rig).await;
     assert!(entry.sha_for(REPO).is_some());
     assert!(
         entry
@@ -701,10 +702,11 @@ fn an_ai_finding_under_a_floor_rule_id_survives_the_delta() {
 }
 
 /// A check's row that took in the reviewer's words about the same lines is made again by the check
-/// alone, so its file is read again: else "Rescan changes" would turn the reviewer's critical into
-/// the check's medium in code nobody touched. A row that took in only a linter's costs no reading.
+/// alone, so the reviewer's row is carried on beside it: else "Rescan changes" would turn the
+/// reviewer's critical into the check's medium in code nobody touched. An inspection that did not
+/// save that row has the file read again. A row that took in only a linter's costs no reading.
 #[test]
-fn a_file_whose_check_row_holds_the_reviewers_words_is_read_again() {
+fn a_reviewers_row_that_a_check_took_in_is_carried_or_its_file_is_read_again() {
     use crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE;
     use crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE;
     use crate::onboard::{Finding, PRODUCED_TIER_CAPTURE};
@@ -755,7 +757,10 @@ fn a_file_whose_check_row_holds_the_reviewers_words_is_read_again() {
     }
     let tools = crate::review_tree::ToolMap::builtin();
     let rows = vec![check("joined.py"), reviewers, check("alone.py")];
-    let mut rows = crate::review_tree::collapse_identical_in(rows, &tools, &current).rows;
+    let before = crate::scan_ledger::BeforeCollapse::of(&rows);
+    let collapse = crate::review_tree::collapse_identical_in(rows, &tools, &current);
+    let saved = before.joined(&collapse);
+    let mut rows = collapse.rows;
     assert_eq!(rows.len(), 2, "the pair is one row: {rows:#?}");
     let joined = rows.iter().find(|f| f.path == "joined.py").unwrap();
     assert_eq!(joined.severity, "critical");
@@ -770,7 +775,7 @@ fn a_file_whose_check_row_holds_the_reviewers_words_is_read_again() {
     });
     let mut report = super::test_support::report_at(REPO, &"a".repeat(40));
     report.findings = rows;
-    let entry = crate::inspections::InspectionEntry::from_report(
+    let mut entry = crate::inspections::InspectionEntry::from_report(
         "p",
         report,
         crate::inspections::InspectionKind::Full,
@@ -781,6 +786,69 @@ fn a_file_whose_check_row_holds_the_reviewers_words_is_read_again() {
     let unchanged: Vec<&str> = delta.unchanged.keys().map(String::as_str).collect();
     assert_eq!(unchanged, ["alone.py"]);
     assert_eq!(delta.changed, 1, "only what git named counts as changed");
+    assert_eq!(delta.read_again, 1);
+
+    // The inspection saved the reviewer's row: nothing is read again, and the two rows make the
+    // same one again.
+    entry.report.ledger.record_joined(saved);
+    let delta = super::rescan::repo_delta(REPO, &current, &changed, &entry);
+    let unchanged: Vec<&str> = delta.unchanged.keys().map(String::as_str).collect();
+    assert_eq!(unchanged, ["alone.py", "joined.py"]);
+    assert_eq!(delta.read_again, 0);
+    let mut again = delta.carried;
+    assert_eq!(again.len(), 1, "{again:#?}");
+    again.push(check("joined.py"));
+    let again = crate::review_tree::collapse_identical_in(again, &tools, &current).rows;
+    assert_eq!(again.len(), 1, "{again:#?}");
+    assert_eq!(again[0].severity, "critical");
+
+    // The rule counted one problem of the reviewer's. Its saved row shows it, and what the check's
+    // row says of the rule does not hide that. Without the saved row nobody can tell.
+    const SQL: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+    let mut report = entry.report;
+    report.provenance.audited_rule_ids = vec![SQL.to_string()];
+    let semantic = crate::scan_ledger::RuleTier::Semantic;
+    report
+        .ledger
+        .record_rule(REPO, SQL, semantic, true, None, 3, 1);
+    let is_open = |report: &crate::onboard::ScanReport| {
+        let judgment = &super::rescan::earlier_judgments(REPO, report)[SQL];
+        judgment.carried.as_ref().is_some_and(|c| c.open.is_some())
+    };
+    assert!(!is_open(&report));
+    for f in &mut report.findings {
+        for by in f.flagged_by.iter_mut().filter(|by| by.tool.is_none()) {
+            by.site_key = "not saved".to_string();
+        }
+    }
+    assert!(is_open(&report));
+}
+
+/// A rescan from before the earlier counts came along counted the changed files only. Its records
+/// are not taken for the repository's.
+#[test]
+fn counts_of_a_part_of_the_files_are_not_used() {
+    use crate::scan_ledger::IncrementalCarry;
+    let mut report = super::test_support::report_at(REPO, &"a".repeat(40));
+    report
+        .conventions
+        .push(camerata_api_types::audit::RuleConvention {
+            repo: REPO.to_string(),
+            rule_id: RULE.to_string(),
+            places_recorded: true,
+            ..Default::default()
+        });
+    let counts = |report: &_| super::rescan::earlier_conventions(REPO, report).map(|all| all.len());
+    assert_eq!(counts(&report), Some(1), "a full inspection");
+    for (conventions_carried, used) in [(true, Some(1)), (false, None)] {
+        report.ledger.record_incremental(IncrementalCarry {
+            changed: 1,
+            carried_files: 1,
+            conventions_carried,
+            ..IncrementalCarry::default()
+        });
+        assert_eq!(counts(&report), used);
+    }
 }
 
 /// Item 9, round 3 ruling: the delta rescan no longer refuses a file over the limit that Excluded

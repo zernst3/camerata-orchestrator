@@ -1094,7 +1094,16 @@ pub(crate) fn join_repo_previews(
     // ([`crate::settle_tool_causes`]).
     let mut previews = previews;
     crate::tool_row_groups::rate_style_lint_rows(&mut previews);
+    // A tool's row can take the place of a row that is there, which the next rescan needs (#1839).
+    let before = report.findings.clone();
     let mut deduped = dedup_scan_previews_with(&mut report.findings, previews, selectors, corpus);
+    let mut joined = crate::scan_ledger::JoinedRows::default();
+    for (was, now) in before.iter().zip(&report.findings) {
+        if now.preview && !was.preview {
+            joined.replaced(was, &flagged_by_of(was));
+        }
+    }
+    report.ledger.record_joined(joined);
     crate::onboard::evidence_check::verify_and_record(
         &mut report.ledger,
         &mut deduped,

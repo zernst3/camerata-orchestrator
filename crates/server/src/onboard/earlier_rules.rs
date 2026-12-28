@@ -8,7 +8,8 @@ use camerata_api_types::audit::FindingKind;
 
 use super::{split_fired_and_not_assessed, Finding};
 use crate::scan_cache::{Partition, RuleJudgments, ScanManifest};
-use crate::scan_ledger::{RuleJudgment, RuleTier, ScanLedger};
+use crate::scan_ledger::{CarriedOpen, RuleJudgment, RuleTier, ScanLedger};
+use crate::scan_routing::{files_for_rule, plan_routes, AuditRule, Scope};
 
 /// The earlier inspection of one repository.
 pub(super) struct EarlierRules<'a> {
@@ -47,6 +48,22 @@ fn answers_for(whole: &Finding, part: &Finding) -> bool {
 /// Two rows without a file that say the same.
 fn same_about_the_repo(a: &Finding, b: &Finding) -> bool {
     a.path == b.path && a.rule_id == b.rule_id && a.snippet == b.snippet && a.detail == b.detail
+}
+
+/// Give `kept` the severity of `fresh`, which says the same, where that one is higher.
+fn keep_the_higher_severity(kept: &mut Finding, fresh: &Finding) {
+    use crate::ai_audit::severity_rank;
+    if severity_rank(&fresh.severity) <= severity_rank(&kept.severity) {
+        return;
+    }
+    let before = std::mem::replace(&mut kept.severity, fresh.severity.clone());
+    crate::ai_audit::record_severity_adjustment(
+        kept,
+        &before,
+        &fresh.severity,
+        "the files read again show the same problem, rated higher",
+    );
+    kept.needs_review |= fresh.needs_review;
 }
 
 /// Whether row `f` stands for a problem of `rule` that its own rule id does not name: the rule was
@@ -131,13 +148,17 @@ impl<'a> EarlierRules<'a> {
         kept: &mut Vec<Finding>,
         about_the_repo: Vec<Finding>,
     ) {
-        let whole: Vec<Finding> = about_the_repo
+        let mut whole: Vec<Finding> = about_the_repo
             .into_iter()
             .filter(|f| !is_not_assessed(f))
             .collect();
         // The ledger counted these when they came in.
         let mut dropped: HashMap<String, usize> = HashMap::new();
         fresh.retain(|f| {
+            // One text, rated twice: the higher severity counts.
+            if let Some(same) = whole.iter_mut().find(|w| same_about_the_repo(w, f)) {
+                keep_the_higher_severity(same, f);
+            }
             let said = whole
                 .iter()
                 .any(|w| answers_for(w, f) || same_about_the_repo(w, f));
@@ -185,6 +206,53 @@ impl<'a> EarlierRules<'a> {
     ) {
         for (rule, found) in fired {
             ledger.record_rule(self.repo, rule, RuleTier::Semantic, true, None, 0, found);
+        }
+    }
+}
+
+/// Record for each of `rules` whose scope held files of `repo` back how many it was checked
+/// against. `all` are the files of the repository and `read` those read now: a rule that the earlier
+/// inspection checked was checked against the files that did not change too (#1839). Of one that it
+/// did not, or that nobody recorded, only the files read now are counted, and the count says so.
+pub(super) fn note_files_checked(
+    ledger: &mut ScanLedger,
+    repo: &str,
+    rules: &[AuditRule],
+    applies_to_routing: bool,
+    all: &[(String, String)],
+    read: &[(String, String)],
+    earlier: Option<&EarlierRules>,
+) {
+    for group in &plan_routes(rules, read, applies_to_routing).groups {
+        let kind = match group.scope {
+            Scope::Language(_) | Scope::Languages { .. } => "language",
+            Scope::Declared { .. } => "declared",
+            Scope::All | Scope::AllWith(_) => continue,
+        };
+        let covered = |files| {
+            let rule = group.rules.first();
+            rule.map_or(0, |r| files_for_rule(r, applies_to_routing, files).len())
+        };
+        let (of_all, of_read) = (covered(all), covered(read));
+        for rule in &group.rules {
+            let checked_before = |earlier: &EarlierRules| {
+                let judged = earlier.prior.judgment_of(earlier.repo, &rule.id);
+                let is_known = |j: &RuleJudgment| {
+                    let open = j.carried.as_ref().and_then(|c| c.open);
+                    j.ran && open != Some(CarriedOpen::NotRecorded)
+                };
+                judged.is_some_and(is_known) || of_all == of_read
+            };
+            let (checked, of, changed_files_only) = match earlier {
+                Some(earlier) if !checked_before(earlier) => (of_read, read.len(), true),
+                _ => (of_all, all.len(), false),
+            };
+            // A group with no file was not run (it is recorded as not assessed). A group that saw
+            // every file counts too: the ledger sums over repos, so another repo's subset is
+            // judged against the whole.
+            if checked > 0 {
+                ledger.note_scope_subset(&rule.id, repo, checked, of, kind, changed_files_only);
+            }
         }
     }
 }

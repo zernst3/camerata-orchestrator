@@ -574,6 +574,49 @@ fn a_problem_named_by_the_ais_number_is_named_by_its_place() {
         .ends_with("The total is sent on."));
 }
 
+/// The part across the files has one name in every run and every repository, and the AI numbers its
+/// problems anew each time: "problem 9" of a new row is no kept row, no row of another repository,
+/// and a kept row's "problem 9" is no new one.
+#[test]
+fn a_problem_number_of_another_run_or_repository_names_no_place() {
+    let numbered = |f: &mut Finding, n: &str| {
+        for (name, value) in [
+            (FINDER_PIECE_CAPTURE, "joints"),
+            (FINDER_PROBLEM_CAPTURE, n),
+        ] {
+            f.captures.insert(name.to_string(), value.to_string());
+        }
+    };
+    let said = |n: u32| format!("Total{SEP}The total (problem {n}) is sent on.");
+    let detail_of = |sealed: &SealedReport, path: &str| {
+        let (report, _) = exported(sealed, &[]);
+        let f = report.findings.iter().find(|f| f.path == path);
+        f.expect("the row").detail.clone()
+    };
+    // `src/a.ts` was kept from an earlier run, where it was problem 9.
+    let after_a_rescan = report(|rows, _| {
+        numbered(&mut rows[0], "9");
+        rows[0].detail = said(4);
+        rows[0]
+            .captures
+            .insert("carried_from".to_string(), "aaa1111".to_string());
+        numbered(&mut rows[1], "4");
+        rows[1].detail = said(9);
+    });
+    for path in ["src/a.ts", "src/b.ts"] {
+        let detail = detail_of(&after_a_rescan, path);
+        assert!(detail.ends_with("The total is sent on."), "{detail}");
+    }
+    let of_two_repositories = report(|rows, _| {
+        numbered(&mut rows[0], "9");
+        numbered(&mut rows[1], "4");
+        rows[1].repo = "acme/lib".to_string();
+        rows[1].detail = said(9);
+    });
+    let detail = detail_of(&of_two_repositories, "src/b.ts");
+    assert!(detail.ends_with("The total is sent on."), "{detail}");
+}
+
 fn report_of_two_parts(numbered: impl Fn(&mut Finding, &str, &str)) -> SealedReport {
     report(|rows, _| {
         numbered(&mut rows[0], "part-1", "4");

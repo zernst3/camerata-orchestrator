@@ -306,6 +306,42 @@ fn the_row_for_the_app_stays_while_a_place_is_left_that_nobody_reports() {
     assert!(row_for_the_app(app.clone(), &noting, &[of(9, "ACME-MAIL-1")]).is_none());
 }
 
+/// A problem that stands under the rule only because the agent said that the rule names its fault speaks
+/// for its own place, also when it is read back from a saved inspection. One saved without the note
+/// is taken as such a problem: a row too many is better than one too few.
+#[test]
+fn a_problem_that_only_the_statement_put_there_leaves_the_row_for_the_app() {
+    let app = Finding {
+        repo: REPO.into(),
+        rule_id: RULE.into(),
+        path: "b.ts".into(),
+        line: 9,
+        snippet: "b.ts:9".into(),
+        evaluated_option_id: Some("lost".into()),
+        located: true,
+        ..Finding::default()
+    };
+    let mut c = split();
+    c.observed_option_id = Some("lost".into());
+    c.standard.option_id = Some("lost".into());
+    c.options[2] = way("lost", 3, &[("b.ts", 9), ("b.ts", 20)]);
+    for (note, cited, expect) in [
+        (Some(RULE), "ACME-MAIL-1", None),
+        (Some("ACME-MAIL-1"), "ACME-MAIL-1", Some(20)),
+        (None, "ACME-MAIL-1", Some(20)),
+        // Cited to this rule alone, so nothing can have moved it.
+        (None, RULE, None),
+    ] {
+        let mut problem = finder(9, RULE, "medium");
+        let cited = format!("{cited},{RULE}");
+        problem.captures.insert(FINDER_RULES_CAPTURE.into(), cited);
+        let note = note.map(|n| (FINDER_RULE_BY_ITSELF_CAPTURE.to_string(), n.to_string()));
+        problem.captures.extend(note.clone());
+        let left = row_for_the_app(app.clone(), &c, &[problem]).map(|f| f.line);
+        assert_eq!(left, expect, "{note:?}");
+    }
+}
+
 /// A problem under the rule itself says it for the whole app only when it is about the wrong way. One at
 /// a place of another way doesn't, and then the row stays.
 #[test]

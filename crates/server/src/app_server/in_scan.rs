@@ -30,16 +30,18 @@ struct AppAndServer<'a> {
     look: SecondLook,
 }
 
+pub(super) const STEP: Step = Step {
+    rule: RULE,
+    checkpoint: "finder_app-server",
+    with: "its server",
+    brief: COMPARE_BRIEF,
+    stage: "app-server-comparison",
+    added: "app_server_differences",
+    one_cause: "One such line usually changes all of them, so this is one row.",
+};
+
 impl Ends for AppAndServer<'_> {
-    const STEP: Step = Step {
-        rule: RULE,
-        checkpoint: "finder_app-server",
-        with: "its server",
-        brief: COMPARE_BRIEF,
-        stage: "app-server-comparison",
-        added: "app_server_differences",
-        one_cause: "One such line usually changes all of them, so this is one row.",
-    };
+    const STEP: Step = STEP;
     type Difference = Difference;
     type Question = Question;
 

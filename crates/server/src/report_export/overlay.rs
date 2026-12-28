@@ -46,7 +46,10 @@ use crate::edits::AddedFinding;
 use crate::engine_discard::RestoredKeys;
 use crate::onboard::{Finding, SealedReport};
 use crate::release_gate::evidence::ReviewerDecisions;
-use crate::review_tree::{NodeLevel, ReviewTree, TextSource, TreeNode};
+use crate::review_tree::{ReviewTree, TextSource};
+
+pub(crate) mod splits;
+use splits::SplitMove;
 
 /// The `captures` key holding the ids of the edits applied to a row, comma separated, in the
 /// order they were applied. A bookkeeping key.
@@ -580,6 +583,13 @@ pub fn apply_overlay_under_rules(
     let mut superseded: Vec<SupersededNote> = Vec::new();
     let mut base_node_texts: HashMap<(String, EditField), String> = HashMap::new();
     let dispositions = crate::decisions::wire_dispositions(&records);
+    let decided_nodes: HashSet<&str> = records
+        .iter()
+        .filter_map(|d| match &d.scope {
+            camerata_api_types::decisions::Scope::Node(node) => Some(node.as_str()),
+            camerata_api_types::decisions::Scope::Site => None,
+        })
+        .collect();
 
     let report = sealed.overlaid(|r| {
         let reinstated = r.reinstate_restored(&restored);
@@ -657,7 +667,7 @@ pub fn apply_overlay_under_rules(
         }
         if !outcome.splits.is_empty() {
             if let Some(tree) = r.tree.as_mut() {
-                apply_splits(tree, &mut r.findings, &outcome.splits);
+                splits::apply_splits(tree, &mut r.findings, &outcome.splits, &decided_nodes);
                 // A split moves rows between sub-groups, so the Fixes are worked out again from
                 // the tree as it now stands.
                 let block = tree.refresh_fixes(&r.findings);
@@ -934,16 +944,6 @@ pub fn key_for_added(rows: &[Finding], f: &Finding) -> String {
 
 // ── edits ─────────────────────────────────────────────────────────────────────────────────
 
-/// One site moved to a sub-group by a Subgroup edit.
-#[derive(Debug, Clone)]
-struct SplitMove {
-    key: String,
-    /// The name as the reviewer typed it: the group's id is made from it.
-    typed: String,
-    /// The name as the client's files print it.
-    label: String,
-}
-
 struct EditOutcome {
     applied: Vec<AppliedEdit>,
     stale: Vec<StaleEditNote>,
@@ -1003,7 +1003,7 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
         match e.field {
             EditField::Subgroup => {
                 // The name is printed in the client's files. The store keeps what was typed.
-                let label = client_prose(e.new.trim());
+                let label = splits::printed_label(&e.new);
                 // A name of nothing but a dash, saved before it was refused: the place stays
                 // where it is, or the package would print a Fix without a name.
                 if label.trim().is_empty() {
@@ -1370,124 +1370,6 @@ pub fn restored_undecided(records: &[Decision]) -> Vec<String> {
         .collect();
     keys.sort();
     keys
-}
-
-// ── splits ────────────────────────────────────────────────────────────────────────────────
-
-/// Move the split sites to sub-groups of their own, as a post-pass over the built tree. One new
-/// sub-group per (rule node, name): its members are the moved sites, it keeps the kind of the
-/// sub-group they left, and its cause is its label (the reviewer's reason stays on the edit
-/// record and reaches no output). A sub-group left with no site is
-/// removed. No site is lost or added.
-fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]) {
-    // The later split of a site wins.
-    let mut last: HashMap<&str, &SplitMove> = HashMap::new();
-    for m in moves {
-        last.insert(m.key.as_str(), m);
-    }
-    let mut keys: Vec<&str> = last.keys().copied().collect();
-    keys.sort_unstable();
-    for key in keys {
-        let m = last[key];
-        let Some(from_at) = tree
-            .nodes
-            .iter()
-            .position(|n| n.level == NodeLevel::Subgroup && n.members.iter().any(|k| k == key))
-        else {
-            continue;
-        };
-        let from = tree.nodes[from_at].clone();
-        let Some(parent) = from.parent.clone() else {
-            continue;
-        };
-        let id = split_subgroup_id(&parent, &m.typed);
-        if id == from.id {
-            continue;
-        }
-        if let Some(n) = tree.nodes.iter_mut().find(|n| n.id == from.id) {
-            n.members.retain(|k| k != key);
-            n.outliers.retain(|o| o.key != key);
-        }
-        let moved_outliers: Vec<_> = from
-            .outliers
-            .iter()
-            .filter(|o| o.key == key)
-            .cloned()
-            .collect();
-        match tree.nodes.iter_mut().find(|n| n.id == id) {
-            Some(existing) => {
-                existing.members.push(key.to_string());
-                existing.members.sort();
-                existing.outliers.extend(moved_outliers);
-            }
-            None => {
-                let at = tree
-                    .nodes
-                    .iter()
-                    .rposition(|n| n.parent.as_deref() == Some(parent.as_str()))
-                    .map_or(from_at + 1, |p| p + 1);
-                tree.nodes.insert(
-                    at,
-                    TreeNode {
-                        id: id.clone(),
-                        level: NodeLevel::Subgroup,
-                        parent: Some(parent.clone()),
-                        label: m.label.clone(),
-                        rule_ids: from.rule_ids.clone(),
-                        kind: from.kind,
-                        // The label, never the reviewer's reason: a sub-group's cause is read by whoever reads
-                        // the tree (and exported), and the reason stays on the edit record.
-                        cause: Some(m.label.clone()),
-                        members: vec![key.to_string()],
-                        outliers: moved_outliers,
-                        summary: None,
-                        summary_source: TextSource::Reviewer,
-                        why_business: None,
-                        why_technical: None,
-                        escalations: Vec::new(),
-                        flags: Vec::new(),
-                    },
-                );
-            }
-        }
-        if let Some(row) = rows.iter_mut().find(|f| f.site_key == key) {
-            if row.group_path.len() >= 3 {
-                row.group_path[2].clone_from(&id);
-            }
-        }
-        // A sub-group the split emptied goes; the rule above it stays.
-        tree.nodes
-            .retain(|n| !(n.id == from.id && n.members.is_empty()));
-    }
-}
-
-/// The sub-group id a split to `label` makes under the rule node `rule_node_id`. `label` is the
-/// name as it was typed, never as a file prints it, so a decision saved on the group keeps its id.
-pub(crate) fn split_subgroup_id(rule_node_id: &str, label: &str) -> String {
-    let rule_part = rule_node_id.strip_prefix("rule:").unwrap_or(rule_node_id);
-    format!("sub:{rule_part}/split:{}", slug(label.trim()))
-}
-
-/// A node-id-safe form of a sub-group name.
-fn slug(label: &str) -> String {
-    let mut out = String::new();
-    let mut dash = false;
-    for c in label.chars() {
-        if c.is_alphanumeric() {
-            if dash && !out.is_empty() {
-                out.push('-');
-            }
-            dash = false;
-            out.extend(c.to_lowercase());
-        } else {
-            dash = true;
-        }
-    }
-    if out.is_empty() {
-        "group".to_string()
-    } else {
-        out
-    }
 }
 
 #[cfg(test)]

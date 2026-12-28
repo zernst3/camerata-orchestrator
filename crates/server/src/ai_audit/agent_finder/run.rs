@@ -18,7 +18,7 @@ mod rating;
 mod second_attempt;
 mod statements;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1922,15 +1922,12 @@ pub async fn find_repo(
             model: None,
         });
     }
-    let as_filed = statements.rows_without_it(&verified);
+    statements.note(&mut verified);
     let for_the_app: Vec<Finding> = conv
         .violates
         .into_iter()
         .filter_map(|f| match record_of(&f.rule_id, &conv.records) {
-            // It goes only when the problems say it as they are filed in the report, and would say it
-            // without the agent's statement too. Else a rule that most of the code breaks has no row.
-            Some(c) => crate::conventions::row_for_the_app(f.clone(), c, &as_filed)
-                .or_else(|| crate::conventions::row_for_the_app(f, c, &verified)),
+            Some(c) => crate::conventions::row_for_the_app(f, c, &verified),
             None => Some(f),
         })
         .collect();
