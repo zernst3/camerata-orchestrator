@@ -260,6 +260,8 @@ mod queue_store;
 
 /// #1713, #1805: a decision made in another window stays and is named, and one the server does not
 /// take waits on the screen.
+#[path = "clickthrough/edited_text.rs"]
+mod edited_text;
 #[path = "clickthrough/no_decision_lost.rs"]
 mod no_decision_lost;
 

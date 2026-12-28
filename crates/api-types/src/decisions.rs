@@ -679,6 +679,10 @@ pub struct DecisionsResp {
 pub struct UnsyncedChange {
     pub key: String,
     pub change: UnsyncedKind,
+    /// When the reviewer decided it. An earlier inspection waits only for what was decided before
+    /// the next one replaced it. Blank when that is not known, and for an undo.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// What an unsynced change is.
@@ -1229,9 +1233,19 @@ mod tests {
             serde_json::to_value(UnsyncedChange {
                 key: "k".into(),
                 change: UnsyncedKind::Undo,
+                decided_at: String::new(),
             })
             .unwrap(),
             serde_json::json!({ "key": "k", "change": "undo" })
+        );
+        assert_eq!(
+            serde_json::to_value(UnsyncedChange {
+                key: "k".into(),
+                change: UnsyncedKind::Decision,
+                decided_at: "t0".into(),
+            })
+            .unwrap(),
+            serde_json::json!({ "key": "k", "change": "decision", "decided_at": "t0" })
         );
         assert_eq!(
             serde_json::to_value(AppliedDecision {

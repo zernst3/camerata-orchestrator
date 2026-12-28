@@ -1067,10 +1067,8 @@ async fn wire_ci_rules_tier_unreadable_answer_keeps_the_reason() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn wire_ci_rules_tier_send_error_keeps_the_reason() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
-    let port = listener.local_addr().expect("local addr").port();
-    drop(listener);
-    let base = format!("http://127.0.0.1:{port}");
+    let nobody = camerata_test_env::net::OwnAddress::take();
+    let base = format!("http://{}", nobody.addr());
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &base);
     let out =
         super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;

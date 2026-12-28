@@ -147,6 +147,7 @@ jobs:
       - name: Install system packages
         run: ./grader/scripts/ci-apt-deps.sh
       - name: Install typst (pinned)
+        timeout-minutes: 6
         run: ./grader/scripts/ci-install-typst.sh
       # The server's `live_semgrep` tests fail under CI without it. A base from before the script
       # has none of them.

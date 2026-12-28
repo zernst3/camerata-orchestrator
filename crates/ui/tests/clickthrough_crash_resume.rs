@@ -51,7 +51,7 @@ use std::time::{Duration, Instant};
 use camerata_server::run_store::{liveness_of, Liveness};
 use serde_json::{json, Value};
 
-use support::{get_json, Seed, Stack, INSPECTION};
+use support::{get_json, Seed, Stack, INSPECTION, TABLE_BUTTON_NUMBER};
 
 /// How many finder pieces run, and are stored, before the cut.
 const PIECES_BEFORE_THE_CUT: usize = 2;
@@ -138,16 +138,18 @@ fn job_the_page_follows(stack: &Stack) -> Option<String> {
     })
 }
 
-/// Wait until the server's job the page follows has ended.
-fn wait_for_the_job_to_end(stack: &Stack) {
+/// Wait until the server's job the page follows has ended, and return how many findings its report
+/// has.
+fn wait_for_the_job_to_end(stack: &Stack) -> usize {
     let started = Instant::now();
     loop {
-        let done = job_the_page_follows(stack).is_some_and(|job| {
-            get_json(&format!("{}/api/onboard/audit/job/{job}", stack.server))["job"]["status"]
-                == "done"
-        });
-        if done {
-            return;
+        let job = job_the_page_follows(stack)
+            .map(|job| get_json(&format!("{}/api/onboard/audit/job/{job}", stack.server)));
+        if let Some(job) = job.filter(|j| j["job"]["status"] == "done") {
+            return job["job"]["report"]["findings"]
+                .as_array()
+                .expect("a finished job has its report")
+                .len();
         }
         assert!(
             started.elapsed() < Duration::from_secs(180),
@@ -221,6 +223,9 @@ struct OnScreen {
 /// What the screen shows once it has stopped changing: the same three times, a second apart. The
 /// results follow the job by polling, so the poll after the job ended is what draws its report.
 fn settled_on_screen(stack: &Stack) -> OnScreen {
+    // The Queue's number is that of the table, which can be behind the report for longer than the
+    // wait below.
+    every_row_read(stack);
     let started = Instant::now();
     let mut last = on_screen(stack);
     let mut same = 0;
@@ -279,15 +284,35 @@ fn on_screen(stack: &Stack) -> OnScreen {
     }
 }
 
+/// Wait until the table holds every row of the job that has ended. After a resume the page still
+/// shows the table of the run that was cut short, which is whole in itself ("41 of 41 rows shown"),
+/// until the new rows are read. They are in once the numbers on the buttons add up to the findings
+/// of the job's report, and the line above the table counts the same rows.
+fn every_row_read(stack: &Stack) {
+    let findings = wait_for_the_job_to_end(stack);
+    stack.wait_for(
+        "every row of the finished job read into the table",
+        &format!(
+            r#"T.count('.review-shown') === 1
+             && T.count('[data-control="review-feed-progress"]') === 0
+             && T.count('[data-control="review-unread"]') === 0
+             && (() => {{
+               const on = {TABLE_BUTTON_NUMBER};
+               const all = on('Queue') + on('Conventions') + on('No convention') + on('Not assessed');
+               const line = document.querySelector('.onboard').innerText
+                 .match(/^\s*([\d,]+) findings\s*$/m);
+               return all === {findings} && !!line
+                 && parseInt(line[1].replace(/,/g, ''), 10) === on('Queue');
+             }})()"#
+        ),
+    );
+}
+
 /// Press the one table's **Export CSV** and read the file the app saved: its rows, sorted.
 /// (The proposed-rules table has an Export CSV of its own, above it.)
 fn exported_rows(stack: &Stack, file: &Path) -> Vec<String> {
     // The file holds the rows read so far, so every one of them is read first.
-    stack.wait_for(
-        "every row read",
-        "T.count('.review-shown') === 1 \
-         && T.count('[data-control=\"review-feed-progress\"]') === 0",
-    );
+    every_row_read(stack);
     assert!(
         stack.mark_findings_export("export-findings-csv"),
         "the findings table has an Export CSV"

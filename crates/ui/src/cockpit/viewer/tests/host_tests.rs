@@ -1276,7 +1276,8 @@ async fn a_key_held_down_or_pressed_twice_decides_one_finding() {
         }
         assert_eq!(*probe.decisions.peek(), 1, "held {held}");
         // After a look at it a press is for the finding on screen.
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let look = camerata_ui_core::decide_now::HANDED_OVER_MS + 50;
+        tokio::time::sleep(std::time::Duration::from_millis(look)).await;
         settle(&mut vdom, &mut seen).await;
         assert_eq!(data_key(&html(&vdom)), next);
         keydown(&vdom, seen.last("keydown"), "c", Modifiers::empty());

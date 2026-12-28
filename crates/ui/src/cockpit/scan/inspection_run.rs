@@ -16,7 +16,7 @@ use dioxus::prelude::*;
 use crate::cockpit::help::HelpButton;
 use crate::cockpit::{ProjectView, ScanReportView};
 
-use super::{AuditModelsResp, RepoSizeView};
+use super::{AuditModelsResp, RepoSizeView, ResumePlanView};
 
 /// The open project as the Inspection settings last left it, so the run block and the estimate
 /// follow a change of finder or backend without a remount. `None` until a setting changes: the
@@ -30,6 +30,12 @@ pub(crate) struct LiveProject(pub Signal<Option<ProjectView>>);
 /// run that died before it wrote a report) the screen offers the saved inspection itself.
 #[derive(Clone, Copy)]
 pub(crate) struct ResultOnScreen(pub Signal<bool>);
+
+/// The plan **Run what remains** asked for, with the id of its run. The Inspection screen holds the
+/// one plan for both buttons: the saved inspection's, and the one in the banner of a result, which
+/// takes its place once the result is read. A press on the first is answered under the second.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct ResumePlanShown(pub Signal<Option<(String, ResumePlanView)>>);
 
 /// Present below the Inspection screen, which shows the Inspection settings at its top. A second
 /// copy (Review > Settings) would repeat every control id on the page, so it points to the top

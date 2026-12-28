@@ -4664,6 +4664,9 @@ async fn export_audit_report(
     {
         return refused;
     }
+    if let Some(as_of) = &as_of {
+        as_of.keep_what_is_missing(&mut req.options.unsynced_changes);
+    }
     // Pass-1 W1 seal fix: `last_scan` is written only AFTER the scan pipeline's own row-adding
     // passes (the external-tool preview merge, the dependency audit, the evidence-of-violation
     // gate) have all already run — see `onboard_audit_start`'s doc comments at its own
@@ -5360,6 +5363,9 @@ async fn export_product(
         crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
     {
         return refused;
+    }
+    if let Some(as_of) = &as_of {
+        as_of.keep_what_is_missing(&mut req.options.unsynced_changes);
     }
     // Pass-1 W1 seal fix: see the identical comment in `export_audit_report` — this is the
     // "row set is final" point for every artifact this handler builds (PDF, xlsx,

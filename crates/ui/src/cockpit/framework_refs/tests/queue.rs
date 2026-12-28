@@ -26,9 +26,8 @@ use camerata_ui_core::triage::{Disposition, TriageState};
 /// Let the screen's tasks and effects run. The time given is a floor four times over, not a
 /// tight bound: the machine may be busy.
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms * 4);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms * 4));
+    while turns.next(vdom).await {
         vdom.render_immediate_to_vec();
     }
 }

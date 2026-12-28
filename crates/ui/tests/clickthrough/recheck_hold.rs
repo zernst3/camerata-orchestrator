@@ -101,6 +101,7 @@ fn a_decided_row_the_export_holds_is_shown_confirmed_again_and_exported() {
         "T.has('.site-detail', 'Held from export: evidence unverified. Decide it to release.')",
     );
 
+    stack.look_at_the_next_row();
     // The answer is the one the row already had. Confirming it again is a new decision, made
     // knowing of the hold, so the hold falls.
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");

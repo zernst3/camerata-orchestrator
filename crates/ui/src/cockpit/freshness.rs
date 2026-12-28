@@ -113,11 +113,14 @@ pub(super) fn corpus_freshness_line(view: &CorpusFreshnessView) -> Option<Freshn
     }
 }
 
+/// The `data-control` mark of the line's own button.
+const DISMISS_FRESHNESS: &str = "dismiss-corpus-freshness";
+
 /// The freshness line, dismissible for the session (not persisted), or nothing. An alert reuses
 /// the update banner's strip so it reads as the same family; the quiet note is small muted text.
 #[component]
-pub(super) fn CorpusFreshnessLine(view: CorpusFreshnessView) -> Element {
-    let mut dismissed = use_signal(|| false);
+pub(super) fn CorpusFreshnessLine(view: CorpusFreshnessView, dismissed: Signal<bool>) -> Element {
+    let mut dismissed = dismissed;
     let Some(line) = corpus_freshness_line(&view) else {
         return rsx! {};
     };
@@ -131,6 +134,7 @@ pub(super) fn CorpusFreshnessLine(view: CorpusFreshnessView) -> Element {
                 span { class: "app-update-text", "{line.text}" }
                 button {
                     class: "app-update-dismiss",
+                    "data-control": DISMISS_FRESHNESS,
                     onclick: move |_| dismissed.set(true),
                     "\u{00D7}"
                 }
@@ -141,6 +145,7 @@ pub(super) fn CorpusFreshnessLine(view: CorpusFreshnessView) -> Element {
                 span { "{line.text}" }
                 button {
                     class: "app-update-dismiss",
+                    "data-control": DISMISS_FRESHNESS,
                     onclick: move |_| dismissed.set(true),
                     "\u{00D7}"
                 }
@@ -261,8 +266,11 @@ mod tests {
     // ── rendering ───────────────────────────────────────────────────────────
 
     fn render(v: CorpusFreshnessView) -> String {
-        let mut vdom =
-            VirtualDom::new_with_props(CorpusFreshnessLine, CorpusFreshnessLineProps { view: v });
+        fn line(view: CorpusFreshnessView) -> Element {
+            let dismissed = use_signal(|| false);
+            rsx! { CorpusFreshnessLine { view, dismissed } }
+        }
+        let mut vdom = VirtualDom::new_with_props(line, v);
         vdom.rebuild_in_place();
         dioxus_ssr::render(&vdom)
     }
