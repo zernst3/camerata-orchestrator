@@ -125,6 +125,8 @@ async fn a_refused_export_meets_a_decision_on_its_way(on_the_same_row: bool, aft
         html.contains("stale: was Confirmed") && !html.contains(DECIDED)
     })
     .await;
+    // A press in the first moment of a row that a door has brought decides nothing.
+    pump(&mut vdom, Duration::from_millis(HANDED_OVER_MS + 50)).await;
     press_confirmed(&vdom);
     pump(&mut vdom, Duration::from_millis(40)).await;
 

@@ -1161,6 +1161,16 @@ pub(in crate::cockpit) async fn resume_plan(run_id: &str) -> Result<ResumePlanVi
         .map_err(|e| format!("the plan could not be read: {e}"))
 }
 
+/// [`resume_plan`], or the reason there is none where the plan would be.
+pub(in crate::cockpit) async fn resume_plan_or_why(run_id: &str) -> ResumePlanView {
+    resume_plan(run_id)
+        .await
+        .unwrap_or_else(|why| ResumePlanView {
+            refusal: Some(why),
+            ..ResumePlanView::default()
+        })
+}
+
 /// The resume route of a saved run, with the spend limit the operator approved when there is one.
 pub(in crate::cockpit) fn resume_url(base: &str, run_id: &str, limit: Option<f64>) -> String {
     let route = format!("{base}/api/inspections/{run_id}/resume");

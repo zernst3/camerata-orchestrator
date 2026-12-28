@@ -238,9 +238,16 @@ impl WaitingAsk {
             true => UnsyncedKind::Undo,
             false => UnsyncedKind::Decision,
         };
+        let decided_at = match &self.ask {
+            _ if self.is_undo() => "",
+            Ask::Decide(req) => &req.decided_at,
+            Ask::Apply { req, .. } => &req.decided_at,
+            Ask::Undo { .. } => "",
+        };
         let of = |key: &str| UnsyncedChange {
             key: key.to_string(),
             change,
+            decided_at: decided_at.to_string(),
         };
         if self.rows.is_empty() {
             // It holds an export although nobody can say which rows it is about.

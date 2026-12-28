@@ -12,6 +12,7 @@ use camerata_api_types::decisions::{DecisionState, RulingScope, Scope};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations};
@@ -79,9 +80,8 @@ fn note(m: &Mutations) {
 }
 
 async fn pump(vdom: &mut VirtualDom, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms * 4);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms * 4));
+    while turns.next(vdom).await {
         note(&vdom.render_immediate_to_vec());
     }
 }
@@ -144,6 +144,8 @@ async fn confirm_the_place_with_a_search(query: &str) -> String {
     let mut vdom = VirtualDom::new(app);
     note(&vdom.rebuild_to_vec());
     pump(&mut vdom, 200).await;
+    // A press in the first moment of a row that a door has brought decides nothing.
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
     if !query.is_empty() {
         // The search is the only text box on the page before a prompt opens.
         let boxes: Vec<ElementId> = LISTENERS.with(|l| {
@@ -242,6 +244,8 @@ async fn a_false_positive_on_a_carrier_in_the_tree_asks_the_question_and_writes_
     let mut vdom = VirtualDom::new(app);
     note(&vdom.rebuild_to_vec());
     pump(&mut vdom, 200).await;
+    // A press in the first moment of a row that a door has brought decides nothing.
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
 
     // The door put the cursor on the carrier; arm the keys and press "f".
     let mut asked = false;

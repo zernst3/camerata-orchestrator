@@ -290,6 +290,47 @@ async fn open(screen: &mut Screen, project: &str) {
     screen.pump(300).await;
 }
 
+/// The strip across the top is the window's. Each view had its own, which asked the server again:
+/// it was gone on every change of view, came back late and pushed the page down under the pointer,
+/// and what was dismissed came back with it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_strip_across_the_top_is_asked_for_once_and_stays_on_a_change_of_view() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let packs = json!({ "overdue": [], "due_soon": [], "never_confirmed_count": 3 });
+    Mock::given(wiremock::matchers::path("/api/updates/check"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(400))
+                .set_body_json(json!({ "ok": true, "app": null, "corpus_freshness": packs })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let note = "3 rule packs have not been confirmed";
+    let mut screen = Screen::mount(cockpit);
+    until(&mut screen, "the strip", |html| html.contains(note)).await;
+
+    screen.click_control("nav-rules");
+    screen.pump(1).await;
+    let html = screen.html();
+    assert!(
+        html.contains("open-p2") || !html.contains(START),
+        "another view: {html}"
+    );
+    assert!(html.contains(note), "it did not go: {html}");
+
+    screen.click_control("dismiss-corpus-freshness");
+    screen.pump(1).await;
+    assert!(!screen.html().contains(note), "{}", screen.html());
+    screen.click_tour("nav-onboard");
+    until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
+    screen.pump(800).await;
+    assert!(!screen.html().contains(note), "{}", screen.html());
+}
+
 /// Both folders have a `p1` and a `job-1`. Only the one of this window's folder counts.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]

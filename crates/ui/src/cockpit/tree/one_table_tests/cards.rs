@@ -246,7 +246,7 @@ async fn a_second_yes_right_after_the_next_card_came_up_answers_nothing() {
         assert!(!on.html().contains("What was wrong?"), "by key {by_key}");
         assert_eq!(on.card(), some(&second), "no card is stepped over");
         // After a look at the card its answer is one press.
-        on.page.pump(400).await;
+        on.page.pump(HANDED_OVER_MS + 50).await;
         yes(&on);
         on.page.pump(100).await;
         let want = [(first.site_key, true), (second.site_key, true)];

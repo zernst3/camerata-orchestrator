@@ -5,7 +5,8 @@
 # release gate must run (a wall time test ignored in the normal suite). This test fails when no
 # workflow under .github/workflows runs that exact command, so a new `gate step` row with no
 # runner fails the build. It also checks the liveview clippy command, which the owner's Mac gate
-# ran and no workflow did.
+# ran and no workflow did. And it checks that every step that installs typst has a time limit: the
+# step downloads, and without one a connection that stands still holds the job for its six hours.
 #
 #   scripts/test-ci-workflow-steps.sh
 #
@@ -65,8 +66,27 @@ if ! grep -F -q -- "$LIVEVIEW_CLIPPY" "$T/code"; then
   failures=$((failures + 1))
 fi
 
+# A step begins at "- ". Its lines are read whole before it is judged.
+awk '
+  function judge() { if (installs) { n++; if (!limited) print step } installs = limited = 0 }
+  /^ *- / { judge(); step = $0 }
+  /run:.*ci-install-typst\.sh/ { installs = 1 }
+  /^ *(- )?timeout-minutes: *[0-9]+ *$/ { limited = 1 }
+  END { judge(); print n + 0 > counted }
+' counted="$T/typst-steps" "$T/code" > "$T/without-a-limit"
+typst_steps="$(cat "$T/typst-steps")"
+if [ "$typst_steps" -eq 0 ]; then
+  echo "FAIL: no workflow step installs typst; this check looks for nothing" >&2
+  failures=$((failures + 1))
+fi
+if [ -s "$T/without-a-limit" ]; then
+  echo "FAIL: a step that installs typst has no timeout-minutes:" >&2
+  cat "$T/without-a-limit" >&2
+  failures=$((failures + 1))
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
 fi
-echo "test-ci-workflow-steps: $steps gate step command(s) and the liveview clippy command all have a runner"
+echo "test-ci-workflow-steps: $steps gate step command(s) and the liveview clippy command all have a runner, and the $typst_steps typst step(s) a time limit"

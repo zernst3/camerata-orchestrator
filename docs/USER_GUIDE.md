@@ -1860,8 +1860,10 @@ empty export panel; open the earlier one to read what was said of it.
 
 **An export waits for your decisions.** It first reads the stored decisions again. If they cannot be
 read, nothing is exported and the page says so. This also goes for an export from **Saved
-inspections**. An earlier inspection keeps the decisions it had when the next one replaced it, so its
-export waits for nothing. If you press an export while a decision, an Undo, a text, an
+inspections**. If the server refuses one of your decisions, the export is refused too, and the line
+under it names the decision, says why and has a button that takes it back. If another project was
+opened since, open this one again and then export. An earlier inspection keeps the decisions it had
+when the next one replaced it, so its export waits only for those. If you press an export while a decision, an Undo, a text, an
 Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
 five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
 still being saved." A group decision or a text without an answer counts as being saved until the

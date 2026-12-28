@@ -101,9 +101,8 @@ fn send(vdom: &VirtualDom, name: &str, id: ElementId, data: Box<dyn Any>) {
 }
 
 async fn settle(vdom: &mut VirtualDom, seen: &mut Listeners, ms: u64) {
-    let until = tokio::time::Instant::now() + Duration::from_millis(ms);
-    while tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout(Duration::from_millis(10), vdom.wait_for_work()).await;
+    let mut turns = crate::click_harness::PageTurns::over(Duration::from_millis(ms));
+    while turns.next(vdom).await {
         seen.take(&vdom.render_immediate_to_vec());
     }
 }

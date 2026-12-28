@@ -431,15 +431,10 @@ fn group_decisions_missing_records_and_split_rules_are_in_the_tree() {
     assert!(text.contains("API-VERSIONING-1"), "{text}");
 }
 
-/// At the scale of a large run (the 30,000 site fixture, every row held), the tree is built in
-/// time linear in the rows: well under a second even in a debug build. The old builder scanned
-/// every row it had placed for each new one, which is quadratic.
-#[test]
-fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
-    let ds = crate::test_support::review_fixtures::dataset_30k();
-    let gate = ExportGateView {
-        held: ds
-            .rows
+/// The gate with every one of `rows` held.
+fn gate_of(rows: &[camerata_api_types::review_view::SiteRow]) -> ExportGateView {
+    ExportGateView {
+        held: rows
             .iter()
             .map(|r| HeldRow {
                 key: r.site_key.clone(),
@@ -451,26 +446,55 @@ fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
                 node_id: r.group_path.get(2).cloned().unwrap_or_default(),
             })
             .collect(),
-        fixes: ds
-            .rows
+        fixes: rows
             .iter()
             .filter(|r| !r.fix_id.is_empty())
             .map(|r| (r.site_key.clone(), r.fix_id.clone()))
             .collect(),
         ..ExportGateView::default()
+    }
+}
+
+/// At the scale of a large run (the 30,000 site fixture, every row held), the tree is built in
+/// time linear in the rows. The old builder scanned every row it had placed for each new one,
+/// which is quadratic.
+///
+/// No wall time is asserted, because a loaded machine misses any. The rows are built once whole
+/// and once in ten parts, one straight after the other. Linear work costs the same both ways;
+/// quadratic work costs ten times as much in one piece. Both take about as long, so load slows
+/// both alike, and the quickest of five rounds leaves out a pause that hits one of them.
+#[test]
+fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
+    const PARTS: usize = 10;
+    const ROUNDS: usize = 5;
+    let ds = crate::test_support::review_fixtures::dataset_30k();
+    let whole = gate_of(&ds.rows);
+    let parts: Vec<ExportGateView> = ds
+        .rows
+        .chunks(ds.rows.len().div_ceil(PARTS))
+        .map(gate_of)
+        .collect();
+    assert!(whole.held.len() >= 30_000, "{}", whole.held.len());
+    assert_eq!(parts.len(), PARTS);
+    let time = |gates: &[ExportGateView]| {
+        let start = std::time::Instant::now();
+        let held: usize = gates
+            .iter()
+            .flat_map(|g| held_tree(g, &ds.tree))
+            .map(|a| a.count)
+            .sum();
+        let took = start.elapsed();
+        assert_eq!(held, whole.held.len(), "every row once");
+        took
     };
-    assert!(gate.held.len() >= 30_000, "{}", gate.held.len());
-    let start = std::time::Instant::now();
-    let t = held_tree(&gate, &ds.tree);
-    let took = start.elapsed();
-    assert_eq!(
-        t.iter().map(|a| a.count).sum::<usize>(),
-        gate.held.len(),
-        "every row once"
-    );
+    let rounds: Vec<_> = (0..ROUNDS)
+        .map(|_| (time(std::slice::from_ref(&whole)), time(&parts)))
+        .collect();
+    let in_one = rounds.iter().map(|r| r.0).min().unwrap();
+    let in_parts = rounds.iter().map(|r| r.1).min().unwrap();
     assert!(
-        took < std::time::Duration::from_millis(1500),
-        "30,000 held rows took {took:?}"
+        in_one < in_parts * 3,
+        "30,000 held rows took {in_one:?} in one piece and {in_parts:?} in {PARTS}: {rounds:?}"
     );
 }
 

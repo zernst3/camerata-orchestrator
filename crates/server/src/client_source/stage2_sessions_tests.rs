@@ -96,7 +96,7 @@ pub(super) fn rig() -> Rig {
         tools.path().display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let guards = vec![
+    let mut guards = vec![
         EnvGuard::set("PATH", path),
         EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
         EnvGuard::set(crate::scan_tools::DISABLE_SEMGREP_ENV_VAR, "1"),
@@ -111,10 +111,9 @@ pub(super) fn rig() -> Rig {
         EnvGuard::remove("FAKE_DROP_STAGE_FILE"),
         EnvGuard::remove("FAKE_CALIBRATION_DOWN"),
         EnvGuard::remove("FAKE_CALIBRATION_HANG"),
-        // Anything that would leave the machine goes to a closed local port instead.
-        EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
-        EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
     ];
+    // Anything that would leave the machine goes to a closed local port instead.
+    guards.extend(camerata_test_env::net::no_way_out());
     write_file(
         &fx.checkout,
         CLIENT_FILE,

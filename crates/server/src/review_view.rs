@@ -70,6 +70,8 @@ pub(crate) mod saved_inspection_tests;
 #[cfg(test)]
 mod severity_bounds_tests;
 #[cfg(test)]
+mod shown_mark_tests;
+#[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

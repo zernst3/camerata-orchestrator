@@ -60,6 +60,7 @@ fn export_is_refused_while_a_revoke_is_pending_and_allowed_once_it_syncs() {
     let undo = UnsyncedChange {
         key: String::new(),
         change: UnsyncedKind::Undo,
+        decided_at: String::new(),
     };
     let (package, _site) = package_with_unsynced(vec![undo]);
     match release(package) {
@@ -97,10 +98,12 @@ fn a_pending_decision_is_refused_too_and_each_change_is_named() {
         UnsyncedChange {
             key: String::new(),
             change: UnsyncedKind::Decision,
+            decided_at: String::new(),
         },
         UnsyncedChange {
             key: "no-such-site".to_string(),
             change: UnsyncedKind::Undo,
+            decided_at: String::new(),
         },
     ];
     let (package, _) = package_with_unsynced(changes);

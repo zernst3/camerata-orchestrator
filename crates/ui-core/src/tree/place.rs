@@ -817,6 +817,34 @@ mod tests {
         assert_eq!(kept[1].severity, c.carries[0].severity, "as its row says");
     }
 
+    /// The same on what the server really answers for a place whose first row was ruled out by name,
+    /// as its own test records it (`review_view::promoted_tests`): the plan knows the severity of
+    /// every row the server counts, whichever of them it offers after the decision.
+    #[test]
+    fn every_member_the_server_counts_at_a_place_has_its_severity_in_the_plan() {
+        let raw: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../server/tests/fixtures/promoted_place_queue.json"
+        ))
+        .unwrap();
+        let mut by_name_only = 0;
+        for at in ["before", "after"] {
+            let view: camerata_api_types::review_view::QueueView =
+                serde_json::from_value(raw[at].clone()).unwrap();
+            let rows = view.escalated.iter().chain(&view.below).map(|r| &r.site);
+            for head in rows.filter(|r| !r.place_members.is_empty()) {
+                let plan = place_plan(head, &DecisionState::Confirmed, &BTreeSet::new());
+                let members = head.place_members.iter().map(|m| m.key.clone());
+                let members: Vec<String> = members.collect();
+                for row in crate::tree::batch::kept_as_seen(&plan, &members) {
+                    assert_ne!(row.severity, "", "{at}: {}", row.key);
+                    let carried = head.carries.iter().any(|c| c.site_key == row.key);
+                    by_name_only += usize::from(!carried && row.key != head.site_key);
+                }
+            }
+        }
+        assert!(by_name_only > 0, "no row here is known by its name only");
+    }
+
     #[test]
     fn a_rule_that_needs_its_own_decision_cannot_be_ticked() {
         let mut rule = carried_rule(1, "high");

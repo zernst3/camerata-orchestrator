@@ -89,15 +89,7 @@ fn fixture(osv: bool) -> Fixture {
         "1",
     ));
     // The vulnerability feeds go to a closed local port, so they fail at once and offline.
-    for var in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-    ] {
-        env.push(EnvGuard::set(var, "http://127.0.0.1:9"));
-    }
+    env.extend(camerata_test_env::net::no_way_out());
 
     let state = AppState::new(Arc::new(InMemoryStoryStore::new())).with_tool_env(tools.env.clone());
     let project = state

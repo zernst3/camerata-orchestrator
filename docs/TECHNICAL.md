@@ -10325,7 +10325,9 @@ rows are linked, and the store asks what is on them inside the write. The links 
 inspections that hold a live decision, so a write whose links are older than the decisions is not
 made (`decided_meanwhile`) and the route links again, up to eight times.
 
-**A decision that cannot be saved stays.** All writes of the review go through one queue
+**A decision that cannot be saved stays.** The queues live above the open project (`DecisionDesks`
+in `CockpitShell`), so they outlast a look at the projects and **Start over**, which clears the saved
+draft. All writes of the review go through one queue
 (`crates/ui-core/src/decision_queue.rs`, with the requests over more than one row in
 `decision_queue/whole.rs`). What the server does not answer stays on its rows, is sent again every
 few seconds and holds the export. It is also in the saved draft (`waiting_asks`), so it is there after a
@@ -10366,9 +10368,19 @@ package is still in it: the server cannot know that it was taken back.
 Under **Saved inspections** no results are on the screen, so the panel takes the project's desk from
 `DecisionDesks` and does the same (`DecisionDesks::off_screen` in `cockpit/scan/decision_desk.rs`).
 After a restart that desk has not seen the saved draft, so its first read starts from the draft. When
-the draft cannot be read, or the server has another project open by now, nothing is exported. An
-earlier inspection is exported with the decisions it had when the next one replaced it, so nothing is
-read for it. The page in a browser has no queue of its own.
+the draft cannot be read nothing is exported. The same goes when the server has another project open
+by now, or none: the panel then says that the project has to be opened again
+(`export_panel::PROJECT_NOT_OPEN`). The page in a browser has no queue of its own. Under a refused
+export the panel has the lines of the results screen with their buttons, so a decision the server
+refused is named there and can be taken back (`NotTakenBesideAnExport`).
+
+An earlier inspection is exported with the decisions it had when the next one replaced it, and one of
+those may still wait in the app. Each change in the request says when it was decided
+(`UnsyncedChange.decided_at`), and the server lets only those hold the export that were decided by
+that moment (`AsOf::keep_what_is_missing` in `crates/server/src/earlier_export.rs`). One without a
+readable moment holds it too. An undo never does: the store dates it when it arrives, so for an
+earlier inspection it always comes too late. A decision that was taken back before the next inspection
+replaced this one, with an undo that arrived afterwards, is therefore still in its package.
 
 Known limit: a decision that waits is lost when the app is closed while the server is gone, because
 the saved draft is the server's file. The choice this needs is in
