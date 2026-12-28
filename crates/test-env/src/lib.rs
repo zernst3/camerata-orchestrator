@@ -272,6 +272,29 @@ pub fn python3_on_path_for(test: &str) -> bool {
     python3_gate(python3_installed(), std::env::var_os("CI").is_some(), test)
 }
 
+/// The same gate for the real Semgrep of the pinned version, which shows what no fake can: which
+/// files it reads and what it leaves out. Present, the test runs; missing under CI, PANIC; missing
+/// elsewhere, `false` and a banner. The banner goes past the test runner's capture, which hides what
+/// a passing test prints. `found` says what was looked for, and where.
+pub fn semgrep_gate(present: bool, ci: bool, test: &str, found: &str) -> bool {
+    if present {
+        return true;
+    }
+    assert!(
+        !ci,
+        "{test}: no real Semgrep to run ({found}), and this test cannot run without it. Install \
+         it in the CI image (scripts/ci-install-semgrep.sh); a silent skip would hide a report \
+         that calls unread files clean."
+    );
+    use std::io::Write;
+    let banner = format!(
+        "\n*** SKIPPED {test}: no real Semgrep to run ({found}). What Semgrep reads and leaves out \
+         is NOT tested here. scripts/ci-install-semgrep.sh installs it. ***\n\n"
+    );
+    let _ = std::io::stderr().lock().write_all(banner.as_bytes());
+    false
+}
+
 /// The variable that makes a Camerata binary download nothing (`pinned_tools::OFFLINE_ENV` in
 /// the server; a test holds the two names equal).
 pub const OFFLINE_ENV: &str = "CAMERATA_OFFLINE";
@@ -334,6 +357,19 @@ mod tests {
     #[should_panic(expected = "python3 is not on PATH")]
     fn python3_missing_under_ci_fails_the_test() {
         python3_gate(false, true, "t");
+    }
+
+    #[test]
+    fn semgrep_runs_where_it_is_and_skips_only_outside_ci() {
+        assert!(semgrep_gate(true, true, "t", ""));
+        assert!(semgrep_gate(true, false, "t", ""));
+        assert!(!semgrep_gate(false, false, "t", "a test of this gate"));
+    }
+
+    #[test]
+    #[should_panic(expected = "the_test: no real Semgrep to run (none on PATH)")]
+    fn semgrep_missing_under_ci_fails_the_test() {
+        semgrep_gate(false, true, "the_test", "none on PATH");
     }
 
     #[test]

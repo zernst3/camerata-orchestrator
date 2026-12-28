@@ -409,7 +409,10 @@ list of what stays; what can't be shown stays. The proof has three parts:
 
 - **The text is what its own name says.** It is the whole value of a field, quoted, and it is a host name
   under `host`, `hostname`, `domain` or `server` (with anything in front, as in `authDomain`), or the name of
-  a model under `model`. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
+  a model under `model`. A host name ends in 2 or 3 letters or in a word that is known (`LONG_LAST_LABELS`,
+  with `example`). Under `host`, `hostname`, `domain` and `endpoint` it may end in any word of 2 to 24 small
+  letters (`tides.harbour.agency`). A port, a path or a user in front is more than a host name. So is a name with
+  three digits beside letters, counted over all its parts, or with more than six digits. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
   long run, or a UUID) is neither, whatever its name.
 - **Nothing is written out for any credential name on the whole line.** Its value is one of these: empty or
   `null`; a placeholder (`${API_KEY}`, `{{ token }}`, `Bearer ${token}`); a known lookup of a setting
@@ -3724,7 +3727,8 @@ places of each (`client_suppression_places`) and which tool ran where (`preview_
 what speaks to a check that ran on that repository is counted, since a check that did not run
 overruled nothing, and a repository looked at again replaces its own record. `json/inspection.json`
 lists the first 100 places and says how many more there are; the package's counts sentence names the
-first ten by path, line and kind. Semgrep's own built-in ignore list still applies.
+first ten by path, line and kind. Semgrep's own built-in ignore list does not apply either: see
+"What Semgrep left out" below.
 
 **Suppression (the baseline ratchet):** a finding is suppressed when it matches an
 accepted-debt record; only `Active` findings drive gate enforcement. `suppression.rs`
@@ -3881,6 +3885,30 @@ onboarding proposed-rules table, even when grounded, stack-relevant, and selecte
 The server gate in `propose_corpus_rules` (`onboard.rs`) emits
 `is_auto_recommended: false` for them; the UI honours this directly (no
 re-derivation). See `docs/decisions/2026-06-22_opt_in_only_not_prechecked_fix.md`.
+
+### Which loop switches Row Level Security on (`crates/checks/src/supabase/rls_loops.rs`)
+
+`SUPABASE-RLS-ENABLED-1` replays the migrations in order. A `DO` block that switches Row Level Security on for
+every table of a schema counts only when it is read to its last word. The table then becomes a held row that
+names the block (`the block at <file>:<line> switches it on`), never a quiet one. The block holds one loop and
+nothing else: `for r in select tablename from pg_tables where schemaname = '<schema>'`, with or without
+`and tablename in (...)`, or `foreach t in array array[...]`, around
+`execute format('alter table <schema>.%I enable row level security', r.tablename)`. Three more ways to write it
+count:
+
+- brackets around the whole `select`;
+- `for t in ...` with `t` as the value, when `t` is declared as `text` or `name`;
+- more `execute format(...)` statements in the loop, when each is one `drop policy if exists` or one
+  `create policy`. If one of them fails, the whole migration does, so the switch ran or nothing did. Their gaps
+  have to be `%I` or `%L` and their values the variable and plain words, so that no value can add a statement.
+  When the loop writes policies, the held row says so and asks whom they let in.
+
+Anything else leaves the table critical: another schema, a list that doesn't name the table, a table made after the
+loop, a later `disable`, a condition, `continue`, `exit`, a handler for errors, a second loop, another filter, a
+comment inside a comment or a word, text in dollar quotes, and a loop in a file that isn't run. In a file that may or
+may not run, the loop counts as the plain statement does there (`Timeline::may_apply`). The row of an open table also names the last block
+or event trigger that may switch Row Level Security on and was not read (`Replay::not_read`); the row of a table
+without a policy names the last block that may write one.
 
 ### The literal index and `ARCH-SHARED-CONSTANT-1` (`crates/checks/src/shared_constant_checker.rs`)
 
@@ -6484,10 +6512,52 @@ A check that did not finish also marks the ledger entry of its rule in that repo
 (`RuleLedgerEntry::unfinished_check`, written by `note_unfinished_checks` in `routes/scan_jobs.rs`
 after the reconciliation). The rule ran, so the mark is no failed part and does not hold a release.
 But the rule was not checked in full there: it is never `verified_clean`, it is on the Not checked
-sheet with the check and the files as its reason, and no list or number of clean rules has it. A
-file that Semgrep could not read whole marks no rule, since that says nothing of a single one. A
-ledger saved before the mark was kept reads as before. Pinned by
+sheet with the check and the files as its reason, and no list or number of clean rules has it. For a
+rule with several checks the reason names the files once. A file that Semgrep read in part marks no
+rule, since that says nothing of a single one. A ledger saved before the mark was kept reads as
+before. Pinned by
 `release_gate/unfinished_check_tests.rs`.
+
+What Semgrep left out by itself is told the same way (`scan_tools/semgrep_reach.rs`). Its results say
+nothing of a file it did not open or a function it gave up on, so a rule with no row read as clean
+there. Two things change that:
+
+- Our own lists decide what is read. Semgrep has a built-in ignore list (`test/`, `tests/`,
+  `testsuite/`, `build/`, `dist/`, `vendor/`, `*.min.js`, `*_test.go` and more), which a
+  `.semgrepignore` in the project root replaces. So the private copy gets one of ours without a
+  pattern, and `--project-root .` keeps the ignore file of a git checkout around the state folder
+  out. The private copy holds only what our lists admit and never the client's `.semgrepignore`;
+  nothing is written into the inspected folder. A folder of the client's with that name stays in the
+  copy: it switches the built-in list off just as well, and Semgrep reads the code in it.
+  `--max-target-bytes` is `MAX_FILE_BYTES`, since
+  Semgrep's own limit of 1,000,000 bytes is lower. Outside code and build output stay out, as the
+  method text says.
+- Semgrep's record is read after each run (`--json-output`, written beside the private copy and
+  removed with it). A file with code that is not among `paths.scanned` is named as not looked
+  at: Semgrep 1.185.0 opens no `.mts`, `.cts`, `.vue`, `.svelte` or `.astro` file with the bundled
+  checks. A file over the size limit is not repeated, as Coverage names it. `time.fixpoint_timeouts`
+  lists the functions a check gave up on (Semgrep allows each a fraction of a second). Semgrep
+  names one check and a number of tries, so with more than one try every other check of that language
+  that follows values "may not have finished" there. `errors` names the files that Semgrep opened and
+  could read nothing of, although `paths.scanned` holds them: each trouble that is about a file and no
+  check, and a "partial" one whose parts are all of the file. The checks for the language of such a
+  file "could read nothing of" it. A run without a whole record counts as a tool that failed.
+
+One run of Semgrep has a limit (`scan_tools/semgrep_run.rs`), since its own do not hold for every
+file: 60,000 calls in one chain (660 KB) kept it busy for more than 25 minutes. The limit is ten
+minutes and 30 seconds more for each megabyte of code. Measured on four cores: 16,000 Python files
+(185 MB) took 8 minutes of 102 allowed, and 83 MB of JavaScript libraries, many of them bundles, 22
+minutes of 52. Over the limit Semgrep and all it started are ended, and a second run leaves out the
+files over 64 KB (the slowest file under that took 46 seconds). Those are named ("ran out of time and did not look at"), and the rest is checked.
+When the second run is over the limit too, Semgrep counts as a tool that did not finish, which holds
+the package.
+
+Each such note marks the ledger entries of its checks' rules as above (`unfinished_checks_of`).
+Pinned by `scan_tools/semgrep_reach_tests.rs`, `scan_tools/semgrep_run_tests.rs` and
+`release_gate/semgrep_skips_tests.rs`, among them
+tests with the real Semgrep (`live_semgrep…`). Where it is missing they fail under CI and print a
+banner past the test runner's capture elsewhere (`camerata_test_env::semgrep_gate`);
+`scripts/ci-install-semgrep.sh` installs the pinned one.
 
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
 repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
@@ -6777,6 +6847,16 @@ gateway SEC arms, the scan floor, `orchestrator::secrets::scrub` (now a thin ada
 release gate all read it, so "secret-shaped" has one definition. Tests build every secret value
 at runtime (`camerata_secrets::fixtures`); the crate asserts it holds no secret-shaped literal.
 Real Stripe test-mode keys are redacted like live ones (owner decision, 2026-10-23).
+
+**A placeholder is rated low, a value that may be real is not** (`finding_merge::is_placeholder_secret_row`).
+The row of a secret rule goes to `low`, with the reason recorded, when it cites no real value and one of
+these holds: the file is named like an example (`.env.example`), the value is a bare template (`${KEY}`),
+or it is the check's own row about one line of a document that gives a key a placeholder and holds nothing else
+(`document_placeholder.rs`: `HARBOUR_API_KEY=your_harbour_api_key` in a README). For the third way the key has to be one that
+somebody else hands out (`..._API_KEY`, `..._CLIENT_SECRET`), and the value has to start with `your` or `replace-with-your` and
+hold no word that isn't in the name. A second line of any kind, more text on the line, a secret that the owner of
+the app makes up (`ADMIN_PASSWORD`, `JWT_SECRET`), `changeme-...`, `example-...` and a row that a reviewer wrote keep
+the severity, and so does a placeholder word in any file that the app may load.
 
 **Construction-time redaction** (`server/src/onboard/redact.rs`). Every producer calls
 `redact_finding` the moment a row is complete: the floor (a snippet is trimmed, REDACTED, then

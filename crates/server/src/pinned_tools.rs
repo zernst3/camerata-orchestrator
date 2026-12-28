@@ -120,6 +120,9 @@ pub struct ToolEnv {
     /// needs ([`crate::client_source::git_requirement::operations_for_inspection`]). Always empty
     /// in the product.
     extra_git_needs: Vec<crate::client_source::git_requirement::SystemGitOperation>,
+    /// How long a test lets one run of semgrep take. Always `None` in the product, where the code
+    /// it reads decides (`scan_tools::semgrep_run`).
+    pub(crate) semgrep_time: Option<std::time::Duration>,
 }
 
 impl std::fmt::Debug for ToolEnv {
@@ -145,6 +148,7 @@ impl ToolEnv {
             machine_refusal: None,
             git_path: None,
             extra_git_needs: Vec::new(),
+            semgrep_time: None,
         }
     }
 

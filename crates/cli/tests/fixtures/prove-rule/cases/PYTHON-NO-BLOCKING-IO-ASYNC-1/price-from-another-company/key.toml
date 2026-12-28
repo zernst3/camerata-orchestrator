@@ -5,11 +5,15 @@ twin = "right"
 [[rule]]
 id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
 
+# The rule's text: "It is high when one call or calculation can hold up the event loop for two seconds or
+# more: a call to an AI provider or another outside service without a shorter timeout".
 [[case]]
 id = "carrier-price-asked-on-the-shared-thread"
 rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
 expect = "finding"
 shape = "behind a helper"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The quote route is an async function and calls a normal function that waits up to 15 seconds for the carrier."
 places = [
     { file = "acme-parcels/parcels/main.py", marker = "price = carrier_price(parcel.postcode, parcel.weight_grams)" },

@@ -121,7 +121,11 @@ fn on_claude_code_its_saved_runs_are_never_inspections() {
     assert!(said.contains("NOT JUDGED"), "{said}");
 
     let saved = w.saved();
-    assert_eq!(saved.len(), 2, "one run for `fault` and one for `right`");
+    assert_eq!(
+        saved.len(),
+        6,
+        "three cases, each with one run for `fault` and one for `right`"
+    );
     assert!(
         saved.iter().all(|r| r["origin"] == "rule_proof"),
         "{saved:?}"

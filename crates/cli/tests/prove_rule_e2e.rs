@@ -28,6 +28,8 @@ use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
 use rehearsal::Spend;
 
 const RULE: &str = "PYTHON-NO-BLOCKING-IO-ASYNC-1";
+/// The case of [`RULE`] that these tests use, alone in the rule's folder ([`Cases::of`]).
+const CASE: &str = "price-from-another-company";
 const FILE: &str = "acme-parcels/parcels/main.py";
 /// The line of the planted fault.
 const FAULTY: &str = "price = carrier_price(parcel.postcode, parcel.weight_grams)";
@@ -91,7 +93,11 @@ impl Cases {
     }
     fn of(rule: &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for (name, bytes) in case::files_under(&case::cases_root().join(rule)).unwrap() {
+        let mut from = case::cases_root().join(rule);
+        if rule == RULE {
+            from.push(CASE);
+        }
+        for (name, bytes) in case::files_under(&from).unwrap() {
             let to = dir.path().join(rule).join(name);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::write(to, bytes).unwrap();
