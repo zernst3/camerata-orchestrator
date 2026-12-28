@@ -320,14 +320,16 @@ fn a_file_mended_in_part_adds_no_row_beside_the_one_for_the_app() {
     assert_eq!(again.rows.len(), 1, "{:?}", again.texts());
 }
 
-/// A problem of the agent under the rule takes the place of the row for the whole app. The wrong place
-/// of a file read again keeps its own row then.
+/// A problem of the agent under the rule that is about the wrong way takes the place of the row for the
+/// whole app. The wrong place of a file read again keeps its own row then.
 #[test]
 fn a_wrong_place_keeps_its_row_where_no_row_speaks_for_the_app() {
     let before = b_is_wrong(&[], &["1", "1", "2", "2", "3", "3"]);
     let mut prior = ScanManifest::default();
     prior.conventions.insert(REPO.to_string(), vec![before]);
     let mut problem = a_problem("1");
+    // At a counted place of the wrong way. One about something else says nothing for the app.
+    problem.line = prior.conventions[REPO][0].options[1].places[0].line;
     problem
         .captures
         .insert(FINDER_PROBLEM_CAPTURE.to_string(), "1".to_string());
