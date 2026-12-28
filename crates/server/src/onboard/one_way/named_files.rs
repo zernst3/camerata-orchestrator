@@ -9,7 +9,11 @@ const NOT_A_FILE: [&str; 4] = ["process.env", "import.meta.env", "Node.js", "Nex
 /// Whether every file that `text` names is one that `is_there` knows. A name of a file that cannot
 /// be told from another word counts as one: a place that shows nothing is worse than none.
 pub(super) fn all_are_there(text: &str, is_there: impl Fn(&str) -> bool) -> bool {
-    let is_between = |c: char| c.is_whitespace() || "`\"'<>|=,;*\u{2013}\u{2014}".contains(c);
+    let is_between = |c: char| {
+        c.is_whitespace()
+            || "`\"'<>|=,;*\u{2013}\u{2014}".contains(c)
+            || "\u{2018}\u{2019}\u{201a}\u{201c}\u{201d}\u{201e}".contains(c)
+    };
     text.split(is_between)
         .all(|word| word_is_there(word, &is_there))
 }

@@ -28,6 +28,8 @@ fn a_text_goes_with_any_file_it_names() {
         "1.ts:4 and src/gone.ts.",
         "1.ts:4: calls the helper in gone.ts",
         "1.ts:4-gone.ts:9",
+        "\u{201c}src/gone.ts\u{201d}",
+        "1.ts:4: the helper in \u{2018}gone.ts\u{2019}",
         "The mocks are in gone.ts",
         "app/(gone)/[id]/page.tsx:4",
         "docs/old notes/gone.md:4",
