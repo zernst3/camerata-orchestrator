@@ -1,6 +1,6 @@
 # Eight fixes in the client package
 
-Status 2026-12-28: built and tested, waiting for a review and for the owner's yes to the sentences in part 3.
+Status 2026-12-28: built, tested and reviewed. The owner approved the sentences of part 3. The repairs of the review are built, and the sentences they changed wait for the owner's yes under "Changed after the review".
 
 **In short:** two independent reviewers read the package of a made-up test app as a founder would. The findings convinced them, the package read like a draft. This page says what changed, how it works, which sentences are new and what stays open. No rule, severity or prompt changed and no model call was added.
 
@@ -29,8 +29,8 @@ Rows of `AI-OPEN-QUESTION` share a rule id and nothing else, and the merge read 
 ### Point 3: no unfinished texts
 
 - **Order.** "What to do" holds the fix written for this code when there is one. "General advice" holds the rule's own text. When nothing was written for this code, the general text is "What to do" and the other column says so. No cell is empty.
-- **Only what the repository uses.** `report_export/fix_fit.rs` leaves out the advice for languages and frameworks the engine did not detect: first the item of a list, then the part in brackets, then the sentence. A repository nothing was detected for keeps the whole text. A name the table does not know is never a reason to leave something out.
-- **No filler.** `report_export/placeholders.rs` turns a gap into a plain phrase ("the affected table", "the privileged action"). Inside a command or a URL a gap becomes a name to replace ("your_table"), because a phrase would break the command, and a sentence at the end says so.
+- **Only what the repository uses.** `report_export/fix_fit.rs` leaves out the advice for languages and frameworks that are not in use: the item of a list, the part in brackets, and a whole sentence only when each part of it is about such a name. A sentence that says something else too stays as it is, because a foreign example too many does less harm than a warning too few. In use is what the engine detected and what the row itself names, in its text, its code or its path. A repository nothing was detected for keeps the whole text. A name the table does not know is never a reason to leave something out.
+- **No filler.** `report_export/placeholders.rs` turns a gap into a plain phrase ("the affected table", "the privileged action"). Inside a command or a URL a gap becomes a name to replace ("your_table"), because a phrase would break the command, and a sentence at the end says so. Only the tokens the library uses are gaps, and never right after a letter: `<ul>` and `Promise<string>` stay as they are.
 - **Text files.** A text such as a note gets the advice to remove the value, not to "read it from there".
 - **The check.** The gate names a gap that is left, with its file and place. It is a warning and never stops an export: the app lists the text and the user edits or accepts it there, as for words that sound like a certificate.
 
@@ -42,26 +42,28 @@ The rule texts are frozen, so gaps in them are solved when a text is printed. Pa
 
 1. First, Next or Later, which a reviewer can set.
 2. The severity.
-3. Who can use the problem: somebody who does not sign in, then any signed-in user, then not recorded, then only who has a copy of the code.
+3. Who can use the problem: somebody who does not sign in, then any signed-in user, then not recorded, then only who has a copy of the code. This is said only where it is certain (`report_export/who_can_use.rs`): by a rule whose every problem is open to anyone, or by a phrase in a sentence that denies, refuses and conditions nothing. A text that speaks of both is about the narrower one. Everything else is not recorded, and the package then says nothing about it. The rules for the severity read the same words with their own function, which did not change.
 4. Whether something else has to be true first.
 5. Whether the review was unsure.
 6. The number of places, then the first place, so the order never depends on how the rows arrived.
 
-The three things are the first three of that order with different causes. Dependency upgrades keep a line of their own under them. Each of the three shows its reason. A secret in the code stands after an open table or an open call, because its reader needs the code first.
+The three things are the start of the fix plan with different causes: its fixes are walked in their order, and each gives its most urgent open problem at a place that is First, whatever part of the plan that problem would be in by itself. Dependency upgrades keep a line of their own under them. Each of the three shows its reason. A secret in the code stands after an open table or an open call, because its reader needs the code first.
 
 ### Point 5: accepted only once the client confirmed it
 
 - A row marked Ignored without the client's confirmation stays open: it is counted as open and stays in its fix, its task and its ticket. The ticket says that it waits.
 - Start here says how many wait. The review screen adds the same number to its line of counts.
+- This holds beside a waiver comment in the code too. The reviewer's word is newer than the waiver, and the review screen counts such a row as waiting.
 - A confirmed one is accepted as before.
 
 ### Point 6: nothing that contradicts itself
 
 - **Conventions.** The status says "Followed, with the exceptions listed on the Departures sheet" as soon as one place departs. The sentence about it names the number.
-- **What is healthy.** A healthy rule stays in the list. When a rule on the same matter reported a problem, the line names it. Two rules are on the same matter when their titles share at least four words and half of the shorter title, or when a small table says so. The table holds one matter so far: things that arrive twice. The code is `report_export/neighbours.rs`.
+- **What is healthy.** A healthy rule stays in the list. When a rule on the same matter reported a problem, the line names it. Which rules are on the same matter is written in the table `MATTERS` in `report_export/neighbours.rs`, and a test holds it to the rule library. Shared words in two titles are no sign of it: they made neighbours of rules that have nothing to do with each other.
 - **Scorecard.** A sentence under it gives both sums and the reason. The words for the rules of an area now add up.
-- **Versions.** The title and the instruction of an upgrade read one field.
-- **The checks.** `release_gate/contradictions.rs` refuses a package in which one of the four comes back. These are errors of the engine, so the message names the sheet and the row.
+- **Versions.** The name of an upgrade is written from the same facts as its instruction each time a package is made: from the advisories that are left after the review. A name a person gave stays as it is and is never compared.
+- **The checks.** `release_gate/contradictions.rs` refuses a package in which one of the four comes back. These are errors of the engine, so the message names the sheet and the row. No check may refuse what a reviewer decided or wrote. The test `random_packages.rs` makes packages of random problems with random decisions, merges, edits, rulings and names, puts each through the whole gate and expects it to let every one go. Every build makes 40. After a change of a check run it with `CAMERATA_RANDOM_PACKAGES=500`. On the last state of this change 1,000 packages ran and none was refused.
+- **Older checks that left the operator stuck.** The random packages showed four, and all four are repaired: a waiver comment on the line of an open problem, a waived row the reviewer merged into another, a fix the reviewer wrote on the second of two problems of one rule on a line, and a fix that begins with the words the export joins two texts with.
 
 ### Point 7: page 2
 
@@ -72,21 +74,21 @@ The three things are the first three of that order with different causes. Depend
 
 ### Point 8: one answer on sharing
 
-The first page of the PDF, the README and the app's help print one sentence from one place, `who_may_see_it` in `crates/api-types/src/package_paths.rs`. The gate refuses a package in which the first page and the README differ.
+The client may share the package with anybody. What is limited is who may rely on it. The first page of the PDF, the README and the app's help take their text from one place, `Sharing` in `crates/api-types/src/package_paths.rs`. The gate refuses a package in which the first page and the README differ. It holds the one to the other word for word and reads no name in them, so no name of a client or a brand can make it refuse.
 
 ## 2. Another language or framework
 
 - **The advice.** One line in `NAMES` in `fix_fit.rs`: the name as the rules write it and the label the engine detects.
 - **Detection.** The engine has to know the framework already. If it does not, the line names the language instead.
-- **Who can use a problem.** A rule whose every problem is open without signing in gets one line in `OPEN_TO_ANYONE` in `urgency.rs`. Without it the text of the row decides.
-- **Gaps in the texts of a new rule.** One line in `placeholders.rs` when the token is new. Until then the warning names it.
-- **Healthy lines.** One entry in `MATTERS` in `neighbours.rs` when two rules on one matter have titles that share few words.
+- **Who can use a problem.** A rule whose every problem is open without signing in gets one line in `OPEN_TO_ANYONE` in `who_can_use.rs`. Without it the text of the row decides. A rule that also reports problems of signed-in users does not belong there.
+- **Gaps in the texts of a new rule.** One line in `PHRASES` in `placeholders.rs` when the token is new. A test over the whole library fails until it is there.
+- **Healthy lines.** One entry in `MATTERS` in `neighbours.rs` when a new rule is on one matter with another.
 
 The estimate, the counts, the order and the page 2 text know no language.
 
 ## 3. The sentences a client reads
 
-All of these need the owner's yes. "New" means that nothing stood there. Names, numbers and places are examples.
+The owner approved these on December 28, 2026, with one change: 37 and 38 below are the owner's own text. "New" means that nothing stood there. Names, numbers and places are examples. What the repairs of the review changed after that is in the next part and waits for the owner.
 
 | Nr | Where | Before | After | Why |
 |---|---|---|---|---|
@@ -121,35 +123,56 @@ All of these need the owner's yes. "New" means that nothing stood there. Names, 
 | 28 | The same, only a high question | New | No critical problem is open, but the code may have a serious one: 1 high severity problem still waits for a decision. | The same |
 | 29 | The same, medium and low only | New | No critical or high severity problem is open. The work that is left is of medium and low severity. | The same |
 | 30 | The same, nothing to do | New | This inspection left no work to do. | The same |
-| 31 | Page 2, what is exposed | New | As the code reads, nobody has to sign in to use 2 of the critical and high severity problems and any signed-in user can use 3 more beyond their own account. | What is exposed and to whom |
+| 31 | Page 2, what is exposed | New | As the code reads, 2 of the critical and high severity problems can be used without signing in, and 3 more by any signed-in user, beyond their own account. | What is exposed and to whom |
 | 32 | Page 2, secrets | New | There is 1 place with a password, a key or another secret in the code, open to whoever has a copy of it. | The same |
 | 33 | Page 2, last of the first words | New | This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this. | The honest limit |
 | 34 | Page 2, instead of the tool lines | The raw lines of the tools | Some of the checks were not done in full, so there may be problems this report does not show. The 4 notes on this are under "How this was done and its limits" at the back. | A founder cannot read rule names of a tool |
 | 35 | PDF, review budget | The sentence on the review budget | (left out; it stays on Start here) | It says nothing to the reader |
 | 36 | PDF, skipped files | Every picture and font by name | (a count; the names are on Not checked) | The same |
-| 37 | First page | Please do not forward it outside Example Client without the written consent of A. Reviewer. | Example Client may show it to its own board, advisers and contractors and, under a confidentiality agreement, to a buyer or an investor. It names the exact places of weaknesses, so it isn't for publishing. Showing it to anybody else needs the written consent of A. Reviewer. | One answer on sharing |
-| 38 | README | New | Who may see this package. This package is confidential. The company it was made for may show it to its own board, advisers and contractors and, under a confidentiality agreement, to a buyer or an investor. It names the exact places of weaknesses, so it isn't for publishing. | The same |
+| 37 | First page | Please do not forward it outside Example Client without the written consent of A. Reviewer. | Example Client may share it as it sees fit. It names the exact places of weaknesses, so we suggest sharing it only with people you trust until they are fixed. It was written for Example Client alone: Cantus Works accepts no responsibility to anybody else who relies on it. | One answer on sharing |
+| 38 | README | New | You may share this package as you see fit. It names the exact places of weaknesses, so we suggest sharing it only with people you trust until they are fixed. It was written for Example Client alone: Cantus Works accepts no responsibility to anybody else who relies on it. | The same |
 | 39 | README and the app's help | The PDF is written for a board, a buyer or a decision maker. | The PDF is written for the people who decide about the fixes. | The old line read as leave to send it anywhere |
 | 40 | README, tickets | For one fix the estimate for one place, for several the estimate times the places | It is for the whole ticket: a fix is one change with one estimate, however many places it has. A ticket of several fixes adds their estimates up. | Point 2 |
 
-Three texts in the app changed too. The operator reads them, the client does not:
+"Cantus Works" stands for the brand, or for the preparer when there is no brand. Without a name for the client the text says "The company it was made for".
+
+Texts in the app changed too. The operator reads them, the client does not:
 
 | Where | Before | After |
 |---|---|---|
 | Window with the texts to look at | Texts that sound like a certificate | Texts to look at before you export |
 | Warning under the export button | 2 texts hold a word that could make the client's files sound like a certificate. | 2 texts need a look: a word that sounds like a certificate or a gap that was never filled in. |
 | Review screen, line of counts | (nothing) | 2 of the ignored open until the client confirms |
+| Help of the export | The package is confidential. The company it was made for may show it to its own board, advisers and contractors and, under a confidentiality agreement, to a buyer or an investor. It names the exact places of weaknesses, so it isn't for publishing. | The client may share the package as it sees fit. The package names the exact places of weaknesses, so it suggests sharing it only with people the client trusts until they are fixed. It was written for the client alone: the brand, or else the preparer, accepts no responsibility to anybody else who relies on it. |
+
+### Changed after the review
+
+The repairs changed these sentences after the owner had approved the table. They wait for the owner's yes.
+
+| Nr | Where | Before | After | Why |
+|---|---|---|---|---|
+| 25 | Page 2, first words, no critical fix is First in the plan | The code has critical problems: 1 critical task is open and should be done before anything else. | The code has critical problems: 1 critical task is open. | The reviewer set it to Next or Later, so the plan says otherwise |
+| 30 | Page 2, first words, only medium or low questions wait | This inspection left no work to do. | No critical or high severity problem is open. 2 smaller problems still wait for a decision. | Something is still open |
+| 31 | Page 2, what is exposed, nothing for signed-in users | As the code reads, nobody has to sign in to use 2 of the critical and high severity problems. | As the code reads, 2 of the critical and high severity problems can be used without signing in. | The form of the approved sentence with one number |
+| 31 | The same, only for signed-in users | As the code reads, any signed-in user can use 3 of the critical and high severity problems beyond their own account. | As the code reads, 3 of the critical and high severity problems can be used by any signed-in user, beyond their own account. | The same |
+
+These sentences keep their words and stand in fewer or other places:
+
+- **14 and 31.** Who can use a problem is said only where it is certain. A text such as "An unauthenticated caller gets a 401" no longer leads to "nobody has to sign in to use it".
+- **20.** A healthy line names a related rule only from the table of matters.
+- **24.** An upgrade is named by the advisories that are left after the review.
+- **The general advice.** A sentence that only mentions another library on the way stays whole.
 
 ## 4. Open choices
 
 | Choice | What it does now | Recommendation |
 |---|---|---|
 | A fix with very many places | One estimate, like any other. A shared change in 80 files costs more than its band says | Keep. A reviewer can set the effort of a fix higher. Bands by number of places need measured work first |
-| Who can use a problem | Read from the rule and from fixed phrases in the row's text. A text that denies such a phrase ("not for an unauthenticated caller") is read wrongly | Keep for now. The better way is a field the review fills in, which needs a change of a prompt |
+| Who can use a problem | Read from the rule and from fixed phrases in the row's text. A sentence that denies, refuses or sets a condition says nothing here, so some true statements are left out ("has no check, so anyone can call it") | Keep: too little is better than wrong. The better way is a field the review fills in, which needs a change of a prompt |
 | A question the reviewer confirmed | It keeps the rule id of the open questions | Keep, so a later inspection finds the decision again |
 | Unconfirmed acceptance in an old package | A package made again counts such rows as open, so its numbers go up | Keep: the old numbers were too low |
 | Healthy lines beside a fault | The line stays and names the fault | Keep. Leaving the line out would hide that the rule was clean |
-| The text on sharing | A proposal, sentences 37 to 39 | The owner decides, best with somebody who knows the contract |
+| A client's name with a backtick | The check of the text style refuses the package, as it did before this work | Leave it. No real name has one |
 
 ## 5. Rules whose own text holds a gap
 
@@ -171,13 +194,15 @@ An export of 2,000 made-up findings, a debug build, before and after side by sid
 
 The machine was busy with other work, so only the two numbers of one row can be compared. The new code costs one to three in a hundred. The test `large.rs` holds all points over 3,000 rows, and the bound of `export_speed_tests.rs` (twice the findings, at most about twice the work) still holds.
 
+The repairs of the review cost nothing that can be measured: 38.9 s and 32.5 s before them, 33.4 s and 33.2 s with them, for the same 2,000 findings.
+
 ## 7. The PDF as pictures
 
-The package of the small test app was made into a PDF and every changed page was looked at as a picture. Nothing overlapped or was cut off.
+The package of the small test app was made into a PDF and every changed page was looked at as a picture, pages 1, 2 and 4 again after the repairs of the review. Nothing overlapped or was cut off.
 
-- **Page 1:** the box "Confidential" holds the new text on sharing.
+- **Page 1:** the box "Confidential" holds the owner's text on sharing.
 - **Page 2:** it opens with the critical problems, who can use them and the secret in the code, then the sentence on the live app, then the numbers and one line that points to the notes at the back.
-- **Page 4:** the SQL injection, the table without row level security and the committed password, in that order, each with its estimate and its reason. The two totals follow. The rules of an area in the scorecard add up.
+- **Page 4:** the SQL injection, the table without row level security and the committed password, in that order, each with its estimate and its reason. Since the review the table gives its severity as the only reason, because who can use it is not certain there. The two totals follow. The rules of an area in the scorecard add up.
 - **Page 5:** the matrix and the most serious problems, without the review budget and with the line on what waits for the client.
 - **Page 8:** the lines of the tools, without backticks.
 
@@ -188,6 +213,9 @@ The package of the small test app was made into a PDF and every changed page was
 | `count_surfaces/before.json` | An unconfirmed risk counts as open, and there is a new number of what waits for the client |
 | `framework_citations/before.json` | Only the row a source stands on, because the order changed. No rule lost or won a source: this was compared for all 496 entries |
 | `export_faults/900.txt` | The same numbers, the new places of the rows and the new words of the warning |
+| `count_surfaces/before.json` after the review | In the sample inspection 3 problems instead of 4 are said to be usable without signing in, so two pairs of tasks changed places. Fuller sentences of the general advice, and four healthy lines name the related rules of the table. No other number moved |
+| `export_faults/900.txt` after the review | The place of one line of the README, which moved with the new text on sharing, and the text of one message on the first paragraph |
+| `framework_citations/before.json` after the review | Only the row a source stands on. Compared for all 496 entries |
 | `review_wire_shape.json` | One new number for the review screen, `awaiting_client`. An older app or server that does not know it still works |
 | The glossary in `docs/CLIENT_PACKAGE.md` | The sentences 8, 9, 11 and 17 |
 
@@ -211,4 +239,5 @@ The window with the texts to look at and the help of the export have no picture.
 - **The comparison of the app's pictures.** The approved pictures come from macOS. Part 9 names what changes.
 - **The full-size rehearsals** (about 200,000 lines) and the test of 30,000 places. They are off by default. The small rehearsal ran and passes.
 - **A run with real model calls.** This change makes none.
+- **The click-through tests of the app after the review.** They ran before it. The repairs change one text of the app, the help of the export, and no picture shows it.
 - **One script test**, `test-cargo-disk-guard.sh`, fails on this Linux machine. It is about removing build folders, and this change touches no script.
