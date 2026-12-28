@@ -1783,7 +1783,8 @@ and `until_ms` (the poll's wall clock plus that). While it is present the live v
 poll serves none, the stall warning reads `idle_ms` as before. While the job's deterministic progress has
 Semgrep `running`, `still_reading_line` (`cockpit/scan/banners_panels.rs`) stands in place of the warning
 for up to 20 minutes of silence: Semgrep prints its results only at the end, each check has 30 seconds
-for a file and nothing ends the whole run, so a longer silence reads as a stall again
+for a file and only a large repository gives the whole run longer, so a longer silence reads as a
+stall again
 (`cockpit/scan/still_reading_tests.rs`). A stage waiting on a batch follows
 the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
 tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
@@ -4857,7 +4858,8 @@ the same two tiers:
   check and the writers of the client texts take the names from the paths of the package itself: a
   word inside one of them is no hit and is not cut out. Files no row is about are in
   `json/inspection.json` too, which is where the check of a finished package reads the names: the
-  dependency files that were checked (`dependency_files_checked`), the files that were not read
+  dependency files that were checked (`dependency_files_checked`), the files that Semgrep left out
+  for their time (`files_left_out_for_time`), the files that were not read
   (`coverage.skipped_files`) and the ones a note names, which stand only in its sentence
   (`files_in_notes::files_named_in`, over `coverage.dependency_gaps` and `summary.failed_passes`): the
   manifests without a lockfile, the files that could not be copied, a requirements file with an
@@ -6540,17 +6542,27 @@ there. Two things change that:
   names one check and a number of tries, so with more than one try every other check of that language
   that follows values "may not have finished" there. `errors` names the files that Semgrep opened and
   could read nothing of, although `paths.scanned` holds them: each trouble that is about a file and no
-  check, and a "partial" one whose parts are all of the file. The checks for the language of such a
+  check, and a "partial" one whose parts are all of the file but for blanks, comments and a byte order
+  mark. A file in UTF-16 counts as one of them too: Semgrep looks for the words of its checks in the
+  bytes before it reads a file, finds none there and often says nothing. The checks for the language of such a
   file "could read nothing of" it. A run without a whole record counts as a tool that failed.
 
-One run of Semgrep has a limit (`scan_tools/semgrep_run.rs`), since its own do not hold for every
-file: 60,000 calls in one chain (660 KB) kept it busy for more than 25 minutes. The limit is ten
-minutes and 30 seconds more for each megabyte of code. Measured on four cores: 16,000 Python files
-(185 MB) took 8 minutes of 102 allowed, and 83 MB of JavaScript libraries, many of them bundles, 22
-minutes of 52. Over the limit Semgrep and all it started are ended, and a second run leaves out the
-files over 64 KB (the slowest file under that took 46 seconds). Those are named ("ran out of time and did not look at"), and the rest is checked.
-When the second run is over the limit too, Semgrep counts as a tool that did not finish, which holds
-the package.
+One run of Semgrep has a limit (`scan_tools/semgrep_run.rs`), since its own do not always hold: on
+one machine 60,000 calls in one chain (660 KB) kept it busy for more than 25 minutes. The limit is ten
+minutes and 60 seconds more for each megabyte of code. Measured on four cores: 16,000 Python files
+(185 MB) took 8 minutes of 195 allowed, and 83 MB of JavaScript libraries, many of them bundles, 22
+minutes of 93. Libraries whose files are all over 64 KB took 25 seconds for each megabyte on four
+cores, 33 on two and 75 on one, so on a single core they reach the limit from about 40 MB on. Over the
+limit Semgrep and all it started are ended, and a second run leaves out the files over 64 KB (the
+slowest file under that took 46 seconds). Those are named ("ran out of time and did not look at"), and
+the rest is checked. A note names the first ten, and the ledger keeps them all (`left_out_for_time`),
+which `json/inspection.json` lists as `files_left_out_for_time`. When the second run is over the limit
+too, Semgrep counts as a tool that did not finish, which holds the package. The error then says what
+to do.
+
+Semgrep's temporary files go into a folder beside its record (`TMPDIR`). One of them lists the paths
+of the client's files, and a Semgrep that was ended leaves it behind, so it is removed with the
+private copy.
 
 Each such note marks the ledger entries of its checks' rules as above (`unfinished_checks_of`).
 Pinned by `scan_tools/semgrep_reach_tests.rs`, `scan_tools/semgrep_run_tests.rs` and

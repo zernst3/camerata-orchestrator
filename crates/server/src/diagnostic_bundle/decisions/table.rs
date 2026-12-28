@@ -471,6 +471,10 @@ pub(super) fn build_standard() -> DecisionTable {
             ("judgments_carried", Bool),
         ],
     );
+    t.leaves(
+        "ledger.left_out_for_time[]",
+        &[("repo", Repo), ("path", Path)],
+    );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));
     t.leaves(
         "ledger.client_suppression_places[]",
