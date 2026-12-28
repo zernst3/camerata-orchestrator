@@ -161,8 +161,21 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let mut chosen = use_context::<Signal<std::collections::HashMap<String, String>>>();
 
     // rule_id -> staged override option id. A failed rescan leaves the override in place (so the
-    // architect can retry or adjust) rather than silently discarding it.
-    let mut pending = use_signal(std::collections::HashMap::<String, String>::new);
+    // architect can retry or adjust) rather than silently discarding it. And the rule ids accepted
+    // THIS session: a local echo of the server-persisted chosen option so the "Accepted" badge
+    // updates without a re-fetch.
+    // Held above the page with the rest of the review, so another screen drops none of them.
+    let own = (
+        use_signal(std::collections::HashMap::<String, String>::new),
+        use_signal(std::collections::HashSet::<String>::new),
+    );
+    let (mut pending, mut accepted_ids) = use_hook(|| {
+        let of = audit
+            .peek()
+            .as_ref()
+            .map(|a| a.provenance.started_at.clone());
+        try_consume_context::<ReviewNow>().map_or(own, |now| now.options(&of.unwrap_or_default()))
+    });
     // Which rule's Why modal is open (None = closed).
     let mut why_open = use_signal(|| Option::<String>::None);
     let mut rescanning = use_signal(|| false);
@@ -171,9 +184,6 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let saves = try_use_context::<DraftSaves>();
     let mut question = use_signal(|| Option::<CompleteRefusal>::None);
     let mut answers = use_signal(std::collections::HashMap::<String, String>::new);
-    // Rule ids accepted THIS session: a local echo of the server-persisted chosen option so the
-    // "Accepted" badge updates without a re-fetch.
-    let mut accepted_ids = use_signal(std::collections::HashSet::<String>::new);
     let repos_now = use_memo(use_reactive(&repos, move |r| r));
 
     let entries = use_memo(use_reactive(

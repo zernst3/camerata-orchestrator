@@ -39,7 +39,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // It is the project's, kept above the page with everything else about the run (`RunSession`).
     let run = use_kept::<RunSession>(project_here.peek().as_deref());
     let proposal = proposal_key(&scan);
-    use_hook(|| run.take_up(&proposal));
+    // What was decided, ticked and typed on these results, kept above the page as well.
+    let kept = use_kept::<ReviewSession>(project_here.peek().as_deref());
+    use_hook(|| {
+        run.take_up(&proposal);
+        kept.take_up(&proposal, &report);
+    });
+    let review_now = kept.now;
+    let leaving = kept.clone();
+    use_drop(move || leaving.leave());
     let mut audit = run.audit;
     // The inspection this screen shows, for what has to replace it from outside the screen's own
     // flow (the click tests swap it, as a new inspection does).
@@ -259,7 +267,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // PRE-SEED every repo with its recommended rules so a repo the architect never opens
     // still audits against a sensible default set (not just the always-on security floor), and
     // with the rules the project has saved, so completing this scan does not undo them.
-    let mut repo_selection = use_signal(|| first_ticks(&report));
+    let mut repo_selection = review_now.ticks;
     // Shared so the custom-rules panel can auto-select a newly created rule for its repo(s).
     use_context_provider(|| repo_selection);
     // Which repo's rule table is in view. Defaults to the first scanned repo. Provided as
@@ -278,7 +286,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // The pre-start block: every file over the read limit that the project's exclusion list does
     // not name. A warning: Start stays on.
     let over_limit = over_limit_block_of(&repo_sizes.read().clone().flatten());
-    let viewed_repo = use_signal(|| report.repos.first().cloned().unwrap_or_default());
+    let viewed_repo = review_now.viewed_repo;
     use_context_provider(|| viewed_repo);
     let mut viewed_repo = viewed_repo;
     let multi_repo = report.repos.len() > 1;
@@ -299,14 +307,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // The architect's PER-REPO alternative choices, keyed `chosen_key(repo, rule_id)` ->
     // option id. Per-repo so picking an alternative for a rule in one repo doesn't change
     // another repo's choice. Seeded with the option the project has saved, else the rule's default.
-    let mut chosen = use_signal(|| first_picks(&report));
+    let mut chosen = review_now.picks;
     use_context_provider(|| chosen);
 
     // User-authored custom rules (Custom + Custom Global), shared via context so the table, the
     // create/edit/delete modal, and the audit/arm closures all read/write the same list. Seeded
     // from the active project's existing custom rules (so re-opening shows them); the draft
     // restore below overlays any in-flight onboarding additions.
-    let custom_rules = use_signal(Vec::<CustomRuleView>::new);
+    let custom_rules = review_now.custom;
     use_context_provider(|| custom_rules);
 
     // Per-rule repo placement OVERRIDE (rule id -> repos it installs into). Starts EMPTY:
@@ -316,7 +324,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // with each rule's scan binding (the old behavior) made the override always-present, so
     // arm ignored the per-repo selection and pushed every "available" rule to all repos.
     // (There's no placement-editor UI yet; this map is the seam for one.)
-    let placement = use_signal(std::collections::HashMap::<String, Vec<String>>::new);
+    let placement = review_now.placement;
     use_context_provider(|| placement);
 
     // The open row-detail rule, shared with ProposedRulesTable. Provided HERE (not in
@@ -376,25 +384,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let mut view = use_context::<Signal<CockpitView>>();
     // When the draft last auto-saved (shown with a check), the two-click "start over"
     // arm, and the in-flight "complete onboarding" flag.
-    let mut last_saved = use_signal(|| Option::<String>::None);
+    let mut last_saved = review_now.last_saved;
     // Why the last draft save failed (#1579): shown in one line in place of the check, so a draft
     // the server refused (one over its body limit) is never lost silently.
-    let mut save_error = use_signal(|| Option::<String>::None);
+    let mut save_error = review_now.save_error;
     let mut restart_arm = use_signal(|| false);
     let mut finishing = use_signal(|| false);
     let finish_waits = use_signal(|| false);
     // Why **Complete onboarding** was refused, with the rules it asks one option for.
     let mut complete_refusal = use_signal(|| Option::<CompleteRefusal>::None);
-    let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
+    let dispositions = review_now.decided;
     // The status the old findings table is on. The draft has a field for it, so it is still read
     // and written; the one table keeps its own statuses.
-    let mut triage_view = use_signal(|| TriageState::Unresolved);
+    let mut triage_view = review_now.triage_view;
     // The screens the one table replaced, for the tests that ask for them (never in the product).
     let old = use_hook(super::old_screens::on);
     // How the Queue is cut (work order B.4). Saved in the draft beside `triage_view`, so a
     // reload comes back to the same cut. Lifted here so it outlives the table, which remounts
     // on a triage-view switch.
-    let order_preset = use_signal(OrderPreset::default);
+    let order_preset = review_now.order;
     // The one table reads the same saved order (#1588: Area first or Flat) and cites each
     // rule's standard in its side pane, as the Queue's pane did.
     let mut review_standards =
@@ -412,13 +420,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // record. Created here so it outlives the table, which remounts on a triage-view switch; its
     // log is saved in the draft beside the dispositions. The bridge starts with it and stops when
     // this view unmounts.
-    let review = super::review::use_review_handle();
+    let review = use_hook(|| kept.timer.clone());
     // The draft's auto-save goes through one in-flight slot (`save_onboarding_draft_ordered`).
-    let save_queue = use_hook(|| {
-        std::rc::Rc::new(std::cell::RefCell::new(
-            camerata_ui_core::save_queue::SaveQueue::<OnboardingDraft>::default(),
-        ))
-    });
+    let save_queue = use_hook(|| kept.saves.clone());
     let saves_complete = save_queue.clone();
     use_context_provider(|| -> DraftSaves { save_queue.clone() });
     super::review::use_review_clock(&review);
@@ -446,31 +450,28 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Which button of the page is on (#1624): the one signal, so two lists are never on at once.
     // Session state, deliberately NOT persisted in the draft: it is a lens and not a decision, and
     // the page always opens on the Queue.
-    let mut view_on = use_signal(InspectionView::default);
-    let mut view_counts = use_signal(ViewCounts::default);
-    let queue_rows = use_signal(|| Option::<usize>::None);
-    let tree_rows = use_signal(|| Option::<usize>::None);
-    let table_totals = use_signal(|| None);
-    use_context_provider(|| super::one_table::ViewControl {
-        view: view_on,
-        counts: view_counts,
+    let ReviewNow {
+        view: mut view_on,
+        counts: mut view_counts,
         queue_rows,
         tree_rows,
         totals: table_totals,
-    });
+        ..
+    } = review_now;
+    use_context_provider(|| kept.view_control());
     // The one table's search, filters, open groups, ticks, cursor and scroll: held here, so
     // another button and back finds the table as it was.
     let kept_table = use_context_provider(super::one_table::KeptTable::new);
     // The old screens' Review button. The page has none, and this stays off there.
     let mut review_open = use_signal(|| false);
-    let door = use_signal(|| Option::<camerata_ui_core::tree::export::Door>::None);
+    let door = review_now.door;
     use_context_provider(|| crate::cockpit::tree::DoorRequest(door));
     // Bumped after every write in the tree, so the shell's counts and the export panel's gate
     // read again.
-    let mut review_refresh = use_signal(|| 0u32);
+    let mut review_refresh = kept.writes;
     use_context_provider(|| crate::cockpit::tree::ShellRefresh(review_refresh));
     // The rows the release gate holds, shared by the export panel and the triage table.
-    use_context_provider(crate::cockpit::export_gate::HeldRows::new);
+    use_context_provider(|| kept.held);
     use_effect(move || {
         // The export panel's `open` on a held row: its table goes on and takes the door.
         if door.read().is_some() {
@@ -555,7 +556,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         };
         rulings.iter().rev().find(on_it).map(|r| r.id.clone())
     };
-    let mut queue_rule_filter = use_signal(|| Option::<String>::None);
+    let mut queue_rule_filter = review_now.rule_filter;
     let mut processing = use_signal(|| false);
     // The delivery notice under Process (#814): the server refused an Ignore or a Tech debt on a
     // client engagement. Cleared when Process is clicked again.
@@ -565,13 +566,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // model serves both informational panels because a pick and an adoption write the same
     // thing by the same path (Q3).
     //
-    // Session state, like `view_on` and `hub_open`, and deliberately NOT in the draft. The
-    // openness record in particular must not be restored: "I opened this one" is a claim
-    // about THIS sitting, and a stale one would quietly shrink the number the whole gate
-    // exists to show.
-    let mut adoption = use_signal(AdoptionModel::new);
+    // Kept while the app runs, like `view_on`, and deliberately NOT in the draft. The openness
+    // record in particular must not be restored after a restart: "I opened this one" is a claim
+    // about THIS sitting, and a stale one would quietly shrink the number the whole gate exists to
+    // show.
+    let mut adoption = review_now.adoption;
     let mut commit_dialog = use_signal(|| Option::<CommitDialogState>::None);
-    let mut unopened_only = use_signal(|| false);
+    let mut unopened_only = review_now.unopened_only;
     let mut committing = use_signal(|| false);
 
     // ── Auto-save / restore the onboarding draft (issue #27) ──────────────────
@@ -594,42 +595,46 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let mut chosen_w = chosen;
     let mut custom_rules_w = custom_rules;
     let mut order_preset_w = order_preset;
-    let mut draft_loaded = use_signal(|| false);
+    let mut draft_loaded = review_now.loaded;
     // The draft's ticks of proposals this version does not show. The rules table writes back only
     // what it lists, so they are kept here and saved with the draft again.
-    let mut hidden_ticks = use_signal(Ticks::new);
+    let mut hidden_ticks = review_now.hidden_ticks;
     // Counts the changes made to the ticks from outside the rules table, which then starts anew.
     let mut ticks_changed = use_signal(|| 0u32);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
-    let mut draft_unreadable = use_signal(|| false);
+    let mut draft_unreadable = review_now.unreadable;
     // Why no server has said yet what is saved. The results are not shown until one has: what is
     // done on them would be saved over the draft, or lost when the draft comes in over it.
     let draft_waits = use_signal(|| Option::<String>::None);
+    // What the draft holds by now is known: until then nothing is saved over it. Of this visit and
+    // not kept, since rules may be saved into it while another screen shows.
+    let mut draft_followed = use_signal(|| false);
+    let draft_is_late = use_signal(|| false);
     // The project's queue of decisions on their way to the store ([`DecisionDesk`]). It outlives
     // this screen. The draft carries only what the store does not hold yet.
-    let desk = use_signal(|| Option::<DecisionDesk>::None);
+    let desk = review_now.desk;
     let folder = use_app_folder();
     let folder_complete = folder.clone();
+    let (kept_restart, kept_complete) = (kept.clone(), kept.clone());
+    use_context_provider(|| review_now);
     use_context_provider(|| DeskOnScreen(desk));
     // `None` while the store is still being read: the Queue waits for it.
-    let decision_availability =
-        use_signal(|| Option::<camerata_ui_core::decisions::Availability>::None);
-    let decision_banner = use_signal(|| Option::<&'static str>::None);
-    let bridge_tick = use_signal(|| 0u32);
+    let decision_availability = review_now.availability;
+    let decision_banner = review_now.banner;
+    let bridge_tick = kept.stored;
     // Changes the store has refused, in words naming the site: shown until they are stored.
-    let sync_errors = use_signal(Vec::new);
+    let sync_errors = review_now.refused;
     // Decisions the store could not be asked to keep: they are on this screen and nowhere else.
-    let unsent = use_signal(|| false);
+    let unsent = review_now.unsent;
     // Decisions that gave way to a newer one made elsewhere, in words.
-    let gave_way = use_signal(Vec::<String>::new);
+    let gave_way = review_now.gave_way;
     // The sites whose stored decision replaced a stale one, for the Queue table's undo bar (#1007).
-    let replaced_keys =
-        use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
+    use_context_provider(|| ReplacedKeys(review_now.replaced));
     // The sites in words (`path:line`), for those errors.
-    let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
+    let mut site_labels = review_now.sites;
     // The one table hands a decision the server did not answer to the same desk, and says on the
     // row that it is not stored yet.
-    let waiting_changed = use_signal(|| 0u32);
+    let waiting_changed = kept.waiting;
     // The writes of the table that are on their way: the export waits for them. The app holds them;
     // these results mounted alone have their own.
     use_hook(|| {
@@ -637,34 +642,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             provide_context(crate::cockpit::tree::WritesOut::default());
         }
     });
-    let table_desk = use_hook(TableDesk::default);
+    let table_desk = use_hook(|| kept.table_desk.clone());
     use_context_provider(|| super::one_table::Waiting {
         store: std::rc::Rc::new(table_desk.clone()),
         changed: waiting_changed,
     });
-    let desk_screen = DeskScreen {
-        dispositions,
-        availability: decision_availability,
-        banner: decision_banner,
-        unsent,
-        refused: sync_errors,
-        gave_way,
-        sites: site_labels,
-        replaced: replaced_keys,
-        stored: bridge_tick,
-        refresh: review_refresh,
-        waiting: waiting_changed,
-        toasts,
-    };
-    use_drop(move || {
-        if let Some(desk) = desk.peek().as_ref() {
-            desk.close(desk_screen);
-        }
-    });
+    let desk_screen = kept.desk_screen(toasts);
     // Set once the saved draft's ticks are in `repo_selection`, for the rules table to show them.
     // Separate from `draft_loaded`: the decisions are read in between, and the table, the map and
     // the Start panel must not disagree meanwhile.
-    let mut saved_ticks_in = use_signal(|| false);
+    let mut saved_ticks_in = review_now.ticks_in;
     use_context_provider(|| saved_ticks_in);
     let ticks_on_screen = use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
@@ -674,7 +661,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         let desks = try_use_context::<DecisionDesks>();
         let folder = folder.clone();
         let mut desk = desk;
+        let kept = kept.clone();
         use_future(move || {
+            let kept = kept.clone();
             let folder = folder.clone();
             let report_repos = report_repos.clone();
             let (scan, shown) = (scan.clone(), shown.clone());
@@ -682,6 +671,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             let desks = desks.clone();
             let table_desk = table_desk.clone();
             async move {
+                // These results were here before: everything is on the screen, and the draft is
+                // read for what became of its rules meanwhile.
+                let is_back = *draft_loaded.peek();
+                if is_back {
+                    // Another window may have decided too. A server that is away holds up nothing.
+                    let opened = desk.peek().clone();
+                    if let Some(opened) = opened {
+                        spawn(async move { opened.read(&Default::default()).await });
+                    }
+                    draft_is_saved(&kept.saves, draft_is_late).await;
+                }
                 let draft = match read_onboarding_draft(&folder, draft_waits).await {
                     Ok(draft) => draft,
                     Err(message) => {
@@ -699,6 +699,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         None
                     }
                 };
+                if is_back {
+                    let same = draft.filter(|d| d.scan.repos == report_repos);
+                    if let Some(d) = same {
+                        ticks_on_screen.keep();
+                        if kept.follow_draft(&scan, &shown, &d) {
+                            ticks_changed += 1;
+                        }
+                    }
+                    draft_followed.set(true);
+                    return;
+                }
                 // The draft's dispositions: old-style ones to migrate, or changes the store did
                 // not hold yet when it was saved. Only a draft of THIS scan counts.
                 let draft_queue = draft
@@ -723,6 +734,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         if d.audit.is_some() && audit_w.peek().is_none() {
                             audit_w.set(d.audit);
                         }
+                        kept.note_draft(&d.repo_selection, &d.chosen);
                         if !d.repo_selection.is_empty() {
                             // The saved ticks win over any made before the draft was read. A
                             // repository the draft has no ticks for keeps its own.
@@ -756,6 +768,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 desk.set(Some(opened.clone()));
                 table_desk.set(&opened);
                 opened.read(&draft_queue).await;
+                draft_followed.set(true);
                 draft_loaded.set(true);
             }
         });
@@ -791,6 +804,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         let scan = scan.clone();
         let review_save = review.clone();
         let save_queue = save_queue.clone();
+        let kept_save = kept.clone();
         use_effect(move || {
             // Track every persisted slice so the effect re-runs on any change.
             let audit_v = audit.read().clone();
@@ -818,7 +832,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             // The draft is saved only while it can be: with a saved draft this build cannot
             // read, nothing is written over it. The decisions below are the server's own store
             // and are written either way.
-            let save_draft = !draft_unreadable();
+            let save_draft = !draft_unreadable() && draft_followed();
             // Each group's reviewed flag is refreshed from the dispositions right here, the one
             // place the log is written out, so it can never be stale in the draft.
             let queue_rows = audit_v
@@ -874,15 +888,18 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             if save_draft {
                 let queue = save_queue.clone();
                 let desk = desk.clone();
-                spawn(async move {
+                let noted = kept_save.clone();
+                // It goes on when the page goes: a tick made right before is in it.
+                kept_save.save_with(async move {
                     let project_id = async || desk.project_id().await;
                     save_onboarding_draft_ordered(
                         &queue,
                         &desk.folder,
                         project_id,
                         draft,
-                        |outcome| match outcome {
+                        |saved, outcome| match outcome {
                             Ok(()) => {
+                                noted.note_draft(&saved.repo_selection, &saved.chosen);
                                 // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
                                 last_saved.set(Some(
                                     chrono::Local::now().format("%-I:%M:%S %p").to_string(),
@@ -948,7 +965,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let options_on = shown_view == InspectionView::RuleOptions;
     let old_queue = old && (shown_view == InspectionView::Queue || options_on);
     // Another inspection's results: the page opens on the Queue.
-    let mut stamp_before = use_signal(|| Option::<String>::None);
+    let mut stamp_before = review_now.report_shown;
     use_effect(use_reactive((&audit_stamp,), move |(now,)| {
         if now.is_empty() || stamp_before.peek().as_ref() == Some(&now) {
             return;
@@ -1165,7 +1182,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         }
         ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
     };
-    if let Some(why) = draft_waits() {
+    // Results that were here before are still known, and the store takes what is decided on them.
+    // Only the draft waits: it is read, and what changed in it taken over, before it is saved.
+    let draft_line = draft_waits().map(|why| rsx! { DraftWaits { why } });
+    if let Some(why) = draft_waits().filter(|_| !draft_loaded()) {
         return rsx! {
             DraftWaits { why }
             {running}
@@ -1272,6 +1292,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
 
     let project_missing = project_id.is_empty();
     rsx! {
+        {draft_line}
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
         // toast, because it stays true for as long as the screen is open.
         if draft_unreadable() {
@@ -1833,7 +1854,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     "data-control": CTRL_START_OVER,
                     onclick: move |_| {
                         if restart_arm() {
-                            let folder = folder.clone();
+                            let (folder, kept_anew) = (folder.clone(), kept_restart.clone());
                             let desk = desk.peek().clone();
                             spawn(async move {
                                 let project = match desk {
@@ -1847,6 +1868,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 match clear_onboarding_draft(&folder, &project).await {
                                     Ok(()) => {
                                         run.start_anew();
+                                        kept_anew.start_anew();
                                         onboard_scan.set(None);
                                     }
                                     Err(why) => crate::toast::push_toast(
@@ -1868,6 +1890,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     disabled: finishing(),
                     onclick: move |_| {
                         let (saves, folder) = (saves_complete.clone(), folder_complete.clone());
+                        let kept_done = kept_complete.clone();
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
@@ -1876,6 +1899,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 Ok(()) => {
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
                                     run.start_anew();
+                                    kept_done.start_anew();
                                     onboard_scan.set(None);
                                     view.set(CockpitView::Stories);
                                 }

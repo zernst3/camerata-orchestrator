@@ -440,6 +440,8 @@ const EXPORT_WAITS: std::time::Duration = if cfg!(test) {
 
 /// The export button's `data-control` mark, for a test to press it.
 pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
+/// The mark of the field for who prepared the package.
+pub(in crate::cockpit) const PREPARED_BY: &str = "export-prepared-by";
 
 /// The product-export panel: client-editable report framing (all optional) + a single export
 /// button. The export reads the decisions stored for the project and the release gate refuses it
@@ -484,9 +486,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     // Which inspection's exports are on the screen; nobody's once the panel has gone.
     let on_screen = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None)));
     on_screen.replace(Some(saved_id()));
-    let mut project_title = use_signal(String::new);
-    let mut prepared_by = use_signal(String::new);
-    let mut summary_override = use_signal(String::new);
+    let texts = exports.texts(&project_id, opened.as_deref());
+    let (mut project_title, mut prepared_by, mut summary_override) =
+        (texts.title, texts.prepared_by, texts.summary);
     let check_project = project_id.clone();
     let (button_project, button_inspection) = (project_id.clone(), opened.clone());
     let gate_project = project_id.clone();
@@ -668,6 +670,8 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 div { class: "audit-model-row",
                     label { class: "audit-model-label", "Prepared by" }
                     input {
+                        id: PREPARED_BY,
+                        "data-control": PREPARED_BY,
                         class: "audit-export-input",
                         placeholder: "optional",
                         value: "{prepared_by}",

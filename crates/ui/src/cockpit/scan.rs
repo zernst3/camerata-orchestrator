@@ -127,6 +127,7 @@ pub(crate) mod repo_address;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
+mod review_session;
 mod rule_draft;
 mod rule_options;
 mod run_choices;
@@ -153,6 +154,7 @@ pub use queue_table::*;
 pub(crate) use reinstall_button::*;
 pub use repo_health::*;
 pub use rescan::*;
+pub(crate) use review_session::*;
 use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_choices::*;
@@ -359,6 +361,9 @@ mod coverage_layout_tests;
 
 #[cfg(test)]
 mod job_of_project_tests;
+#[cfg(test)]
+#[path = "scan/review_session_tests.rs"]
+mod review_session_tests;
 #[cfg(test)]
 #[path = "scan/run_session_tests.rs"]
 mod run_session_tests;

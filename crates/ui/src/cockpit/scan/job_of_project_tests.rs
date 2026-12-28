@@ -22,10 +22,12 @@ pub(super) struct State {
     /// The project that is open.
     open: String,
     /// The server does not say which project is open.
-    silent: bool,
-    drafts: HashMap<String, Value>,
+    pub(super) silent: bool,
+    pub(super) drafts: HashMap<String, Value>,
     /// Every draft that was saved, with its project.
-    saved: Vec<(String, Value)>,
+    pub(super) saved: Vec<(String, Value)>,
+    /// The server takes no draft for now, so a save waits and is sent again.
+    pub(super) no_save: bool,
     /// `job-1`: its project, where it stands and its report.
     pub(super) job: Option<(String, &'static str, Value)>,
     pub(super) started: usize,
@@ -137,7 +139,9 @@ impl Camerata {
                 ok(json!({ "ok": true }))
             }
             ("GET", "/api/onboard/draft") => ok(json!(state.drafts.get(&state.open))),
-            ("POST", "/api/onboard/draft") if of.as_deref() == Some(&state.open) => {
+            ("POST", "/api/onboard/draft")
+                if of.as_deref() == Some(&state.open) && !state.no_save =>
+            {
                 let draft: Value = serde_json::from_slice(&request.body).unwrap();
                 let open = state.open.clone();
                 state.drafts.insert(open.clone(), draft.clone());

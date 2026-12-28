@@ -1316,7 +1316,7 @@ pub(in crate::cockpit) enum DraftNotSaved {
 /// every save, so with two in flight an older draft could land after a newer one and undo a
 /// decision. Only one save is out at a time; a draft submitted while one is out replaces any
 /// older one waiting, and the newest is sent when the save finishes. `after_each` runs after each
-/// completed request with its outcome. A draft no server took is sent again every few seconds,
+/// completed request with the draft it carried and its outcome. A draft no server took is sent again every few seconds,
 /// unless a newer one waits. `project_id` is asked before each request. THE one way the draft is
 /// auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
@@ -1324,16 +1324,17 @@ pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     folder: &AppFolder,
     project_id: impl AsyncFn() -> String,
     draft: OnboardingDraft,
-    mut after_each: impl FnMut(Result<(), String>),
+    mut after_each: impl FnMut(&OnboardingDraft, Result<(), String>),
 ) {
     let first = queue.borrow_mut().submit(draft);
     let Some(mut next) = first else { return };
     loop {
         let outcome = save_onboarding_draft(folder, &project_id().await, &next).await;
         let again = matches!(outcome, Err(DraftNotSaved::Waits(_)));
-        after_each(outcome.map_err(|why| match why {
+        let outcome = outcome.map_err(|why| match why {
             DraftNotSaved::Waits(why) | DraftNotSaved::Refused(why) => why,
-        }));
+        });
+        after_each(&next, outcome);
         if again {
             tokio::time::sleep(DECISION_RETRY).await;
         }

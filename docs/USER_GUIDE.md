@@ -1869,6 +1869,11 @@ severe it was.
 Projects home while an inspection runs. When you come back, the page shows how far it is now, or that
 it waits at the spend limit, or why it failed. Nothing has to be loaded again first.
 
+**Your work on the results stays as you left it.** Open another screen of the project, or the Projects
+home, and come back: the rules you ticked, the options you picked, your decisions, the review time
+and what you typed for the client package are there. A rule you added or removed on the **Rules**
+screen meanwhile is ticked or unticked here too.
+
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
 asked where to save the package when it is ready. If it is refused, a message says so and the reasons

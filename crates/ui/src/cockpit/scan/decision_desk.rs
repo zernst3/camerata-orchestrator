@@ -245,9 +245,9 @@ impl DecisionDesk {
         desk
     }
 
-    /// `screen` is going away. Another may be up already.
-    pub(super) fn close(&self, screen: DeskScreen) {
-        if self.screen.get() == Some(screen) {
+    /// The screen that shows the decisions in `shown` goes. Another may be up already.
+    pub(super) fn step_down(&self, shown: Signal<HashMap<String, Disposition>>) {
+        if self.screen.get().is_some_and(|up| up.dispositions == shown) {
             self.screen.set(None);
         }
     }

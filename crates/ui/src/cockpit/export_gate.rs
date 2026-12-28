@@ -63,14 +63,28 @@ pub(crate) enum GateRead {
 impl HeldRows {
     /// The provider's value: nothing held, no filter, no table.
     pub(crate) fn new() -> Self {
+        Self::new_in(dioxus::core::current_scope_id())
+    }
+
+    /// The same, held by `scope`: the results screen of a project comes back to its own.
+    pub(crate) fn new_in(scope: ScopeId) -> Self {
         Self {
-            gate: Signal::new(ExportGateView::default()),
-            filter: Signal::new(false),
-            show_requests: Signal::new(0),
-            table_keys: Signal::new(None),
-            read: Signal::new(GateRead::Reading),
-            narrowed: Signal::new(BTreeSet::new()),
+            gate: Signal::new_in_scope(ExportGateView::default(), scope),
+            filter: Signal::new_in_scope(false, scope),
+            show_requests: Signal::new_in_scope(0, scope),
+            table_keys: Signal::new_in_scope(None, scope),
+            read: Signal::new_in_scope(GateRead::Reading, scope),
+            narrowed: Signal::new_in_scope(BTreeSet::new(), scope),
         }
+    }
+
+    /// Another inspection takes the place of the one these are of.
+    pub(crate) fn start_again(mut self) {
+        self.gate.set(ExportGateView::default());
+        self.filter.set(false);
+        self.table_keys.set(None);
+        self.read.set(GateRead::Reading);
+        self.narrowed.set(BTreeSet::new());
     }
 }
 

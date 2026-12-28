@@ -10384,6 +10384,17 @@ restart when the server could still save the draft. What the
 server refuses is said with its reason, and so is one that gave way to a newer decision. An undo of
 a decision that still waits takes it out of the queue.
 
+**What the reviewer set up on the results is kept above the page** (`ReviewSession` in
+`crates/ui/src/cockpit/scan/review_session.rs`, one per project in `CockpitShell`): the ticked rules,
+the options picked, the repository in view, the decisions, the review time, the client package's fields, the
+rows a check holds back, the button above the table. The results screen draws from it at once when it comes
+back. It then reads the decisions from the store again, and the saved draft: the Rules screen writes
+into that draft (`draft_rules.rs` on the server), so its changes are laid over the kept ticks and
+picks (`camerata_ui_core::draft_follow`) before the screen saves anything itself. A save that
+was still waiting when the screen was left is made by the session. Setting up a new inspection starts the session again, and a
+save of the old one that is still on its way cannot bring the old draft back.
+Tests: `review_session_tests.rs`, `after_another_screen.rs` and `draft_follow.rs`.
+
 A refused request stays until the reviewer decides, and never for good. Its line
 (`DecisionQueue::not_taken`, `NotTakenLines` in `cockpit/scan/decision_desk.rs`) has a button that
 takes it back (`DecisionQueue::take_back`): the rows show what the store holds, take the next
@@ -10413,6 +10424,9 @@ so a decision that was taken back and arrived since the last read is taken back 
 made. When the store cannot be read, nothing is exported and the panel says so
 (`export_panel::DECISIONS_NOT_READ`). A request that arrives in the moment between that read and the
 package is still in it: the server cannot know that it was taken back.
+
+What was typed for the package is kept with `Exports` in `CockpitShell`, by project and by the
+inspection it was typed for (`Exports::texts`).
 
 Under **Saved inspections** no results are on the screen, so the panel takes the project's desk from
 `DecisionDesks` and does the same (`DecisionDesks::off_screen` in `cockpit/scan/decision_desk.rs`).

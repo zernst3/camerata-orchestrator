@@ -104,21 +104,36 @@ impl PartialEq for ReviewHandle {
 }
 
 /// Create the results view's timer. Call once, unconditionally, from the results component.
+#[cfg(test)]
 pub(super) fn use_review_handle() -> ReviewHandle {
-    let strip = use_signal(|| ReviewTimer::default().strip_view());
-    let samples = use_signal(Vec::<u64>::new);
-    let saved = use_signal(ReviewLog::default);
-    use_hook(move || ReviewHandle {
-        timer: Rc::new(RefCell::new(ReviewTimer::default())),
-        strip,
-        samples,
-        saved,
-        epoch: Instant::now(),
-        unreadable: Rc::new(RefCell::new(None)),
-    })
+    use_hook(|| ReviewHandle::new_in(dioxus::core::current_scope_id()))
 }
 
 impl ReviewHandle {
+    /// A timer that has counted nothing, held by `scope`.
+    pub(super) fn new_in(scope: ScopeId) -> Self {
+        Self {
+            timer: Rc::new(RefCell::new(ReviewTimer::default())),
+            strip: Signal::new_in_scope(ReviewTimer::default().strip_view(), scope),
+            samples: Signal::new_in_scope(Vec::new(), scope),
+            saved: Signal::new_in_scope(ReviewLog::default(), scope),
+            epoch: Instant::now(),
+            unreadable: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    /// The results are off the screen: no time counts until the page says the window has the focus
+    /// again, which it does as soon as they are back ([`use_review_clock`]).
+    pub(super) fn pause(&self) {
+        self.apply(ClockEvent::Focus(false));
+    }
+
+    /// Another inspection takes the place of the one this counted.
+    pub(super) fn start_again(&self) {
+        self.timer.replace(ReviewTimer::default());
+        self.restore(SavedReviewLog::default());
+    }
+
     /// Now, on both clocks. The only place the timer's time is read.
     pub(super) fn now(&self) -> Moment {
         let skew = clock_skew_ms();

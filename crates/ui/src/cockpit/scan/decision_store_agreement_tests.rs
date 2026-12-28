@@ -22,6 +22,7 @@ use camerata_ui_core::decide_now::HANDED_OVER_MS;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+mod after_another_screen;
 mod off_screen;
 mod whole;
 
@@ -679,6 +680,11 @@ fn project() -> Element {
 
 /// The app, on the results or, once they are left, on `other`.
 fn app(starts_left: bool, other: fn() -> Element) -> Element {
+    app_with(starts_left, None, other)
+}
+
+/// [`app`] with results that were given their `project`, as the Inspection screen gives it.
+fn app_with(starts_left: bool, project: Option<&'static str>, other: fn() -> Element) -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
@@ -693,7 +699,7 @@ fn app(starts_left: bool, other: fn() -> Element) -> Element {
         if left() {
             {other()}
         } else {
-            ScanResults { report }
+            ScanResults { report, project: project.map(str::to_string) }
         }
     }
 }

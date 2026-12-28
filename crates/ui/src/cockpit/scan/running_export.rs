@@ -59,9 +59,29 @@ impl ExportState {
 #[derive(Clone, Default)]
 pub(in crate::cockpit) struct Exports(Rc<Held>);
 
+/// What the operator typed for the next package of a project's inspection.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::cockpit) struct ExportTexts {
+    pub title: Signal<String>,
+    pub prepared_by: Signal<String>,
+    pub summary: Signal<String>,
+}
+
+impl ExportTexts {
+    fn of_the_app() -> Self {
+        let blank = || Signal::new_in_scope(String::new(), ScopeId::ROOT);
+        Self {
+            title: blank(),
+            prepared_by: blank(),
+            summary: blank(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Held {
     states: RefCell<HashMap<Exported, ExportState>>,
+    texts: RefCell<HashMap<Exported, ExportTexts>>,
     last_folder: OnceCell<Signal<Option<PathBuf>>>,
 }
 
@@ -77,6 +97,17 @@ impl Exports {
             .borrow_mut()
             .entry((project_id.to_string(), inspection.map(str::to_string)))
             .or_insert_with(ExportState::of_the_app)
+    }
+
+    /// The texts typed for `opened`, or for the project's latest inspection without it. Not by the
+    /// saved id: that is known a moment after the panel is up, and a text would go with the change.
+    pub fn texts(&self, project_id: &str, opened: Option<&str>) -> ExportTexts {
+        *self
+            .0
+            .texts
+            .borrow_mut()
+            .entry((project_id.to_string(), opened.map(str::to_string)))
+            .or_insert_with(ExportTexts::of_the_app)
     }
 
     /// The folder the last package was saved in.

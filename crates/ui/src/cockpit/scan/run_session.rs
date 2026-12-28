@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 /// Something the window keeps for each project. Its signals belong to `scope`, which is above the
 /// screens that show it.
-pub(crate) trait KeptAbove: Copy + 'static {
+pub(crate) trait KeptAbove: Clone + 'static {
     fn new_in(scope: ScopeId) -> Self;
 }
 
@@ -46,16 +46,15 @@ impl<T: KeptAbove> Default for Sessions<T> {
 
 impl<T: KeptAbove> Sessions<T> {
     pub(crate) fn of(&self, project: &ProjectId) -> T {
-        *self
-            .kept
-            .borrow_mut()
-            .entry(project.clone())
+        let mut kept = self.kept.borrow_mut();
+        kept.entry(project.clone())
             .or_insert_with(|| T::new_in(self.scope))
+            .clone()
     }
 
     /// What is kept of `project`, when anything is.
     pub(crate) fn known(&self, project: &ProjectId) -> Option<T> {
-        self.kept.borrow().get(project).copied()
+        self.kept.borrow().get(project).cloned()
     }
 }
 
@@ -191,12 +190,14 @@ impl RunSession {
 #[derive(Clone, Default)]
 pub(crate) struct KeptAbovePage {
     runs: Option<RunSessions>,
+    reviews: Option<ReviewSessions>,
 }
 
 /// What the window keeps, for a control that sets an inspection up anew.
 pub(crate) fn use_kept_above() -> KeptAbovePage {
     use_hook(|| KeptAbovePage {
         runs: try_consume_context(),
+        reviews: try_consume_context(),
     })
 }
 
@@ -207,6 +208,9 @@ impl KeptAbovePage {
         let project = ProjectId::new(project);
         if let Some(run) = self.runs.as_ref().and_then(|all| all.known(&project)) {
             run.start_anew();
+        }
+        if let Some(review) = self.reviews.as_ref().and_then(|all| all.known(&project)) {
+            review.start_anew();
         }
     }
 }

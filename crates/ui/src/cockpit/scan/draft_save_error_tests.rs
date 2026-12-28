@@ -144,7 +144,7 @@ async fn heard_of_a_save(queue: &DraftSaves, mark: &str) -> Vec<Result<(), Strin
     .expect("draft");
     let mut heard = Vec::new();
     let p1 = async || "p1".to_string();
-    save_onboarding_draft_ordered(queue, &AppFolder::default(), p1, draft, |outcome| {
+    save_onboarding_draft_ordered(queue, &AppFolder::default(), p1, draft, |_, outcome| {
         heard.push(outcome)
     })
     .await;
@@ -299,7 +299,7 @@ pub(crate) async fn save_until_taken(
     let mut heard = Vec::new();
     let project = async || project.to_string();
     let queue = DraftSaves::default();
-    let hear = |outcome| heard.push(outcome);
+    let hear = |_: &OnboardingDraft, outcome| heard.push(outcome);
     save_onboarding_draft_ordered(&queue, folder, project, draft, hear).await;
     heard
 }

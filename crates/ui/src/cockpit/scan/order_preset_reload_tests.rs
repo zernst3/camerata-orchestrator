@@ -297,12 +297,12 @@ async fn queued_saves_reach_the_server_in_order_and_the_newest_wins() {
     >::default()));
     let p1 = async || "p1".to_string();
     let folder = AppFolder::default();
-    let first = save_onboarding_draft_ordered(&queue, &folder, p1, draft("first"), |_| {});
+    let first = save_onboarding_draft_ordered(&queue, &folder, p1, draft("first"), |_, _| {});
     let later = async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         // Both arrive while the first is still in flight; the second is superseded.
-        save_onboarding_draft_ordered(&queue, &folder, p1, draft("second"), |_| {}).await;
-        save_onboarding_draft_ordered(&queue, &folder, p1, draft("third"), |_| {}).await;
+        save_onboarding_draft_ordered(&queue, &folder, p1, draft("second"), |_, _| {}).await;
+        save_onboarding_draft_ordered(&queue, &folder, p1, draft("third"), |_, _| {}).await;
     };
     tokio::join!(first, later);
 
