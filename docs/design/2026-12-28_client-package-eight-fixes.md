@@ -188,6 +188,20 @@ The package of the small test app was made into a PDF and every changed page was
 | `count_surfaces/before.json` | An unconfirmed risk counts as open, and there is a new number of what waits for the client |
 | `framework_citations/before.json` | Only the row a source stands on, because the order changed. No rule lost or won a source: this was compared for all 496 entries |
 | `export_faults/900.txt` | The same numbers, the new places of the rows and the new words of the warning |
+| `review_wire_shape.json` | One new number for the review screen, `awaiting_client`. An older app or server that does not know it still works |
 | The glossary in `docs/CLIENT_PACKAGE.md` | The sentences 8, 9, 11 and 17 |
 
 Older tests that meant an accepted risk now confirm it by the client. The comparison of the exports before and after the list of model stages takes the changes of this page back first, so its own recording stays as it was.
+
+## 9. Pictures of the app that change
+
+The line of counts at the top of the review screen now ends with "4 of the ignored open until the client confirms" where the made-up data has such rows. It was looked at in both widths: at 1000 wide it runs on to a second line, nothing is cut off. No picture was approved. These 65 states change, each in both widths:
+
+- **Tree:** `30k`, `error`, `loading`, `markers`, `narrow`, `node-decided`, `node-prompt`, `not-group-reviewed`, `place`
+- **Detail:** all states
+- **Engine:** `all-verdicts`, `card-pending`, `floor-binds`, `lane-off`, `loading`, `no-corrected`, `no-list-open`, `no-pending-correction`, `second-look-held`, `small-category`, `thrown-out-confirmed`, `thrown-out-held`
+- **Export:** `blocked`, `blocked-many`, `clear`, `one-line-two-reasons`
+- **Queue:** `30k`, `at-budget`, `detail-form-open`, `error`, `line-lowered`, `loading`, `merge-picker-empty-pool`, `over-budget`, `place`, `possible-duplicate`, `possible-false-positive`, `possible-false-positive-specific`, `rate-changed-toast`
+- **Shell:** `held-count`
+
+The window with the texts to look at and the help of the export have no picture.
