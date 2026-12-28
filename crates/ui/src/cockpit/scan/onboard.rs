@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::cockpit::settings_overlay::{SettingsDoor, SettingsOverlay, SETTINGS_GEAR};
+use crate::cockpit::top_bar::StepBelow;
+use camerata_ui_core::console_nav::InspectionScreen;
 use camerata_ui_core::settings_place::SettingsPlace;
 
 /// Which onboarding path the user is setting up.
@@ -218,15 +220,14 @@ const PROJECT_NOT_SAID: &str = "The server has not said yet which project is ope
 pub(super) const CTRL_PROPOSE: &str = "propose-rules";
 
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
-const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
+pub(in crate::cockpit) const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
 #[component]
 pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut path = use_signal(|| OnboardPath::Brownfield);
-    // The Schedule health view (#505, #794): shown under the heading while its button is on.
-    let mut show_schedule_health = use_signal(|| false);
+    let step_below = try_use_context::<StepBelow>();
     let mut repo = use_signal(String::new);
     let picked = try_use_context::<PickedRepos>();
     // The open project, blank for none. What the shell keeps from the last visit is shown once the
@@ -764,19 +765,19 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
                 if crate::features::on(crate::features::Feature::ScheduledInspections) {
-                button {
-                    class: if show_schedule_health() { "limits-view-btn selected" } else { "limits-view-btn" },
-                    "data-control": MARK_SCHEDULE_HEALTH,
-                    onclick: move |_| show_schedule_health.toggle(),
-                    "Schedule health"
+                    // Schedule is a step below this page (#1511).
+                    button {
+                        id: MARK_SCHEDULE_HEALTH,
+                        "data-control": MARK_SCHEDULE_HEALTH,
+                        class: "limits-view-btn",
+                        onclick: move |_| {
+                            if let Some(step) = step_below {
+                                step.open(InspectionScreen::Schedule, MARK_SCHEDULE_HEALTH);
+                            }
+                        },
+                        "Schedule health"
+                    }
                 }
-                }
-            }
-
-            // The Schedule health view: the scheduler entry, one per Mac, so every project shows
-            // the same row.
-            if show_schedule_health() && crate::features::on(crate::features::Feature::ScheduledInspections) {
-                super::super::schedule::ScheduleHealthView {}
             }
 
             // The Inspection settings: the finder, every model, where it runs, the client name and

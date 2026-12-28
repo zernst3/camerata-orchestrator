@@ -3,7 +3,7 @@
 //! the Projects list go through it.
 
 use camerata_ui_core::app_nav::{AppNav, Crumb, CrumbPress, Landing, Level, ProjectId, Stepped};
-use camerata_ui_core::console_nav::NavPlace;
+use camerata_ui_core::console_nav::{InspectionScreen, NavPlace};
 use camerata_ui_core::project_menu::{lines, MenuEntry, MenuFacts, MenuLine, RepoStep};
 use dioxus::prelude::*;
 
@@ -13,6 +13,7 @@ use crate::features::Feature;
 pub(super) const NAV_BACK: &str = "nav-back";
 pub(super) const CRUMB_PROJECTS: &str = "crumb-projects";
 pub(super) const CRUMB_PROJECT: &str = "crumb-project";
+pub(super) const CRUMB_CONSOLE: &str = "crumb-console";
 
 /// What gets the focus on the place the person comes back to. The shell holds it, because the
 /// place that knows it goes before the one that needs it is drawn.
@@ -38,6 +39,18 @@ pub(crate) struct JustOpened(pub Signal<Opened>);
 /// nothing is.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OpenAt(pub Signal<Option<CockpitView>>);
+
+/// The step below the Inspection that shows in its place, and the id of what opened it. Only while
+/// the Inspection is the console that is on.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct StepBelow(pub Signal<Option<(InspectionScreen, &'static str)>>);
+
+impl StepBelow {
+    pub(crate) fn open(self, screen: InspectionScreen, opened_by: &'static str) {
+        let mut step = self.0;
+        step.set(Some((screen, opened_by)));
+    }
+}
 
 /// The open project, once the server has said which one it is.
 #[derive(Clone, PartialEq, Default)]
@@ -99,6 +112,7 @@ pub(super) struct NavHere {
     screen: Signal<CockpitScreen>,
     back: Option<ComingBack>,
     opened: Option<JustOpened>,
+    below: Option<StepBelow>,
     project: Signal<OpenProject>,
 }
 
@@ -111,6 +125,7 @@ pub(super) fn use_nav_here(view: Signal<CockpitView>, project: Signal<OpenProjec
         screen,
         back,
         opened: try_use_context::<JustOpened>(),
+        below: try_use_context::<StepBelow>(),
         project,
     }
 }
@@ -128,8 +143,34 @@ impl NavHere {
         nav.open_entry(entry, &menu_lines()).nav
     }
 
+    /// The step below the console that shows in its place.
+    pub(super) fn step(self) -> Option<InspectionScreen> {
+        let on = super::shown_view((self.view)()) == CockpitView::Onboard;
+        let step = self.below.filter(|_| on)?;
+        let (screen, _) = (*step.0.read())?;
+        Some(screen)
+    }
+
+    /// Back from the step below the console to the console, on what opened it. `false` when there
+    /// is no such step.
+    fn step_back(self) -> bool {
+        let Some((_, opened_by)) = self.step().and(self.below).and_then(|b| *b.0.peek()) else {
+            return false;
+        };
+        self.leave_the_step();
+        super::viewer::focus_when_there(opened_by);
+        true
+    }
+
+    fn leave_the_step(self) {
+        if let Some(mut below) = self.below.filter(|b| b.0.peek().is_some()) {
+            below.0.set(None);
+        }
+    }
+
     fn go(self, to: Stepped) {
         use camerata_ui_core::app_nav::Place;
+        self.leave_the_step();
         let (mut view, mut screen) = (self.view, self.screen);
         if let Some(mut back) = self.back.filter(|_| to.focus.is_some()) {
             back.0.set(to.focus);
@@ -155,12 +196,18 @@ impl NavHere {
 
     /// The `data-screen` of what is on.
     pub(super) fn slug(self) -> &'static str {
-        screen_slug(super::shown_view(*self.view.peek()))
+        self.step().map_or_else(
+            || screen_slug(super::shown_view(*self.view.peek())),
+            NavPlace::slug,
+        )
     }
 
-    /// One level up: from a console to the menu, from the menu to Projects.
+    /// One level up: from the step below a console to the console, from there to the menu, from the
+    /// menu to Projects.
     pub(super) fn up(self) {
-        self.go(self.place().up());
+        if !self.step_back() {
+            self.go(self.place().up());
+        }
     }
 
     pub(super) fn up_to(self, level: Level) {
@@ -182,7 +229,9 @@ impl NavHere {
     }
 
     fn breadcrumb(self) -> Vec<Crumb> {
-        let mut crumbs = self.place().breadcrumb(&self.project.read().name, None);
+        let mut crumbs = self
+            .place()
+            .breadcrumb(&self.project.read().name, self.step().map(NavPlace::title));
         if (self.view)() == CockpitView::Routines {
             if let Some(last) = crumbs.last_mut() {
                 last.text = "Routines".to_string();
@@ -195,7 +244,9 @@ impl NavHere {
 #[component]
 pub(super) fn TopBar(nav: NavHere) -> Element {
     let shown = super::shown_view((nav.view)());
-    let up = if shown == CockpitView::Menu {
+    let up = if nav.step().is_some() {
+        "Back to the Inspection"
+    } else if shown == CockpitView::Menu {
         "Back to Projects"
     } else {
         "Back to the project menu"
@@ -235,22 +286,25 @@ pub(super) fn TopBar(nav: NavHere) -> Element {
 
 #[component]
 fn CrumbPart(nav: NavHere, crumb: Crumb) -> Element {
-    let Some(CrumbPress::UpTo(level)) = crumb.leads_to else {
+    let Some(press) = crumb.leads_to else {
         return rsx! {
             span { class: "top-bar-here", "aria-current": "page", "data-control": "crumb-here", title: "{crumb.text}", "{crumb.text}" }
         };
     };
-    let mark = if level == Level::Projects {
-        CRUMB_PROJECTS
-    } else {
-        CRUMB_PROJECT
+    let mark = match press {
+        CrumbPress::UpTo(Level::Projects) => CRUMB_PROJECTS,
+        CrumbPress::UpTo(_) => CRUMB_PROJECT,
+        CrumbPress::MainScreen => CRUMB_CONSOLE,
     };
     rsx! {
         button {
             class: "top-bar-crumb",
             "data-control": mark,
             title: "{crumb.text}",
-            onclick: move |_| nav.up_to(level),
+            onclick: move |_| match press {
+                CrumbPress::UpTo(level) => nav.up_to(level),
+                CrumbPress::MainScreen => nav.up(),
+            },
             "{crumb.text}"
         }
     }

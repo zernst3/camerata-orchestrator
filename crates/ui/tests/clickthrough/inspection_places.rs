@@ -46,7 +46,7 @@ fn every_place_of_the_inspection_opens_through_the_one_helper() {
     // From another tab the helper comes back to the Inspection first.
     stack.open_screen(&SETTINGS);
     stack.open_inspection(InspectionPlace::Schedule);
-    stack.wait_screen_name("Inspection");
+    stack.wait_screen_name("Schedule");
     stack.open_inspection(InspectionPlace::Main);
 
     // The places an inspection adds.

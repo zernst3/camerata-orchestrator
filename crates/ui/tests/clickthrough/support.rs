@@ -1518,7 +1518,7 @@ const REVIEW_OPEN: &str = "#review-open";
 
 /// The Schedule health view's first row.
 const SCHEDULE_SHOWS: &str = "[data-control='scheduler-entry-sentence']";
-const SCHEDULE_TOGGLE: &str = "[data-control='inspection-view-schedule-health']";
+const SCHEDULE_BUTTON: &str = "[data-control='inspection-view-schedule-health']";
 pub const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
 
 /// The **Propose rules** button.
@@ -2618,26 +2618,22 @@ impl Stack {
     /// [`InspectionPlace::SavedInspections`] when the project has a saved run and no results open.
     #[allow(dead_code)]
     pub fn open_inspection(&self, place: InspectionPlace) {
-        if !self.js_bool(&format!("T.has({}, 'Inspection')", js_str(SCREEN_NAME))) {
+        // Schedule is a step below the page: Back leads to it.
+        let schedule_shows = self.screen_name() == "Schedule";
+        if schedule_shows {
+            if matches!(place, InspectionPlace::Schedule) {
+                return self.wait_text(SCHEDULE_SHOWS, "");
+            }
+            self.press_back();
+            self.wait_screen_name("Inspection");
+        } else if !self.js_bool(&format!("T.has({}, 'Inspection')", js_str(SCREEN_NAME))) {
             self.open_screen(&INSPECTION);
         }
         self.wait_for_screen(&INSPECTION);
-        let schedule_shows = self.js_bool(&format!("T.count({}) > 0", js_str(SCHEDULE_SHOWS)));
         let (selector, text) = place.shows();
         let shown = format!("T.has({}, {})", js_str(selector), js_str(text));
         match place {
-            // The Schedule health view is the one place that opens over the page: leaving it is
-            // its own button pressed again.
-            InspectionPlace::Main if schedule_shows => {
-                self.click(SCHEDULE_TOGGLE, "Schedule health");
-                self.wait_for(
-                    "the Schedule health view to close",
-                    &format!("T.count({}) === 0", js_str(SCHEDULE_SHOWS)),
-                );
-            }
-            InspectionPlace::Schedule if !schedule_shows => {
-                self.click(SCHEDULE_TOGGLE, "Schedule health");
-            }
+            InspectionPlace::Schedule => self.click(SCHEDULE_BUTTON, "Schedule health"),
             InspectionPlace::Start if !self.js_bool(&shown) => self.press_inspect(),
             InspectionPlace::InspectionSettings if !self.js_bool(&shown) => self.open_settings(),
             InspectionPlace::Main

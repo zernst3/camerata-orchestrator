@@ -1,8 +1,10 @@
 //! The cockpit shell, its nav, the usage meter, the gate self-check, the loop guard,
 //! `CockpitApp` itself, and the shared `CockpitNotice` placeholder.
 
+use camerata_ui_core::console_nav::InspectionScreen;
+
 use super::project_menu::ProjectMenu;
-use super::top_bar::{screen_slug, use_nav_here, ComingBack, OpenProject, TopBar};
+use super::top_bar::{use_nav_here, ComingBack, OpenProject, TopBar};
 use super::*;
 use crate::features::{on, Feature};
 
@@ -116,6 +118,7 @@ pub fn CockpitShell() -> Element {
         super::top_bar::JustOpened(Signal::new(super::top_bar::Opened::default()))
     });
     use_context_provider(|| super::top_bar::OpenAt(Signal::new(None)));
+    use_context_provider(|| super::top_bar::StepBelow(Signal::new(None)));
     super::esc::provide_esc_layers();
     use_context_provider(|| PickedRepos(Signal::new(PickedList::default())));
     // The exports go on too, and the texts typed for the next package stay.
@@ -474,6 +477,9 @@ pub fn CockpitApp() -> Element {
     let shown = shown_view(view());
     let console = match shown {
         CockpitView::Menu => rsx! { ProjectMenu { nav, project } },
+        CockpitView::Onboard if nav.step() == Some(InspectionScreen::Schedule) => {
+            rsx! { super::schedule::ScheduleHealthView {} }
+        }
         CockpitView::Onboard => {
             let conn = provider_res.read().clone().flatten();
             rsx! { OnboardView { connection: conn } }
@@ -494,16 +500,17 @@ pub fn CockpitApp() -> Element {
     // The button that opened a console is gone, and with it the focus. The page takes it, so that
     // the keys that scroll work at once and Tab goes on from here.
     use_effect(move || {
+        let _ = nav.step();
         if shown_view(view()) != CockpitView::Menu {
             super::viewer::focus_when_nothing_has_it(CONSOLE_PAGE);
         }
     });
     rsx! {
-        div { class: "cockpit", "data-screen": screen_slug(shown),
+        div { class: "cockpit", "data-screen": nav.slug(),
             AppUpdateBanner {}
             TopBar { nav }
             // The key gives each console a page of its own: it starts at the top.
-            for slug in std::iter::once(screen_slug(shown)) {
+            for slug in std::iter::once(nav.slug()) {
                 div { id: CONSOLE_PAGE, class: scroll, tabindex: "-1", key: "{slug}",
                     {gate_chrome.clone()}
                     {console.clone()}

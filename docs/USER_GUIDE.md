@@ -3323,9 +3323,9 @@ due. Installing it changes your Mac, so Camerata never installs it on its own an
 never installs it: you install it with a click, you see exactly what is installed, and you can
 remove it.
 
-Open **Inspection** and click **Schedule health** beside the **Guided inspection** switch. The view
-opens under the heading; click the button again to hide it. Its **Scheduler entry** row shows one
-of these:
+Open **Inspection** and click **Schedule health** beside the **Guided inspection** switch. It
+opens in place of the page; **Back**, Esc or **Inspection** in the bar on top leads back to it. Its
+**Scheduler entry** row shows one of these:
 
 | Status | What the row says | Buttons |
 |---|---|---|

@@ -26,6 +26,7 @@
 | C3 | Esc closes what was opened last, then goes one level up. The keyboard is always somewhere useful | `esc.rs` |
 | C4 (#1514) | The run chip in the bar and on Projects | `run_chip.rs` |
 | D1 (#1520) | One frame for everything that opens over a page, and all settings of an inspection in it | `overlay.rs`, `settings_overlay.rs`, `scan/this_run.rs` |
+| D8 (#1511) | Schedule is a screen below the Inspection, with its name in the bar. Nothing changes while that part is off | `schedule.rs`, `top_bar.rs` |
 
 ## Open
 
@@ -86,6 +87,10 @@ Made without asking, each the careful way.
 - Changing a choice of the run still closes the pre-flight.
 - The way to the setting stands above the pre-flight and not in it, because that file belongs to another branch. "Add the Anthropic API key" keeps its own button.
 - The two steps of the walkthrough about the client name and the spend limit now point at the gear and at "Change", because the fields themselves are behind them.
+
+**Schedule**
+
+- The plan opens it from a button in the view Inspections, which comes with D7. Until then the button stays where it was.
 
 **Checks**
 

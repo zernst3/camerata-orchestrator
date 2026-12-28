@@ -149,6 +149,8 @@ pub(crate) use detected_stacks::*;
 pub use exports::*;
 pub use findings_table::*;
 pub(crate) use inspection_run::*;
+#[cfg(test)]
+pub(in crate::cockpit) use onboard::MARK_SCHEDULE_HEALTH;
 pub use onboard::*;
 pub(crate) use preflight_panel::*;
 pub use queue_table::*;

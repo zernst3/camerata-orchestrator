@@ -66,7 +66,7 @@ pub(in crate::cockpit) fn window() -> Element {
     window_with(&Feature::ALL)
 }
 
-fn window_v1() -> Element {
+pub(in crate::cockpit) fn window_v1() -> Element {
     window_with(&[])
 }
 
