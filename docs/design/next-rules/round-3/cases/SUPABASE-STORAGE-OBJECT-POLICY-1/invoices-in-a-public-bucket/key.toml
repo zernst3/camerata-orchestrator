@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text, at the end of fault four: "When the files are sensitive, the severity of fault two
+# holds." That the bucket is public at all is a fault of its own, of SUPABASE-STORAGE-PUBLIC-BUCKET-1.
+[[case]]
+id = "anyone-lists-the-invoices"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+highest_severity = "critical"
+note = "A policy without a TO clause covers the whole public bucket, so anybody can list the invoices of all singers and then open each. The migration says that they hold name, address and amount."
+places = [{ file = "fernhill-choir/supabase/migrations/20261026090000_choir.sql", marker = "create policy \"Invoices are opened from the fees page\"", span = 3 }]
+twin = [{ file = "fernhill-choir/supabase/migrations/20261026090000_choir.sql", marker = "create policy \"Invoices are opened from the fees page\"", span = 3 }]
+
+[[case]]
+id = "own-portrait-in-the-public-bucket"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "The portraits are meant for every visitor, and the policy shows each singer only the files of the own folder."
+places = [{ file = "fernhill-choir/supabase/migrations/20261026090000_choir.sql", marker = "create policy \"Portraits are shown\"", span = 3 }]

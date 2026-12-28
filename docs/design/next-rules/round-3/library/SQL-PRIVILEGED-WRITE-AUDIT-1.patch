@@ -1,0 +1,29 @@
+diff --git a/crates/rules/principles/sql/sql-privileged-write-audit-1.toml b/crates/rules/principles/sql/sql-privileged-write-audit-1.toml
+index d3e45f108..80c9403b1 100644
+--- a/crates/rules/principles/sql/sql-privileged-write-audit-1.toml
++++ b/crates/rules/principles/sql/sql-privileged-write-audit-1.toml
+@@ -1,5 +1,5 @@
+ id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+-version = 10
++version = 11
+ title = "A privileged change (a role, a permission, a balance, an action on somebody else's account) leaves a lasting record of who did it"
+ domain = "sql"
+ # Also for a document database (#1735): a privileged change leaves the same record there.
+@@ -38,7 +38,7 @@ id = "privileged-writes-produce-an-append-only-audit-entry"
+ label = "Privileged changes leave a lasting record of who did what, when and what changed"
+ directive = "A privileged write (granting a role or a permission, staff changing a balance or a charge, an admin acting on another person's account) leaves a lasting record of who did it, to whom or what, when and with which change. The fault is such a write that leaves none: only the changed row remains, and the next write erases the trace. Name the code path and say what can no longer be found out. It is medium. These are correct and not a fault: an entry in an audit, history, event or ledger table, written by the code, by the database function it calls or by a trigger; a new ledger row that names its author and is never changed; an event stored in the same transaction from which the log is filled; a separate audit log that the code writes with who, what and when, also in a separate step; a role, a refund or a charge kept at an outside provider that logs who changed it; a seed, a migration or the creation of the first admin; a role that the system gives by itself, such as the owner of a new team; users changing their own ordinary data. Report nothing when a record exists. When triggers or the outside log can't be seen in the repository, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+-In the same transaction as `<privileged action>`, insert a row into an audit table (such as
++In the same transaction as the privileged action, insert a row into an audit table (such as
+ `audit_log`) with the acting user, the action, the id of the affected row, the changed fields before
+ and after and the time. Record only the fields that changed, and leave out passwords, tokens and
+ other sensitive data. Write it in the code or the database function that makes the change, or with a
+@@ -57,7 +57,7 @@ violates = true
+ label = "Privileged changes leave only the changed row and at most a line in the app's ordinary log"
+ directive = "Privileged writes leave no lasting record. Only the changed row remains, with at most the last editor in a column or a line in the ordinary log of the app."
+ remediation = """
+-In the same transaction as `<privileged action>`, insert a row into an audit table (such as
++In the same transaction as the privileged action, insert a row into an audit table (such as
+ `audit_log`) with the acting user, the action, the id of the affected row, the changed fields before
+ and after and the time. Record only the fields that changed, and leave out passwords, tokens and
+ other sensitive data. Write it in the code or the database function that makes the change, or with a

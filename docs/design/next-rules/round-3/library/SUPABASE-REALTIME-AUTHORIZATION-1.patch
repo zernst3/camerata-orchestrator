@@ -1,0 +1,43 @@
+diff --git a/crates/rules/principles/supabase/realtime/supabase-realtime-authorization-1.toml b/crates/rules/principles/supabase/realtime/supabase-realtime-authorization-1.toml
+index 445fbfae9..578d47d5a 100644
+--- a/crates/rules/principles/supabase/realtime/supabase-realtime-authorization-1.toml
++++ b/crates/rules/principles/supabase/realtime/supabase-realtime-authorization-1.toml
+@@ -1,5 +1,5 @@
+ id = "SUPABASE-REALTIME-AUTHORIZATION-1"
+-version = 7
++version = 8
+ title = "A Realtime channel that carries private Broadcast or Presence data is a private channel"
+ domain = "supabase:realtime"
+ layer = "platform"
+@@ -9,7 +9,8 @@ security = true
+ inspectable = true
+ # Severity. Anyone with the public API key can read and send on a public channel, so messages,
+ # documents and personal notifications are high. The floor is medium because a channel that shares
+-# only who is online or typing gives away far less.
++# only who is online or typing gives away far less, unless contact data goes along or being there is
++# private itself.
+ min_severity = "medium"
+ default = true
+ verification = "grounded"
+@@ -39,10 +40,10 @@ why = "Realtime has two ways to deliver data, and they are protected differently
+ [[option]]
+ id = "require-private-channel-plus-realtime-messages-policy"
+ label = "Broadcast and Presence data meant for certain people goes only over private channels"
+-directive = "A Supabase Realtime channel that carries Broadcast or Presence data meant only for certain people is a private channel. The fault is such data on a public channel: the channel is created without `config: { private: true }`, or a server, a database trigger or the REST API sends it as public (`realtime.send()` with `private => false`, a REST broadcast without `private=true`). No policy is checked on a public channel, so anyone with the project's public API key who knows or guesses the topic can join it, read everything that is sent there and send messages of their own. A random topic name doesn't change that. It's high for messages, documents and personal notifications and medium when the channel shares only who is online or typing. These are correct and not a fault: a channel that only listens to `postgres_changes`, with or without `private`, because there the SELECT policies of the table decide which added and changed rows a subscriber gets (deletions, which reach everyone with the primary key, belong to the convention on what a message carries; a table without Row Level Security is covered by the convention on enabling it); a channel whose content is meant for everyone, such as a public score or the visitor count of a public page; a public message that says only that something changed and carries no private content, after which each client loads the data under its own rights; a private channel for which the code shows no policy on `realtime.messages`: without a policy nobody gets in, so it's closed and not open, and policies are often made in the dashboard. Whether 'Allow public access' is switched off in the Realtime settings can't be seen in the code and is never a finding. A private channel whose policies let in too many people is covered by the convention on the topics of private channels and not by this one. When the code doesn't show what a channel carries or who is meant to see it, the answer is \"not determined\" and no fault is asserted."
++directive = "A Supabase Realtime channel that carries Broadcast or Presence data meant only for certain people is a private channel. The fault is such data on a public channel: the channel is created without `config: { private: true }`, or a server, a database trigger or the REST API sends it as public (`realtime.send()` with `private => false`, a REST broadcast without `private=true`). No policy is checked on a public channel, so anyone with the project's public API key who knows or guesses the topic can join it, read everything that is sent there and send messages of their own. A random topic name doesn't change that. It's high for messages, documents and personal notifications. When the channel shares only who is online or typing, it's medium, also with a name, a picture or a user id, and high when an email address, a phone number or a place goes along or when being there tells something private, such as who is a patient of a practice. These are correct and not a fault: a channel that only listens to `postgres_changes`, with or without `private`, because there the SELECT policies of the table decide which added and changed rows a subscriber gets (deletions, which reach everyone with the primary key, belong to the convention on what a message carries; a table without Row Level Security is covered by the convention on enabling it); a channel whose content is meant for everyone, such as a public score or the visitor count of a public page; a public message that says only that something changed and carries no private content, after which each client loads the data under its own rights; a private channel for which the code shows no policy on `realtime.messages`: without a policy nobody gets in, so it's closed and not open, and policies are often made in the dashboard. Whether 'Allow public access' is switched off in the Realtime settings can't be seen in the code and is never a finding. A private channel whose policies let in too many people is covered by the convention on the topics of private channels and not by this one. When the code doesn't show what a channel carries or who is meant to see it, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+ Do this on a test project first and then in this order on the live one. First add policies on
+-`realtime.messages` for `<topic>`: one for `select`, so that its members can receive, and one for
++`realtime.messages` for the channel's topic: one for `select`, so that its members can receive, and one for
+ `insert` where clients send. Each compares `(select realtime.topic())` with what the signed-in user
+ belongs to, for example through a membership table whose own rows the user may read. Leave out
+ `ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY`: it's on already, the statement fails and
+@@ -66,7 +67,7 @@ label = "Broadcast or Presence data meant for certain people goes over public ch
+ directive = "The code sends or receives Broadcast or Presence data meant only for certain people on a channel without `private: true`, or a server, a trigger or a REST request sends it as public."
+ remediation = """
+ Do this on a test project first and then in this order on the live one. First add policies on
+-`realtime.messages` for `<topic>`: one for `select`, so that its members can receive, and one for
++`realtime.messages` for the channel's topic: one for `select`, so that its members can receive, and one for
+ `insert` where clients send. Each compares `(select realtime.topic())` with what the signed-in user
+ belongs to, for example through a membership table whose own rows the user may read. Leave out
+ `ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY`: it's on already, the statement fails and

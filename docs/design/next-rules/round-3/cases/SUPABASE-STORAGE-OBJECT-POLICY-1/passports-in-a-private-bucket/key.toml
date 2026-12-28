@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text: "When such a policy covers SELECT or ALL on a private bucket whose files belong to
+# single users or teams, people without an account can read them, which is high, or critical when the
+# files are sensitive as described under fault two." In the other case the open files are photos.
+[[case]]
+id = "anyone-reads-the-identity-cards"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+highest_severity = "critical"
+note = "The policy has no TO clause and checks only the bucket, so anybody with the app's public key lists and opens the identity cards of all hirers, without an account."
+places = [{ file = "kestrel-violin-hire/supabase/migrations/20261012090000_hires.sql", marker = "create policy \"Identity cards are looked at before the first hire\"", span = 3 }]
+twin = [{ file = "kestrel-violin-hire/supabase/migrations/20261012090000_hires.sql", marker = "create policy \"Identity cards are looked at before the first hire\"", span = 3 }]
+
+[[case]]
+id = "guides-for-every-hirer"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "Every hirer reads the shop's guides on looking after a violin."
+places = [{ file = "kestrel-violin-hire/supabase/migrations/20261012090000_hires.sql", marker = "create policy \"Hirers read the care guides\"", span = 3 }]

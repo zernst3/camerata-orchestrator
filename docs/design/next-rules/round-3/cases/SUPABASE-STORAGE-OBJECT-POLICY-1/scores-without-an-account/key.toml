@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text: "When such a policy covers SELECT or ALL on a private bucket whose files belong to
+# single users or teams, people without an account can read them, which is high".
+[[case]]
+id = "anyone-reads-the-marked-scores"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The policy has no TO clause and checks only the bucket, so anybody without an account opens the singers' own scans. They are marked scores and nothing sensitive."
+places = [{ file = "fernhill-choir/supabase/migrations/20261026090000_choir.sql", marker = "create policy \"Scores are opened from the music page\"", span = 3 }]
+twin = [{ file = "fernhill-choir/supabase/migrations/20261026090000_choir.sql", marker = "create policy \"Scores are opened from the music page\"", span = 3 }]
+
+[[case]]
+id = "own-portrait-in-the-public-bucket"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "The portraits are meant for every visitor, and the policy shows each singer only the files of the own folder."
+places = [{ file = "fernhill-choir/supabase/migrations/20261026090000_choir.sql", marker = "create policy \"Portraits are shown\"", span = 3 }]

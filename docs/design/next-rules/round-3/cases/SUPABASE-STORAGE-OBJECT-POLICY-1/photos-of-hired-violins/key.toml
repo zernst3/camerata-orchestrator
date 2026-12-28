@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text: "When the code shows whose files they are, it is high in every other case, also
+# when they aren't sensitive or when the code doesn't show what they hold." These are photos of a violin.
+[[case]]
+id = "every-hirer-sees-the-photos-of-all"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "Every signed-in hirer lists and opens the hand-over photos of all others. They show scratches on a violin and nothing sensitive."
+places = [{ file = "kestrel-violin-hire/supabase/migrations/20261012090000_hires.sql", marker = "create policy \"Photos of the violin are shown with the hire\"", span = 3 }]
+twin = [{ file = "kestrel-violin-hire/supabase/migrations/20261012090000_hires.sql", marker = "create policy \"Photos of the violin are shown with the hire\"", span = 3 }]
+
+[[case]]
+id = "guides-for-every-hirer"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "Every hirer reads the shop's guides on looking after a violin."
+places = [{ file = "kestrel-violin-hire/supabase/migrations/20261012090000_hires.sql", marker = "create policy \"Hirers read the care guides\"", span = 3 }]

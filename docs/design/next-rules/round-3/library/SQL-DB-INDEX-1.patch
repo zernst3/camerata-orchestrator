@@ -1,0 +1,67 @@
+diff --git a/crates/rules/principles/sql/sql-db-index-1-fk-indexes.toml b/crates/rules/principles/sql/sql-db-index-1-fk-indexes.toml
+index cc1ad77ef..43a5ff45c 100644
+--- a/crates/rules/principles/sql/sql-db-index-1-fk-indexes.toml
++++ b/crates/rules/principles/sql/sql-db-index-1-fk-indexes.toml
+@@ -1,5 +1,5 @@
+ id = "SQL-DB-INDEX-1"
+-version = 10
++version = 11
+ title = "A foreign key that queries or deletes go through has an index"
+ domain = "sql"
+ layer = "universal"
+@@ -49,11 +49,11 @@ id = "every-foreign-key-column-gets-an-index-in-the-same-migration"
+ label = "A foreign key that queries or deletes go through has an index"
+ directive = "A foreign-key column has an index when queries or deletes go through it. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. It is medium, and low when the column is used only by the deletion of single parent rows. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id can need an index of its own); a partial index that covers the rows these queries and deletes look for; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+-Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
++Add the index on the column that points to the other table in a new migration, and don't edit one that has been applied.
+ For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+ large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+ that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+-Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
++Verify that the index exists and is valid: in psql, `\\d` with the name of the table shows INVALID if it isn't.
+ """
+ effort = "low"
+ why = "With the index, the database goes straight to the rows it needs, however large the table is."
+@@ -64,11 +64,11 @@ violates = true
+ label = "Foreign keys that queries go through have no index, on a database that doesn't make one"
+ directive = "Foreign-key columns that queries or deletes go through have no index, on a database that doesn't make one by itself, such as PostgreSQL or SQLite."
+ remediation = """
+-Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
++Add the index on the column that points to the other table in a new migration, and don't edit one that has been applied.
+ For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+ large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+ that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+-Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
++Verify that the index exists and is valid: in psql, `\\d` with the name of the table shows INVALID if it isn't.
+ """
+ effort = "low"
+ why = "Every query and every delete that goes through such a key reads the whole table, so pages get slower as the data grows. Nothing shows it while there is little data."
+@@ -78,11 +78,11 @@ id = "fk-indexes-are-added-reactively-in-later-migrati"
+ label = "Foreign keys got their indexes in later migrations"
+ directive = "Later migrations add the index for foreign keys that need one. That is accepted, because the final schema counts. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. It is medium, and low when the column is used only by the deletion of single parent rows. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id can need an index of its own); a partial index that covers the rows these queries and deletes look for; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+-Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
++Add the index on the column that points to the other table in a new migration, and don't edit one that has been applied.
+ For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+ large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+ that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+-Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
++Verify that the index exists and is valid: in psql, `\\d` with the name of the table shows INVALID if it isn't.
+ """
+ effort = "low"
+ why = "A legitimate choice: the final schema counts. Until the later migration, queries on a grown table are slow."
+@@ -92,11 +92,11 @@ id = "fk-indexes-are-declared-in-a-follow-up-migration"
+ label = "The index of a new foreign key is built in the next migration"
+ directive = "The index of a new foreign key is built in a migration of its own that follows directly. That is accepted, because the final schema counts. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. It is medium, and low when the column is used only by the deletion of single parent rows. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id can need an index of its own); a partial index that covers the rows these queries and deletes look for; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+-Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
++Add the index on the column that points to the other table in a new migration, and don't edit one that has been applied.
+ For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+ large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+ that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+-Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
++Verify that the index exists and is valid: in psql, `\\d` with the name of the table shows INVALID if it isn't.
+ """
+ effort = "low"
+ why = "A legitimate choice, and the right one on a large PostgreSQL table in use, because an index that is built without blocking writes can't be part of a transaction."

@@ -1,0 +1,38 @@
+diff --git a/crates/rules/principles/supabase/exposure/supabase-exposure-matview-1.toml b/crates/rules/principles/supabase/exposure/supabase-exposure-matview-1.toml
+index 18e7adaf8..4d107d37e 100644
+--- a/crates/rules/principles/supabase/exposure/supabase-exposure-matview-1.toml
++++ b/crates/rules/principles/supabase/exposure/supabase-exposure-matview-1.toml
+@@ -1,5 +1,5 @@
+ id = "SUPABASE-EXPOSURE-MATVIEW-1"
+-version = 12
++version = 13
+ title = "A materialized view that the API roles can read holds only rows that everyone with that role may see"
+ domain = "supabase:exposure"
+ layer = "platform"
+@@ -45,19 +45,19 @@ id = "flag-exposed-materialized-views"
+ label = "The API roles can select only from materialized views whose every row they may see"
+ directive = "Row Level Security doesn't work on a materialized view: a role that can select from it sees every row. The fault is a materialized view in an API-exposed schema (`public` unless the settings say otherwise) that `anon` or `authenticated` can select from although its rows aren't meant for everyone with that role, such as totals per customer, user or team. It is high when the rows show names, revenue or anything else private about a person or a customer, such as an address, a message, a salary or a balance, and medium when they show only plain totals over everybody or counts for each customer id with no name beside it. These are correct and not a fault: `revoke select on <matview> from public, anon, authenticated;`; a materialized view in a schema that the API doesn't expose; one whose every row may be seen by each role that can select from it, such as public figures or a leaderboard for all signed-in users with `anon` revoked; a closed materialized view that is read through a SECURITY DEFINER function or an ordinary view that filters by the caller (`where user_id = (select auth.uid())`). A `security_invoker` view over it filters no rows, and neither does a function without a condition on the caller. Older Supabase projects gave `anon` and `authenticated` every right on new tables and views in `public`, so a materialized view there counts as readable unless the code revokes the rights or switches these defaults off. A materialized view that shows rows of `auth.users` belonging to other accounts is reported by SUPABASE-AUTH-USERS-EXPOSED-1 alone where that rule is in your list, once and at the higher severity when it holds other private data as well. When the columns don't show whose rows they are, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+-First decide who may see the rows of `<matview>`. If every visitor or every signed-in user may see
++First decide who may see the rows of the materialized view. If every visitor or every signed-in user may see
+ all of them, keep it and only revoke `select` from the role that shouldn't have it. Otherwise find
+ out which pages read it through the API and give them a replacement first: an ordinary view that
+-filters by the caller (`create view public.<name> as select ... from <matview> where user_id =
+-(select auth.uid());`) with `revoke all` on that view from `public`, `anon` and `authenticated` and
++filters by the caller (`create view public.my_totals as select ... from public.totals where user_id =
++(select auth.uid());`, with your own names) with `revoke all` on that view from `public`, `anon` and `authenticated` and
+ `grant select` on it to `authenticated`. Don't set `security_invoker` on this view, because its
+-readers no longer have a right on `<matview>`. Move the pages to it and then run `revoke all on
+-<matview> from public, anon, authenticated;` in a new migration. If the rows are sensitive, revoke
++readers no longer have a right on the materialized view. Move the pages to it and then run `revoke all on
++public.totals from public, anon, authenticated;`, again with your own name, in a new migration. If the rows are sensitive, revoke
+ first and accept that these pages show an error until they are moved. Refreshing keeps working. A
+ migration that drops and creates a materialized view or a view again starts with new rights, so set
+-them again there. Verify on a test copy. Where pages still read `<matview>` itself, the role that
++them again there. Verify on a test copy. Where pages still read the materialized view itself, the role that
+ should read it can, and the role you revoked is refused. Where they read the new view, a
+-visitor and a signed-in user are refused on `<matview>`, and two users each see only their own rows in the new view.
++visitor and a signed-in user are refused on the materialized view, and two users each see only their own rows in the new view.
+ """
+ effort = "medium"
+ why = "With no Row Level Security to rely on, the right to select is the only thing that decides who sees the rows."

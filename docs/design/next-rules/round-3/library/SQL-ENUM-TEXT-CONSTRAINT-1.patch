@@ -1,0 +1,35 @@
+diff --git a/crates/rules/principles/sql/sql-enum-text-constraint-1.toml b/crates/rules/principles/sql/sql-enum-text-constraint-1.toml
+index 57f52e32a..300270142 100644
+--- a/crates/rules/principles/sql/sql-enum-text-constraint-1.toml
++++ b/crates/rules/principles/sql/sql-enum-text-constraint-1.toml
+@@ -1,5 +1,5 @@
+ id = "SQL-ENUM-TEXT-CONSTRAINT-1"
+-version = 9
++version = 10
+ title = "A column with a closed list of values that the app defines is limited to them in the database"
+ domain = "sql"
+ layer = "universal"
+@@ -42,9 +42,9 @@ id = "pick-one-enum-strategy-by-volatility-and-cross-table-reuse"
+ label = "A closed list of values that the app defines is enforced by an enum, a check or a lookup table"
+ directive = "A text column with a closed list of values that the application itself defines is limited to that list in the database. The fault is a text column whose closed list stands only in the code (a union type, a constant, a switch, a validator), so a typo, an import or another service can write a value that the code doesn't handle. A list that the data library keeps only as a type, such as `text('status', { enum: [...] })` in Drizzle or Prisma's `enum` on SQLite, puts no limit into the database and is the fault too. Name the column and the place where the list stands. It is medium, and low only when the code shows that every path that writes the column checks the value against the list or writes only values from it. These are correct and not a fault: a native enum, a check on the list, a domain or a foreign key to a lookup table, also when the data library's schema or another migration declares it so that it exists in the database (Prisma's `enum` except on SQLite, Drizzle's `pgEnum` or `check()`), and also when several tables share one enum type; a list that somebody else owns, such as a payment provider's status, an event type of a webhook or a MIME type; names that users make up, such as their own categories or roles; free text; a database that has none of these means. A column name alone (status, type, role, kind) proves nothing: when the code shows no closed list, or the repository doesn't hold the schema, the answer is \"not determined\" and no fault is asserted."
+ remediation = """
+-First list the values that `<table>.<column>` holds now, and correct the ones outside the list after
++First list the values that the column holds now, and correct the ones outside the list after
+ a backup. Make sure that every running version of the code writes only values from the list. Then
+-add `CHECK (<column> IN (...)) NOT VALID` and run VALIDATE CONSTRAINT in a separate step, so that a
++add `CHECK (status IN ('open', 'done')) NOT VALID`, with your own column and values, and run VALIDATE CONSTRAINT in a separate step, so that a
+ large PostgreSQL table stays usable, or add a foreign key to a lookup table the same way. Changing
+ the column to a native enum rewrites the table and blocks it meanwhile, so choose that for new or
+ small tables. A check lets an empty value (NULL) through: add NOT NULL if that is wrong too. When a
+@@ -60,9 +60,9 @@ violates = true
+ label = "The closed list of values stands only in the code, and the column takes any text"
+ directive = "The application defines a closed list of values for a text column in a union type, a constant or a validator, and nothing in the database refuses another value."
+ remediation = """
+-First list the values that `<table>.<column>` holds now, and correct the ones outside the list after
++First list the values that the column holds now, and correct the ones outside the list after
+ a backup. Make sure that every running version of the code writes only values from the list. Then
+-add `CHECK (<column> IN (...)) NOT VALID` and run VALIDATE CONSTRAINT in a separate step, so that a
++add `CHECK (status IN ('open', 'done')) NOT VALID`, with your own column and values, and run VALIDATE CONSTRAINT in a separate step, so that a
+ large PostgreSQL table stays usable, or add a foreign key to a lookup table the same way. Changing
+ the column to a native enum rewrites the table and blocks it meanwhile, so choose that for new or
+ small tables. A check lets an empty value (NULL) through: add NOT NULL if that is wrong too. When a

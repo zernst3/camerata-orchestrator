@@ -1,0 +1,33 @@
+diff --git a/crates/rules/principles/testing/testing-doc-examples-run-1.toml b/crates/rules/principles/testing/testing-doc-examples-run-1.toml
+index 17d18a270..d9f3912e9 100644
+--- a/crates/rules/principles/testing/testing-doc-examples-run-1.toml
++++ b/crates/rules/principles/testing/testing-doc-examples-run-1.toml
+@@ -1,5 +1,5 @@
+ id = "TESTING-DOC-EXAMPLES-RUN-1"
+-version = 2
++version = 3
+ title = "The examples in the documentation of a published package work with its code"
+ domain = "testing"
+ layer = "universal"
+@@ -34,8 +34,8 @@ Correct the example at <path> so that it fits the code. If the function was rena
+ whether people still use the old name: keeping it for one more version, with a note that it will go, helps them
+ more than a new README alone. Change the code itself only in a new version of the package.
+ 
+-Then let the tests run the examples. In Python `pytest --doctest-modules src/<package>` runs the ones in
+-docstrings. Give it the folder of the package and not the whole repository, because it imports every file and
++Then let the tests run the examples. In Python `pytest --doctest-modules src/orders` runs the ones in the
++docstrings of a package named orders. Give it the folder of your package and not the whole repository, because it imports every file and
+ so runs scripts that do their work when they are loaded. `--doctest-glob='*.md'` runs lines with `>>>` in
+ Markdown, where an empty line has to stand before the closing fence, or the fence counts as output. Examples
+ without `>>>` aren't run and nothing says so: write a test that runs the same lines. In JavaScript or
+@@ -58,8 +58,8 @@ Correct the example at <path> so that it fits the code. If the function was rena
+ whether people still use the old name: keeping it for one more version, with a note that it will go, helps them
+ more than a new README alone. Change the code itself only in a new version of the package.
+ 
+-Then let the tests run the examples. In Python `pytest --doctest-modules src/<package>` runs the ones in
+-docstrings. Give it the folder of the package and not the whole repository, because it imports every file and
++Then let the tests run the examples. In Python `pytest --doctest-modules src/orders` runs the ones in the
++docstrings of a package named orders. Give it the folder of your package and not the whole repository, because it imports every file and
+ so runs scripts that do their work when they are loaded. `--doctest-glob='*.md'` runs lines with `>>>` in
+ Markdown, where an empty line has to stand before the closing fence, or the fence counts as output. Examples
+ without `>>>` aren't run and nothing says so: write a test that runs the same lines. In JavaScript or

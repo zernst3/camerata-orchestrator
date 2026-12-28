@@ -1,0 +1,20 @@
+diff --git a/crates/rules/principles/universal/sec-signin-return-address-exact-1.toml b/crates/rules/principles/universal/sec-signin-return-address-exact-1.toml
+index f03e1890a..86591951c 100644
+--- a/crates/rules/principles/universal/sec-signin-return-address-exact-1.toml
++++ b/crates/rules/principles/universal/sec-signin-return-address-exact-1.toml
+@@ -1,5 +1,5 @@
+ id = "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1"
+-version = 5
++version = 6
+ title = "After a login, people return only to exact addresses of the app"
+ domain = "universal"
+ layer = "universal"
+@@ -8,6 +8,8 @@ kind = "defect"
+ security = true
+ inspectable = true
+ cwe = ["CWE-601"]
++# The gravest case of the text, a pattern that a stranger's page can match, is high.
++max_severity = "high"
+ default = true
+ verification = "grounded"
+ qualifies = "Applies to the list of return addresses at a login service (Supabase, Auth0, Cognito, Keycloak, Better Auth and others), in settings files, Terraform or code, and to a login server of the app's own. The fault is a pattern in the list of the live app, or a comparison that accepts more than the registered address. Not a fault: full addresses, patterns for `localhost` or for a project that only serves previews, and an app link. A redirect that takes its target from the request belongs to SEC-NO-OPEN-REDIRECT-1. When nothing shows that the list is the live one, the answer is \"not determined\". Coverage is by review of the code."

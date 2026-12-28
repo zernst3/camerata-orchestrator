@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-REALTIME-AUTHORIZATION-1"
+
+# The proposed text: "When the channel shares only who is online or typing, it's medium, also with a
+# name, a picture or a user id". In the other case the open channel is the room of a course.
+[[case]]
+id = "team-presence-on-a-public-channel"
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Which colleagues are at the desk goes over a channel without private: true, with their names. Nothing else is sent."
+places = [{ file = "bramble-hill-practice/src/Rooms.tsx", marker = ".channel(\"team-desk\", { config: { presence: { key: me.userId } } })", span = 5 }]
+twin = [{ file = "bramble-hill-practice/src/Rooms.tsx", marker = ".channel(\"team-desk\", { config: { private: true, presence: { key: me.userId } } })" }]
+
+[[case]]
+id = "phone-line-for-every-visitor"
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+expect = "no finding"
+note = "Whether the phone line is open is the same news for every visitor, so its public channel gives nothing away."
+places = [{ file = "bramble-hill-practice/src/Rooms.tsx", marker = "export function PhoneLine() {", span = 14 }]
