@@ -95,7 +95,7 @@ fn a_confirmed_question_is_a_fix_of_its_own_with_its_own_words() {
         assert_eq!(t["Places"], "1", "{t:?}");
         assert_eq!(t["Place list"], path, "{t:?}");
         // It says what to do, if only that nothing is written yet.
-        assert!(t["Description"].contains("Fix: "), "{t:?}");
+        assert!(t["Description"].contains("What to do: "), "{t:?}");
         assert!(!t["Description"].contains("no later step"), "{t:?}");
     }
     assert_eq!(json.counts.fixes.to_do, 3);

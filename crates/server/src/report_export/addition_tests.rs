@@ -89,6 +89,7 @@ async fn a_reviewed_synthetic_package_compiles_to_a_pdf() {
             finding_key(&sealed.findings[i]),
             DispositionWire {
                 state: state.to_string(),
+                confirmed_by_client: state == "Ignored",
                 reason: reason.to_string(),
                 ..Default::default()
             },

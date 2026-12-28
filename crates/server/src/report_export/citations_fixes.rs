@@ -752,11 +752,14 @@ pub(crate) fn resolve_fix_inner(
     let remediation = remediation.as_str();
     // The authored text is a TOML multi-line string: join its hard line wraps here, once, so no
     // artifact ever sees a mid-sentence newline (see `fix_text`).
-    Some(fix_text::prepare(&instantiate_remediation(
+    let text = fix_text::prepare(&instantiate_remediation(
         remediation,
         &finding.path,
         &super::foreign_key_tables::with_foreign_key_tables(&finding.captures, &finding.snippet),
-    )))
+    ));
+    // The rule speaks to every stack; the reader of the package has one.
+    let of_the_rule = format!("{rule_id} {}", rule.title);
+    Some(fix_fit::for_row(finding, &of_the_rule, &text))
 }
 
 /// C5-8 (R7 amended): whether `finding` has ANY fix text available to show a client, if it
@@ -884,63 +887,6 @@ pub(crate) fn client_headline_and_detail(
     )
 }
 
-/// The readable, never-internal-sounding generic noun phrase substituted for a placeholder
-/// token when the finding carries no captured value for it. Keyed by the token's bare name
-/// (angle brackets stripped) exactly as it appears in authored `remediation` (and, before it,
-/// the corpus rules' own `directive`) text — extend this map when a new rule introduces a new
-/// domain token, so its remediation can still render something readable before a detector is
-/// wired to capture the real object. `<path>`/`<file>` are handled separately in
-/// [`instantiate_remediation`] (filled from the finding's own `path`, which is always present),
-/// so they are not listed here; the catch-all arm below is still a safe fallback for them too if
-/// `path` is ever empty.
-/// True when `token` (already stripped of any leading `a:` prefix) has the SHAPE every real
-/// placeholder in this corpus uses: lowercase ASCII letters, digits, and hyphens only (`path`,
-/// `function-name`, `secret-kind`, …). C4-R3: authored `remediation`/`finding_*` prose
-/// occasionally needs to show a literal angle-bracketed EXAMPLE inline — e.g. an XSS rule's
-/// "verify a payload like <img src=x onerror=alert(1)> renders as inert text" — and
-/// [`instantiate_remediation`] used to treat every `<...>` span as a token to fill, so that
-/// literal example's own `<img ...>` markup got swallowed and replaced by the generic filler,
-/// rendering the nonsense sentence "a payload like the affected resource renders as inert
-/// text." A real token is never spelled with spaces, `=`, or uppercase letters; this check lets
-/// [`instantiate_remediation`] tell the two apart and leave a non-token span exactly as the
-/// rule author wrote it.
-pub(crate) fn is_placeholder_token_shape(token: &str) -> bool {
-    !token.is_empty()
-        && token
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-pub(crate) fn generic_placeholder_filler(token: &str) -> &'static str {
-    match token {
-        "table" => "the affected table",
-        "function-name" | "function" => "the affected function",
-        "bucket" => "the affected bucket",
-        "view" => "the affected view",
-        "matview" => "the affected materialized view",
-        "schema" => "the affected schema",
-        "policy" => "the affected policy",
-        "path" | "file" => "the affected file",
-        // SQL-FK-CASCADE-FINANCIAL-1, when the quoted SQL does not show them (see
-        // `foreign_key_tables`).
-        "referencing-table" => "the affected table",
-        "referenced-table" => "the routine table",
-        // P4: the secret-shaped floor rules' context-fact tokens (`onboard::audit::
-        // enrich_secret_context` / `onboard::attach_secret_history_capture`). The first two
-        // are always populated once the rule fires (the enrichment is unconditional and
-        // pure); `history-status` is best-effort (needs a real local git checkout), so this
-        // fallback is its realistic path, not just defensive dead code.
-        // Bare noun (no leading article) — see `onboard::audit::classify_secret_kind`'s doc
-        // comment (W4, 2026-09-30): this fallback shares that contract so it can never double
-        // an article a template already supplies, and can be safely used with `<a:secret-kind>`
-        // where the template wants one computed dynamically instead.
-        "secret-kind" => "hardcoded credential",
-        "gitignore-status" => "not confirmed against this repo's `.gitignore`",
-        "history-status" => "not checked against this repo's commit history",
-        _ => "the affected resource",
-    }
-}
-
 /// Acronym-initial letters whose NAME (when read letter-by-letter, as an acronym is) begins
 /// with a vowel SOUND even though the letter itself is a consonant: "F" is "ef", "H" is
 /// "aitch", "L" is "el", "M" is "em", "N" is "en", "R" is "ar", "S" is "es", "X" is "ex".
@@ -976,83 +922,6 @@ pub(crate) fn indefinite_article(phrase: &str) -> &'static str {
     } else {
         "a"
     }
-}
-
-/// Substitute every `<token>` placeholder in authored `remediation` text with a concrete value,
-/// so the same authored sentence names the actual object in THIS codebase. Resolution order per
-/// token: (1) `<path>`/`<file>` always resolve to `path` (the finding's own path) when it is
-/// non-empty; (2) any other token resolves to `captures.get(token)` when the detector populated
-/// one; (3) otherwise a readable generic from [`generic_placeholder_filler`]. This function is
-/// the SOLE gate between authored text and the client, so it is deliberately exhaustive: EVERY
-/// well-formed `<...>` span found in `remediation` is replaced by construction — there is no
-/// code path that can leave a raw `<token>` in the returned string. A malformed span (a bare `<`
-/// with no matching `>` anywhere after it) is passed through unmodified rather than guessed at,
-/// since that is prose, not a token — this can only happen if a rule author literally types an
-/// unmatched `<` in remediation copy, not from anything a detector or the finding data supplies.
-///
-/// # `<a:token>` — a dynamically-chosen indefinite article (W4, 2026-09-30)
-/// A token spelled `<a:token>` (e.g. `<a:secret-kind>`) resolves `token` exactly as above, then
-/// prepends `"a "`/`"an "` (via [`indefinite_article`]) to the resolved value. Every substituted
-/// value in this corpus is now a bare noun phrase with NO leading article of its own (see
-/// `onboard::audit::classify_secret_kind`'s doc comment) — a template either supplies its own
-/// fixed article ahead of an adjective (`"a live <secret-kind>"`, correct regardless of the
-/// noun's own sound, since the article agrees with "live") or, when the placeholder opens the
-/// clause with nothing of its own in front of it, requests `<a:token>` so the RESOLVED value's
-/// own initial sound picks the right article. Before this existed, a template could only
-/// hardcode a literal article, which silently DOUBLED whenever the substituted value already
-/// carried one of its own (`"a live a vendor credential token"`) — the exact W4 bug class this
-/// mechanism removes structurally, for this token and any future one.
-pub(crate) fn instantiate_remediation(
-    remediation: &str,
-    path: &str,
-    captures: &std::collections::BTreeMap<String, String>,
-) -> String {
-    let mut out = String::with_capacity(remediation.len());
-    let mut rest = remediation;
-    while let Some(start) = rest.find('<') {
-        out.push_str(&rest[..start]);
-        let after_open = &rest[start + 1..];
-        let Some(end) = after_open.find('>') else {
-            // No closing bracket anywhere ahead — not a well-formed token. Emit the remainder
-            // verbatim rather than treating a stray `<` as something to defend against.
-            out.push_str(&rest[start..]);
-            rest = "";
-            break;
-        };
-        let raw_token = after_open[..end].trim();
-        let (token, want_article) = match raw_token.strip_prefix("a:") {
-            Some(bare) => (bare.trim(), true),
-            None => (raw_token, false),
-        };
-        if !is_placeholder_token_shape(token) {
-            // C4-R3: not a real placeholder — emit the original bracketed span verbatim. Running
-            // a literal example (HTML markup, a generic-type snippet, …) through the generic
-            // filler would replace the author's own words with nonsense; a malformed span gets
-            // the identical verbatim treatment just below in the no-closing-bracket branch.
-            out.push_str(&rest[start..start + 1 + end + 1]);
-            rest = &after_open[end + 1..];
-            continue;
-        }
-        let filled = if matches!(token, "path" | "file") && !path.trim().is_empty() {
-            path.to_string()
-        } else {
-            captures
-                .get(token)
-                .map(|v| v.trim())
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| generic_placeholder_filler(token).to_string())
-        };
-        let filled = if want_article {
-            format!("{} {filled}", indefinite_article(&filled))
-        } else {
-            filled
-        };
-        out.push_str(&filled);
-        rest = &after_open[end + 1..];
-    }
-    out.push_str(rest);
-    out
 }
 
 // ── Export reproducibility: one clock reading, taken from the scan ───────────────

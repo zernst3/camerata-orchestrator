@@ -396,8 +396,7 @@ fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value], fixes: &Fixes<'_
             (!starts_alike(&fix, &said) && !opens_with(&said, first))
                 .then_some("does not open with its own fix")
         } else {
-            let serious = matches!(text(row, "severity").as_str(), "critical" | "high");
-            wrong(&said, &[row], fixes, serious)
+            wrong(&said, &[row], fixes, true)
         };
         if let Some(why) = why {
             out.push(problem(

@@ -38,6 +38,7 @@
 mod archive;
 mod at;
 mod consistency;
+mod contradictions;
 #[allow(
     dead_code,
     reason = "built but not yet enforced: work order C wires the counts check into gate_report"
@@ -58,6 +59,7 @@ pub mod needs_decision;
 mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
 pub mod operator_paths;
+mod plan_check;
 mod reading;
 mod report;
 pub mod rule_claim;

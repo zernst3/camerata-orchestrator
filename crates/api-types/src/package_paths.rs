@@ -13,6 +13,20 @@
 //! The `const` is always built from the macro, so the two cannot differ. A source-grep test in
 //! the server crate (`package_paths_guard`) fails the build if a path is spelled any other way.
 
+/// Who may see the package, said the same way by the PDF's first page, the README and the app's
+/// help. `whose` opens the first sentence: the client's name, or "The company it was made for"
+/// where the text has no name to print.
+pub fn who_may_see_it(whose: &str) -> String {
+    format!(
+        "{whose} may show it to its own board, advisers and contractors and, under a \
+         confidentiality agreement, to a buyer or an investor. It names the exact places of \
+         weaknesses, so it isn't for publishing."
+    )
+}
+
+/// What [`who_may_see_it`] opens with where no client is named.
+pub const WHOEVER_IT_WAS_MADE_FOR: &str = "The company it was made for";
+
 /// The name of the top level of the client package (#690): one thing a developer needs to do,
 /// covering one or more Fixes, and one ticket in the tickets file. THE ONE PLACE the word is
 /// written: the server's vocabulary builds every header, sheet name, sentence and Glossary entry

@@ -21,11 +21,11 @@
             "low": 0
           },
           "needs_decision": 0,
-          "for_action": 5,
+          "for_action": 6,
           "first": 3,
-          "next": 1,
+          "next": 2,
           "later": 1,
-          "accepted": 1,
+          "accepted": 0,
           "information_only": 0,
           "escalated": 0,
           "needs_decision_by_severity": {
@@ -44,20 +44,20 @@
         },
         "fixes": {
           "total": 10,
-          "to_do": 6,
+          "to_do": 7,
           "by_severity": {
             "critical": 2,
-            "high": 2,
+            "high": 3,
             "medium": 2,
             "low": 0
           },
-          "accepted": 1
+          "accepted": 0
         },
         "tasks": {
-          "total": 6,
+          "total": 7,
           "by_severity": {
             "critical": 2,
-            "high": 2,
+            "high": 3,
             "medium": 2,
             "low": 0
           },
@@ -77,6 +77,13 @@
           "review_budget": 20,
           "every_major_and_unsure_decided": true,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 1,
             "dependencies": 1,
@@ -93,8 +100,8 @@
           }
         }
       },
-      "entries": 405,
-      "sha256": "96b7c077af1403b368b538232e1ffed00f1457687726c4485f534a45ea76b2fc"
+      "entries": 440,
+      "sha256": "ad3620d9df6a30b2882c2de95ac065147015ad9e0663cdd50b93dd7b02d01104"
     },
     "inspection": {
       "counts": {
@@ -117,11 +124,11 @@
             "low": 0
           },
           "needs_decision": 0,
-          "for_action": 5,
+          "for_action": 6,
           "first": 3,
-          "next": 1,
+          "next": 2,
           "later": 1,
-          "accepted": 1,
+          "accepted": 0,
           "information_only": 0,
           "escalated": 0,
           "needs_decision_by_severity": {
@@ -140,20 +147,20 @@
         },
         "fixes": {
           "total": 10,
-          "to_do": 6,
+          "to_do": 7,
           "by_severity": {
             "critical": 2,
-            "high": 2,
+            "high": 3,
             "medium": 2,
             "low": 0
           },
-          "accepted": 1
+          "accepted": 0
         },
         "tasks": {
-          "total": 6,
+          "total": 7,
           "by_severity": {
             "critical": 2,
-            "high": 2,
+            "high": 3,
             "medium": 2,
             "low": 0
           },
@@ -173,6 +180,13 @@
           "review_budget": 20,
           "every_major_and_unsure_decided": true,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 1,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 1,
             "dependencies": 1,
@@ -189,13 +203,13 @@
           }
         }
       },
-      "entries": 383,
-      "sha256": "464d63b469bdcd6aba63c4ebab66a51f0a06df14ef87bd1613ddf04bc5e86948"
+      "entries": 401,
+      "sha256": "745b23aaaac7576cc6d150800b4af14d4165188cf3b6acfec32d4d4542f65667"
     },
     "workbook": {
       "counts": null,
-      "entries": 633,
-      "sha256": "d4341a52a90fa37d960657444af1a4935321f5f6aa942aa84616ba23dc0257b9"
+      "entries": 663,
+      "sha256": "0edd449aea25d0a5feaa6966518a4d409f814855aea34e9a4d69f428d8f48760"
     }
   },
   "rehearsal_full": {
@@ -276,6 +290,13 @@
           "review_budget": 200,
           "every_major_and_unsure_decided": false,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 82,
             "dependencies": 0,
@@ -292,8 +313,8 @@
           }
         }
       },
-      "entries": 1070,
-      "sha256": "46ceb02bfdf0878e7f88c7dd71cb55f57c6006e226be79ba56bb630b6d0422bd"
+      "entries": 1102,
+      "sha256": "67cc8137f1192bbe1547665cf374f06f2b931fa15fc133a1c6088ab86cbf2d42"
     },
     "inspection": {
       "counts": {
@@ -372,6 +393,13 @@
           "review_budget": 200,
           "every_major_and_unsure_decided": false,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 82,
             "dependencies": 0,
@@ -388,13 +416,13 @@
           }
         }
       },
-      "entries": 3288,
-      "sha256": "b4ba756d340225c23a616c894142d318fec063938793cfe196b591afa8b04cd9"
+      "entries": 3302,
+      "sha256": "dcc503d0962e94efc7ee7f7bc0ac9822f62026527f59736deda292382f9b2281"
     },
     "workbook": {
       "counts": null,
-      "entries": 3508,
-      "sha256": "7023d5194fdb551b8ce09539996e3ded96d0aaf411ba50bf0d641c8a355579d1"
+      "entries": 3553,
+      "sha256": "e524be079702a4132435cbdf6db257e0e7e2638158855377c55f6d53e4f1a8de"
     }
   },
   "saved_older_run": {
@@ -475,6 +503,13 @@
           "review_budget": 20,
           "every_major_and_unsure_decided": false,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 1,
             "dependencies": 0,
@@ -491,8 +526,8 @@
           }
         }
       },
-      "entries": 152,
-      "sha256": "7607dbc53566901165c5ffa549841b3392a9ba80314b26798220b3e05b02b8aa"
+      "entries": 166,
+      "sha256": "5efcab465e3414d23b11375a16406fbd321cbe4867224fc3ce7f93cd52837258"
     },
     "inspection": {
       "counts": {
@@ -571,6 +606,13 @@
           "review_budget": 20,
           "every_major_and_unsure_decided": false,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 1,
             "dependencies": 0,
@@ -587,13 +629,13 @@
           }
         }
       },
-      "entries": 123,
-      "sha256": "3f10283d2ba602d86b5be3d0485f3e336e50b046d585bd04ac0cf740aebc35da"
+      "entries": 132,
+      "sha256": "0d6d4f31a53ff576becf7be2cb0430ad05cee4a3597613684ecb86dd9ca31ac2"
     },
     "workbook": {
       "counts": null,
-      "entries": 126,
-      "sha256": "af3b32dfbf10c564186e88e7a5a2be88aa09a32d3de641a4feb98391820d932a"
+      "entries": 127,
+      "sha256": "9de7ef1c08f5b78ad4583cdc3afb73e6c1a03db0978ca7ee4c048f982014d276"
     }
   },
   "saved_recorded_run": {
@@ -674,6 +716,13 @@
           "review_budget": 20,
           "every_major_and_unsure_decided": false,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 1,
             "dependencies": 0,
@@ -690,8 +739,8 @@
           }
         }
       },
-      "entries": 155,
-      "sha256": "030a7c68e1e557cdee3cb49a7685cc755701adcbcfee2fa65b27b68d272fd917"
+      "entries": 169,
+      "sha256": "fb5ef94a7502fcc433a43ad721872fc777a843e217a79ce4fb26d8f8cf6baead"
     },
     "inspection": {
       "counts": {
@@ -770,6 +819,13 @@
           "review_budget": 20,
           "every_major_and_unsure_decided": false,
           "waiting_for_a_decision": 0,
+          "waiting_for_the_client": {
+            "problems": 0,
+            "dependencies": 0,
+            "conventions": 0,
+            "state": "Needs client confirmation",
+            "meaning": "The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket."
+          },
           "not_individually_reviewed": {
             "problems": 1,
             "dependencies": 0,
@@ -786,13 +842,13 @@
           }
         }
       },
-      "entries": 126,
-      "sha256": "95d760572eac52e3290c251a3608e0312ab634cdd1a2d0ef0d96d56c130981f8"
+      "entries": 135,
+      "sha256": "1293bec1daecee0cb9a63c84690bafb2dc6d26fbef7228e5a005c56dc3a63368"
     },
     "workbook": {
       "counts": null,
-      "entries": 127,
-      "sha256": "b71544b0d831268de0d82b4346215654854814910e29ac22726d36a6a955e4e4"
+      "entries": 128,
+      "sha256": "a864a3c5def6e6e6bebc870bc89964723fdaaf1f243db5a23ea6d965adf2a873"
     }
   }
 }

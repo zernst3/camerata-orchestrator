@@ -460,6 +460,14 @@ pub(super) fn recount(
         deps.iter().filter(|d| is_edited(d)).count(),
         conventions().filter(|r| is_edited(r)).count(),
     );
+    let for_the_client = |r: &Value| v::waits_for_the_client(&text(r, "disposition_label"));
+    c.review.waiting_for_the_client = crate::report_export::UndecidedCounts::for_the_client(
+        at.values()
+            .filter(|members| members.iter().any(|m| for_the_client(m)))
+            .count(),
+        deps.iter().filter(|d| for_the_client(d)).count(),
+        conventions().filter(|r| for_the_client(r)).count(),
+    );
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
         .iter()
@@ -871,6 +879,35 @@ pub(super) fn counts_problems_with(
                 format!(
                     "the narrative reads {:?} and the counts give {expected:?}",
                     summary.narrative
+                ),
+            ));
+        }
+    }
+    // The first paragraph: rebuilt from the recount, with the numbers it states of its own. Those
+    // are of critical and high severity, so there are never more of them than such problems.
+    {
+        use crate::report_export::opening;
+        let (said, serious) = (&summary.opening, &want.problems.by_severity);
+        let expected = if summary.is_override {
+            opening::last_sentence(want).to_string()
+        } else {
+            opening::opening(want, summary.exposure)
+        };
+        if *said != expected {
+            problems.push(problem(
+                "PDF data",
+                "executive_summary.opening",
+                format!("the first paragraph reads {said:?} and the counts give {expected:?}"),
+            ));
+        }
+        if summary.exposure.sum() > serious.critical + serious.high {
+            problems.push(problem(
+                "PDF data",
+                "executive_summary.exposure",
+                format!(
+                    "{:?} is more than the {} critical and high severity problems",
+                    summary.exposure,
+                    serious.critical + serious.high
                 ),
             ));
         }
@@ -1384,7 +1421,8 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
 
 /// Check 7: in every place with more than one open problem row, all rows but the head carry
 /// `carried_by` naming the head's `site_id`. A row the reviewer ignored is under a closing ruling,
-/// like a false positive: it neither carries nor is carried (#333), so it is not one of them.
+/// like a false positive: it neither carries nor is carried (#333), so it is not one of them,
+/// whether or not the client confirmed the risk yet.
 fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
@@ -1396,7 +1434,7 @@ fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
         .filter(|r| {
             crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
         })
-        .filter(|r| text(r, "disposition_kind") != "Ignored")
+        .filter(|r| !["Ignored", "AwaitsClient"].contains(&text(r, "disposition_kind").as_str()))
     {
         at.entry(place_key_of(r)).or_default().push(r);
     }

@@ -202,6 +202,7 @@ async fn seed_review_loads_a_fixture_run_with_its_overlays() {
             unresolved: 16,
             confirmed: 11,
             ignored: 1,
+            awaiting_client: 1,
             false_positive: 2,
             tech_debt: 1,
             merged: 1,

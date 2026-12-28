@@ -106,6 +106,14 @@ pub(super) fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -
     }
 }
 
+/// [`wire`] for a risk the client confirmed: an accepted one.
+pub(super) fn accepted_risk(reason: &str, bucket: &str) -> DispositionWire {
+    DispositionWire {
+        confirmed_by_client: true,
+        ..wire("Ignored", reason, bucket)
+    }
+}
+
 pub(super) fn wire(state: &str, reason: &str, bucket: &str) -> DispositionWire {
     DispositionWire {
         state: state.to_string(),

@@ -718,9 +718,11 @@ fn the_confidentiality_marking_names_the_client_the_scan_date_and_who_consents()
     );
     assert_eq!(
         m.handling_note,
-        "This report is confidential and was prepared for Example Client Ltd only. Please \
-             do not forward it outside Example Client Ltd without the written consent of \
-             Cantus Works."
+        "This report is confidential and was prepared for Example Client Ltd. Example Client Ltd \
+             may show it to its own board, advisers and contractors and, under a confidentiality \
+             agreement, to a buyer or an investor. It names the exact places of weaknesses, so it \
+             isn't for publishing. Showing it to anybody else needs the \
+             written consent of Cantus Works."
     );
 
     opts.brand = String::new();

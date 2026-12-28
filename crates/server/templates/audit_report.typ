@@ -35,12 +35,9 @@
 // No em/en dashes in the placeholder itself (house no-dash rule) — "N/A", not "\u{2014}".
 #let or_na(x) = if x == none or x == "" { "N/A" } else { x }
 
-// C3-1b: `effort`/`confidence` are the CALIBRATION pass's OWN outputs — an absent value here
-// means that pass never produced an opinion for THIS finding this run (a failed/timed-out
-// pass, or a malformed response), not a legitimate "not applicable" answer the way a blank
-// cover-page option field is. "N/A" reads as a settled non-answer rather than an honest gap,
-// so these two fields get their own, field-specific placeholders instead of `or_na`.
-#let or_not_estimated(x) = if x == none or x == "" { "not estimated this run" } else { x }
+// `confidence` is the calibration pass's own output: an absent value means that pass never
+// produced an opinion for this finding, not a legitimate "not applicable" answer the way a blank
+// cover-page option field is, so it does not read "N/A".
 #let or_not_evaluated(x) = if x == none or x == "" { "not evaluated this run" } else { x }
 
 #let plural(n, singular, plural_form) = if n == 1 { singular } else { plural_form }
@@ -485,26 +482,20 @@
 // ── 3. Executive summary ─────────────────────────────────────────────────────────────────
 #section("Summary", sec(2))
 
+// How serious it is and what is exposed, in plain words (`report_export::opening`), then the
+// numbers.
+#text(size: 11pt)[#d.executive_summary.opening]
+
 #d.executive_summary.narrative
 
 #if d.executive_summary.is_override [
   #text(size: 8.5pt, style: "italic", fill: ink_faint)[Summary text supplied by the reviewer.]
 ]
 
-// W6: a failed/timed-out pass must be disclosed, never omitted silently. Rendered here
-// (the summary) AND again in the methodology below — the same strings both times,
-// see `report_export::failed_pass_disclosures`. Gated on non-empty so a clean run renders
-// nothing extra.
-#if d.executive_summary.failed_passes.len() > 0 [
-  #block(above: 8pt, below: 4pt, stroke: 0.75pt + vivid, inset: 10pt, radius: 8pt, width: 100%)[
-    #text(weight: 600, size: 9pt, fill: ink)[Not checked in full in this inspection]
-    #for note in d.executive_summary.failed_passes.slice(0, calc.min(d.executive_summary.failed_passes.len(), W.failed_passes_cap)) [
-      - #note
-    ]
-    #if d.executive_summary.failed_passes_more_line != "" [
-      #text(size: 9pt, fill: ink_soft)[#d.executive_summary.failed_passes_more_line]
-    ]
-  ]
+// W6: a check that was not done in full is disclosed here, never omitted. The notes themselves
+// name tools and their settings: they are at the back, under "How this was done and its limits".
+#if d.executive_summary.not_in_full_line != "" [
+  #text(size: 9pt, fill: ink_soft)[#d.executive_summary.not_in_full_line]
 ]
 
 // #490: the package by framework item, after the findings summary (#489 not built): one
@@ -620,6 +611,8 @@
         ]
         #linebreak()
         #text(size: 9pt)[Rough estimate: #item.hours_label]
+        #linebreak()
+        #text(size: 8.5pt, fill: ink_soft)[#item.why_here]
         // FIX 7 (2026-09-13 review): one factual sentence of what the exposure MEANS, when
         // one is authored for this rule — omitted gracefully when it isn't.
         #if item.impact != none [
@@ -631,7 +624,15 @@
     #line(length: 100%, stroke: 0.5pt + line_strong)
     #v(4pt)
     #text(weight: 600, fill: ink)[#d.three_things.total_hours_label]
+    #if d.three_things.dependency_line != "" [
+      #linebreak()
+      #text(size: 9pt)[#d.three_things.dependency_line]
+    ]
   ])
+]
+// The hours of all critical work and of everything marked First, with the fixes that have none.
+#for line in d.three_things.work_lines [
+  #block(above: 8pt, below: 4pt, text(size: 9pt, fill: ink_soft)[#line])
 ]
 
 // ── 5. Area scorecard ────────────────────────────────────────────────────────────────────
@@ -648,7 +649,7 @@
     stroke: table_stroke,
     inset: (x: 4pt, y: 5pt),
     align: horizon,
-    table.header(th[#W.area], th[Critical], th[High], th[Medium], th[Low], th[Rules checked · Rules clean], th[Status]),
+    table.header(th[#W.area], th[Critical], th[High], th[Medium], th[Low], th[Rules of the area], th[Status]),
     ..d.scorecard.rows.map(row => (
       [#breakable(row.category, n: 18)],
       heat_cell(row.critical, "critical"),
@@ -739,7 +740,7 @@
         #text(weight: 600, size: 9pt, fill: accent)[#W.what_to_do: ]#text(size: 9pt)[#fix_runs(item.what_to_do_segments)]
       ]
       #linebreak()
-      #text(font: mono, size: 8pt, fill: ink_faint)[#W.effort: #or_not_estimated(item.effort) · #W.decision_so_far: #item.decision]
+      #text(font: mono, size: 8pt, fill: ink_faint)[#item.estimate_line · #W.decision_so_far: #item.decision]
     ]
   ]
   #if d.escalations.more_line != "" [
@@ -839,7 +840,7 @@
     - No known vulnerable dependencies detected in this inspection.
   ]
   #for r in d.whats_healthy.rules [
-    - #r.title #text(fill: ink_faint, size: 8.5pt)[(#r.rule_id)]#if r.clean_in.len() > 0 [ #text(fill: ink_faint, size: 8.5pt)[Clean in #r.clean_in.join(", ")#if r.not_applicable_in.len() > 0 [; not applicable in #r.not_applicable_in.join(", ")].]]
+    - #r.title #text(fill: ink_faint, size: 8.5pt)[(#r.rule_id)]#if r.clean_in.len() > 0 [ #text(fill: ink_faint, size: 8.5pt)[Clean in #r.clean_in.join(", ")#if r.not_applicable_in.len() > 0 [; not applicable in #r.not_applicable_in.join(", ")].]]#if r.beside_line != "" [ #text(fill: ink_soft, size: 8.5pt)[#r.beside_line]]
   ]
   #if d.whats_healthy.further_clean_count > 0 [
     #text(size: 8.5pt, fill: ink_faint)[#str(d.whats_healthy.further_clean_count) further #plural(d.whats_healthy.further_clean_count, "rule", "rules") verified clean this run.]
@@ -949,8 +950,8 @@
   - #item
 ]
 
-// W6: a failed/timed-out pass must be disclosed, never omitted silently — same strings as
-// the Executive summary's box above (see `report_export::failed_pass_disclosures`), restated
+// W6: a failed/timed-out pass must be disclosed, never omitted silently — the
+// notes the Executive summary points at (see `report_export::failed_pass_disclosures`), restated
 // here for the more technical reader. Gated on non-empty.
 #if d.methodology.failed_passes.len() > 0 [
   #v(0.2cm)
@@ -1010,8 +1011,9 @@
     #if "evidence_note" in gaps [
       - #gaps.evidence_note
     ]
-    #let shown = calc.min(gaps.skipped_files.len(), W.skipped_files_cap)
-    #for skipped in gaps.skipped_files.slice(0, shown) [
+    // Pictures and fonts hold no code: they are counted and not named.
+    #let named = gaps.skipped_files.filter(f => not f.at("picture_or_font", default: false))
+    #for skipped in named.slice(0, calc.min(named.len(), W.skipped_files_cap)) [
       - #skipped.repo, #breakable(skipped.path, n: 50)#if skipped.size != "" [ (#skipped.size)]: #skipped.reason
     ]
     #if gaps.skipped_files_more_line != "" [

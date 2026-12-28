@@ -1157,6 +1157,23 @@ pub(crate) fn followed_sentence(
     }
 }
 
+/// The text of a convention row whose convention `departing` places depart from: it neither says
+/// "consistently" nor that nothing was found, and it says where the exceptions are. The rows of a
+/// convention and of its departures come from different checks, so only the export knows both.
+/// `departing` is 0 for a heading, which gets no sentence more.
+pub(crate) fn with_departures(text: &str, departing: usize) -> String {
+    let text = text
+        .replace(ZERO_VIOLATIONS_BEFORE, "")
+        .replace(ZERO_VIOLATIONS, "")
+        .replace("codebase consistently follows", "codebase mostly follows");
+    let text = text.trim();
+    match departing {
+        0 => text.to_string(),
+        1 => format!("{text} 1 place departs from it and is listed on the Departures sheet."),
+        n => format!("{text} {n} places depart from it and are listed on the Departures sheet."),
+    }
+}
+
 /// The places of a rule that follow another option than the convention.
 struct OtherPlaces {
     /// They follow the rule's own default, beside an observed standard (A2: no departure).

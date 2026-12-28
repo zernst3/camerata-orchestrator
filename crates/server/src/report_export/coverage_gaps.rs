@@ -519,6 +519,9 @@ pub struct SkippedFileJson {
     pub size_bytes: Option<u64>,
     /// The size as the Coverage section prints it ("612 KB"); empty when unknown.
     pub size: String,
+    /// The PDF counts this file and doesn't name it. Absent for every other file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picture_or_font: bool,
 }
 
 impl CoverageGapsJson {
@@ -576,6 +579,7 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             },
             size_bytes: s.bytes,
             size: s.bytes.map(format_size).unwrap_or_default(),
+            picture_or_font: super::marking::is_picture_or_font(&s.path),
         })
         .collect();
     let scope_limited_rules: Vec<ScopeLimitedRuleJson> = report
@@ -590,10 +594,9 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             scope: scope.kind.clone(),
         })
         .collect();
+    let named = skipped_files.iter().filter(|s| !s.picture_or_font).count();
     let skipped_files_more_line = super::counts_prose::more_line(
-        skipped_files
-            .len()
-            .saturating_sub(super::marking::PDF_MAX_SKIPPED_FILES),
+        skipped_files.len() - named.min(super::marking::PDF_MAX_SKIPPED_FILES),
         &super::PdfWordsJson::new().skipped_files_more,
     );
     CoverageGapsJson {

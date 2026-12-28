@@ -444,6 +444,12 @@ fn place_of_row(f: &Finding) -> String {
 /// entry, at the first of them.
 pub(crate) fn words_to_change(reviewed: &ReviewedReport) -> Vec<WordToChange> {
     let mut printed: ScanReport = reviewed.printed().as_scan_report().clone();
+    // The export prints the rule's guidance as it is now, never the copy a row carries.
+    for f in &mut printed.findings {
+        if crate::report_export::heading_fix::is_copied_guidance(f) {
+            f.fix_specific = None;
+        }
+    }
     let texts = reviewed.client_texts();
     let ctx = context_of(&printed);
     let mut out: Vec<WordToChange> = Vec::new();

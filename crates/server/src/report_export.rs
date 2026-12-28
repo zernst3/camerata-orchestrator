@@ -484,8 +484,13 @@ pub(crate) enum Disposition {
     /// the export and commits nothing at Process (owner's Q2 ruling, 2026-10-12 — a durable
     /// per-finding record across engagements is a backend surface Pass 2 must not invent).
     Confirmed,
-    /// Real, accepted risk — the client's `Ignored` disposition, this session.
+    /// Real, accepted risk — the client's `Ignored` disposition, this session, confirmed by the
+    /// client.
     Ignored,
+    /// The reviewer proposes to accept the risk (`Ignored`) and the client has not confirmed it.
+    /// Only the client can take a risk, so until then the row is as open as a confirmed one: same
+    /// bucket, same Fix, same ticket. Its label says that it waits for the client.
+    AwaitsClient,
     /// Tech debt, pulled into the do-now bucket.
     TechDebtNow,
     /// Tech debt, planned for later.
@@ -565,7 +570,12 @@ pub(crate) fn classify(finding: &Finding, wire: Option<&DispositionWire>) -> Dis
 
     match d.state.as_str() {
         "Confirmed" => Disposition::Confirmed,
-        "Ignored" => Disposition::Ignored,
+        "Ignored" if d.confirmed_by_client => Disposition::Ignored,
+        // A baseline record or a waiver in the code is an acceptance of its own.
+        "Ignored" => match from_status() {
+            accepted if accepted.is_accepted() => accepted,
+            _ => Disposition::AwaitsClient,
+        },
         "TechDebt" => {
             if d.bucket == "Now" {
                 Disposition::TechDebtNow
@@ -798,17 +808,16 @@ pub(crate) fn disposition_label(
                 bucket_title(bucket)
             )
         }
-        Disposition::Ignored => {
-            if confirmed_by_client {
-                if reason.trim().is_empty() {
-                    "Accepted risk".to_string()
-                } else {
-                    format!("Accepted risk: {reason}")
+        Disposition::Ignored | Disposition::AwaitsClient => {
+            use crate::xlsx_export::vocabulary::NEEDS_CLIENT_CONFIRMATION;
+            let reason = reason.trim();
+            match (confirmed_by_client, reason.is_empty()) {
+                (true, true) => "Accepted risk".to_string(),
+                (true, false) => format!("Accepted risk: {reason}"),
+                (false, true) => NEEDS_CLIENT_CONFIRMATION.to_string(),
+                (false, false) => {
+                    format!("{NEEDS_CLIENT_CONFIRMATION} (reviewer's proposed rationale: {reason})")
                 }
-            } else if reason.trim().is_empty() {
-                "Needs client confirmation".to_string()
-            } else {
-                format!("Needs client confirmation (reviewer's proposed rationale: {reason})")
             }
         }
         Disposition::TechDebtNow => "Tech debt, resolve now".to_string(),
@@ -894,15 +903,22 @@ mod classification;
 pub mod counts;
 pub(crate) mod counts_prose;
 pub(crate) mod dependency_claim;
+pub mod estimate;
+pub(crate) mod fix_fit;
 mod json_types;
 mod marking;
+pub(crate) mod neighbours;
+pub(crate) mod opening;
+pub(crate) mod placeholders;
 pub(crate) mod rule_results;
+pub(crate) mod urgency;
 
 pub use citations_fixes::*;
 pub use classification::*;
 pub use counts::{report_counts, ReportCounts, ReviewCounts, UndecidedCounts};
 pub use json_types::*;
 pub use marking::*;
+pub(crate) use placeholders::*;
 
 /// Build the report's single output type from a completed scan + the client's triage
 /// dispositions + the (optional, best-effort) rule corpus. **Pure** — no I/O, fully
@@ -1038,6 +1054,7 @@ pub fn build_report_json_with_counts(
         &'static str,
         Vec<((u8, u8, String, String, usize), FindingRefJson)>,
     > = HashMap::new();
+    let mut open_rows = Vec::new();
     for (f, disposition, _, severity) in &code_findings {
         // Bug 4: convention-to-consider rows are diverted to the informational appendix BEFORE
         // the severity×effort quadrant — they must never reach do_now/do_next/plan. The
@@ -1085,6 +1102,13 @@ pub fn build_report_json_with_counts(
             chosen_option_for_rule,
             &opts.chosen_options,
         );
+        if matches!(bucket, "do_now" | "do_next" | "plan") {
+            open_rows.push((
+                (f.repo.as_str(), f.path.as_str(), f.line),
+                severity_rank(&severity.to_ascii_lowercase()) <= 1,
+                urgency::Urgency::of(f, severity).audience(),
+            ));
+        }
         // C4-P2: `title_for_finding` (not a bare corpus-or-rule_id join) so an AI-tier finding
         // grounded via the P3 class fallback gets a human-readable title too, instead of a
         // header that is nothing but the model's own invented rule id repeated.
@@ -1111,7 +1135,7 @@ pub fn build_report_json_with_counts(
         // C6-B4 (amended): a missing estimate NO LONGER routes a row to held, so the reason only
         // applies when the row genuinely IS out of the action tier for some other reason. A
         // curated action row that merely lacks an effort band keeps no reason and renders an
-        // honest "not estimated this run" in its effort field instead.
+        // honest "not yet estimated" in its effort field instead.
         let why_waiting = waiting_reason(
             gate_uncited,
             gate_no_fix,
@@ -1332,7 +1356,7 @@ pub fn build_report_json_with_counts(
                     // C4-P3: calibration's own effort, else the rule's authored effort band —
                     // see `resolve_effort`'s doc comment. Never `f.effort.clone()` alone: that
                     // left every architectural/RLS-replay floor finding (no calibration, no
-                    // per-finding default) rendering "not estimated this run" even when the
+                    // per-finding default) rendering "not yet estimated" even when the
                     // rule itself carries a defensible authored band.
                     effort: resolve_effort(f, &rule_id, corpus, chosen_option_for_rule),
                     // C4-P2: the canonical reconciled confidence (see `hedge_confidence`'s doc
@@ -1484,6 +1508,7 @@ pub fn build_report_json_with_counts(
         fixes: fix_facts,
         conventions,
         scorecard: scorecard_rows,
+        work,
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
     let outcomes = reviewed.rule_outcomes();
 
@@ -1510,25 +1535,27 @@ pub fn build_report_json_with_counts(
     // ARCH-OBSERVABILITY-SILENT-FAILURE-1 one. Both were eligible for "What's healthy" — the
     // report would have told the client their committed secret belonged to a verified-clean
     // rule.
+    let rules_of = |f: &'_ Finding| -> Vec<String> {
+        // A made-up id merged into the row counts under the rule it was fitted to (#742).
+        std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
+            .chain(f.also_matches.iter().map(|id| counted(id)))
+            .chain(f.also_locations.iter().map(|l| counted(&l.rule_id)))
+            // A source collapsed into the row fired under its own rule at this place, and a
+            // row the review tree files under a rule's node is a problem in that rule's
+            // family (a tool's row the mapping assigns to the native rule): neither rule
+            // is clean.
+            .chain(f.flagged_by.iter().map(|b| counted(&b.rule_id)))
+            .chain(
+                f.group_path
+                    .get(1)
+                    .and_then(|node| node.strip_prefix("rule:"))
+                    .map(str::to_string),
+            )
+            .collect()
+    };
     let rule_ids_with_any_finding: std::collections::HashSet<String> = code_findings
         .iter()
-        .flat_map(|(f, _, _, _)| {
-            // A made-up id merged into the row counts under the rule it was fitted to (#742).
-            std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
-                .chain(f.also_matches.iter().map(|id| counted(id)))
-                .chain(f.also_locations.iter().map(|l| counted(&l.rule_id)))
-                // A source collapsed into the row fired under its own rule at this place, and a
-                // row the review tree files under a rule's node is a problem in that rule's
-                // family (a tool's row the mapping assigns to the native rule): neither rule
-                // is clean.
-                .chain(f.flagged_by.iter().map(|b| counted(&b.rule_id)))
-                .chain(
-                    f.group_path
-                        .get(1)
-                        .and_then(|node| node.strip_prefix("rule:"))
-                        .map(str::to_string),
-                )
-        })
+        .flat_map(|(f, _, _, _)| rules_of(f))
         .collect();
     // W1: "verified clean" is sourced from the LEDGER (`ran && findings_emitted == 0`) when
     // the scan populated one — a rule the ledger knows did NOT run (e.g. the item-4 defect:
@@ -1582,6 +1609,7 @@ pub fn build_report_json_with_counts(
                 citation: resolve_citation(rid, None, corpus),
                 clean_in,
                 not_applicable_in,
+                beside_line: String::new(),
             })
         })
         .collect();
@@ -1592,6 +1620,20 @@ pub fn build_report_json_with_counts(
     });
     let further_clean_count = healthy_rules.len().saturating_sub(WHATS_HEALTHY_CAP);
     healthy_rules.truncate(WHATS_HEALTHY_CAP);
+    neighbours::name_the_neighbours(
+        &mut healthy_rules,
+        code_findings
+            .iter()
+            .map(|c| c.0)
+            // A convention row says what the code does and reports no problem.
+            .filter(|f| {
+                use camerata_api_types::audit::FindingKind::{Defect, Deviation};
+                matches!(f.kind, None | Some(Defect | Deviation(_)))
+            })
+            .flat_map(rules_of)
+            .collect(),
+        corpus,
+    );
 
     // ── W1: "excluded from this audit" — rules the ledger confirms did NOT run ───
     // Only ever populated from the ledger. There is no pre-W1 fallback source for this
@@ -1705,19 +1747,25 @@ pub fn build_report_json_with_counts(
     let do_next = matrix.do_next.len();
     let plan = matrix.plan.len();
     let accepted = matrix.accepted.len();
-    // Calibration-review fix: rank by (severity desc, precondition_count asc, confidence) —
+    // Calibration-review fix: rank by (severity desc, precondition_count asc, confidence):
     // an unconditional critical must always outrank a critical whose own justification
     // records an exploit precondition (see `FindingRefJson::precondition_count`'s doc
-    // comment), with confidence as the final tie-break. `Vec::sort_by_key` is a STABLE sort,
-    // so two findings tied on all three keys keep their prior relative order (the severity/
-    // provenance/location order the matrix bucket itself was already sorted by) — this is
-    // purely a RANKING change, nothing is dropped or re-bucketed.
+    // comment), with confidence as the final tie-break. This is purely a RANKING, nothing is
+    // dropped or re-bucketed.
+    // Point 4 of the client package's fixes: that ranking is the one order of the package, the
+    // position of the Fix in the plan, then the row's own urgency ([`urgency`]), then its place.
     let mut do_now_sorted = matrix.do_now.clone();
-    do_now_sorted.sort_by_key(|f| {
+    do_now_sorted.sort_by_cached_key(|f| {
         (
-            severity_rank(&f.severity),
-            f.precondition_count,
-            f.confidence_rank,
+            fix_facts
+                .get(&f.fix_id)
+                .and_then(|x| x.rank)
+                .unwrap_or(usize::MAX),
+            f.urgency,
+            f.repo.clone(),
+            f.path.clone(),
+            f.line,
+            f.rule_id.clone(),
         )
     });
     // The Fixes, the escalated places and the patterns of the reviewed report, worked out once. The
@@ -1908,6 +1956,11 @@ pub fn build_report_json_with_counts(
     // renders in both the executive summary and the methodology. See
     // `tool_coverage_disclosures`'s doc comment for the honesty hole this closes.
     failed_pass_notes.extend(tool_coverage_disclosures_for(report, &report_ledger));
+    // The PDF prints a note as plain text, so the marks of a code span would show as backticks.
+    for note in &mut failed_pass_notes {
+        *note = note.replace('`', "");
+    }
+    let exposure = opening::Exposure::of(open_rows);
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
         // The narrative is built from the counts object and nothing else.
@@ -1920,6 +1973,15 @@ pub fn build_report_json_with_counts(
         &PdfWordsJson::new().failed_passes_more,
     );
     let executive_summary = ExecutiveSummaryJson {
+        // A reviewer's own summary takes the place of the generated one. What the inspection did
+        // not do stands beside it all the same.
+        opening: if is_override {
+            opening::last_sentence(counts).to_string()
+        } else {
+            opening::opening(counts, exposure)
+        },
+        exposure,
+        not_in_full_line: opening::not_in_full_line(failed_pass_notes.len()),
         narrative,
         is_override,
         // Source rows and dependency advisories read the counts object. The bucket tallies below
@@ -1981,6 +2043,7 @@ pub fn build_report_json_with_counts(
                 rule_id: f.rule_id.clone(),
                 severity: f.severity.clone(),
                 hours_label,
+                why_here: f.urgency.reason(),
                 // The Fix's business reason when there is one; else the rule's own authored
                 // sentence. Never the technical reason or the reviewer's summary.
                 impact: fix
@@ -2002,9 +2065,25 @@ pub fn build_report_json_with_counts(
         .count();
     let total_hours_label =
         classification::total_hours_label_of(&top3_efforts, dependency_fixes_first);
+    // The upgrades the plan puts before the last of the three.
+    let last_of_three = top3_do_now
+        .iter()
+        .filter_map(|f| fix_facts.get(&f.fix_id)?.rank)
+        .max();
+    let upgrades_among_them = sub_group_patterns
+        .iter()
+        .filter(|p| p.is_dependency)
+        .filter_map(|p| fix_facts.get(&p.group)?.rank)
+        .filter(|rank| last_of_three.is_some_and(|last| *rank < last))
+        .count();
     let three_things = ThreeThingsJson {
         items: three_things_items,
         total_hours_label,
+        dependency_line: crate::xlsx_export::vocabulary::upgrades_among_the_three(
+            upgrades_among_them,
+        ),
+        work_lines: work.lines(),
+        work,
     };
 
     // ── Cover ──────────────────────────────────────────────────────────────────
@@ -2236,7 +2315,11 @@ pub fn build_report_json_with_counts(
                 },
                 crate::xlsx_export::vocabulary::ALL_PROBLEMS
             ),
-            review_line: crate::xlsx_export::vocabulary::review_line(&counts.review),
+            // The review budget is a number of the workbook: Start here states it.
+            review_line: crate::xlsx_export::vocabulary::review_line(&ReviewCounts {
+                review_budget: None,
+                ..counts.review.clone()
+            }),
         },
         tasks,
         conventions,
@@ -2249,8 +2332,12 @@ pub fn build_report_json_with_counts(
         executive_summary,
         three_things,
         scorecard: ScorecardJson {
+            // The vulnerable packages are in the areas and in no count of problems.
+            footnote: crate::xlsx_export::vocabulary::scorecard_footnote(
+                rule_results::problems_of_all_areas(&scorecard_rows),
+                counts.problems.total + dep_findings.len(),
+            ),
             rows: scorecard_rows,
-            footnote: crate::xlsx_export::vocabulary::scorecard_footnote(),
         },
         matrix,
         priority_grid,
@@ -3162,6 +3249,8 @@ mod evidence_hold_tests;
 #[cfg(test)]
 mod engine_identity_tests;
 
+#[cfg(test)]
+mod fix_fit_tests;
 #[cfg(test)]
 mod fix_text_tests;
 

@@ -80,7 +80,7 @@ fn assert_in_every_file(texts: &[(String, String)], text: &str) {
 fn the_reviewer_changes_one_text_accepts_the_other_and_the_package_holds_both() {
     let stack = Stack::open(Seed::CleanButTwoWords);
     stack.click(".export-clear .btn-run", "Export product");
-    stack.wait_for("the warning", "T.has('#export-words', '2 texts hold')");
+    stack.wait_for("the warning", "T.has('#export-words', '2 texts need')");
     stack.click(".export-words-review", "Review the texts");
     stack.wait_for(
         "both texts in the window",
@@ -125,7 +125,7 @@ fn the_reviewer_changes_one_text_accepts_the_other_and_the_package_holds_both() 
 fn the_package_comes_out_with_the_words_in_it_and_the_places_are_named() {
     let stack = Stack::open(Seed::CleanButTwoWords);
     stack.click(".export-clear .btn-run", "Export product");
-    stack.wait_for("the warning", "T.has('#export-words', '2 texts hold')");
+    stack.wait_for("the warning", "T.has('#export-words', '2 texts need')");
     let path = stack.data.path().join("anyway.zip");
     stack.script_platform(&json!({ "saves": [path] }));
     stack.click(".export-words-anyway", "Export anyway");
@@ -145,7 +145,7 @@ fn the_window_shows_its_first_line_and_a_double_click_accepts_one_text() {
     let stack = Stack::open(Seed::CleanButTwoWords);
     stack.set_window(1280, 700);
     stack.click(".export-clear .btn-run", "Export product");
-    stack.wait_for("the warning", "T.has('#export-words', '2 texts hold')");
+    stack.wait_for("the warning", "T.has('#export-words', '2 texts need')");
     stack.click(".export-words-review", "Review the texts");
     stack.wait_for(
         "both texts in the window",

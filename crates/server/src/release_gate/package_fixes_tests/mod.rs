@@ -14,10 +14,18 @@ use super::tasks_tests::{column, inspection, sheet, tickets};
 use super::tests::scan_report;
 use super::*;
 use crate::onboard::{Finding, ScanReport};
-use crate::report_export::{finding_key, DispositionWire};
+use crate::report_export::{build_report_json, finding_key, render_data_json, DispositionWire};
 use crate::xlsx_export::vocabulary as v;
 
+mod client_word;
+mod contradictions_said;
+mod estimates;
+mod first_page;
+mod large;
+mod order;
+mod pdf_pages;
 mod questions;
+mod texts;
 
 type Entries = BTreeMap<String, Vec<u8>>;
 
@@ -73,6 +81,35 @@ fn written(
     let json = p.report_json.clone();
     let zip = zip_package(&p, &p.pdf).expect("zips");
     (read_zip_entries(&zip).expect("a zip"), json)
+}
+
+/// [`written`] with the rule library, whose texts the package then holds.
+async fn written_with_the_library(
+    report: ScanReport,
+    dispositions: &HashMap<String, DispositionWire>,
+) -> (Entries, AuditReportJson) {
+    let (corpus, errors) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let sealed = report.seal();
+    let reviewed = || crate::report_export::ReviewedReport::unreviewed(&sealed, dispositions);
+    let options = super::tests::client_options();
+    let json = build_report_json(&reviewed(), Some(&corpus), &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let pdf = b"%PDF-1.7 stand-in for the gate tests".to_vec();
+    let p = assemble_package(
+        &reviewed(),
+        Some(&corpus),
+        &options,
+        "acme-inspection",
+        (json, data, pdf),
+    )
+    .expect("the package assembles");
+    let zip = zip_package(&p, &p.pdf).expect("zips");
+    (
+        read_zip_entries(&zip).expect("a zip"),
+        p.report_json.clone(),
+    )
 }
 
 /// The release gate counts the package again from its files and finds what the package says.

@@ -219,6 +219,7 @@ fn reviewed_of(
                         finding_key(&f),
                         DispositionWire {
                             state: state.to_string(),
+                            confirmed_by_client: state == "Ignored",
                             reason: "the code is never reached".to_string(),
                             ..DispositionWire::default()
                         },

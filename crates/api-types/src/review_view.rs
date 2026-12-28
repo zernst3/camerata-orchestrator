@@ -673,6 +673,10 @@ pub struct ReviewCounts {
     pub unresolved: usize,
     pub confirmed: usize,
     pub ignored: usize,
+    /// Of those, the rows whose risk the client has not confirmed. They are open: the client's
+    /// package counts them as open too.
+    #[serde(default)]
+    pub awaiting_client: usize,
     pub false_positive: usize,
     pub tech_debt: usize,
     pub merged: usize,

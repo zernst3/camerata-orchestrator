@@ -1,0 +1,172 @@
+# Eight fixes in the client package
+
+Status 2026-12-28: built, waiting for a review and for the owner's yes to the sentences in part 3.
+
+**In short:** two independent reviewers read the package of a made-up test app as a founder would. The findings convinced them, the package read like a draft. This page says what changed, how it works, which sentences are new and what stays open. No rule, severity or prompt changed and no model call was added.
+
+The tests are in `crates/server/src/release_gate/package_fixes_tests/`, one file for each point. "The gate" below is the release gate, the check that counts everything again from the finished files before a package may leave.
+
+## 1. How each point works
+
+### Point 1: an open question is no task until somebody decides it
+
+Rows of `AI-OPEN-QUESTION` share a rule id and nothing else, and the merge read a shared rule id as a shared cause.
+
+- Each question is now a change of its own with a stable id. It joins no other and takes no other problem in.
+- Until a reviewer decides it, it stands under "Needs a decision", is counted there and is on no fix plan, task or ticket.
+- Once confirmed it is one fix and one ticket, with its own headline and its own text. When no fix text exists, the ticket says so and points to the explanation.
+- Every question stays on All problems and in the files for tools, with the same severity and decision.
+
+### Point 2: one estimate for each fix
+
+**A fix with several places has one estimate, not one for each place.** A fix is one shared change: its places have one cause and are closed together. Doing it at the second place costs little once the change is known, so the hours times the places would be far too much. "Per place" left the reader to do that sum.
+
+- The estimate is the size most problems of the fix have. A fix that closes several rules takes the largest of theirs. The code is `report_export/estimate.rs`.
+- The same words stand on the three things, the most serious problems, the fix plan, the tasks, the ticket, the csv and the json.
+- A task of several fixes adds up their estimates, each once.
+- Two totals stand after the three things and on Start here: all critical work and everything marked First. Fixes without an estimate are in no total and are named beside it (the first five, then a count).
+
+### Point 3: no unfinished texts
+
+- **Order.** "What to do" holds the fix written for this code when there is one. "General advice" holds the rule's own text. When nothing was written for this code, the general text is "What to do" and the other column says so. No cell is empty.
+- **Only what the repository uses.** `report_export/fix_fit.rs` leaves out the advice for languages and frameworks the engine did not detect: first the item of a list, then the part in brackets, then the sentence. A repository nothing was detected for keeps the whole text. A name the table does not know is never a reason to leave something out.
+- **No filler.** `report_export/placeholders.rs` turns a gap into a plain phrase ("the affected table", "the privileged action"). Inside a command or a URL a gap becomes a name to replace ("your_table"), because a phrase would break the command, and a sentence at the end says so.
+- **Text files.** A text such as a note gets the advice to remove the value, not to "read it from there".
+- **The check.** The gate names a gap that is left, with its file and place. It is a warning and never stops an export: the app lists the text and the user edits or accepts it there, as for words that sound like a certificate.
+
+The rule texts are frozen, so gaps in them are solved when a text is printed. Part 5 lists those rules.
+
+### Point 4: one order
+
+`report_export/urgency.rs` works out one order from facts on the rows, by fixed code. The three things, the most serious problems, tasks, fix plan and tickets all use it. The first fact that differs decides:
+
+1. First, Next or Later, which a reviewer can set.
+2. The severity.
+3. Who can use the problem: somebody who does not sign in, then any signed-in user, then not recorded, then only who has a copy of the code.
+4. Whether something else has to be true first.
+5. Whether the review was unsure.
+6. The number of places, then the first place, so the order never depends on how the rows arrived.
+
+The three things are the first three of that order with different causes. Dependency upgrades keep a line of their own under them. Each of the three shows its reason. A secret in the code stands after an open table or an open call, because its reader needs the code first.
+
+### Point 5: accepted only once the client confirmed it
+
+- A row marked Ignored without the client's confirmation stays open: it is counted as open and stays in its fix, its task and its ticket. The ticket says that it waits.
+- Start here says how many wait. The review screen adds the same number to its line of counts.
+- A confirmed one is accepted as before.
+
+### Point 6: nothing that contradicts itself
+
+- **Conventions.** The status says "Followed, with the exceptions listed on the Departures sheet" as soon as one place departs. The sentence about it names the number.
+- **What is healthy.** A healthy rule stays in the list. When a rule on the same matter reported a problem, the line names it. Two rules are on the same matter when their titles share at least four words and half of the shorter title, or when a small table says so. The table holds one matter so far: things that arrive twice. The code is `report_export/neighbours.rs`.
+- **Scorecard.** A sentence under it gives both sums and the reason. The words for the rules of an area now add up.
+- **Versions.** The title, the instruction and the example of an upgrade read one field.
+- **The checks.** `release_gate/contradictions.rs` refuses a package in which one of the four comes back. These are errors of the engine, so the message names the sheet and the row.
+
+### Point 7: page 2
+
+- Page 2 opens with at most three sentences on how serious it is and what is exposed, then one that says that only code was read. The numbers follow. `report_export/opening.rs` writes them from the counts of the package and the gate writes them again from its own count.
+- When a reviewer wrote a summary of their own, it stands instead. Only the sentence on the code stays.
+- The raw lines of the tools are at the back under "How this was done and its limits", without backticks. Page 2 says how many there are.
+- The review budget is on Start here only. Pictures and fonts are counted in the PDF and listed one by one on the Not checked sheet. Other skipped files stay named in the PDF.
+
+### Point 8: one answer on sharing
+
+The first page of the PDF, the README and the app's help print one sentence from one place, `who_may_see_it` in `crates/api-types/src/package_paths.rs`. The gate refuses a package in which the first page and the README differ.
+
+## 2. Another language or framework
+
+- **The advice.** One line in `NAMES` in `fix_fit.rs`: the name as the rules write it and the label the engine detects.
+- **Detection.** The engine has to know the framework already. If it does not, the line names the language instead.
+- **Who can use a problem.** A rule whose every problem is open without signing in gets one line in `OPEN_TO_ANYONE` in `urgency.rs`. Without it the text of the row decides.
+- **Gaps in the texts of a new rule.** One line in `placeholders.rs` when the token is new. Until then the warning names it.
+- **Healthy lines.** One entry in `MATTERS` in `neighbours.rs` when two rules on one matter have titles that share few words.
+
+The estimate, the counts, the order and the page 2 text know no language.
+
+## 3. The sentences a client reads
+
+All of these need the owner's yes. "New" means that nothing stood there. Names, numbers and places are examples.
+
+| Nr | Where | Before | After | Why |
+|---|---|---|---|---|
+| 1 | Ticket and fix plan, no fix written | (empty) | No fix was written for this place in this inspection. Start from the explanation of the problem on the All problems sheet. | An empty cell looks like a fault |
+| 2 | Every estimate | 1 to 2 days (about 8 to 16 hours) per place | 1 to 2 days (about 8 to 16 hours) | One estimate for each fix |
+| 3 | An estimate that is missing | not estimated this run | not yet estimated | The reader knows no "run" |
+| 4 | After the three things, Start here | New | All critical work: roughly 20 to 40 hours for 4 fixes. Not in this total, because it has no estimate yet: Rotate the key. | The total, with what it leaves out |
+| 5 | The same place | New | Everything marked First: roughly 40 to 80 hours for 9 fixes. | The same |
+| 6 | Ticket of several fixes | 18 to 36 hours in total for 3 places in 2 Fixes | 12 to 24 hours in total for 2 Fixes | Places no longer multiply |
+| 7 | Column of the workbook | Estimated hours | Estimated hours of the fix | It is the fix, not the place |
+| 8 | Glossary, that column | The range of hours the effort stands for, for one place. | The range of hours for the whole fix, however many places it has. It is the same at every place of the fix, so count it once. | The same |
+| 9 | Glossary, Effort | A rough size of the change for one place: low, medium or high. | A rough size of the change: low, medium or high. On All problems it is the size at this place, on the Fix plan the size of the whole fix. | The same |
+| 10 | Column of the workbook, line of the ticket | Example from your code | General advice | The fix for this code comes first |
+| 11 | Glossary, that column | A fix written for the code at one place in your repo. | What the rule advises for any code, cut to the languages and frameworks we found in your repo. It stands behind the fix written for your code. | The same |
+| 12 | General advice, nothing beside it | (empty) | None beside What to do. | No empty cell |
+| 13 | General advice, no fix for this code | (empty) | What to do holds the general advice: no fix was written for this code. | No empty cell |
+| 14 | Each of the three things | New | Why it stands here: its severity is critical and, as the code reads, nobody has to sign in to use it. | The order explains itself |
+| 15 | Under the three things | New | The Fix plan also puts 2 dependency upgrades this early. Dependencies lists them. | The order leaves nothing out silently |
+| 16 | Ticket, Start here | New | Needs client confirmation: the reviewer proposes to accept this risk in 1 of 3 problems. Until you confirm that, the work stays open. | An unconfirmed risk is open |
+| 16a | PDF, before the most serious problems, and Start here | New | Needs client confirmation: 1 problem. The reviewer proposes to accept the risk. Until the client confirms that, it stays open: it counts as open and stays in its fix and its ticket. | The same |
+| 17 | Glossary, Needs client confirmation | New | The reviewer proposes to accept the risk, and you have not confirmed that yet. Until you do, the problem is open: it counts as open and stays in its fix and its ticket. How many there are is on Start here. | The same |
+| 18 | Conventions, status | Followed consistently, no exceptions found | Followed, with the exceptions listed on the Departures sheet | Only where a place departs |
+| 19 | Conventions, sentence | (nothing on the exception) | 1 place departs from it and is listed on the Departures sheet. | The same |
+| 20 | What is healthy | New | A related rule did report a problem: Webhook events that arrive twice are handled once (its rule id). | Praise and fault stand together |
+| 21 | Under the scorecard | A problem can be in more than one area. | The areas add up to 76 and the total is 75, because a problem in several areas counts once in the total. | Both sums and the reason |
+| 22 | Scorecard, column | Rules clean | Rules of the area | The cell holds more than the clean ones |
+| 23 | Scorecard, rules of an area | 8 checked, 4 clean, 6 with nothing to check | 14 rules: 4 clean, 4 with something reported, 6 with nothing to check | It adds up |
+| 24 | Upgrade, example | Upgrade lodash to 4.17.21. | Upgrade lodash to >= 4.18.0. | One version from one field |
+| 25 | Page 2, first words | The engine analyzed 145 files and found 328 problems. | The code has critical problems: 5 critical tasks are open and should be done before anything else. | How serious it is comes first |
+| 26 | The same, only a question is critical | New | The code may have a critical problem: 1 critical problem still waits for a decision, so please settle that first. | Never harmless |
+| 27 | The same, nothing critical | New | No critical problem is open, but the code has serious ones: 3 high severity tasks are open and should be done soon. | The same |
+| 28 | The same, only a high question | New | No critical problem is open, but the code may have a serious one: 1 high severity problem still waits for a decision. | The same |
+| 29 | The same, medium and low only | New | No critical or high severity problem is open. The work that is left is of medium and low severity. | The same |
+| 30 | The same, nothing to do | New | This inspection left no work to do. | The same |
+| 31 | Page 2, what is exposed | New | As the code reads, nobody has to sign in to use 2 of the critical and high severity problems and any signed-in user can use 3 more beyond their own account. | What is exposed and to whom |
+| 32 | Page 2, secrets | New | There is 1 place with a password, a key or another secret in the code, open to whoever has a copy of it. | The same |
+| 33 | Page 2, last of the first words | New | This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this. | The honest limit |
+| 34 | Page 2, instead of the tool lines | The raw lines of the tools | Some of the checks were not done in full, so there may be problems this report does not show. The 4 notes on this are under "How this was done and its limits" at the back. | A founder cannot read rule names of a tool |
+| 35 | PDF, review budget | The sentence on the review budget | (left out; it stays on Start here) | It says nothing to the reader |
+| 36 | PDF, skipped files | Every picture and font by name | (a count; the names are on Not checked) | The same |
+| 37 | First page | Please do not forward it outside Example Client without the written consent of A. Reviewer. | Example Client may show it to its own board, advisers and contractors and, under a confidentiality agreement, to a buyer or an investor. It names the exact places of weaknesses, so it isn't for publishing. Showing it to anybody else needs the written consent of A. Reviewer. | One answer on sharing |
+| 38 | README | New | Who may see this package. This package is confidential. The company it was made for may show it to its own board, advisers and contractors and, under a confidentiality agreement, to a buyer or an investor. It names the exact places of weaknesses, so it isn't for publishing. | The same |
+| 39 | README and the app's help | The PDF is written for a board, a buyer or a decision maker. | The PDF is written for the people who decide about the fixes. | The old line read as leave to send it anywhere |
+| 40 | README, tickets | For one fix the estimate for one place, for several the estimate times the places | It is for the whole ticket: a fix is one change with one estimate, however many places it has. A ticket of several fixes adds their estimates up. | Point 2 |
+
+Three texts in the app changed too. The operator reads them, the client does not:
+
+| Where | Before | After |
+|---|---|---|
+| Window with the texts to look at | Texts that sound like a certificate | Texts to look at before you export |
+| Warning under the export button | 2 texts hold a word that could make the client's files sound like a certificate. | 2 texts need a look: a word that sounds like a certificate or a gap that was never filled in. |
+| Review screen, line of counts | (nothing) | 2 of the ignored open until the client confirms |
+
+## 4. Open choices
+
+| Choice | What it does now | Recommendation |
+|---|---|---|
+| A fix with very many places | One estimate, like any other. A shared change in 80 files costs more than its band says | Keep. A reviewer can set the effort of a fix higher. Bands by number of places need measured work first |
+| Who can use a problem | Read from the rule and from fixed phrases in the row's text. A text that denies such a phrase ("not for an unauthenticated caller") is read wrongly | Keep for now. The better way is a field the review fills in, which needs a change of a prompt |
+| A question the reviewer confirmed | It keeps the rule id of the open questions | Keep, so a later inspection finds the decision again |
+| Unconfirmed acceptance in an old package | A package made again counts such rows as open, so its numbers go up | Keep: the old numbers were too low |
+| Healthy lines beside a fault | The line stays and names the fault | Keep. Leaving the line out would hide that the rule was clean |
+| The text on sharing | A proposal, sentences 37 to 39 | The owner decides, best with somebody who knows the contract |
+
+## 5. Rules whose own text holds a gap
+
+They are printed with a phrase in place of the gap. The next change of the rule texts can write them out.
+
+- Database and Supabase: `SQL-PRIVILEGED-WRITE-AUDIT-1`, `SQL-DB-INDEX-1`, `SQL-ENUM-TEXT-CONSTRAINT-1`, `SQL-INVARIANTS-CONSTRAINTS-1`, `SQL-SOFT-DELETE-PARTIAL-INDEX-1`, `SQL-TIMESTAMPTZ-1`, `SUPABASE-AUTH-MFA-PRIVILEGED-1`, `SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1`, `SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1`, `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1`, `SUPABASE-FUNC-SEARCH-PATH-1`, `SUPABASE-STORAGE-SIGNED-URL-1`, `SUPABASE-EXPOSURE-MATVIEW-1`, `SUPABASE-REALTIME-AUTHORIZATION-1`, `SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1`
+- Other: `ARCH-APP-DATABASE-AGREE-1`, `ARCH-SERVER-AUTHZ-1`, `CICD-PIN-THIRD-PARTY-ACTIONS-1`, `PROC-STORY-DOCS-1`, `SEC-NO-END-OF-LIFE-RUNTIME-1`, `SEC-NO-KNOWN-VULNERABLE-RUNTIME-1`, `TESTING-DOC-EXAMPLES-RUN-1`
+
+In `UI-ERROR-BOUNDARY-1` the words `<html>` and `<body>` are the names of tags and no gaps. They stay as they are.
+
+## 6. Speed
+
+An export of 2,000 made-up findings, a debug build, before and after side by side on the same machine:
+
+| Run | Before | After |
+|---|---|---|
+| 1 | 37.0 s | 37.3 s |
+| 2 | 50.6 s | 52.0 s |
+
+The machine was busy with other work, so only the two numbers of one row can be compared. The new code costs one to three in a hundred. The test `large.rs` holds all points over 3,000 rows, and the bound of `export_speed_tests.rs` (twice the findings, at most about twice the work) still holds.

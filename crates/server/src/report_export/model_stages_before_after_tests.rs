@@ -178,6 +178,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         before[name]["pdf"]["disclaimer"] =
             Value::String(disclaimer.replace("not a certification,", "not an assurance,"));
         let was = &before[name];
+        package_undo::take_back(&mut after, was, name);
         undo::take_back(&mut after, was, name);
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.
@@ -238,10 +239,8 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             for key in ["rules_with_gap", "rules_nothing_to_check"] {
                 assert_eq!(row.remove(key), Some(serde_json::json!(0)), "{name}: {key}");
             }
-            let line = format!(
-                "{} checked \u{b7} {} clean",
-                row["audited_rules"], row["clean_rules"]
-            );
+            // The one rule of each area reported something.
+            let line = "1 rule: 1 with something reported";
             assert_eq!(row.remove("rules_line"), Some(line.into()), "{name}");
         }
         // #1789: the line under the scorecard says that Security counts the known vulnerabilities.
@@ -709,3 +708,6 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
 
 #[path = "model_stages_before_after_undo.rs"]
 mod undo;
+
+#[path = "model_stages_before_after_package.rs"]
+mod package_undo;

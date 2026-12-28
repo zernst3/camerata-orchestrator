@@ -46,6 +46,9 @@ use super::text_style::{is_verbatim_code, HeaderCells, PdfText};
 /// The most problems one member reports per contract word; the rest are counted in one line.
 const PER_FILE_CAP: usize = 5;
 
+/// What the gaps that were never filled in are counted under.
+const GAPS: &str = "a gap that was never filled in";
+
 /// Whether a field (a JSON key, a CSV column or a workbook header) holds identifiers, not wording:
 /// `id`, `parent`, `group_path`, a key ending `_id` or `_ids`, a header ending " id" or " ids"
 /// (the workbook's "Technical (ids for tooling)" columns). An id such as `cat:arch-conformance`
@@ -293,6 +296,17 @@ impl ClaimContext {
             .into_iter()
             .next()
             .map(|(h, _)| h.found)
+            .or_else(|| self.gap(text).map(|(_, words)| words.to_string()))
+    }
+
+    /// The first gap of `text` that was never filled in (`<privileged action>`, "the affected
+    /// resource") and that the reviewer did not accept, with where it starts.
+    fn gap<'t>(&self, text: &'t str) -> Option<(usize, &'t str)> {
+        crate::report_export::leftover(text).filter(|(at, words)| {
+            !owned_ranges(text, &self.owned)
+                .iter()
+                .any(|&(from, to)| from <= *at && at + words.len() <= to)
+        })
     }
 
     /// A ticket file's Labels cell less every label that is a rule id of [`Self::rule_ids`] in
@@ -507,23 +521,55 @@ impl<'a> Units<'a> {
     }
 
     fn read(&mut self, unit: Unit<'_>) {
+        self.read_words(&unit);
+        if !unit.name_field {
+            self.read_gap(&unit);
+        }
+    }
+
+    /// Where a hit at byte `at` of `unit` is.
+    fn location(unit: &Unit<'_>, at: usize) -> String {
+        let location = unit.location.to_string();
+        if !unit.with_line {
+            return location;
+        }
+        let line = unit.text[..at].matches('\n').count() + 1;
+        if location.is_empty() {
+            format!("line {line}")
+        } else {
+            format!("{location}, line {line}")
+        }
+    }
+
+    /// A gap that was never filled in: named with its place and what to do, and never a reason to
+    /// refuse the package.
+    fn read_gap(&mut self, unit: &Unit<'_>) {
+        let Some((at, words)) = self.ctx.gap(unit.text) else {
+            return;
+        };
+        let n = self.seen.entry(GAPS).or_insert(0);
+        *n += 1;
+        if *n <= PER_FILE_CAP {
+            self.problems.push(Problem::new(
+                self.file,
+                Self::location(unit, at),
+                format!(
+                    "the words {words:?} were never filled in. Edit or accept this text in the \
+                     export's list of texts to look at and export again"
+                ),
+                Some(context_around(unit.text, at, at + words.len())),
+            ));
+        }
+    }
+
+    fn read_words(&mut self, unit: &Unit<'_>) {
         for (hit, bare) in self.ctx.hits(unit.text, unit.name_field) {
             let n = self.seen.entry(hit.listed).or_insert(0);
             *n += 1;
             if *n > PER_FILE_CAP {
                 continue;
             }
-            let location = if unit.with_line {
-                let line = unit.text[..hit.start].matches('\n').count() + 1;
-                let location = unit.location.to_string();
-                if location.is_empty() {
-                    format!("line {line}")
-                } else {
-                    format!("{location}, line {line}")
-                }
-            } else {
-                unit.location.to_string()
-            };
+            let location = Self::location(unit, hit.start);
             let mut why = format!(
                 "{} in a client file; the package never implies that a client is compliant or \
                  certified with a framework (the framework wording contract)",

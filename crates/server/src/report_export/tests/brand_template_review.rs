@@ -186,7 +186,7 @@ fn priority_grid_excludes_accepted_and_informational_but_counts_them() {
     let mut dispositions = HashMap::new();
     dispositions.insert(
         finding_key(&accepted),
-        wire("Ignored", "accepted for now", ""),
+        accepted_risk("accepted for now", ""),
     );
     let report = report_with(vec![accepted, info], vec![]);
     let json = build_report_json(
@@ -497,18 +497,17 @@ fn no_failed_pass_means_no_not_computed_disclosure_anywhere() {
     );
 }
 
-/// The Typst template only renders the disclosure block when the list is non-empty, and
-/// renders it in BOTH sections when it is — pins the gating + duplication so a future
-/// edit can't silently drop one of the two renders.
+/// The template prints the lines of the tools at the back only, and the summary one sentence that
+/// says how many there are and where. Both stand only when there is something to say.
 #[test]
-fn shipped_template_gates_the_failed_pass_disclosure_on_both_sections() {
+fn shipped_template_discloses_what_failed_in_words_first_and_in_full_at_the_back() {
     let template = include_str!("../../../templates/audit_report.typ");
     assert_eq!(
         template
-            .matches("d.executive_summary.failed_passes.len() > 0")
+            .matches("d.executive_summary.not_in_full_line != \"\"")
             .count(),
         1,
-        "the summary section must gate the disclosure block on a non-empty list"
+        "the summary must gate its sentence"
     );
     assert_eq!(
         template
@@ -529,8 +528,8 @@ fn shipped_template_gates_the_failed_pass_disclosure_on_both_sections() {
 fn shipped_template_never_renders_na_for_effort() {
     let template = include_str!("../../../templates/audit_report.typ");
     assert!(
-        template.contains("or_not_estimated(item.effort)"),
-        "an unestimated effort must render \"not estimated this run\", not \"N/A\""
+        template.contains("#item.estimate_line"),
+        "an unestimated effort must render \"not yet estimated\", not \"N/A\""
     );
     assert!(
         !template.contains("or_na(item.effort)"),
@@ -641,8 +640,7 @@ fn shipped_template_has_no_top_priority_items_bullet_list() {
 #[test]
 fn shipped_template_scorecard_spells_out_checked_and_clean() {
     let template = include_str!("../../../templates/audit_report.typ");
-    assert!(template.contains("Rules checked"));
-    assert!(template.contains("Rules clean"));
+    assert!(template.contains("Rules of the area"));
     assert!(
         !template.contains("row.audited_rules)/#str(row.clean_rules"),
         "the scorecard must not render a bare N/M fraction"
@@ -1004,7 +1002,7 @@ fn a_single_auditor_disposition_flips_the_whole_export_to_reviewed() {
     let f1 = finding("SEC-1", "a.rs", 1, "critical");
     let f2 = finding("SEC-2", "b.rs", 2, "critical");
     let mut dispositions = HashMap::new();
-    dispositions.insert(finding_key(&f1), wire("Ignored", "defense in depth", ""));
+    dispositions.insert(finding_key(&f1), accepted_risk("defense in depth", ""));
     let report = report_with(vec![f1, f2], vec![]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
@@ -1205,7 +1203,7 @@ fn reviewed_export_reconciles_in_auditor_voice_with_no_draft_flag() {
     let mut dispositions = HashMap::new();
     dispositions.insert(
         finding_key(&ignored),
-        wire("Ignored", "defense in depth only", ""),
+        accepted_risk("defense in depth only", ""),
     );
     dispositions.insert(
         finding_key(&excluded),
@@ -1469,7 +1467,7 @@ async fn compile_pdf_succeeds_for_a_reviewed_export_with_the_gated_template() {
     }
     let f = finding("SEC-NO-HARDCODED-SECRETS-1", "src/a.rs", 10, "critical");
     let mut dispositions = HashMap::new();
-    dispositions.insert(finding_key(&f), wire("Ignored", "test fixture only", ""));
+    dispositions.insert(finding_key(&f), accepted_risk("test fixture only", ""));
     let report = report_with(vec![f], vec!["SEC-NO-HARDCODED-SECRETS-1"]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),

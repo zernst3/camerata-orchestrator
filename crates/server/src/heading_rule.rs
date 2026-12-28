@@ -64,6 +64,11 @@ pub(crate) fn common_words(a: &str, b: &str) -> usize {
     words(a).intersection(&words(b)).count()
 }
 
+/// The words of a title that say what it is about, each in the form its spellings share.
+pub(crate) fn title_words(title: &str) -> BTreeSet<String> {
+    words(title)
+}
+
 /// How many words `text` shares with the title and the id of a rule.
 pub(crate) fn shared_words(text: &str, rule_id: &str, rule_title: &str) -> usize {
     let mut rule = words(rule_title);

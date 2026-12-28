@@ -117,7 +117,8 @@ pub(crate) fn matrix_bucket(
         // WHETHER to fix; confirming records only that the finding is REAL, which is what the
         // quadrant already assumed. Giving it its own cell would be the UI inventing a
         // scheduling decision the auditor never made.
-        Disposition::Confirmed | Disposition::Unresolved => {
+        // `AwaitsClient` neither: only the client can accept the risk, and has not yet.
+        Disposition::Confirmed | Disposition::Unresolved | Disposition::AwaitsClient => {
             if severity == "critical" {
                 return "do_now";
             }
@@ -255,7 +256,7 @@ pub(crate) fn effective_bucket_with(
     // yet) out of the queue the reviewer reads first, which is the completeness failure this
     // product exists to avoid: noise is handled by merge/re-rank/re-badge/route, never by pushing a
     // real action item out of sight over a field the ESTIMATOR failed to supply. The row therefore
-    // keeps its action bucket and renders an honest "not estimated this run" instead; the
+    // keeps its action bucket and renders an honest "not yet estimated" instead; the
     // corpus-load test (`every_deterministic_rule_option_with_remediation_has_an_authored_effort_band`)
     // is where missing bands get driven to zero, at BUILD time, where nothing is hidden from anyone.
     bucket
@@ -803,6 +804,7 @@ pub(crate) fn finding_ref(
         bucket: bucket.to_string(),
         precondition_count: finding_precondition_count(f),
         confidence_rank: finding_confidence_rank(f),
+        urgency: super::urgency::Urgency::of(f, severity),
         root_cause_keys: crate::ai_audit::root_cause_credential_identities(f)
             .into_iter()
             .collect(),
@@ -1227,7 +1229,7 @@ pub(crate) fn ai_tier_note_for(
 ///    `Finding` with no per-finding default (the architectural/RLS-replay checkers —
 ///    `onboard::architectural::arch_violation_to_finding` sets `effort: None` unconditionally).
 ///    This is the fix for a PROVEN critical (an unprotected table, a definer function with no
-///    pinned search_path) rendering "not estimated this run" forever just because its detector
+///    pinned search_path) rendering "not yet estimated" forever just because its detector
 ///    never set one: the rule itself already carries a defensible default.
 /// 3. `None` — genuinely no estimate available from either source. The caller's existing
 ///    "not yet estimated" render (`effort_hours_bounds`) and the run-wide `FailedPass{pass:
@@ -1246,6 +1248,9 @@ pub(crate) fn resolve_effort(
             .and_then(|opt| opt.effort.clone())
     })
 }
+
+/// What every surface says of a change with no estimate.
+pub(crate) const NOT_ESTIMATED: &str = "not yet estimated";
 
 /// Item 7's effort -> rough-hour mapping (a judgment call, documented here rather than buried
 /// in a magic number): the calibration pass's three qualitative tiers translate to rough,
@@ -1266,7 +1271,7 @@ pub(crate) fn effort_hours_bounds(effort: Option<&str>) -> (Option<(u32, u32)>, 
             Some((24, 40)),
             "3 to 5 days (about 24 to 40 hours)".to_string(),
         ),
-        _ => (None, "not yet estimated".to_string()),
+        _ => (None, NOT_ESTIMATED.to_string()),
     }
 }
 

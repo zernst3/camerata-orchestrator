@@ -42,8 +42,10 @@ pub struct EscalatedSiteJson {
     /// parses nothing itself. Not serialized: [`render_data_json`] hands it to the template.
     #[serde(skip)]
     pub what_to_do_segments: Vec<fix_text::Seg>,
-    /// The Fix's effort band, in words; empty when it is not estimated.
+    /// The Fix's size (`low`, `medium` or `high`); empty when it is not estimated.
     pub effort: String,
+    /// The estimate of the Fix, as every surface prints it, under its name.
+    pub estimate_line: String,
 }
 
 /// The escalations section: the sentence the ledger states and the sites above the line.
@@ -72,6 +74,18 @@ pub const PDF_MAX_TASK_LINES: usize = 150;
 pub const PDF_MAX_HEALTHY_RULES: usize = 25;
 /// The most skipped files the PDF names; the Not checked sheet holds the rest.
 pub const PDF_MAX_SKIPPED_FILES: usize = 10;
+/// The endings of pictures and fonts. The PDF counts such a file among the skipped ones and doesn't
+/// name it: it holds no code. The Not checked sheet names it.
+const PICTURES_AND_FONTS: &[&str] = &[
+    "avif", "bmp", "eot", "gif", "heic", "icns", "ico", "jpeg", "jpg", "otf", "png", "psd", "svg",
+    "tif", "tiff", "ttf", "webp", "woff", "woff2",
+];
+
+/// Whether `path` is a picture or a font, by its ending.
+pub(crate) fn is_picture_or_font(path: &str) -> bool {
+    let ending = path.rsplit('/').next().and_then(|f| f.rsplit_once('.'));
+    ending.is_some_and(|(_, e)| PICTURES_AND_FONTS.contains(&e.to_ascii_lowercase().as_str()))
+}
 /// The most "not run" notes the PDF prints in the summary and in the methodology.
 pub const PDF_MAX_FAILED_PASS_NOTES: usize = 5;
 /// The most dependency advisories the PDF names; the Dependencies sheet holds the rest.
@@ -670,6 +684,8 @@ pub(crate) fn marking_date(provenance: &crate::onboard::ScanProvenance) -> Strin
         .to_string()
 }
 
+use camerata_api_types::package_paths::{who_may_see_it, WHOEVER_IT_WAS_MADE_FOR};
+
 /// THE producer of the confidentiality marking, shared by the PDF data ([`build_report_json`])
 /// and the workbook (`xlsx_export::build_workbook`), so the PDF footer and the sheet footers
 /// print the same line. A blank client name (reachable only when a caller bypasses
@@ -686,18 +702,25 @@ pub fn confidentiality_marking(
         return ConfidentialityJson {
             line: format!("Confidential, prepared on {date}"),
             handling_note: format!(
-                "This report is confidential. Please do not forward it without the written \
-                 consent of {consent_from}."
+                "This report is confidential. {} {}",
+                who_may_see_it(WHOEVER_IT_WAS_MADE_FOR),
+                anybody_else(&consent_from),
             ),
         };
     }
     ConfidentialityJson {
         line: marking_line(&client, &date),
         handling_note: format!(
-            "This report is confidential and was prepared for {client} only. Please do not \
-             forward it outside {client} without the written consent of {consent_from}."
+            "This report is confidential and was prepared for {client}. {} {}",
+            who_may_see_it(&client),
+            anybody_else(&consent_from),
         ),
     }
+}
+
+/// Whose consent it takes to show the report to anybody [`who_may_see_it`] doesn't name.
+fn anybody_else(consent_from: &str) -> String {
+    format!("Showing it to anybody else needs the written consent of {consent_from}.")
 }
 
 /// The disclaimer for a project of several repos: the same paragraph, speaking of the

@@ -1460,7 +1460,10 @@ fn instantiate_remediation_never_emits_a_raw_token_for_an_unknown_placeholder() 
         !text.contains('<') && !text.contains('>'),
         "raw token escaped: {text:?}"
     );
-    assert_eq!(text, "Check the affected resource before shipping.");
+    assert_eq!(
+        text,
+        "Check the affected some totally unmapped token before shipping."
+    );
 }
 
 // ── C4-R3 defect 4: a literal angle-bracketed EXAMPLE in authored prose is not a token ──
