@@ -6,7 +6,7 @@
 //!
 //! No model is called: the chat and the mockup get a recorded reply (`AppServer::reply_to`).
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -70,7 +70,7 @@ fn a_page() -> (String, mpsc::Receiver<String>) {
             let Ok(mut stream) = stream else { continue };
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
             let mut head = [0u8; 2048];
-            let n = stream.read(&mut head).unwrap_or(0);
+            let n = crate::app_server::read_some(&mut stream, &mut head);
             let text = String::from_utf8_lossy(&head[..n]).into_owned();
             let _ = stream.write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 14\r\n\

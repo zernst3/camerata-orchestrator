@@ -217,7 +217,7 @@ impl Refusals {
                         let Ok(mut stream) = stream else { continue };
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         let mut head = [0u8; 512];
-                        let n = stream.read(&mut head).unwrap_or(0);
+                        let n = read_some(&mut stream, &mut head);
                         let first = String::from_utf8_lossy(&head[..n])
                             .lines()
                             .next()
@@ -246,6 +246,17 @@ impl Refusals {
     /// The first line of every connection refused from `from` on.
     pub fn since(&self, from: usize) -> Vec<String> {
         self.lock().iter().skip(from).cloned().collect()
+    }
+}
+
+/// The first bytes `stream` has, or none within its time limit. A read cut short by a signal of the
+/// program is asked again (see `common/chrome_process.rs` for when that happens).
+pub(crate) fn read_some(stream: &mut std::net::TcpStream, into: &mut [u8]) -> usize {
+    loop {
+        match stream.read(into) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            read => return read.unwrap_or(0),
+        }
     }
 }
 
