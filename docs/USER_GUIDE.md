@@ -2924,8 +2924,13 @@ the panel:
   to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
   names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
-Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
-pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
+While the pre-flight is worked out the panel says "Working out the pre-flight... Start is off until it
+is ready." Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) makes
+the pre-flight an old one. The panel stays and says so ("The spend limit changed. Work out the
+pre-flight again before you start."), and **Start inspection** is off, so the inspection sent is always
+the one the pre-flight was shown for. Press **Work out the pre-flight again** in the panel: it takes the
+choices and the ticked rules as they are then. The earlier figures stay readable under "What follows is
+from before the change."
 **Back** closes it without sending anything. The server makes the two spend checks again when a start
 reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
 refused the same way. It has no check of its own for the Anthropic API key: on the API backend with

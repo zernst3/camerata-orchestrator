@@ -127,9 +127,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
     let audit_deep = choices.deep;
     // The pre-flight of the inspection the operator asked for, and that inspection, held until
-    // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
+    // Start in the pre-flight panel sends it (#564). A change to the run's choices takes that
+    // inspection away, so an old plan can't be started, also one that is still being worked out; the
+    // panel stays and offers to work the plan out again.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
+    let mut plan_is_old = move |what: ChangedChoice| {
+        pending_start.set(None);
+        let state = preflight.peek().clone();
+        if let Some(state) = state {
+            preflight.set(Some(state.after_change(what)));
+        }
+    };
+    let mut ask_again = use_signal(|| 0_u32);
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
     let checks = choices.checks;
@@ -2028,6 +2038,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
+                        ask_again,
                         auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
@@ -2142,34 +2153,29 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     checks: checks,
                     on_checks: move |c| {
                         run_choices.change(|r| r.checks = c);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     run_mode: audit_mode.clone(),
                     recommended_mode: recommended_mode.clone(),
                     on_run_mode: move |m: String| {
                         run_choices.change(|r| r.mode = Some(m));
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     full_ticked: audit_full_scan,
                     on_full: move |v| {
                         run_choices.change(|r| r.full = v);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     spend_limit: audit_spend_limit.clone(),
                     on_spend_limit: move |v: String| {
                         run_choices.change(|r| r.spend_limit = v);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::SpendLimit);
                     },
                     deep_available: feature_flags.soc2 && checks.uses_a_model(),
                     deep: audit_deep,
                     on_deep: move |v| {
                         run_choices.change(|r| r.deep = v);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     busy: is_running(),
                 }
@@ -2181,6 +2187,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             preflight.set(None);
                             pending_start.set(None);
                         },
+                        on_again: move |()| ask_again += 1,
                         on_start: move |()| {
                             if is_running() {
                                 return;

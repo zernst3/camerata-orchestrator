@@ -11313,8 +11313,10 @@ the plan loads and when `start_refusal` or `missing_credential` is set. A missin
 sentence and a **Go to the Anthropic API key** button, which sets `credentials::CredentialFocus` and
 opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
 focus once drawn. The Anthropic API Key row is in the always-shown credential list
-(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
-shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
+(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice takes the held start away (`pending_start`), so neither the
+plan on screen nor one still being worked out can be started, and puts the panel in
+`PreflightState::Changed`: what changed, the earlier figures and **Work out the pre-flight again**, which
+asks the Start panel (`ask_again`) for the same as a press on Inspect. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
 check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
 backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
 the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review

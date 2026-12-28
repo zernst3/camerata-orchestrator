@@ -8,6 +8,10 @@
 //! while the plan is loading and when the server says Start would refuse (a client inspection
 //! with no spend limit, or a limit under the projection). The server refuses those starts itself;
 //! this panel only says so first.
+//!
+//! A plan is for the choices it was made with. When one of them changes, the panel stays, says what
+//! changed and offers one button that works the plan out again ([`PreflightState::Changed`]). The
+//! figures of the old plan stay readable; Start is off until the new one is there.
 
 use super::*;
 use camerata_ui_core::scan::inspection_run::{EstimateKind, RunFigure};
@@ -26,6 +30,39 @@ pub(in crate::cockpit) const PREFLIGHT_KEY_LINK_ID: &str = "preflight-key-link";
 pub(in crate::cockpit) const CTRL_PREFLIGHT_KEY_LINK: &str = "preflight-key-link";
 /// The html id of the sentence that names the missing key.
 pub(in crate::cockpit) const PREFLIGHT_KEY_MISSING_ID: &str = "preflight-key-missing";
+
+/// The html id of the button that works the pre-flight out again after a change, and its
+/// `data-control` mark.
+pub(in crate::cockpit) const PREFLIGHT_AGAIN_ID: &str = "preflight-again";
+pub(in crate::cockpit) const CTRL_PREFLIGHT_AGAIN: &str = "preflight-again";
+/// The html ids of the sentences that say why Start is off: the plan is being worked out, or
+/// something it was made with changed.
+pub(in crate::cockpit) const PREFLIGHT_LOADING_ID: &str = "preflight-loading";
+pub(in crate::cockpit) const PREFLIGHT_CHANGED_ID: &str = "preflight-changed";
+
+/// What the panel says while the plan is worked out, in its text and on the Start that is off.
+const LOADING_LINE: &str = "Working out the pre-flight\u{2026} Start is off until it is ready.";
+
+/// What changed after a pre-flight was asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::cockpit) enum ChangedChoice {
+    SpendLimit,
+    /// Another choice of the run (the checks, the mode, Full inspection, Deep), or more than one.
+    Other,
+}
+
+impl ChangedChoice {
+    fn line(self) -> &'static str {
+        match self {
+            Self::SpendLimit => {
+                "The spend limit changed. Work out the pre-flight again before you start."
+            }
+            Self::Other => {
+                "The choices for this run changed. Work out the pre-flight again before you start."
+            }
+        }
+    }
+}
 
 /// The inspection the operator asked for, held while its pre-flight is on screen.
 #[derive(Clone, PartialEq)]
@@ -145,15 +182,43 @@ pub(in crate::cockpit) enum PreflightState {
         message: String,
         rule_file: Option<RuleFileProblemView>,
     },
+    /// Something the plan was made with changed: what, and the state before it, whose figures stay
+    /// readable (`None` while the plan was still being worked out). Never startable.
+    Changed {
+        what: ChangedChoice,
+        before: Option<Box<PreflightState>>,
+    },
 }
 
 impl PreflightState {
-    /// Whether Start may be pressed: not while loading, and not when the server says it would
-    /// refuse. A plan that could not be made leaves Start on: the start makes its own checks and
+    /// This state after `what` changed.
+    pub(in crate::cockpit) fn after_change(self, what: ChangedChoice) -> Self {
+        match self {
+            Self::Changed {
+                what: first,
+                before,
+            } => Self::Changed {
+                what: if first == what {
+                    what
+                } else {
+                    ChangedChoice::Other
+                },
+                before,
+            },
+            Self::Loading => Self::Changed { what, before: None },
+            other => Self::Changed {
+                what,
+                before: Some(Box::new(other)),
+            },
+        }
+    }
+
+    /// Whether Start may be pressed: not while loading, not after a change and not when the server
+    /// says it would refuse. A plan that could not be made leaves Start on: the start makes its own checks and
     /// says why it does not start.
     pub(in crate::cockpit) fn start_allowed(&self) -> bool {
         match self {
-            Self::Loading => false,
+            Self::Loading | Self::Changed { .. } => false,
             Self::Ready {
                 start_refusal,
                 missing_credential,
@@ -236,7 +301,8 @@ const PREFLIGHT_BUSY_ID: &str = "preflight-busy";
 /// What the panel says beside a Start that is off because of [`PreflightPanel`]'s `busy`.
 const BUSY_NOTE: &str = "An inspection of this project is running. Start is off until it ends.";
 
-/// The panel. `on_start` sends the inspection; `on_back` closes the panel without sending it.
+/// The panel. `on_start` sends the inspection; `on_back` closes the panel without sending it;
+/// `on_again` works the plan out again for the choices as they are now.
 /// `busy`: an inspection of the project runs or is being started, so Start is off.
 #[component]
 pub(in crate::cockpit) fn PreflightPanel(
@@ -244,6 +310,7 @@ pub(in crate::cockpit) fn PreflightPanel(
     #[props(default)] busy: bool,
     on_start: EventHandler<()>,
     on_back: EventHandler<()>,
+    #[props(default)] on_again: EventHandler<()>,
 ) -> Element {
     let allowed = state.start_allowed() && !busy;
     let nav = try_consume_context::<Signal<CockpitView>>();
@@ -262,30 +329,56 @@ pub(in crate::cockpit) fn PreflightPanel(
         } => Some(m.message.clone()),
         _ => None,
     };
+    // Why Start is off for the plan itself: the id of the sentence on screen, and its words.
+    let waits = match &state {
+        PreflightState::Loading => Some((PREFLIGHT_LOADING_ID, LOADING_LINE)),
+        PreflightState::Changed { what, .. } => Some((PREFLIGHT_CHANGED_ID, what.line())),
+        _ => None,
+    };
+    let (changed, shown) = match &state {
+        PreflightState::Changed { what, before } => (Some(*what), before.as_deref()),
+        now => (None, Some(now)),
+    };
     rsx! {
         div { id: "{PREFLIGHT_ID}", class: "preflight-panel",
             p { class: "scan-section-h", "Pre-flight" }
             p { class: "scan-section-sub",
                 "What this inspection would read and cost, worked out before anything is sent to a model. The same figures as the command line's plan."
             }
-            match &state {
-                PreflightState::Loading => rsx! {
-                    p { class: "preflight-loading", "Working out the pre-flight\u{2026}" }
+            if let Some(what) = changed {
+                p { id: PREFLIGHT_CHANGED_ID, class: "preflight-refusal", role: "alert", "{what.line()}" }
+                button {
+                    id: PREFLIGHT_AGAIN_ID,
+                    class: "btn-secondary",
+                    "data-control": CTRL_PREFLIGHT_AGAIN,
+                    disabled: busy,
+                    onclick: move |_| on_again.call(()),
+                    "Work out the pre-flight again"
+                }
+                if shown.is_some() {
+                    p { class: "preflight-note", "What follows is from before the change." }
+                }
+            }
+            match shown {
+                // Nothing was worked out before the change.
+                None | Some(PreflightState::Changed { .. }) => rsx! {},
+                Some(PreflightState::Loading) => rsx! {
+                    p { id: PREFLIGHT_LOADING_ID, class: "preflight-loading", role: "status", "{LOADING_LINE}" }
                 },
-                PreflightState::Failed(why) => {
+                Some(PreflightState::Failed(why)) => {
                     let line = failed_line(why);
                     rsx! {
                         p { class: "preflight-failed", role: "alert", "{line}" }
                     }
                 }
-                PreflightState::Refused { message, rule_file } => rsx! {
+                Some(PreflightState::Refused { message, rule_file }) => rsx! {
                     RuleLibraryRefusalNote {
                         id: PREFLIGHT_REFUSAL_ID,
                         message: message.clone(),
                         rule_file: rule_file.clone(),
                     }
                 },
-                PreflightState::Ready { plan, start_refusal, missing_credential } => rsx! {
+                Some(PreflightState::Ready { plan, start_refusal, missing_credential }) => rsx! {
                     ul { class: "preflight-figures",
                         li { "Lines: {count(plan.total_lines)}" }
                         li { "Files admitted: {count(plan.total_files)}" }
@@ -392,10 +485,16 @@ pub(in crate::cockpit) fn PreflightPanel(
                         refusal_text_id
                     } else if key_text.is_some() {
                         PREFLIGHT_KEY_MISSING_ID.to_string()
+                    } else if let Some((id, _)) = waits {
+                        id.to_string()
                     } else if busy {
                         PREFLIGHT_BUSY_ID.to_string()
                     },
-                    title: refusal_text.clone().or(key_text).unwrap_or_default(),
+                    title: refusal_text
+                        .clone()
+                        .or(key_text)
+                        .or(waits.map(|(_, why)| why.to_string()))
+                        .unwrap_or_default(),
                     onclick: move |_| {
                         if allowed {
                             on_start.call(());

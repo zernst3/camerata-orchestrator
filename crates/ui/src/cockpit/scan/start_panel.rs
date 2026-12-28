@@ -31,6 +31,10 @@ pub(in crate::cockpit) fn StartPanel(
     repo_selection: Signal<std::collections::HashMap<String, Vec<String>>>,
     findings: Vec<FindingView>,
     on_audit: EventHandler<Vec<SelectedAuditRule>>,
+    /// Counted up by another part of the screen (the pre-flight's "Work out the pre-flight again") to
+    /// ask for the same as a press on Inspect, with the rules as they are ticked then.
+    #[props(default)]
+    ask_again: Option<Signal<u32>>,
     auditing: bool,
     /// Set when an audited repo's source was deleted from this machine: audit, apply and
     /// open-PR then need source that is not there, so they are disabled (the notice carries the
@@ -193,6 +197,84 @@ pub(in crate::cockpit) fn StartPanel(
     let view_repo_audit = view_repo.clone();
     let rules_audit = rules.clone();
 
+    let inspect = use_callback(move |()| {
+        // Build the audit request from EVERY repo's saved selection, so one scan
+        // covers all repos, each against its own chosen rules.
+        // Resolve a rule's adopted directive for a SPECIFIC repo (choices are per-repo).
+        let resolve_directive = |repo: &str, r: &ProposedRuleView| -> String {
+            if r.options.is_empty() {
+                r.title.clone()
+            } else {
+                let oid = chosen
+                    .read()
+                    .get(&chosen_key(repo, &r.id))
+                    .cloned()
+                    .or_else(|| r.default_option.clone());
+                oid.and_then(|o| {
+                    r.options
+                        .iter()
+                        .find(|x| x.id == o)
+                        .map(|x| x.directive.clone())
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| r.title.clone())
+            }
+        };
+        let live_ids = ticks_in_view(&view_repo_audit, &rules_audit);
+        let chosen_rules: Vec<SelectedAuditRule> = if view_repo_audit.is_empty() {
+            // Single-repo / non-split: audit the ticked rules, each carrying
+            // the rule's own repo binding (a rule bound to every repo = project-level).
+            live_ids
+                .iter()
+                .filter_map(|id| all_by_id_audit.get(id))
+                .map(|r| {
+                    let repo = r.repos.first().cloned().unwrap_or_default();
+                    SelectedAuditRule {
+                        id: r.id.clone(),
+                        directive: resolve_directive(&repo, r),
+                        repos: r.repos.clone(),
+                    }
+                })
+                .collect()
+        } else {
+            // Per-repo: each (repo, selected rule) becomes one entry scoped to that
+            // repo, with THAT repo's chosen directive. The backend audits each repo
+            // against only the rules bound to it.
+            let mut map = repo_selection.peek().clone();
+            map.insert(view_repo_audit.clone(), live_ids);
+            let mut out = Vec::new();
+            for (repo, ids) in &map {
+                for id in ids {
+                    if let Some(r) = all_by_id_audit.get(id) {
+                        out.push(SelectedAuditRule {
+                            id: r.id.clone(),
+                            directive: resolve_directive(repo, r),
+                            repos: vec![repo.clone()],
+                        });
+                    }
+                }
+            }
+            out
+        };
+        if chosen_rules.is_empty() {
+            crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Warning,
+                "Select at least one rule (tick its checkbox) to inspect against.",
+            );
+            return;
+        }
+        on_audit.call(chosen_rules);
+    });
+    let mut answered = use_signal(|| ask_again.map_or(0, |a| *a.peek()));
+    use_effect(move || {
+        let asked = ask_again.map_or(0, |a| a());
+        if asked != *answered.peek() {
+            answered.set(asked);
+            inspect.call(());
+        }
+    });
+
     // The hint on the Start and Add rules buttons, from the list the rules table shows above.
     let unresolved_selected = {
         let map = repo_selection.read();
@@ -234,50 +316,7 @@ pub(in crate::cockpit) fn StartPanel(
                     || scan_block.is_some()
                     || over_limit.as_ref().is_some_and(|b| b.blocks()),
                 title: unresolved_hint.clone(),
-                onclick: move |_| {
-                    // Build the audit request from EVERY repo's saved selection, so one scan
-                    // covers all repos, each against its own chosen rules.
-                    // Resolve a rule's adopted directive for a SPECIFIC repo (choices are per-repo).
-                    let resolve_directive = |repo: &str, r: &ProposedRuleView| -> String {
-                        if r.options.is_empty() {
-                            r.title.clone()
-                        } else {
-                            let oid = chosen.read().get(&chosen_key(repo, &r.id)).cloned().or_else(|| r.default_option.clone());
-                            oid.and_then(|o| r.options.iter().find(|x| x.id == o).map(|x| x.directive.clone()))
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or_else(|| r.title.clone())
-                        }
-                    };
-                    let live_ids = ticks_in_view(&view_repo_audit, &rules_audit);
-                    let chosen_rules: Vec<SelectedAuditRule> = if view_repo_audit.is_empty() {
-                        // Single-repo / non-split: audit the ticked rules, each carrying
-                        // the rule's own repo binding (a rule bound to every repo = project-level).
-                        live_ids.iter().filter_map(|id| all_by_id_audit.get(id)).map(|r| {
-                            let repo = r.repos.first().cloned().unwrap_or_default();
-                            SelectedAuditRule { id: r.id.clone(), directive: resolve_directive(&repo, r), repos: r.repos.clone() }
-                        }).collect()
-                    } else {
-                        // Per-repo: each (repo, selected rule) becomes one entry scoped to that
-                        // repo, with THAT repo's chosen directive. The backend audits each repo
-                        // against only the rules bound to it.
-                        let mut map = repo_selection.peek().clone();
-                        map.insert(view_repo_audit.clone(), live_ids);
-                        let mut out = Vec::new();
-                        for (repo, ids) in &map {
-                            for id in ids {
-                                if let Some(r) = all_by_id_audit.get(id) {
-                                    out.push(SelectedAuditRule { id: r.id.clone(), directive: resolve_directive(repo, r), repos: vec![repo.clone()] });
-                                }
-                            }
-                        }
-                        out
-                    };
-                    if chosen_rules.is_empty() {
-                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, "Select at least one rule (tick its checkbox) to inspect against.");
-                        return;
-                    }
-                    on_audit.call(chosen_rules);
-                },
+                onclick: move |_| inspect.call(()),
                 if auditing {
                     span { class: "spinner" }
                     "Inspecting\u{2026}"

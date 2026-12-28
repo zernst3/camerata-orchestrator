@@ -198,3 +198,64 @@ fn a_key_pressed_before_the_press_on_inspect_still_reaches_the_field() {
     assert_eq!(shown, "70");
     stack.assert_no_model_calls();
 }
+
+/// The panel's own words after a changed limit, and its one way on.
+const LIMIT_CHANGED: &str =
+    "The spend limit changed. Work out the pre-flight again before you start.";
+
+/// An operator changed the limit and the pre-flight was gone, Start with it. The panel stays, says
+/// so and works the pre-flight out again from there. A pre-flight with the old limit can't be
+/// started, neither the one on screen nor one that is still under way.
+#[test]
+fn a_changed_limit_is_worked_out_again_from_the_preflight() {
+    const AGAIN: &str = "#preflight-again";
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    stack.enter(FIELD, "0.01");
+    stack.press_inspect();
+    stack.wait_text(
+        "#inspection-preflight .preflight-refusal",
+        "The limit is $0.01",
+    );
+
+    stack.enter(FIELD, "900");
+    stack.wait_text("#preflight-changed", LIMIT_CHANGED);
+    assert!(!stack.start_is_on(), "the old plan can't be started");
+    assert!(
+        stack.js_bool("T.has('#inspection-preflight', 'What follows is from before the change.')"),
+        "{}",
+        stack.page_text()
+    );
+
+    // While it is worked out, Start says why it is off, and a change makes that plan an old one too.
+    let held = stack.app_server().screen.plan_gate.hold();
+    stack.click(AGAIN, "Work out the pre-flight again");
+    stack.wait_text("#preflight-loading", "Start is off until it is ready.");
+    assert_eq!(
+        stack.js_string(
+            "document.getElementById('preflight-start').getAttribute('aria-describedby')"
+        ),
+        "preflight-loading"
+    );
+    stack.enter(FIELD, "800");
+    stack.wait_text("#preflight-changed", LIMIT_CHANGED);
+    drop(held);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(!stack.start_is_on(), "a late plan can't be started");
+    assert!(stack.js_bool("T.has('#preflight-changed', '')"));
+
+    stack.click(AGAIN, "Work out the pre-flight again");
+    stack.wait_for_start_on();
+    let lines = stack.preflight_figures();
+    assert!(
+        lines.iter().any(|l| l == "Spend limit: $800.00"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        stack.app_server().screen.limits_sent_to(PLAN),
+        [Some(0.01), Some(900.0), Some(800.0)]
+    );
+    assert!(stack.app_server().screen.limits_sent_to(START).is_empty());
+    stack.assert_no_model_calls();
+}
