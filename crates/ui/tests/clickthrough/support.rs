@@ -78,6 +78,10 @@ fn workspace_root() -> PathBuf {
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long a test waits for a whole inspection to end. The server looks for its batches every 10
+/// seconds and a run needs two or three looks, so on a busy machine [`PATIENCE`] is too short.
+pub(crate) const RUN_PATIENCE: Duration = Duration::from_secs(180);
+
 /// How long Chrome may leave one evaluation without an answer. A page that is busy answers in
 /// seconds; one that is gone never does, and its call would wait for as long as Chrome serves the
 /// run ([`SharedChrome::start`]).
@@ -2471,10 +2475,11 @@ impl Stack {
     #[allow(dead_code)]
     pub fn start_and_finish(&self) {
         self.click("#preflight-start", "Start inspection");
-        self.wait_for(
+        self.wait_for_within(
             "the run's actual cost on the results",
             "[...document.querySelectorAll('.audit-cost-label')].some(e => \
              e.textContent.trim() === 'Actual cost')",
+            RUN_PATIENCE,
         );
     }
 

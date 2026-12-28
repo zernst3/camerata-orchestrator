@@ -113,10 +113,11 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
     // The run ends on its results, with the actual cost the run's own meter recorded. The
     // estimate before the run uses the same value class, so the wait reads the label: the
     // estimate is on screen from the start and would not wait for the run at all.
-    stack.wait_for(
+    stack.wait_for_within(
         "the run's actual cost on the results",
         "[...document.querySelectorAll('.audit-cost-label')].some(e => \
          e.textContent.trim() === 'Actual cost')",
+        support::RUN_PATIENCE,
     );
     // The harness returns an object read by reference as null, so the notes come back as text.
     let shown: Value = serde_json::from_str(&stack.js_string("JSON.stringify(window.__liveView)"))
@@ -286,10 +287,11 @@ fn a_rate_limit_wait_shows_as_a_wait_with_its_retry_time_and_goes_when_the_retry
         "window.__waitView.goneWhileRunning === true",
     );
     drop(held);
-    stack.wait_for(
+    stack.wait_for_within(
         "the run's actual cost on the results",
         "[...document.querySelectorAll('.audit-cost-label')].some(e => \
          e.textContent.trim() === 'Actual cost')",
+        support::RUN_PATIENCE,
     );
 
     let shown: Value = serde_json::from_str(&stack.js_string("JSON.stringify(window.__waitView)"))
