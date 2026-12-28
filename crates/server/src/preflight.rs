@@ -624,8 +624,17 @@ pub fn agent_finder_pieces(
     facts: &RepoScanFacts,
     force_pieces: Option<usize>,
 ) -> Vec<(crate::ai_audit::agent_finder::Piece, usize)> {
-    let files = crate::onboard::redact::files_for_model(&facts.files);
-    let units = crate::ai_audit::agent_finder::pieces::units_for(&facts.repo, &files);
+    agent_finder_pieces_of(&facts.repo, &facts.files, force_pieces)
+}
+
+/// [`agent_finder_pieces`] over the given files of `repo`.
+pub(crate) fn agent_finder_pieces_of(
+    repo: &str,
+    files: &[(String, String)],
+    force_pieces: Option<usize>,
+) -> Vec<(crate::ai_audit::agent_finder::Piece, usize)> {
+    let files = crate::onboard::redact::files_for_model(files);
+    let units = crate::ai_audit::agent_finder::pieces::units_for(repo, &files);
     let lines: std::collections::HashMap<&str, usize> = files
         .iter()
         // Counted lines, as the per-piece spend ceiling counts them (`run/piece.rs` `lines_of`).

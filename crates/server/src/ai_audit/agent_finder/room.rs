@@ -107,6 +107,16 @@ pub struct BuiltRoom {
     pub not_served: Vec<NotServed>,
 }
 
+/// Which files outside its piece a room serves. None of them is ever owed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Serves {
+    /// The files the piece imports, up to a share of its size: every full inspection.
+    Linked,
+    /// Every file of the repository: a run over chosen files (#264), whose agent has to be able to
+    /// follow a change into the files that did not change.
+    EveryFile,
+}
+
 /// The room. Methods take `&self`; the output files sit behind a lock so a transport can share
 /// the room across turns.
 #[derive(Debug)]
@@ -250,6 +260,16 @@ impl Room {
     /// the rendered checklist text. The files are redacted once more here, so a room built from
     /// raw text still serves no credential value.
     pub fn build(piece: &Piece, repo_files: &[(String, String)], checklist_md: &str) -> BuiltRoom {
+        Self::build_serving(piece, repo_files, checklist_md, Serves::Linked)
+    }
+
+    /// [`Self::build`], with the files outside the piece that the room serves chosen by `serves`.
+    pub fn build_serving(
+        piece: &Piece,
+        repo_files: &[(String, String)],
+        checklist_md: &str,
+        serves: Serves,
+    ) -> BuiltRoom {
         // A repository file named like the room's own files is left out of the room entirely: it
         // is neither served nor listed, so it cannot shadow a room file. A piece file among them
         // stays owed and is reported below.
@@ -353,13 +373,19 @@ impl Room {
         tree_paths.sort_unstable();
         let tree = group_tree(&tree_paths);
 
-        let context_list = if context_idx.is_empty() {
+        // Serving every file, the list still names only the files linked to the piece by an import
+        // in either direction, so the agent knows where to look first.
+        let mut listed = context_idx.clone();
+        if serves == Serves::EveryFile {
+            listed = candidates.union(&importing).copied().collect();
+            listed.sort_by(|&a, &b| repo[a].0.cmp(&repo[b].0));
+            context_idx = (0..repo.len()).filter(|i| !in_piece.contains(i)).collect();
+            context_idx.sort_by(|&a, &b| repo[a].0.cmp(&repo[b].0));
+        }
+        let context_list = if listed.is_empty() {
             "none\n".to_string()
         } else {
-            context_idx
-                .iter()
-                .map(|&j| format!("{}\n", repo[j].0))
-                .collect()
+            listed.iter().map(|&j| format!("{}\n", repo[j].0)).collect()
         };
 
         let mut files: BTreeMap<String, String> = BTreeMap::new();

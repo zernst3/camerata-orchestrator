@@ -6,8 +6,8 @@
 //! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
 //! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates`,
 //! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database`, `compare_messages`,
-//! `compare_settings`, `compare_schedules`, `compare_ai_tools`, `count_stored_data` and
-//! `parked_languages`. Each is switched on by
+//! `compare_settings`, `compare_schedules`, `compare_ai_tools`, `count_stored_data`,
+//! `parked_languages`, `inspect_changed_code` and `inspection_after_fixes`. Each is switched on by
 //! `CAMERATA_FEATURE_<NAME>=true` in the environment and
 //! by nothing else: the config file is read from the folder the app was started in, which can be
 //! an inspected repository, and a repository must never switch a part on. All are off by default but
@@ -167,6 +167,12 @@ pub struct FeatureFlags {
     /// [`Feature::ParkedLanguages`].
     #[serde(default, skip_deserializing)]
     pub parked_languages: bool,
+    /// [`Feature::InspectChangedCode`].
+    #[serde(default, skip_deserializing)]
+    pub inspect_changed_code: bool,
+    /// [`Feature::InspectionAfterFixes`].
+    #[serde(default, skip_deserializing)]
+    pub inspection_after_fixes: bool,
     /// The languages switched on one by one, by their rule library folder, while
     /// `parked_languages` is off.
     #[serde(default, skip_deserializing)]
@@ -198,6 +204,8 @@ impl Default for FeatureFlags {
             compare_ai_tools: false,
             count_stored_data: false,
             parked_languages: false,
+            inspect_changed_code: false,
+            inspection_after_fixes: false,
             rule_languages_on: Vec::new(),
         }
     }
@@ -235,6 +243,8 @@ impl FeatureFlags {
             Feature::CompareAiTools => self.compare_ai_tools,
             Feature::CountStoredData => self.count_stored_data,
             Feature::ParkedLanguages => self.parked_languages,
+            Feature::InspectChangedCode => self.inspect_changed_code,
+            Feature::InspectionAfterFixes => self.inspection_after_fixes,
         }
     }
 
@@ -269,6 +279,8 @@ impl FeatureFlags {
             Feature::CompareAiTools => self.compare_ai_tools = on,
             Feature::CountStoredData => self.count_stored_data = on,
             Feature::ParkedLanguages => self.parked_languages = on,
+            Feature::InspectChangedCode => self.inspect_changed_code = on,
+            Feature::InspectionAfterFixes => self.inspection_after_fixes = on,
         }
     }
 

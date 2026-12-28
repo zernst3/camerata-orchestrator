@@ -128,6 +128,10 @@ pub struct ReportOptions {
     /// it to make the same package twice. Server-populated, never client-supplied.
     #[serde(skip)]
     pub package_made_on: String,
+    /// The delivered inspection this one continues from, as the package names it (#418).
+    /// Server-populated from the inspection's record, never client-supplied (`serde(skip)`).
+    #[serde(skip)]
+    pub earlier: Option<crate::reinspection::earlier::naming::EarlierNamed>,
 }
 
 impl ReportOptions {
@@ -2982,7 +2986,46 @@ async fn run_typst(
     fonts: FontSources,
 ) -> anyhow::Result<(Vec<u8>, String)> {
     let allowed = typst_timeout(pdf_site_count(data_json));
-    run_typst_within(release, data_json, fonts, allowed).await
+    run_typst_within(release, Template::Report, data_json, fonts, allowed).await
+}
+
+/// The PDF of the inspection after the fixes (#394), from the data its own checks passed
+/// ([`crate::reinspection::after_fixes::gate`]). Only the release module can call it, as for
+/// [`compile_pdf_from_data`].
+pub(crate) async fn compile_after_fixes_pdf(
+    release: &ReleaseAssembly,
+    data_json: &str,
+) -> anyhow::Result<Vec<u8>> {
+    let (pdf, warnings) = run_typst_within(
+        release,
+        Template::AfterFixes,
+        data_json,
+        FontSources::BundledFirst,
+        TYPST_TIMEOUT_BASE,
+    )
+    .await?;
+    if !warnings.trim().is_empty() {
+        tracing::warn!(%warnings, "typst reported warnings while compiling the report");
+    }
+    Ok(pdf)
+}
+
+/// Which document Typst lays out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Template {
+    /// The inspection report.
+    Report,
+    /// The one or two pages of the inspection after the fixes.
+    AfterFixes,
+}
+
+impl Template {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Report => include_str!("../templates/audit_report.typ"),
+            Self::AfterFixes => include_str!("../templates/inspection_after_fixes.typ"),
+        }
+    }
 }
 
 /// [`run_typst`] with an explicit time budget. A compile that exceeds it is killed and fails the
@@ -2990,6 +3033,7 @@ async fn run_typst(
 /// Typst is started, so it asks for the release proof too (#281).
 async fn run_typst_within(
     _release: &ReleaseAssembly,
+    template: Template,
     data_json: &str,
     fonts: FontSources,
     allowed: Duration,
@@ -3002,12 +3046,9 @@ async fn run_typst_within(
     tokio::fs::write(&data_path, data_json)
         .await
         .context("could not write data.json")?;
-    tokio::fs::write(
-        &template_path,
-        include_str!("../templates/audit_report.typ"),
-    )
-    .await
-    .context("could not write report.typ")?;
+    tokio::fs::write(&template_path, template.source())
+        .await
+        .context("could not write report.typ")?;
     tokio::fs::create_dir_all(tmp.path().join("fonts"))
         .await
         .context("could not create the fonts dir for the PDF export")?;

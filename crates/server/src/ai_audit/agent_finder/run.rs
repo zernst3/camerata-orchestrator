@@ -15,6 +15,8 @@ mod joints;
 mod piece;
 mod plan;
 mod rating;
+mod scope;
+pub mod scoped;
 mod second_attempt;
 mod statements;
 #[cfg(test)]
@@ -48,6 +50,7 @@ use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
+use scope::OtherAttempt;
 use second_attempt::{After, Discarded, Next};
 use statements::Statements;
 
@@ -137,6 +140,9 @@ pub struct FinderExtras {
     pub rule_index_answers: Option<RuleIndexAnswers>,
     /// The repository's calls and addresses (#1776). `None` when they were not asked for.
     pub app_server: Option<camerata_api_types::app_server::RepoLists>,
+    /// What each part and the joints call used and answered. Empty for a full inspection, which
+    /// reads these from the meter and the ledger; filled for a run over chosen files (#264).
+    pub parts: Vec<scoped::PartRecord>,
 }
 
 /// How a repository's pieces answered their rules with the rule index on (#787): the rate of
@@ -423,6 +429,17 @@ fn store(shared: &Shared<'_>, line: &AbsorbedLine) {
 
 /// Run one unit of work to its report.
 async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport {
+    let earlier = match &work {
+        Work::Fresh(_, earlier) => scope::earlier_attempts(shared.scope, earlier.lines()),
+        Work::Stored(..) => Vec::new(),
+    };
+    let mut report = review(shared, index, work).await;
+    report.other_attempts.splice(0..0, earlier);
+    report
+}
+
+/// [`run_work`] without the attempts of earlier starts in the report.
+async fn review(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport {
     let piece = work.piece().clone();
     let pairs: Vec<(String, String)> = shared
         .files
@@ -438,7 +455,8 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
     )
     .with_rule_index(shared.options.rule_index);
     let left_out = &shared.options.left_out;
-    let built = Room::build(&piece, shared.files, &list.render());
+    let serves = scope::serves(shared);
+    let built = Room::build_serving(&piece, shared.files, &list.render(), serves);
     let not_served = built.not_served;
     // With the rule index on, each rule's text is its own file. The paths come from the
     // checklist (one file per rule, under the rules folder, never the same file twice) and every
@@ -464,7 +482,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 None => tracing::warn!("{note}"),
             }
             let list = list.with_rule_index(false);
-            let room = Room::build(&piece, shared.files, &list.render()).room;
+            let room = Room::build_serving(&piece, shared.files, &list.render(), serves).room;
             (list, room.with_left_out(left_out))
         }
     };
@@ -490,6 +508,8 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 stored.runs,
             );
             report.notes.extend(stored.discarded);
+            let unused = stored.unused.map(OtherAttempt::paid_before);
+            report.other_attempts.extend(unused);
             report.replayed = true;
             report
         }
@@ -555,6 +575,8 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             .await;
             let mut room = room;
             let mut discarded: Option<Discarded> = None;
+            // What the attempt that is not in the report used.
+            let mut unused: Option<OtherAttempt> = None;
             let unusable = |room: &Room, runs: &[AgentRun]| {
                 piece::unusable_output(shared, &piece, room, &not_served, &list, runs)
             };
@@ -601,9 +623,16 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                         });
                         if let Some(after) = after {
                             let first_runs = first_runs.unwrap_or_default();
-                            return first_stands(&first_room, first_runs, &after);
+                            let mut report = first_stands(&first_room, first_runs, &after);
+                            let second = runs.as_deref().unwrap_or_default();
+                            report
+                                .other_attempts
+                                .extend(OtherAttempt::of(shared.scope, second));
+                            return report;
                         }
                     }
+                    let first_runs = first_runs.unwrap_or_default();
+                    unused = OtherAttempt::of(shared.scope, &first_runs);
                     discarded = Some(first);
                 }
                 Next::Stopped(first, refused) if first.may_stand => {
@@ -624,6 +653,10 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                         Vec::new(),
                     );
                     first.add_to(&mut report.failures);
+                    let first_runs = runs.as_deref().unwrap_or_default();
+                    report
+                        .other_attempts
+                        .extend(OtherAttempt::of(shared.scope, first_runs));
                     return report;
                 }
             }
@@ -647,9 +680,11 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     if let Some(d) = &discarded {
                         d.add_to(&mut report.failures);
                     }
+                    report.other_attempts.extend(unused);
                     return report;
                 }
             };
+            report.other_attempts.extend(unused.clone());
             let note = discarded.as_ref().map(|d| d.note(&piece.key));
             report.notes.extend(note.clone());
             if let Some(d) = &discarded {
@@ -667,6 +702,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     runs: report.runs.clone(),
                     problems: Some(report.problems.len()),
                     discarded: note,
+                    unused,
                 }) {
                     store(
                         shared,
@@ -690,7 +726,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                             shared.options,
                             split_key(&piece.key),
                             &usage,
-                            String::from("split"),
+                            scope::cut_text(shared, &report, earlier.split.as_ref(), "split"),
                         ),
                     );
                 }
@@ -707,7 +743,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                             shared.options,
                             refused_key(&piece.key),
                             &usage,
-                            String::from("refused"),
+                            scope::cut_text(shared, &report, earlier.refused.as_ref(), "refused"),
                         ),
                     );
                 }
@@ -1295,7 +1331,7 @@ fn add_sibling(
 }
 
 /// Find the problems of one repository with the agent finder.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub async fn find_repo(
     agent: &dyn PieceAgent,
     repo: &str,
@@ -1305,6 +1341,26 @@ pub async fn find_repo(
     controls: &RunControls,
     options: &FinderOptions,
     meter: Option<&UsageMeter>,
+) -> anyhow::Result<FinderResult> {
+    find_repo_in(
+        agent, repo, files, selected, corpus, controls, options, meter, None,
+    )
+    .await
+}
+
+/// [`find_repo`] over the files `scope` chose, with the rest of the repository served as context
+/// (#264). `None` is a full inspection: every file is owed.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+async fn find_repo_in(
+    agent: &dyn PieceAgent,
+    repo: &str,
+    files: &[(String, String)],
+    selected: &[AuditRule],
+    corpus: &camerata_rules::RuleSet,
+    controls: &RunControls,
+    options: &FinderOptions,
+    meter: Option<&UsageMeter>,
+    scope: Option<&scope::Scope>,
 ) -> anyhow::Result<FinderResult> {
     let _ = controls;
     if files.is_empty() {
@@ -1328,8 +1384,10 @@ pub async fn find_repo(
     let adopted_all: HashSet<String> = selected.iter().map(|r| r.id.to_ascii_uppercase()).collect();
 
     // Plan, then read what an earlier attempt kept.
-    let units = units_for(repo, &model_files);
-    let planned = plan_pieces(&units, &model_files, TARGET_BYTES, options.force_pieces);
+    let owed_files = scope::owed(&model_files, scope);
+    let units = units_for(repo, &owed_files);
+    let mut planned = plan_pieces(&units, &owed_files, TARGET_BYTES, options.force_pieces);
+    scope::mark_keys(&mut planned, scope);
     let stored_lines: HashMap<String, AbsorbedLine> =
         crate::checkpoint::stage_checkpoint(&format!("finder_{repo}"))
             .map(|cp| {
@@ -1386,6 +1444,7 @@ pub async fn find_repo(
         n_pieces: works.len(),
         halves,
         activity: FINDER_ACTIVITY.try_with(Clone::clone).ok(),
+        scope,
     };
 
     if let Some(activity) = &shared.activity {
@@ -1411,7 +1470,10 @@ pub async fn find_repo(
     reports.sort_by_key(|r| r.index);
 
     let mut failed: Vec<FailedPass> = Vec::new();
-    let mut extras = FinderExtras::default();
+    let mut extras = FinderExtras {
+        parts: scope::part_records(&reports, &split_parents, scope),
+        ..FinderExtras::default()
+    };
     for r in &mut reports {
         failed.append(&mut r.failures);
         extras.notes.append(&mut r.notes);
@@ -1421,6 +1483,9 @@ pub async fn find_repo(
     }
     extras.rules_with_problems.sort();
     extras.rules_with_problems.dedup();
+
+    // A lead about a file nobody chose is not the joints call's to answer.
+    let leads_outside = scope::take_leads_outside(&mut reports, scope);
 
     // The joints between the parts, and every lead answered.
     let input = joints::gather(&reports);
@@ -1437,7 +1502,7 @@ pub async fn find_repo(
         if let Some(activity) = &shared.activity {
             activity.planned(1);
         }
-        let key = format!("joints:{}", input.digest());
+        let key = scope::joints_key(&input.digest(), scope);
         let stored = stored_lines
             .get(&key)
             .and_then(|l| serde_json::from_str::<StoredPiece>(&l.text).ok());
@@ -1445,6 +1510,8 @@ pub async fn find_repo(
         // Why the first attempt stands although its output cannot all be read. Its turns are
         // recorded as wasted already.
         let mut after: Option<After> = None;
+        // What the attempt that is not in the report used.
+        let mut unused: Option<OtherAttempt> = None;
         let unusable =
             |runs: &[AgentRun]| joints::unusable_output(&shared, &input, runs, &adopted_all);
         // A stored call that an earlier version took as complete and that has no list of problems
@@ -1461,6 +1528,7 @@ pub async fn find_repo(
         let (runs, replayed) = match stored {
             Some(s) => {
                 extras.notes.extend(s.discarded);
+                unused = s.unused.map(OtherAttempt::paid_before);
                 if let Some(m) = meter {
                     for run in &s.runs {
                         for usage in &run.usage {
@@ -1519,10 +1587,14 @@ pub async fn find_repo(
                                     after =
                                         second_attempt::outcome(&shared, &first, &second, unusable);
                                 }
-                                if after.is_none() {
-                                    runs = second;
+                                let not_used = if after.is_none() {
                                     discarded = Some(first);
-                                }
+                                    std::mem::replace(&mut runs, second)
+                                } else {
+                                    second
+                                };
+                                let not_used = not_used.unwrap_or_default();
+                                unused = OtherAttempt::of(scope, &not_used);
                             }
                             Next::Stopped(first, refused) if first.may_stand => {
                                 after = Some(After::NotStarted(refused.cause));
@@ -1541,6 +1613,8 @@ pub async fn find_repo(
                                 if let Some(last) = failed.last_mut() {
                                     first.add_to(std::slice::from_mut(last));
                                 }
+                                let first_runs = runs.unwrap_or_default();
+                                unused = OtherAttempt::of(scope, &first_runs);
                                 runs = Ok(Vec::new());
                             }
                         }
@@ -1552,6 +1626,7 @@ pub async fn find_repo(
         if let Some(activity) = &shared.activity {
             activity.ended(matches!(&runs, Ok(runs) if runs.is_empty()));
         }
+        scope::record_unused_joints(&mut extras, &key, unused.clone());
         match runs {
             Ok(runs) if runs.is_empty() => {
                 unresolved = joints::unresolved_findings(
@@ -1575,6 +1650,7 @@ pub async fn find_repo(
                 if let Some(after) = &after {
                     after.add_to(&shared, &mut jr.failures);
                 }
+                scope::record_joints(&mut extras, &key, &jr, scope);
                 failed.append(&mut jr.failures);
                 extras.notes.append(&mut jr.notes);
                 joints_findings = std::mem::take(&mut jr.findings);
@@ -1587,6 +1663,7 @@ pub async fn find_repo(
                             runs: jr.runs.clone(),
                             problems: Some(joints_problems.len()),
                             discarded: note,
+                            unused,
                         }) {
                             store(&shared, &checkpoint_line(options, key, &jr.usage, text));
                         }
@@ -1670,13 +1747,14 @@ pub async fn find_repo(
     // The census and the further places quote a client's lines: cut them from a set redacted as
     // a whole even when the operator switched model redaction off (#856 story 3).
     let shown_files = crate::onboard::redact::model_files_for_display(&model_files);
-    let conv = conventions::conventions_from_answers(
+    let conv = conventions::conventions_against(
         repo,
         &alternatives,
         &piece_answers,
         &shown_files,
         &selected,
         corpus,
+        scope::given_standards(scope),
     );
     extras.notes.extend(conv.notes.iter().cloned());
     if let Some(note) = agent.trace_note() {
@@ -1776,6 +1854,12 @@ pub async fn find_repo(
         .count();
     rows.extend(siblings);
     rows.extend(unresolved);
+    rows.extend(joints::unresolved_findings(
+        repo,
+        &leads_outside,
+        &leads_outside.iter().map(|l| l.n).collect::<Vec<_>>(),
+        &model_files,
+    ));
     // A refused problem covers no place: a place of the same problem that does depart keeps its
     // own departure row.
     let (refused_rows, kept) = rows.into_iter().partition::<Vec<_>, _>(|f| {
@@ -1798,7 +1882,7 @@ pub async fn find_repo(
     // floor runs when the rule is armed; the combined set collapses the same place later).
     let planted = crate::onboard::audit_architectural(
         repo,
-        &model_files,
+        &owed_files,
         &HashSet::from([
             camerata_checks::ai_reviewer_injection_checker::RULE_AI_REVIEWER_INSTRUCTIONS,
         ]),
@@ -1969,9 +2053,9 @@ pub async fn find_repo(
     let mut skipped_rules: Vec<(String, String)> = Vec::new();
     {
         let plan =
-            crate::scan_routing::plan_routes(&selected, &model_files, options.applies_to_routing);
+            crate::scan_routing::plan_routes(&selected, &owed_files, options.applies_to_routing);
         let _ =
-            crate::ai_audit::routing::runnable_units(&model_files, &plan, None, &mut skipped_rules);
+            crate::ai_audit::routing::runnable_units(&owed_files, &plan, None, &mut skipped_rules);
     }
     for (stage, new_rows) in [
         ("convention-observed-emission", observed),

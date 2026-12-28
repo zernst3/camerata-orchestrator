@@ -2156,6 +2156,17 @@ pub(crate) async fn run_restart_start(
         )
             .into_response();
     }
+    // A new run would lose the link, and with it what the inspection is for.
+    if record.earlier.is_some() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "this inspection continues from a delivered one, and starting it again \
+                          would lose that link; start it again from the delivered inspection"
+            })),
+        )
+            .into_response();
+    }
     let mut req: AuditReq = match serde_json::from_value(record.args) {
         Ok(r) => r,
         Err(_) => {

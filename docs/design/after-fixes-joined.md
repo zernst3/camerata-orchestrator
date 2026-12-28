@@ -1,0 +1,29 @@
+# The inspection after fixes beside the rescan and the saved runs
+
+Issues #394 and #264. The inspection of changed code (`inspect-changed-code.md`) and the inspection
+after the fixes (`inspection-after-fixes.md`) were built on an older state of the product. This page
+lists what was decided when they met the newer one, where both had changed the rescan, the saved run
+and the result of a part. Both features stay off by default. With both off nothing on this page
+happens.
+
+| Where they meet | What was decided | Why |
+|---|---|---|
+| A rescan and a delivered inspection | A run that is a rescan takes no link to a delivered inspection. | A rescan keeps results of files that it did not read again. Such a result says nothing about the code of today. |
+| A rescan of an inspection that has the link | The rescan does not have it. | Its base is the inspection that it rescans, and the commits in the link would be wrong. |
+| "Run what remains" | The run keeps its link, and so does the inspection that a stop leaves. | The link is saved with the run before the first model call. |
+| "Start again on this build" | Refused for a run that has the link. | The new run would be a normal inspection without a word about it. It has to start from the delivered inspection. |
+| A difference between the app and its server or database | "Gone" at one place gives "not confirmed". The reason is "The problem is between two parts of the app, and only this part was checked." The owner may settle it. | Either end can change without the other. |
+| Such a difference that is still seen | Still open. | One end is enough to show it. |
+| A run over chosen files | It does not compare the app with its server. | The comparison needs the lists of the whole app. Its questions still reach an earlier difference, with the limit above. |
+| The second attempt at a part | A run over chosen files makes it too, for its parts and for the look between them. The attempt that does not count is a conversation of its own in the result: what it opened and what it cost, and no file covered. A resume knows it too. | It was paid for, and the files it opened were seen. |
+| The second attempt at a sheet of questions | There is none. The questions stay open, and a resume asks them again. | An open question is never "gone", so nothing is lost. |
+| A file the reviewer refused | Its earlier attempts are counted once each, also in a run over chosen files. | As in a full inspection. |
+| The day the inspection started | A run over chosen files names the day of the saved run in every brief. A run that is not saved names today, and one whose record cannot be read names none. | As in a full inspection. |
+| Severities that are settled when the app opens | A severity that changes makes a review of the fixes outdated. The owner verifies again. | The review was about another report. |
+
+## For the owner
+
+1. **Should a difference between the app and its server be compared again after the fixes?**
+   Recommendation: later. Until then the owner reads both ends and settles it with a reason.
+2. **Should "Start again on this build" keep the link?** Recommendation: not now. The refusal is safe,
+   and no such run exists before the screens do.

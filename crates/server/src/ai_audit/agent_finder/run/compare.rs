@@ -250,6 +250,7 @@ async fn ask(
         n_pieces: 1,
         halves: HashSet::new(),
         activity: super::FINDER_ACTIVITY.try_with(Clone::clone).ok(),
+        scope: None,
     };
     let mut permit = Some(permit);
     let mut room = room;
@@ -326,6 +327,7 @@ async fn ask(
         runs,
         problems: None,
         discarded: note,
+        unused: None,
     };
     if let (Some(cp), Ok(text)) = (checkpoint, serde_json::to_string(&stored)) {
         if let Err(e) = cp.record_absorbed(&super::checkpoint_line(

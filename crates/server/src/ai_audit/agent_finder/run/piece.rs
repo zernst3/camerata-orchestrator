@@ -41,6 +41,8 @@ pub(super) struct Shared<'a> {
     pub halves: HashSet<String>,
     /// Where each model call shows in Agent activity; `None` shows nothing.
     pub activity: Option<super::FinderActivity>,
+    /// The chosen files, when the run does not owe the whole repository (#264).
+    pub scope: Option<&'a super::scope::Scope>,
 }
 
 impl Shared<'_> {
@@ -121,12 +123,17 @@ pub(crate) struct StoredPiece {
     /// resume says it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discarded: Option<String>,
+    /// What that first attempt used, in a run over chosen files alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unused: Option<super::scope::OtherAttempt>,
 }
 
 /// What one piece produced.
 #[derive(Debug, Default)]
 pub(super) struct PieceReport {
     pub index: usize,
+    /// The conversations about this part that are not in it. Kept in a run over chosen files alone.
+    pub other_attempts: Vec<super::scope::OtherAttempt>,
     pub problems: Vec<Problem>,
     /// One finding for each problem, in the same order (the agent's own rating already applied).
     pub findings: Vec<Finding>,
@@ -1384,10 +1391,7 @@ pub(super) async fn converse(
     if second {
         label.push_str(SECOND_ATTEMPT);
     }
-    let brief = super::super::brief_text::piece_brief(
-        shared.options.app_server_lists,
-        !shared.options.left_out.is_empty(),
-    );
+    let brief = super::scope::piece_brief(shared);
     let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
     let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);

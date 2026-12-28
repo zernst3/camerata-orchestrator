@@ -1300,7 +1300,72 @@ impl AppState {
         // The rules the run kept, copied beside the inspection (#560): an imported run (#562)
         // keeps them the same way as an app scan.
         entry.rule_digest = self.keep_run_rule_snapshot(project_id, report.run_id.as_deref());
+        // The delivered inspection the run continues from (#416), as the run recorded it.
+        entry.earlier = report
+            .run_id
+            .as_deref()
+            .and_then(|run| crate::run_store::read_record(run).ok())
+            .and_then(|record| record.earlier);
         Some(entry)
+    }
+
+    /// The delivered inspection the exported one continues from, as its package names it (#418):
+    /// of the entry `entry_id`, or of the latest without one.
+    fn earlier_named(
+        &self,
+        project_id: &str,
+        entry_id: Option<&str>,
+    ) -> Option<crate::reinspection::earlier::naming::EarlierNamed> {
+        self.inspections.read(project_id, |entries| {
+            let entry = match entry_id {
+                Some(id) => entries.iter().find(|e| e.id == id),
+                None => entries.last(),
+            };
+            entry
+                .and_then(|e| e.earlier.as_ref())
+                .map(crate::reinspection::earlier::naming::EarlierNamed::of)
+        })
+    }
+
+    /// Freeze the rows of a client package that was just released (#417), while the inspection
+    /// after the fixes is switched on. A failure never blocks the export: the inspection then
+    /// can't be continued from until its package is exported again, and the refusal says so.
+    fn keep_delivered_rows(
+        &self,
+        project_id: &str,
+        released: &crate::release_gate::ReleasedZip,
+        package: &crate::inspections::PackageRecord,
+        reviewed: &crate::report_export::ReviewedReport,
+    ) {
+        if !self
+            .feature_flags
+            .is_on(crate::feature_flags::Feature::InspectionAfterFixes)
+        {
+            return;
+        }
+        let kept = crate::reinspection::delivered::freeze(released, package, reviewed)
+            .map_err(|e| e.to_string())
+            .and_then(|rows| {
+                self.inspections
+                    .keep_delivered(project_id, rows)
+                    .map_err(|e| e.to_string())
+            });
+        match kept {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    project = project_id,
+                    "no inspection holds the package that was released, so its rows were not kept"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    project = project_id,
+                    error = %e,
+                    "could not keep the rows that were delivered"
+                );
+            }
+        }
     }
 
     /// Remember Claude Code sessions that model calls made AFTER the inspection finished (the
@@ -2050,6 +2115,18 @@ fn router_listening_on(
             post(crate::client_source::outside_runs::import_route),
         )
         .route("/api/inspections/:id/figures", get(inspection_figures))
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes",
+            get(reinspection::after_fixes::routes::read),
+        )
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes/review",
+            post(reinspection::after_fixes::routes::review),
+        )
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes/report",
+            post(reinspection::after_fixes::routes::report),
+        )
         .route("/api/inspections/:id/plan", get(run_resume_plan))
         .route("/api/inspections/:id/resume", post(run_resume_start))
         .route("/api/inspections/:id/restart", post(run_restart_start))
@@ -5400,6 +5477,7 @@ async fn export_product(
     // The same options, set the same way, as the PDF route (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
     req.options.operator_roots = state.export_operator_roots(&project);
+    req.options.earlier = state.earlier_named(&id, exported_id.as_deref());
 
     // ONE assembly (`release_gate::build_product_package`) and ONE path to zip bytes
     // (`release_gate::release`), shared by this handler, the PDF route, `camerata inspect
@@ -5434,8 +5512,14 @@ async fn export_product(
     // not be the latest any more. A failure to save never blocks the export the operator asked for.
     if let Some(entry) = exported_id.as_deref() {
         let package = released.package_record();
-        if let Err(e) = state.inspections.set_package_of(&id, entry, package) {
+        if let Err(e) = state
+            .inspections
+            .set_package_of(&id, entry, package.clone())
+        {
             tracing::warn!(project = %id, "could not record the delivered package: {e}");
+        }
+        if !req.options.internal {
+            state.keep_delivered_rows(&id, &released, &package, &reviewed);
         }
     }
     // A client package released from a saved run is recorded on that run (#646), as the command
@@ -5624,12 +5708,18 @@ pub fn product_export_readme(
         String::new()
     };
     let tickets_end = tickets_paragraph_end();
+    // One line, and only for an inspection that continues from a delivered one (#418).
+    let earlier = provenance
+        .earlier
+        .as_ref()
+        .map(|named| format!("{}\n", named.readme_line()))
+        .unwrap_or_default();
     let files = format!(
         "Codebase Inspection - Product Export\n\
          =====================================\n\
          \n\
          This ZIP holds the files below. All of them come from the same inspection.\n\
-         \n\
+         {earlier}\n\
          {pdf}\n\
          \x20 The report to read first. It has the cover, the executive summary, the scorecard by\n\
          \x20 area, the severity by effort matrix, the problems with their citations and fixes,\n\
@@ -5921,6 +6011,9 @@ pub struct ManifestProvenance {
     /// [`crate::report_export::CoverJson::scanned_with`]); `None` for an inspection saved before
     /// it was recorded. The package build is the running binary ([`Self::package_built_with`]).
     pub scanned_with: Option<crate::onboard::ScanBuild>,
+    /// The delivered inspection this one continues from (#418); `None` for a first inspection,
+    /// whose README and manifest say nothing about it.
+    pub earlier: Option<crate::reinspection::earlier::naming::EarlierNamed>,
 }
 
 /// The report version a package states and its two dates (#720), as the cover states them.
@@ -6063,6 +6156,10 @@ impl ManifestProvenance {
         // Present only on an internal package of a new report version (#646).
         if let Some(seal) = &self.replaces_report_seal {
             inspection["replaces_report_seal"] = serde_json::json!(seal);
+        }
+        // Present only for an inspection that continues from a delivered one (#418).
+        if let Some(earlier) = &self.earlier {
+            inspection[crate::reinspection::earlier::naming::KEY] = serde_json::json!(earlier);
         }
         inspection
     }
