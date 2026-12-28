@@ -221,6 +221,8 @@ does the row when a further rescan comes.
 - **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
 - **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
 
+The cover counts the questions that are in the report as findings carried on, and none that was dropped.
+
 This holds also when neither side of the row changed: the row is a question then too, because the change can
 be in a file that puts a prefix in front of the address. A full inspection says nothing new of all this.
 

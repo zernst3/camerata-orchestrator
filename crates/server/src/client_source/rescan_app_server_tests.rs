@@ -118,8 +118,14 @@ async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
     }
 }
 
+/// How many findings the cover says were carried on.
+fn carried(report: &ScanReport) -> usize {
+    report.ledger.incremental().unwrap().carried_findings
+}
+
 /// One commit mends the server and changes another line of the app's file. The rescan compared the two
-/// places itself, so it neither asks nor says that nobody compared them.
+/// places itself, so it neither asks nor says that nobody compared them, and the cover counts no
+/// question.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_difference_that_the_rescan_compared_and_that_is_gone_is_not_asked_about() {
@@ -130,13 +136,14 @@ async fn a_difference_that_the_rescan_compared_and_that_is_gone_is_not_asked_abo
     assert_eq!(told(&after), []);
     let cells = cells_of(&after, RULE).await;
     assert!(!cells.iter().any(|c| c.contains("clean")), "{cells:?}");
+    assert_eq!(carried(&after), 0);
 
     with_agent_override(agent(), inspect_in_full(&rig)).await;
     assert_eq!(told(&latest(&rig)), []);
 }
 
 /// The same commit without the mended address. A rescan can't say that an address is missing, so the
-/// question stays.
+/// question stays, and the cover counts it.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_real_difference_is_not_dropped_when_both_files_change() {
@@ -145,6 +152,7 @@ async fn a_real_difference_is_not_dropped_when_both_files_change() {
     write_file(&rig.fx.checkout, "src/server.js", &other);
     let after = rescan_of(&rig, "src/api.ts", &format!("// Another line.\n{APP}")).await;
     assert_eq!(told(&after), [("src/api.ts", 8, ASKS, true)]);
+    assert_eq!(carried(&after), 1);
 
     with_agent_override(agent(), inspect_in_full(&rig)).await;
     assert_eq!(told(&latest(&rig)), [("src/api.ts", 8, SAYS, false)]);

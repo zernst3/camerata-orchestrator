@@ -3004,6 +3004,8 @@ pub async fn audit_repos_with_llm_controlled(
     let mut incremental_carry = crate::scan_cache::CarryTally::default();
     // #1839: what the earlier inspection found between an app and its server, for a rescan to ask.
     let mut earlier_differences: Vec<crate::app_server::earlier::Earlier> = Vec::new();
+    // How many of them the report still asks about.
+    let mut earlier_questions = 0;
     // Producer and carried-from marks held aside while the merge stages run (see
     // [`BookkeepingCaptures`]), restored once the whole scan's rows are final.
     let mut bookkeeping = BookkeepingCaptures::default();
@@ -4127,7 +4129,7 @@ pub async fn audit_repos_with_llm_controlled(
                     incremental_carry.add_repo(
                         part.changed.len(),
                         part.unchanged_count,
-                        carried.len() + part.compared.len(),
+                        carried.len(),
                         prior_commit.clone(),
                     );
                     if !part.compared.is_empty() {
@@ -4956,7 +4958,8 @@ pub async fn audit_repos_with_llm_controlled(
                 .await;
             }
         }
-        crate::app_server::earlier::add(earlier_differences, app_server.as_ref(), &mut in_scan);
+        earlier_questions =
+            crate::app_server::earlier::add(earlier_differences, app_server.as_ref(), &mut in_scan);
     }
     if more_ends.messages {
         let all_read = repos_not_inspected.is_empty();
@@ -5068,7 +5071,8 @@ pub async fn audit_repos_with_llm_controlled(
     }
     report.ledger.record_parked_rules(parked_rules);
     report.ledger.record_conventions(conventions_block);
-    if let Some(carry) = incremental_carry.finish() {
+    if let Some(mut carry) = incremental_carry.finish() {
+        carry.carried_findings += earlier_questions;
         report.ledger.record_incremental(carry);
     }
     // The question this scan's AI findings answered, kept on the (persisted) inspection so the
