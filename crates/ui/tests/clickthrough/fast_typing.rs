@@ -13,10 +13,15 @@ const REDRAW_LATE_MS: u32 = 120;
 const KEY_MS: u32 = 25;
 
 pub fn make_redraws_late(stack: &Stack) {
+    make_redraws_late_by(stack, REDRAW_LATE_MS);
+}
+
+/// Let each redraw of the app reach the page `ms` after it was sent, all in their order.
+pub fn make_redraws_late_by(stack: &Stack, ms: u32) {
     stack.js(&format!(
         "(() => {{ const i = window.interpreter; const run = i.run_from_bytes; \
          i.run_from_bytes = function (b) {{ \
-         setTimeout(() => run.call(i, b), {REDRAW_LATE_MS}); }}; }})()"
+         setTimeout(() => run.call(i, b), {ms}); }}; }})()"
     ));
 }
 

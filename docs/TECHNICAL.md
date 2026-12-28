@@ -14425,7 +14425,8 @@ time it happened, so a key older than the last press outside a field is given to
 focus then. The first key that can't be given to it (an arrow, Tab, a paste) ends this until the next
 press: a key may get lost, but it never lands in the wrong place. Click-through: `spend_limit.rs`, with
 the events in that order.
-The two spend limit fields go further (`OwnTextField` in `crates/ui/src/own_text_field.rs`): the app reads
+The three spend limit fields a run starts with (**2. Inspect**, **Start again on this build** and **Run
+what remains**) go further (`OwnTextField` in `crates/ui/src/own_text_field.rs`): the app reads
 what is typed and never writes it back, so no redraw can bring an older number. Only a limit the app chose
 itself (the one kept for another project) is put in, by a new field.
 

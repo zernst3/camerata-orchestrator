@@ -27,8 +27,9 @@ pub(crate) fn OwnTextField(
     /// The `data-control` mark the tests and the walkthrough find it by.
     #[props(default)]
     control: Option<&'static str>,
-    #[props(default)] placeholder: &'static str,
-    disabled: bool,
+    #[props(default)] placeholder: Option<&'static str>,
+    #[props(default)] inputmode: Option<&'static str>,
+    #[props(default)] disabled: bool,
     /// The text the app holds. It is put in the field only when it is not what was typed last.
     text: String,
     on_text: EventHandler<String>,
@@ -58,6 +59,7 @@ pub(crate) fn OwnTextField(
                 "data-control": control,
                 r#type: "text",
                 placeholder,
+                inputmode,
                 initial_value: "{first}",
                 disabled,
                 oninput: {

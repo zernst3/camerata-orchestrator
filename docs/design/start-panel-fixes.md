@@ -27,8 +27,9 @@ only in the desktop window. A review showed that this was wrong.
 - *The app no longer writes in the limit field while a person types* (`OwnTextField` in
   `crates/ui/src/own_text_field.rs`). It reads what is typed and draws nothing back, so no redraw, late or not,
   can bring an older number. This is the simpler way, and it does not depend on the guard. Only a limit the app
-  chose itself, such as the one kept for another project, is put in, by a new field. The limit of **Start again
-  on this build** uses the same field.
+  chose itself, such as the one kept for another project, is put in, by a new field. The limits of **Start again
+  on this build** and of **Run what remains** use the same field. The second one was found by a later review:
+  no pre-flight stands between it and the run, and on a very slow screen 1250.75 was sent as 1255.
 - *A key a press has overtaken* is given to the field that had the focus then. Every event carries the time it
   happened, so such a key can be told. The button keeps the press. The first key that can't be given back
   (an arrow, Home, Tab, a paste) ends this until the next press, and the keys after it are lost.
@@ -59,11 +60,14 @@ longer for a fixed time.
 - A key of an input method (`isComposing`, key code 229) is typed as a plain letter.
 - The unit test of the guard passes without a word when `node` is not installed.
 
-**A gap in a file this work leaves alone.** `run_choices.rs` reads the kept choices again when the project
-is known only after the screen was drawn, and it takes "nothing was changed" to mean "equal to the
-default". An emptied limit equals the default, so a kept 70 would win. In the app the screen is drawn only
-once the project is known, so no way to reach this was found. A mark "the person changed something" would
-close it.
+- The app can't take back the first key of a field within two seconds, because the guard takes the text from
+  before that key for an older one. In a field that turns down what is typed, such as "Day of month" of a
+  routine, 31 and then 5 goes on showing 315 while the app keeps 31. Nothing wrong is saved. Such a field could
+  use its own handling.
+- The limits form in the settings has ordinary fields. No run starts from it, and it shows what was saved.
+
+**The gap in `run_choices.rs` is closed.** An emptied limit was once taken for "nothing was chosen" when the
+project became known only later. The file now marks what the person chose (`Made`).
 
 ## 2. A new limit closed the pre-flight
 
@@ -183,11 +187,12 @@ requests.
 | Part | State |
 |---|---|
 | The four must-fixes of the first review | done |
+| The limit field of a resume (second review) | done |
 | A test for a file that imports the piece (first "Later" of the review) | done |
 | The other "Later" points | written down under point 1 |
 | One cost figure (point 3) | **not done**: it needs files the owner of the project put out of reach |
 
 ## Open questions
 
-1. Point 3: may `run_plan.rs`, `run_choices.rs`, `cost_cap` and `ui-core/src/scan.rs` be changed for it?
+1. Point 3: may `run_plan.rs`, `cost_cap` and `ui-core/src/scan.rs` be changed for it?
 2. Point 4: is one of the three proposals wanted?
