@@ -4,7 +4,9 @@
 //! severity ([`super::urgency`]). So it is made only where the text leaves no doubt. A review of an
 //! access problem names the caller who is refused quite naturally ("an unauthenticated caller gets
 //! a 401"), so a phrase counts only when its own sentence denies nothing, refuses nothing and sets
-//! no condition. A text that says less is [`Audience::NotRecorded`], which prints nothing: a row
+//! no condition. A caller's name says still less by itself ("anonymous users are sent to the sign-in
+//! page"): it counts only when the same clause says that the caller can do something. The words for
+//! a refusal are endless, those for an ability are few. A text that says less is [`Audience::NotRecorded`], which prints nothing: a row
 //! that loses the statement moves down among those of its severity, which is the safe side.
 //!
 //! This reading is for the package alone. The severity rules read the same texts by rules of their
@@ -33,29 +35,34 @@ const OPEN_TO_ANYONE: &[&str] = &[
     "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
 ];
 
-/// Words that say so in the text of a row about security.
-const ANYONE_WORDS: &[&str] = &[
+/// Words that say so by themselves in the text of a row about security.
+const OPEN_WORDS: &[&str] = &[
+    "anyone can call",
+    "anyone can reach",
+    "anybody can call",
+    "callable by anybody",
+    "callable by anyone",
+    "missing authentication",
+    "no authentication",
+    "no login required",
+    "requires no login",
+];
+
+/// Names of a caller who does not sign in. One counts when [`ABILITY`] follows in its clause.
+const ANYONE_NAMES: &[&str] = &[
     "anonymous caller",
     "anonymous callers",
     "anonymous user",
     "anonymous users",
     "anonymous visitor",
     "anonymous visitors",
-    "anyone can call",
-    "anyone can reach",
     "anyone on the internet",
-    "anybody can call",
     "anybody on the internet",
-    "callable by anybody",
-    "callable by anyone",
-    "missing authentication",
-    "no authentication",
-    "no login required",
-    "public anon key",
-    "publicly accessible",
-    "publicly reachable",
-    "requires no login",
     "unauthenticated",
+];
+
+/// The way without an account. It counts when [`ABILITY`] stands before it in its clause.
+const WITHOUT_LOGIN: &[&str] = &[
     "without a login",
     "without any authentication",
     "without authentication",
@@ -64,10 +71,20 @@ const ANYONE_WORDS: &[&str] = &[
     "without signing in",
 ];
 
-const SIGNED_IN_WORDS: &[&str] = &[
+/// Names of a caller with any account. One counts like [`ANYONE_NAMES`], and never beside "own":
+/// what a user does with their own things is no problem of access.
+const SIGNED_IN_NAMES: &[&str] = &[
     "any authenticated user",
     "any logged-in user",
     "any signed-in user",
+];
+
+/// Words that say that somebody is able to do something.
+const ABILITY: &[&str] = &["can", "could", "lets", "allows"];
+
+/// Words that begin another clause, beside the marks of [`clauses`].
+const CLAUSE_WORDS: &[&str] = &[
+    "although", "and", "because", "but", "or", "so", "then", "though", "whereas", "while", "yet",
 ];
 
 /// Words that deny, refuse or set a condition. A sentence with one of them states nothing here.
@@ -127,11 +144,11 @@ impl Audience {
 
     fn in_a_sentence(sentence: &str) -> Option<Self> {
         let sentence = sentence.to_lowercase();
-        let (anyone, left) = cut(&sentence, ANYONE_WORDS);
-        let (signed_in, left) = cut(&left, SIGNED_IN_WORDS);
-        let words: Vec<&str> = left
-            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-            .collect();
+        // "without a login" and "no authentication" hold a word of denial of their own.
+        let left = [OPEN_WORDS, ANYONE_NAMES, WITHOUT_LOGIN, SIGNED_IN_NAMES]
+            .iter()
+            .fold(sentence.clone(), |left, phrases| without(&left, phrases));
+        let words = words_of(&left);
         let starts = |list: &[&str]| words.iter().any(|w| list.iter().any(|s| w.starts_with(s)));
         let denied = words
             .iter()
@@ -140,34 +157,77 @@ impl Audience {
         if denied {
             return None;
         }
-        let of_others = crate::ai_audit::says_across_accounts(&sentence) && !starts(ROLES);
-        if signed_in || of_others {
-            Some(Self::SignedIn)
-        } else {
-            anyone.then_some(Self::Anyone)
+        let clauses = clauses(&sentence);
+        let any = |phrases: &[&str], counts: fn(&str, &str) -> bool| {
+            clauses.iter().any(|clause| {
+                places(clause, phrases)
+                    .into_iter()
+                    .any(|at| counts(&clause[..at.start], &clause[at.end..]))
+            })
+        };
+        if any(SIGNED_IN_NAMES, |_, _| true) {
+            // A signed-in user who is not said to be able to do anything leaves it open who can.
+            let able = any(SIGNED_IN_NAMES, |_, after| says_able(after));
+            return Some(if able && !words.contains(&"own") {
+                Self::SignedIn
+            } else {
+                Self::NotRecorded
+            });
         }
+        if crate::ai_audit::says_across_accounts(&sentence) && !starts(ROLES) {
+            return Some(Self::SignedIn);
+        }
+        let anyone = any(OPEN_WORDS, |_, _| true)
+            || any(ANYONE_NAMES, |_, after| says_able(after))
+            || any(WITHOUT_LOGIN, |before, _| says_able(before));
+        anyone.then_some(Self::Anyone)
     }
 }
 
-/// Whether `sentence` holds one of `phrases`, and the sentence without them: "without a login"
-/// holds a "without" of its own, and "no authentication" a "no".
-fn cut(sentence: &str, phrases: &[&str]) -> (bool, String) {
-    let mut left = sentence.to_string();
-    let mut found = false;
-    for phrase in phrases {
-        let mut from = 0;
-        while let Some(at) = left[from..].find(phrase).map(|at| from + at) {
-            let end = at + phrase.len();
-            if is_the_phrase(phrase, &left[..at], &left[end..]) {
-                found = true;
-                left.replace_range(at..end, " ");
-                from = at;
-            } else {
-                from = end;
+fn words_of(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+fn says_able(part: &str) -> bool {
+    words_of(part).iter().any(|w| ABILITY.contains(w))
+}
+
+/// The clauses of a sentence: what one of them says of a caller is no statement on the next.
+fn clauses(sentence: &str) -> Vec<String> {
+    let mut clauses = vec![String::new()];
+    for part in sentence.split_inclusive([',', ';', ':', '(', ')', '\u{2013}', '\u{2014}']) {
+        for word in part.split_inclusive(char::is_whitespace) {
+            if CLAUSE_WORDS.contains(&word.trim()) {
+                clauses.push(String::new());
+            } else if let Some(clause) = clauses.last_mut() {
+                clause.push_str(word);
             }
         }
+        clauses.push(String::new());
     }
-    (found, left)
+    clauses
+}
+
+/// Where `text` holds one of `phrases`.
+fn places(text: &str, phrases: &[&str]) -> Vec<std::ops::Range<usize>> {
+    phrases
+        .iter()
+        .flat_map(|phrase| text.match_indices(phrase))
+        .map(|(at, phrase)| at..at + phrase.len())
+        .filter(|at| is_the_phrase(&text[at.clone()], &text[..at.start], &text[at.end..]))
+        .collect()
+}
+
+fn without(text: &str, phrases: &[&str]) -> String {
+    let mut left = text.to_string();
+    let mut found = places(text, phrases);
+    found.sort_by_key(|at| std::cmp::Reverse(at.start));
+    for at in found {
+        left.replace_range(at, " ");
+    }
+    left
 }
 
 /// Whether `phrase` stands there as whole words and nothing right after it narrows it: "callable
@@ -218,6 +278,21 @@ mod tests {
             "No authentication problem was found on the way.",
             "Unauthenticated access is blocked by the middleware.",
             "It matters whether an unauthenticated caller reaches it.",
+            // The second review: the caller is named and is not said to be able to do anything.
+            "An unauthenticated caller receives an error, while a member can change the plan.",
+            "Anonymous users are sent to the sign-in page, and any role can delete the team there.",
+            "Unauthenticated callers get an empty list. A viewer can edit the invoice.",
+            "The page uses the public anon key and builds the query from the input.",
+            "The sign-in page is publicly accessible. The admin page trusts the role in the body.",
+            "The storage bucket was publicly accessible before the last migration.",
+            "In development the server starts without authentication.",
+            "Any authenticated user gets a 404 here.",
+            "Any signed-in user can change their own name twice.",
+            // The same in other forms.
+            "Anyone on the internet sees the sign-in page; a viewer can edit the invoice.",
+            "The export starts without signing in, so a member can lose data.",
+            "Any signed-in user gets an error for another user's order.",
+            "The list is callable by anyone. Any signed-in user may change it.",
         ] {
             assert_eq!(Audience::in_words(text), Audience::NotRecorded, "{text}");
         }
@@ -228,13 +303,21 @@ mod tests {
         for (text, wanted) in [
             ("Unauthenticated callers can write.", Audience::Anyone),
             ("The endpoint has no authentication.", Audience::Anyone),
-            ("The total is changed without a login.", Audience::Anyone),
+            (
+                "The total can be changed without a login.",
+                Audience::Anyone,
+            ),
             (
                 "The search does not limit its size. It is callable by anyone.",
                 Audience::Anyone,
             ),
             (
-                "Orders are open \u{2014} An anonymous user reads every order.",
+                "Orders are open \u{2014} An anonymous user can read every order.",
+                Audience::Anyone,
+            ),
+            (
+                "The missing check could give unauthenticated requests a way in, and an \
+                 unauthenticated request can then delete the team.",
                 Audience::Anyone,
             ),
             ("Any signed-in user can read it.", Audience::SignedIn),

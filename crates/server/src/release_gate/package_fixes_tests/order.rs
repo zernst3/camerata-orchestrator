@@ -39,7 +39,7 @@ fn urgent() -> ScanReport {
             "src/cart.ts",
             7,
             "high",
-            "Unauthenticated callers read the total",
+            "Unauthenticated callers can read the total",
         ),
     ])
 }

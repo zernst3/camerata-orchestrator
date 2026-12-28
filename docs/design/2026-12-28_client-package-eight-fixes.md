@@ -1,6 +1,6 @@
 # Eight fixes in the client package
 
-Status 2026-12-28: built, tested and reviewed. The owner approved the sentences of part 3. The repairs of the review are built, and the sentences they changed wait for the owner's yes under "Changed after the review".
+Status 2026-12-28: built, tested and reviewed. The owner approved the sentences of part 3. The repairs of both reviews are built, and the sentences they changed wait for the owner's yes under "Changed after the review".
 
 **In short:** two independent reviewers read the package of a made-up test app as a founder would. The findings convinced them, the package read like a draft. This page says what changed, how it works, which sentences are new and what stays open. No rule, severity or prompt changed and no model call was added.
 
@@ -42,7 +42,7 @@ The rule texts are frozen, so gaps in them are solved when a text is printed. Pa
 
 1. First, Next or Later, which a reviewer can set.
 2. The severity.
-3. Who can use the problem: somebody who does not sign in, then any signed-in user, then not recorded, then only who has a copy of the code. This is said only where it is certain (`report_export/who_can_use.rs`): by a rule whose every problem is open to anyone, or by a phrase in a sentence that denies, refuses and conditions nothing. A text that speaks of both is about the narrower one. Everything else is not recorded, and the package then says nothing about it. The rules for the severity read the same words with their own function, which did not change.
+3. Who can use the problem: somebody who does not sign in, then any signed-in user, then not recorded, then only who has a copy of the code. This is said only where it is certain (`report_export/who_can_use.rs`): by a rule whose every problem is open to anyone, or by a phrase in a sentence that denies, refuses and conditions nothing. The name of a caller ("an unauthenticated caller", "any signed-in user") counts only when "can", "could", "lets" or "allows" follows in the same clause, and "without a login" only when one of them stands before it. A user who changes "their own" things says nothing. The first version asked only for a denial, and the second review found refusals in words no list holds ("anonymous users are sent to the sign-in page"). A text that speaks of both is about the narrower one. Everything else is not recorded, and the package then says nothing about it. The rules for the severity read the same words with their own function, which did not change.
 4. Whether something else has to be true first.
 5. Whether the review was unsure.
 6. The number of places, then the first place, so the order never depends on how the rows arrived.
@@ -158,7 +158,7 @@ The repairs changed these sentences after the owner had approved the table. They
 
 These sentences keep their words and stand in fewer or other places:
 
-- **14 and 31.** Who can use a problem is said only where it is certain. A text such as "An unauthenticated caller gets a 401" no longer leads to "nobody has to sign in to use it".
+- **14 and 31.** Who can use a problem is said only where it is certain. A text such as "An unauthenticated caller gets a 401" or "Anonymous users are sent to the sign-in page" no longer leads to "nobody has to sign in to use it".
 - **20.** A healthy line names a related rule only from the table of matters.
 - **24.** An upgrade is named by the advisories that are left after the review.
 - **The general advice.** A sentence that only mentions another library on the way stays whole.
@@ -168,10 +168,15 @@ These sentences keep their words and stand in fewer or other places:
 | Choice | What it does now | Recommendation |
 |---|---|---|
 | A fix with very many places | One estimate, like any other. A shared change in 80 files costs more than its band says | Keep. A reviewer can set the effort of a fix higher. Bands by number of places need measured work first |
-| Who can use a problem | Read from the rule and from fixed phrases in the row's text. A sentence that denies, refuses or sets a condition says nothing here, so some true statements are left out ("has no check, so anyone can call it") | Keep: too little is better than wrong. The better way is a field the review fills in, which needs a change of a prompt |
+| Who can use a problem | Read from the rule and from fixed phrases in the row's text. A sentence that denies, refuses or sets a condition says nothing here, and neither does a caller who is not said to be able to do something, so some true statements are left out ("has no check, so anyone can call it"). One kind of text still leads to a wrong statement: "The status page can be opened without a login. The job runs with the rights of the server." Words cannot tell which of the two the problem is about | Keep: too little is better than wrong. The better way is a field the review fills in, which needs a change of a prompt |
 | A question the reviewer confirmed | It keeps the rule id of the open questions | Keep, so a later inspection finds the decision again |
 | Unconfirmed acceptance in an old package | A package made again counts such rows as open, so its numbers go up | Keep: the old numbers were too low |
 | Healthy lines beside a fault | The line stays and names the fault | Keep. Leaving the line out would hide that the rule was clean |
+| Critical tasks, some First and some Later | Page 2 says of all of them that they "should be done before anything else" | Change it to "3 critical tasks are open. Start with the ones marked First." once the owner agrees. It is a new sentence for the client, so it is not built yet |
+| The title of the text on sharing in the README | "Who may see this package" | "Sharing this package" fits the new text better. It is the owner's to decide, for the same reason |
+| A preparer with a comma in the name | "alone: A. Reviewer, Example Ltd accepts no responsibility" reads badly | "The author of this package, (name), accepts" would help. The text is the owner's own, so it stays |
+| Two leftovers of cut advice | "change only those: marshmallow." in Python without Django, and a half list for Ruby in a Rails app | Repair them in the next change of `fix_fit.rs`. Nothing wrong is said, the text only reads badly |
+| A task that depends on the order of the rows | A group of mixed rules without a leading row takes its name from the first row, for an inspection that never went through the grouping | Older than this change. Give it a change of its own |
 | A client's name with a backtick | The check of the text style refuses the package, as it did before this work | Leave it. No real name has one |
 
 ## 5. Rules whose own text holds a gap
