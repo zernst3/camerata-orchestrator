@@ -50,7 +50,7 @@ Read: `62a3b02b6..324fb0b4c`, the merges `908f6d03b`, `f807d5006` and `b094392ad
 - **A call that goes outside the app keeps the question: right.** When only the app's file is read, its own server under a public name looks like somebody else's. `outside` takes the same steps as the comparison, so the two can't disagree.
 - **A difference that nobody confirmed keeps the question: right.** It has no row of its own, so the earlier one must stay.
 - **Can a real difference still go without a word?** Yes, in one way that I could run: must-fix 1. A second way needs a mistake of the agent, see Later 1. I found no such way for a missing address or a wrong method: when another inspected server answers the call, a full inspection has no row either.
-- **The count on the cover is right** in every case I ran: two questions kept (2), one of two settled (1), one of two gone with its call (1), the only one settled (0), and still missing with both files changed (1). It is counted after the rows are added, so it can't differ from the report.
+- **The count on the cover is right** in every case I ran: two questions kept (2), one of two settled (1), one of two gone with its call (1), the only one settled (0) and still missing with both files changed (1). It is counted after the rows are added, so it can't differ from the report.
 
 ### B. The join
 
@@ -68,6 +68,6 @@ Read: `62a3b02b6..324fb0b4c`, the merges `908f6d03b`, `f807d5006` and `b094392ad
 
 ## How this was checked
 
-- **My own cases:** the two servers with one and with both files changed, three stories for a unit beside another question, the eight cases of **Run what remains**, four for deleted files, and one inspection without the new keys. Must-fix 1 and 2 were run with and without a trial fix. With both fixes in, the 154 tests about the rescan of app and server, the comparison and the units pass.
+- **My own cases:** the two servers with one and with both files changed, three stories for a unit beside another question, the eight cases of **Run what remains**, four for deleted files and one inspection without the new keys. Must-fix 1 and 2 were run with and without a trial fix. With both fixes in, the 154 tests about the rescan of app and server, the comparison and the units pass.
 - **Server tests at this head:** 1,939 about rescans, runs, app and server, conventions, named faults, fix texts, saved inspections, units and the release gate. 1,930 pass. The 9 others fail here on every branch, because they take away write permission and this container runs as root.
 - **Not run:** the full server suite, the CLI tests and the UI tests. The author's full run covers them.
