@@ -286,11 +286,31 @@ pub fn refuse_unsupported_finder_settings(
 
 /// One unit of work: a piece to run or a piece to replay.
 enum Work {
-    /// With the stored line of an earlier attempt, when the piece is one file the model refused.
-    /// Such a piece can't be cut in two, so every resume asks once more for it: left out, it would
-    /// keep the run incomplete for good.
-    Fresh(Piece, Option<AbsorbedLine>),
+    /// With what the attempts before it cost, when the piece is one file. Such a piece can't be cut
+    /// in two, so every resume asks once more for it, also when the model refused it: left out, it
+    /// would keep the run incomplete for good.
+    Fresh(Piece, Earlier),
     Stored(Piece, StoredPiece),
+}
+
+/// The marker lines of a one-file piece: each holds the cost of every attempt that ended that way.
+#[derive(Default)]
+struct Earlier {
+    refused: Option<AbsorbedLine>,
+    split: Option<AbsorbedLine>,
+}
+
+impl Earlier {
+    fn of(key: &str, lines: &HashMap<String, AbsorbedLine>) -> Self {
+        Self {
+            refused: lines.get(&refused_key(key)).cloned(),
+            split: lines.get(&split_key(key)).cloned(),
+        }
+    }
+
+    fn lines(&self) -> impl Iterator<Item = &AbsorbedLine> {
+        self.refused.iter().chain(&self.split)
+    }
 }
 
 impl Work {
@@ -311,9 +331,9 @@ fn split_key(key: &str) -> String {
 }
 
 /// Expand a planned piece against the stored lines of an earlier attempt: a finished piece is
-/// replayed, a refused piece is run in two halves (by path order), and anything else runs, a refused
-/// single file too. The stored line of each refused piece that is not run itself goes to
-/// `split_parents`: its cost was paid, so the resume replays it as resumed.
+/// replayed, a piece that was refused or ended on a stop that repeats is run in two halves (by path
+/// order), and anything else runs, such a single file too. The marker lines of each piece that is not
+/// run itself go to `split_parents`: their cost was paid, so the resume replays it as resumed.
 fn expand(
     piece: Piece,
     lines: &HashMap<String, AbsorbedLine>,
@@ -323,59 +343,31 @@ fn expand(
 ) {
     if let Some(line) = lines.get(&piece.key) {
         if let Ok(stored) = serde_json::from_str::<StoredPiece>(&line.text) {
-            // It may have been refused before that: paid for too.
-            split_parents.extend(lines.get(&refused_key(&piece.key)).cloned());
+            // What ended without a review before that was paid for too.
+            split_parents.extend(Earlier::of(&piece.key, lines).lines().cloned());
             out.push(Work::Stored(piece, stored));
             return;
         }
     }
-    if let Some(line) = lines.get(&refused_key(&piece.key)) {
-        if piece.files.len() >= 2 {
-            split_parents.push(line.clone());
-            let mid = piece.files.len() / 2;
-            for (suffix, files) in [("a", &piece.files[..mid]), ("b", &piece.files[mid..])] {
-                halves.insert(format!("{}/{suffix}", piece.key));
-                expand(
-                    Piece {
-                        key: format!("{}/{suffix}", piece.key),
-                        unit: piece.unit.clone(),
-                        files: files.to_vec(),
-                    },
-                    lines,
-                    out,
-                    split_parents,
-                    halves,
-                );
-            }
-        } else {
-            out.push(Work::Fresh(piece, Some(line.clone())));
-        }
-        return;
-    }
-    if let Some(line) = lines.get(&split_key(&piece.key)) {
-        if piece.files.len() >= 2 {
-            split_parents.push(line.clone());
-            let mid = piece.files.len() / 2;
-            for (suffix, files) in [("a", &piece.files[..mid]), ("b", &piece.files[mid..])] {
-                halves.insert(format!("{}/{suffix}", piece.key));
-                expand(
-                    Piece {
-                        key: format!("{}/{suffix}", piece.key),
-                        unit: piece.unit.clone(),
-                        files: files.to_vec(),
-                    },
-                    lines,
-                    out,
-                    split_parents,
-                    halves,
-                );
-            }
-            return;
-        }
+    let earlier = Earlier::of(&piece.key, lines);
+    if piece.files.len() < 2 || earlier.lines().next().is_none() {
         // One file cannot be halved: it runs again whole and, if it ends the same way, stays a
         // named failed part.
+        out.push(Work::Fresh(piece, earlier));
+        return;
     }
-    out.push(Work::Fresh(piece, None));
+    split_parents.extend(earlier.lines().cloned());
+    let mid = piece.files.len() / 2;
+    for (suffix, files) in [("a", &piece.files[..mid]), ("b", &piece.files[mid..])] {
+        let key = format!("{}/{suffix}", piece.key);
+        halves.insert(key.clone());
+        let half = Piece {
+            key,
+            unit: piece.unit.clone(),
+            files: files.to_vec(),
+        };
+        expand(half, lines, out, split_parents, halves);
+    }
 }
 
 /// The checkpoint line of a finished piece (or of a refused one, under its `#refused` key).
@@ -501,10 +493,12 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             report.replayed = true;
             report
         }
-        Work::Fresh(_, refused_before) => {
-            if let (Some(m), Some(line)) = (shared.meter, &refused_before) {
-                let usage = line_usage(line);
-                m.record_resumed(Stage::Finder, &piece::response_of(shared.options, &usage));
+        Work::Fresh(_, earlier) => {
+            for line in earlier.lines() {
+                if let Some(m) = shared.meter {
+                    let usage = line_usage(line);
+                    m.record_resumed(Stage::Finder, &piece::response_of(shared.options, &usage));
+                }
             }
             let not_run = |m: &UsageMeter| {
                 m.record_not_run(crate::cost_cap::NotRunPass {
@@ -687,20 +681,22 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                     }
                 }
                 if report.split_on_resume {
+                    // One line for the piece, so it holds what every such attempt cost.
+                    let mut usage = report.usage.clone();
+                    usage.extend(earlier.split.as_ref().map(line_usage));
                     store(
                         shared,
                         &checkpoint_line(
                             shared.options,
                             split_key(&piece.key),
-                            &report.usage,
+                            &usage,
                             String::from("split"),
                         ),
                     );
                 }
                 if report.refused {
-                    // One line for the piece, so it holds what every refused attempt cost.
                     let mut usage = report.usage.clone();
-                    if let Some(line) = &refused_before {
+                    if let Some(line) = &earlier.refused {
                         usage.push(line_usage(line));
                         let alone = shared.halves.contains(&piece.key);
                         piece::refused_again(&mut report.failures, alone);

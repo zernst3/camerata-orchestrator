@@ -226,7 +226,11 @@ When you run `cargo run -p camerata-ui`:
    place of a finished inspection that is saved (`InspectionStore::append_stopped`): it stands beside
    it in the list. A stop that held nothing back leaves a report with nothing missing. That is a finished
    inspection like any other, with the evidence of a rescan for its units and a job that ends as `done`
-   (`AppState::missed_nothing`, `JobStore::finishes_all_the_same`). A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
+   (`AppState::missed_nothing`, `JobStore::finishes_all_the_same`). The record of a rescan's run keeps the
+   inspection it was computed from, the two commits and its notes (`RunRecord::rescan`), so a rescan finished
+   with **Run what remains**, also after a restart, ends as that rescan and its units have the result. The
+   resume holds no claim on the working copy, so it is refused while something changes it. A record from before
+   the field resumes as a full inspection. A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
    It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
    `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
    (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
@@ -9223,8 +9227,8 @@ replays a stored piece through exactly the code a fresh piece goes through, so t
 same. It records the stored turns as resumed spend. A piece that failed stores nothing, so a resume
 starts it again. Its paid turns are recorded as wasted. A piece the model refused is stored under
 `<key>#refused`; a resume runs it in two halves by path order. A single file the model refused can't be
-cut, so each resume asks once more for it, and the line keeps what all its refused attempts cost: left
-out, it would keep the run incomplete for good. A piece that stopped for
+cut, so each resume asks once more for it: left out, it would keep the run incomplete for good. The line keeps
+what all its refused attempts cost, as `<key>#split` does for a single file that ended on a stop that repeats. A piece that stopped for
 a cause that would repeat if it were run whole again is stored under `<key>#split` instead
 (`splits_on_resume`, `run/piece.rs`), and a resume cuts it in two halves the same way. The causes that
 split: the turn limit; the piece's own spend ceiling (not the run's spend limit); a reply cut off twice;
@@ -18189,8 +18193,7 @@ resume runs that piece again as two halves, `<key>/a` and `<key>/b`. A finished 
 a piece (a half of a half as a quarter), as the cost checkpoint counts it, so N and M can read "1.5".
 The joints call (`joints:<digest>`) is not a piece either. Every line was paid for, so every line's
 cost is in the stored figure, but a marker's cost stays out of the cost of one stored piece. A
-refused one-file piece is not run again, and the checkpoint cannot tell it from a longer one, so it
-is counted as still to run: the figure is then a little high, never low. The figure is
+one-file piece can't be halved and is run again whole, so it is counted as still to run. The figure is
 reached in this order:
 
 1. No model work remains (every model part done, no call owed): "$0.00".

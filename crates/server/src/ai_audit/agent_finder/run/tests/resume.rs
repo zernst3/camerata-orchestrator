@@ -319,6 +319,52 @@ async fn a_single_file_the_model_refused_is_asked_for_once_more_on_every_resume(
     );
 }
 
+/// A single file that ended in different ways: at the turn limit and with a refusal, in either order.
+/// Each resume counts what every attempt before it cost, also once the file is done.
+#[tokio::test]
+async fn every_attempt_at_a_single_file_is_counted_however_it_ended() {
+    let limit = || AgentStop::TurnLimit("60 turns".into());
+    let refusal = || AgentStop::Refused("declined".into());
+    let orders = [
+        [limit(), refusal(), limit()],
+        [refusal(), limit(), refusal()],
+        [limit(), limit(), refusal()],
+    ];
+    for order in orders {
+        let dir = tempfile::tempdir().unwrap();
+        let what = format!("{order:?}");
+        // Part one is stored by the first attempt, and each attempt at the file costs 0.2.
+        for (attempt, stop) in order.into_iter().enumerate() {
+            let b = ScriptedAgent::new(vec![])
+                .with_stop(stop)
+                .with_usage(usage(0.2));
+            let agent = ByPiece::new(vec![
+                ("src/a.rs", part("src/a.rs", 6, 1.0)),
+                ("src/b.rs", b),
+                ("joints", joints_agent()),
+            ]);
+            let meter = UsageMeter::default();
+            in_run(dir.path(), go(&agent, &meter)).await;
+            let resumed = meter.snapshot().resumed_cost_usd;
+            let before = match attempt {
+                0 => 0.0,
+                n => 1.0 + 0.2 * n as f64,
+            };
+            let said = format!("{what}, attempt {}: {resumed}", attempt + 1);
+            assert!((resumed - before).abs() < 1e-9, "{said}");
+        }
+        // The file is done, and one more look asks nothing.
+        for (asked, before) in [(2, 1.6), (0, 3.1)] {
+            let (agent, meter) = (agent_set(), UsageMeter::default());
+            let (_, _, _, failed, _, _) = in_run(dir.path(), go(&agent, &meter)).await;
+            assert!(failed.is_empty(), "{failed:?}");
+            assert_eq!(agent.runs.load(Ordering::SeqCst), asked);
+            let resumed = meter.snapshot().resumed_cost_usd;
+            assert!((resumed - before).abs() < 1e-9, "{what}: {resumed}");
+        }
+    }
+}
+
 /// Only a file that was cut out of a larger part was refused "on its own".
 #[tokio::test]
 async fn a_file_refused_in_a_larger_part_and_alone_says_so() {
