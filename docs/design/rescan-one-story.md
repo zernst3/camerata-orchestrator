@@ -292,3 +292,14 @@ group, so no decision moves.
     - When the file of a call was renamed and its line written anew in the same step, the question goes, and
       the rule reads as not fully checked.
     - The comparison with the database still carries its rows as they are.
+    - When the app's address was corrected and its last word stayed, as from `/api/order/remind` to
+      `/api/orders/remind`, the question stays at the line and names the old address. The lists of the
+      rescan could settle it, when no call of the file has the old address any more and the file gave a
+      whole list.
+    - The question also stays when the server has the address now and the names of the call could not all be
+      compared.
+16. **A confirmed row stays confirmed when it becomes a question.** The export does not ask about it again,
+    although the title says "may" now. A note on the row that it was decided before it became a question
+    would help.
+17. **A title that a person wrote stays on the question.** "Reminders never go out" then stands over a text
+    that says nobody has compared the two places again.
