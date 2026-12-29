@@ -109,6 +109,41 @@ pub(super) fn signatures() -> Vec<Good> {
             (4, "if (req.headers.key !== secret)"),
         ),
         with(
+            with(
+                signed("a shared key that a file it brings in asks for", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import './env';\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "if (!process.env.HOOK_SECRET) throw new Error('not set');\n",
+        ),
+        with(
+            with(
+                signed("a shared key that a schema it brings in asks for", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import { env } from './env';\nconsole.log(env.NAME);\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "export const env = z.object({ NAME: z.string(), HOOK_SECRET: z.string().min(9) }).parse(process.env);\n",
+        ),
+        with(
+        with(
+            with(
+                with(
+                    signed("a shared key that a file two steps away asks for", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                    "src/sign.ts",
+                    "import { log } from '@/log';\nexport function checkSignature(req) {\n  log('asked');\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+                ),
+                "src/log.ts",
+                "require('./env');\nexport const log = (line) => console.log(line);\n",
+            ),
+            "src/env.ts",
+            "if (!process.env.HOOK_SECRET) throw new Error('not set');\n",
+        ),
+        "tsconfig.json",
+        "{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@/*\": [\"src/*\"] } } }",
+        ),
+        with(
             signed(
                 "a shared key that the start of the app asks for",
                 &["if (req.headers.key !== process.env.HOOK_SECRET) return;"],

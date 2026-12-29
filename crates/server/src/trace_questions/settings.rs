@@ -103,9 +103,9 @@ impl Judge<'_> {
                 })
     }
 
-    /// Whether the start of the app fails when a setting isn't there: the top of a file asks for it, or a
-    /// schema of the settings does.
-    pub(super) fn is_asked_at_the_start(&self, name: &str) -> bool {
+    /// Whether a file that runs before the code of `reads` fails when a setting isn't there: its top asks
+    /// for it, or a schema of the settings does.
+    pub(super) fn is_asked_at_the_start(&self, name: &str, reads: &Source) -> bool {
         let own = regex::escape(name);
         let typed =
             format!(r#"\b{own}\b["']?\s*:\s*(?:str\b|SecretStr|(?:z|v|t|yup|Joi)\.)[^\n]*"#);
@@ -113,8 +113,7 @@ impl Judge<'_> {
         let (Ok(typed), Ok(alias)) = (Regex::new(&typed), Regex::new(&alias)) else {
             return false;
         };
-        let mut files = self.files().filter(|(_, text)| text.contains(name));
-        files.any(|(path, text)| {
+        let asks = |path: &str, text: &str| {
             let source = Source::of(path, text);
             const READS: &[&str] = &["BaseSettings", "createEnv(", "cleanEnv("];
             let reads_all = READS.iter().any(|word| source.code.contains(word))
@@ -139,7 +138,13 @@ impl Judge<'_> {
                     && leaves(&source, &one.then) == Some(true)
                     && names.iter().any(|name| asks_for(&source, one, name))
             })
-        })
+        };
+        let all = self.suppliers.starts.before(self.code, reads);
+        let is_asked = |files: &Vec<&(String, String)>| {
+            let mut files = files.iter().filter(|(_, text)| text.contains(name));
+            files.any(|(path, text)| asks(path, text))
+        };
+        !all.is_empty() && all.iter().all(is_asked)
     }
 }
 

@@ -27,6 +27,7 @@ pub struct Function {
 }
 
 pub struct Source {
+    pub path: String,
     /// The text without comments. Every byte stands where it stood.
     pub code: String,
     /// The same, also without what stands in quotes.
@@ -370,6 +371,7 @@ impl Source {
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
         let mut source = Self {
+            path: path.to_string(),
             code,
             bare,
             pairs,
