@@ -1,0 +1,23 @@
+The fields of a tool whose schema is a class, by how the class is written. `...`: not all of them are shown.
+
+t(a, b, c?, d?) | class M(BaseModel): /     a: str /     b: Optional[str] /     c: Optional[str] = None /     d: str = "x"
+t(a, b?, c?, d, e?) | class M(BaseModel): /     a: str = Field(description="x") /     b: str = Field(default="y") /     c: str = Field("z") /     d: str = Field(...) /     e: list = Field(default_factory=list)
+t(a, b) | class M(BaseModel): /     a: Annotated[str, Field(description="x")] /     b: Annotated[str, Field(default="y")]
+t(a, id) | class M(Base): /     a: str
+t(id?) | class M(Base): /     id: str = "x"
+t(a, ...) | class M(Other): /     a: str
+t(a, ...) | class M(BaseModel): /     a: str /     model_config = ConfigDict(extra="allow")
+t(a) | class M(BaseModel): /     a: str /     model_config = ConfigDict(extra="forbid")
+t(a, ...) | class M(BaseModel): /     a: str /     model_config = {"extra": "allow"}
+t(a, ...) | class M(BaseModel): /     a: str /     class Config: /         extra = "allow"
+t(a) | class M(BaseModel): /     a: str /     class Config: /         title = "x"
+t(a, ...) | class M(BaseModel, extra="allow"): /     a: str
+t(...) | class M(BaseModel): /     a: str = Field(alias="b")
+t(c) | class M(BaseModel): /     a: ClassVar[str] = "x" /     _b: str = "y" /     c: str
+t(a) | class M(BaseModel): /     """What it is.""" /     a: str /     def f(self): /         return self.a
+t(a) | class M(BaseModel): /     a: str /     @field_validator("a") /     def f(cls, v): /         return v
+t(a) | class M(BaseModel): /     a: str /     @model_validator(mode="before") /     def f(cls, v): /         return v
+t(a, b) | class M(TypedDict): /     a: str /     b: NotRequired[str]
+t(a?) | class M(TypedDict, total=False): /     a: str
+t(a, b?, c?) | @dataclass / class M: /     a: str /     b: str = "x" /     c: list = field(default_factory=list) /     d: int = field(init=False)
+t() | class M(BaseModel): /     pass

@@ -3,6 +3,7 @@
 
 mod apps;
 mod ask;
+mod cases;
 mod changed;
 mod compare_ecma;
 mod compare_python;

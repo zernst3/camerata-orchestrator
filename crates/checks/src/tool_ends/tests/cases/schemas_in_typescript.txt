@@ -1,0 +1,62 @@
+The fields a tool has whose schema is written like this. `...`: not all of them are shown.
+
+t(id, note?) | { type: "object", properties: { id: { type: "string" }, note: { type: "string" } }, required: ["id"] }
+t(id?) | { type: "object", properties: { id: {} } }
+t() | { type: "object", properties: {} }
+t() | { type: "object" }
+t(id?) | { type: "object", properties: { id: {} }, required: [] }
+t(id) | { type: "object", properties: { id: {} }, required: ["id"], additionalProperties: false }
+t(id, ...) | { type: "object", properties: { id: {} }, required: ["id"], additionalProperties: true }
+t(id, ...) | { type: "object", properties: { id: {} }, required: ["id"], additionalProperties: { type: "string" } }
+t(id?, ...) | { type: "object", properties: { id: {}, ...more } }
+t(...) | { type: "object", properties: more }
+t(id?) | { type: "object", properties: { id: {} }, required }
+t(id) | { type: "object", properties: { id: {} }, required: ["id", other] }
+t(id, nope) | { type: "object", properties: { id: {} }, required: ["id", "nope"] }
+t(id?, ...) | { type: "object", properties: { id: {} }, oneOf: [{ required: ["id"] }] }
+t(id?) | { type: "object", properties: { id: {} }, $defs: {}, title: "t", description: "d", examples: [], strict: true, default: {}, definitions: {}, $schema: "s", $id: "i" }
+t(id?, ...) | { type: "object", properties: { id: {} }, $ref: "#/a" }
+t(7?, order-id?, ...) | { type: "object", properties: { "order-id": {}, ["note"]: {}, 7: {} } }
+t(id?) | { type: "object", properties: { id: { type: "object", properties: { deep: {} }, required: ["deep"] } } }
+t(id?, ...) | { ...rest, properties: { id: {} } }
+no tool | { type: "string" }
+no tool | { type: "array", items: {} }
+no tool | null
+no tool | undefined
+t(...) | schema
+t(...) | more.schema
+t(id, note?) | z.object({ id: z.string(), note: z.string().optional() })
+t(a?, b?, c?, d?, e, id?) | z.object({ id: z.string().nullish(), a: z.string().default("x"), b: z.string().catch("y"), c: z.any(), d: z.unknown(), e: z.string().nullable() })
+t(id, note?) | z.object({ id: z.string().min(1).describe("x"), note: z.optional(z.string()) })
+t() | z.object({})
+t(...) | z.object(shape)
+t(id, ...) | z.object({ ...shape, id: z.string() })
+t(id) | z.strictObject({ id: z.string() })
+t(id, ...) | z.looseObject({ id: z.string() })
+t(...) | z.string()
+t(...) | z.array(z.string())
+t(id) | z.object({ id: z.string() }).strict()
+t(id) | z.object({ id: z.string() }).strip()
+t(id, ...) | z.object({ id: z.string() }).passthrough()
+t(id, ...) | z.object({ id: z.string() }).loose()
+t(id, ...) | z.object({ id: z.string() }).catchall(z.string())
+t(b, id) | z.object({ id: z.string() }).extend({ b: z.string() })
+t(b?, id) | z.object({ id: z.string() }).safeExtend({ b: z.string().optional() })
+t(id, ...) | z.object({ id: z.string() }).extend(more)
+t(id, note) | z.object({ id: z.string() }).merge(base)
+t(id, ...) | z.object({ id: z.string() }).merge(more)
+t(id?) | z.object({ id: z.string() }).partial()
+t(id, ...) | z.object({ id: z.string() }).partial({ id: true })
+t(id) | base.omit({ note: true })
+t(note) | base.pick({ note: true })
+t(...) | base.omit(more)
+t(id, note) | base.refine((x) => x.id).superRefine(f).readonly().brand("a").describe("d").meta({}).check(f).register(r)
+t(...) | base.or(z.object({ b: z.string() }))
+t(...) | base.transform(f)
+t(id, note) | base
+t(id, note) | z.toJSONSchema(base)
+t(id?) | z.toJSONSchema(z.object({ id: z.string() }).partial())
+t(id, note) | zodToJsonSchema(base)
+t(...) | zodToJsonSchema(more)
+t(...) | toSchema(base)
+t(...) | JSON.parse(text)
