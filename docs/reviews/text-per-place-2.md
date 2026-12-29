@@ -48,7 +48,15 @@ A text that is rated *lower* is kept: it follows the first one in the same row. 
 
 **Guards switched off, one at a time:** 22. For 17 of them a test fails. The other five are under Later 1.
 
-**Tests run:** the tests of this piece in the server pass (the places, their texts, the replies, the merge), and so do the two tests of the saved records in the command line. The run of all server tests and of the command line's test for a resumed run is still going. Its result follows here. Not run: the interface tests, `clippy` and any call of a model.
+**Tests run:**
+- All tests of the server's library. 4 fail, and the same 4 failed in this container before this piece:
+  - `the_session_runs_in_isolation_with_the_room_as_its_folder`
+  - `a_link_inside_a_mirror_is_removed_not_followed`
+  - `after_a_delete_no_copy_of_the_clients_files_remains_under_the_state_folders`
+  - `the_gate_refuses_the_operators_home_directory_on_every_surface`
+- 16 more failed in the long run, because I built the test program anew while it ran and some tests start that file again. Run again afterwards, all 16 pass.
+- The command line: the two tests of the saved records and the 14 of `inspect_agent_finder_e2e`, with the one for a resumed run. All pass.
+- Not run: the other tests of the command line, the server's integration tests, the interface tests, `clippy` and any call of a model.
 
 ## For the owner
 
