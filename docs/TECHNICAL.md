@@ -14752,6 +14752,22 @@ read as clean.
   made from (`source.inspection_id`) had a difference at that line. When it had none, or is not saved any
   more, the unit's finding stays open.
 
+### The inspection after the fixes (#394)
+
+Off by default (`Feature::InspectionAfterFixes`). The design, the open questions and what is still
+missing are in `docs/design/inspection-after-fixes.md`; what was decided about rescans, resumed runs
+and second attempts is in `docs/design/after-fixes-joined.md`. The code is in
+`crates/server/src/reinspection/`:
+
+- `earlier` links an inspection to the delivered one it continues from (#416), and
+  `earlier/naming.rs` names that one in the package (#418). `delivered` holds the rows of a released
+  package as the client got them (#417).
+- `after_fixes` gives every delivered problem a status. It is the only place that matches findings
+  between two inspections, and it calls no model. `after_fixes/gate.rs::release` is the only way to
+  the finished report.
+- Routes, refused while the switch is off: `GET /api/projects/:id/inspections/:inspection/after-fixes`,
+  `POST .../after-fixes/review` and `POST .../after-fixes/report`.
+
 ### Re-inspection: where lines and files went between two commits (#427)
 
 The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a

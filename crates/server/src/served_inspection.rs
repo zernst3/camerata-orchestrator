@@ -167,7 +167,8 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     route("GET", "/api/projects/:id/deep-report", Access::LatestOnly),
 ];
 
-/// Routes whose path reads like review, decision or export work but that serve no inspection.
+/// Routes whose path reads like review, decision or export work but that serve no inspection, or
+/// that name theirs in the path and so never fall back to the latest one.
 pub const NOT_AN_INSPECTION: &[(&str, &str)] = &[
     (
         "/api/projects/:id/export",
@@ -180,6 +181,14 @@ pub const NOT_AN_INSPECTION: &[(&str, &str)] = &[
     (
         "/api/projects/:id/product-export/progress",
         "how far a running export is; of the inspection it says only the id, null for an unknown one",
+    ),
+    (
+        "/api/projects/:id/inspections/:inspection/after-fixes/review",
+        "its path must name the inspection, and the review is kept on that inspection (#394)",
+    ),
+    (
+        "/api/projects/:id/inspections/:inspection/after-fixes/report",
+        "its path must name the inspection, and the report is made from that one's review (#394)",
     ),
 ];
 

@@ -1594,7 +1594,7 @@ async fn scan_rig_hooked(
 
 /// Rewrite the saved record of `run_id` the way an earlier build, or a hand edit, could have
 /// left it.
-fn patch_saved_run(run_id: &str, patch: impl FnOnce(&mut serde_json::Value)) {
+pub(crate) fn patch_saved_run(run_id: &str, patch: impl FnOnce(&mut serde_json::Value)) {
     let path = crate::run_store::runs_dir().join(run_id).join("run.json");
     let mut value: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).expect("the record is JSON");

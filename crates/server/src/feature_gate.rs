@@ -57,7 +57,8 @@ pub fn part_of(path: &str) -> Option<Part> {
 
 /// What the chat assistant is told about the parts that are off, or `None` when all are on. The
 /// comparisons of two ends of an app (#1776, #1808) are steps of an inspection and
-/// nothing a user opens, so the assistant is told nothing about them and its text stays as it was.
+/// nothing a user opens, and nothing opens the inspection of changed code (#264) or the one after
+/// the fixes (#394) yet, so the assistant is told nothing about them and its text stays as it was.
 pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     let off: Vec<String> = Feature::ALL
         .into_iter()
@@ -192,6 +193,18 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects/:id/inspection-history", Part::V1),
     ("/api/inspections/:id/import", Part::V1),
     ("/api/inspections/:id/figures", Part::V1),
+    (
+        "/api/projects/:id/inspections/:inspection/after-fixes",
+        Part::Off(Feature::InspectionAfterFixes),
+    ),
+    (
+        "/api/projects/:id/inspections/:inspection/after-fixes/review",
+        Part::Off(Feature::InspectionAfterFixes),
+    ),
+    (
+        "/api/projects/:id/inspections/:inspection/after-fixes/report",
+        Part::Off(Feature::InspectionAfterFixes),
+    ),
     ("/api/inspections/:id/plan", Part::V1),
     ("/api/inspections/:id/resume", Part::V1),
     ("/api/inspections/:id/restart", Part::V1),

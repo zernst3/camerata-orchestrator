@@ -1034,6 +1034,7 @@ fn a_stored_piece_problem_count_reads_back_through_line_problems() {
         runs: Vec::new(),
         problems: Some(7),
         discarded: None,
+        unused: None,
     };
     let text = serde_json::to_string(&stored).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), Some(7));
@@ -1041,6 +1042,7 @@ fn a_stored_piece_problem_count_reads_back_through_line_problems() {
         runs: Vec::new(),
         problems: None,
         discarded: None,
+        unused: None,
     };
     let text = serde_json::to_string(&old).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), None);

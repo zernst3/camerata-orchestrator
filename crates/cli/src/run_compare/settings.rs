@@ -11,7 +11,7 @@
 //! - refused before when it differs (`check`): `repos`, `status`, `plan`
 //! - not compared, the same is compared from the report: `rules_fingerprint`, `ai_scan_key`
 //! - not compared, it names the run or the place it is kept: `schema`, `run_id`, `created_at`,
-//!   `updated_at`, `project_id`, `project_key`, `restarted_from`, `rescan`,
+//!   `updated_at`, `project_id`, `project_key`, `restarted_from`, `rescan`, `earlier`,
 //!   `inspection_started_at`,
 //!   `segments`, `nonce_seed`
 //! - not compared, `pin` names the build: `engine_version`

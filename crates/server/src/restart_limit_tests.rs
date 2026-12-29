@@ -246,3 +246,37 @@ fn the_inspection_list_carries_each_saved_limit() {
         assert!(row["spend_limit_usd"].is_null(), "{row}");
     });
 }
+
+/// An inspection that continues from a delivered one is not started again without that link, and
+/// nothing is saved or run.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_inspection_after_fixes_is_not_started_again_without_its_link() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for(
+            "an_inspection_after_fixes_is_not_started_again_without_its_link",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let saved = saved_inspection(&rig).await;
+        crate::cockpit_resume_tests::patch_saved_run(&saved, |v| {
+            v["earlier"] = serde_json::json!({
+                "inspection": "insp-1",
+                "package": "ab".repeat(32),
+                "purpose": "after_fixes",
+                "inspected_at": "2026-11-02T10:00:00Z",
+                "released_at": "2026-11-05T12:00:00Z",
+                "repos": [],
+                "rules_fingerprint": "rules-1",
+            });
+        });
+        let before = run_folders();
+        let (status, body) = post_restart(&rig, &saved, "?max_cost_usd=100").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        let why = body["error"].as_str().unwrap_or_default();
+        assert!(why.contains("would lose that link"), "{why}");
+        assert_eq!(run_folders(), before);
+        assert!(rig.agent.seen().is_empty(), "nothing ran");
+    });
+}

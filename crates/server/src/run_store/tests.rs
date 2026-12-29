@@ -886,6 +886,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
             name: "a/b".to_string(),

@@ -49,11 +49,16 @@ pub enum Feature {
     CountStoredData,
     /// The rules of the languages of [`crate::parked_languages`] in inspections.
     ParkedLanguages,
+    /// The inspection of changed code: the reviewer reads a chosen list of files (#264).
+    InspectChangedCode,
+    /// The inspection after the fixes: what was delivered is kept, and every fix gets a status
+    /// (#394).
+    InspectionAfterFixes,
 }
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 19] = [
+    pub const ALL: [Feature; 21] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -73,6 +78,8 @@ impl Feature {
         Feature::CompareAiTools,
         Feature::CountStoredData,
         Feature::ParkedLanguages,
+        Feature::InspectChangedCode,
+        Feature::InspectionAfterFixes,
     ];
 
     /// The flag's name, as `GET /api/feature-flags` reports it.
@@ -97,11 +104,13 @@ impl Feature {
             Feature::CompareAiTools => "compare_ai_tools",
             Feature::CountStoredData => "count_stored_data",
             Feature::ParkedLanguages => "parked_languages",
+            Feature::InspectChangedCode => "inspect_changed_code",
+            Feature::InspectionAfterFixes => "inspection_after_fixes",
         }
     }
 
     /// Whether the part is a step of an inspection and nothing a user opens: a comparison of two
-    /// ends of an app, or the rules of the parked languages.
+    /// ends of an app, the rules of the parked languages, or an inspection that no screen offers yet.
     pub fn is_step_of_an_inspection(self) -> bool {
         matches!(
             self,
@@ -113,6 +122,8 @@ impl Feature {
                 | Feature::CompareAiTools
                 | Feature::CountStoredData
                 | Feature::ParkedLanguages
+                | Feature::InspectChangedCode
+                | Feature::InspectionAfterFixes
         )
     }
 
