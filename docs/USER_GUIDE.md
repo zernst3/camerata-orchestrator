@@ -2598,9 +2598,10 @@ banner with the server's reason and the field keeps what was typed.
   evidence must always be decided). The note says: "Evidence unverified counts at any severity. The rest
   count at high or critical, the major problems." While the operator types, a sentence previews the effect ("103
   candidates would move above the line. Applying makes no model call."). **Apply** saves
-  (hover when disabled shows why). **Enter** applies and **Esc** puts the field back to what is saved.
+  (hover when disabled shows why). **Enter** applies. A number that is typed and not applied
+  stays in its field when you go away and come back.
 - **Engine Check, Sample size per run.** A whole number; **0 turns the sample off**; the hint reads "0
-  turns the lane off; suggested N for early engagements. Enter saves, Esc reverts." A changed value
+  turns the lane off; suggested N for early engagements. Enter saves." A changed value
   shows "Not saved yet. Press Enter to save."
 
 ---

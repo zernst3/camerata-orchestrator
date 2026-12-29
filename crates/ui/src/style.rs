@@ -1950,7 +1950,8 @@ html, body {
 .cockpit-nav-tab.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
 
 /* The bar over the project menu and every console: Back, the breadcrumb, the usage meter (#1253).
-   The breadcrumb gives way first: a long project name ends in an ellipsis. */
+   The breadcrumb gives way first, and in it the project name: it ends in an ellipsis, and the other
+   names stay whole until nothing is left of it. */
 .top-bar {
   display: flex; align-items: center; gap: 12px; flex: none; min-height: 44px; padding: 7px 16px;
   background: #1a1917; border-bottom: 2px solid var(--line);
@@ -1962,6 +1963,7 @@ html, body {
   border: none; background: transparent; padding: 3px 2px; cursor: pointer; font: inherit;
   color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px;
 }
+.top-bar-crumb[data-control="crumb-project"] { flex-shrink: 1000000; }
 .top-bar-crumb:hover { color: var(--ink); }
 .top-bar-here { color: var(--ink); font-weight: 700; }
 .top-bar-slash { flex: none; color: var(--ink-faint); }

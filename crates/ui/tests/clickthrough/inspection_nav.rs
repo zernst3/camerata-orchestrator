@@ -237,6 +237,18 @@ fn the_settings_fit_a_large_and_a_small_window() {
     stack.assert_no_model_calls();
 }
 
+/// In a narrow window a long project name ends in an ellipsis, and the other names are whole.
+#[test]
+fn only_the_project_name_gives_way_in_the_breadcrumb() {
+    let long = "Acme Portal for the regional clinics and their billing partners, second phase, \
+                with the reports for the board and the archive of the years before";
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.create_project(long, &INSPECTION);
+    stack.set_window(1000, 800);
+    stack.wait_only_the_project_name_cut();
+    stack.assert_no_model_calls();
+}
+
 /// The movement a screen came in with.
 const MOVED: &str = "getComputedStyle(document.querySelector('#console-page')).animationName";
 

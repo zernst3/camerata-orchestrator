@@ -381,11 +381,9 @@ pub fn effect_sentence(outcome: &EscalationBudgetOutcome) -> String {
     }
 }
 
-/// The sample size hint: what 0 does, the suggested number and the keys.
+/// The sample size hint: what 0 does, the suggested number and the key that saves.
 pub fn sample_hint(suggested: usize) -> String {
-    format!(
-        "0 turns the lane off; suggested {suggested} for early engagements. Enter saves, Esc reverts."
-    )
+    format!("0 turns the lane off; suggested {suggested} for early engagements. Enter saves.")
 }
 
 /// What a person can do in the lane, as the screen reports it to its host.

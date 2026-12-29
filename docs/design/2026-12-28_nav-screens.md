@@ -180,7 +180,7 @@ Text that comes from data has no limit. The longest text of the rule library has
 
 The settings overlay in the real app, with the sample project: [1440 by 900](nav-screens/settings-overlay-1440x900.png) and [1000 by 800](nav-screens/settings-overlay-1000x800.png). The click-through `the_settings_fit_a_large_and_a_small_window` takes them.
 
-The committed pictures are taken on macOS, and this work was done on Linux, so no picture is changed on this branch.
+The committed pictures are taken on macOS, and this work was done on Linux, so no picture is changed on this branch. The pictures before and after were compared on Linux.
 
 New states, to approve on a Mac with `scripts/visual-approve.sh`:
 
@@ -190,3 +190,8 @@ New states, to approve on a Mac with `scripts/visual-approve.sh`:
 - `nav/settings-overlay`
 - `text/standard-closed`, `text/standard-open`, `text/files-closed`, `text/files-open`
 
+Old states whose picture changes, to approve as well:
+
+- `settings/*`: the hint says "Enter saves." and no longer "Esc reverts". A formula that is typed and not applied says "Not saved yet."
+- `inspection-settings/*`: the last line names the new place of the escalation budget
+- `tree/node-prompt`, `tree/place`: the hint under the table says "Esc closes"

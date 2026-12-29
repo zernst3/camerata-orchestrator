@@ -2163,6 +2163,17 @@ impl Stack {
         self.open_screen(landing);
     }
 
+    /// Wait until the breadcrumb cuts the project name and no other name.
+    #[allow(dead_code)]
+    pub fn wait_only_the_project_name_cut(&self) {
+        self.wait_reads(
+            "only the project name to be cut",
+            "[...document.querySelectorAll('.top-bar-crumbs > :not(.top-bar-slash)')] \
+             .filter(e => e.scrollWidth > e.clientWidth).map(e => e.dataset.control).join(' ')",
+            "crumb-project",
+        );
+    }
+
     /// Go to the menu of the open project, from any of its screens, and wait for it to show.
     #[allow(dead_code)]
     pub fn go_to_menu(&self) {

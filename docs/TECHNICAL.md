@@ -10005,7 +10005,7 @@ engine: a fixed sample of rows per run, one card each, one question, "did the en
 right?", Yes or No. It is internal and never appears in any client output.
 
 * **Size.** The "Sample size per run" setting, 0 to 1,000, default 50 (`DEFAULT_SAMPLE_SIZE_PER_RUN`).
-  0 turns the first sample off. "Enter saves, Esc reverts."
+  0 turns the first sample off. "Enter saves."
 * **The kept stratum.** Rows the group reviewer did not put in the queue (an escalated row is read by
   the reviewer by construction), allocated across categories in proportion to their unread rows,
   with at least 3 for every category that has that many (`SAMPLE_CATEGORY_FLOOR`; a floor holds even

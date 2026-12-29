@@ -487,7 +487,7 @@ fn the_effect_sentence_says_no_model_call_was_made_once_applied_and_would_before
 fn the_sample_hint_says_what_zero_does_and_the_suggested_size() {
     assert_eq!(
         sample_hint(50),
-        "0 turns the lane off; suggested 50 for early engagements. Enter saves, Esc reverts."
+        "0 turns the lane off; suggested 50 for early engagements. Enter saves."
     );
 }
 
