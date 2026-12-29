@@ -1,0 +1,485 @@
+Several projects in one repository, and the types that a tool wrote from the live database.
+
+=== its own project has the column
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text); alter table orders add column nope int;
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('nope');
+--- expected
+1 of 1
+
+=== the other project has the column
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text); alter table orders add column nope int;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('nope');
+--- expected
+orders.nope open: the project of its client is; 0 of 1
+
+=== neither project has the column
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, at web/a.ts:3, in a/supabase/migrations/0001_step.sql:1; 1 of 1
+
+=== the other project has a table with another name and the column
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table notes (id int, nope int);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, at web/a.ts:3, in a/supabase/migrations/0001_step.sql:1; 1 of 1
+
+=== the other project has the table
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table notes (id int);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('notes').select('id');
+--- expected
+notes open: the project of its client is; 0 of 1
+
+=== the other project has it as a view
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table n (id int); create view notes as select id from n;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('notes').select('id');
+--- expected
+notes open: the project of its client is; 0 of 1
+
+=== the other project only changes the table
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table x (id int); alter table notes add column id int;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('notes').select('id');
+--- expected
+notes open: it stands in another schema: notes; 0 of 1
+
+=== neither project has the table
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('notes').select('id');
+--- expected
+table notes (never made), at web/a.ts:3; 1 of 1
+
+=== the other project has the function
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create function f(x int) returns int language sql as $$ select 1 $$;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.rpc('f', { x: 1 });
+--- expected
+f open: the project of its client is; 0 of 1
+
+=== neither project has the function
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create function g(x int) returns int language sql as $$ select 1 $$;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.rpc('f', { x: 1 });
+--- expected
+function f (never made), at web/a.ts:3; 1 of 1
+
+=== the other project has the overload that fits
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create function f(x int) returns int language sql as $$ select 1 $$;
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create function f(y int) returns int language sql as $$ select 1 $$;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.rpc('f', { y: 1 });
+--- expected
+f open: the project of its client is; 0 of 1
+
+=== no project has the overload that fits
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create function f(x int) returns int language sql as $$ select 1 $$;
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create function f(z int) returns int language sql as $$ select 1 $$;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.rpc('f', { y: 1 });
+--- expected
+argument f.y (never made), at web/a.ts:3, in a/supabase/migrations/0001_step.sql:1; left out f.x (needed), at web/a.ts:3, in a/supabase/migrations/0001_step.sql:1; 1 of 1
+
+=== a new row that its own project needs more for
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').insert({ id: 1 });
+--- expected
+orders.note open: the project of its client is; 0 of 1
+
+=== a new row that only the other project needs more for
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').insert({ id: 1 });
+--- expected
+1 of 1
+
+=== removed here and there in the other project
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text); alter table orders drop column note;
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('note');
+--- expected
+orders.note open: the project of its client is; 0 of 1
+
+=== may be gone here
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text); do $$ begin alter table orders drop column note; end $$;
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('note');
+--- expected
+orders.note open: it may be gone: a statement; 0 of 1
+
+=== may be gone in the other project
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- b/supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text); do $$ begin alter table orders drop column note; end $$;
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js';
+const db = createClient('https://abcdefghijklmnopqrst.supabase.co', k);
+db.from('orders').select('note');
+--- expected
+1 of 1
+
+=== a column that only the types have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('extra');
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+orders Some("extra") in types only; 0 of 1
+
+=== a view that only the types have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('late').select('id');
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+late None in types only; 0 of 1
+
+=== a column of a view that only the types have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('late').select('id, nope');
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+late None in types only; 0 of 1
+
+=== a value that the types don't have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.rpc('close', { nope: 1 });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+argument close.nope (never made), in 0001_step.sql:1, not in the types; left out close.id (needed), in 0001_step.sql:1; 1 of 1
+
+=== a value that the types have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.rpc('close', { id: 1 });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+1 of 1
+
+=== a new row that lacks a column that the types don't have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+orders.note open: the types of the live database; 0 of 1
+
+=== a new row with a column that only the types have
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1, note: 'a', extra: 'b' });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+orders Some("extra") in types only; 0 of 1
+
+=== a value that only the types have
+--- supabase/migrations/0001_step.sql
+create function close(x int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.rpc('close', { id: 1, x: 2 });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; extra: string }, Insert: { id: number; extra?: string } } }, Views: { late: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+close Some("id") in types only; 0 of 1
+
+=== new rows for a table of two projects, needed in both
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- c/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- expected
+left out orders.note (needed), at c/a.ts:3, in a/supabase/migrations/0001_step.sql:1; something open: the repo holds more than one; 0 of 1
+
+=== new rows for a table of two projects, needed in one
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- c/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- expected
+something open: the repo holds more than one; 0 of 1
+
+=== new rows for a table that one of two projects lacks the column of
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int primary key);
+--- c/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- expected
+something open: the repo holds more than one; 0 of 1
+
+=== wrong twice in a call
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope, nope');
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1
+
+=== wrong read and wrong filter
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('id, nope').eq('nope', 1).order('nada');
+--- expected
+column orders.nada (never made), read, in 0001_step.sql:1; column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1
+
+=== wrong and given
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1, note: 'a', nope: 2 }).select('nope');
+--- expected
+column orders.nope (never made), both, in 0001_step.sql:1; 1 of 1
+
+=== an update needs nothing
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').update({ nope: 1 }).eq('id', 2);
+--- expected
+column orders.nope (never made), written, in 0001_step.sql:1; 1 of 1
+
+=== upsert
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').upsert({ id: 1 }, { onConflict: 'nope' });
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; left out orders.note (needed), in 0001_step.sql:1; 1 of 1
+
+=== upsert on a key
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').upsert({ id: 1, note: 'a' }, { onConflict: 'id' });
+--- expected
+1 of 1
+
+=== a table that is missing and its columns
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('nope').eq('nada', 1);
+--- expected
+table nobody (never made); 1 of 1
+
+=== a joined table that is missing
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null, old text); create function close(id int) returns int language sql as $$ select 1 $$;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id, orders (nope)');
+--- expected
+table nobody (never made); column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1

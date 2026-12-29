@@ -167,3 +167,34 @@ fn apps_of_several_files() {
     let expected = "column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1";
     assert_eq!(read, expected);
 }
+
+/// The tables of these rows stand in the `# ` line above them.
+#[test]
+fn queries_that_go_to_other_tables() {
+    let (_, sections) = include_str!("cases/keys.txt")
+        .split_once("\n# ")
+        .expect("tables");
+    for section in sections.split("\n# ") {
+        let (tables, rows) = section.split_once('\n').expect("rows");
+        assert_rows(&format!("\n\n{rows}"), |row| {
+            let (table, columns) = row.split_once(": ").expect("`table: columns`");
+            told_of(
+                &[tables],
+                &format!("{CLIENT}supabase.from('{table}').select('{columns}');"),
+            )
+        });
+    }
+}
+
+#[test]
+fn names_of_functions_and_schemas() {
+    assert_rows(include_str!("cases/names.txt"), |row| {
+        let (code, sql) = row.split_once(" | ").expect("`code | sql`");
+        told_of(&[sql], &format!("{CLIENT}{code}"))
+    });
+}
+
+#[test]
+fn several_projects_and_the_types_of_the_live_database() {
+    assert_apps(include_str!("cases/projects_and_types.txt"), told);
+}
