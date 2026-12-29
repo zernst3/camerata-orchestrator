@@ -5,6 +5,7 @@ use super::Piece;
 use crate::name_links::NameLinks;
 
 const NEIGHBOURS: &str = "_camerata/context/neighbours.md";
+const LOOK_FIRST: &str = "_camerata/context/context-files.txt";
 
 fn repo(sender: &str) -> Vec<(String, String)> {
     let job = format!(
@@ -105,7 +106,7 @@ fn a_room_with_every_file_names_the_sender_and_quotes_nothing() {
         text(NEIGHBOURS)
     );
     assert!(!text(NEIGHBOURS).contains("893 | a();"));
-    let listed = text(super::room::CONTEXT_LIST_PATH);
+    let listed = text(LOOK_FIRST);
     assert_eq!(listed, "jobs/save.ts\nweb/start.ts\n");
 }
 
