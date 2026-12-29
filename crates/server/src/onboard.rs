@@ -615,11 +615,16 @@ pub struct Finding {
 
 impl Finding {
     /// What its site key is made of beside the repository and the rule: the path and the code, or
-    /// for a row about all calls of a kind, what they lie between and their fingerprint.
+    /// for a row about all calls of a kind, what they lie between and their fingerprint. A question of a
+    /// rescan that went to another line has its words in it, so that it is no other finding of that line
+    /// ([`crate::app_server::earlier::LINE_CAPTURE`]).
     pub(crate) fn key_parts(&self) -> (&str, &str) {
         match &self.all_calls {
             Some(all) => (&all.between, &all.fingerprint),
-            None => (&self.path, &self.snippet),
+            None => {
+                let line = self.captures.get(crate::app_server::earlier::LINE_CAPTURE);
+                (&self.path, line.unwrap_or(&self.snippet))
+            }
         }
     }
 

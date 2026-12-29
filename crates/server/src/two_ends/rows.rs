@@ -233,6 +233,10 @@ fn row_of(n: u32, findings: &[Finding]) -> Option<&Finding> {
     findings.get((n as usize).checked_sub(1)?)
 }
 
+/// How the sentence begins and ends that points from one row to another.
+pub(crate) const SEE_ALSO: &str = " See also \"";
+pub(crate) const MAY_BE_THE_SAME: &str = ": the two may be about the same.";
+
 /// Say in both rows that the other one may be about the same.
 fn name_each_other(new: &mut Finding, n: u32, findings: &mut [Finding]) {
     let at = (n as usize).checked_sub(1);
@@ -241,7 +245,7 @@ fn name_each_other(new: &mut Finding, n: u32, findings: &mut [Finding]) {
     };
     let see = |row: &Finding| {
         format!(
-            " See also \"{}\" in {} (`{}`, line {}): the two may be about the same.",
+            "{SEE_ALSO}{}\" in {} (`{}`, line {}){MAY_BE_THE_SAME}",
             own_words(&crate::ai_audit::finding_headline(row)),
             row.repo,
             row.path,
