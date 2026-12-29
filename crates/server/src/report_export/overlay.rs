@@ -47,7 +47,7 @@ use crate::edits::AddedFinding;
 use crate::engine_discard::RestoredKeys;
 use crate::onboard::{Finding, SealedReport};
 use crate::release_gate::evidence::ReviewerDecisions;
-use crate::review_tree::{NodeLevel, ReviewTree, TextSource, TreeNode};
+use crate::review_tree::{ReviewTree, TextSource, TreeNode};
 use camerata_api_types::review_view::SeverityTogetherView;
 
 pub(crate) mod splits;

@@ -385,6 +385,8 @@ fn edit_of(n: usize, key: &str, field: EditField, new: &str, seen: String) -> Ed
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
+        group_node: None,
     }
 }
 
