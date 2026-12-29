@@ -359,6 +359,14 @@ fn files_for_model_redaction_on() -> bool {
 #[cfg(test)]
 thread_local! {
     static REDACTION_OFF_ON_THIS_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BYTES_MASKED_ON_THIS_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The bytes [`files_for_model`] searched for secrets on this thread since the last call. The
+/// search is most of the time a pre-flight takes, so a test can hold how much of it is done.
+#[cfg(test)]
+pub(crate) fn take_bytes_masked_on_this_thread() -> usize {
+    BYTES_MASKED_ON_THIS_THREAD.with(std::cell::Cell::take)
 }
 
 /// While held, [`files_for_model`] on this thread behaves as if the operator had switched
@@ -397,6 +405,9 @@ pub(crate) fn files_for_model_with(
         );
         return files.to_vec();
     }
+    #[cfg(test)]
+    BYTES_MASKED_ON_THIS_THREAD
+        .with(|n| n.set(n.get() + files.iter().map(|(_, text)| text.len()).sum::<usize>()));
     files
         .iter()
         .map(|(path, content)| (path.clone(), redact_visible(content).into_owned()))

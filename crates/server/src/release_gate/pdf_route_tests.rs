@@ -781,7 +781,7 @@ fn the_scan_reads_code_after_a_mod_tests_declaration() {
         .expect("vuln_intel.rs is scanned");
     let production = production_part(source);
     assert!(
-        production.contains("async fn enrich_dependency_findings("),
+        production.contains("async fn fetch_dependency_feeds("),
         "the scan must read past the `mod tests;` declaration"
     );
 }

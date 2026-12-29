@@ -2057,12 +2057,10 @@ async fn the_disabled_switch_reads_nothing_and_fetches_nothing() {
     let _env = camerata_test_env::EnvGuard::set(crate::dep_audit::DISABLE_ENV_VAR, "1");
     let dir = repo(&[("Dockerfile", "FROM node:16\n")]);
     let mut report = empty_report();
-    run_runtime_audit(
-        &mut report,
-        &[("acme/app".to_string(), dir.path().to_path_buf())],
-        &crate::onboard::scope::ScanScope::none(),
-    )
-    .await;
+    let sources = [("acme/app".to_string(), dir.path().to_path_buf())];
+    let scope = crate::onboard::scope::ScanScope::none();
+    let outcome = collect_runtime_audit(&sources, &scope).await;
+    join_runtime_audit(&mut report, &sources, outcome);
     assert!(report.findings.is_empty());
     let stamp = report.provenance.vulnerability_data.clone().unwrap();
     assert!(
@@ -2088,7 +2086,8 @@ async fn the_enrichment_keeps_the_runtime_pass_stamps() {
         note: None,
     };
     report.provenance.vulnerability_data = Some(stamp);
-    crate::vuln_intel::enrich_dependency_findings(&mut report, 0, &[]).await;
+    let feeds = crate::vuln_intel::fetch_dependency_feeds(&[], &[]).await;
+    crate::vuln_intel::join_dependency_feeds(&mut report, 0, &[], &feeds);
     let after = report.provenance.vulnerability_data.unwrap();
     assert_eq!(after.endoflife.text(), "as of 2026-10-28");
     assert_eq!(after.nvd.text(), "as of 2026-10-27");
@@ -2713,23 +2712,21 @@ fn outage_stopped_report() -> ScanReport {
     report
 }
 
-/// Once the outage stop fired, the runtime pass is not run (nothing after the
-/// stop is, #582); a resume runs it over the whole inspection.
+/// Once the outage stop fired, nothing of the runtime pass joins the report (nothing merges after
+/// the stop, #582); a resume runs it over the whole inspection.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn after_an_outage_stop_the_runtime_pass_does_not_run() {
+async fn after_an_outage_stop_the_runtime_pass_does_not_join() {
     let _env = camerata_test_env::EnvGuard::set(crate::dep_audit::DISABLE_ENV_VAR, "1");
     let dir = repo(&[("Dockerfile", "FROM node:16\n")]);
     let mut report = outage_stopped_report();
-    run_runtime_audit(
-        &mut report,
-        &[("acme/app".to_string(), dir.path().to_path_buf())],
-        &crate::onboard::scope::ScanScope::none(),
-    )
-    .await;
+    let sources = [("acme/app".to_string(), dir.path().to_path_buf())];
+    let scope = crate::onboard::scope::ScanScope::none();
+    let outcome = collect_runtime_audit(&sources, &scope).await;
+    join_runtime_audit(&mut report, &sources, outcome);
     assert!(
         report.provenance.vulnerability_data.is_none(),
-        "the runtime pass ran after the outage stop: {:?}",
+        "the runtime pass joined after the outage stop: {:?}",
         report.provenance.vulnerability_data
     );
     assert!(report.findings.is_empty());

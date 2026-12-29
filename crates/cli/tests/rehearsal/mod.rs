@@ -1714,14 +1714,14 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
     // ---- Attempt A: the 429 burst and the slow batch, then the credit runs out ----
     let a_began = Instant::now();
     let a = rig.start(&scale).await;
-    // An attempt the outage stop ended runs no preview after the stop (#582); the finished run
-    // below runs them.
+    // The tools of the attempt ran before its first model call, so before the stop. Their rows are
+    // held back from its report (#582); the finished run below runs them again and has each once.
     if a.outage_stopped() {
         use camerata_server::pinned_tools::fixtures::FakeTools;
         use camerata_server::pinned_tools::Artifact;
         assert!(
-            FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff)).is_empty(),
-            "the ruff preview ran after the outage stop"
+            !FakeTools::runs_of(&rig.tools.entry(Artifact::Ruff)).is_empty(),
+            "the ruff preview runs before the first model call"
         );
     }
     eprintln!(
@@ -1907,8 +1907,7 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
     );
 
     // The previews really ran, offline, on the fixture tools (#587): never turned into not-run
-    // notes for want of a tool. Checked on the finished run: an outage-stopped attempt runs no
-    // preview (#582).
+    // notes for want of a tool. Every attempt runs them, before its first model call.
     {
         use camerata_server::pinned_tools::fixtures::FakeTools;
         use camerata_server::pinned_tools::Artifact;

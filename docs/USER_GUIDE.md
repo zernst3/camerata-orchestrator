@@ -1621,10 +1621,18 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    a repo and is inspectable is handed to the AI review.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
-   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
-   dependency audit and each preview linter: not started yet, then running, then done with a findings
-   count). The security floor runs first; with an AI review the preview linters and the dependency
-   audit run after it, so they read "not started yet" until it ends. The progress line says "The
+   AI agent-activity drawer**, with an overall done/total bar plus a row per check: not started yet, then running, then done with a
+   findings count. Each row has a name and one sentence on what the check does: **Security floor**,
+   **Camerata's own checks** (whole-project checks such as database access rules, unused code and
+   imports across layers), **ESLint for JavaScript and TypeScript**, **Clippy for Rust**, **Ruff for
+   Python**, **Semgrep code patterns**, **Rules without a tool** and **Known problems in packages**.
+   The outside tools run first, before any AI work, and each row says how much its tool found as soon
+   as it ends. The number of findings so far leaves the linters' findings out until the end, so a line
+   that two checks report never counts twice. The security floor and Camerata's own checks follow, then the AI review of the same
+   repository. So a tool that cannot be set up stops the inspection before any AI work is paid for.
+   The AI review never sees what the tools found, and the finished report is the same as when they
+   ran after it. **Stop** ends a running tool at once; **Run what remains** runs the tools again, so
+   no finding is lost or counted twice. The progress line says "The
    local checks are running" until the parts of the AI review are known, then counts them ("1/3
    passes"). With the local checks switched off it says "The inspection has started" until then. A tool that ended without checking anything reads **not checked**, with the reason the
    run records beside it (the dependency audit found no lockfile to read or timed out, a preview
@@ -2940,8 +2948,13 @@ the panel:
   to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
   names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
-Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
-pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
+While the pre-flight is worked out the panel says "Working out the pre-flight... Start is off until it
+is ready." Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) or the
+ticked rules makes the pre-flight an old one. The panel stays and says so ("The spend limit changed. Work out the
+pre-flight again before you start."), and **Start inspection** is off, so the inspection sent is always
+the one the pre-flight was shown for. Press **Work out the pre-flight again** in the panel: it takes the
+choices and the ticked rules as they are then. The earlier figures stay readable under "What follows is
+from before the change."
 **Back** closes it without sending anything. The server makes the two spend checks again when a start
 reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
 refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
@@ -3154,9 +3167,13 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
 asynchronously). The **CLI** backend drives the operator's own Claude Code subscription; it is for
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
-each call is its own subprocess. The app's estimate is at API prices for either backend (on the CLI
-backend it is the real-time run's API price, since that backend cannot batch); the command line
-pre-flight still prices the backend in use. On the command line
+each call is its own subprocess. Every estimate is at API prices for either backend (on the CLI
+backend it is the real-time run's API price, since that backend cannot batch): the figure above the
+button, the pre-flight, the command line's plan, the lowest spend limit that is accepted and a resume
+all show the same one. What a run has spent is counted from its tokens at the same list prices. On the
+CLI backend a run sends more tokens than the estimate counts, because the tool adds its own text to
+each call and stores it for an hour at twice the price, so it can cost more than the estimate. The
+suggested spend limit leaves room for that. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
 
 ---

@@ -50,6 +50,11 @@ impl StandIn {
         self.seen.lock().unwrap().clone()
     }
 
+    /// The piece of `folder` fails as a call does once the credit is used up, or none does.
+    pub(crate) fn credit_out_for(&self, folder: Option<&str>) {
+        *self.credit_out_for.lock().unwrap() = folder.map(str::to_string);
+    }
+
     /// A stand-in that also counts, for `rule`, the lines that follow each option.
     pub(crate) fn counting(rule: &'static str, ways: &[(&'static str, &'static str)]) -> Self {
         let ways = ways.iter().map(|(option, line)| (rule, *option, *line));

@@ -2,8 +2,9 @@
 //! EPSS (exploit probability), plus the provenance stamp that says how current each feed was.
 //!
 //! This is the ONE implementation of the enrichment. `start_audit_job` (the desktop app's scan
-//! job) and `camerata inspect` (the CLI) each run the osv-scanner pass and
-//! then call [`enrich_dependency_findings`] once over the rows that pass added.
+//! job) and `camerata inspect` (the CLI) run it with their tools (`crate::tool_phase`): the feeds are
+//! asked once ([`fetch_dependency_feeds`]) before the AI review, and the rows are labelled when they
+//! join the report after it ([`join_dependency_feeds`]).
 //!
 //! # What it does
 //!
@@ -505,39 +506,61 @@ fn unavailable_note(label: &str, state_reason: Option<&str>, effect: &str) -> Op
     })
 }
 
-/// The testable core of [`enrich_dependency_findings`]: enrich `findings` from the feeds behind
-/// `fetcher` (cached under `cache_dir`, when one resolves) and return the stamp plus a coverage
-/// note per feed that could not be consulted. Both feeds run under [`ENRICHMENT_BUDGET`].
-pub async fn enrich_with(
-    findings: &mut [Finding],
-    osv_runs: &[OsvRun],
-    fetcher: &dyn FeedFetcher,
-    cache_dir: Option<&Path>,
+/// What the feeds said about one run's dependency and runtime rows, fetched when the tools ran and
+/// applied to the rows once they are in the report ([`join_dependency_feeds`]).
+pub struct DependencyFeeds {
     now: DateTime<Utc>,
-) -> (VulnDataStamp, Vec<CoverageNote>) {
-    enrich_with_budget(
-        findings,
-        osv_runs,
-        fetcher,
-        cache_dir,
-        now,
-        ENRICHMENT_BUDGET,
-    )
-    .await
+    answers: FeedAnswers,
 }
 
-/// [`enrich_with`] with the time budget as a parameter, so a test can exercise the timeout path
-/// without waiting 45 s.
-async fn enrich_with_budget(
-    findings: &mut [Finding],
+enum FeedAnswers {
+    /// `CAMERATA_DISABLE_DEP_AUDIT` was set: no feed was asked.
+    Disabled,
+    /// Nothing was scanned, so there was nothing to look up.
+    NothingScanned,
+    Asked {
+        kev: FeedState<KevFeed>,
+        epss: FeedState<EpssBatch>,
+    },
+}
+
+impl DependencyFeeds {
+    /// The answers of a run whose dependency audit never got to its end.
+    pub fn nothing_scanned() -> Self {
+        Self {
+            now: Utc::now(),
+            answers: FeedAnswers::NothingScanned,
+        }
+    }
+
+    /// The same run once it is known that none of its dependency rows join the report (an outage
+    /// stop, #582): the stamp then says the audit did not run. A disabled audit stays disabled.
+    pub fn with_nothing_joined(self) -> Self {
+        match self.answers {
+            FeedAnswers::Disabled => self,
+            _ => Self::nothing_scanned(),
+        }
+    }
+
+    /// Label `rows` from the feeds: a known exploited row is raised, EPSS is attached.
+    pub fn label(&self, rows: &mut [Finding]) {
+        if let FeedAnswers::Asked { kev, epss } = &self.answers {
+            apply(rows, kev, epss);
+        }
+    }
+}
+
+/// [`fetch_dependency_feeds`] behind `fetcher` (cached under `cache_dir`, when one resolves). The
+/// budget is a parameter, so a test can exercise the timeout path without waiting 45 s.
+async fn fetch_feeds(
+    findings: &[Finding],
     osv_runs: &[OsvRun],
     fetcher: &dyn FeedFetcher,
     cache_dir: Option<&Path>,
     now: DateTime<Utc>,
     budget: Duration,
-) -> (VulnDataStamp, Vec<CoverageNote>) {
-    let osv = osv_stamp(osv_runs, now);
-    let osv_ran = !matches!(osv, FeedStamp::NotChecked { .. });
+) -> DependencyFeeds {
+    let osv_ran = osv_runs.iter().any(|r| r.ran);
     // A runtime vulnerability is looked up whether or not osv-scanner ran; a dependency finding
     // only counts when it did (without a scan there are none to look up).
     let cves: BTreeSet<String> = findings
@@ -549,10 +572,10 @@ async fn enrich_with_budget(
     if !osv_ran && cves.is_empty() {
         // Nothing was scanned (no dependency audit and no runtime vulnerability either), so
         // there is nothing to look up and no reason to fetch.
-        return (
-            VulnDataStamp::all_not_checked(REASON_AUDIT_DID_NOT_RUN),
-            Vec::new(),
-        );
+        return DependencyFeeds {
+            now,
+            answers: FeedAnswers::NothingScanned,
+        };
     }
 
     // The two feeds do not depend on each other, so they are fetched at the same time, each under
@@ -581,23 +604,106 @@ async fn enrich_with_budget(
             feeds::resolve_epss(fetched, epss_cache.as_deref(), now, &cves)
         }
     };
+    DependencyFeeds {
+        now,
+        answers: FeedAnswers::Asked { kev, epss },
+    }
+}
 
-    apply(findings, &kev, &epss);
+/// Ask the feeds about the run's runtime and dependency `rows`. Call ONCE per run, after the
+/// osv-scanner pass over every repo, with each repo's [`OsvRun`]. Both feeds run under
+/// [`ENRICHMENT_BUDGET`].
+///
+/// With `CAMERATA_DISABLE_DEP_AUDIT` set (test isolation, see `dep_audit::DISABLE_ENV_VAR`) no
+/// feed is fetched and the stamp says the dependency audit was disabled.
+pub async fn fetch_dependency_feeds(rows: &[Finding], osv_runs: &[OsvRun]) -> DependencyFeeds {
+    let disabled = std::env::var(crate::dep_audit::DISABLE_ENV_VAR)
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let now = Utc::now();
+    if disabled {
+        return DependencyFeeds {
+            now,
+            answers: FeedAnswers::Disabled,
+        };
+    }
+    let cache_dir = crate::app_dirs::camerata_dir().map(|d| d.join("vuln-intel"));
+    let http = HttpFetcher::new();
+    let fetcher: &dyn FeedFetcher = match &http {
+        Ok(fetcher) => fetcher,
+        Err(e) => {
+            tracing::warn!("could not build the vulnerability feed HTTP client: {e}");
+            &Unreachable
+        }
+    };
+    fetch_feeds(
+        rows,
+        osv_runs,
+        fetcher,
+        cache_dir.as_deref(),
+        now,
+        ENRICHMENT_BUDGET,
+    )
+    .await
+}
 
-    let cisa_kev = match &kev {
+/// Fetch the feeds behind `fetcher` for `findings` and label them in one step, returning the stamp
+/// plus a coverage note per feed that could not be consulted.
+pub async fn enrich_with(
+    findings: &mut [Finding],
+    osv_runs: &[OsvRun],
+    fetcher: &dyn FeedFetcher,
+    cache_dir: Option<&Path>,
+    now: DateTime<Utc>,
+) -> (VulnDataStamp, Vec<CoverageNote>) {
+    let feeds = fetch_feeds(
+        findings,
+        osv_runs,
+        fetcher,
+        cache_dir,
+        now,
+        ENRICHMENT_BUDGET,
+    )
+    .await;
+    enrich_from(findings, osv_runs, &feeds)
+}
+
+/// Label `findings` from `feeds` and return the stamp plus a coverage note per feed that could not
+/// be consulted.
+fn enrich_from(
+    findings: &mut [Finding],
+    osv_runs: &[OsvRun],
+    feeds: &DependencyFeeds,
+) -> (VulnDataStamp, Vec<CoverageNote>) {
+    let now = feeds.now;
+    let (kev, epss) = match &feeds.answers {
+        FeedAnswers::Disabled => {
+            return (VulnDataStamp::all_not_checked(REASON_DISABLED), Vec::new())
+        }
+        FeedAnswers::NothingScanned => {
+            return (
+                VulnDataStamp::all_not_checked(REASON_AUDIT_DID_NOT_RUN),
+                Vec::new(),
+            )
+        }
+        FeedAnswers::Asked { kev, epss } => (kev, epss),
+    };
+    feeds.label(findings);
+
+    let cisa_kev = match kev {
         FeedState::Checked { data, cached_on } => FeedStamp::Checked {
             as_of: data.date_released.clone(),
             note: cached_note(cached_on),
         },
         FeedState::NotChecked { reason } => FeedStamp::not_checked(reason),
     };
-    let first_epss = match &epss {
+    let first_epss = match epss {
         FeedState::Checked { data, cached_on } => epss_stamp(data, cached_on, now),
         FeedState::NotChecked { reason } => FeedStamp::not_checked(reason),
     };
 
     let mut notes = Vec::new();
-    let kev_reason = match &kev {
+    let kev_reason = match kev {
         FeedState::NotChecked { reason } => Some(reason.as_str()),
         FeedState::Checked { .. } => None,
     };
@@ -606,7 +712,7 @@ async fn enrich_with_budget(
         kev_reason,
         "no dependency finding is labelled known exploited",
     ));
-    let epss_reason = match &epss {
+    let epss_reason = match epss {
         FeedState::NotChecked { reason } if reason != REASON_NO_CVES => Some(reason.as_str()),
         _ => None,
     };
@@ -620,8 +726,8 @@ async fn enrich_with_budget(
         VulnDataStamp {
             cisa_kev,
             first_epss,
-            osv,
-            // The runtime pass owns these two; `enrich_dependency_findings` carries them over.
+            osv: osv_stamp(osv_runs, now),
+            // The runtime pass owns these two; `join_dependency_feeds` carries them over.
             endoflife: not_recorded(),
             nvd: not_recorded(),
         },
@@ -629,65 +735,28 @@ async fn enrich_with_budget(
     )
 }
 
-/// Enrich the dependency findings this run added (`report.findings[first_dep_row..]`) with KEV
-/// and EPSS, stamp `report.provenance.vulnerability_data`, and record a coverage note for any
-/// feed that could not be consulted. Call ONCE per run, after the osv-scanner pass over every
-/// repo, with each repo's [`OsvRun`].
-///
-/// With `CAMERATA_DISABLE_DEP_AUDIT` set (test isolation, see `dep_audit::DISABLE_ENV_VAR`) no
-/// feed is fetched and the stamp says the dependency audit was disabled.
-pub async fn enrich_dependency_findings(
+/// Label the runtime and dependency findings this run added (`report.findings[first_dep_row..]`)
+/// from `feeds`, stamp `report.provenance.vulnerability_data`, and record a coverage note for any
+/// feed that could not be consulted. Call ONCE per run, after the rows of every repo joined.
+pub fn join_dependency_feeds(
     report: &mut ScanReport,
     first_dep_row: usize,
     osv_runs: &[OsvRun],
+    feeds: &DependencyFeeds,
 ) {
-    let disabled = std::env::var(crate::dep_audit::DISABLE_ENV_VAR)
-        .map(|v| !v.is_empty())
-        .unwrap_or(false);
-    // The runtime pass (`runtime_audit`) runs first and leaves its two feeds' stamps here.
+    // The runtime pass (`runtime_audit`) joins first and leaves its two feeds' stamps here.
     let runtime_stamps = report
         .provenance
         .vulnerability_data
         .take()
         .map(|s| (s.endoflife, s.nvd));
-    let carry = |mut stamp: VulnDataStamp| {
-        if let Some((endoflife, nvd)) = runtime_stamps.clone() {
-            stamp.endoflife = endoflife;
-            stamp.nvd = nvd;
-        }
-        stamp
-    };
-    if disabled {
-        report.provenance.vulnerability_data =
-            Some(carry(VulnDataStamp::all_not_checked(REASON_DISABLED)));
-        return;
-    }
     let first = first_dep_row.min(report.findings.len());
-    let cache_dir = crate::app_dirs::camerata_dir().map(|d| d.join("vuln-intel"));
-    let (stamp, notes) = match HttpFetcher::new() {
-        Ok(fetcher) => {
-            enrich_with(
-                &mut report.findings[first..],
-                osv_runs,
-                &fetcher,
-                cache_dir.as_deref(),
-                Utc::now(),
-            )
-            .await
-        }
-        Err(e) => {
-            tracing::warn!("could not build the vulnerability feed HTTP client: {e}");
-            enrich_with(
-                &mut report.findings[first..],
-                osv_runs,
-                &Unreachable,
-                cache_dir.as_deref(),
-                Utc::now(),
-            )
-            .await
-        }
-    };
-    report.provenance.vulnerability_data = Some(carry(stamp));
+    let (mut stamp, notes) = enrich_from(&mut report.findings[first..], osv_runs, feeds);
+    if let Some((endoflife, nvd)) = runtime_stamps {
+        stamp.endoflife = endoflife;
+        stamp.nvd = nvd;
+    }
+    report.provenance.vulnerability_data = Some(stamp);
     report.coverage_notes.extend(notes);
 }
 

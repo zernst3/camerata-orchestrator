@@ -2,8 +2,8 @@
 //! app shows before Start (through [`crate::run_plan`]). Moved here from the command line crate
 //! so both paths word it from one place.
 //!
-//! The arithmetic is `camerata_ui_core::scan::estimate_audit_cost`, the estimator the cockpit
-//! shows; this module only feeds it the facts the scan will actually use
+//! The arithmetic is `camerata_ui_core::scan::estimate_run_cost_by_repo` and `agent_later_stages`,
+//! the estimators the cockpit shows, at API prices on either backend (GitHub #336); this module only feeds it the facts the scan will actually use
 //! ([`crate::preflight`]) and words the result. It is an ESTIMATE and says so, with
 //! its basis, because a number shown before a spend decision that reads like a quote is worse
 //! than none.
@@ -261,7 +261,7 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
         out,
         "  basis: {code_chars} characters of code in {files} file(s), {rules} rule(s) checked by the \
          model ({multi} with alternatives), audit model {}, calibration model {}, group review model {}, \
-         {mode} mode, {backend} backend; characters-per-token heuristic with prompt-cache pricing modeled",
+         {mode} mode, {backend} backend; at API prices with prompt caching, from a characters-per-token heuristic",
         inputs.model, inputs.calibration_model, inputs.group_review_model
     )
     .ok();
@@ -441,7 +441,7 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
 /// figure each for the run: they read the whole report once) and the fix stage of each repository,
 /// over the problems the run estimate assumes the finder reports, and the clone judge when a clone
 /// rule is selected (it runs before the finder). Each is priced by the same arithmetic as the
-/// engine finder's figure (`estimate_run_stage_dollars`), at each stage's effort.
+/// engine finder's figure, at each stage's effort and at API prices.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AgentLaterStages {
     /// The problems the figures assume: the sites the run estimate expects for the files read.
@@ -592,87 +592,68 @@ impl AgentLaterStages {
     }
 }
 
-/// [`AgentLaterStages`] for the run `inputs` describes.
+/// [`AgentLaterStages`] for the run `inputs` describes, from the figures the screen shows
+/// (`camerata_ui_core::scan::agent_later_stages`): at API prices on either backend (GitHub #336).
 pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStages {
     use crate::run_store::PartKind;
-    use camerata_ui_core::scan::{estimate_run_stage_dollars, estimated_sites};
+    use camerata_ui_core::scan::{agent_later_stages, estimated_sites};
     let mode = if inputs.batch { "batch" } else { "parallel" };
-    let priced = |id: &str| {
+    fn priced(id: &str) -> Option<PricedModel<'_>> {
         price_of(id).map(|(price_in, price_out)| PricedModel {
-            id: "",
+            id,
             price_in,
             price_out,
         })
-    };
-    let calibration = priced(&inputs.calibration_model);
-    // On the CLI backend a fast fix model is billed at the calibration model's rates
-    // (`CLI_FAST_MODEL_BILLED_AS_CALIBRATION`): with no price for that model, the fix stage cannot
-    // be priced there, and is named instead of read as free.
-    let fix_model = inputs.fix_model.as_deref();
-    let fix_priceable = |id: &str| {
-        !(inputs.backend == ProjectBackend::Cli
-            && camerata_ui_core::scan::CLI_FAST_MODEL_BILLED_AS_CALIBRATION
-            && id.contains("haiku")
-            && calibration.is_none())
-    };
-    let fix_price = fix_model.filter(|id| fix_priceable(id)).and_then(priced);
-    let group_review_price = priced(&inputs.group_review_model);
-    let rule_fit_price = priced(&inputs.rule_fit_model);
-    let duplicate_check_price = priced(&inputs.duplicate_check_model);
-    let judge_price = inputs.clone_judge_model.as_deref().and_then(priced);
-    let zero = PricedModel {
+    }
+    // The scan's own figure is the finder's: no stage below reads these two.
+    let not_read = PricedModel {
         id: "",
         price_in: 0.0,
         price_out: 0.0,
     };
-    fn with_id<'a>(m: Option<PricedModel<'_>>, id: &'a str) -> Option<PricedModel<'a>> {
-        m.map(|m| PricedModel {
-            id,
-            price_in: m.price_in,
-            price_out: m.price_out,
-        })
-    }
+    let fix_model = inputs.fix_model.as_deref();
+    let models = RunModels {
+        scan: not_read,
+        calibration: not_read,
+        group_review: priced(&inputs.group_review_model),
+        rule_fit: priced(&inputs.rule_fit_model),
+        duplicate_check: priced(&inputs.duplicate_check_model),
+        fix: fix_model.and_then(priced),
+        clone_judge: inputs.clone_judge_model.as_deref().and_then(priced),
+    };
+    let flags = RunFlags {
+        deep: false,
+        backend: inputs.backend,
+        // The agent finder writes each finding's detail itself: there is no detail step.
+        terse_output: false,
+        efforts: inputs.run_efforts(),
+    };
+    // A stage has a figure exactly when its model has a list price, for every repository or none.
+    let start = |m: &Option<PricedModel<'_>>| m.as_ref().map(|_| 0.0f64);
+    let mut group_review = start(&models.group_review);
+    let mut rule_fit = start(&models.rule_fit);
+    let mut duplicate_check = start(&models.duplicate_check);
+    let mut judge = start(&models.clone_judge);
+    let add = |sum: &mut Option<f64>, repo: Option<f64>| {
+        *sum = sum.zip(repo).map(|(a, b)| a + b);
+    };
     let mut problems = 0usize;
-    let mut group_review = 0.0f64;
-    let mut rule_fit = 0.0f64;
-    let mut duplicate_check = 0.0f64;
-    let mut judge = 0.0f64;
     let mut fix_rows: Vec<crate::cost_checkpoint::LaterStageFigure> = Vec::new();
     for r in run_repo_inputs(inputs.repos) {
-        let models = RunModels {
-            // Only the stages below are read; the scan's own figure is the finder's.
-            scan: with_id(priced(&inputs.model), &inputs.model).unwrap_or(zero),
-            calibration: with_id(calibration, &inputs.calibration_model).unwrap_or(zero),
-            group_review: with_id(group_review_price, &inputs.group_review_model),
-            rule_fit: with_id(rule_fit_price, &inputs.rule_fit_model),
-            duplicate_check: with_id(duplicate_check_price, &inputs.duplicate_check_model),
-            fix: fix_model.and_then(|id| with_id(fix_price, id)),
-            clone_judge: inputs
-                .clone_judge_model
-                .as_deref()
-                .and_then(|id| with_id(judge_price, id)),
-        };
-        let flags = RunFlags {
-            deep: false,
-            backend: inputs.backend,
-            // The agent finder writes each finding's detail itself: there is no detail step.
-            terse_output: false,
-            efforts: inputs.run_efforts(),
-        };
-        let d = estimate_run_stage_dollars(&r, mode, &models, flags);
+        let d = agent_later_stages(&r, mode, &models, flags);
         if r.selected > 0 {
             problems += estimated_sites(&r, mode, inputs.backend);
         }
-        group_review += d.group_review;
-        rule_fit += d.rule_fit;
-        duplicate_check += d.duplicate_check;
-        judge += d.clone_judge;
+        add(&mut group_review, d.group_review);
+        add(&mut rule_fit, d.rule_fit);
+        add(&mut duplicate_check, d.duplicate_check);
+        add(&mut judge, d.clone_judge);
         if let Some(id) = fix_model {
             fix_rows.push(crate::cost_checkpoint::LaterStageFigure {
                 kind: PartKind::Fix,
                 repo: r.repo.clone(),
                 model: id.to_string(),
-                usd: fix_price.map(|_| d.fix),
+                usd: d.fix,
             });
         }
     }
@@ -680,24 +661,15 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
         kind: PartKind::GroupReview,
         repo: String::new(),
         model: inputs.group_review_model.clone(),
-        usd: group_review_price.map(|_| group_review),
+        usd: group_review,
     }];
     stages.extend(fix_rows);
     AgentLaterStages {
         problems,
         stages,
-        rule_fit: (
-            inputs.rule_fit_model.clone(),
-            rule_fit_price.map(|_| rule_fit),
-        ),
-        duplicate_check: (
-            inputs.duplicate_check_model.clone(),
-            duplicate_check_price.map(|_| duplicate_check),
-        ),
-        clone_judge: inputs
-            .clone_judge_model
-            .as_ref()
-            .map(|id| (id.clone(), judge_price.map(|_| judge))),
+        rule_fit: (inputs.rule_fit_model.clone(), rule_fit),
+        duplicate_check: (inputs.duplicate_check_model.clone(), duplicate_check),
+        clone_judge: inputs.clone_judge_model.clone().map(|id| (id, judge)),
     }
 }
 
@@ -1404,6 +1376,47 @@ mod tests {
         assert!(cli(&few) < cli(&many), "{} vs {}", cli(&few), cli(&many));
         let api = |repos| build(&inputs(repos, None)).estimate_usd.unwrap();
         assert!(api(&few) < api(&many), "{} vs {}", api(&few), api(&many));
+    }
+
+    /// GitHub #336: the pre-flight is at API prices on either backend, for both finders and at any
+    /// size, and names no stage as not priced that the other backend prices. The run is the same
+    /// real time run on both, so the figures are the same.
+    #[test]
+    fn the_backend_changes_no_figure_of_the_pre_flight() {
+        for (files, chars, rules) in [(1, 800, 1), (20, 26_544, 152), (60, 400_000, 311)] {
+            let repos = [
+                with_files(files, chars, rules),
+                named("acme/web", chars / 3, rules),
+            ];
+            let on = |backend| PreflightInputs {
+                backend,
+                terse_output: true,
+                fix_model: Some("claude-haiku-5-5".into()),
+                clone_judge_model: Some("claude-haiku-5-5".into()),
+                ..agent_inputs(&repos, None)
+            };
+            let (api, cli) = (on(ProjectBackend::Api), on(ProjectBackend::Cli));
+            let engine = build(&cli).estimate_usd.expect("priced");
+            assert_eq!(Some(engine), build(&api).estimate_usd, "{files} files");
+            assert_eq!(
+                build_agent_finder(&cli, None, FINDER).text,
+                build_agent_finder(&api, None, FINDER).text
+            );
+            assert_eq!(
+                agent_finder_checkpoint_plan(&cli, None, FINDER),
+                agent_finder_checkpoint_plan(&api, None, FINDER)
+            );
+        }
+        // A fix model with a list price is priced on the CLI too when the calibration model has none.
+        let repos = [repo(1_000, 3)];
+        let later = agent_later_stages(&PreflightInputs {
+            backend: ProjectBackend::Cli,
+            fix_model: Some("claude-haiku-5-5".into()),
+            calibration_model: "acme-unpriced-model".into(),
+            ..agent_inputs(&repos, None)
+        });
+        assert!(later.fix_usd().is_some(), "{later:?}");
+        assert_eq!(later.not_priced(), Vec::<String>::new());
     }
 
     /// A repo of `n` files of `lines` lines each, so the planner cuts it by size.

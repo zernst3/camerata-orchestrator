@@ -127,9 +127,28 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
     let audit_deep = choices.deep;
     // The pre-flight of the inspection the operator asked for, and that inspection, held until
-    // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
+    // Start in the pre-flight panel sends it (#564). A change to the run's choices takes that
+    // inspection away, so an old plan can't be started, also one that is still being worked out; the
+    // panel stays and offers to work the plan out again.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
+    let mut plan_is_old = move |what: ChangedChoice| {
+        pending_start.set(None);
+        let state = preflight.peek().clone();
+        if let Some(state) = state {
+            preflight.set(Some(state.after_change(what)));
+        }
+    };
+    let mut ask_again = use_signal(|| 0_u32);
+    let would_inspect = use_signal(|| Option::<RulesNow>::None);
+    // Whether a press on Inspect would now send other rules than the inspection that waits for Start:
+    // one was ticked or unticked, another alternative was chosen or a custom rule changed.
+    let rules_changed = move || {
+        let now = *would_inspect.peek();
+        pending_start.peek().as_ref().is_some_and(|waiting| {
+            now.is_some_and(|now| !same_rules(&waiting.rules, &now.call(())))
+        })
+    };
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
     let checks = choices.checks;
@@ -355,6 +374,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // from the active project's existing custom rules (so re-opening shows them); the draft
     // restore below overlays any in-flight onboarding additions.
     let custom_rules = use_signal(Vec::<CustomRuleView>::new);
+    // A plan is for the rules it was made with too. The table puts each tick in the map one step
+    // later, so this hears of a tick when the panel can already tell the rules of now.
+    use_effect(move || {
+        let _ = (repo_selection.read(), chosen.read(), custom_rules.read());
+        let _ = would_inspect.read();
+        if rules_changed() {
+            plan_is_old(ChangedChoice::Other);
+        }
+    });
     use_context_provider(|| custom_rules);
 
     // Per-rule repo placement OVERRIDE (rule id -> repos it installs into). Starts EMPTY:
@@ -2035,6 +2063,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
+                        ask_again,
+                        would_inspect,
                         auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
@@ -2149,34 +2179,29 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     checks: checks,
                     on_checks: move |c| {
                         run_choices.change(|r| r.checks = c);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     run_mode: audit_mode.clone(),
                     recommended_mode: recommended_mode.clone(),
                     on_run_mode: move |m: String| {
                         run_choices.change(|r| r.mode = Some(m));
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     full_ticked: audit_full_scan,
                     on_full: move |v| {
                         run_choices.change(|r| r.full = v);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     spend_limit: audit_spend_limit.clone(),
                     on_spend_limit: move |v: String| {
                         run_choices.change(|r| r.spend_limit = v);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::SpendLimit);
                     },
                     deep_available: feature_flags.soc2 && checks.uses_a_model(),
                     deep: audit_deep,
                     on_deep: move |v| {
                         run_choices.change(|r| r.deep = v);
-                        preflight.set(None);
-                        pending_start.set(None);
+                        plan_is_old(ChangedChoice::Other);
                     },
                     busy: is_running(),
                 }
@@ -2188,8 +2213,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             preflight.set(None);
                             pending_start.set(None);
                         },
+                        on_again: move |()| ask_again += 1,
                         on_start: move |()| {
                             if is_running() {
+                                return;
+                            }
+                            // A tick of this very moment, before the screen was drawn again.
+                            if rules_changed() {
+                                plan_is_old(ChangedChoice::Other);
                                 return;
                             }
                             let Some(p) = pending_start.take() else {

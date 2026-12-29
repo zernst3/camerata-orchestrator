@@ -274,6 +274,8 @@ pub mod terminal;
 #[doc(hidden)]
 pub mod test_git;
 pub mod test_tamper;
+/// The external tools of an inspection, run before the AI review and joined after it.
+pub mod tool_phase;
 pub mod tool_provisioning;
 mod tool_row_groups;
 pub use tool_row_groups::settle_tool_causes;
@@ -3303,7 +3305,7 @@ pub(crate) async fn start_audit_job(
                 } else {
                     // Derive the UNION of all languages present across every source repo.
                     // Stack-gating uses this union so the pre-declared tool count matches the
-                    // tools that `merge_scan_preview` will actually run (which gates per-repo
+                    // tools that the tool phase will actually run (which gates per-repo
                     // but adds to the same job). Using the union is conservative: a tool
                     // present in ANY repo stays in the denominator.
                     let mut union_languages = std::collections::HashSet::<String>::new();
@@ -3799,6 +3801,47 @@ pub(crate) async fn start_audit_job(
                 );
                 return;
             }
+            // The external tools run before the first model call, so one that cannot be provisioned
+            // ends the run before anything is paid for (#587, #582). What they found is held and
+            // joins the report after the review, where it always did (`tool_phase`).
+            #[allow(unused_mut)]
+            let mut dep_audit_limit = std::time::Duration::from_secs(60);
+            #[cfg(test)]
+            if let Some(short) = crate::tool_phase::short_dep_audit_limit() {
+                dep_audit_limit = short;
+            }
+            let tool_inputs = run_deterministic.then(|| crate::tool_phase::ToolInputs {
+                sources: &sources,
+                preview_rules: &preview_rules,
+                corpus: corpus.as_ref(),
+                scope: &scan_scope,
+                tooling: client_tooling,
+                tools: &tools,
+                job: Some((&body_jobs, &body_jid)),
+                // The app never waits longer than this for one repository's dependency scan; a scan
+                // past it is a disclosed note.
+                dep_audit_limit: Some(dep_audit_limit),
+            });
+            #[cfg(test)]
+            let (tool_inputs, after_the_review) =
+                match std::env::var_os(crate::tool_phase::AFTER_THE_REVIEW) {
+                    Some(_) => (None, tool_inputs),
+                    None => (tool_inputs, None),
+                };
+            let mut tool_phase = None;
+            if let Some(inputs) = tool_inputs {
+                let run = Box::pin(crate::tool_phase::run_tools_until_stopped(
+                    inputs,
+                    &run_control,
+                ));
+                match run.await {
+                    Ok(phase) => tool_phase = Some(phase),
+                    Err(stop) => {
+                        body_jobs.fail(&body_jid, stop.to_string());
+                        return;
+                    }
+                }
+            }
             // The run's control is in scope, so the meters the audit makes link the run's outage
             // stop to it: a call that is waiting out the network never sends after the stop.
             // Boxed from the inside out: a future built by value inside another is copied through
@@ -3844,8 +3887,7 @@ pub(crate) async fn start_audit_job(
             // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
             // TEST SUPPORT (#889): the job fails here, after stage 1's model calls and before any
-            // inspection is saved, the way a preview or dependency audit tool that cannot be
-            // provisioned ends it. Production builds have no such seam.
+            // inspection is saved. Production builds have no such seam.
             #[cfg(any(test, feature = "test-support"))]
             if std::env::var_os("CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE").is_some() {
                 body_jobs.fail(
@@ -3875,128 +3917,18 @@ pub(crate) async fn start_audit_job(
                 engagement_project.as_ref(),
                 &report,
             ));
-            // SCAN-TIME deterministic PREVIEW pass (advisory; not enforced until wired). Gated on
-            // the deterministic selection; reports per-tool progress into the job so the cockpit's
-            // deterministic progress view shows each preview tool start/run/done live.
-            if run_deterministic {
-                // A tool that could not be provisioned mid-run stops the run (#587, #582).
-                if let Err(stop) = Box::pin(merge_scan_preview(
-                    &mut report,
-                    &sources,
-                    &preview_rules,
-                    corpus.as_ref(),
-                    Some((&body_jobs, &body_jid)),
-                    client_tooling,
-                    &scan_scope,
-                    &tools,
-                ))
-                .await
-                {
-                    body_jobs.fail(&body_jid, stop.to_string());
-                    return;
-                }
-                body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |tool| {
-                    !tool.ends_with("dep-audit")
-                });
+            // What the tools found joins the reviewed report here, after the review and before the
+            // evidence gate, the severity bounds and the group review, which all read every row.
+            #[cfg(test)]
+            if let Some(inputs) = after_the_review {
+                let found = Box::pin(crate::tool_phase::run_tools(inputs)).await;
+                let found = found.expect("the comparison's tools run");
+                tool_phase = Some(crate::tool_phase::ToolPhase::Done(Box::new(found)));
             }
-
-            // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────
-            //
-            // dep-audit runs AFTER the floor AND the preview linters so a slow osv-scanner never
-            // blocks them. osv-scanner is provisioned first, outside the bound; a provisioning
-            // failure fails the job (#587). Only the scan is bounded, at 60 s; a scan past it
-            // is a disclosed note and the scan completes without dep-audit findings.
-            //
-            // Gated on `run_deterministic` (dep-audit is part of the deterministic floor);
-            // CAMERATA_DISABLE_DEP_AUDIT bypasses it entirely for test isolation.
-            if run_deterministic {
-                use tokio::time::Duration;
-                let dep_audit_timeout = Duration::from_secs(60);
-                // Pass-1 W1 seal fix: snapshotted so the whole loop's net additions get ONE ledger
-                // stage entry (see `crate::scan_ledger::record_addition_stage`).
-                // Runtime and framework end of life and known runtime vulnerabilities: the rows
-                // join the enrichment range below, labelled and floored like a dependency one.
-                let runtime_rows_in = report.findings.len();
-                Box::pin(crate::runtime_audit::run_runtime_audit(
-                    &mut report,
-                    &sources,
-                    &scan_scope,
-                ))
-                .await;
-                let dep_audit_rows_in = report.findings.len();
-                let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-                for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
-                    let spec = spec.as_str();
-                    let repo_scope = scan_scope.for_repo(spec);
-                    let dep_key =
-                        crate::jobs::progress_tool_key(spec, "dep-audit", sources.len() > 1);
-                    // Running from the moment it starts, not queued until it has ended (#198).
-                    body_jobs.det_tool_running(&body_jid, &dep_key);
-                    // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
-                    // (#587, the run-integrity rule). Only the scan is bounded.
-                    let run = Box::pin(crate::dep_audit::run_dep_audit_bounded(
-                        spec,
-                        dir,
-                        &repo_scope,
-                        &tools,
-                        dep_audit_timeout,
-                    ));
-                    let (dep_findings, dep_note, dep_files) = match run.await {
-                        Ok(result) => result,
-                        Err(stop) => {
-                            body_jobs.fail(&body_jid, stop.to_string());
-                            return;
-                        }
-                    };
-                    let dep_note = dep_note.map(|mut note| {
-                        note.repo.get_or_insert_with(|| spec.to_string());
-                        note
-                    });
-                    // An audit that checked nothing never reads as zero findings (#198).
-                    crate::dep_audit::show_dep_audit_progress(
-                        &body_jobs,
-                        &body_jid,
-                        &dep_key,
-                        &crate::dep_audit::dep_audit_progress(
-                            dep_findings.len(),
-                            dep_note.as_ref(),
-                            dep_files.len(),
-                        ),
-                    );
-                    osv_runs.push(crate::vuln_intel::OsvRun::from_note(
-                        spec,
-                        dep_note.as_ref(),
-                    ));
-                    crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
-                    if !dep_findings.is_empty() {
-                        report.findings.extend(dep_findings);
-                    }
-                    if let Some(note) = dep_note {
-                        report.coverage_notes.push(note);
-                    }
-                }
+            if let Some(phase) = tool_phase {
+                phase.join(&mut report, &sources, corpus.as_ref());
+                // A check of a repository that could not be read never started.
                 body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |_| true);
-                // KEV / EPSS enrichment and the "vulnerability data as of" stamp, once per run
-                // (the one implementation, shared with the CLI). The job receives the dependency
-                // rows only after enrichment, so the live view never shows an unlabelled row. The
-                // wait is bounded: both feeds share `vuln_intel::ENRICHMENT_BUDGET` (45 s), after
-                // which a feed counts as failed (cache, or not checked) and the rows are released.
-                Box::pin(crate::vuln_intel::enrich_dependency_findings(
-                    &mut report,
-                    runtime_rows_in,
-                    &osv_runs,
-                ))
-                .await;
-                if report.findings.len() > runtime_rows_in {
-                    body_jobs.add_findings(&body_jid, report.findings[runtime_rows_in..].to_vec());
-                }
-                crate::scan_ledger::record_addition_stage(
-                    &mut report.ledger,
-                    "dependency-audit-merge",
-                    dep_audit_rows_in,
-                    report.findings.len(),
-                    "dep_audit_findings",
-                );
             }
 
             // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ────

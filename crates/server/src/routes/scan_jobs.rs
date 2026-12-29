@@ -812,233 +812,318 @@ pub(crate) fn staged_for_scan(
     }
 }
 
-/// Run the scan-time deterministic preview pass over each local repo source and append
-/// its preview findings to the report. A no-op when there are no preview-runnable rules
-/// (or the corpus is unavailable). Preview findings are ADVISORY-but-deterministic — they
-/// carry stable tool rule-ids, stay OUT of the LLM review, and are labeled "not enforced
-/// until wired" in the UI. layer3_only rules were already excluded by `split_scannable_rules`.
+/// What the preview tools found, one entry per repository they were asked to check. It is held
+/// until the AI review is done and joins the report then ([`join_scan_preview`]), so the review
+/// never sees a tool's row and the merge decides what it always did.
+#[derive(Default)]
+pub struct PreviewRun {
+    repos: Vec<RepoPreview>,
+}
+
+/// One repository's part of a [`PreviewRun`].
+struct RepoPreview {
+    spec: String,
+    dir: std::path::PathBuf,
+    notes: Vec<crate::onboard::CoverageNote>,
+    /// `None` when no tool could be started: the private copy could not be made, and `notes` say so.
+    ran: Option<RanPreview>,
+}
+
+/// What the tools of one repository returned.
+struct RanPreview {
+    rows: Vec<crate::onboard::Finding>,
+    /// The files the evidence check of `rows` reads; empty when there is no row to check.
+    files: Vec<(String, String)>,
+    attempted: std::collections::HashSet<&'static str>,
+    left_out: Vec<String>,
+}
+
+/// A tool that could not be provisioned while the tools ran (#587, #582): what had finished, and
+/// the repositories it left unfinished (the one it stopped on and every one after it).
+pub struct PreviewRunStopped {
+    pub stop: crate::scan_tools::ToolProvisioningStop,
+    finished: PreviewRun,
+    unfinished: Vec<String>,
+}
+
+/// Run every CI-tier mechanical rule's own tool ([`crate::scan_tools::run_scan_tools`]) over each
+/// repository, for the rules that are locally previewable ([`split_scannable_rules`]'s
+/// `preview_rules`), and hold what they found. Nothing runs when `preview_rules` is empty or no
+/// corpus is loaded. The rows are advisory: they carry stable tool rule ids, stay out of the AI
+/// review and are labelled "not enforced until wired". Rules marked `layer3_only` were already left
+/// out by `split_scannable_rules`.
 ///
-/// Stack-gating: for each repo the set of languages present (from its file extensions)
-/// is derived and passed to `run_scan_tools` so tools whose required language is absent
-/// are omitted entirely — they never appear as a passing "✓ 0".
-/// Scan-time deterministic PREVIEW pass: run every CI-tier mechanical rule's own tool
-/// (`crate::scan_tools::run_scan_tools`) that is locally previewable ([`split_scannable_rules`]'s
-/// `preview_rules`) and fold its (deduped) findings into `report` as advisory preview
-/// findings — never enforced, just surfaced early. A no-op when `preview_rules` is empty or
-/// no corpus loaded.
-///
-/// `pub`: also called directly by `camerata inspect` (the headless CLI), so the SAME
-/// preview-linter pass the app's scan job (`start_audit_job`) runs also runs headlessly:
-/// see `crates/cli/src/inspect_cmd.rs`.
+/// For each repository the languages present decide which tools run
+/// ([`crate::scan_tools::run_scan_tools`]): a tool whose language is absent is left out and never
+/// reads as a passing "0 findings".
 #[allow(clippy::too_many_arguments)] // one preview pass's inputs, in the order the pass uses them
-pub async fn merge_scan_preview(
-    report: &mut crate::onboard::ScanReport,
+pub async fn collect_scan_preview(
     sources: &[(String, std::path::PathBuf)],
     preview_rules: &[crate::onboard::SelectedRule],
     corpus: Option<&camerata_rules::RuleSet>,
-    // The async job to report per-tool deterministic progress into (`(store, id)`), or `None`
-    // with no job (the command line). When set, each preview tool registers + streams
-    // running → done with its findings count, mirroring the floor's progress.
+    // The async job to report per-tool progress into (`(store, id)`), or `None` with no job (the
+    // command line). It gets no rows: a line that a built-in check reports too would count twice
+    // until the join merges them.
     job: Option<(&crate::jobs::JobStore, &str)>,
     // Whether a preview tool that executes the repository's code (`cargo clippy`) may run: the
     // engagement's client-tooling decision (see `crate::client_lock`).
     tooling: crate::client_lock::ClientTooling,
     // The project's exclusion list: a preview finding in a file it names is dropped.
     scope: &crate::onboard::scope::ScanScope,
-    // Where the pinned scan tools live (#587). They were provisioned before the first model call;
-    // here each is only verified.
+    // Where the pinned scan tools live (#587). They were provisioned when the run started; here
+    // each is only verified.
     tools: &crate::pinned_tools::ToolEnv,
-) -> Result<(), crate::scan_tools::ToolProvisioningStop> {
-    // Every tool NAME this call actually attempted to invoke, across every repo in `sources`
-    // (regardless of whether each attempt then succeeded or failed) — fed to
-    // `reconcile_external_tool_ledger` so it can tell "the tool ran and found nothing" apart
-    // from "the tool was never invoked this scan at all" (empty `preview_rules`/no corpus, or
-    // no selected rule this scan routed to it). See `scan_tools::run_scan_tools`'s doc comment.
+) -> Result<PreviewRun, Box<PreviewRunStopped>> {
+    let mut run = PreviewRun::default();
+    let Some(set) = corpus.filter(|_| !preview_rules.is_empty()) else {
+        return Ok(run);
+    };
+    let lookup = |id: &str| set.get_by_id(id);
+    for (index, (spec, dir)) in sources.iter().enumerate() {
+        // Only the rules bound to this repo (or project-level) preview against it.
+        let for_repo: Vec<crate::onboard::SelectedRule> = preview_rules
+            .iter()
+            .filter(|r| r.applies_to(spec))
+            .cloned()
+            .collect();
+        if for_repo.is_empty() {
+            continue;
+        }
+        // Derive the language set present in this repo so stack-gating can omit
+        // tools whose language is absent (e.g. no eslint on a Rust-only repo).
+        let dir_clone = dir.clone();
+        let repo_scope = scope.for_repo(spec);
+        let (present_languages, files, staged) =
+            tokio::task::spawn_blocking(move || staged_for_scan(&dir_clone, &repo_scope))
+                .await
+                .unwrap_or_else(|e| {
+                    (
+                        Default::default(),
+                        Vec::new(),
+                        Err(format!("the file list could not be made: {e}")),
+                    )
+                });
+        // Every external tool runs on the scan's mirror of this repository (the admitted files and
+        // the Cargo files a build needs, no link, no `.git`), never on the checkout, so nothing a
+        // tool writes is there for the AI review to read. Built once here, removed when this
+        // repository's tools finish, on every path out of this block.
+        let mirror = match staged {
+            Ok(rels) => crate::scan_mirror::Mirror::build(dir, rels, spec)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(why) => Err(why),
+        };
+        let mirror = match mirror {
+            Ok(m) => m,
+            Err(why) => {
+                // Never a silent skip: every tool that would have run is disclosed as a
+                // failed part, so the run can be resumed.
+                let tool_names = crate::scan_tools::preview_tool_ids_for_rules(
+                    &for_repo,
+                    &lookup,
+                    Some(&present_languages),
+                );
+                run.repos.push(RepoPreview {
+                    spec: spec.clone(),
+                    dir: dir.clone(),
+                    notes: crate::scan_mirror::not_run_notes(spec, tool_names, &why),
+                    ran: None,
+                });
+                continue;
+            }
+        };
+        let copy_failed = mirror.copy_failed.clone();
+        let ran = crate::scan_tools::run_scan_tools(
+            spec,
+            mirror.path(),
+            &for_repo,
+            &lookup,
+            Some(&present_languages),
+            job,
+            tooling,
+            sources.len() > 1,
+            tools,
+        )
+        .await;
+        let (rows, mut notes, attempted, left_out) = match ran {
+            Ok(outcome) => outcome,
+            // The mirror is removed and the caller ends the run. Nothing of this repository is
+            // kept, whatever it started, so its rules read "did not run", as do those of every
+            // repository after it.
+            Err(stop) => {
+                mirror.finish().await;
+                return Err(Box::new(PreviewRunStopped {
+                    stop,
+                    finished: run,
+                    unfinished: sources[index..]
+                        .iter()
+                        .map(|(spec, _)| spec.clone())
+                        .collect(),
+                }));
+            }
+        };
+        // A tool's message must not name the private copy's folder.
+        for note in &mut notes {
+            note.message = crate::scan_mirror::scrub_mirror_path(&note.message, mirror.path());
+        }
+        mirror.finish().await;
+        // Keyed by its own id, never a tool's name: a note keyed by a tool's name would read
+        // as that tool not running, and every rule of it with no finding as "did not run".
+        notes.extend(crate::scan_mirror::not_copied_note(
+            spec,
+            crate::scan_mirror::MIRROR_NOTE_TOOL,
+            &copy_failed,
+        ));
+        // Every note names the repository it is about before it joins the report (PR 1150
+        // review). A note that names no repository is about the whole scan and reads for
+        // every repository, so an unstamped "semgrep failed" here would read as semgrep
+        // failing on every repository, and a repository where it ran would lose its
+        // credit and gain a failed part. `run_scan_tools` stamps the notes it returns;
+        // this stamps every note, whoever built it.
+        for note in &mut notes {
+            note.repo.get_or_insert_with(|| spec.clone());
+        }
+        // The rows the report can hold: none in a file the exclusion list names, none of a parked
+        // rule.
+        let mut rows = admitted_previews(rows, spec, scope);
+        crate::parked_rules::drop_tool_findings(&mut rows, corpus);
+        run.repos.push(RepoPreview {
+            spec: spec.clone(),
+            dir: dir.clone(),
+            notes,
+            ran: Some(RanPreview {
+                files: if rows.is_empty() { Vec::new() } else { files },
+                rows,
+                attempted,
+                left_out,
+            }),
+        });
+    }
+    Ok(run)
+}
+
+/// Fold what the preview tools found into `report`, after the AI review: the rows are
+/// deduplicated against the ones already there and the ledger is corrected to what really ran.
+/// Everything the merge decides is decided here, on the reviewed report.
+///
+/// `stopped` is set when the tools did not get to their end: the rules of the repositories it
+/// names read "did not run", for its reason.
+pub(crate) fn join_scan_preview(
+    report: &mut crate::onboard::ScanReport,
+    run: PreviewRun,
+    corpus: Option<&camerata_rules::RuleSet>,
+    stopped: Option<&PreviewStopped>,
+) {
+    if preview_refused(report, corpus) {
+        return;
+    }
+    // Every tool NAME that was actually invoked per repo (whether or not it then succeeded), for
+    // `reconcile_external_tool_ledger` to tell "the tool ran and found nothing" apart from "the
+    // tool was never invoked this scan at all". See `scan_tools::run_scan_tools`'s doc comment.
     let mut tools_attempted: std::collections::HashMap<
         String,
         std::collections::HashSet<&'static str>,
     > = std::collections::HashMap::new();
-    // Pass-1 W1 seal fix: this pass runs AFTER `onboard::audit_repos`'s own merge stages and
-    // strictly APPENDS findings — the exact "row-adding pass that ran outside the ledger's
-    // view" shape this fixes (see `crate::scan_ledger::StageAccounting::added`'s doc comment).
-    // `rows_in` is snapshotted now, before the per-repo loop below mutates `report.findings`;
-    // `rows_out`/the ledger stage are recorded at the very end of this function, alongside
-    // `reconcile_external_tool_ledger` (the other end-of-pass reconciliation this function
-    // already does).
-    if let Some(note) = report.scan_merges_refusal("preview checks") {
-        report.note_once(note);
-        // #849: the CI-tier rule loop of `onboard::audit_repos` already recorded every
-        // external-tool rule as "ran, 0 findings" before this pass, and only the reconciliation
-        // below corrects those rows. After the outage stop no tool was attempted, so it runs with
-        // an empty attempted set: every such row then reads "did not run", in the saved report,
-        // the integrity gate and every export. Without it the stopped attempt claimed a tool run
-        // that never happened.
-        let nothing_attempted: std::collections::HashMap<
-            String,
-            std::collections::HashSet<&'static str>,
-        > = std::collections::HashMap::new();
-        reconcile_external_tool_ledger(report, &nothing_attempted, corpus);
-        return Ok(());
-    }
+    // Pass-1 W1 seal fix: this appends rows after `onboard::audit_repos`'s own merge stages, so the
+    // ledger records it as a stage of its own at the end (`finish_preview_pass`).
     let rows_in = report.findings.len();
-    if !preview_rules.is_empty() {
-        if let Some(set) = corpus {
-            let lookup = |id: &str| set.get_by_id(id);
-            // The tool rule ids the corpus's native rules are enforced by, so a preview row of
-            // such a tool rule collapses into the native rule's row on the same line.
-            let selectors = native_tool_selectors(set);
-            for (index, (spec, dir)) in sources.iter().enumerate() {
-                // Only the rules bound to this repo (or project-level) preview against it.
-                let for_repo: Vec<crate::onboard::SelectedRule> = preview_rules
-                    .iter()
-                    .filter(|r| r.applies_to(spec))
-                    .cloned()
-                    .collect();
-                if for_repo.is_empty() {
-                    continue;
-                }
-                // Derive the language set present in this repo so stack-gating can omit
-                // tools whose language is absent (e.g. no eslint on a Rust-only repo).
-                let dir_clone = dir.clone();
-                let repo_scope = scope.for_repo(spec);
-                let (present_languages, repo_files, staged) =
-                    tokio::task::spawn_blocking(move || staged_for_scan(&dir_clone, &repo_scope))
-                        .await
-                        .unwrap_or_else(|e| {
-                            (
-                                Default::default(),
-                                Vec::new(),
-                                Err(format!("the file list could not be made: {e}")),
-                            )
-                        });
-                // Every external tool runs on the scan's mirror of this repository (the admitted
-                // files and the Cargo files a build needs, no link, no `.git`), never on the
-                // checkout. Built once here, removed
-                // when this repository's tools finish, on every path out of this block.
-                let mirror = match staged {
-                    Ok(rels) => crate::scan_mirror::Mirror::build(dir, rels, spec)
-                        .await
-                        .map_err(|e| e.to_string()),
-                    Err(why) => Err(why),
-                };
-                let mirror = match mirror {
-                    Ok(m) => m,
-                    Err(why) => {
-                        // Never a silent skip: every tool that would have run is disclosed as a
-                        // failed part, so the run can be resumed.
-                        let tool_names = crate::scan_tools::preview_tool_ids_for_rules(
-                            &for_repo,
-                            &lookup,
-                            Some(&present_languages),
-                        );
-                        report
-                            .coverage_notes
-                            .extend(crate::scan_mirror::not_run_notes(spec, tool_names, &why));
-                        continue;
-                    }
-                };
-                let copy_failed = mirror.copy_failed.clone();
-                let ran = crate::scan_tools::run_scan_tools(
-                    spec,
-                    mirror.path(),
-                    &for_repo,
-                    &lookup,
-                    Some(&present_languages),
-                    job,
-                    tooling,
-                    sources.len() > 1,
-                    tools,
-                )
-                .await;
-                // A tool that could not be provisioned mid-run stops the run (#587, #582): the
-                // mirror is removed, nothing more is merged and the caller ends the run. The
-                // ledger is reconciled first (#910): a caller may still hand this report on, and
-                // the CI-tier loop's "ran, 0 findings" placeholders must not survive
-                // for a tool that never ran. This repo is not in `tools_attempted` (none of its
-                // results were merged, whatever it started), so its rules read "did not run", as
-                // do those of every repo after it.
-                let (previews, mut notes, attempted, left_out) = match ran {
-                    Ok(outcome) => outcome,
-                    Err(stop) => {
-                        mirror.finish().await;
-                        // The stop is named on every row it left unchecked (PR 933 round 2): this
-                        // repo and every repo after it, never the repos that finished before.
-                        let stopped = PreviewStopped {
-                            stop: &stop,
-                            unfinished: sources[index..]
-                                .iter()
-                                .map(|(spec, _)| spec.clone())
-                                .collect(),
-                        };
-                        finish_preview_pass(
-                            report,
-                            rows_in,
-                            &tools_attempted,
-                            corpus,
-                            Some(&stopped),
-                        );
-                        return Err(stop);
-                    }
-                };
-                report.ledger.record_left_out_for_time(spec, left_out);
-                // A tool's message must not name the private copy's folder.
-                for note in &mut notes {
-                    note.message =
-                        crate::scan_mirror::scrub_mirror_path(&note.message, mirror.path());
-                }
-                mirror.finish().await;
-                // Keyed by its own id, never a tool's name: a note keyed by a tool's name would read
-                // as that tool not running, and every rule of it with no finding as "did not run".
-                notes.extend(crate::scan_mirror::not_copied_note(
-                    spec,
-                    crate::scan_mirror::MIRROR_NOTE_TOOL,
-                    &copy_failed,
-                ));
-                // The linters run over the whole checkout, so a result in a file the exclusion
-                // list names is dropped here, before it can reach the report.
-                let mut previews = admitted_previews(previews, spec, scope);
-                crate::parked_rules::drop_tool_findings(&mut previews, corpus);
-                tools_attempted
-                    .entry(spec.clone())
-                    .or_default()
-                    .extend(attempted);
-                // Dedup preview findings that overlap the deterministic floor or other preview
-                // tools BEFORE appending. When two tools flag the same (repo, path, line) for a
-                // compatible security category, the higher-precedence finding is kept canonical
-                // and the other tool's id is folded into `also_matches`. See `dedup_scan_previews`.
-                join_repo_previews(
-                    report,
-                    previews,
-                    Some(&selectors),
-                    Some(set),
-                    &repo_files,
-                    Some(dir),
-                );
-                // Every note names the repository it is about before it joins the report (PR 1150
-                // review). A note that names no repository is about the whole scan and reads for
-                // every repository, so an unstamped "semgrep failed" here would read as semgrep
-                // failing on every repository, and a repository where it ran would lose its
-                // credit and gain a failed part. `run_scan_tools` stamps the notes it returns;
-                // this stamps every note at the point it joins the report, whoever built it.
-                for note in &mut notes {
-                    note.repo.get_or_insert_with(|| spec.clone());
-                }
-                report.coverage_notes.append(&mut notes);
-            }
+    // The tool rule ids the corpus's native rules are enforced by, so a preview row of
+    // such a tool rule collapses into the native rule's row on the same line.
+    let selectors = corpus
+        .filter(|_| !run.repos.is_empty())
+        .map(native_tool_selectors);
+    for repo in run.repos {
+        if let Some(ran) = repo.ran {
+            report
+                .ledger
+                .record_left_out_for_time(&repo.spec, ran.left_out);
+            tools_attempted
+                .entry(repo.spec)
+                .or_default()
+                .extend(ran.attempted);
+            // Dedup preview findings that overlap the deterministic floor or other preview
+            // tools BEFORE appending. When two tools flag the same (repo, path, line) for a
+            // compatible security category, the higher-precedence finding is kept canonical
+            // and the other tool's id is folded into `also_matches`. See `dedup_scan_previews`.
+            join_repo_previews(
+                report,
+                ran.rows,
+                selectors.as_ref(),
+                corpus,
+                &ran.files,
+                Some(&repo.dir),
+            );
         }
+        report.coverage_notes.extend(repo.notes);
     }
-    finish_preview_pass(report, rows_in, &tools_attempted, corpus, None);
-    Ok(())
+    finish_preview_pass(report, rows_in, &tools_attempted, corpus, stopped);
 }
 
-/// A preview pass a provisioning stop ended (#910): the stop and the repos it left unfinished
-/// (the one it stopped on and every one after it).
-pub(crate) struct PreviewStopped<'a> {
-    pub stop: &'a crate::scan_tools::ToolProvisioningStop,
+/// After an outage stop nothing merges (#582): the note says so and `true` comes back.
+fn preview_refused(
+    report: &mut crate::onboard::ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> bool {
+    let Some(note) = report.scan_merges_refusal("preview checks") else {
+        return false;
+    };
+    report.note_once(note);
+    // #849: the CI-tier rule loop of `onboard::audit_repos` recorded every external-tool rule as
+    // "ran, 0 findings", and only the reconciliation corrects those rows. No tool result joins
+    // this report, so it runs with an empty attempted set: every such row then reads "did not
+    // run", in the saved report, the integrity gate and every export.
+    let nothing_attempted: std::collections::HashMap<
+        String,
+        std::collections::HashSet<&'static str>,
+    > = std::collections::HashMap::new();
+    reconcile_external_tool_ledger(report, &nothing_attempted, corpus);
+    true
+}
+
+/// [`collect_scan_preview`] and [`join_scan_preview`] in one step, for a report no AI review stands
+/// between: a refused report starts no tool. An inspection runs the two halves apart
+/// ([`crate::tool_phase`]).
+#[allow(clippy::too_many_arguments)] // the report, and one preview pass's inputs
+pub async fn merge_scan_preview(
+    report: &mut crate::onboard::ScanReport,
+    sources: &[(String, std::path::PathBuf)],
+    preview_rules: &[crate::onboard::SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    job: Option<(&crate::jobs::JobStore, &str)>,
+    tooling: crate::client_lock::ClientTooling,
+    scope: &crate::onboard::scope::ScanScope,
+    tools: &crate::pinned_tools::ToolEnv,
+) -> Result<(), crate::scan_tools::ToolProvisioningStop> {
+    if preview_refused(report, corpus) {
+        return Ok(());
+    }
+    match collect_scan_preview(sources, preview_rules, corpus, job, tooling, scope, tools).await {
+        Ok(run) => {
+            join_scan_preview(report, run, corpus, None);
+            Ok(())
+        }
+        // The ledger is reconciled before the stop goes back (#910): a caller may still hand this
+        // report on, and the CI-tier loop's "ran, 0 findings" placeholders must not survive for a
+        // tool that never ran. The stop is named on every row it left unchecked (PR 933 round 2),
+        // never on the repos that finished before.
+        Err(ended) => {
+            let stopped = PreviewStopped {
+                why: ended.stop.to_string(),
+                unfinished: ended.unfinished,
+            };
+            join_scan_preview(report, ended.finished, corpus, Some(&stopped));
+            Err(ended.stop)
+        }
+    }
+}
+
+/// Why the preview tools did not get to their end (#910), and the repos left unfinished.
+pub(crate) struct PreviewStopped {
+    pub why: String,
     pub unfinished: Vec<String>,
 }
 
-impl PreviewStopped<'_> {
+impl PreviewStopped {
     /// Whether the stop is why a tool was not invoked for `repo`: a repo it left unfinished, or
     /// an entry that names no repo (the pass did not finish, so no repo can speak for it).
     fn explains(&self, repo: &str) -> bool {
@@ -1053,11 +1138,11 @@ fn finish_preview_pass(
     rows_in: usize,
     tools_attempted: &std::collections::HashMap<String, std::collections::HashSet<&'static str>>,
     corpus: Option<&camerata_rules::RuleSet>,
-    stopped: Option<&PreviewStopped<'_>>,
+    stopped: Option<&PreviewStopped>,
 ) {
     // Pass-1 W1 seal fix: one ledger stage entry for every row this pass ADDED (net of its own
     // internal `dedup_scan_previews` collapsing), a no-op when nothing was added this run. See
-    // the `rows_in` snapshot at the top of `merge_scan_preview` and
+    // the `rows_in` snapshot in `join_scan_preview` and
     // `crate::scan_ledger::record_addition_stage`'s doc comment.
     let rows_out = report.findings.len();
     crate::scan_ledger::record_addition_stage(
@@ -1068,7 +1153,7 @@ fn finish_preview_pass(
         "external_tool_preview_findings",
     );
     // W3: reconcile the ledger's ExternalTool-tier entries against what ACTUALLY happened in
-    // the pass above — unconditionally, even when the pass above never ran at all (empty
+    // the tools' run, unconditionally, even when no tool ran at all (empty
     // `preview_rules` / no corpus), because `onboard::audit_repos`'s CI-tier rule loop may have
     // already speculatively recorded such an entry as `ran = true, findings_emitted = 0` purely
     // on the strength of "a semgrep rule maps to this corpus rule" — BEFORE this pass (the one
@@ -1277,7 +1362,7 @@ fn reconcile_tool_ledger_after(
     report: &mut crate::onboard::ScanReport,
     tools_attempted: &impl ToolsAttempted,
     corpus: Option<&camerata_rules::RuleSet>,
-    stopped: Option<&PreviewStopped<'_>>,
+    stopped: Option<&PreviewStopped>,
 ) {
     // Decided per (rule, repo): a tool that failed or was never invoked on one repo says nothing
     // about the rule on another repo, and a finding on one repo is no evidence for another.
@@ -1456,7 +1541,7 @@ fn reconcile_tool_ledger_after(
                 // "the inspection stopped: <tool> could not be provisioned while inspecting
                 // <repo>: <why>". The row reads "<pass> did not run: <that>", so the integrity
                 // gate still reads a tool that did not run.
-                Some(s) => s.stop.to_string(),
+                Some(s) => s.why.clone(),
                 None => format!(
                     "{tool_name} was never invoked for {scope} in this inspection (no selected rule \
                      routed to it, no supported language was present or the preview pass did not \

@@ -247,15 +247,17 @@ fn shared_folders(a: &str, b: &str) -> usize {
 
 impl Room {
     /// Build the room for `piece` from `repo_files` (the whole repository, already redacted) and
-    /// the rendered checklist text. The files are redacted once more here, so a room built from
-    /// raw text still serves no credential value.
+    /// the rendered checklist text. The files the room shows, whole or as an outline, are redacted
+    /// once more here, so a room built from raw text still serves no credential value. Only those:
+    /// the search for secrets is slow, and every piece of the repository has a room.
     pub fn build(piece: &Piece, repo_files: &[(String, String)], checklist_md: &str) -> BuiltRoom {
         // A repository file named like the room's own files is left out of the room entirely: it
         // is neither served nor listed, so it cannot shadow a room file. A piece file among them
         // stays owed and is reported below.
-        let repo: Vec<(String, String)> = crate::onboard::redact::files_for_model(repo_files)
-            .into_iter()
+        let mut repo: Vec<(String, String)> = repo_files
+            .iter()
             .filter(|(p, _)| !is_room_path(p))
+            .cloned()
             .collect();
         let by_path: HashMap<String, usize> = repo
             .iter()
@@ -287,13 +289,43 @@ impl Room {
         piece_idx.sort_unstable();
         piece_idx.dedup();
         let in_piece: BTreeSet<usize> = piece_idx.iter().copied().collect();
+
+        // What the piece imports, and what imports the piece.
+        let mut candidates: BTreeSet<usize> = BTreeSet::new();
+        let mut importing: BTreeSet<usize> = BTreeSet::new();
+        for &i in &piece_idx {
+            candidates.extend(imports[i].iter().copied().filter(|j| !in_piece.contains(j)));
+            importing.extend(
+                importers[i]
+                    .iter()
+                    .copied()
+                    .filter(|j| !in_piece.contains(j)),
+            );
+        }
+
+        // Every file whose text the room shows is one of these three; nothing below reads the text
+        // of another.
+        let shown: Vec<usize> = in_piece
+            .iter()
+            .chain(&candidates)
+            .chain(&importing)
+            .copied()
+            .collect::<BTreeSet<usize>>()
+            .into_iter()
+            .collect();
+        let raw: Vec<(String, String)> = shown
+            .iter()
+            .map(|&i| std::mem::take(&mut repo[i]))
+            .collect();
+        for (&i, masked) in shown
+            .iter()
+            .zip(crate::onboard::redact::files_for_model(&raw))
+        {
+            repo[i] = masked;
+        }
         let piece_bytes: usize = piece_idx.iter().map(|&i| repo[i].1.len()).sum();
 
         // Context files: what the piece imports, nearest folder first, within the budget.
-        let mut candidates: BTreeSet<usize> = BTreeSet::new();
-        for &i in &piece_idx {
-            candidates.extend(imports[i].iter().copied().filter(|j| !in_piece.contains(j)));
-        }
         let mut ranked: Vec<usize> = candidates.iter().copied().collect();
         ranked.sort_by_key(|&j| {
             let nearest = piece_idx
@@ -316,15 +348,6 @@ impl Room {
         context_idx.sort_by(|&a, &b| repo[a].0.cmp(&repo[b].0));
 
         // The neighbours: outlines of what the piece imports and what imports the piece.
-        let mut importing: BTreeSet<usize> = BTreeSet::new();
-        for &i in &piece_idx {
-            importing.extend(
-                importers[i]
-                    .iter()
-                    .copied()
-                    .filter(|j| !in_piece.contains(j)),
-            );
-        }
         let outline = |set: &BTreeSet<usize>| -> String {
             let mut text = String::new();
             let mut names: Vec<&usize> = set.iter().collect();

@@ -186,15 +186,14 @@ fn StartAgainOnThisBuild(
         div { class: "audit-model-row saved-inspection-start-again",
             label { class: "audit-model-label", "Spend limit (USD)" }
             div { class: "audit-run-control",
-                input {
+                crate::own_text_field::OwnTextField {
                     class: "scan-start-again-limit",
-                    "data-control": mark::START_AGAIN_LIMIT,
-                    r#type: "text",
+                    control: mark::START_AGAIN_LIMIT,
                     placeholder: "no limit",
-                    value: "{text}",
+                    text: text(),
                     disabled: busy,
-                    oninput: move |e| {
-                        text.set(e.value());
+                    on_text: move |typed| {
+                        text.set(typed);
                         refusal.set(None);
                     },
                 }
