@@ -17,6 +17,8 @@ pub enum Wrong {
     OtherKind(What, What),
     /// The receiver takes fewer values than are given, and fails with more.
     TooMany,
+    /// A value is given by a name that the receiver doesn't take, and it fails with it.
+    NotTaken,
     /// The sender waits for an answer, and the receiver takes no function to give it with.
     NotAnswered,
 }
@@ -27,6 +29,8 @@ pub struct Part {
     pub wrong: Wrong,
     /// The value and the field in words: `order.id` of the first value.
     pub path: Path,
+    /// The name of the parameter that gets the value.
+    pub name: Option<String>,
     /// Where the receiver reads it.
     pub read: Place,
     /// A field that is given, that nobody reads, and that may be this one under another name.
@@ -119,6 +123,7 @@ pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
         }
     }
     count(taken, &given, &mut found);
+    unknown_names(taken, &given, &mut found);
     found
 }
 
@@ -190,6 +195,7 @@ impl Of<'_> {
             found.parts.push(Part {
                 wrong,
                 path: path.clone(),
+                name: self.taken.names.get(path.value).cloned(),
                 read: most.place.clone(),
                 instead: instead.next().map(|(_, name)| name.clone()),
                 senders,
@@ -323,14 +329,49 @@ fn is_alike(one: &str, other: &str) -> bool {
         || (shorter >= 5 && near::distance(&one, &other).is_some_and(|d| d <= 2))
 }
 
-/// Values that the receiver has no place for.
-fn count(taken: &Taken, given: &[Option<Given>], found: &mut Found) {
+/// Values that are given by a name the receiver doesn't have. When it misses another one, that
+/// is the name that is meant.
+fn unknown_names(taken: &Taken, given: &[Option<Given>], found: &mut Found) {
+    if taken.any_name {
+        return;
+    }
+    for (sender, given) in given.iter().enumerate() {
+        let names = given.iter().flat_map(|given| given.named.keys());
+        let unknown: Vec<&String> = names.filter(|n| !taken.names.contains(n)).collect();
+        for name in unknown {
+            let mut missing = found.parts.iter_mut().filter(|part| {
+                matches!(part.wrong, Wrong::NotGiven | Wrong::LeftOut)
+                    && part.path.fields.is_empty()
+                    && part.senders.contains(&sender)
+            });
+            if let Some(part) = missing.next() {
+                part.instead.get_or_insert_with(|| name.clone());
+                continue;
+            }
+            found.parts.push(Part {
+                wrong: Wrong::NotTaken,
+                path: Path::of(taken.names.len()),
+                name: Some(name.clone()),
+                read: place_of(taken),
+                instead: None,
+                senders: vec![sender],
+            });
+        }
+    }
+}
+
+fn place_of(taken: &Taken) -> Place {
     let place = taken.reads.first().map(|read| read.place.clone());
-    let place = place.unwrap_or(Place {
+    place.unwrap_or(Place {
         file: String::new(),
         line: 0,
         end_line: 0,
-    });
+    })
+}
+
+/// Values that the receiver has no place for.
+fn count(taken: &Taken, given: &[Option<Given>], found: &mut Found) {
+    let place = place_of(taken);
     let over = |is_it: &dyn Fn(&Given) -> bool| -> Vec<usize> {
         let all = given.iter().enumerate();
         all.filter(|(_, given)| given.as_ref().is_some_and(is_it))
@@ -342,6 +383,7 @@ fn count(taken: &Taken, given: &[Option<Given>], found: &mut Found) {
             found.parts.push(Part {
                 wrong,
                 path: Path::of(value),
+                name: None,
                 read: place.clone(),
                 instead: None,
                 senders,

@@ -16,6 +16,7 @@ mod socket_io;
 mod supabase;
 mod usable_connections;
 mod usable_fields;
+mod usable_tasks;
 mod whole_app;
 
 use super::compare::Outcome;
@@ -130,6 +131,12 @@ impl Seen {
         );
         assert_eq!(self.differences(), Vec::<String>::new());
         assert_eq!(self.not_compared(), Vec::<String>::new());
+    }
+
+    /// The causes of what nobody can tell.
+    pub(super) fn notes(&self) -> Vec<String> {
+        let notes = super::notes(&self.lists, &self.found).into_iter();
+        notes.map(|note| note.cause).collect()
     }
 
     /// No difference, and `end` was not compared for a reason that holds `why`.

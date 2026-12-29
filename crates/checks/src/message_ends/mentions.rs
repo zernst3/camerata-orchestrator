@@ -349,7 +349,7 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
     };
     let mut found: BTreeMap<(String, bool, bool, bool), BTreeSet<Road>> = BTreeMap::new();
     for end in ends {
-        if end.other_end == OtherEnd::TheLibrary || is_met(end) {
+        if matches!(end.other_end, OtherEnd::TheLibrary | OtherEnd::NotNeeded) || is_met(end) {
             continue;
         }
         let name = match end.name.pieces() {
@@ -529,7 +529,10 @@ fn starts_built(text: &str, start: usize, one: &Wanted) -> bool {
         let beginning = &one.text[..at + sign.len_utf8()];
         let rest = text.get(start..).and_then(|t| t.strip_prefix(beginning));
         let goes_on = rest.and_then(|rest| rest.chars().next());
+        // "Could not send the report.": a sentence that is over.
+        let is_sentence = sign == '.' && before.ends_with(' ') && goes_on != Some('{');
         at > 0
+            && !is_sentence
             && is_end(before.chars().rev())
             && matches!(goes_on, Some('"' | '\'' | '`' | '{' | '$' | '%' | '#'))
     })

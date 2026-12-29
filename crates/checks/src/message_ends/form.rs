@@ -43,6 +43,8 @@ pub struct Road {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtherEnd {
     InTheCode,
+    /// It may have one, and is right without it.
+    NotNeeded,
     /// The library sends or receives it itself (`connect`, `disconnect`).
     TheLibrary,
     /// Outside the code, with the reason.

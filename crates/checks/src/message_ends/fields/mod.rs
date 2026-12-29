@@ -71,6 +71,8 @@ pub struct Taken {
     pub goes_on: BTreeSet<Path>,
     /// The names of the parameters, for a message whose values are given by name.
     pub names: Vec<String>,
+    /// Whether it takes values by any name.
+    pub any_name: bool,
     /// The most values it takes. `None` when one too many does no harm.
     pub most: Option<usize>,
     /// Whether it answers with what it returns, so that it gets no function to call.

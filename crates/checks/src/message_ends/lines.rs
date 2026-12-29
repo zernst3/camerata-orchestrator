@@ -67,7 +67,12 @@ fn sentence(difference: &Difference, ends: &[End]) -> String {
             let reads = in_repo(&ends[*end].repo, &part.read);
             let gives = listed(difference.ends[1..].iter().map(place));
             let instead = part.instead.as_deref();
-            let words = words::sentence(part.wrong, &part.path, instead, (&reads, &gives));
+            let words = words::sentence(
+                part.wrong,
+                (&part.path, part.name.as_deref()),
+                instead,
+                (&reads, &gives),
+            );
             format!("{what}: {words}")
         }
     };

@@ -345,12 +345,21 @@ impl<'t> Walk<'t> {
             raw: Vec::new(),
             left: MAX_STEPS,
         };
-        let is_open = parameters
-            .iter()
-            .any(|p| file.name_of_parameter(*p).is_none());
-        for (value, parameter) in parameters.iter().skip(skip).enumerate() {
+        let is_open = parameters.iter().any(|p| {
+            p.kind() == "list_splat_pattern"
+                || p.kind() == "typed_parameter" && file.text(*p).starts_with('*')
+        });
+        let mut value = 0;
+        let mut most = None;
+        for parameter in parameters.iter().skip(skip) {
             let Some(name) = file.name_of_parameter(*parameter) else {
-                break;
+                match parameter.kind() {
+                    "dictionary_splat_pattern" => look.found.any_name = true,
+                    // `*values`, and `*` before those that are only given by name.
+                    "list_splat_pattern" | "keyword_separator" => most = Some(value),
+                    _ => {}
+                }
+                continue;
             };
             look.found.names.push(name.to_string());
             let from = From {
@@ -358,6 +367,7 @@ impl<'t> Walk<'t> {
                 depends_on: Vec::new(),
                 calls: 0,
             };
+            value += 1;
             // Python fails without it, whatever the function does with it.
             let need = match parameter.child_by_field_name("value") {
                 Some(_) => Need::Asked,
@@ -367,7 +377,7 @@ impl<'t> Walk<'t> {
             look.name(at, function, name, &from);
         }
         if !is_open {
-            look.found.most = Some(look.found.names.len());
+            look.found.most = Some(most.unwrap_or(value));
         }
         Body::Taken(look.done())
     }

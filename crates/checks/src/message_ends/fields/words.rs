@@ -25,11 +25,14 @@ fn what(what: What) -> &'static str {
 /// The sentence after the name of the message. `reads` and `gives` are places.
 pub(in crate::message_ends) fn sentence(
     wrong: Wrong,
-    part: &Path,
+    (part, name): (&Path, Option<&str>),
     instead: Option<&str>,
     (reads, gives): (&str, &str),
 ) -> String {
-    let part = path(part);
+    let part = match name.filter(|name| part.fields.is_empty() && !name.is_empty()) {
+        Some(name) => format!("{} (`{name}`)", path(part)),
+        None => path(part),
+    };
     let mut line = match wrong {
         Wrong::NotGiven => {
             format!("{part} is read in {reads}, and no sender gives it, in {gives}.")
@@ -42,6 +45,10 @@ pub(in crate::message_ends) fn sentence(
         ),
         Wrong::TooMany => {
             format!("{gives} gives {part}, and the receiver in {reads} fails with so many values.")
+        }
+        Wrong::NotTaken => {
+            let name = name.unwrap_or_default();
+            format!("`{name}` is given in {gives}, and the receiver in {reads} takes no value of that name.")
         }
         Wrong::NotAnswered => {
             format!("{gives} waits for an answer, and the receiver in {reads} takes no function to give it with.")

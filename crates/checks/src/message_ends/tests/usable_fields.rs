@@ -247,7 +247,7 @@ fn a_handler_in_python_fails_with_another_number_of_values() {
     right(&of("sid, data", ", 1, (answer) => show(answer)"));
     right(&of("sid, data=None", ""));
     right(&of("sid, *values", ", 1, 2"));
-    assert!(wrong(&of("sid, data", "")).contains("value 1 is read"));
+    assert!(wrong(&of("sid, data", "")).contains("value 1 (`data`) is read"));
     assert!(wrong(&of("sid", ", 1")).contains("fails with so many values"));
     // A decorator of our own may give it others.
     let server = "def checked(run):\n    return lambda sid, data: run(sid, USER, data)\n\n\n@sio.on(\"room:join\")\n@checked\nasync def join(sid, user, data):\n    pass\n";

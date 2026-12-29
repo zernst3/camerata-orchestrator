@@ -119,6 +119,7 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 | 0, before any repair | 10 | 22 | 0 | 11 | 11 | 0 of 14 | 0 | 62 on 10 apps |
 | 1, connections and names | 10 | 22 | 7 | 2 | 13 | 0 of 14 | 0 | 15 on 5 apps, the other 5 use what isn't read yet |
 | 2, fields inside a message (Socket.IO) | the 5 with Socket.IO | 14 | 14 | 0 | 0 | 0 of 6 | 0 | 20 on 5 apps |
+| 3, Celery tasks | the 4 with Celery | 5 | 5 | 0 | 0 | 0 of 2 | 0 | 4 on 4 apps |
 
 Rounds 1 and 2 also report 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
@@ -143,6 +144,8 @@ Rounds 1 and 2 also report 7 places in the unchanged apps. Each was checked by h
 5. In Python, another number of values than the handler takes. In JavaScript, an answer that the sender waits for and the receiver has no function for.
 
 Everything else gets one of two lines: a sender leaves the field out and the code goes on without it, or the code doesn't show whether it is sent. A field whose use depends on another field of the same message (`if (msg.kind === "a")`) is no fault when some sender gives it.
+
+**Celery (round 3).** Each function with `@app.task` or `@shared_task` is a receiver. `.delay`, `.apply_async`, `.s`, `.si`, `signature`, `send_task` and the entries of a schedule are senders. A difference is a name that no task has, a value that is missing, one too many, or one given by a name the function doesn't take. A task that nobody starts is right: a schedule in a database or a person may start it. A start of which the code doesn't show the task gets one line. Two more apps that nobody had looked at (267 pairs) have no false report. RQ, Dramatiq, Huey, arq, Kafka and RabbitMQ in Python are named as not read.
 
 ## For the owner
 

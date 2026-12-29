@@ -26,6 +26,8 @@ pub enum Outcome {
 pub enum Silence {
     /// The library sends or receives it itself.
     TheLibrary,
+    /// It needs no other end in the code: a schedule or a person may start a task.
+    NotNeeded,
     /// Another name with the same handler is sent: a rename that is under way.
     SameHandler,
     /// `x.on(name)` of something that nothing ties to the library: not its name, not the names on
@@ -400,6 +402,9 @@ impl<'l> Index<'l> {
         let others = self.other_ends(end);
         if others.iter().any(|(_, fit)| *fit == Fit::Yes) {
             return Some(Outcome::Met);
+        }
+        if end.other_end == OtherEnd::NotNeeded {
+            return Some(Outcome::Silent(Silence::NotNeeded));
         }
         // It may be the other end of something and says nothing of itself.
         if !end.proven && end.road.names_say_enough {

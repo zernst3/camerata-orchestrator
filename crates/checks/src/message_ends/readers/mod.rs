@@ -63,6 +63,24 @@ const NOT_READ: &[(&str, &str)] = &[
     ("EventSource", "Server-sent events"),
 ];
 
+/// The same for Python, by the package that is imported.
+const NOT_READ_IN_PYTHON: &[(&str, &str)] = &[
+    ("rq", "RQ jobs"),
+    ("django_rq", "RQ jobs"),
+    ("dramatiq", "Dramatiq jobs"),
+    ("huey", "Huey jobs"),
+    ("arq", "arq jobs"),
+    ("procrastinate", "Procrastinate jobs"),
+    ("django_q", "Django Q jobs"),
+    ("faust", "Kafka messages"),
+    ("aiokafka", "Kafka messages"),
+    ("confluent_kafka", "Kafka messages"),
+    ("kafka", "Kafka messages"),
+    ("pika", "RabbitMQ messages"),
+    ("aio_pika", "RabbitMQ messages"),
+    ("websockets", "Web sockets without a library"),
+];
+
 /// Whether a reader fills both sides of this road.
 pub(super) fn is_compared(road: &str) -> bool {
     let mut roads = LIBRARIES.iter().flat_map(|library| library.roads);
@@ -94,8 +112,9 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
             lists.gaps.extend(unfollowed::gaps(&code, library));
         }
         lists.gaps.extend(not_read(&code));
+        lists.gaps.extend(not_read_in_python(source));
         let mut read_in_python = python::read(source, &mut lists);
-        let is_followed_in_python = !read_in_python.is_empty();
+        let is_followed_in_python = python::follows_sockets(source);
         mentions::of_code(&code, source.spec, &mut others);
         for (path, text) in source.files {
             let is_read = is_ecma(path) && !skipped(path) && !unread.contains_key(path);
@@ -288,19 +307,50 @@ fn not_read(code: &Code<'_, '_>) -> Vec<Gap> {
                 false => calls.find(is_new),
             };
             if let Some(at) = at.filter(|_| roads.insert(*road)) {
-                found.push(Gap {
-                    repo: code.repo.to_string(),
-                    place: code.place(at),
-                    why: "messages of this kind are not read".to_string(),
-                    side: None,
-                    road: Some(road),
-                    channel: Pattern::any(),
-                    name: Pattern::any(),
-                    is_channel_in_text: false,
-                    is_built: false,
-                });
+                found.push(of_no_reader(code.repo, code.place(at), road));
             }
         }
     }
     found
+}
+
+/// One gap for each tool and file.
+fn not_read_in_python(source: &Source<'_>) -> Vec<Gap> {
+    let files = source.files.iter();
+    let files = files.filter(|(path, _)| path.ends_with(".py") && !is_test_path(path));
+    let mut found = Vec::new();
+    for (path, text) in files {
+        let mut roads = HashSet::new();
+        for (at, line) in text.lines().enumerate() {
+            let line = line.trim_start();
+            let module = line.strip_prefix("import ").or(line.strip_prefix("from "));
+            let package = module.and_then(|m| m.split([' ', '.', ',']).next());
+            let mut known = NOT_READ_IN_PYTHON.iter();
+            let road = known.find(|(name, _)| Some(*name) == package);
+            if let Some((_, road)) = road.filter(|(_, road)| roads.insert(*road)) {
+                let line = u32::try_from(at + 1).unwrap_or(u32::MAX);
+                let place = Place {
+                    file: path.clone(),
+                    line,
+                    end_line: line,
+                };
+                found.push(of_no_reader(source.spec, place, road));
+            }
+        }
+    }
+    found
+}
+
+fn of_no_reader(repo: &str, place: Place, road: &'static str) -> Gap {
+    Gap {
+        repo: repo.to_string(),
+        place,
+        why: "messages of this kind are not read".to_string(),
+        side: None,
+        road: Some(road),
+        channel: Pattern::any(),
+        name: Pattern::any(),
+        is_channel_in_text: false,
+        is_built: false,
+    }
 }

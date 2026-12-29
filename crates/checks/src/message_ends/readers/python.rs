@@ -8,6 +8,7 @@ mod callers;
 mod fields;
 mod names;
 mod scopes;
+pub(in crate::message_ends) mod tasks;
 mod upward;
 mod uses;
 
@@ -25,6 +26,7 @@ use crate::extract::python;
 use crate::extract::resolver::resolve_python_module;
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
+use crate::message_ends::near;
 use crate::message_ends::pattern::Pattern;
 use scopes::{Import, Scope, Scopes};
 
@@ -117,6 +119,8 @@ struct File<'t> {
 
 struct Walk<'t> {
     repo: &'t str,
+    /// All files, also those that are not looked at.
+    texts: Vec<(&'t str, &'t str)>,
     files: Vec<File<'t>>,
     paths: HashSet<&'t str>,
     file_at: HashMap<&'t str, usize>,
@@ -148,22 +152,36 @@ struct Constant {
     uses: HashSet<(usize, usize)>,
 }
 
+/// Whether Socket.IO is followed in the Python files of a repository.
+pub(super) fn follows_sockets(source: &Source<'_>) -> bool {
+    let mut files = source.files.iter();
+    files.any(|(path, text)| is_of_app(path) && text.contains("socketio"))
+}
+
+fn is_of_app(path: &str) -> bool {
+    path.ends_with(".py") && !is_test_path(path) && !is_installed(path)
+}
+
 /// Adds the ends of the Python files, and says which parts of them were read.
 pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
-    let files = source
-        .files
-        .iter()
-        .filter(|(path, _)| path.ends_with(".py") && !is_test_path(path) && !is_installed(path));
+    let files = source.files.iter().filter(|(path, _)| is_of_app(path));
     let files: Vec<&(String, String)> = files.collect();
-    if !files.iter().any(|(_, text)| text.contains("socketio")) {
+    let has_sockets = follows_sockets(source);
+    let has_tasks = files.iter().any(|(_, text)| tasks::is_named_in(text));
+    if !has_sockets && !has_tasks {
         return Read::new();
     }
+    // Without a socket only the files that may hold a task are looked at.
+    let texts = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
+    let texts: Vec<(&str, &str)> = texts.collect();
     let trees: Vec<(&str, &str, Tree)> = files
         .into_iter()
+        .filter(|(path, text)| has_sockets || tasks::may_hold_one(path, text))
         .filter_map(|(path, text)| Some((path.as_str(), text.as_str(), python::parse(text)?)))
         .collect();
     let mut walk = Walk {
         repo: source.spec,
+        texts,
         files: trees
             .iter()
             .map(|(p, s, tree)| File::new(p, s, tree))
@@ -187,8 +205,13 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
         read: vec![Vec::new(); trees.len()],
         constants: BTreeMap::new(),
     };
-    walk.look_around();
-    walk.start();
+    if has_tasks {
+        walk.tasks();
+    }
+    if has_sockets {
+        walk.look_around();
+        walk.start();
+    }
     while let Some(holder) = walk.next() {
         if walk.seen.len() > MAX_HOLDERS {
             if let Some(file) = walk.files.first() {

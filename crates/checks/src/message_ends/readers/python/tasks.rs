@@ -1,0 +1,522 @@
+//! Celery: a task is defined with a decorator, and started by its function or by its name.
+//!
+//! A task that nobody starts in the code is no fault: a schedule in a database, a person or another
+//! program may start it. A name that no task has is one, and so are values that the function
+//! doesn't take.
+
+use super::callers::In;
+use super::*;
+use crate::message_ends::fields::{Given, Need, Shape, What};
+
+pub(in crate::message_ends) const TASKS: Road = Road {
+    name: "Celery tasks",
+    back: None,
+    any_case: false,
+    takes_whole_channels: false,
+    names_say_enough: true,
+    signs: &["celery"],
+};
+
+/// Imports that lead to other imports.
+const MAX_HOPS: usize = 5;
+const NOT_NEEDED: OtherEnd = OtherEnd::NotNeeded;
+const UNSEEN: &str = "a task is started here, and the code does not show which one";
+const ELSEWHERE: &str = "the task may belong to another package or program";
+
+/// A function that is a task.
+struct Task<'t> {
+    file: usize,
+    function: Node<'t>,
+    name: String,
+    /// Texts in the classes the task is based on. They may take a value of this name or give it.
+    of_base: HashSet<String>,
+    body: Body,
+}
+
+/// Whether the text of a file has to do with Celery.
+pub(super) fn is_named_in(text: &str) -> bool {
+    text.contains("celery") || text.contains("Celery")
+}
+
+/// Whether a file may define a task, start one, or hand one on.
+pub(super) fn may_hold_one(path: &str, text: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "elery",
+        "task",
+        "Task",
+        ".delay(",
+        ".apply_async(",
+        ".s(",
+        ".si(",
+        ".signature(",
+        ".subtask(",
+    ];
+    path.ends_with("__init__.py") || SIGNS.iter().any(|sign| text.contains(sign))
+}
+
+impl<'t> Walk<'t> {
+    pub(super) fn tasks(&mut self) {
+        let tasks = self.all_tasks();
+        if tasks.is_empty() {
+            return;
+        }
+        let mut by_function: HashMap<(usize, &'t str), usize> = HashMap::new();
+        for (at, task) in tasks.iter().enumerate() {
+            let name = task.function.child_by_field_name("name");
+            let name = name.map_or("", |name| self.files[task.file].text(name));
+            by_function.insert((task.file, name), at);
+            self.ends.push(End {
+                side: Side::Receives,
+                road: TASKS,
+                channel: Pattern::any(),
+                name: Pattern::text(&task.name),
+                other_end: NOT_NEEDED,
+                handler: None,
+                proven: !self.files[task.file].is_broken(),
+                not_shown: None,
+                body: task.body.clone(),
+                repo: self.repo.to_string(),
+                place: self.place(task.file, name_or(task.function)),
+            });
+        }
+        for at in 0..self.files.len() {
+            self.starts_by_function(at, &tasks, &by_function);
+            self.starts_by_name(at, &tasks);
+        }
+    }
+
+    // ── tasks ────────────────────────────────────────────────────────────────
+
+    fn all_tasks(&self) -> Vec<Task<'t>> {
+        let mut found = Vec::new();
+        for (at, file) in self.files.iter().enumerate() {
+            let whole = file.nodes.iter();
+            for whole in whole.filter(|node| node.kind() == "decorated_definition") {
+                let function = whole.child_by_field_name("definition");
+                let function = function.filter(|f| f.kind() == "function_definition");
+                let Some(function) = function else {
+                    continue;
+                };
+                let decorators = named_children(*whole).into_iter();
+                let decorators = decorators.filter(|d| d.kind() == "decorator");
+                let decorators: Vec<Node<'t>> = decorators
+                    .filter_map(|d| named_children(d).first().copied())
+                    .collect();
+                let of = decorators.iter().find(|d| self.makes_a_task(at, **d));
+                if let Some(of) = of {
+                    found.push(self.task(at, function, *of, &decorators));
+                }
+            }
+        }
+        found
+    }
+
+    /// `@app.task`, `@shared_task(bind=True)`.
+    fn makes_a_task(&self, at: usize, decorator: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let called = decorator
+            .child_by_field_name("function")
+            .unwrap_or(decorator);
+        if let Some((module, name, _)) = file.outside(called) {
+            if module.split('.').next() == Some("celery") {
+                return matches!(name, "shared_task" | "task" | "periodic_task");
+            }
+        }
+        if called.kind() != "attribute" {
+            return false;
+        }
+        let key = called.child_by_field_name("attribute");
+        let key = key.map_or("", |k| file.text(k));
+        let object = called.child_by_field_name("object");
+        matches!(key, "task" | "periodic_task") && object.is_some_and(|o| self.is_celery(at, o))
+    }
+
+    /// Whether an object is the app of Celery: it is made by something that is called so.
+    fn is_celery(&self, at: usize, object: Node<'t>) -> bool {
+        let is_so = |text: &str| text.contains("celery") || text.contains("Celery");
+        let file = &self.files[at];
+        if file
+            .outside(object)
+            .is_some_and(|(module, ..)| is_so(module))
+        {
+            return true;
+        }
+        let Some((target, name)) = self.definition(at, object) else {
+            return is_so(file.text(object));
+        };
+        let value = self.files[target].scopes.value_in(None, name);
+        let made = value.and_then(|value| value.child_by_field_name("function"));
+        is_so(name) || made.is_some_and(|made| is_so(self.files[target].text(made)))
+    }
+
+    /// Where a name that may be imported on the way is defined.
+    fn definition(&self, at: usize, node: Node<'t>) -> Option<(usize, &'t str)> {
+        let (mut at, mut name) = self.names_in(at, node)?;
+        for _ in 0..MAX_HOPS {
+            let file = &self.files[at];
+            let mut imports = file.scopes.imports();
+            let next = imports.find(|(scope, local, _)| scope.is_none() && *local == name);
+            let Some((_, _, (module, Some(of)))) = next else {
+                // `from .orders import *`
+                let mut stars = file.stars.iter().filter_map(|m| self.file_of(at, m));
+                let has_it = |file: &usize| self.files[*file].names.contains_key(name);
+                let from = match file.names.contains_key(name) {
+                    true => None,
+                    false => stars.find(has_it),
+                };
+                match from {
+                    Some(from) => at = from,
+                    None => return Some((at, name)),
+                }
+                continue;
+            };
+            let (file, false) = self.imported(at, module, of)? else {
+                return None;
+            };
+            (at, name) = (file, *of);
+        }
+        None
+    }
+
+    fn task(
+        &self,
+        at: usize,
+        function: Node<'t>,
+        of: Node<'t>,
+        decorators: &[Node<'t>],
+    ) -> Task<'t> {
+        let file = &self.files[at];
+        let options = Arguments::of(file, of);
+        let option = |name: &str| {
+            let mut all = options.named.iter();
+            all.find(|(key, _)| *key == name).map(|(_, value)| *value)
+        };
+        let own = file.text(name_or(function));
+        let name = option("name").and_then(|name| match name.kind() {
+            "string" => file.plain_text(name),
+            _ => None,
+        });
+        let name = name.unwrap_or_else(|| format!("{}.{own}", self.module_of(file.path)));
+        // A decorator of our own may give the function other values.
+        let is_ours = decorators.iter().any(|other| {
+            let called = other.child_by_field_name("function").unwrap_or(*other);
+            let known = self.definition(at, called).filter(|_| *other != of);
+            known.is_some_and(|(file, name)| {
+                self.files[file].functions_called(name).next().is_some()
+            })
+        });
+        let is_bound = option("bind").is_some_and(|value| file.text(value) == "True");
+        let first = function
+            .child_by_field_name("parameters")
+            .and_then(|list| named_children(list).first().copied())
+            .and_then(|first| file.name_of_parameter(first));
+        let skip = usize::from(is_bound && first != Some("self"));
+        let mut of_base = HashSet::new();
+        if let Some(base) = option("base") {
+            self.texts_of_class(at, base, &mut of_base, MAX_HOPS);
+        }
+        let body = match is_ours {
+            true => Body::NotShown,
+            false => self.taken(at, function, skip),
+        };
+        Task {
+            file: at,
+            function,
+            name,
+            body: without(body, &of_base),
+            of_base,
+        }
+    }
+
+    /// The texts in a class of the repository and in those it is based on.
+    fn texts_of_class(&self, at: usize, class: Node<'t>, found: &mut HashSet<String>, left: usize) {
+        let known = self.definition(at, class).zip(left.checked_sub(1));
+        let Some(((file, name), left)) = known else {
+            return;
+        };
+        let of = &self.files[file];
+        let class = of.nodes.iter().find(|n| {
+            n.kind() == "class_definition"
+                && n.child_by_field_name("name").map(|n| of.text(n)) == Some(name)
+        });
+        let Some(class) = class else {
+            return;
+        };
+        let texts = descendants(*class).into_iter();
+        found.extend(texts.filter_map(|node| of.plain_text(node)));
+        let bases = class.child_by_field_name("superclasses");
+        for base in bases.into_iter().flat_map(named_children) {
+            self.texts_of_class(file, base, found, left);
+        }
+    }
+
+    /// `shop.orders.tasks` for `src/shop/orders/tasks.py`: the folders that are packages.
+    fn module_of(&self, path: &str) -> String {
+        let path = path.strip_suffix(".py").unwrap_or(path);
+        let parts: Vec<&str> = path.split('/').collect();
+        let mut first = parts.len() - 1;
+        while first > 0
+            && self
+                .paths
+                .contains(format!("{}/__init__.py", parts[..first].join("/")).as_str())
+        {
+            first -= 1;
+        }
+        let parts = parts[first..].iter().filter(|part| **part != "__init__");
+        parts.copied().collect::<Vec<&str>>().join(".")
+    }
+
+    // ── what starts them ─────────────────────────────────────────────────────
+
+    /// `send_receipt.delay(order.id)` and its relatives.
+    fn starts_by_function(
+        &mut self,
+        at: usize,
+        tasks: &[Task<'t>],
+        by_function: &HashMap<(usize, &'t str), usize>,
+    ) {
+        const STARTS: &[&str] = &[
+            "delay",
+            "apply_async",
+            "apply",
+            "s",
+            "si",
+            "signature",
+            "subtask",
+        ];
+        for method in STARTS {
+            let named = self.files[at].names.get(method);
+            for node in named.cloned().unwrap_or_default() {
+                let file = &self.files[at];
+                let member = file.up(node).filter(|up| {
+                    up.kind() == "attribute" && up.child_by_field_name("attribute") == Some(node)
+                });
+                let object = member.and_then(|m| m.child_by_field_name("object"));
+                let call = member.and_then(|m| file.up(m)).filter(|call| {
+                    call.kind() == "call" && call.child_by_field_name("function") == member
+                });
+                let known = object.and_then(|object| self.definition(at, object));
+                let task = known.and_then(|known| by_function.get(&known));
+                if let (Some(_), None, "delay" | "apply_async") = (call, task, *method) {
+                    let object = object.map_or("", |object| file.text(object));
+                    // `super().apply_async(..)`, `chain(..).delay()`: what they start is seen.
+                    let is_seen = ["super(", "chain(", "group(", "chord("];
+                    if object != "self" && !is_seen.iter().any(|of| object.starts_with(of)) {
+                        self.starts_unseen(at, node);
+                    }
+                }
+                let (Some(call), Some(task)) = (call, task) else {
+                    continue;
+                };
+                let task = &tasks[*task];
+                let given = self.values_of_start(at, call, method, &task.of_base);
+                self.starts((at, call), &task.name, given, OtherEnd::InTheCode);
+            }
+        }
+    }
+
+    /// A start of which the code does not show the task.
+    fn starts_unseen(&mut self, at: usize, node: Node<'t>) {
+        self.gaps.push(Gap {
+            repo: self.repo.to_string(),
+            place: self.place(at, node),
+            why: UNSEEN.to_string(),
+            side: Some(Side::Sends),
+            road: Some(TASKS.name),
+            channel: Pattern::any(),
+            name: Pattern::any(),
+            is_channel_in_text: false,
+            is_built: false,
+        });
+    }
+
+    fn starts(&mut self, (at, node): In<'t>, name: &str, given: Given, other_end: OtherEnd) {
+        self.ends.push(End {
+            side: Side::Sends,
+            road: TASKS,
+            channel: Pattern::any(),
+            name: Pattern::text(name),
+            other_end,
+            handler: None,
+            proven: !self.files[at].is_broken(),
+            not_shown: None,
+            body: Body::Given(given),
+            repo: self.repo.to_string(),
+            place: self.place(at, node),
+        });
+    }
+
+    fn values_of_start(
+        &self,
+        at: usize,
+        call: Node<'t>,
+        method: &str,
+        of_base: &HashSet<String>,
+    ) -> Given {
+        let arguments = Arguments::of(&self.files[at], call);
+        let mut given = match method {
+            "delay" | "s" | "si" => {
+                let mut given = Given {
+                    open: arguments.is_open,
+                    ..Given::default()
+                };
+                for value in arguments.plain {
+                    given.values.push(self.shape((at, value), None, 4));
+                }
+                for (name, value) in arguments.named {
+                    let shape = self.shape((at, value), None, 4);
+                    given.named.insert(name.to_string(), shape);
+                }
+                given
+            }
+            _ => self.values_apart(at, arguments.get(0, "args"), arguments.get(1, "kwargs")),
+        };
+        // What came before it in a chain is given too.
+        given.open |= matches!(method, "s" | "signature" | "subtask") || arguments.is_open;
+        given.named.retain(|name, _| !of_base.contains(name));
+        given
+    }
+
+    /// `args=(1, 2), kwargs={"to": 3}`
+    fn values_apart(&self, at: usize, args: Option<Node<'t>>, kwargs: Option<Node<'t>>) -> Given {
+        let mut given = Given::default();
+        let file = &self.files[at];
+        let args = args.map(|args| match args.kind() {
+            "identifier" => {
+                let name = file.text(args);
+                let scope = file.scopes.around(args, name).map(|s| s.start_byte());
+                file.scopes.value_in(scope, name).unwrap_or(args)
+            }
+            _ => args,
+        });
+        match args {
+            None => {}
+            Some(args) if matches!(args.kind(), "tuple" | "list") => {
+                for value in named_children(args) {
+                    given.open |= value.kind() == "list_splat";
+                    given.values.push(self.shape((at, value), None, 4));
+                }
+            }
+            Some(args) => given.open = args.kind() != "none",
+        }
+        match kwargs.map(|kwargs| self.shape((at, kwargs), None, 4)) {
+            None | Some(Shape::Nothing) => {}
+            Some(Shape::Fields(fields)) => {
+                given.open |= fields.open;
+                given.named = fields.all;
+            }
+            Some(_) => given.open = true,
+        }
+        given
+    }
+
+    /// `app.send_task("shop.tasks.pay")`, `signature("shop.tasks.pay")` and the entries of a
+    /// schedule: `{"task": "shop.tasks.pay", "schedule": 30}`.
+    fn starts_by_name(&mut self, at: usize, tasks: &[Task<'t>]) {
+        for index in 0..self.files[at].nodes.len() {
+            let node = self.files[at].nodes[index];
+            let file = &self.files[at];
+            let mut is_sent = false;
+            let (name, given) = match node.kind() {
+                "call" => {
+                    let Some(called) = node.child_by_field_name("function") else {
+                        continue;
+                    };
+                    let is_it = match called.kind() {
+                        "attribute" => {
+                            let key = called.child_by_field_name("attribute");
+                            matches!(key.map(|k| file.text(k)), Some("send_task" | "signature"))
+                        }
+                        _ => file.outside(called).is_some_and(|(module, name, _)| {
+                            is_named_in(module) && matches!(name, "signature" | "subtask")
+                        }),
+                    };
+                    let arguments = Arguments::of(file, node);
+                    let name = arguments.plain.first().copied().filter(|_| is_it);
+                    let Some(name) = name else {
+                        continue;
+                    };
+                    let mut given =
+                        self.values_apart(at, arguments.get(1, "args"), arguments.get(2, "kwargs"));
+                    is_sent = file.text(called).ends_with("send_task");
+                    given.open |= arguments.is_open || !is_sent;
+                    (name, given)
+                }
+                "dictionary" => {
+                    let field = |name: &str| {
+                        let mut pairs = named_children(node).into_iter();
+                        let pair = pairs.find(|pair| {
+                            let key = pair.child_by_field_name("key");
+                            key.and_then(|key| file.plain_text(key)).as_deref() == Some(name)
+                        });
+                        pair?.child_by_field_name("value")
+                    };
+                    let (Some(name), Some(_)) = (field("task"), field("schedule")) else {
+                        continue;
+                    };
+                    (name, self.values_apart(at, field("args"), field("kwargs")))
+                }
+                _ => continue,
+            };
+            let Some(text) = self.name_of(at, name).plain().map(ToString::to_string) else {
+                if is_sent {
+                    self.starts_unseen(at, name);
+                }
+                continue;
+            };
+            self.mark_read(at, name);
+            let (known, other_end) = self.task_called(&text, tasks);
+            self.starts((at, name), &known, given, other_end);
+        }
+    }
+
+    /// The name of the task that a text means, and whether it has to be in the code.
+    fn task_called(&self, text: &str, tasks: &[Task<'t>]) -> (String, OtherEnd) {
+        let is_end = |whole: &str, end: &str| {
+            whole
+                .strip_suffix(end)
+                .is_some_and(|before| before.is_empty() || before.ends_with('.'))
+        };
+        let mut known = tasks.iter().map(|task| &task.name);
+        if let Some(name) = known.find(|name| is_end(name, text) || is_end(text, name)) {
+            return (name.clone(), OtherEnd::InTheCode);
+        }
+        // A function that is there and is made a task in a way that isn't read.
+        let (module, function) = text.rsplit_once('.').unwrap_or(("", text));
+        let is_function = self
+            .texts
+            .iter()
+            .any(|(path, text)| text.contains(function) && is_end(&self.module_of(path), module));
+        let first = |name: &str| name.split('.').next().unwrap_or(name).to_string();
+        let is_ours = tasks.iter().any(|task| {
+            first(&task.name) == first(text) || near::distance(&task.name, text).is_some()
+        });
+        let other_end = match is_ours && !is_function {
+            true => OtherEnd::InTheCode,
+            false => OtherEnd::Outside(ELSEWHERE),
+        };
+        (text.to_string(), other_end)
+    }
+}
+
+/// The name of a function, for its line.
+fn name_or(function: Node<'_>) -> Node<'_> {
+    function.child_by_field_name("name").unwrap_or(function)
+}
+
+/// The class of a task may give the function a value itself.
+fn without(body: Body, of_base: &HashSet<String>) -> Body {
+    let Body::Taken(mut taken) = body else {
+        return body;
+    };
+    for read in &mut taken.reads {
+        let name = taken.names.get(read.path.value);
+        let is_given = read.path.fields.is_empty() && name.is_some_and(|n| of_base.contains(n));
+        if is_given {
+            read.need = Need::Asked;
+        }
+    }
+    // Nothing is sent as code, and a dictionary may become anything on the way.
+    taken.reads.retain(|read| read.what != Some(What::Function));
+    Body::Taken(taken)
+}

@@ -4,6 +4,7 @@ Small apps aimed at what changed after the third review (Python, NestJS, workers
 --- api/main.py
 import socketio
 from fastapi import FastAPI
+from api.jobs import make_report
 manager = socketio.AsyncRedisManager("redis://localhost")
 sio = socketio.AsyncServer(async_mode="asgi", client_manager=manager)
 app = socketio.ASGIApp(sio, FastAPI())
