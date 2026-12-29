@@ -1,0 +1,107 @@
+A schedule of Vercel and the files of an app of Next.js that also answers `GET /api/other`: `METHOD /address << file ++ file: its text`. Without a method it
+is `GET` of the older key. What is said: `agrees`, the fault, or `open` with its reason, and the file on the other end.
+
+agrees | /api/clean << app/api/clean/route.ts
+agrees | /api/clean << src/app/api/clean/route.js
+agrees | /api/clean << app/api/clean/route.tsx
+no route @ app/api/other/route.ts:1 | /api/clean << app/api/clean/routes.ts
+no route @ app/api/other/route.ts:1 | /api/clean << app/api/clean/route.py
+no route @ app/api/cleanup/route.ts:1 | /api/clean << app/api/cleanup/route.ts
+no route @ app/api/clean/route.ts:1 | /api/Clean << app/api/clean/route.ts
+wants no slash | /api/clean/ << app/api/clean/route.ts
+agrees | /api/clean?all=1 << app/api/clean/route.ts
+agrees | /api/clean#all << app/api/clean/route.ts
+agrees | /api//clean << app/api/clean/route.ts
+agrees | /api/cl%65an << app/api/clean/route.ts
+agrees | /api/gr%C3%B6%C3%9Fe << app/api/größe/route.ts
+agrees | /api/größe << app/api/größe/route.ts
+open: AddressNotShown | api/clean << app/api/clean/route.ts
+open: AddressNotShown | //api/clean << app/api/clean/route.ts
+open: AddressNotShown | https://shop.example/api/clean << app/api/clean/route.ts
+agrees | / << app/page.tsx
+agrees | / << app/route.ts
+no route | / << app/api/route.ts
+agrees | /api << app/api/route.ts
+agrees | /api/clean << app/(jobs)/api/clean/route.ts
+agrees | /api/clean << app/api/@slot/clean/route.ts
+no route @ app/api/other/route.ts:1 | /api/clean << app/api/_clean/route.ts
+agrees | /api/7 << app/api/[id]/route.ts
+no route @ app/api/[id]/route.ts:1 | /api/7/8 << app/api/[id]/route.ts
+open: OnlyCatchAll @ app/api/[...all]/route.ts:1 | /api/7/8 << app/api/[...all]/route.ts
+no route @ app/api/[...all]/route.ts:1 | /api << app/api/[...all]/route.ts
+open: OnlyCatchAll @ app/api/[[...all]]/route.ts:1 | /api << app/api/[[...all]]/route.ts
+open: OnlyCatchAll @ app/api/[[...all]]/route.ts:1 | /api/7/8 << app/api/[[...all]]/route.ts
+agrees | /api/jobs/7 << app/api/jobs/[id]/route.ts ++ app/api/jobs/route.ts
+agrees | /api/clean << pages/api/clean.ts
+agrees | /api/clean << src/pages/api/clean.ts
+agrees | /api/clean << pages/api/clean/index.ts
+agrees | /api << pages/api.ts
+agrees | /api/reindex << pages/api/reindex.ts
+agrees | /api/7 << pages/api/[id].ts
+open: OnlyCatchAll @ pages/api/[...all].ts:1 | /api/7/8 << pages/api/[...all].ts
+no route @ app/api/other/route.ts:1 | /api/clean << pages/api/clean.py
+agrees | /shop << app/shop/page.tsx
+agrees | /shop << src/app/shop/page.mdx
+agrees | /shop << app/shop/page.md
+no route | /shop << app/shop/page.css
+no route | /shop << app/shop/mypage.tsx
+agrees | /shop << app/(all)/shop/page.tsx
+agrees | /shop << app/@left/shop/page.tsx
+agrees | /shop/7 << app/shop/[id]/page.tsx
+open: OnlyCatchAll @ app/shop/[...id]/page.tsx:1 | /shop/7/8 << app/shop/[...id]/page.tsx
+open: OnlyCatchAll @ app/shop/[[...id]]/page.tsx:1 | /shop << app/shop/[[...id]]/page.tsx
+no route @ app/shop/[...id]/page.tsx:1 | /shop << app/shop/[...id]/page.tsx
+agrees | /shop << pages/shop.tsx
+agrees | /shop << pages/shop/index.tsx
+no route | /shop << pages/shopindex.tsx
+agrees | /shopindex << pages/shopindex.tsx
+agrees | / << pages/index.tsx
+agrees | /shop/7 << pages/shop/[id].tsx
+no route | /_app << pages/_app.tsx
+agrees | /apis << pages/apis.tsx
+takes only GET @ app/shop/page.tsx:1 | POST /shop << app/shop/page.tsx
+agrees | /robots.txt << app/robots.ts
+agrees | /robots.txt << public/robots.txt
+agrees | /list.xml << public/list.xml
+open: MayBeAFile | /list.xml << app/page.tsx
+open: MayBeAFile | /.well-known/keys << app/page.tsx
+open: MayBeAFile | /shop/.well-known << app/page.tsx
+agrees | /sitemap.xml << app/sitemap.ts
+agrees | /sitemap.xml << app/sitemap.xml
+agrees | /shop/sitemap.xml << app/shop/sitemap.ts
+open: PartNotRead @ app/sitemap.ts:1 | /sitemap/3.xml << app/sitemap.ts: export async function generateSitemaps() { return [{ id: 3 }]; }
+agrees | /shop/icon << app/shop/icon.tsx
+agrees | /shop/icon.png << app/shop/icon.png
+agrees | /shop/icon2.png << app/shop/icon2.png
+open: PartNotRead @ app/shop/icon.tsx:1 | /shop/icon/3 << app/shop/icon.tsx: export function generateImageMetadata() { return [{ id: 3 }]; }
+agrees | /favicon.ico << app/favicon.ico
+agrees | /manifest.webmanifest << app/manifest.ts
+agrees | /manifest.json << app/manifest.json
+agrees | /opengraph-image << app/opengraph-image.tsx
+agrees | /a.html << public/a.html
+open: MayBeAFile @ public/a.html:1 | /a << public/a.html
+no route @ app/api/other/route.ts:1 | /api/clean << app/api/clean/route.test.ts
+no route @ app/api/other/route.ts:1 | /api/clean << tests/app/api/clean/route.ts
+no route @ app/api/other/route.ts:1 | /api/clean << node_modules/x/app/api/clean/route.ts
+no route @ app/api/other/route.ts:1 | /api/clean << web/app/api/clean/route.ts
+agrees | /api/clean << app/api/clean/route.ts: export const GET = () => Response.json({});
+takes only POST @ app/api/clean/route.ts:1 | /api/clean << app/api/clean/route.ts: export const POST = () => Response.json({});
+agrees | POST /api/clean << app/api/clean/route.ts: export const POST = () => Response.json({});
+takes only GET @ app/api/clean/route.ts:1 | PUT /api/clean << app/api/clean/route.ts
+agrees | /api/clean << app/api/clean/route.ts: export { GET } from "./handler";
+open: MethodNotShown @ app/api/clean/route.ts:1 | /api/clean << app/api/clean/route.ts: export * from "./handler";
+agrees | /api/clean << app/api/clean/route.ts: export const { GET, POST } = handlers;
+open: MethodNotShown @ app/api/clean/route.ts:1 | /api/clean << app/api/clean/route.ts: function GET() {}
+agrees | /api/clean << app/api/clean/route.ts: const run = () => Response.json({}); export { run as GET };
+takes only POST PUT @ app/api/clean/route.ts:1 | /api/clean << app/api/clean/route.ts: const run = () => Response.json({}); export { run as POST, run as PUT };
+open: MethodNotShown @ app/api/clean/route.ts:1 | /api/clean << app/api/clean/route.ts: export function GET( { [
+takes only POST @ pages/api/clean.ts:1 | /api/clean << pages/api/clean.ts: export default function h(req, res) { if (req.method !== "POST") return res.status(405).end(); res.json({}); }
+agrees | /api/clean << pages/api/clean.ts: export default function h(req, res) { if (req.method !== "GET") return res.status(405).end(); res.json({}); }
+agrees | /api/clean << app/api/[name]/route.ts: export const POST = () => Response.json({}); ++ app/api/clean/route.ts
+open: MoreThanOneFits @ app/api/clean/route.ts:1 | /api/clean << app/api/[name]/route.ts ++ app/api/clean/route.ts: export const POST = () => Response.json({});
+open: OnlyCatchAll @ app/api/[...all]/route.ts:1 | /api/clean << app/api/[...all]/route.ts ++ app/api/clean/route.ts: export const POST = () => Response.json({});
+takes only PUT @ app/api/clean/route.ts:1 | /api/clean << app/api/[...all]/route.ts: export const POST = () => 1; ++ app/api/clean/route.ts: export const PUT = () => 1;
+no route @ app/api/clean-carts/route.ts:1 | /api/clean << app/api/clean-carts/route.ts ++ app/api/jobs/route.ts
+no route @ app/api/clean/route.ts:1 | /api/clean/carts << app/api/clean/route.ts ++ app/jobs/route.ts
+no route @ app/api/clean-carts/route.ts:1 | /jobs/clean-old-carts << app/api/jobs/route.ts ++ app/api/clean-carts/route.ts
+open: EndingNotShown | /api/clean << app/api/clean/route.ts ++ express.ts: import express from "express"; express().get("/x", run);

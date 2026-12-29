@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::named;
 use super::objects::{code_of, constant, members, object, Members};
 use super::parts;
 use super::schema::{fields, is_schema};
@@ -50,11 +51,14 @@ pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
         known: HashMap::new(),
         not_shown: HashSet::new(),
     };
+    let mut only_named = Vec::new();
     for (file, module) in program.files() {
         for node in module.tree.subtree(module.tree.root()) {
             let at = At { file, node };
             match module.tree.kind(node) {
+                "array" if named::says_what_is_allowed(program, at) => {}
                 "array" => reader.list(at),
+                "object" if named::only_names_a_tool(program, at) => only_named.push(at),
                 // A tool that stands in no list the code writes out.
                 "object" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -65,6 +69,9 @@ pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
                 _ => {}
             }
         }
+    }
+    for at in named::put_into_a_list(program, &only_named) {
+        reader.element(at);
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
@@ -143,6 +150,10 @@ impl<'s> Reader<'_, 's> {
                 Some(inner) => match object(self.program, inner) {
                     Some(inner) => {
                         let inner = members(self.program, inner);
+                        // A call in an earlier message.
+                        if inner.get("arguments").is_some() {
+                            return Element::Other;
+                        }
                         self.tool(code, &inner, Some(&outer), &["parameters"], true)
                     }
                     None => Element::Other,

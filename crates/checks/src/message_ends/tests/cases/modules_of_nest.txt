@@ -1,0 +1,17 @@
+Ways to make a queue known to Nest, beside a class that adds `paid` and `refund` and a processor that
+takes `paid` and `refnud`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives paid, refnud alone ~refund; sends paid, refund alone ~refnud | @Module({ imports: [BullModule.registerQueue({ name: "mail" })] }) export class A {}
+receives paid, refnud alone ~refund; sends paid, refund alone ~refnud | @Module({ imports: [BullModule.registerQueue({ name: "a" }, { name: "mail" })] }) export class A {}
+receives paid, refnud alone ~refund; sends paid, refund alone ~refnud | @Module({ imports: [BullModule.registerQueueAsync({ name: "mail", useFactory })] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.registerQueue({ name: NAME })] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.registerQueue({ name: "mails" })] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.registerQueue()] }) export class A {}
+receives paid, refnud alone ~refund; sends paid, refund open | @Module({ imports: [BullModule.registerQueue({ name: "mail", processors: [path] })] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.registerQueue({ connection })] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.registerQueue(...queues)] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.registerQueue(...["mail"].map((name) => ({ name })))] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [BullModule.forRoot({ connection }), BullModule.registerFlowProducer({ name: "mail" })] }) export class A {}
+receives paid? open, refnud? open; sends {}#paid? open, {}#refund? open | @Module({ imports: [Other.registerQueue({ name: "mail" })] }) export class A {}

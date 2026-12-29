@@ -1,0 +1,58 @@
+Ways to send an event of Inngest, beside functions for `shop/paid` and `shop/refund`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | await inngest.send({ name: "shop/paid", data }); await inngest.send({ name: "shop/refund", data });
+receives shop/paid, shop/refund alone; sends shop/paid | await inngest.send({ name: "shop/paid", data });
+receives shop/paid, shop/refund alone ~shop/refnud; sends shop/paid, shop/refnud alone ~shop/refund | await inngest.send({ name: "shop/paid", data }); await inngest.send({ name: "shop/refnud", data });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund, shop/shipped alone | await inngest.send({ name: "shop/paid", data }); await inngest.send({ name: "shop/refund", data }); await inngest.send({ name: "shop/shipped", data });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | await inngest.send([{ name: "shop/paid", data }, { name: "shop/refund", data }]);
+receives shop/paid, shop/refund alone ~shop/refnud; sends shop/paid, shop/refnud alone ~shop/refund | await inngest.send([{ name: "shop/paid", data }, { name: "shop/refnud", data }]);
+receives shop/paid, shop/refund alone; sends shop/paid | await inngest.send(orders.map((order) => ({ name: "shop/paid", data: order })));
+receives shop/paid alone ~shop/payed, shop/refund alone; sends shop/payed alone ~shop/paid | const events = orders.map((order) => ({ name: "shop/payed", data: order })); await inngest.send(events);
+receives shop/paid open, shop/refund open; sends {} open | await inngest.send(event);
+receives shop/paid open, shop/refund open; sends {} open | await inngest.send({ data });
+receives shop/paid open, shop/refund open; sends {} open | await inngest.send({ ...event, data });
+receives shop/paid, shop/refund alone; sends shop/paid | await inngest.send({ ...event, name: "shop/paid" });
+receives shop/paid open, shop/refund open | await inngest.send();
+receives shop/paid open, shop/refund open; sends {} open | await inngest.send("shop/paid", { data });
+receives shop/paid open, shop/refund open; sends shop/{} open | await inngest.send({ name: `shop/${kind}`, data });
+receives shop/paid alone, shop/refund alone; sends shop/paid.{} open | await inngest.send({ name: `shop/paid.${kind}`, data });
+receives shop/paid open, shop/refund open; sends {} open | await inngest.send({ name: kind, data });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | await inngest.send({ name: big ? "shop/paid" : "shop/refund", data });
+receives shop/paid, shop/refund alone; sends shop/paid | await inngest.send({ name: "shop/paid", data }).catch(report);
+receives shop/paid, shop/refund alone; sends shop/paid | const paid = { name: "shop/paid", data }; await inngest.send(paid);
+receives shop/paid, shop/refund alone ~shop/refnud; sends shop/paid, shop/refnud alone ~shop/refund | const tell = (name, data) => inngest.send({ name, data }); tell("shop/paid", {}); tell("shop/refnud", {});
+receives shop/paid, shop/refund alone ~shop/refnud; sends shop/paid, shop/refnud alone ~shop/refund | const tell = (event) => inngest.send(event); tell({ name: "shop/paid", data }); tell({ name: "shop/refnud", data });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | const EVENTS = { paid: "shop/paid", refund: "shop/refund" } as const; await inngest.send({ name: EVENTS.paid, data }); await inngest.send({ name: EVENTS.refund, data });
+receives shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | const make = (id) => ({ name: "shop/refnud", data: { id } }); await inngest.send(make(1));
+receives shop/paid, shop/refund alone; sends shop/paid | const { send } = inngest; await send({ name: "shop/paid", data });
+receives shop/paid open, shop/refund open | await queue.send({ name: "shop/paid", data });
+receives shop/paid open, shop/refund open | await getClient().send({ name: "shop/payed", data });
+receives shop/paid open, shop/refund open | await other.send({ name: "shop/payed" });
+receives shop/paid, shop/refund alone; sends shop/paid | import { eventType } from "inngest"; const paid = eventType("shop/paid", { schema }); await inngest.send(paid.create({ id: 1 }));
+receives shop/paid alone ~shop/payed, shop/refund alone; sends shop/payed alone ~shop/paid | import { eventType } from "inngest"; const paid = eventType("shop/payed", { schema }); await inngest.send(paid.create({ id: 1 }));
+receives shop/paid, shop/refund open; sends shop/paid, {} open | import { eventType } from "inngest"; const paid = eventType("shop/paid", { schema }); await inngest.send([paid.create({ id: 1 }), paid.make({ id: 1 })]);
+receives shop/paid open, shop/refund open; sends {} open | import { cron } from "inngest"; await inngest.send(cron("0 3 * * *").create());
+receives shop/paid alone, shop/paid alone, shop/refund; sends shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.sendEvent("tell", { name: "shop/refund", data }); });
+receives shop/paid alone, shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.sendEvent("tell", { name: "shop/refnud", data }); });
+receives shop/paid alone, shop/paid alone, shop/refund; sends shop/refund, shop/shipped alone | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.sendEvent("tell", [{ name: "shop/refund", data }, { name: "shop/shipped", data }]); });
+receives shop/paid alone, shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.sendEvent({ name: "shop/refnud", data }); });
+receives shop/paid open, shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.sendEvent(); });
+receives shop/paid alone, shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async (ctx) => { await ctx.step.sendEvent("tell", { name: "shop/refnud", data }); });
+receives shop/paid alone, shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step: s }) => { await s.sendEvent("tell", { name: "shop/refnud", data }); });
+receives shop/paid alone, shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await tell(step); }); async function tell(step) { await step.sendEvent("tell", { name: "shop/refnud", data }); }
+receives shop/paid alone, shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud alone ~shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.run("tell", () => inngest.send({ name: "shop/refnud", data })); });
+receives shop/paid alone, shop/refund alone ~shop/refnud; sends shop/refnud? open | async function tell(step) { await step.sendEvent("tell", { name: "shop/refnud", data }); }
+receives shop/paid open, shop/refund open | async function tell(step) { await step.sendEvent("tell", { data }); }
+receives shop/paid alone ~shop/payed, shop/refund alone; sends shop/payed alone ~shop/paid | import { Inngest } from "inngest"; new Inngest({ id: "b" }).send({ name: "shop/payed", data });
+receives shop/paid alone ~shop/payed, shop/refund alone; sends shop/payed alone ~shop/paid | import { Inngest as Client } from "inngest"; const mine = new Client({ id: "b" }); mine.send({ name: "shop/payed", data });
+receives shop/paid open, shop/refund open | import { Inngest } from "inngest"; const mine = Inngest({ id: "b" }); mine.send({ name: "shop/payed", data });
+receives shop/paid open, shop/refund open | register(inngest);
+receives shop/paid open, shop/refund open | import { watch } from "watcher"; watch(inngest);
+receives shop/paid open, shop/refund open | import { serve } from "inngest/next"; serve({ client: inngest, functions });
+receives shop/paid open, shop/refund open | import { Inngest, InngestMiddleware } from "inngest"; new InngestMiddleware({ name: "log" });
+receives shop/paid open, shop/refund open | import { Inngest, EventSchemas } from "inngest"; const s = new EventSchemas().fromRecord<Events>(); new Inngest({ id: "b", schemas: s });
+receives shop/paid alone, shop/refund alone; sends shop/shipped alone | import { Inngest, EventSchemas } from "inngest"; const s = new EventSchemas().fromZod({ "shop/payed": { data: z.any() } }); new Inngest({ id: "b", schemas: s }).send({ name: "shop/shipped", data });
+receives shop/paid open, shop/refund open | import { connect } from "inngest/connect"; connect({ apps: [{ client: inngest, functions }] });
+receives shop/paid open, shop/refund open | import { dependency } from "inngest"; dependency("shop/paid");

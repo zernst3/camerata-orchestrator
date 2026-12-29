@@ -1,0 +1,33 @@
+Which files show a person what to set. `yes` or `no`.
+
+yes | .env.example
+yes | .env.sample
+yes | .env.template
+yes | .env.dist
+yes | .env-example
+yes | .env_example
+yes | env.example
+yes | example.env
+yes | .example.env
+yes | .env.local.example
+yes | .env.example.local
+yes | .env.production.example
+yes | .env.development.sample
+yes | .env.staging.example
+yes, but not of the app | .env.test.example
+yes | .envrc.example
+yes | web/.env.example
+no | .env
+no | .env.local
+no | .env.production
+no | .env.example.ts
+no | env.example.ts
+no | .env.example.bak
+no | .env.shop.example
+no | example
+no | sample.txt
+no | environment.example
+no | my.env.example
+no | .env.examples
+yes, but not of the app | node_modules/a/.env.example
+yes, but not of the app | tests/.env.example

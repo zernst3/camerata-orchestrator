@@ -1,0 +1,36 @@
+The body of a function that runs before a new row of `a` is written, and whether the row still needs `b`.
+
+1 of 1 | begin new.b := 'x'; return new; end
+1 of 1 | begin new.b = 'x'; return new; end
+1 of 1 | begin NEW.B := 'x'; return NEW; end
+1 of 1 | begin new."b" := 'x'; return new; end
+1 of 1 | begin if new.b is null then new.b := 'x'; end if; return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin if new.b = 'x' then raise exception 'no'; end if; return new; end
+1 of 1 | begin if new.id = 1 then new.b = 'x'; else new.b = 'y'; end if; return new; end
+1 of 1 | begin select 'x' into new.b; return new; end
+1 of 1 | begin select 1, 'x' into strict new.id, new.b; return new; end
+1 of 1 | begin select 'x' into new.b from people where id = new.id; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin select x into y from people where b = new.b; return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin select id into y from people where z = new.b and new.b = 'x'; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin new := null; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin new = fill(new); return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin select * into new from people; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin return fill(new); end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin return old; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin return null; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin return; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin if new.id > 1 then return new; end if; return x; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin new.id := 1; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin insert into log (b) values (new.b); return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin execute format('select 1 as %I', 'b'); return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin raise notice 'b'; return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin raise notice 'about'; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin new.b[1] := 'x'; return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin old.b := 'x'; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | begin other.b := 'x'; return new; end
+1 of 1 | begin for r in select 1 loop new.b := 'x'; end loop; return new; end
+a.b open: a trigger runs `t` before the; 0 of 1 | declare b text; begin return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin new.bb := 'x'; return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin perform new.b; return new; end
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | begin new.id := 1; return new

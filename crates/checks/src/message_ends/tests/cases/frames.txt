@@ -1,0 +1,242 @@
+The code around the rows of the other files here: `CODE` is the row, `PATH` a file that the row names. One
+block for each file of rows, with its name.
+
+=== adds_of_bullmq
+--- a.ts
+import { Queue, FlowProducer } from "bullmq"; const mail = new Queue("mail", { connection }); CODE
+--- b.ts
+import { Worker } from "bullmq";
+new Worker("mail", async (job) => {
+  switch (job.name) {
+    case "paid": return pay(job.data);
+    case "refund": return refund(job.data);
+    default: throw new Error(job.name);
+  }
+});
+
+=== workers_that_tell_jobs_apart
+--- a.ts
+import { Worker } from "bullmq"; new Worker("mail", async (job, token) => { CODE }, { connection });
+--- b.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail", { connection });
+mail.add("paid", {});
+mail.add("refund", {});
+
+=== workers_of_bullmq
+--- a.ts
+import { Worker } from "bullmq"; CODE
+--- b.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail", { connection });
+mail.add("paid", {});
+mail.add("refund", {});
+
+=== events_of_inngest
+--- a.ts
+import { inngest } from "./client"; CODE
+--- client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+--- run.ts
+import { inngest } from "./client";
+export const pay = inngest.createFunction({ id: "pay" }, { event: "shop/paid" }, async ({ event }) => { await take(event.data); });
+export const refund = inngest.createFunction({ id: "refund" }, { event: "shop/refund" }, async ({ event }) => { await give(event.data); });
+
+=== functions_of_inngest
+--- a.ts
+import { inngest } from "./client"; CODE
+--- client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+--- send.ts
+import { inngest } from "./client";
+await inngest.send({ name: "shop/paid", data });
+await inngest.send({ name: "shop/refund", data });
+
+=== server_of_socket_io
+--- a.ts
+import { Server } from "socket.io"; const io = new Server(http); CODE
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", room);
+socket.on("joined", add);
+
+=== starts_of_a_server
+--- a.ts
+CODE
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", room);
+socket.on("joined", add);
+
+=== page_of_socket_io
+--- a.ts
+import { io } from "socket.io-client"; const socket = io(); CODE
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.on("connection", (socket) => {
+  socket.on("join", (room) => { socket.join(room); io.emit("joined", room); });
+});
+
+=== connections_of_a_page
+--- a.ts
+CODE
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.on("connection", (socket) => {
+  socket.on("join", (room) => { socket.join(room); io.emit("joined", room); });
+});
+
+=== sends_of_supabase
+--- a.ts
+import { supabase } from "./client"; const room = supabase.channel("room"); CODE
+--- client.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+--- hear.ts
+import { supabase } from "./client";
+supabase.channel("room").on("broadcast", { event: "joined" }, add).on("broadcast", { event: "left" }, drop).subscribe();
+
+=== listeners_of_supabase
+--- a.ts
+import { supabase } from "./client"; const room = supabase.channel("room"); CODE
+--- client.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+--- tell.ts
+import { supabase } from "./client";
+const room = supabase.channel("room");
+room.send({ type: "broadcast", event: "joined", payload });
+room.send({ type: "broadcast", event: "left", payload });
+
+=== services_of_nest
+--- a.ts
+import { InjectQueue } from "@nestjs/bullmq"; import { Queue } from "bullmq"; CODE
+--- app.module.ts
+import { BullModule } from "@nestjs/bullmq";
+@Module({ imports: [BullModule.registerQueue({ name: "mail" })], providers: [Mailer, Mails] })
+export class AppModule {}
+--- mails.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("mail")
+export class Mails extends WorkerHost {
+  async process(job: Job) { switch (job.name) { case "paid": return pay(job.data); case "refund": return refund(job.data); } }
+}
+
+=== processors_of_nest
+--- a.ts
+import { Processor, WorkerHost, OnWorkerEvent, InjectQueue } from "@nestjs/bullmq"; CODE
+--- app.module.ts
+import { BullModule } from "@nestjs/bullmq";
+@Module({ imports: [BullModule.registerQueue({ name: "mail" }, { name: "dead" })], providers: [Mailer, Mails] })
+export class AppModule {}
+--- mailer.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class Mailer {
+  constructor(@InjectQueue("mail") private readonly mail: Queue) {}
+  async send() { await this.mail.add("paid", {}); await this.mail.add("refund", {}); }
+}
+
+=== modules_of_nest
+--- a.ts
+import { BullModule } from "@nestjs/bullmq"; CODE
+--- mailer.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class Mailer {
+  constructor(@InjectQueue("mail") private readonly mail: Queue) {}
+  async send() { await this.mail.add("paid", {}); await this.mail.add("refund", {}); }
+}
+--- mails.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("mail")
+export class Mails extends WorkerHost {
+  async process(job: Job) { switch (job.name) { case "paid": return pay(job.data); case "refnud": return refnud(job.data); } }
+}
+
+=== server_in_python
+--- a.py
+import socketio
+sio = socketio.AsyncServer()
+CODE
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", room);
+socket.on("joined", add);
+
+=== server_in_flask
+--- a.py
+from flask import Flask
+from flask_socketio import SocketIO, emit, send, join_room, Namespace
+app = Flask(__name__)
+socketio = SocketIO(app)
+CODE
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", room);
+socket.on("joined", add);
+
+=== client_in_python
+--- a.py
+import socketio
+sio = socketio.Client()
+CODE
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.on("connection", (socket) => {
+  socket.on("join", (room) => { socket.join(room); io.emit("joined", room); });
+});
+
+=== starts_of_a_server_in_python
+--- a.py
+CODE
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", room);
+socket.on("joined", add);
+
+=== names_in_other_files
+--- a.ts
+import { io } from "socket.io-client";
+import { Server } from "socket.io";
+import { Queue, Worker } from "bullmq";
+import { createClient } from "@supabase/supabase-js";
+new Server(http).emit("guest:left", guest);
+new Worker("mail", async (job) => { if (job.name === "send_receipt") await go(job.data); });
+new Queue("mail").add("refund", order);
+createClient(url, key).channel("room").send({ type: "broadcast", event: "Closed", payload });
+createClient(url, key).channel("room").on("broadcast", { event: "opened" }, open).subscribe();
+io().on("guest:joined", add);
+--- PATH
+CODE
+
+=== channels_in_other_files
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { createClient } from "@supabase/supabase-js";
+new Worker("mail", async (job) => { if (job.name === "a") await go(job.data); });
+new Queue("invoices").add("pay", order);
+new Queue(`${shop}:orders`).add("pay", order);
+createClient(url, key).channel(`room:${id}`).send({ type: "broadcast", event: "closed", payload });
+createClient(url, key).channel("lobby").on("broadcast", { event: "opened" }, open).subscribe();
+--- PATH
+CODE
+
+=== names_through_a_helper
+--- src/live-room.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+HELPER
+--- src/web.ts
+import { io } from "socket.io-client";
+io().on("guest:joined", add);
+--- PATH
+CODE

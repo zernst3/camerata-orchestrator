@@ -1,0 +1,73 @@
+Whether a new row of `a` still needs `b` after these statements.
+
+# With a function `t` that fills `b`.
+1 of 1 | create trigger t before insert on a for each row execute procedure t();
+1 of 1 | create trigger t before insert or update on a for each row execute function t();
+1 of 1 | create trigger t before update or insert on a for each row execute function t();
+1 of 1 | create trigger t before update of b or insert on a for each row execute function t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before update on a for each row execute function t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before delete on a for each row execute function t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t after insert on a for each row execute function t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t instead of insert on a for each row execute function t();
+1 of 1 | create trigger t before insert on a for each row when (new.b is null) execute function t();
+1 of 1 | create trigger t before insert on a for each row when (new.id > 1) execute function t();
+1 of 1 | create or replace trigger t before insert on public.a for each row execute function public.t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create constraint trigger t after insert on a for each row execute function t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before insert on other.a for each row execute function t();
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before insert on z for each row execute function t();
+1 of 1 | create trigger t before insert on a for each row execute function t('b');
+1 of 1 | create trigger "t" before insert on "a" for each row execute function "t"();
+1 of 1 | create trigger t before insert on a referencing new table as n for each row execute function t();
+1 of 1 | create trigger t before insert on a for each row execute function t(); alter table a rename to a2; alter table a2 rename to a;
+1 of 1 | create trigger t before insert on a for each row execute function t(); alter function t() rename to t2;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before insert on a for each row execute function t(); alter function t() rename to t2; drop function t2 cascade;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before insert on a for each row execute function t(); create or replace function t() returns trigger language plpgsql as $$ begin return new; end $$;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before insert on a for each row execute function t(); alter trigger t on a rename to t3; drop trigger t3 on a;
+1 of 1 | create trigger t before insert on a for each row execute function t(); alter trigger t on a rename to t3; drop trigger t on a;
+1 of 1 | create trigger t before insert on a for each row execute function t(); alter trigger t on a depends on extension x;
+1 of 1 | create trigger t before insert on a for each row execute function t(); drop trigger t on a; create trigger t before insert on a for each row execute function t();
+1 of 1 | create trigger t before insert on a for each row execute function t(); alter table a disable trigger t; create trigger t before insert on a for each row execute function t();
+1 of 1 | create trigger t before insert on a for each row execute function t(); create trigger t2 before insert on a for each row execute function t(); drop trigger t on a;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before insert on a for each row execute function t(); create trigger t2 before insert on a for each row execute function t(); drop function t cascade;
+1 of 1 | create trigger t before insert on a for each row execute function t(); drop function other.t cascade;
+1 of 1 | create trigger t before insert on a for each row execute function t(); drop trigger t on other.a;
+1 of 1 | create trigger t before insert on a for each row execute function t(); alter table other.a disable trigger t;
+1 of 1 | do $$ begin create trigger t before insert on a for each row execute function t(); end $$;
+1 of 1 | do $$ begin execute 'create trigger t before insert on a for each row execute function t()'; end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function t()', x); end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function %I()', x, y); end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger %I before insert on %I for each row execute function t()', x, y); end $$;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | do $$ begin execute format('create trigger t before update on %I for each row execute function t()', x); end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute 'create trigger t before insert on ' || x || ' for each row execute function t()'; end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute 'create trigger t before insert on ' || x || y; end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function other.t()', x); end $$;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function set_time()', x); end $$;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function t()', x); end $$; drop trigger t on a;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function t()', x); end $$; drop trigger t on z;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function t()', x); end $$; alter table a disable trigger t;
+a.b open: a script puts a trigger on; 0 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function t()', x); end $$; alter table a disable trigger all; alter table a enable trigger all;
+left out a.b (needed), in 0001_step.sql:1; 1 of 1 | do $$ begin execute format('create trigger t before insert on %I for each row execute function t()', x); end $$; drop function t cascade;
+1 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin execute format('drop trigger if exists t on %I', x); execute format('create trigger t before insert on %I for each row execute function t()', x); end $$;
+a.b open: a trigger that runs `t` may; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin execute format('drop trigger if exists t on %I', x); end $$;
+1 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin execute format('drop trigger if exists t2 on %I', x); end $$;
+a.b open: a trigger that runs `t` may; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin execute format('alter table %I disable trigger t', x); end $$;
+a.b open: a trigger that runs `t` may; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin drop function if exists t() cascade; end $$;
+1 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin if x then alter table a disable trigger t; end if; end $$; alter table a enable trigger t;
+1 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin alter table a disable trigger t; alter table a enable trigger t; end $$;
+a.b open: a trigger that runs `t` may; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin alter trigger t on a rename to t2; end $$; drop trigger t2 on a;
+a open: it may be gone: a statement; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin alter table a rename to a2; end $$;
+
+# Wrong today, with what is true.
+# Both rows: the trigger runs once for the statement and fills nothing, so a new row needs `b`.
+1 of 1 | create trigger t before insert on a for each statement execute function t();
+1 of 1 | create trigger t before insert on a execute function t();
+
+# Without it.
+1 of 1 | create function t() returns trigger language plpgsql as $f$ begin new.b := 'x'; return new; end $f$; create trigger t before insert on a for each row execute function t();
+1 of 1 | create function t() returns trigger as $$ begin new.b := 'x'; return new; end $$ language plpgsql; create trigger t before insert on a for each row execute function t();
+a.b open: a trigger runs `t` before the; 0 of 1 | create function t() returns trigger language sql as $$ select 1 $$; create trigger t before insert on a for each row execute function t();
+1 of 1 | create function t() returns trigger language plv8 as $$ new.b = 'x' $$; create trigger t before insert on a for each row execute function t();
+a.b open: a trigger runs `t` before the; 0 of 1 | create function t() returns trigger language plpgsql as 'begin return new; end'; create trigger t before insert on a for each row execute function t();
+a.b open: a trigger runs `t` before the; 0 of 1 | create trigger t before insert on a for each row execute function t();
+a.b open: a trigger runs `other.t` before the; 0 of 1 | create trigger t before insert on a for each row execute function other.t();
+left out a.b (needed), in 0002_step.sql:1; 1 of 1 | drop table a; create table a (id int, b text, primary key (id, b));

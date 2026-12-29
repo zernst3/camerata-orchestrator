@@ -1,0 +1,523 @@
+Small apps of several files.
+What is said of each end, and what may hide one. GOOD: written correctly. BAD: at least one is a problem.
+HELD: nothing is said of the end in question, and something in the code hides it. OPEN: nobody can tell.
+WRONG TODAY: a fault that is passed over or left open. `<CR>` ends a line as
+Windows does, `<LONG>` is a very long text.
+
+=== BAD Socket.IO in two projects with a file of names
+--- packages/names/index.ts
+export const TABLE = { joined: "guest:joined", left: "guest:left", moved: "guest:moved" } as const;
+--- web/src/live.ts
+import { io as connect } from "socket.io-client";
+import { TABLE as T } from "../../packages/names";
+const live = connect("https://live.example.com");
+export function start(add, drop) {
+  live.on(T.joined, add);
+  live.once(T.left, drop);
+}
+--- api/src/live.ts
+import { Server as Live } from "socket.io";
+import { TABLE } from "../../packages/names";
+const live = new Live(3001);
+export const joined = (guest) => live.to(guest.room).emit(TABLE.joined, guest);
+export const moved = (guest) => live.to(guest.room).emit(TABLE.moved, guest);
+--- expected
+web/src/live.ts:5 receives /#guest:joined to the app: met
+web/src/live.ts:6 receives /#guest:left to the app: nobody sends it
+api/src/live.ts:4 sends /#guest:joined to the app: met
+api/src/live.ts:5 sends /#guest:moved to the app: nobody receives it
+
+=== GOOD Socket.IO in two projects with a file of names
+--- packages/names/index.ts
+export const TABLE = { joined: "guest:joined", left: "guest:left" } as const;
+--- web/src/live.ts
+import { io as connect } from "socket.io-client";
+import { TABLE as T } from "../../packages/names";
+const live = connect("https://live.example.com");
+live.on(T.joined, add);
+live.once(T.left, drop);
+--- api/src/live.ts
+import { Server as Live } from "socket.io";
+import { TABLE } from "../../packages/names";
+const live = new Live(3001);
+export const joined = (guest) => live.to(guest.room).emit(TABLE.joined, guest);
+export const left = (guest) => live.to(guest.room).emit(TABLE.left, guest);
+--- expected
+web/src/live.ts:4 receives /#guest:joined to the app: met
+web/src/live.ts:5 receives /#guest:left to the app: met
+api/src/live.ts:4 sends /#guest:joined to the app: met
+api/src/live.ts:5 sends /#guest:left to the app: met
+
+=== BAD a server in Python and a page
+--- api/live.py
+import socketio
+from .names import JOINED
+
+sio = socketio.AsyncServer(async_mode="asgi")
+
+
+@sio.event
+async def join(sid, room):
+    await sio.enter_room(sid, room)
+    await sio.emit(JOINED, room)
+    await sio.emit("romm_full", room)
+--- api/names.py
+JOINED = "joined"
+--- web/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("jion", "7");
+socket.on("joined", add);
+socket.on("room_full", tell);
+--- expected
+web/live.ts:3 sends /#jion to the server: nobody receives it, nearly the name of api/live.py:7
+web/live.ts:4 receives /#joined to the app: met
+web/live.ts:5 receives /#room_full to the app: nobody sends it, nearly the name of api/live.py:11
+api/live.py:7 receives /#join to the server: nobody sends it, nearly the name of web/live.ts:3
+api/live.py:10 sends /#joined to the app: met
+api/live.py:11 sends /#romm_full to the app: nobody receives it, nearly the name of web/live.ts:5
+
+=== GOOD a server in Python and a page
+--- api/live.py
+import socketio
+from .names import JOINED
+
+sio = socketio.AsyncServer(async_mode="asgi")
+
+
+@sio.event
+async def join(sid, room):
+    await sio.enter_room(sid, room)
+    await sio.emit(JOINED, room)
+    await sio.emit("room_full", room)
+--- api/names.py
+JOINED = "joined"
+--- web/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", "7");
+socket.on("joined", add);
+socket.on("room_full", tell);
+--- expected
+web/live.ts:3 sends /#join to the server: met
+web/live.ts:4 receives /#joined to the app: met
+web/live.ts:5 receives /#room_full to the app: met
+api/live.py:7 receives /#join to the server: met
+api/live.py:10 sends /#joined to the app: met
+api/live.py:11 sends /#room_full to the app: met
+
+=== BAD a queue made in one file, filled in another, emptied in a third
+--- src/queues.ts
+import { Queue } from "bullmq";
+export const mail = new Queue("mail", { connection });
+export const pictures = new Queue("pictures", { connection });
+--- src/orders.ts
+import { mail as post, pictures } from "./queues";
+export async function book(order) {
+  await post.add("receipt", order, { delay: 1000 });
+  await post.add("reminder", order);
+  await pictures.add("resize", order);
+}
+--- src/workers/mail.ts
+import { Worker, type Job } from "bullmq";
+async function run(job: Job) {
+  switch (job.name) {
+    case "receipt":
+      return sendReceipt(job.data);
+    case "remind":
+      return remind(job.data);
+    default:
+      throw new Error(`no such job: ${job.name}`);
+  }
+}
+export const worker = new Worker("mail", run, { connection });
+--- expected
+src/workers/mail.ts:4 receives mail#receipt: met
+src/workers/mail.ts:6 receives mail#remind: nobody sends it
+src/orders.ts:3 sends mail#receipt: met
+src/orders.ts:4 sends mail#reminder: nobody receives it
+src/orders.ts:5 sends pictures#resize: nobody receives it
+
+=== GOOD a queue made in one file, filled in another, emptied in a third
+--- src/queues.ts
+import { Queue } from "bullmq";
+export const mail = new Queue("mail", { connection });
+--- src/orders.ts
+import { mail as post } from "./queues";
+export async function book(order) {
+  await post.add("receipt", order, { delay: 1000 });
+  await post.add("reminder", order);
+}
+--- src/workers/mail.ts
+import { Worker, type Job } from "bullmq";
+async function run(job: Job) {
+  switch (job.name) {
+    case "receipt":
+      return sendReceipt(job.data);
+    case "reminder":
+      return remind(job.data);
+    default:
+      throw new Error(`no such job: ${job.name}`);
+  }
+}
+export const worker = new Worker("mail", run, { connection });
+--- expected
+src/workers/mail.ts:4 receives mail#receipt: met
+src/workers/mail.ts:6 receives mail#reminder: met
+src/orders.ts:3 sends mail#receipt: met
+src/orders.ts:4 sends mail#reminder: met
+
+=== BAD Inngest with its functions in a folder, one of them never served
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+--- src/inngest/index.ts
+export * from "./pay";
+export { ship } from "./ship";
+--- src/inngest/pay.ts
+import { inngest } from "./client";
+export const pay = inngest.createFunction({ id: "pay" }, { event: "shop/paid" }, async ({ step }) => {
+  await step.sendEvent("next", { name: "shop/ready", data: {} });
+});
+--- src/inngest/ship.ts
+import { inngest } from "./client";
+export const ship = inngest.createFunction({ id: "ship" }, { event: "shop/ready" }, send);
+export const bill = inngest.createFunction({ id: "bill" }, { event: "shop/billed" }, print);
+--- src/api/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../inngest/client";
+import { pay, ship } from "../inngest";
+export const { GET, POST } = serve({ client: inngest, functions: [pay, ship] });
+export const buy = () => inngest.send([{ name: "shop/paid", data }, { name: "shop/billed", data }]);
+--- expected
+src/inngest/pay.ts:2 receives shop/paid: met
+src/inngest/ship.ts:2 receives shop/ready: met
+src/inngest/ship.ts:3 receives shop/billed: not started, no `serve` in the code is given this
+src/api/route.ts:5 sends shop/paid: met
+src/api/route.ts:5 sends shop/billed: nobody receives it, not started src/inngest/ship.ts:3
+src/inngest/pay.ts:3 sends shop/ready: met
+
+=== GOOD Inngest with its functions in a folder, all served
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+--- src/inngest/index.ts
+export * from "./pay";
+export { ship } from "./ship";
+--- src/inngest/pay.ts
+import { inngest } from "./client";
+export const pay = inngest.createFunction({ id: "pay" }, { event: "shop/paid" }, async ({ step }) => {
+  await step.sendEvent("next", { name: "shop/ready", data: {} });
+});
+--- src/inngest/ship.ts
+import { inngest } from "./client";
+export const ship = inngest.createFunction({ id: "ship" }, { event: "shop/ready" }, send);
+--- src/api/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../inngest/client";
+import { pay, ship } from "../inngest";
+export const { GET, POST } = serve({ client: inngest, functions: [pay, ship] });
+export const buy = () => inngest.send({ name: "shop/paid", data });
+--- expected
+src/inngest/pay.ts:2 receives shop/paid: met
+src/inngest/ship.ts:2 receives shop/ready: met
+src/api/route.ts:5 sends shop/paid: met
+src/inngest/pay.ts:3 sends shop/ready: met
+
+=== BAD Nest with a queue handed in and its processor
+--- src/orders/orders.service.ts
+import { InjectQueue } from "@nestjs/bullmq";
+import { Queue } from "bullmq";
+export class OrdersService {
+  constructor(@InjectQueue("mail") private readonly mail: Queue) {}
+  async book(order) {
+    await this.mail.add("receipt", order);
+    await this.mail.add("reminder", order);
+  }
+}
+--- src/mail/mail.processor.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { Job } from "bullmq";
+@Processor("mail")
+export class MailProcessor extends WorkerHost {
+  async process(job: Job) {
+    if (job.name === "receipt") return this.receipt(job.data);
+    if (job.name === "remind") return this.remind(job.data);
+  }
+}
+--- src/app.module.ts
+import { BullModule } from "@nestjs/bullmq";
+import { MailProcessor } from "./mail/mail.processor";
+@Module({ imports: [BullModule.registerQueue({ name: "mail" })], providers: [MailProcessor] })
+export class AppModule {}
+--- expected
+src/mail/mail.processor.ts:6 receives mail#receipt: met
+src/mail/mail.processor.ts:7 receives mail#remind: nobody sends it
+src/orders/orders.service.ts:6 sends mail#receipt: met
+src/orders/orders.service.ts:7 sends mail#reminder: nobody receives it
+
+=== GOOD Nest with a queue handed in and its processor
+--- src/orders/orders.service.ts
+import { InjectQueue } from "@nestjs/bullmq";
+import { Queue } from "bullmq";
+export class OrdersService {
+  constructor(@InjectQueue("mail") private readonly mail: Queue) {}
+  async book(order) {
+    await this.mail.add("receipt", order);
+    await this.mail.add("reminder", order);
+  }
+}
+--- src/mail/mail.processor.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { Job } from "bullmq";
+@Processor("mail")
+export class MailProcessor extends WorkerHost {
+  async process(job: Job) {
+    if (job.name === "receipt") return this.receipt(job.data);
+    if (job.name === "reminder") return this.remind(job.data);
+  }
+}
+--- src/app.module.ts
+import { BullModule } from "@nestjs/bullmq";
+import { MailProcessor } from "./mail/mail.processor";
+@Module({ imports: [BullModule.registerQueue({ name: "mail" })], providers: [MailProcessor] })
+export class AppModule {}
+--- expected
+src/mail/mail.processor.ts:6 receives mail#receipt: met
+src/mail/mail.processor.ts:7 receives mail#reminder: met
+src/orders/orders.service.ts:6 sends mail#receipt: met
+src/orders/orders.service.ts:7 sends mail#reminder: met
+
+=== BAD a channel for each room, in two files
+--- src/rooms.ts
+import { createClient } from "@supabase/supabase-js";
+const db = createClient(url, key);
+export const roomOf = (id) => db.channel(`room:${id}`, { config: { private: true } });
+--- src/tell.ts
+import { roomOf } from "./rooms";
+export const tell = (id, text) =>
+  roomOf(id).send({ type: "broadcast", event: "mesage", payload: { text } });
+--- src/screen.tsx
+import { roomOf } from "./rooms";
+export function Screen({ id }) {
+  useEffect(() => {
+    const room = roomOf(id).on("broadcast", { event: "message" }, show).subscribe();
+    return () => { room.unsubscribe(); };
+  }, [id]);
+}
+--- expected
+src/tell.ts:3 sends room:{}#mesage: nobody receives it, nearly the name of src/screen.tsx:4
+src/screen.tsx:4 receives room:{}#message: nobody sends it, nearly the name of src/tell.ts:3
+
+=== GOOD a channel for each room, in two files
+--- src/rooms.ts
+import { createClient } from "@supabase/supabase-js";
+const db = createClient(url, key);
+export const roomOf = (id) => db.channel(`room:${id}`, { config: { private: true } });
+--- src/tell.ts
+import { roomOf } from "./rooms";
+export const tell = (id, text) =>
+  roomOf(id).send({ type: "broadcast", event: "message", payload: { text } });
+--- src/screen.tsx
+import { roomOf } from "./rooms";
+export function Screen({ id }) {
+  useEffect(() => {
+    const room = roomOf(id).on("broadcast", { event: "message" }, show).subscribe();
+    return () => { room.unsubscribe(); };
+  }, [id]);
+}
+--- expected
+src/tell.ts:3 sends room:{}#message: met
+src/screen.tsx:4 receives room:{}#message: met
+
+=== BAD names that are not English
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("gäste:eingetroffen", zeige);
+socket.on("客人:离开", 显示);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.emit("gäste:eingetrofen", gast);
+io.emit("客人:离开", 客人);
+--- expected
+web.ts:3 receives /#gäste:eingetroffen to the app: nobody sends it, nearly the name of server.ts:3
+web.ts:4 receives /#客人:离开 to the app: met
+server.ts:3 sends /#gäste:eingetrofen to the app: nobody receives it, nearly the name of web.ts:3
+server.ts:4 sends /#客人:离开 to the app: met
+
+=== OPEN a file that breaks off
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("guest:joined", add);
+socket.on("guest:gone", drop);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.emit("guest:joined", guest);
+export function left(guest) {
+  if (guest.room {
+    io.emit("guest:left", guest
+--- expected
+web.ts:3 receives /#guest:joined to the app: met
+web.ts:4 receives /#guest:gone to the app: can't tell, code that is not read may use this (server.ts:1)
+server.ts:3 sends /#guest:joined to the app: met
+server.ts:1 may hide what sends * to the server: code that is not read may use this
+server.ts:1 may hide what receives * to the app: code that is not read may use this
+server.ts:1 may hide what sends * to the app: code that is not read may use this
+server.ts:1 may hide what receives * to the server: code that is not read may use this
+
+=== HELD names from a file that is not there
+--- web.ts
+import { io } from "socket.io-client";
+import { NAMES } from "./names";
+const socket = io();
+socket.on(NAMES.joined, add);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.emit("guest:joined", guest);
+--- expected
+web.ts:4 receives /#{} to the app: can't tell, the name is put together at run time
+server.ts:3 sends /#guest:joined to the app: can't tell, may be web.ts:4
+
+=== BAD a very long line before the message
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("guest:gone", drop);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+const long = "<LONG>"; io.emit("guest:left", guest);
+--- expected
+web.ts:3 receives /#guest:gone to the app: nobody sends it
+server.ts:3 sends /#guest:left to the app: nobody receives it
+
+=== BAD lines that end as Windows ends them
+--- web.ts
+import { io } from "socket.io-client";<CR>
+const socket = io();<CR>
+// what the page hears<CR>
+socket.on("guest:joined", add);<CR>
+socket.on("guest:gone", drop);<CR>
+--- server.py
+import socketio<CR>
+sio = socketio.Server()<CR>
+<CR>
+<CR>
+@sio.event<CR>
+def connect(sid, env):<CR>
+    sio.emit("guest:joined", sid)<CR>
+    sio.emit("guest:left", sid)<CR>
+--- expected
+web.ts:4 receives /#guest:joined to the app: met
+web.ts:5 receives /#guest:gone to the app: nobody sends it
+server.py:5 receives /#connect to the server: of the library
+server.py:7 sends /#guest:joined to the app: met
+server.py:8 sends /#guest:left to the app: nobody receives it
+
+=== GOOD lines that end as Windows ends them
+--- web.ts
+import { io } from "socket.io-client";<CR>
+const socket = io();<CR>
+socket.on("guest:joined", add);<CR>
+--- server.py
+import socketio<CR>
+sio = socketio.Server()<CR>
+<CR>
+<CR>
+@sio.event<CR>
+def connect(sid, env):<CR>
+    sio.emit("guest:joined", sid)<CR>
+--- expected
+web.ts:3 receives /#guest:joined to the app: met
+server.py:5 receives /#connect to the server: of the library
+server.py:7 sends /#guest:joined to the app: met
+
+=== BAD two queues with a job of the same name
+--- mail.ts
+import { Queue, Worker } from "bullmq";
+new Queue("mail").add("send", letter);
+new Queue("mail").add("sort", letter);
+new Queue("sms").add("send", text);
+new Worker("mail", async (job) => { if (job.name === "send") await post(job.data); });
+new Worker("sms", async (job) => { if (job.name === "sort") await text(job.data); });
+--- expected
+mail.ts:5 receives mail#send: met
+mail.ts:6 receives sms#sort: nobody sends it
+mail.ts:2 sends mail#send: met
+mail.ts:3 sends mail#sort: nobody receives it
+mail.ts:4 sends sms#send: nobody receives it
+
+=== BAD a namespace for the staff
+--- web.ts
+import { io } from "socket.io-client";
+const all = io();
+const staff = io("/staff");
+staff.on("order:new", ring);
+all.emit("order:done", id);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.on("connection", (socket) => { socket.emit("order:new", order); });
+io.of("/staff").on("connection", (socket) => { socket.on("order:done", close); });
+--- expected
+web.ts:4 receives /staff#order:new to the app: nobody sends it
+web.ts:5 sends /#order:done to the server: nobody receives it
+server.ts:3 sends /#order:new to the app: nobody receives it
+server.ts:4 receives /staff#order:done to the server: nobody sends it
+
+=== GOOD a namespace for the staff
+--- web.ts
+import { io } from "socket.io-client";
+const staff = io("/staff");
+staff.on("order:new", ring);
+staff.emit("order:done", id);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.of("/staff").on("connection", (socket) => {
+  socket.emit("order:new", order);
+  socket.on("order:done", close);
+});
+--- expected
+web.ts:3 receives /staff#order:new to the app: met
+web.ts:4 sends /staff#order:done to the server: met
+server.ts:4 sends /staff#order:new to the app: met
+server.ts:5 receives /staff#order:done to the server: met
+
+=== HELD only one half of the app is here
+--- web.ts
+import { io } from "socket.io-client";
+const socket = io("https://live.example.com");
+socket.on("guest:joined", add);
+socket.emit("guest:join", id);
+--- expected
+web.ts:3 receives /#guest:joined to the app: can't tell, the inspected code has no other side at
+web.ts:4 sends /#guest:join to the server: can't tell, the inspected code has no other side at
+
+=== BAD tests alone use the other name
+--- web.ts
+import { io } from "socket.io-client";
+io().on("guest:gone", drop);
+--- web.test.ts
+import { io } from "socket.io-client";
+io().on("guest:left", drop);
+--- server.ts
+import { Server } from "socket.io";
+new Server(http).emit("guest:left", guest);
+--- expected
+web.ts:2 receives /#guest:gone to the app: nobody sends it
+server.ts:2 sends /#guest:left to the app: nobody receives it
+
+=== GOOD nothing of the kind
+--- a.ts
+import { EventEmitter } from "node:events";
+const all = new EventEmitter();
+all.emit("guest:left", guest);
+all.on("guest:gone", drop);
+--- expected
+

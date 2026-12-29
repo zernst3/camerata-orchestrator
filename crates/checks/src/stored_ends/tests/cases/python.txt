@@ -1,0 +1,108 @@
+Lines of `app/a.py` that use cookies, in the same signs. ` / ` ends a line.
+
+write cookie a | response.set_cookie("a", "1")
+write cookie a | response.set_cookie("a", "1", max_age=3)
+write cookie a | response.set_cookie(key="a", value="1")
+write cookie a | response.set_cookie(value="1", key="a")
+write cookie a | response.set_cookie(name="a", value="1")
+- | response.set_cookie("a")
+? a key of a cookie that the code does not show | response.set_cookie(*both, value="1")
+? a key of a cookie that the code does not show | response.set_cookie(value="1", path="/")
+write cookie a | response.set_signed_cookie("a", "1")
+remove cookie a | response.delete_cookie("a")
+remove cookie a | response.del_cookie("a")
+? a key of a cookie that the code does not show | response.delete_cookie()
+read cookie a | request.get_signed_cookie("a")
+- | set_cookie("a", "1")
+read cookie a | request.cookies["a"]
+? a key of a cookie that the code does not show | request.cookies[key]
+read cookie a | request.cookies.get("a")
+read cookie a | request.cookies.get("a", "x")
+? all cookies are read at once | request.cookies.get()
+? all cookies are read at once | request.cookies.items()
+? all cookies are read at once | request.cookies.copy()
+read cookie a | request.COOKIES["a"]
+read cookie a | request.COOKIES.get("a")
+read cookie a | "a" in request.cookies
+read cookie a | "a" not in request.cookies
+? a key of a cookie that the code does not show | key in request.cookies
+- | request.cookies in all
+- | request.cookies == {}
+? all cookies are read at once | send(request.cookies)
+? all cookies are read at once | x = request.cookies
+? all cookies are read at once | for key in request.cookies: pass
+? all cookies are read at once | all[request.cookies]
+read cookie a | req.cookies["a"]
+read cookie a | websocket.cookies["a"]
+read cookie a | ws.cookies["a"]
+read cookie a | connection.cookies["a"]
+read cookie a | conn.cookies["a"]
+read cookie a | self.request.cookies["a"]
+- | session.cookies["a"]
+- | client.cookies.get("a")
+- | response.cookies["a"]
+- | request.cookie["a"]
+write cookie a | response.headers["Set-Cookie"] = "a=1; Path=/"
+write cookie a | response.headers["set-cookie"] = "a=1"
+write cookie a | response.headers["Set-Cookie"] = f"a={value}"
+? a key of a cookie that the code does not show | response.headers["Set-Cookie"] = f"{key}=1"
+? a key of a cookie that the code does not show | response.headers["Set-Cookie"] = text
+? a key of a cookie that the code does not show | response.headers["Set-Cookie"] = "a"
+- | response.headers["Cookie"] = "a=1"
+- | response.headers[key] = "a=1"
+- | x = response.headers["Set-Cookie"]
+read cookie ab | request.cookies["a" + "b"]
+read cookie ab | request.cookies["a" "b"]
+? a key of a cookie that the code does not show | request.cookies["a" - "b"]
+read cookie a_{} | request.cookies["a_" + key]
+read cookie a_{} | request.cookies[f"a_{key}"]
+? a key of a cookie that the code does not show | request.cookies[f"{key}"]
+read cookie a_{}_b | request.cookies[f"a_{key}_b"]
+? a key of a cookie that the code does not show | request.cookies["a_%s" % key]
+read cookie größe | request.cookies["größe"]
+read cookie a | KEY = "a" / request.cookies[KEY]
+read cookie a_b | KEY = "a" / request.cookies[f"{KEY}_b"]
+? a key of a cookie that the code does not show | KEY = "a" / KEY = "b" / request.cookies[KEY]
+read cookie a | def name(): / ␣return "a" / request.cookies[name()]
+read cookie a_x | def name(shop): / ␣return f"a_{shop}" / request.cookies[name("x")]
+read cookie a, read cookie b | def name(): / ␣if on: / ␣␣return "a" / ␣return "b" / request.cookies[name()]
+read cookie a | def name(): / ␣if on: / ␣␣return "a" / ␣return "a" / request.cookies[name()]
+? a key of a cookie that the code does not show | def name(): / ␣pass / request.cookies[name()]
+? a key of a cookie that the code does not show | request.cookies[other()]
+read cookie a, read cookie b | def get(key): / ␣return request.cookies[key] / get("a") / get("b")
+read cookie a | def get(key): / ␣return request.cookies[key] / get("a") / get("a")
+read cookie a | def get(key): / ␣return request.cookies[key] / get(key="a")
+read cookie a | def get(key="a"): / ␣return request.cookies[key] / get()
+? a key of a cookie that the code does not show | def get(key): / ␣return request.cookies[key]
+? a key of a cookie that the code does not show | def get(key): / ␣return request.cookies[key] / get(which)
+? a key of a cookie that the code does not show | def get(key): / ␣return request.cookies[key] / get(*all)
+read cookie a | from fastapi import Cookie / def show(a: str = Cookie()): / ␣pass
+read cookie a | from fastapi import Cookie / def show(a: str = Cookie(None)): / ␣pass
+read cookie a | from fastapi import Cookie / def show(a: Annotated[str, Cookie()]): / ␣pass
+read cookie b | from fastapi import Cookie / def show(a: str = Cookie(alias="b")): / ␣pass
+? a key of a cookie that the code does not show | from fastapi import Cookie / def show(a: str = Cookie(alias=name)): / ␣pass
+read cookie a | from fastapi import Cookie as C / def show(a: str = C()): / ␣pass
+read cookie a | from fastapi.param_functions import Cookie / def show(a: str = Cookie()): / ␣pass
+read cookie a | import fastapi / def show(a: str = fastapi.Cookie()): / ␣pass
+- | from fastapi import Header / def show(a: str = Header()): / ␣pass
+- | from other import Cookie / def show(a: str = Cookie()): / ␣pass
+- | def show(a: str = Cookie()): / ␣pass
+read cookie a, read cookie b | from fastapi import Cookie / async def show(a: str = Cookie(), b: str = Cookie()): / ␣pass
+read cookie a | from fastapi import Cookie / class A: / ␣def show(self, a: str = Cookie()): / ␣␣pass
+- | # request.cookies["a"]
+- | "request.cookies['a']"
+? a key of a cookie that the code does not show | response.set_cookie(*both)
+? a key of a cookie that the code does not show | response.set_cookie(**options)
+write cookie a | response.set_cookie(**options, key="a")
+- | def show(a: str = make()): / ␣pass
+read cookie b | from fastapi import Cookie, Depends / def show(a: str = Depends(run), b: str = Cookie()): / ␣pass
+read cookie a, ? keys that the package `redis` keeps | from redis import other as cookies / request.cookies["a"]
+read cookie ab{} | request.cookies["a" f"b{key}"]
+read cookie abc | request.cookies["a" "b" "c"]
+? a key of a cookie that the code does not show | request.cookies[-key]
+
+# Wrong today, with what is true.
+# `read cookie a, read cookie b`, as in TypeScript.
+? a key of a cookie that the code does not show | request.cookies["a" if on else "b"]
+# `remove cookie a`, as in TypeScript.
+write cookie a | response.headers["Set-Cookie"] = "a=; Max-Age=0"

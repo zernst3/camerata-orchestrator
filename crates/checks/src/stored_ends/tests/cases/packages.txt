@@ -1,0 +1,54 @@
+A line of code that brings a package, and whether its keys are named as not counted. Files end in `.ts` or `.py`.
+
+? keys that the package `cookie` keeps | a.ts: import x from "cookie";
+? keys that the package `cookies-next` keeps | a.ts: import x from "cookies-next";
+? keys that the package `cookies-next` keeps | a.ts: import x from "cookies-next/client";
+? keys that the package `nookies` keeps | a.ts: import x from "nookies";
+? keys that the package `react-cookie` keeps | a.ts: import x from "react-cookie";
+? keys that the package `universal-cookie` keeps | a.ts: import x from "universal-cookie";
+? keys that the package `hono/cookie` keeps | a.ts: import x from "hono/cookie";
+- | a.ts: import x from "hono";
+? keys that the package `express-session` keeps | a.ts: import x from "express-session";
+? keys that the package `cookie-session` keeps | a.ts: import x from "cookie-session";
+? keys that the package `iron-session` keeps | a.ts: import x from "iron-session";
+? keys that the package `next-auth` keeps | a.ts: import x from "next-auth";
+? keys that the package `next-auth` keeps | a.ts: import x from "next-auth/react";
+? keys that the package `localforage` keeps | a.ts: import x from "localforage";
+? keys that the package `store2` keeps | a.ts: import x from "store2";
+? keys that the package `redux-persist` keeps | a.ts: import x from "redux-persist";
+? keys that the package `zustand/middleware` keeps | a.ts: import x from "zustand/middleware";
+- | a.ts: import x from "zustand";
+? keys that the package `jotai/utils` keeps | a.ts: import x from "jotai/utils";
+? keys that the package `pinia-plugin-persistedstate` keeps | a.ts: import x from "pinia-plugin-persistedstate";
+? keys that the package `usehooks-ts` keeps | a.ts: import x from "usehooks-ts";
+? keys that the package `react-use` keeps | a.ts: import x from "react-use";
+- | a.ts: import x from "react-use-measure";
+? keys that the package `@uidotdev/usehooks` keeps | a.ts: import x from "@uidotdev/usehooks";
+? keys that the package `@vueuse/core` keeps | a.ts: import x from "@vueuse/core";
+? keys that the package `next-themes` keeps | a.ts: import x from "next-themes";
+? keys that the package `idb-keyval` keeps | a.ts: import x from "idb-keyval";
+? keys that the package `redis` keeps | a.ts: import x from "redis";
+? keys that the package `ioredis` keeps | a.ts: import x from "ioredis";
+? keys that the package `@upstash/redis` keeps | a.ts: import x from "@upstash/redis";
+? keys that the package `@vercel/kv` keeps | a.ts: import x from "@vercel/kv";
+? keys that the package `node-cache` keeps | a.ts: import x from "node-cache";
+- | a.ts: import x from "./cookie";
+- | a.ts: import x from "cookies";
+? keys that the package `next-themes` keeps | a.ts: import "next-themes";
+? keys that the package `cookie` keeps | a.ts: const x = require("cookie");
+- | a.ts: const x = other("cookie");
+? keys that the package `cookie` keeps | a.ts: import type { X } from "cookie";
+? keys that the package `redis` keeps | a.py: import redis
+? keys that the package `redis` keeps | a.py: import redis.asyncio
+? keys that the package `redis` keeps | a.py: from redis import Redis
+? keys that the package `redis` keeps | a.py: import redis as r
+- | a.py: import redismock
+? keys that the package `django.core.cache` keeps | a.py: from django.core.cache import cache
+? keys that the package `django.core.cache` keeps | a.py: from django.core import cache
+- | a.py: from django.core import mail
+? keys that the package `cachetools` keeps | a.py: import cachetools
+? keys that the package `diskcache` keeps | a.py: import diskcache
+? keys that the package `itsdangerous` keeps | a.py: from itsdangerous import Signer
+? keys that the package `http.cookies` keeps | a.py: from http.cookies import SimpleCookie
+? keys that the package `starlette.middleware.sessions` keeps | a.py: from starlette.middleware.sessions import SessionMiddleware
+- | a.py: from starlette.middleware import Middleware

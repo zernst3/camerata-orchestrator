@@ -72,15 +72,31 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     }
 
     /// Whether the code of a function counts as code of the one around it: it is written as an
-    /// argument, or no call and no table is known that runs it.
+    /// argument, or no call that gives it a part of a tool call is known. No table may run it. What
+    /// it reads then is what the code around it has.
     fn runs_where_it_stands(&self, function: At) -> bool {
-        self.program
-            .tree(function.file)
-            .is_some_and(|tree| is_inline(tree, function.node))
-            || (self.program.function_of(function).is_some()
+        let tree = self.program.tree(function.file);
+        let is_nested = || {
+            self.program.function_of(function).is_some()
                 && self.program.class_of_method(function).is_none()
-                && self.program.callers(function).is_empty()
-                && !self.tables.borrow().contains_key(&function))
+        };
+        let is_given = || {
+            let mut callers = self.program.callers(function).iter();
+            callers.any(|call| self.gives(*call))
+        };
+        !self.tables.borrow().contains_key(&function)
+            && (tree.is_some_and(|tree| is_inline(tree, function.node))
+                || (is_nested() && !is_given()))
+    }
+
+    /// Whether a call gives a part of a tool call.
+    fn gives(&self, call: At) -> bool {
+        let arguments = self.program.arguments(call);
+        let mut arguments = arguments.iter().map(|a| At {
+            node: a.value,
+            ..call
+        });
+        arguments.any(|at| self.roles.of(at).is_some())
     }
 
     /// The names the code at `at` can run for.
@@ -116,15 +132,8 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         self.calls.set(self.calls.get() + 1);
         let mut found = self.tables.borrow().get(&function).cloned();
         for call in self.program.callers(function) {
-            let gives = self.program.arguments(*call).iter().any(|a| {
-                let value = At {
-                    node: a.value,
-                    ..*call
-                };
-                self.roles.of(value).is_some()
-            });
             // One that calls itself brings no new name.
-            if gives && self.owner(*call) != function {
+            if self.gives(*call) && self.owner(*call) != function {
                 let names = self.names(*call);
                 found = Some(found.map_or_else(|| Names::clone(&names), |found| found.or(&names)));
             }

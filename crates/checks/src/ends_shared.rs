@@ -122,6 +122,15 @@ pub(crate) fn assert_apps(text: &str, read: impl Fn(&[(&str, &str)]) -> String) 
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
+/// The word for one of the names of a type. A name that is not in the list stands for itself, so that
+/// a type may get more of them without a change here.
+#[cfg(test)]
+pub(crate) fn word_for(what: impl std::fmt::Debug, words: &[(&str, &str)]) -> String {
+    let name = format!("{what:?}");
+    let word = words.iter().find(|(known, _)| *known == name);
+    word.map_or(name.clone(), |(_, word)| (*word).to_string())
+}
+
 /// Read the code of every row `expected | code` of `text` and compare the result with what stands
 /// before it. The text before the first empty line says what the rows are, as `#` does.
 #[cfg(test)]

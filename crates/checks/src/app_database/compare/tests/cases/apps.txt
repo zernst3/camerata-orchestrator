@@ -1,0 +1,477 @@
+Small apps of several files. The last one of each, `expected`, is what is said of it.
+
+=== the types have the column
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; nope: string }, Insert: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+orders Some("nope") in types only; 0 of 1
+
+=== the types don't have the column
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number }, Insert: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1, not in the types; 1 of 1
+
+=== the types have the table
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- src/types.ts
+export type Database = { public: { Tables: { nobody: { Row: { id: number }, Insert: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+nobody None in types only; 0 of 1
+
+=== the types have the function
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.rpc('close', { id: 1 }); supabase.rpc('open');
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+function open (never made), not in the types; close None in types only; 1 of 2
+
+=== the types let a new row leave the column out
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; note: string }, Insert: { id: number; note?: string } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+orders.note open: the types of the live database; 0 of 1
+
+=== the types ask for the column in a new row
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- src/types.ts
+export type Database = { public: { Tables: { orders: { Row: { id: number; note: string }, Insert: { id: number; note: string } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+left out orders.note (needed), in 0001_step.sql:1; 1 of 1
+
+=== the types of a new row that say nothing of the table
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text not null);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').insert({ id: 1 });
+--- src/types.ts
+export type Database = { public: { Tables: { people: { Row: { id: number }, Insert: { id?: number } } }, Functions: { close: { Args: { id: number } } } } };
+--- expected
+left out orders.note (needed), in 0001_step.sql:1, not in the types; 1 of 1
+
+=== a seed file makes the table
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- supabase/seed.sql
+create table nobody (id int);
+--- expected
+1 of 1
+
+=== a loose file makes the column
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- sql/more.sql
+alter table orders add column nope text;
+--- expected
+1 of 1
+
+=== a loose file takes the column
+--- supabase/migrations/0001_step.sql
+create table orders (id int, nope text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- sql/more.sql
+alter table orders drop column nope;
+--- expected
+orders.nope open: it may be gone: a statement; 0 of 1
+
+=== a step that is undone
+--- supabase/migrations/0001_step.sql
+create table orders (id int, nope text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- supabase/migrations/0002_step.down.sql
+alter table orders drop column nope;
+--- expected
+1 of 1
+
+=== a declarative schema
+--- supabase/schemas/orders.sql
+create table orders (id int);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, in supabase/schemas/orders.sql:1; 1 of 1
+
+=== a declarative schema beside old steps
+--- supabase/migrations/0001_step.sql
+create table orders (id int, nope text);
+--- supabase/schemas/orders.sql
+create table orders (id int);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+1 of 1
+
+=== numbers without zeros
+--- db/migrations/10_b.sql
+alter table orders drop column nope;
+--- db/migrations/2_a.sql
+create table orders (id int, nope text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+orders.nope open: it may be gone: a statement; 0 of 1
+
+=== numbers without zeros the other way
+--- db/migrations/2_b.sql
+alter table orders drop column nope;
+--- db/migrations/10_a.sql
+create table orders (id int, nope text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+orders.nope open: it may be gone: a statement; 0 of 1
+
+=== names that are not English
+--- supabase/migrations/0001_step.sql
+create table größen (id int, "Länge" int);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('größen').select('id, Länge, länge');
+--- expected
+column größen.länge (never made), read, in 0001_step.sql:1, perhaps Länge of 1; 1 of 1
+
+=== a file that can't be parted
+--- supabase/migrations/0001_step.sql
+create table orders (id int);
+--- supabase/migrations/0002_step.sql
+comment on table orders is 'nope;
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+orders.nope open: it may exist: the file could; 0 of 1
+
+=== no schema at all
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+something open: its repo holds no schema files; 0 of 1
+
+=== only a table that is changed
+--- supabase/migrations/0001_step.sql
+alter table orders add column x int; create table z (id int);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+orders open: the schema files change this table; 0 of 1
+
+=== an empty step
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- supabase/migrations/0002_step.sql
+
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1
+
+=== a Prisma schema beside
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- prisma/schema.prisma
+model nobody { id Int }
+--- expected
+nobody open: it may exist: a Prisma schema; 0 of 1
+
+=== a Drizzle schema beside
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- src/schema.ts
+export const n = pgTable('nobody', {});
+--- expected
+nobody open: it may exist: a Drizzle schema; 0 of 1
+
+=== a migration in code that names another table
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- src/m.ts
+knex.schema.createTable('other', f);
+--- expected
+table nobody (never made); 1 of 1
+
+=== models in Python
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- app/models.py
+class A(Base):
+    __tablename__ = 'nobody'
+--- expected
+nobody open: it may exist: a model in; 0 of 1
+
+=== a page of text that shows a migration
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('nobody').select('id');
+--- docs/a.md
+create_table :nobody
+--- expected
+table nobody (never made); 1 of 1
+
+=== two projects
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int, nope text);
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int);
+--- a/src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+1 of 1
+
+=== two projects without the column
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int);
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int);
+--- a/src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, at a/src/a.ts:3, in a/supabase/migrations/0001_step.sql:1; 1 of 1
+
+=== two projects and a host that a config names
+--- a/supabase/config.toml
+project_id = "abcdefghijklmnopqrst"
+--- a/supabase/migrations/0001_step.sql
+create table orders (id int);
+--- b/supabase/migrations/0001_step.sql
+create table orders (id int, nope text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js'; createClient('https://abcdefghijklmnopqrst.supabase.co', k).from('orders').select('nope');
+--- expected
+orders.nope open: the project of its client is; 0 of 1
+
+=== another host than the config names
+--- supabase/config.toml
+project_id = "zyxwvutsrqponmlkjihg"
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js'; createClient('https://abcdefghijklmnopqrst.supabase.co', k).from('orders').select('nope');
+--- expected
+something open: its client has the address `abcdefghijklmnopqrst.supabase.co`,; 0 of 1
+
+=== the config names the folder and no project
+--- supabase/config.toml
+project_id = "shop"
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- web/a.ts
+import { createClient } from '@supabase/supabase-js'; createClient('https://abcdefghijklmnopqrst.supabase.co', k).from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, at web/a.ts:1, in 0001_step.sql:1; 1 of 1
+
+=== the client of another file
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/db.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+export const db = supabase;
+--- src/a.ts
+import { db } from './db'; db.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1
+
+=== the client by default
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/db.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+export default supabase;
+--- src/a.ts
+import db from './db'; db.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1
+
+=== a helper of another file
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/db.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+export const orders = () => supabase.from('orders');
+--- src/a.ts
+import { orders } from './db'; orders().select('nope'); orders().insert({ nada: 1 });
+--- expected
+column orders.nada (never made), written, at src/db.ts:3, in 0001_step.sql:1; column orders.nope (never made), read, at src/db.ts:3, in 0001_step.sql:1; left out orders.id (needed), at src/db.ts:3, in 0001_step.sql:1; 1 of 1
+
+=== table names of another file
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/t.ts
+export const T = { orders: 'orders' } as const; export const COLUMNS = 'id, nope';
+--- src/a.ts
+import { T, COLUMNS } from './t';
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from(T.orders).select(COLUMNS);
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1
+
+=== other languages
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- a.py
+supabase.table('orders').select('nope').execute()
+--- b.dart
+final r = await supabase.from('orders').select('nope');
+--- c.go
+// supabase.From("orders")
+client.From("orders").Select("nope")
+--- d.vue
+<script>
+import { supabase } from './x';
+supabase.from('orders').select('nope');
+</script>
+--- e.swift
+try await supabase.from("orders").select("nope")
+--- f.py
+x.table('orders')
+--- expected
+0 of 0; a.py:1 not read: queries in this file type are; b.dart:1 not read: queries in this file type are; c.go:2 not read: queries in this file type are; d.vue:3 not read: queries in this file type are; e.swift:1 not read: queries in this file type are
+
+=== the REST address and a listener
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+fetch(`${url}/rest/v1/orders`);
+supabase.channel('x').on('postgres_changes', { table: 'orders' }, f);
+// fetch(`${url}/rest/v1/orders`);
+--- expected
+0 of 0; src/a.ts:3 not read: a request to the address of; src/a.ts:4 not read: a listener on the changes of
+
+=== a test and a file of a package
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- node_modules/x/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- src/a.test.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+--- expected
+0 of 0
+
+=== a broken file
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+supabase.from('orders').select('nope');
+const x = (;
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1; src/a.ts:1 not read: a part of the file could
+
+=== two queries at one place
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.ts
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+for (const t of ['a']) { supabase.from('orders').select('nope'); }
+supabase.from('orders').select('nope');
+--- expected
+column orders.nope (never made), read, in 0001_step.sql:1; column orders.nope (never made), read, in 0001_step.sql:1; 2 of 2
+
+=== markup
+--- supabase/migrations/0001_step.sql
+create table orders (id int primary key, note text);
+--- src/a.tsx
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(url, key);
+export const A = () => { const [d, set] = useState(); useEffect(() => { supabase.from('orders').select('nope').then((r) => set(r.data)); }, []); return <p onClick={() => supabase.from('orders').delete().eq('nada', 1)}>{d}</p>; };
+--- expected
+column orders.nope (never made), read, at src/a.tsx:3, in 0001_step.sql:1; column orders.nada (never made), read, at src/a.tsx:3, in 0001_step.sql:1; 2 of 2

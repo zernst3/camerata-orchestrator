@@ -1,0 +1,68 @@
+Ways to make a function of Inngest, beside code that sends `shop/paid` and `shop/refund`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {});
+receives shop/*; sends shop/paid, shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/*" }, async () => {});
+receives bank/* outside; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "bank/*" }, async () => {});
+receives *; sends shop/paid, shop/refund | inngest.createFunction({ id: "a" }, { event: "*" }, async () => {});
+receives bank/paid outside; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "bank/paid" }, async () => {});
+receives paid alone; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "paid" }, async () => {});
+receives inngest/function.failed of the library; sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, { event: "inngest/function.failed" }, async () => {});
+receives inngest/{} of the library; sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, { event: `inngest/${kind}` }, async () => {});
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | inngest.createFunction({ id: "a" }, [{ event: "shop/paid" }, { event: "shop/refund" }], async () => {});
+receives shop/paid, shop/refnud old; sends shop/paid, shop/refund alone | inngest.createFunction({ id: "a" }, [{ event: "shop/paid" }, { event: "shop/refnud" }], async () => {});
+receives shop/paid, shop/payed old; sends shop/paid, shop/refund alone | inngest.createFunction({ id: "a" }, [{ event: "shop/paid" }, { event: "shop/payed" }], async () => {});
+receives shop/nightly outside; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a" }, [{ cron: "0 3 * * *" }, { event: "shop/nightly" }], async () => {});
+receives shop/nightly outside; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a" }, [{ event: "shop/nightly" }, { cron: "0 3 * * *" }], async () => {});
+sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, { cron: "0 3 * * *" }, async () => {});
+receives shop/nightly alone; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a" }, { cron: "0 3 * * *", event: "shop/nightly" }, async () => {});
+receives shop/paid; sends shop/paid, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "shop/paid", if: "event.data.big" }, async () => {});
+receives {} open; sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, { event: kind }, async () => {});
+receives {} open; sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, trigger, async () => {});
+receives {} open, shop/refund; sends shop/paid open, shop/refund | inngest.createFunction({ id: "a" }, [...triggers, { event: "shop/refund" }], async () => {});
+receives shop/{} open; sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, { event: `shop/${kind}` }, async () => {});
+receives shop/paid; sends shop/paid, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "shop/" + "paid" }, async () => {});
+sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a" }, async () => {});
+receives {} open; sends shop/paid open, shop/refund open | inngest.createFunction();
+receives {} open, shop/refnud alone; sends shop/paid open, shop/refund open | inngest.createFunction(options, { event: "shop/refnud" }, async () => {});
+receives shop/refund, shop/paid; sends shop/paid, shop/refund | inngest.createFunction({ id: "a", cancelOn: [{ event: "shop/refund", match: "data.id" }] }, { event: "shop/paid" }, async () => {});
+receives shop/refnud alone ~shop/refund, shop/paid; sends shop/paid, shop/refund alone ~shop/refnud | inngest.createFunction({ id: "a", cancelOn: [{ event: "shop/refnud", match: "data.id" }] }, { event: "shop/paid" }, async () => {});
+receives {} open, shop/paid; sends shop/paid, shop/refund open | inngest.createFunction({ id: "a", cancelOn }, { event: "shop/paid" }, async () => {});
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | inngest.createFunction({ id: "a", triggers: [{ event: "shop/paid" }, { event: "shop/refund" }] }, async () => {});
+receives shop/payed alone ~shop/paid; sends shop/paid alone ~shop/payed, shop/refund alone | inngest.createFunction({ id: "a", triggers: { event: "shop/payed" } }, async () => {});
+receives shop/refnud alone ~shop/refund, shop/paid; sends shop/paid, shop/refund alone ~shop/refnud | inngest.createFunction({ id: "a", triggers: { event: "shop/paid" }, cancelOn: [{ event: "shop/refnud" }] }, async () => {});
+receives shop/nightly outside; sends shop/paid alone, shop/refund alone | inngest.createFunction({ id: "a", triggers: [{ cron: "0 3 * * *" }, { event: "shop/nightly" }] }, async () => {});
+receives {} open; sends shop/paid open, shop/refund open | inngest.createFunction({ id: "a", triggers }, async () => {});
+receives shop/payed alone ~shop/paid; sends shop/paid alone ~shop/payed, shop/refund alone | import { eventType } from "inngest"; const paid = eventType("shop/payed"); inngest.createFunction({ id: "a", triggers: [paid] }, async () => {});
+receives shop/paid; sends shop/paid, shop/refund alone | import { eventType } from "inngest"; const paid = eventType("shop/paid"); inngest.createFunction({ id: "a", triggers: paid }, async () => {});
+receives shop/payed alone ~shop/paid; sends shop/paid alone ~shop/payed, shop/refund alone | import { eventType } from "inngest"; const paid = eventType("shop/payed"); inngest.createFunction({ id: "a", triggers: [{ event: paid }] }, async () => {});
+receives {} open; sends shop/paid open, shop/refund open | import { eventType } from "inngest"; const paid = eventType(); inngest.createFunction({ id: "a", triggers: [paid] }, async () => {});
+receives shop/nightly outside; sends shop/paid alone, shop/refund alone | import { cron } from "inngest"; inngest.createFunction({ id: "a", triggers: [cron("0 3 * * *"), { event: "shop/nightly" }] }, async () => {});
+sends shop/paid open, shop/refund open | import { cron } from "inngest"; inngest.createFunction({ id: "a", triggers: [cron("0 3 * * *")] }, async () => {});
+sends shop/paid open, shop/refund open | import { invoke } from "inngest"; inngest.createFunction({ id: "a", triggers: [invoke(z.object({}))] }, async () => {});
+receives {} open; sends shop/paid open, shop/refund open | import { made } from "made"; inngest.createFunction({ id: "a", triggers: [made("shop/paid")] }, async () => {});
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { const done = await step.waitForEvent("wait", { event: "shop/refund", timeout: "1d" }); });
+receives shop/paid, shop/refnud alone ~shop/refund; sends shop/paid, shop/refund alone ~shop/refnud | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { const done = await step.waitForEvent("wait", { event: "shop/refnud", timeout: "1d" }); });
+receives shop/paid, {} open; sends shop/paid, shop/refund open | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { const done = await step.waitForEvent("wait"); });
+receives shop/paid, {} open; sends shop/paid, shop/refund open | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { const done = await step.waitForEvent("wait", options); });
+receives shop/paid, shop/refnud alone ~shop/refund; sends shop/paid, shop/refund alone ~shop/refnud | import { eventType } from "inngest"; const back = eventType("shop/refnud"); inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async ({ step }) => { await step.waitForEvent("wait", { event: back }); });
+receives shop/ship outside, shop/paid; sends shop/paid, shop/refund alone | const ship = inngest.createFunction({ id: "a" }, { event: "shop/ship" }, async () => {}); inngest.createFunction({ id: "b" }, { event: "shop/paid" }, async ({ step }) => { await step.invoke("now", { function: ship }); });
+receives shop/ship old, shop/paid; sends shop/paid, shop/refund alone | const ship = inngest.createFunction({ id: "a" }, { event: "shop/ship" }, async () => {}); inngest.createFunction({ id: "b" }, { event: "shop/paid" }, async ({ step }) => { await step.invoke("now", { data }); });
+receives shop/payed alone ~shop/paid; sends shop/paid alone ~shop/payed, shop/refund alone | export const pay = inngest.createFunction({ id: "a" }, { event: "shop/payed" }, async () => {});
+receives shop/payed alone ~shop/paid; sends shop/paid alone ~shop/payed, shop/refund alone | export default inngest.createFunction({ id: "a" }, { event: "shop/payed" }, async () => {});
+sends shop/paid open, shop/refund open | getClient().createFunction({ id: "a" }, { event: "shop/shipped" }, async () => {});
+sends shop/paid open, shop/refund open | getClient().createFunction({ name: "a" }, { event: "shop/shipped" }, async () => {});
+receives shop/paid, shop/refund not started; sends shop/paid, shop/refund alone NotStarted | import { serve } from "inngest/next"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); export const { GET, POST } = serve({ client: inngest, functions: [pay] });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | import { serve } from "inngest/next"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); export const { GET, POST } = serve({ client: inngest, functions: [pay, refund] });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | import { serve } from "inngest/next"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); export const { GET, POST } = serve({ client: inngest, functions: [pay, ...more] });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | import { serve } from "inngest/next"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); export const { GET, POST } = serve(options);
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | import { serve } from "inngest/next"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); use(refund); export const { GET, POST } = serve({ client: inngest, functions: [pay] });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | import { serve } from "inngest/next"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); serve({ client: inngest, functions: [pay] }); serve({ client: inngest, functions: [refund] });
+receives shop/paid, shop/refund not started; sends shop/paid, shop/refund alone NotStarted | import { connect } from "inngest/connect"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); connect({ client: inngest, functions: [pay] });
+receives shop/paid, shop/refund; sends shop/paid, shop/refund | import { serve } from "other"; const pay = inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); const refund = inngest.createFunction({ id: "b" }, { event: "shop/refund" }, async () => {}); serve({ client: inngest, functions: [pay] });
+
+# Wrong today: a name that nobody sends or receives is passed over or left open.
+receives shop/paid, shop/refnud old; sends shop/paid, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); inngest.createFunction({ id: "b" }, { event: "shop/refnud" }, async () => {});
+receives shop/paid, shop/shipped old; sends shop/paid, shop/refund alone | inngest.createFunction({ id: "a" }, { event: "shop/paid" }, async () => {}); inngest.createFunction({ id: "b" }, { event: "shop/shipped" }, async () => {});
+receives shop/paid, shop/refnud old; sends shop/paid, shop/refund alone | const on = (event, run) => inngest.createFunction({ id: event }, { event }, run); on("shop/paid", pay); on("shop/refnud", refund);

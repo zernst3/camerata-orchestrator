@@ -1,0 +1,82 @@
+Programs that may run an app. The app is `package.json` with code that needs `A`, and `compose.yml` gives it `A`. What
+stands beside them is another program or none. `given`: every program gets `A`. `open`: one may not.
+
+open | compose.yml: services:<NL>  shop:<NL>    build: .
+open | Procfile: web: node src/a.js
+open | amplify.yml: x
+open | app.yaml: x
+open | apprunner.yaml: x
+open | ecosystem.config.cjs: x
+open | ecosystem.config.js: module.exports = {};
+open | firebase.json: {}
+open | heroku.yml: x
+open | netlify.toml: x
+open | railway.json: {}
+open | railway.toml: x
+open | render.yaml: x
+open | serverless.yaml: x
+open | serverless.yml: x
+open | wrangler.json: {}
+open | wrangler.jsonc: {}
+open | wrangler.toml: x
+open | captain-definition: {}
+open | Dockerrun.aws.json: {}
+open | vercel.json: {}
+open | fly.toml: app = "shop"
+given | fly.toml: [env]<NL>A = "1"
+open | fly.staging.toml: [env]<NL>A = "1"
+given | fly.md: text
+given | flying.toml: x
+open | deploy/k8s.yaml: kind: Deployment
+open | deploy/k8s.yml: kind: "CronJob"
+open | deploy/k8s.yaml: kind: DaemonSet
+open | deploy/k8s.yaml: kind: Job
+open | deploy/k8s.yaml: kind: Pod
+open | deploy/k8s.yaml: kind: 'StatefulSet'
+given | deploy/k8s.yaml: kind: Service
+open | deploy/k8s.yaml: kind: Service<NL>---<NL>kind: Deployment
+given | deploy/k8s.yaml: other:<NL>  kind: Deployment
+given | deploy/k8s.md: kind: Deployment
+given | Dockerfile: FROM node
+given | Dockerfile: FROM node<NL>ENV A=1
+open | Dockerfile: FROM postgres
+open | Dockerfile.worker: FROM node
+open | Dockerfile.worker: FROM node<NL>ENV A=1
+given | Dockerfile.dockerignore: node_modules
+open | worker.Dockerfile: FROM node
+given | DockerfileOld: FROM node
+open | docker/Dockerfile: FROM node
+given | web/package.json: {}
+open | web/Procfile: web: node a.js
+given | node_modules/a/Dockerfile: FROM node
+open | docker-compose.prod.yml: services:<NL>  shop:<NL>    build: .<NL>    environment:<NL>      A: 1
+open | compose.override.yml: services:<NL>  shop:<NL>    build: .
+open | compose.override.yml: services:<NL>  worker:<NL>    build: .
+open | other/compose.override.yml: services:<NL>  shop:<NL>    build: ..
+open | other/compose.yml: services:<NL>  shop:<NL>    build: ..
+given | other/compose.yml: services:<NL>  shop:<NL>    build: ..<NL>    environment:<NL>      A: 1
+open | other/compose.yml: services:<NL>  shop:<NL>    build: .
+open | other/compose.yaml: services:<NL>  shop:<NL>    build: ..
+open | other/docker-compose.yml: services:<NL>  shop:<NL>    build: ..
+given | other/compose.json: services:<NL>  shop:<NL>    build: ..
+given | other/my-compose.yml: services:<NL>  shop:<NL>    build: ..
+given | other/compose.yml: services:<NL>  shop:<NL>    build: ../..
+given | other/compose.yml: services:<NL>  shop:<NL>    build: /srv
+given | other/compose.yml: services:<NL>  shop:<NL>    build: https://git.example/shop
+open | other/compose.yml: services:<NL>  shop:<NL>    build: $PLACE
+open | other/compose.yml: services:<NL>  shop:<NL>    build: { context: .. }
+open | other/compose.yml: services:<NL>  shop:<NL>    build:<NL>      context: ..
+open | other/compose.yml: services:<NL>  shop:<NL>    build:<NL>      context: ${PLACE}
+open | other/compose.yml: services:<NL>  shop:<NL>    build:<NL>      <<: *all
+open | other/compose.yml: services:<NL>  shop:<NL>    build:<NL>      context: ..<NL>      target: web
+open | other/compose.yml: services:<NL>  shop:<NL>    build:<NL>      context: ..<NL>      dockerfile: other/Dockerfile
+given | other/compose.yml: services:<NL>  shop:<NL>    image: postgres:16
+open | other/compose.yml: services:<NL>  shop:<NL>    image: shop/app
+open | other/compose.yml: services:<NL>  shop:<NL>    image: node:22<NL>    volumes:<NL>      - ..:/app
+open | other/compose.yml: services:<NL>  shop:<NL>    image: node:22<NL>    volumes:<NL>      - data:/app
+given | other/compose.yml: services:<NL>  shop:<NL>    image: postgres<NL>    volumes:<NL>      - ..:/app
+open | other/compose.yml: services:<NL>  shop:<NL>    extends: base
+open | other/compose.yml: services:<NL>  shop:<NL>    <<: *base
+open | other/compose.yml: services:<NL>  shop: *base
+given | other/compose.yml: services:<NL>  shop: &base<NL>    image: postgres
+given | other/compose.yml: volumes:<NL>  shop:<NL>    build: ..

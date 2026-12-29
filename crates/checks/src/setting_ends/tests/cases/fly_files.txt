@@ -1,0 +1,28 @@
+A `fly.toml` beside `package.json` and a `Dockerfile` that gives `D`, and the names the app gets.
+
+A:2 D:2 | [env]<NL>A = "1"
+A:2 D:2 | [env]<NL>  A = '1'
+A:2 D:2 | [env]<NL>"A" = "1"
+D:2 | [env]<NL>A = ""
+D:2 | [env]<NL>A = "$B"
+A:2 D:2 | [env]<NL>A = 1 # the key
+A:2 D:2 | [env] # what it needs<NL>A = "1"
+D:2 | [env]<NL># A = "1"
+A:2 B:3 D:2 | [env]<NL>A = "1"<NL>B = "2"
+A:2 D:2 | [env]<NL>A = "1"<NL>[http_service]<NL>B = 2
+D:2 | A = "1"
+D:2 | app = "shop"
+A:2 D:2 | [env]<NL>A = "1"<NL>[build]
+A:2 D:2 | [env]<NL>A = "1"<NL>[build]<NL>dockerfile = "Dockerfile"
+A:2 D:2 | [env]<NL>A = "1"<NL>[build]<NL>dockerfile = "./Dockerfile" # ours
+- | [env]<NL>A = "1"<NL>[build]<NL>dockerfile = "docker/Dockerfile"
+- | [env]<NL>A = "1"<NL>[build]<NL>dockerfile = "../Dockerfile"
+- | [env]<NL>A = "1"<NL>[build]<NL>image = "shop/app"
+- | [env]<NL>A = "1"<NL>[build]<NL>builder = "some/builder"
+- | [env]<NL>A = "1"<NL>[build]<NL>build-target = "web"
+A:2 D:2 | [env]<NL>A = "1"<NL>[build.args]<NL>B = "2"
+D:2 | [[vm]]<NL>A = "1"
+
+# Wrong today, with what is true.
+# `A:2 D:2`: TOML allows the spaces.
+D:2 | [ env ]<NL>A = "1"

@@ -1,0 +1,37 @@
+A file beside an app of Next.js that has no route for `/api/clean`. `no route` is a fault; another server may answer, so
+then nobody can tell. In front of `<<` is the address.
+
+no route @ app/api/other/route.ts:1 | /api/clean << README.md: text
+open: OtherServer @ a.py:1 | /api/clean << a.py: from flask import Flask
+open: OtherServer @ a.py:1 | /api/clean << a.py: import flask
+open: OtherServer @ a.py:1 | /api/clean << a.py: from flask.views import View
+no route @ app/api/other/route.ts:1 | /api/clean << a.py: from flask_login import current_user
+open: OtherServer @ a.py:1 | /api/clean << a.py: import fastapi, os
+open: OtherServer @ a.py:1 | /api/clean << a.py: from aiohttp import web
+open: OtherServer @ a.py:1 | /api/clean << a.py: import bottle
+open: OtherServer @ a.py:1 | /api/clean << a.py: import connexion
+open: OtherServer @ a.py:1 | /api/clean << a.py: from django.http import HttpResponse
+open: OtherServer @ a.py:1 | /api/clean << a.py: import falcon
+open: OtherServer @ a.py:1 | /api/clean << a.py: from http.server import HTTPServer
+no route @ app/api/other/route.ts:1 | /api/clean << a.py: from http import client
+open: OtherServer @ a.py:1 | /api/clean << a.py: from litestar import get
+open: OtherServer @ a.py:1 | /api/clean << a.py: from quart import Quart
+open: OtherServer @ a.py:1 | /api/clean << a.py: from robyn import Robyn
+open: OtherServer @ a.py:1 | /api/clean << a.py: from sanic import Sanic
+open: OtherServer @ a.py:1 | /api/clean << a.py: from starlette.routing import Route
+no route @ app/api/other/route.ts:1 | /api/clean << a.py: flask from import
+open: OtherServer @ a.py:1 | /api/clean << a.py: print("import flask")
+no route @ app/api/other/route.ts:1 | /api/clean << a.txt: import flask
+no route @ app/api/other/route.ts:1 | /api/clean << tests/a.py: import flask
+open: OtherServer @ api/clean.py:1 | /api/clean << api/clean.py: x
+open: OtherServer @ api/other.go:1 | /api/clean << api/other.go: x
+open: OtherServer @ api/other.rb:1 | /api/clean << api/other.rb: x
+open: OtherServer @ api/other.rs:1 | /api/clean << api/other.rs: x
+open: OtherServer @ api/other.php:1 | /api/clean << api/other.php: x
+open: OtherServer @ api/other.mts:1 | /api/clean << api/other.mts: x
+no route @ app/api/other/route.ts:1 | /api/clean << api/other.css: x
+no route | /clean << api/other.py: x
+no route @ app/api/other/route.ts:1 | /api/clean << web/api/other.py: x
+no route @ app/api/other/route.ts:1 | /api/clean << server.ts: import Fastify from "fastify"; Fastify().get("/x", run);
+no route @ app/api/other/route.ts:1 | /api/clean << other/package.json: { "dependencies": { "express": "5" } }
+no route @ app/api/other/route.ts:1 | /api/clean << tools/server.ts: import Koa from "koa"; new Koa().listen(1);

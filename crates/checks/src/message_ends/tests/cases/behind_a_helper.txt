@@ -1,0 +1,201 @@
+Apps in which a helper starts what receives: the hook or the function that all receivers go through is no reason
+to take two names for one piece of work.
+What is said of each end, and what may hide one. GOOD: written correctly. BAD: at least one is a problem.
+HELD: nothing is said of the end in question, and something in the code hides it. OPEN: nobody can tell.
+WRONG TODAY: a fault that is passed over or left open.
+
+=== WRONG TODAY a listener in a hook that many screens use
+--- src/socket.ts
+import { io } from "socket.io-client";
+export const socket = io(import.meta.env.VITE_LIVE);
+--- src/use-live.ts
+import { useEffect } from "react";
+import { socket } from "./socket";
+export function useLive(name: string, run: (data: unknown) => void) {
+  useEffect(() => {
+    const take = (data: unknown) => run(data);
+    socket.on(name, take);
+    return () => { socket.off(name, take); };
+  }, [name, run]);
+}
+--- src/Table.tsx
+import { useLive } from "./use-live";
+export function Table({ id }) {
+  useLive("guest:joined", (guest) => add(guest));
+  useLive("guest:gone", (guest) => drop(guest));
+  return <ul />;
+}
+--- server/index.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.emit("guest:joined", guest);
+io.emit("guest:left", guest);
+--- expected
+src/Table.tsx:3 receives /#guest:joined to the app: met
+src/Table.tsx:4 receives /#guest:gone to the app: an old name
+server/index.ts:3 sends /#guest:joined to the app: met
+server/index.ts:4 sends /#guest:left to the app: nobody receives it
+
+=== GOOD the same hook with the right names
+--- src/socket.ts
+import { io } from "socket.io-client";
+export const socket = io(import.meta.env.VITE_LIVE);
+--- src/use-live.ts
+import { useEffect } from "react";
+import { socket } from "./socket";
+export function useLive(name: string, run: (data: unknown) => void) {
+  useEffect(() => {
+    const take = (data: unknown) => run(data);
+    socket.on(name, take);
+    return () => { socket.off(name, take); };
+  }, [name, run]);
+}
+--- src/Table.tsx
+import { useLive } from "./use-live";
+export function Table({ id }) {
+  useLive("guest:joined", (guest) => add(guest));
+  useLive("guest:left", (guest) => drop(guest));
+  return <ul />;
+}
+--- server/index.ts
+import { Server } from "socket.io";
+const io = new Server(http);
+io.emit("guest:joined", guest);
+io.emit("guest:left", guest);
+--- expected
+src/Table.tsx:3 receives /#guest:joined to the app: met
+src/Table.tsx:4 receives /#guest:left to the app: met
+server/index.ts:3 sends /#guest:joined to the app: met
+server/index.ts:4 sends /#guest:left to the app: met
+
+=== WRONG TODAY a listener behind two helpers, in all the ways to listen
+--- src/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+const listen = (name, run) => socket.on(name, (data) => run(JSON.parse(data)));
+export const on = (name, run) => listen("table:" + name, run);
+--- src/table.ts
+import { on } from "./live";
+on("joined", (guest) => add(guest));
+on("gone", (guest) => drop(guest));
+--- server/index.ts
+import { Server } from "socket.io";
+new Server(http).emit("table:joined", guest);
+--- expected
+src/table.ts:2 receives /#table:joined to the app: met
+src/table.ts:3 receives /#table:gone to the app: an old name
+server/index.ts:2 sends /#table:joined to the app: met
+
+=== WRONG TODAY a helper that listens by the name alone
+--- src/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+const keep = (name) => socket.on(name, (data) => store.set(name, data));
+keep("table:joined");
+keep("table:gone");
+--- server/index.ts
+import { Server } from "socket.io";
+new Server(http).emit("table:joined", guest);
+--- expected
+src/live.ts:4 receives /#table:joined to the app: met
+src/live.ts:5 receives /#table:gone to the app: an old name
+server/index.ts:2 sends /#table:joined to the app: met
+
+=== GOOD one function under an old and a new name, through a helper
+--- src/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+const on = (name, run) => socket.on(name, (data) => run(JSON.parse(data)));
+const add = (guest) => list.push(guest);
+on("table:joined", add);
+on("table:join", add);
+--- server/index.ts
+import { Server } from "socket.io";
+new Server(http).emit("table:joined", guest);
+--- expected
+src/live.ts:5 receives /#table:joined to the app: met
+src/live.ts:6 receives /#table:join to the app: an old name
+server/index.ts:2 sends /#table:joined to the app: met
+
+=== GOOD one function under two names that a helper only puts together
+--- src/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+const named = (name) => "table:" + name;
+const NOW = named("joined");
+const BEFORE = named("join");
+export function start(run) {
+  const take = (data) => run(data);
+  socket.on(NOW, take);
+  socket.on(BEFORE, take);
+}
+--- server/index.ts
+import { Server } from "socket.io";
+new Server(http).emit("table:joined", guest);
+--- expected
+src/live.ts:8 receives /#table:joined to the app: met
+src/live.ts:9 receives /#table:join to the app: an old name
+server/index.ts:2 sends /#table:joined to the app: met
+
+=== WRONG TODAY functions of Inngest that a helper makes
+--- src/on.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+export const on = (event, run) => inngest.createFunction({ id: event }, { event }, run);
+--- src/functions.ts
+import { on } from "./on";
+export const pay = on("shop/paid", async ({ event }) => { await book(event.data); });
+export const ship = on("shop/shiped", async ({ event }) => { await tell(event.data); });
+--- src/order.ts
+import { inngest } from "./on";
+await inngest.send({ name: "shop/paid", data });
+await inngest.send({ name: "shop/shipped", data });
+--- expected
+src/functions.ts:2 receives shop/paid: met
+src/functions.ts:3 receives shop/shiped: an old name
+src/order.ts:2 sends shop/paid: met
+src/order.ts:3 sends shop/shipped: nobody receives it
+
+=== GOOD one function of Inngest for an old and a new event that a helper writes
+--- src/functions.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+const when = (name) => ({ event: "shop/" + name });
+inngest.createFunction({ id: "pay" }, [when("paid"), when("pay")], pay);
+inngest.send({ name: "shop/paid", data });
+--- expected
+src/functions.ts:4 receives shop/paid: met
+src/functions.ts:4 receives shop/pay: an old name
+src/functions.ts:4 receives shop/paid: met
+src/functions.ts:4 receives shop/pay: an old name
+src/functions.ts:5 sends shop/paid: met
+
+=== WRONG TODAY events of a channel that a helper listens to
+--- src/room.ts
+import { createClient } from "@supabase/supabase-js";
+const room = createClient(url, key).channel("room");
+const on = (event, run) => room.on("broadcast", { event }, ({ payload }) => run(payload));
+on("joined", (guest) => add(guest));
+on("gone", (guest) => drop(guest));
+room.send({ type: "broadcast", event: "joined", payload });
+--- expected
+src/room.ts:4 receives room#joined: met
+src/room.ts:5 receives room#gone: an old name
+src/room.ts:6 sends room#joined: met
+
+=== WRONG TODAY workers that a helper starts for one job each
+--- src/work.ts
+import { Queue, Worker } from "bullmq";
+const work = (name, run) => new Worker("mail", async (job) => {
+  if (job.name === name) await run(job.data);
+});
+work("receipt", sendReceipt);
+work("remindr", remind);
+const mail = new Queue("mail");
+mail.add("receipt", order);
+mail.add("reminder", guest);
+--- expected
+src/work.ts:5 receives mail#receipt: met
+src/work.ts:6 receives mail#remindr: an old name
+src/work.ts:8 sends mail#receipt: met
+src/work.ts:9 sends mail#reminder: nobody receives it

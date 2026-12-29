@@ -27,6 +27,7 @@ mod dispatch;
 mod flow;
 mod libraries;
 mod missing;
+mod named;
 mod needs;
 mod objects;
 mod parts;

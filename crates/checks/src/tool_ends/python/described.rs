@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
+use super::named;
 use super::parts;
 use super::reads;
 use super::schema::{fields, is_schema};
@@ -44,11 +45,14 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
         own: Vec::new(),
         known: HashMap::new(),
     };
+    let mut only_named = Vec::new();
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
             let at = At { file, node };
             match tree.kind(node) {
+                "list" if named::says_what_is_allowed(program, at) => {}
                 "list" => reader.list(at),
+                "dictionary" if named::only_names_a_tool(program, at) => only_named.push(at),
                 // A tool that stands in no list the code writes out.
                 "dictionary" | "call" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -59,6 +63,9 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
                 _ => {}
             }
         }
+    }
+    for at in named::put_into_a_list(program, &only_named) {
+        reader.element(at);
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
@@ -125,7 +132,8 @@ impl Reader<'_, '_> {
             Some(Some("function")) => match outer.get("function") {
                 Some(inner) => {
                     let inner = members(program, dict(program, inner)?);
-                    if is_a_choice(program, code, &inner) {
+                    // A call in an earlier message.
+                    if inner.get("arguments").is_some() {
                         return None;
                     }
                     self.tool(code, &inner, Some(&outer), &["parameters"], true)
@@ -311,16 +319,6 @@ impl Reader<'_, '_> {
         self.known.insert(code, Some(tool));
         tool
     }
-}
-
-/// Whether `{"type": "function", "function": {..}}` says which tool to use, or which the model has
-/// used: `tool_choice`, and `tool_calls` in an earlier message.
-fn is_a_choice(program: &PythonProgram<'_>, code: At, inner: &Members) -> bool {
-    let is_in_a_list = program
-        .tree(code.file)
-        .is_some_and(|tree| tree.is(tree.parent(code.node), "list"));
-    let only_a_name = inner.whole && inner.list.len() == 1;
-    inner.get("arguments").is_some() || (only_a_name && !is_in_a_list)
 }
 
 /// Whether a dict is written as an argument of a function of a package, which decides what it

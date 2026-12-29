@@ -1,0 +1,34 @@
+A whole file that says when something runs, and what is read of it, in an app of Next.js that answers `GET` and `POST` of
+`/api/clean`.
+
+agrees | vercel.json: { "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }] }
+- | vercel.json: { "crons": [] }
+not read: AnotherForm @ vercel.json:1 | vercel.json: { "crons": {} }
+open: AddressNotShown | vercel.json: { "crons": [{ "schedule": "0 3 * * *" }] }
+open: AddressNotShown | vercel.json: { "crons": [{ "path": 7 }] }
+agrees, open: CalledTwice @ vercel.json:1 | vercel.json: { "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }, { "path": "/api/clean", "schedule": "0 3 * * *" }] }
+agrees, agrees | vercel.json: { "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }, { "path": "/api/clean", "schedule": "0 4 * * *" }] }
+agrees, agrees | vercel.json: { "crons": [{ "path": "/api/clean" }, { "path": "/api/clean" }] }
+agrees | vercel.json: { "schedules": { "a": { "path": "/api/clean", "schedule": "0 3 * * *" } } }
+agrees | vercel.json: { "schedules": { "a": { "path": "/api/clean", "requestMethod": "GET" } } }
+takes only GET POST @ app/api/clean/route.ts:1 | vercel.json: { "schedules": { "a": { "path": "/api/clean", "requestMethod": "DELETE" } } }
+open: CallMethodNotShown | vercel.json: { "schedules": { "a": { "path": "/api/clean", "requestMethod": 7 } } }
+open: AddressNotShown | vercel.json: { "schedules": { "a": { "function": "clean" } } }
+not read: AnotherForm @ vercel.json:1 | vercel.json: { "schedules": [] }
+not read: FileDamaged @ vercel.json:1 | vercel.json: { "crons": [
+- | vercel.json: {}
+not read: WrittenInCode @ vercel.ts:1 | vercel.ts: export default {};
+not read: WrittenInCode @ vercel.mjs:1 | vercel.mjs: export default {};
+not read: WrittenInCode @ vercel.mts:1 | vercel.mts: export default {};
+not read: WrittenInCode @ vercel.cjs:1 | vercel.cjs: module.exports = {};
+not read: WrittenInCode @ vercel.js:1 | vercel.js: module.exports = {};
+- | vercel.yaml: crons: []
+not read: FormNotRead @ .github/workflows/a.yml:1 | .github/workflows/a.yml: on: { schedule: [{ cron: "0 3 * * *" }] } # curl https://shop.example/api/clean
+- | .github/workflows/a.yml: on: { schedule: [{ cron: "0 3 * * *" }] }
+- | .github/workflows/a.yml: curl https://shop.example/api/clean
+- | other/a.yml: cron: https://shop.example/api/clean
+not read: FormNotRead @ jobs.sql:1 | jobs.sql: select cron.schedule('a', '0 3 * * *', $$ select net.http_get('https://shop.example/api/clean') $$);
+- | jobs.sql: select cron.schedule('a', '0 3 * * *', $$ delete from carts $$);
+- | jobs.txt: select cron.schedule('a', '0 3 * * *', $$ select net.http_get('https://shop.example/api/clean') $$);
+- | tests/vercel.json: { "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }] }
+open: NoServer | web/vercel.json: { "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }] }

@@ -1,0 +1,35 @@
+What a page does with its `socket`, beside a server that takes `join` and sends `joined`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the app joined; receives to the server join; sends to the app joined; sends to the server join | socket.emit("join", 1); socket.on("joined", go);
+receives to the app jioned alone ~joined; receives to the server join alone ~jion; sends to the app joined alone ~jioned; sends to the server jion alone ~join | socket.emit("jion", 1); socket.on("jioned", go);
+receives to the app join alone; receives to the server join alone; sends to the app joined alone; sends to the server joined alone | socket.on("join", go); socket.emit("joined", 1);
+receives to the app jioned alone ~joined; receives to the server join; sends to the app joined alone ~jioned; sends to the server join | socket.emit("join", 1, (answer) => go(answer)); socket.once("jioned", go);
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | socket.volatile.emit("jion", 1);
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | socket.compress(false).emit("jion", 1);
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | socket.timeout(900).emit("jion", 1, go);
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | await socket.timeout(900).emitWithAck("jion", 1);
+receives to the server join alone; sends to the app joined open; sends to the server message alone | socket.send("hello");
+receives to the app message alone SameSide; receives to the server join alone; sends to the app joined alone; sends to the server message alone SameSide | socket.send("hello"); socket.on("message", go);
+receives to the app connect of the library, disconnect of the library, connect_error of the library; receives to the server join open; sends to the app joined open | socket.on("connect", go); socket.on("disconnect", go); socket.on("connect_error", go);
+receives to the app error outside, reconnect outside, ping outside, connect_timeout outside; receives to the server join open; sends to the app joined alone | socket.on("error", go); socket.on("reconnect", go); socket.on("ping", go); socket.on("connect_timeout", go);
+receives to the app connection open; receives to the server join open; sends to the app joined alone | socket.on("connection", go);
+receives to the server join open; sends to the app joined open | socket.io.on("reconnect", go); socket.io.on("ping", go);
+receives to the app *; receives to the server join open; sends to the app joined | socket.onAny((event) => log(event));
+receives to the app *; receives to the server join alone ~jion; sends to the app joined; sends to the server jion alone ~join | socket.onAny(go).emit("jion");
+receives to the app left alone, joined; receives to the server join open; sends to the app joined | socket.on("joined", go).on("left", go);
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join, lvae alone | socket.connect().emit("jion"); socket.open().emit("lvae");
+receives to the server join open; sends to the app joined open | socket.off("left", go); socket.offAny(); socket.close();
+receives to the server join open; sends to the app joined open | socket.auth = { token }; socket.connect();
+receives to the server join open; sends to the app joined open | socket.use(go); socket.join("a"); socket.to("a").emit("jion");
+receives to the app jioned alone ~joined; receives to the server join open; sends to the app joined alone ~jioned | useEffect(() => { socket.on("jioned", go); return () => { socket.off("jioned", go); }; }, []);
+receives to the server join; sends to the app joined open; sends to the server jion alone, join | export const send = (name, data) => socket.emit(name, data); send("jion", 1); send("join", 1);
+receives to the server join open; sends to the app joined open | export default socket;
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | const { emit } = socket; emit("jion");
+receives to the server join open; sends to the app joined open | const on = socket.on.bind(socket); on("jioned", go);
+receives to the server join open; sends to the app joined open | import { watch } from "watcher"; watch(socket);
+receives to the server join open; sends to the app joined open | import { createSocketMiddleware } from "redux-socket"; createSocketMiddleware(socket, "jion/");
+receives to the server join open; sends to the app joined open | wrap(socket).emit("jion");
+receives to the server join open; sends to the app joined open | other.emit("jion"); window.addEventListener("jioned", go);
+receives to the server join open; sends to the app joined open | <Provider value={socket} />;

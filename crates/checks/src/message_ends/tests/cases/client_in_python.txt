@@ -1,0 +1,13 @@
+What a client in Python does with `sio`, beside a server that takes `join` and sends `joined`. ` / ` ends a
+line of Python.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | sio.emit("jion", 1)
+receives to the app jioned alone ~joined; receives to the server join; sends to the app joined open; sends to the server join | sio.emit("join", 1) / @sio.on("jioned") / def joined(data): /     pass
+receives to the app jioned alone ~joined; receives to the server join open; sends to the app joined alone ~jioned | @sio.event / def jioned(data): /     pass
+receives to the app connect of the library; receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | @sio.event / def connect(): /     sio.emit("jion")
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | sio.connect("https://live.example.com") / sio.emit("jion")
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | sio.connect("https://live.example.com", namespaces=["/admin"]) / sio.emit("join", namespace="/admin")
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | sio.call("jion") / sio.wait()
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | sio.connect("https://live.example.com/admin") / sio.emit("jion")

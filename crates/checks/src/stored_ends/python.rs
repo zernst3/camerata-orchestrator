@@ -84,8 +84,9 @@ impl Finder<'_, '_, '_> {
             _ => return,
         };
         let arguments = self.program.arguments(self.here(call));
-        // One argument alone is a cookie of another library.
-        if act == Act::Write && arguments.len() < 2 {
+        // One argument alone is a cookie of another library, `*both` may be more than one.
+        let is_alone = arguments.len() < 2 && arguments.iter().all(|a| a.star == Star::None);
+        if act == Act::Write && is_alone {
             return;
         }
         let named = arguments

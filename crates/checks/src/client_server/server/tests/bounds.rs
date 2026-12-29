@@ -117,3 +117,52 @@ fn the_work_of_a_long_handler_and_a_long_middleware_grows_with_their_length() {
     let (short, long) = (steps(20), steps(80));
     assert!(long <= short * 5, "{short} steps for 20, {long} for 80");
 }
+
+#[test]
+fn the_search_for_the_port_looks_at_a_function_once_for_each_step_it_has_left() {
+    // Each function calls every other one.
+    let steps = |size: usize| {
+        let mut source = HEAD.to_string();
+        for i in 0..size {
+            let calls: String = (0..size).map(|j| format!("f{j}(req);")).collect();
+            let _ = writeln!(source, "function f{i}(req) {{ {calls} }}");
+        }
+        source.push_str("import http from 'http'; http.createServer(f0).listen(4000);\n");
+        let files = [("a.ts".to_string(), source)];
+        let (program, unread) = Program::read(&files, |_| true);
+        assert!(unread.is_empty(), "{unread:?}");
+        let before = program.work.total();
+        let side = crate::client_server::server::read(&program, &files, &unread, |_| false);
+        assert!(side.services[0].ports.is_empty());
+        program.work.total() - before
+    };
+    let (short, long) = (steps(5), steps(10));
+    // Four times the code, and never the power of the steps.
+    assert!(long <= short * 5, "{short} steps for 5, {long} for 10");
+}
+
+#[test]
+fn a_server_that_goes_round_between_functions_is_followed_once() {
+    let steps = |size: usize| {
+        let mut source = HEAD.to_string();
+        for i in 0..size {
+            let calls: String = (0..size).map(|j| format!("f{j}(server);")).collect();
+            let _ = writeln!(
+                source,
+                "function f{i}(server) {{ {calls} server.listen(4000); }}"
+            );
+        }
+        source.push_str("function start(server) { f0(server); }\n");
+        source.push_str("start(other);\n");
+        let files = [("a.ts".to_string(), source)];
+        let (program, unread) = Program::read(&files, |_| true);
+        assert!(unread.is_empty(), "{unread:?}");
+        let before = program.work.total();
+        let side = crate::client_server::server::read(&program, &files, &unread, |_| false);
+        assert!(side.services[0].ports.is_empty());
+        program.work.total() - before
+    };
+    let (short, long) = (steps(5), steps(10));
+    // Twice as many servers listen, each looked up in four times as many calls.
+    assert!(long <= short * 9, "{short} steps for 5, {long} for 10");
+}

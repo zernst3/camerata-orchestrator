@@ -1,0 +1,546 @@
+Names that a tool sets by itself, for the code it runs and no other. `given` counts the names that a tool sets.
+
+=== GOOD NODE_ENV in an app of Next.js
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.NODE_ENV, process.env.NEXT_RUNTIME);
+--- expected
+2 given
+not used: OTHER @ .env.example:1
+
+=== OPEN NODE_ENV in an app without a framework
+--- package.json
+{ "dependencies": { "express": "5" } }
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.NODE_ENV);
+--- expected
+1 open
+not compared: NODE_ENV: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN Vite sets NODE_ENV and not NEXT_RUNTIME
+--- package.json
+{ "devDependencies": { "vite": "7" } }
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.NODE_ENV, process.env.NEXT_RUNTIME);
+--- expected
+1 given, 1 open
+not compared: NEXT_RUNTIME: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN what Vite sets stands in import.meta.env only
+--- package.json
+{ "devDependencies": { "vite": "7" } }
+--- .env.example
+OTHER=
+--- src/a.ts
+send(import.meta.env.MODE, import.meta.env.DEV, import.meta.env.PROD, import.meta.env.SSR, import.meta.env.BASE_URL);
+send(process.env.MODE);
+--- expected
+4 given, 1 open
+not compared: MODE: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN the build is not that of Vite
+--- .env.example
+OTHER=
+--- src/a.ts
+send(import.meta.env.MODE);
+--- expected
+1 open
+not compared: MODE: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD the settings of Vite show it
+--- vite.config.mts
+export default {};
+--- .env.example
+OTHER=
+--- src/a.ts
+send(import.meta.env.MODE);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== GOOD Astro, Nuxt and SvelteKit build with Vite
+--- a/package.json
+{ "dependencies": { "astro": "5" } }
+--- a/.env.example
+OTHER=
+--- a/src/a.ts
+send(import.meta.env.MODE);
+--- b/package.json
+{ "dependencies": { "nuxt": "4" } }
+--- b/.env.example
+OTHER=
+--- b/src/a.ts
+send(import.meta.env.MODE);
+--- c/package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- c/.env.example
+OTHER=
+--- c/src/a.ts
+send(import.meta.env.MODE);
+--- expected
+3 given
+not used: OTHER @ a/.env.example:1
+not used: OTHER @ b/.env.example:1
+not used: OTHER @ c/.env.example:1
+
+=== OPEN a script that npm starts isn't run by Next.js
+--- package.json
+{ "dependencies": { "next": "16" }, "scripts": { "seed": "tsx scripts/seed.ts" } }
+--- .env.example
+OTHER=
+--- scripts/seed.ts
+send(process.env.NODE_ENV);
+--- expected
+1 open
+not compared: NODE_ENV: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a script that the build starts isn't run by Next.js
+--- package.json
+{ "dependencies": { "next": "16" }, "scripts": { "build": "tsx scripts/seed.ts && next build" } }
+--- .env.example
+OTHER=
+--- scripts/seed.ts
+send(process.env.NODE_ENV);
+--- expected
+1 open
+not compared: NODE_ENV: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a script that a file of the shell starts isn't run by Next.js
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- .env.example
+OTHER=
+--- jobs/seed.sh
+node ../scripts/seed.js
+--- scripts/seed.js
+send(process.env.NODE_ENV);
+--- expected
+1 open
+not compared: NODE_ENV: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a script that a workflow starts isn't run by Next.js
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/seed.js
+--- scripts/seed.js
+send(process.env.NODE_ENV);
+--- expected
+1 open
+not compared: NODE_ENV: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a script that an image starts isn't run by Next.js
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- .env.example
+OTHER=
+--- Dockerfile
+FROM node
+CMD ["node", "/app/scripts/seed.js"]
+--- scripts/seed.js
+send(process.env.NODE_ENV);
+--- expected
+1 open
+not compared: NODE_ENV: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD Vercel sets its names
+--- vercel.json
+{}
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.VERCEL_URL, process.env.VERCEL_ENV);
+--- expected
+2 given
+not used: OTHER @ .env.example:1
+
+=== OPEN another host doesn't set the names of Vercel
+--- vercel.json
+{}
+--- netlify.toml
+x
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.VERCEL_URL);
+--- expected
+1 open
+not compared: VERCEL_URL: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN no file shows Vercel
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.VERCEL_URL);
+--- expected
+1 open
+not compared: VERCEL_URL: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD a package shows Vercel
+--- package.json
+{ "dependencies": { "@sveltejs/adapter-vercel": "5" } }
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.VERCEL_URL);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== GOOD Vercel runs what the build starts
+--- package.json
+{ "scripts": { "vercel-build": "node scripts/tag.js" } }
+--- vercel.json
+{}
+--- .env.example
+OTHER=
+--- scripts/tag.js
+send(process.env.VERCEL_URL);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== OPEN Vercel doesn't run what a person starts
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- vercel.json
+{}
+--- .env.example
+OTHER=
+--- scripts/tag.js
+send(process.env.VERCEL_URL);
+--- expected
+1 open
+not compared: VERCEL_URL: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD a workflow starts the file
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA, process.env.CI, process.env.GITHUB_REF_NAME);
+--- expected
+3 given
+not used: OTHER @ .env.example:1
+
+=== GOOD a workflow starts the file with flags, behind another command
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm ci && npx tsx --no-warnings ./scripts/tag.ts --all
+--- scripts/tag.ts
+send(process.env.GITHUB_SHA);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== GOOD Deno and Bun start the file
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: deno run -A scripts/tag.ts
+      - run: "bun run scripts/other.ts"
+--- scripts/tag.ts
+send(process.env.GITHUB_SHA);
+--- scripts/other.ts
+send(process.env.GITHUB_REF);
+--- expected
+2 given
+
+=== OPEN a comment of a workflow starts nothing
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      # node scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN what a workflow starts is no program that is known
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: cat scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a workflow starts the file, and a person does too
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a workflow starts the file, and other code loads it
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- src/a.js
+import "../scripts/tag.js";
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a workflow starts the file, and others can take something from it
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- scripts/tag.js
+export const tag = process.env.GITHUB_SHA;
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a workflow starts the file, and it hands another file on
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- scripts/tag.js
+export * from "./other";
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN the app itself has no names of a workflow
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- src/a.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD a workflow starts the script of a package
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run tag
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== GOOD the same with pnpm in a package of its own
+--- web/package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- web/.env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: pnpm run tag
+--- web/scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 given
+not used: OTHER @ web/.env.example:1
+
+=== OPEN two packages have a script of that name
+--- web/package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- web/.env.example
+OTHER=
+--- api/package.json
+{ "scripts": { "tag": "node scripts/other.js" } }
+--- .github/workflows/a.yml
+      - run: pnpm run tag
+--- web/scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ web/.env.example:1
+
+=== OPEN npm starts the script by itself
+--- package.json
+{ "scripts": { "postinstall": "node scripts/tag.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run postinstall
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN the start of the app is run in a workflow
+--- package.json
+{ "scripts": { "start": "node src/a.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run start
+--- src/a.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN what runs before another script
+--- package.json
+{ "scripts": { "pretag": "node scripts/tag.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run pretag
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN another script starts the script
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js", "all": "npm run tag" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run tag
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN code starts the script
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run tag
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- src/a.js
+run("npm run tag");
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a file of the shell starts the script
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run tag
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- a.sh
+npm run tag
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD a script with a longer name starts something else
+--- package.json
+{ "scripts": { "tag": "node scripts/tag.js", "all": "npm run tag-all" } }
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: npm run tag
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== GOOD the list of locked packages starts nothing
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- pnpm-lock.yaml
+file: scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 given
+not used: OTHER @ .env.example:1
+
+=== OPEN another file of settings may start it
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- jobs.yaml
+file: scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== OPEN a compose file starts it as well
+--- .env.example
+OTHER=
+--- .github/workflows/a.yml
+      - run: node scripts/tag.js
+--- compose.yaml
+services:
+  a:
+    build: .
+    command: node scripts/tag.js
+--- scripts/tag.js
+send(process.env.GITHUB_SHA);
+--- expected
+1 open
+not compared: GITHUB_SHA: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1

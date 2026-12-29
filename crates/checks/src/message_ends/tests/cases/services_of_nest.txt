@@ -1,0 +1,22 @@
+Ways to use a queue in a class of Nest, beside a processor that takes `paid` and `refund`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives paid, refund; sends paid, refund | class M { constructor(@InjectQueue("mail") private mail: Queue) {} async a() { await this.mail.add("paid", {}); await this.mail.add("refund", {}); } }
+receives paid, refund alone ~refnud; sends paid, refnud alone ~refund | class M { constructor(@InjectQueue("mail") private mail: Queue) {} async a() { await this.mail.add("paid", {}); await this.mail.add("refnud", {}); } }
+receives paid, refund alone ~refnud; sends paid, refnud alone ~refund, nightly alone | class M { constructor(@InjectQueue("mail") private readonly mail: Queue) {} async a() { await this.mail.addBulk([{ name: "paid" }, { name: "refnud" }]); await this.mail.upsertJobScheduler("nightly", { every: 1 }); } }
+receives paid alone, refund alone ~refnud; sends refnud alone ~refund | class M { @InjectQueue("mail") private mail: Queue; async a() { await this.mail.add("refnud", {}); } }
+receives paid alone, refund alone ~refnud; sends refnud alone ~refund | class M { @InjectQueue("mail") mail: Queue; async a() { await this.mail.add("refnud", {}); } }
+receives paid alone, refund alone ~refnud; sends refnud alone ~refund | class M { constructor(@InjectQueue("mail") mail: Queue) { mail.add("refnud", {}); } }
+receives paid open, refund open; sends {}#refnud? open | class M { constructor(@InjectQueue("mail") mail: Queue) { this.queue = mail; } a() { this.queue.add("refnud", {}); } }
+receives paid open, refund open | class M { constructor(@InjectQueue("mail") private mail: Queue) {} a() { return send(this.mail); } }
+receives paid alone, refund alone; sends {}#refnud? open | class M { constructor(@InjectQueue("mail") private mail: Queue) {} a() { const { mail } = this; mail.add("refnud", {}); } }
+receives paid open, refund open | class M { constructor(@InjectQueue("mail") private mail: Queue) {} a() { this.mail.add.call(this.mail, "refnud"); } }
+receives paid alone, refund alone ~refnud; sends refnud alone ~refund | class M { constructor(@InjectQueue("mail") private mail: Queue) {} async a() { await this.mail.pause(); await this.mail.add("refnud", {}); } }
+receives paid alone, refund alone ~refnud; sends refnud alone ~refund, {}#other? open | class M { constructor(@InjectQueue("mail") private mail: Queue) {} async a(mail) { mail.add("other", {}); await this.mail.add("refnud", {}); } }
+receives paid open, refund alone ~refnud; sends refnud alone ~refund, {}#paid? open | class M { constructor(@InjectQueue("mail") private mail: Queue, @InjectQueue("sms") private sms: Queue) {} async a() { this.mail.add("refnud", {}); this.sms.add("paid", {}); } }
+receives paid open, refund alone; sends {}#paid? open | class M { constructor(@InjectQueue("mails") private mail: Queue) {} async a() { await this.mail.add("paid", {}); } }
+receives paid open, refund open; sends {}#paid? open | class M { constructor(@InjectQueue(NAME) private mail: Queue) {} async a() { await this.mail.add("paid", {}); } }
+receives paid open, refund alone; sends {}#paid? open | class M { constructor(@InjectQueue() private mail: Queue) {} async a() { await this.mail.add("paid", {}); } }
+receives paid open, refund open; sends {}#refnud? open | class M { constructor(@InjectQueue("mail") public mail: Queue) {} } class N { constructor(private m: M) {} a() { this.m.mail.add("refnud", {}); } }
+receives paid open, refund open; sends {}#refnud? open | function make(@InjectQueue("mail") mail) { mail.add("refnud", {}); }

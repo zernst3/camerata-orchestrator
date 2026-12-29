@@ -1,0 +1,58 @@
+Code that sets a setting (`=A`), for itself or for a program it starts. `~` where the names are not shown.
+
+=A | process.env.A = "1";
+=A | process.env["A"] = "1";
+~WritesNotShown | process.env[`A`] = "1";
+=A | process.env.A ??= "1";
+=A | process.env.A ||= "1";
+=A | process.env.A += "1";
+~WritesNotShown | process.env[name] = "1";
+=A | import.meta.env.A = "1";
+=A | const env = process.env; env.A = "1";
+A =A | if (!process.env.A) process.env.A = "1";
+A | other = process.env.A;
+=A | process.env = { A: "1" };
+~WritesNotShown | process.env = other;
+=A ~WritesNotShown | process.env = { ...other, A: "1" };
+~WritesNotShown | process.env = { [name]: "1" };
+=A | process.env = { A };
+=A | process.env = { /* all */ A: "1" };
+~WritesNotShown | process.env = { get A() { return "1"; } };
+=A | Object.assign(process.env, { A: "1" });
+=A =B | Object.assign(process.env, { A: "1" }, { B: "2" });
+~WritesNotShown | Object.assign(process.env, read());
+- | Object.assign(process.env);
+~HandedOnWhole | Object.assign(target, process.env);
+~HandedOnWhole | Object.assign({}, process.env, { A: "1" });
+~HandedOnWhole | other.assign(process.env, { A: "1" });
+=A | import { fork } from "child_process"; fork("a.js", [], { env: { A: "1" } });
+=A ~HandedOnWhole | import { fork } from "node:child_process"; fork("a.js", { env: { ...process.env, A: "1" } });
+~HandedOnWhole | import { spawn } from "child_process"; spawn("a", [], { env: process.env });
+=A | import { spawn } from "child_process"; const env = { A: "1" }; spawn("a", [], { env });
+~WritesNotShown | import { spawn } from "child_process"; spawn("a", [], { env: more });
+~WritesNotShown | import { spawn } from "child_process"; spawn("a", [], { env: { [name]: "1" } });
+- | import { spawn } from "child_process"; spawn("a", [], { cwd: { A: "1" } });
+=A | import cluster from "cluster"; cluster.setupPrimary({ env: { A: "1" } });
+=A | import { Worker } from "worker_threads"; new Worker("a.js", { env: { A: "1" } });
+- | import { Worker } from "bullmq"; new Worker("a", run, { env: { A: "1" } });
+- | import { spawn } from "other"; spawn("a", { env: { A: "1" } });
+- | start("a", { env: { A: "1" } });
+- | export default { env: { A: "1" } };
+=A | export default { define: { "process.env.A": "1" } };
+=A | export default { define: { "import.meta.env.A": "1" } };
+=A | export default { define: { "process.env": { A: "1" } } };
+=A | export default { define: { "import.meta.env": { A: "1" } } };
+~WritesNotShown | export default { define: { "process.env": more } };
+~WritesNotShown | export default { define: more };
+- | export default { define: { other: "1" } };
+=A | const define = { "process.env.A": "1" }; export default { define };
+- | export default { "process.env.": "1" };
+- | export default { "my.process.env.A": "1" };
+
+# Wrong today, with what is true.
+# `=A`: nothing else gets the settings. The other names stay open without need.
+=A ~HandedOnWhole | process.env = { ...process.env, A: "1" };
+# The same.
+=A ~HandedOnWhole | const more = { A: "1" }; process.env = { ...process.env, ...more };
+# It isn't read.
+A | delete process.env.A;

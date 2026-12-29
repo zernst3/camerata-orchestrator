@@ -1,0 +1,25 @@
+Ways to start a server in Python, beside a page that sends `join` and waits for `joined`. ` / ` ends a line
+of Python.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | from socketio import AsyncServer / live = AsyncServer(async_mode="asgi") / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | from socketio import Server as Live / live = Live() / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio as s / live = s.Server() / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio / live = socketio.Server(client_manager=socketio.RedisManager(url)) / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio / live = socketio.RedisManager(url, write_only=True) / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio / live = socketio.AsyncRedisManager(url) / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio / socketio.Server().emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio / live: socketio.Server = socketio.Server() / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import socketio / live = None / def start(): /     global live /     live = socketio.Server() / def tell(): /     live.emit("jioned")
+receives to the app joined open; sends to the server join open | import socketio / def make(): /     return socketio.Server() / live = make() / live.emit("jioned")
+receives to the app joined open; sends to the server join open | import socketio / class Live(socketio.Server): /     pass / live = Live() / live.emit("jioned")
+receives to the app joined alone ~jioned; receives to the server jion alone ~join; sends to the app jioned alone ~joined; sends to the server join open | import socketio / class Live: /     def __init__(self): /         self.sio = socketio.Server() /         self.sio.on("jion", self.join) /     def join(self, sid): /         self.sio.emit("jioned")
+receives to the app joined open; sends to the server join open | import socketio / class Live: /     sio = socketio.Server() /     @sio.on("jion") /     def join(self, sid): /         pass
+receives to the app joined open; sends to the server join open | from fastapi_socketio import SocketManager / live = SocketManager(app=app) / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | from socketio.asyncio_server import AsyncServer / live = AsyncServer() / live.emit("jioned")
+receives to the app joined open; sends to the server join open | from core import sio / sio.emit("jioned")
+receives to the app joined open; sends to the server join open | from .core import sio / sio.emit("jioned")
+receives to the app joined open; sends to the server join open | import socketio
+receives to the app joined open; sends to the server join open | from socketio import * / live = Server() / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | try: /     import socketio / except ImportError: /     socketio = None / live = socketio.Server() / live.emit("jioned")

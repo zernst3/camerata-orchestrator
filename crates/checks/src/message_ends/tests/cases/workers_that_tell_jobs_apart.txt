@@ -1,0 +1,117 @@
+Ways in which a worker of BullMQ tells its jobs apart, beside a queue that gets `paid` and `refund`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives paid, refund; sends paid, refund | switch (job.name) { case "paid": return pay(job.data); case "refund": return refund(job.data); }
+receives paid; sends paid, refund alone | switch (job.name) { case "paid": return pay(job.data); }
+receives paid, refunded alone; sends paid, refund alone | switch (job.name) { case "paid": return pay(job.data); case "refunded": return refund(job.data); }
+receives paid; sends paid, refund alone | switch (job.name) { case "paid": return pay(job.data); default: return; }
+receives *; sends paid, refund | switch (job.name) { case "paid": return pay(job.data); default: return refund(job.data); }
+receives *; sends paid, refund | switch (job.name) { case "paid": pay(job.data); break; default: break; } await log(job.id);
+receives *; sends paid, refund | switch (job.name) { case "paid": pay(job.data); break; } await clean(job.id);
+receives paid, refund; sends paid, refund | switch (job.name) { case "paid": case "refund": return pay(job.data); default: throw new UnrecoverableError("unknown"); }
+receives paid; sends paid, refund alone | switch (job.name as Name) { case "paid": return pay(job.data); }
+receives {} open; sends paid open, refund open | switch (job.name) { case PAID: return pay(job.data); }
+receives *; sends paid, refund | switch (job.data.kind) { case "paid": return pay(job.data); case "refund": return refund(job.data); }
+receives {} open; sends paid open, refund open | switch (job["name"]) { case "paid": return pay(job.data); }
+receives {} open; sends paid open, refund open | switch (true) { case job.name === "paid": return pay(job.data); }
+receives paid, refund; sends paid, refund | if (job.name === "paid") await pay(job.data); else if (job.name === "refund") await refund(job.data);
+receives paid, refnud alone ~refund; sends paid, refund alone ~refnud | if (job.name === "paid") await pay(job.data); else if (job.name === "refnud") await refund(job.data);
+receives *; sends paid, refund | if (job.name === "paid") await pay(job.data); else await refund(job.data);
+receives paid; sends paid, refund alone | if (job.name === "paid") await pay(job.data); else throw new Error("unknown job");
+receives *; sends paid, refund | if (job.name === "paid") return pay(job.data); return refund(job.data);
+receives paid; sends paid, refund alone | if (job.name === "paid") return pay(job.data); return;
+receives paid; sends paid, refund alone | if (job.name === "paid") return pay(job.data); return null;
+receives paid; sends paid, refund alone | if (job.name === "paid") return pay(job.data); return { skipped: true };
+receives paid; sends paid, refund alone | if (job.name === "paid") return pay(job.data); console.log("no such job", job.name);
+receives {} open; sends paid open, refund open | if (job.name === "paid") return pay(job.data); logger.warn({ name: job.name }, "no such job");
+receives paid; sends paid, refund alone | if (job.name === "paid") return pay(job.data); await job.log("no such job");
+receives paid; sends paid, refund alone | if (job.name === "paid") return pay(job.data); await job.updateProgress(100);
+receives *; sends paid, refund | if (job.name === "paid") return pay(job.data); return Promise.reject(new Error("unknown"));
+receives *; sends paid, refund | if (job.name === "paid") return pay(job.data); return Promise.resolve();
+receives paid; sends paid, refund alone | if (job.name !== "paid") return; await pay(job.data);
+receives paid; sends paid, refund alone | if (job.name !== "paid") throw new Error("unknown"); await pay(job.data);
+receives paid, refund; sends paid, refund | if (job.name !== "paid" && job.name !== "refund") return; await pay(job.data);
+receives paid; sends paid, refund alone | if (job.name !== "paid" || !job.data.id) return; await pay(job.data);
+receives paid; sends paid, refund alone | if (!(job.name === "paid")) return; await pay(job.data);
+receives paid, refund; sends paid, refund | if (job.name === "paid" || job.name === "refund") await pay(job.data);
+receives paid; sends paid, refund alone | if (job.name === "paid" && job.data.id) await pay(job.data);
+receives paid; sends paid, refund alone | if (job.data.id && job.name === "paid") await pay(job.data);
+receives *; sends paid, refund | if (job.data.id || job.name === "paid") await pay(job.data);
+receives paid; sends paid, refund alone | if ("paid" === job.name) await pay(job.data);
+receives paid; sends paid, refund alone | if (job.name == "paid") await pay(job.data);
+receives paid; sends paid, refund alone | if (job.name != "paid") return; await pay(job.data);
+receives {} open; sends paid open, refund open | if (job.name.toLowerCase() === "paid") await pay(job.data);
+receives pa*; sends paid, refund alone | if (job.name.startsWith("pa")) await pay(job.data);
+receives paid, refund; sends paid, refund | if (["paid", "refund"].includes(job.name)) await pay(job.data);
+receives paid, refund; sends paid, refund | if (!["paid", "refund"].includes(job.name)) return; await pay(job.data);
+receives {} open; sends paid open, refund open | if (["paid"].indexOf(job.name) >= 0) await pay(job.data);
+receives {} open; sends paid open, refund open | if (["paid", ...more].includes(job.name)) await pay(job.data);
+receives {} open; sends paid open, refund open | if (NAMES.includes(job.name)) await pay(job.data);
+receives {} open; sends paid open, refund open | if (new Set(["paid", "refund"]).has(job.name)) await pay(job.data);
+receives {} open; sends paid open, refund open | const names = new Set(["paid"]); if (names.has(job.name)) await pay(job.data);
+receives {} open; sends paid open, refund open | if (/paid/.test(job.name)) await pay(job.data);
+receives {} open; sends paid open, refund open | if (is(job.name, "paid")) await pay(job.data);
+receives *; sends paid, refund | if (job.name) await pay(job.data);
+receives *; sends paid, refund | if (!job.name) return; await pay(job.data);
+receives *; sends paid, refund | if (job.id) await pay(job.data);
+receives *; sends paid, refund | return job.name === "paid" ? pay(job.data) : refund(job.data);
+receives paid; sends paid, refund alone | return job.name === "paid" ? pay(job.data) : undefined;
+receives paid, refund; sends paid, refund | return job.name === "paid" ? pay(job.data) : job.name === "refund" ? refund(job.data) : null;
+receives paid; sends paid, refund alone | return job.name === "paid" && pay(job.data);
+receives paid, refund; sends paid, refund | job.name === "paid" && (await pay(job.data)); job.name === "refund" && (await refund(job.data));
+receives *; sends paid, refund | job.name === "paid" || (await refund(job.data));
+receives paid; sends paid, refund alone | const { name } = job; if (name === "paid") await pay(job.data);
+receives paid; sends paid, refund alone | const { name: kind, data } = job; if (kind === "paid") await pay(data);
+receives *; sends paid, refund | const { data } = job; await pay(data);
+receives paid; sends paid, refund alone | const kind = job.name; if (kind === "paid") await pay(job.data);
+receives paid; sends paid, refund alone | let kind = job.name; if (kind === "paid") await pay(job.data);
+receives {} open; sends paid open, refund open | let kind = job.name; kind = kind.trim(); if (kind === "paid") await pay(job.data);
+receives {} open; sends paid open, refund open | const isPaid = job.name === "paid"; if (isPaid) await pay(job.data);
+receives {} open; sends paid open, refund open | const isPaid = job.name === "paid"; if (!isPaid) return; await pay(job.data);
+receives paid, refund; sends paid, refund | const run = { paid: pay, refund: refund }; await run[job.name](job.data);
+receives paid, refund; sends paid, refund | const run = { paid: pay, refund: refund }; return run[job.name]?.(job.data);
+receives paid; sends paid, refund alone | const run = { paid: pay }; const f = run[job.name]; if (!f) return; await f(job.data);
+receives paid; sends paid, refund alone | const run = { paid: pay }; const f = run[job.name]; if (!f) throw new Error("unknown"); await f(job.data);
+receives paid; sends paid, refund alone | const run = { paid: pay }; const f = run[job.name]; if (f) await f(job.data);
+receives *; sends paid, refund | const run = { paid: pay }; const f = run[job.name]; if (f) return f(job.data); return refund(job.data);
+receives *; sends paid, refund | const run = { paid: pay }; const f = run[job.name] ?? refund; await f(job.data);
+receives *; sends paid, refund | const run = { paid: pay }; const f = run[job.name] || refund; await f(job.data);
+receives paid; sends paid, refund alone | const run = { paid: pay }; if (!(job.name in run)) return; await run[job.name](job.data);
+receives paid; sends paid, refund alone | const run = { paid: pay }; if (!run[job.name]) throw new Error("unknown"); await run[job.name](job.data);
+receives *; sends paid, refund | const run = { paid: pay, default: refund }; await (run[job.name] ?? run.default)(job.data);
+receives paid, refund; sends paid, refund | const run = { "paid": () => pay(job.data), "refund": () => refund(job.data) }; await run[job.name]();
+receives paid, {} open; sends paid, refund open | const run = { paid: pay, [REFUND]: refund }; await run[job.name](job.data);
+receives {} open; sends paid open, refund open | const run = { paid: pay, ...more }; await run[job.name](job.data);
+receives {} open; sends paid open, refund open | const run = new Map([["paid", pay], ["refund", refund]]); await run.get(job.name)(job.data);
+receives {} open; sends paid open, refund open | const run = new Map([["paid", pay], ["refund", refund]]); await run.get(job.name)?.(job.data);
+receives paid, refund; sends paid, refund | await { paid: pay, refund }[job.name](job.data);
+receives {} open; sends paid open, refund open | await jobs[job.name](job.data);
+receives *; sends paid, refund | await pay(job.data);
+receives {} open; sends paid open, refund open | await pay(job.name, job.data);
+receives {} open; sends paid open, refund open | return pay(job);
+receives *; sends paid, refund | await pay(job.data); if (job.name === "refund") await refund(job.data);
+receives *; sends paid, refund | if (job.name === "refund") await refund(job.data); await pay(job.data);
+receives paid; sends paid, refund alone | console.log("got", job.name); if (job.name === "paid") await pay(job.data);
+receives paid; sends paid, refund alone | const data = parse(job.data); if (job.name === "paid") await pay(data);
+receives paid; sends paid, refund alone | const data = schema.parse(job.data); if (job.name === "paid") await pay(data);
+receives {} open; sends paid open, refund open | const start = Date.now(); if (job.name === "paid") await pay(job.data); record(Date.now() - start);
+receives paid; sends paid, refund alone | try { if (job.name === "paid") await pay(job.data); } catch (e) { report(e); throw e; }
+receives *; sends paid, refund | try { switch (job.name) { case "paid": return await pay(job.data); } } finally { await close(); }
+receives {} open; sends paid open, refund open | await trace(job.name, async () => { if (job.name === "paid") await pay(job.data); });
+receives paid; sends paid, refund alone | for (const item of job.data.items) { if (job.name === "paid") await pay(item); }
+receives paid; sends paid, refund alone | while (job.data.left) { if (job.name === "paid") await pay(job.data); }
+receives paid; sends paid, refund alone | { if (job.name === "paid") await pay(job.data); }
+receives *; sends paid, refund | if (job.name === "paid") { return pay(job.data); } else { return refund(job.data); }
+receives paid, refund; sends paid, refund | if (job.name === "paid") { await pay(job.data); return; } if (job.name === "refund") { await refund(job.data); return; } throw new Error(`unknown ${job.name}`);
+receives {} open; sends paid open, refund open | if (job.name === "paid") return pay(job.data); if (job.name === "refund") return refund(job.data); return assertNever(job.name);
+receives paid; sends paid, refund alone | if (job.name === `paid`) await pay(job.data);
+receives paid{} open; sends paid open, refund alone | if (job.name === "paid" + suffix) await pay(job.data);
+receives {}.paid open; sends paid alone, refund alone | if (job.name === `${shop}.paid`) await pay(job.data);
+receives  alone; sends paid alone, refund alone | if (job.name === "") await pay(job.data);
+receives bezahlt.größe alone; sends paid alone, refund alone | if (job.name === "bezahlt.größe") await pay(job.data);
+receives *; sends paid, refund | if (job.opts.name === "paid") await pay(job.data);
+receives {} open; sends paid open, refund open | return new Pay(job).run();
+receives {} open; sends paid open, refund open | process.send(job);
+receives *; sends paid, refund | throw new Error("not ready");
+receives *; sends paid, refund | return;

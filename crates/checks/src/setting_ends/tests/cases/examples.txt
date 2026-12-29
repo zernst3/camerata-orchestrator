@@ -1,0 +1,56 @@
+What an example file names, with the line. `#A`: it stands in a comment. `~` a value without an end. `<NL>` ends a line,
+`<CR>` ends it as Windows does.
+
+A:1 | A=
+A:1 | A=1
+A:1 | A = 1
+A:1 |   A=1
+A:1 | export A=1
+A:1 | export  A=1
+- | A
+- | A:1
+- | A==
+A:1 | A= =
+- | a=1
+- | 1A=1
+- | A-B=1
+- | A B=1
+- | =1
+A:1 | A=B=C
+A:1 B:2 | A=1<NL>B=2
+A:1 B:3 | A=1<NL><NL>B=2
+A:1 B:2 | A=1<CR>B=2<CR>
+#A:1 | # A=1
+#A:1 | #A=1
+- | ## A=1
+- | # A
+A:2 | # the key<NL>A=1
+#A:1 A:2 | # A=1<NL>A=2
+- | # read A=1 and B=2
+A:1 | A=1 # B=2
+A:1 B:2 | A="1"<NL>B=2
+A:1 C:3 | A="1<NL>B=2"<NL>C=3
+A:1 C:3 | A='1<NL>B=2'<NL>C=3
+A:1 C:3 | A=`1<NL>B=2`<NL>C=3
+A:1 C:4 | A="1<NL>B='2'<NL>"<NL>C=3
+A:1 C:4 | A='1<NL>B="2"<NL>'<NL>C=3
+A:1 C:3 | A="1\"<NL>B=2"<NL>C=3
+A:1 B:2 | A="1\\"<NL>B=2
+A:1 B:2 | A='1\'<NL>B=2
+A:1 C:3 | A='1\\<NL>B=2'<NL>C=3
+A:1 ~:1 | A="1<NL>B=2
+A:1 ~:1 | A='1<NL>B=2
+A:1 B:2 | A=it's<NL>B=2
+A:1 C:4 | A=-----BEGIN KEY-----<NL>B=2<NL>-----END KEY-----<NL>C=3
+A:1 C:4 | A="-----BEGIN KEY-----<NL>B=2<NL>-----END KEY-----"<NL>C=3
+A:1 C:2 | A=-----BEGIN KEY-----x-----END KEY-----<NL>C=3
+A:1 ~:1 | A=-----BEGIN KEY-----<NL>B=2
+A:1 B:2 | A=-----END KEY-----<NL>B=2
+A:2 | [part]<NL>A=1
+A:1 B:2 | A=größe<NL>B=2
+
+# Wrong today, with what is true.
+# `#A:1`.
+- | # export A=1
+# `A:1 B:2`: an editor on Windows writes this mark before the first name.
+B:2 | <BOM>A=1<NL>B=2

@@ -1,0 +1,41 @@
+A `Dockerfile` beside `package.json` and the names it gives the app. Only the last stage runs, with what it starts from.
+
+A:2 | FROM node<NL>ENV A=1
+A:2 | FROM node<NL>env A=1
+A:2 | from node<NL>ENV A=1
+A:2 | FROM node<NL>ENV A 1
+A:2 | FROM node<NL>ENV A one two=3
+- | FROM node<NL>ENV A
+- | FROM node<NL>ENV A=
+- | FROM node<NL>ENV A=""
+- | FROM node<NL>ENV A=$A
+A:2 | FROM node<NL>ENV A=${A:-1}
+- | FROM node<NL>ENV A $A
+A:2 B:2 | FROM node<NL>ENV A=1 B=2
+A:2 C:2 | FROM node<NL>ENV A=1 B=$B C=3
+A:2 B:3 | FROM node<NL>ENV A=1 \<NL>    B=2
+A:2 B:3 C:4 | FROM node<NL>ENV A=1 \<NL>    B=2 \<NL>    C=3<NL>RUN D=4
+A:2 B:4 FROM:3 | FROM node<NL>ENV A=1 \<NL>FROM=2<NL>ENV B=2
+A:3 | FROM node<NL>ENV \<NL>  A=1
+- | FROM node<NL>ARG A=1
+- | FROM node<NL>RUN A=1 node a.js
+- | FROM node<NL># ENV A=1
+- | ENV A=1<NL>FROM node
+- | ENV A=1
+B:4 | FROM node AS build<NL>ENV A=1<NL>FROM node<NL>ENV B=2
+A:2 B:4 | FROM node AS build<NL>ENV A=1<NL>FROM build<NL>ENV B=2
+A:2 B:4 | FROM node AS Build<NL>ENV A=1<NL>FROM build<NL>ENV B=2
+A:2 B:4 C:6 | FROM node AS a<NL>ENV A=1<NL>FROM a AS b<NL>ENV B=2<NL>FROM b<NL>ENV C=3
+A:2 | FROM node AS a<NL>ENV A=1<NL>FROM node AS b<NL>ENV B=2<NL>FROM a
+B:4 | FROM node AS a<NL>ENV A=1<NL>FROM node AS a<NL>ENV B=2<NL>FROM a
+A:2 | FROM --platform=linux/amd64 node AS a<NL>ENV A=1<NL>FROM a
+- | FROM a<NL>ENV A=1<NL>FROM node AS a
+A:2 | FROM a AS a<NL>ENV A=1
+- | FROM postgres<NL>ENV A=1
+- | FROM postgres:16<NL>ENV A=1
+- | FROM docker.io/library/postgres:16@sha256:00<NL>ENV A=1
+- | FROM library/redis<NL>ENV A=1
+A:2 | FROM registry.shop.example:5000/postgres<NL>ENV A=1
+- | FROM node AS a<NL>FROM postgres<NL>ENV A=1
+- | FROM postgres AS a<NL>FROM a<NL>ENV A=1
+A:2 | FROM scratch<NL>ENV A=1

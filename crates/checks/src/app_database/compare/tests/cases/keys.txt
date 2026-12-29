@@ -1,0 +1,80 @@
+What a query says of other tables. `# ` gives the tables, and each row the table that is asked and what is selected.
+
+# create table people (id int primary key, name text); create table orders (id int primary key, note text, person_id int references people (id));
+1 of 1 | orders: id, people (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people (nope)
+1 of 1 | orders: id, person_id (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, person_id (nope)
+orders.note open: no table has this name, and; 0 of 1 | orders: id, note (name)
+1 of 1 | orders: id, people!person_id (name)
+1 of 1 | orders: id, people!orders_person_id_fkey (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people!orders_person_id_fkey (nope)
+1 of 1 | orders: id, people!inner (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people!left (nope)
+orders.people open: the query goes there through `other_key`,; 0 of 1 | orders: id, people!other_key (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people!person_id!inner (nope)
+1 of 1 | orders: id, who:people (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, who:people!person_id (nope)
+orders.nobody open: no table has this name, and; 0 of 1 | orders: id, nobody (name)
+1 of 1 | orders: id, ...people (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, ...people (nope)
+1 of 1 | orders: id, people (count)
+1 of 1 | orders: id, people (*)
+1 of 1 | orders: id, people (id, orders (note))
+column orders.nada (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people (id, orders (nada))
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: people (name), nope
+1 of 1 | people: id, orders (note)
+column orders.nope (never made), read, in 0001_step.sql:1; 1 of 1 | people: id, orders (nope)
+1 of 1 | people: id, orders!person_id (note)
+people.orders open: the query goes there through `people_id`,; 0 of 1 | people: id, orders!people_id (note)
+people.order open: no table has this name, and; 0 of 1 | people: id, order (note)
+
+# create table people (id int primary key, name text); create table orders (id int primary key, by_id int references people (id), for_id int references people (id));
+orders.people open: more than one key or table; 0 of 1 | orders: id, people (name)
+1 of 1 | orders: id, by_id (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people!by_id (nope)
+1 of 1 | orders: id, people!orders_for_id_fkey (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, by:people!by_id (name), for:people!for_id (nope)
+
+# create table people (id int primary key, name text); create table orders (id int primary key, person_id int, constraint own_key foreign key (person_id) references people (id));
+1 of 1 | orders: id, people!own_key (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, own_key (nope)
+orders.people open: the query goes there through `orders_person_id_fkey`,; 0 of 1 | orders: id, people!orders_person_id_fkey (name)
+
+# create table people (id int primary key, name text); create table orders (id int primary key, note text); create table people_orders (person_id int references people (id), order_id int references orders (id), primary key (person_id, order_id));
+1 of 1 | orders: id, people (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people (nope)
+1 of 1 | orders: id, people!people_orders (name)
+1 of 1 | orders: id, people!order_id (name)
+orders.people open: the query goes there through `nothing`,; 0 of 1 | orders: id, people!nothing (name)
+1 of 1 | orders: id, people_orders (person_id, people (name))
+
+# create table people (id int primary key, name text, boss_id int references people (id));
+1 of 1 | people: id, people (name)
+1 of 1 | people: id, boss_id (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | people: id, boss_id (nope)
+1 of 1 | people: id, boss:people!boss_id (name)
+1 of 1 | people: id, people!people (name)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | people: id, people!people_boss_id_fkey (nope)
+
+# create table people (id int primary key, name text); create table orders (id int primary key, person_id int references people (id)); create view late as select * from orders;
+late.id open: it is a view, and the; people.late open: one of the two is a; 0 of 1 | people: id, late (id)
+late.id open: it is a view, and the; people.late open: one of the two is a; 0 of 1 | people: id, late!person_id (id)
+late.id open: it is a view, and the; late.people open: one of the two is a; 0 of 1 | late: id, people (name)
+
+# create table people (a int, b int, primary key (a, b)); create table orders (id int primary key, a int, b int, foreign key (a, b) references people (a, b));
+1 of 1 | orders: id, people (a)
+orders.a open: no table has this name, and; 0 of 1 | orders: id, a (b)
+orders.people open: the query goes there through `a`,; 0 of 1 | orders: id, people!a (a)
+column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, people!orders_a_b_fkey (nope)
+
+# create table people (id int primary key, name text); create table orders (id int primary key, people text, person_id int references people (id));
+1 of 1 | orders: id, people (name)
+1 of 1 | orders: id, people
+
+# create table orders (id int primary key); create function total(o orders) returns int language sql as $$ select 1 $$;
+orders.total open: a function is called total, and; 0 of 1 | orders: id, total
+orders.total open: a function gives it, and what; 0 of 1 | orders: id, total (x)
+column orders.totals (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, totals
+column orders.oid (never made), read, in 0001_step.sql:1; 1 of 1 | orders: ctid, xmin, xmax, cmin, cmax, tableoid, oid
+column orders.ID (never made), read, in 0001_step.sql:1, perhaps id of 1; column orders.Id (never made), read, in 0001_step.sql:1, perhaps id of 1; 1 of 1 | orders: Id, ID

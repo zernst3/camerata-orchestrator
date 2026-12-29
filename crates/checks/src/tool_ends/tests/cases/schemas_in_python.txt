@@ -1,0 +1,26 @@
+The fields a tool has whose schema is written like this. `...`: not all of them are shown.
+
+t(id, note?) | {"type": "object", "properties": {"id": {"type": "string"}, "note": {}}, "required": ["id"]}
+t() | {"type": "object", "properties": {}}
+t() | {"type": "object"}
+t(id?) | {"type": "object", "properties": {"id": {}}, "additionalProperties": False}
+t(id?, ...) | {"type": "object", "properties": {"id": {}}, "additionalProperties": True}
+t(id?, ...) | {"type": "object", "properties": {"id": {}}, "additionalProperties": {"type": "string"}}
+t(id?, ...) | {"type": "object", "properties": {"id": {}, **more}}
+t(...) | {"type": "object", "properties": more}
+t(id?) | {"type": "object", "properties": {"id": {}}, "required": required}
+t(id) | {"type": "object", "properties": {"id": {}}, "required": ["id", other]}
+t(id, nope) | {"type": "object", "properties": {"id": {}}, "required": ["id", "nope"]}
+t(id?, ...) | {"type": "object", "properties": {"id": {}}, "anyOf": []}
+t(id?) | {"type": "object", "properties": {"id": {}}, "$defs": {}, "title": "t", "description": "d", "examples": [], "strict": True, "default": {}, "definitions": {}, "$schema": "s", "$id": "i"}
+t(id?, ...) | {**rest, "properties": {"id": {}}}
+t(id, note?) | dict(type="object", properties=dict(id={}, note={}), required=["id"])
+no tool | {"type": "string"}
+no tool | None
+t(...) | schema
+t(id, note?) | Base.model_json_schema()
+t(id, note?) | Base.schema()
+t(...) | Base.other()
+t(...) | More.model_json_schema()
+no tool | Base
+t(...) | json.loads(text)

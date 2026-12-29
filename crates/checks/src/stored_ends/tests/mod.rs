@@ -2,6 +2,7 @@
 //! review.
 
 mod apps;
+mod cases;
 mod ecma;
 mod python;
 

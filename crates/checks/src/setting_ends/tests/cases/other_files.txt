@@ -1,0 +1,61 @@
+A file beside the app and the name `REDIS_URI` in it. `may set`: a missing setting is left open. `used`: another name in
+the example isn't called unused. `-`: neither.
+
+may set, used | .env: REDIS_URI=1
+may set, used | .env.local: REDIS_URI=1
+may set, used | .envrc: export REDIS_URI=1
+used | .env.example: REDIS_URI=1
+may set, used | my.env: REDIS_URI=1
+may set, used | start.sh: export REDIS_URI=1
+used | start.bat: set REDIS_URI=1
+may set, used | Makefile: REDIS_URI=1 node a.js
+may set, used | Procfile: web: REDIS_URI=1 node a.js
+may set, used | Dockerfile: ARG REDIS_URI
+may set, used | compose.yml: REDIS_URI
+may set, used | docker-compose.dev.yml: REDIS_URI
+may set, used | fly.toml: REDIS_URI
+may set, used | main.tf: REDIS_URI
+may set, used | main.hcl: REDIS_URI
+may set, used | turbo.json: { "env": ["REDIS_URI"] }
+may set, used | a.jsonc: { "env": ["REDIS_URI"] }
+may set, used | a.toml: REDIS_URI = 1
+may set, used | .github/workflows/a.yml: REDIS_URI: 1
+may set, used | a.yaml: REDIS_URI: 1
+used | a.yaml: redis_uri: 1
+used | a.yaml: redis-uri: 1
+used | a.yaml: redis.uri: 1
+used | a.yaml: config.redis_uri
+used | a.yaml: MY_REDIS_URI: 1
+used | a.yaml: REDIS_URI_2: 1
+may set, used | a.yaml: x-REDIS_URI
+used | a.toml: redis_uri = 1
+used | a.json: { "redis_uri": 1 }
+used | a.properties: redis.uri=1
+used | README.md: REDIS_URI
+used | docs/a.mdx: REDIS_URI
+used | a.txt: REDIS_URI
+used | a.py: settings.redis_uri
+used | a.py: settings.redis
+used | a.rb: ENV["REDIS_URI"]
+used | a.go: redis_uri
+used | a.rs: env!("REDIS_URI")
+used | A.java: @Value("${redis.uri}")
+used | A.cs: Configuration["redis_uri"]
+used | A.kt: redis.uri
+used | a.php: env('REDIS_URI')
+used | a.ex: :redis_uri
+used | a.exs: :redis_uri
+used | A.swift: redis_uri
+used | A.scala: redis.uri
+used | src/b.ts: // REDIS_URI
+used | src/b.ts: const redis_uri = 1;
+used | src/b.ts: const names = ["REDIS_URI"];
+used | src/b.d.ts: REDIS_URI: string;
+used | a.sql: REDIS_URI
+used | a.html: REDIS_URI
+used | a.css: REDIS_URI
+used | a.lock: REDIS_URI
+used | node_modules/x/a.js: process.env.REDIS_URI
+used | node_modules/x/a.json: REDIS_URI
+used | dist/a.js: process.env.REDIS_URI
+may set, used | tests/a.sh: REDIS_URI=1

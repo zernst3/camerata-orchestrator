@@ -1,0 +1,982 @@
+Apps of several files, each with all that is said of it. BAD: a fault. GOOD: its correct twin. OPEN: it can't
+be told, and that is said. HELD and LIKELY: for a person. `<CR>` ends a line as Windows does, `<LONG>` is a
+very long text, `<LOOP>` the usual loop over the answer, in 8 lines of TypeScript or 8 of Python.
+
+=== BAD two tools and code for one
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+`refund_order` is described in tools.py:3 and nothing runs it. loop.py:10 runs another tool of its list.
+1 agree
+
+=== GOOD two tools and code for both
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+    if name == "refund_order":
+        return go(args["order_id"])
+--- expected
+2 agree
+
+=== BAD line ends of Windows
+--- tools.py
+TOOLS = [<CR>
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},<CR>
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},<CR>
+]<CR>
+
+--- loop.py
+<LOOP><CR>
+def run_tool(name, args):<CR>
+    if name == "get_order":<CR>
+        return go(args["order_id"])<CR>
+    if name == "refund_order":<CR>
+        return go(args["sum"])<CR>
+--- expected
+`refund_order` needs `sum` in loop.py:13. Its description in tools.py:3 has no such field, but `order_id`, which the code does not read.
+1 agree
+
+=== GOOD line ends of Windows
+--- tools.py
+TOOLS = [<CR>
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},<CR>
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},<CR>
+]<CR>
+
+--- loop.py
+<LOOP><CR>
+def run_tool(name, args):<CR>
+    if name == "get_order":<CR>
+        return go(args["order_id"])<CR>
+    if name == "refund_order":<CR>
+        return go(args["order_id"])<CR>
+--- expected
+2 agree
+
+=== BAD names that are not English
+--- tools.py
+TOOLS = [
+    {"name": "öffnen", "description": "d", "input_schema": {"type": "object", "properties": {"größe": {"type": "string"}}, "required": ["größe"]}},
+    {"name": "rückgabe", "description": "d", "input_schema": {"type": "object", "properties": {"größe": {"type": "string"}}, "required": ["größe"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "öffnen":
+        return go(args["straße"])
+--- expected
+`öffnen` needs `straße` in loop.py:11. Its description in tools.py:2 has no such field, but `größe`, which the code does not read.
+`rückgabe` is described in tools.py:3 and nothing runs it. loop.py:10 runs another tool of its list.
+0 agree
+
+=== BAD everything on one very long line
+--- tools.py
+SAY = "<LONG>"; TOOLS = [     {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},     {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}, ] 
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+`refund_order` is described in tools.py:1 and nothing runs it. loop.py:10 runs another tool of its list.
+1 agree
+
+=== OPEN the file with the code is cut off
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+    if name == "refund_order":
+        return go(args["
+--- expected
+Can't tell whether both ends of `get_order` (tools.py:2) say the same: a part of the file could not be read in loop.py:9.
+Can't tell whether both ends of `refund_order` (tools.py:3) say the same: a part of the file could not be read in loop.py:9.
+Not read: a part of the file could not be read, in loop.py:1.
+0 agree
+
+=== OPEN the file with the description is cut off
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+MORE = {[
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+    if name == "refund_order":
+        return go(args["sum"])
+--- expected
+Can't tell whether both ends of `get_order` (tools.py:2) say the same: a part of the file that describes it could not be read.
+Can't tell whether both ends of `refund_order` (tools.py:3) say the same: a part of the file that describes it could not be read.
+Not read: a part of the file could not be read, in tools.py:1.
+0 agree
+
+=== GOOD lists in a list, renamed and handed on
+--- orders.py
+ORDER_TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- money.py
+ALL = [
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- lists/__init__.py
+from ..orders import ORDER_TOOLS as FOR_ORDERS
+
+--- tools.py
+from .lists import FOR_ORDERS
+from . import money
+TOOLS = [*FOR_ORDERS, *money.ALL]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+    if name == "refund_order":
+        return go(args["order_id"])
+--- expected
+2 agree
+
+=== BAD a list in a list whose tool nobody runs
+--- orders.py
+ORDER_TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- money.py
+ALL = [
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- lists/__init__.py
+from ..orders import ORDER_TOOLS as FOR_ORDERS
+
+--- tools.py
+from .lists import FOR_ORDERS
+from . import money
+TOOLS = [*FOR_ORDERS, *money.ALL]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+`refund_order` is described in money.py:2 and nothing runs it. loop.py:10 runs another tool of its list.
+1 agree
+
+=== OPEN lists put together with a sign
+--- money.py
+ALL = [
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- tools.py
+from .money import ALL
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+] + ALL
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+Can't tell whether both ends of `refund_order` (money.py:2) say the same: no code we read runs a tool of its list.
+1 agree
+
+=== OPEN a part of the list comes from outside
+--- tools.py
+from none import more
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    *more,
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:5.
+1 agree
+
+=== OPEN a tool whose name is made
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": prefix + "x", "description": "d", "input_schema": {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+Not read: the name of a tool is made while the app runs, in tools.py:3.
+1 agree
+
+=== BAD the tool that must be used is no description
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS, tool_choice={"type": "tool", "name": "get_order"})
+    for block in response.content:
+        if block.type == "tool_use":
+            run_tool(block.name, block.input)
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+`refund_order` is described in tools.py:3 and nothing runs it. loop.py:10 runs another tool of its list.
+1 agree
+
+=== BAD the tool holds its code under handler, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "handler": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["handler"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under function, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "function": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["function"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under func, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "func": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["func"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under fn, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "fn": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["fn"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under callable, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "callable": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["callable"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under run, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "run": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["run"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under execute, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "execute": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["execute"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under call, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "call": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["call"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under callback, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "callback": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["callback"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under invoke, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "invoke": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["invoke"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under implementation, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "implementation": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["implementation"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== BAD the tool holds its code under handle, which reads another field
+--- tools.py
+def get_order(args):
+    return go(args["order_id"], args["person"])
+def check(args):
+    return go(args["order_id"], args["person"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "handle": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["handle"](block.input)
+--- expected
+`get_order` needs `person` in tools.py:2. Its description in tools.py:6 has no such field.
+0 agree
+
+=== GOOD the tool holds its code
+--- tools.py
+def get_order(args):
+    return go(args["order_id"])
+def check(args):
+    return go(args["order_id"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "run": get_order},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["run"](block.input)
+--- expected
+1 agree
+
+=== OPEN a function under a key that says nothing
+--- tools.py
+def get_order(args):
+    return go(args["order_id"])
+def check(args):
+    return go(args["order_id"])
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "check": check},
+]
+
+--- loop.py
+from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            tool = next(t for t in TOOLS if t["name"] == block.name)
+            tool["check"](block.input)
+--- expected
+Can't tell whether both ends of `get_order` (tools.py:6) say the same: its object may hold the code that runs it, and the code does not show it.
+0 agree
+
+=== BAD tools of the provider
+--- tools.py
+TOOLS = [
+    {"type": "bash_20250124", "name": "bash"},
+    {"type": "text_editor_20250728", "name": "str_replace_based_edit_tool"},
+    {"type": "computer_20250124", "name": "computer"},
+    {"type": "memory_20250818", "name": "memory"},
+    {"type": "web_search_20250305", "name": "web_search"},
+    {"type": "web_fetch_20250910", "name": "web_fetch"},
+    {"type": "code_execution_20250825", "name": "code_execution"},
+    {"type": "tool_search_tool_regex_20251119", "name": "search"},
+    {"type": "tool_search_tool_bm25_20251119", "name": "search_more"},
+    {"type": "painting_20270101", "name": "paint"},
+    {"type": "drawing_20270101"},
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+--- expected
+`bash` is described in tools.py:2 and nothing runs it. loop.py:10 runs another tool of its list.
+`str_replace_based_edit_tool` is described in tools.py:3 and nothing runs it. loop.py:10 runs another tool of its list.
+`computer` is described in tools.py:4 and nothing runs it. loop.py:10 runs another tool of its list.
+`memory` is described in tools.py:5 and nothing runs it. loop.py:10 runs another tool of its list.
+Not read: the tool `paint` of the type `painting_20270101`, which is not known here, in tools.py:11.
+Not read: the tool of the type `drawing_20270101`, which is not known here, in tools.py:12.
+1 agree
+
+=== GOOD a tool of the provider that the app runs
+--- tools.py
+TOOLS = [
+    {"type": "bash_20250124", "name": "bash"},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "bash":
+        return go(args["command"])
+--- expected
+1 agree
+
+=== GOOD OpenAI, tools made of classes
+--- tools.py
+import openai
+from pydantic import BaseModel
+class GetOrder(BaseModel):
+    """One order."""
+    order_id: str
+class Refund(BaseModel):
+    order_id: str
+TOOLS = [
+    openai.pydantic_function_tool(GetOrder),
+    openai.pydantic_function_tool(Refund, name="refund", description="d"),
+]
+
+--- loop.py
+import json
+import openai
+from .tools import TOOLS
+client = openai.OpenAI()
+def answer(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "GetOrder":
+            go(args["order_id"])
+        elif call.function.name == "refund":
+            go(args["order_id"])
+--- expected
+2 agree
+
+=== BAD OpenAI, tools made of classes: the name of the class
+--- tools.py
+import openai
+from pydantic import BaseModel
+class GetOrder(BaseModel):
+    """One order."""
+    order_id: str
+class Refund(BaseModel):
+    order_id: str
+TOOLS = [
+    openai.pydantic_function_tool(GetOrder),
+    openai.pydantic_function_tool(Refund, name="refund", description="d"),
+]
+
+--- loop.py
+import json
+import openai
+from .tools import TOOLS
+client = openai.OpenAI()
+def answer(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "GetOrder":
+            go(args["order_id"])
+        elif call.function.name == "Refund":
+            go(args["order_id"])
+--- expected
+For a person to decide: `refund` is described in tools.py:10 and nothing runs it. loop.py:9 runs another tool of its list, and `Refund`, which is not described. The two names differ only in spelling.
+1 agree
+
+=== BAD OpenAI, tools made of classes: another field
+--- tools.py
+import openai
+from pydantic import BaseModel
+class GetOrder(BaseModel):
+    """One order."""
+    order_id: str
+class Refund(BaseModel):
+    order_id: str
+TOOLS = [
+    openai.pydantic_function_tool(GetOrder),
+    openai.pydantic_function_tool(Refund, name="refund", description="d"),
+]
+
+--- loop.py
+import json
+import openai
+from .tools import TOOLS
+client = openai.OpenAI()
+def answer(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "GetOrder":
+            go(args["order_id"])
+        elif call.function.name == "refund":
+            go(args["total"])
+--- expected
+`refund` needs `total` in loop.py:12. Its description in tools.py:10 has no such field, but `order_id`, which the code does not read.
+1 agree
+
+=== GOOD OpenAI, responses
+--- tools.py
+from openai.lib._tools import pydantic_function_tool
+from openai import pydantic_responses_function_tool as make
+from pydantic import BaseModel
+class GetOrder(BaseModel):
+    """One order."""
+    order_id: str
+class Refund(BaseModel):
+    order_id: str
+TOOLS = [
+    make(GetOrder),
+    make(Refund, name="refund", description="d"),
+]
+
+--- loop.py
+from openai import OpenAI
+import json
+from .tools import TOOLS
+client = OpenAI()
+def answer(items):
+    reply = client.responses.create(model="m", input=items, tools=TOOLS)
+    for item in reply.output:
+        if item.type != "function_call":
+            continue
+        args = json.loads(item.arguments)
+        if item.name == "GetOrder":
+            go(args["order_id"])
+        if item.name == "refund":
+            go(args["order_id"])
+--- expected
+2 agree
+
+=== BAD OpenAI, responses
+--- tools.py
+from openai.lib._tools import pydantic_function_tool
+from openai import pydantic_responses_function_tool as make
+from pydantic import BaseModel
+class GetOrder(BaseModel):
+    """One order."""
+    order_id: str
+class Refund(BaseModel):
+    order_id: str
+TOOLS = [
+    make(GetOrder),
+    make(Refund, name="refund", description="d"),
+]
+
+--- loop.py
+from openai import OpenAI
+import json
+from .tools import TOOLS
+client = OpenAI()
+def answer(items):
+    reply = client.responses.create(model="m", input=items, tools=TOOLS)
+    for item in reply.output:
+        if item.type != "function_call":
+            continue
+        args = json.loads(item.arguments)
+        if item.name == "GetOrder":
+            go(args["order_id"])
+        if item.name == "refunds":
+            go(args["order_id"])
+--- expected
+`refund` is described in tools.py:11 and nothing runs it. loop.py:11 runs another tool of its list.
+1 agree
+
+=== GOOD functions that the SDK runs
+--- a.py
+from anthropic import Anthropic, beta_tool
+import anthropic
+client = Anthropic()
+@beta_tool
+def get_order(order_id: str) -> str:
+    """One order."""
+    return go(order_id)
+@anthropic.beta_async_tool(name="refund", input_schema={"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]})
+async def give_back(order_id) -> str:
+    return go(order_id)
+runner = client.beta.messages.tool_runner(model="m", messages=[], tools=[get_order, give_back])
+--- expected
+1 agree
+
+=== BAD functions that the SDK runs: the schema has another field
+--- a.py
+from anthropic import Anthropic, beta_tool
+import anthropic
+client = Anthropic()
+@beta_tool
+def get_order(order_id: str) -> str:
+    """One order."""
+    return go(order_id)
+@anthropic.beta_async_tool(name="refund", input_schema={"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]})
+async def give_back(total) -> str:
+    return go(total)
+runner = client.beta.messages.tool_runner(model="m", messages=[], tools=[get_order, give_back])
+--- expected
+`refund` needs `total` in a.py:9. Its description in a.py:9 has no such field, but `order_id`, which the code does not read.
+0 agree
+
+=== OPEN tools of other libraries
+--- a.py
+from langchain_core.tools import tool
+
+--- b.py
+import google.generativeai as genai
+model = genai.GenerativeModel("m", tools=[find])
+
+--- c.py
+import boto3
+bedrock = boto3.client("bedrock-runtime")
+reply = bedrock.converse(modelId="m", messages=[], toolConfig={"tools": []})
+
+--- d.py
+import some_models
+reply = some_models.Client().ask(tools=[])
+--- expected
+Not read: tools given to a model through `langchain_core`, in a.py:1.
+Not read: tools given to a model through `google.generativeai`, in b.py:1.
+Not read: tools given to a model through `boto3`, in c.py:3.
+Not read: tools given to a model through `some_models`, in d.py:2.
+0 agree
+
+=== GOOD two services with their own tools
+--- a/tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- a/loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+
+--- b/tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"number": {"type": "string"}}, "required": ["number"]}},
+]
+
+--- b/loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["number"])
+--- expected
+2 agree
+
+=== BAD two services with a tool of one name, and one reads another field
+--- a/tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- a/loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+
+--- b/tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- b/loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["number"])
+--- expected
+`get_order` needs `number` in b/loop.py:11. Its description in b/tools.py:2 has no such field, but `order_id`, which the code does not read.
+1 agree
+
+=== BAD described in Python, run in TypeScript
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- run.ts
+export async function run(block) {
+  if (block.type !== "tool_use") return;
+  switch (block.name) {
+    case "get_order": return go(block.input.person.x);
+  }
+}
+--- expected
+`get_order` needs `person` in run.ts:4. Its description in tools.py:2 has no such field, but `order_id`, which the code does not read.
+`refund_order` is described in tools.py:3 and nothing runs it. run.ts:4 runs another tool of its list.
+0 agree
+
+=== LIKELY the name stands in a table that nobody is seen to use
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+
+--- limits.py
+LIMITS = dict(refund_order=5)
+--- expected
+Likely a fault, for a person to check: `refund_order` (tools.py:3): the name also stands in limits.py:1, where nothing is seen to run it.
+1 agree
+
+=== BAD the name stands in a sentence and a comparison
+--- tools.py
+TOOLS = [
+    {"name": "get_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "description": "d", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+
+--- loop.py
+<LOOP>
+def run_tool(name, args):
+    if name == "get_order":
+        return go(args["order_id"])
+
+--- say.py
+# refund_order
+SAY = "Use refund_order for it"
+is_it = (refund_order == 5)
+
+--- expected
+`refund_order` is described in tools.py:3 and nothing runs it. loop.py:10 runs another tool of its list.
+1 agree

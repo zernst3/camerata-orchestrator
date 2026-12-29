@@ -457,7 +457,7 @@ pub(super) fn makes_something(schema: &Schema) -> bool {
 }
 
 /// Columns that PostgreSQL gives every table.
-const SYSTEM: &[&str] = &["ctid", "tableoid", "xmax", "xmin"];
+const SYSTEM: &[&str] = &["cmax", "cmin", "ctid", "tableoid", "xmax", "xmin"];
 
 /// The name among `known` that has the same letters and digits as `name`.
 pub(super) fn in_another_spelling<'n>(

@@ -1,0 +1,130 @@
+One line of `src/a.ts` that uses cookies, in the same signs.
+
+read cookie a | req.cookies.a;
+read cookie a | req.cookies["a"];
+? a key of a cookie that the code does not show | req.cookies[key];
+read cookie a | request.cookies.a;
+write cookie a | req.cookies.a = "1";
+remove cookie a | delete req.cookies.a;
+read cookie a | req.cookies.get("a");
+read cookie a | req.cookies.has("a");
+write cookie a | req.cookies.set("a", "1");
+remove cookie a | req.cookies.delete("a");
+? all cookies are read at once | req.cookies.getAll();
+? all cookies are read at once | req.cookies.toString();
+? all cookies are read at once | req.cookies.get();
+- | req.cookies.set();
+write cookie a | req.cookies.set({ name: "a", value: "1" });
+write cookie a | req.cookies.set({ value: "1", name: "a" });
+write cookie a | req.cookies.set({ "name": "a", value: "1" });
+? a key of a cookie that the code does not show | req.cookies.set({ value: "1" });
+? a key of a cookie that the code does not show | req.cookies.set({ name, value: "1" });
+remove cookie a | req.cookies.delete({ name: "a" });
+- | req.cookies.map(send);
+read cookie a | (req.cookies).get("a");
+read cookie a | const { a } = req.cookies;
+read cookie a, read cookie b | const { a, b } = req.cookies;
+read cookie a | const { a: cart } = req.cookies;
+read cookie a | const { "a": cart } = req.cookies;
+read cookie a | const { a = "x" } = req.cookies;
+read cookie a | const { a: cart = "x" } = req.cookies;
+read cookie a, ? all cookies are read at once | const { a, ...rest } = req.cookies;
+- | const { cookies } = req;
+read cookie a | const { cookies } = req; cookies.get("a");
+- | const [a] = req.cookies;
+read cookie a | const jar = req.cookies; jar.get("a");
+- | const { a } = req.body;
+read cookie a | function f({ cookies }) { return cookies.get("a"); }
+- | function f(cookies) { return cookies.get("a"); }
+read cookie a | function f({ cookies: jar }) { return jar.get("a"); }
+read cookie a | function f(req) { return req.cookies.get("a"); }
+read cookie a | import { cookies } from "next/headers"; cookies().get("a");
+read cookie a | import { cookies } from "next/headers"; (await cookies()).get("a");
+read cookie a | import { cookies } from "next/headers"; const jar = await cookies(); jar.get("a");
+write cookie a | import { cookies } from "next/headers"; const jar = await cookies(); jar.set("a", "1");
+- | import { cookies } from "next/headers"; const jar = await cookies(); jar.a;
+remove cookie a | import { cookies as all } from "next/headers"; (await all()).delete("a");
+read cookie a | import * as next from "next/headers"; (await next.cookies()).get("a");
+- | import { headers } from "next/headers"; (await headers()).get("a");
+- | import { cookies } from "other"; (await cookies()).get("a");
+read cookie a | import Cookies from "js-cookie"; Cookies.get("a");
+? all cookies are read at once | import Cookies from "js-cookie"; Cookies.get();
+write cookie a | import Cookies from "js-cookie"; Cookies.set("a", "1");
+remove cookie a | import Cookies from "js-cookie"; Cookies.remove("a");
+read cookie a | import jar from "js-cookie"; jar.get("a");
+read cookie a | import * as jar from "js-cookie"; jar.get("a");
+- | import { get } from "js-cookie"; get("a");
+- | import Cookies from "other"; Cookies.get("a");
+read cookie a | const Cookies = require("js-cookie"); Cookies.get("a");
+read cookie a | cookieStore.get("a");
+write cookie a | window.cookieStore.set("a", "1");
+remove cookie a | cookieStore.delete("a");
+? all cookies are read at once | cookieStore.getAll();
+read cookie a | app.cookies.get("a");
+- | cookies.get("a");
+? `document.cookie` is read as a whole | document.cookie;
+write cookie a | document.cookie = "a=1";
+write cookie a | document.cookie = "a=1; path=/";
+write cookie a | document.cookie = " a = 1; path=/";
+? a key of a cookie that the code does not show | document.cookie = "a";
+write cookie a | document.cookie = `a=${value}`;
+? a key of a cookie that the code does not show | document.cookie = `${name}=1`;
+? a key of a cookie that the code does not show | document.cookie = name + "=1";
+? a key of a cookie that the code does not show | document.cookie = text;
+remove cookie a | document.cookie = "a=; max-age=0";
+remove cookie a | document.cookie = "a=; Max-Age=0";
+remove cookie a | document.cookie = "a=; max-age=-1";
+write cookie a | document.cookie = "a=; max-age=10";
+remove cookie a | document.cookie = "a=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+write cookie a | window.document.cookie = "a=1";
+? `document.cookie` is read as a whole | document.cookie += "a=1";
+? `document.cookie` is read as a whole | other = document.cookie;
+? `document.cookie` is read as a whole | document.cookie.split(";");
+? `document.cookie` is read as a whole | send(document.cookie);
+- | page.cookie = "a=1";
+- | document.title = "a=1";
+write cookie a | res.cookie("a", "1");
+- | res.cookie("a");
+? a key of a cookie that the code does not show | res.cookie(name, "1");
+write cookie a | reply.cookie("a", "1", {});
+remove cookie a | res.clearCookie("a");
+- | res.clearCookie();
+write cookie a | res.setHeader("Set-Cookie", "a=1; Path=/");
+write cookie a | res.setHeader("set-cookie", "a=1");
+write cookie a, write cookie b | res.setHeader("Set-Cookie", ["a=1", "b=2"]);
+? a key of a cookie that the code does not show | res.setHeader("Set-Cookie", all);
+- | res.setHeader("Set-Cookie");
+- | res.setHeader("Cookie", "a=1");
+- | res.setHeader(name, "a=1");
+write cookie a | res.headers.append("Set-Cookie", "a=1");
+write cookie a | res.headers.set("Set-Cookie", "a=1");
+write cookie a | c.header("Set-Cookie", "a=1");
+- | res.headers.get("Set-Cookie", "a=1");
+read cookie a | app.get("/", (req, res) => { res.send(req.signedCookies.a); });
+read cookie a | app.get("/", (req, res) => { res.send(req.cookies.a); });
+read cookie a | app.get("/", (req, res) => { const { a } = req.signedCookies; });
+- | app.get("/", (req, res) => { res.send(req.query.a); });
+remove cookie a | app.get("/", (req, res) => { res.setHeader("Set-Cookie", `a=${req.query.a}; Max-Age=0`); });
+- | import { Cookies } from "js-cookie"; Cookies.get("a");
+- | const { a } = other;
+read cookie a | const { a } = make().cookies;
+read cookie a | make().cookies.get("a");
+read cookie a | make().cookies.a;
+read cookie a | make().signedCookies.a;
+- | import { cookies } from "next/headers"; cookies.get("a");
+- | res.setHeader(SET_COOKIE, "a=1");
+write cookie a | req.cookies.set({ name: "a", name2: "b" });
+write cookie a | req.cookies.set({ ...rest, name: "a" });
+? a key of a cookie that the code does not show | req.cookies.set(options);
+
+# Wrong today, with what is true.
+# Nothing: `size` is a part of the object and no cookie.
+read cookie size | req.cookies.size;
+# `read cookie a`.
+- | const jar = req.cookies; jar.a;
+# `read cookie a`.
+- | function f({ cookies }) { return cookies.a; }
+# `read cookie a`.
+- | import Cookies from "js-cookie"; Cookies.withAttributes({}).get("a");
+# `write cookie a`.
+- | new Response("", { headers: { "Set-Cookie": "a=1" } });

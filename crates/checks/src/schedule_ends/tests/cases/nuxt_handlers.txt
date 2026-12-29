@@ -1,0 +1,44 @@
+A handler of Nuxt that gets every request, `(event) => ...`, and whether it may look at the method: `every method` or
+`not shown`. `guard(event)` stands in the app's own code and refuses some methods.
+
+every method | 1
+not shown | event.method
+not shown | event.node.req.method
+not shown | const { method } = event; return method;
+not shown | assertMethod(event, "POST")
+not shown | isMethod(event, "POST")
+not shown | getMethod(event)
+every method | const methods = ["a"]; return methods;
+not shown | const Method = 1; return Method;
+every method | $fetch("/x", { method: "POST" })
+every method | $fetch("/x", { "method": "POST" })
+every method | $fetch("/x", { method: 'POST' })
+not shown | $fetch("/x", { method: name })
+not shown | $fetch("/x", { method })
+not shown | const themethod = "a"; return themethod;
+every method | const method_name = "a"; return method_name;
+every method | const ethod = "a"; return ethod;
+every method | // event.method
+not shown | /* event.method */
+not shown | "the method"
+not shown | guard(event)
+not shown | guard(event.node)
+not shown | guard(event.node.req)
+not shown | guard(event.web.request)
+every method | guard(event.context)
+every method | guard(event.context.user)
+not shown | guard({ event })
+every method | guard(event.path)
+not shown | const e = event; return guard(e);
+not shown | event
+every method | readBody(event)
+every method | getQuery(event)
+every method | getRouterParam(event, "id")
+every method | useRuntimeConfig(event)
+every method | sendRedirect(event, "/x")
+every method | setResponseStatus(event, 204)
+not shown | readRawBody(event)
+not shown | other.readBody(event)
+not shown | new Guard(event)
+every method | guard(1)
+not shown | [1].map((event) => guard(event))

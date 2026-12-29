@@ -201,6 +201,19 @@ impl<'s> Runner<'_, '_, '_, 's> {
         if let Some(key) = asked_for(self.flow, module, at) {
             read(&key, Need::Copes, at);
         }
+        if module.tree.is(at.node, "pair_pattern") {
+            // `const { order: { id } } = args` fails without an order.
+            if let Some((key, by, has_default)) = self.flow.roles.taken_apart(at) {
+                let need = match (has_default, by) {
+                    (true, _) => Need::Copes,
+                    (_, By::Either) => Need::SetAtTimes,
+                    _ => Need::Needed,
+                };
+                read(key, need, at);
+                found.uses_arguments |= is_for_it;
+            }
+            return;
+        }
         let Some(role) = self.flow.roles.of(at) else {
             return;
         };
@@ -263,6 +276,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let at = At { file, node };
                 let says = match tree.kind(node) {
                     "call_expression" | "binary_expression" => true,
+                    "pair_pattern" => self.flow.roles.taken_apart(at).is_some(),
                     "identifier"
                     | "shorthand_property_identifier"
                     | "member_expression"
