@@ -134,6 +134,7 @@ async fn move_to_unresolved_takes_an_open_check_back_too() {
         question,
         group: Vec::new(),
         answered: None,
+        cut_short: None,
         problem: String::new(),
     });
     let writes = RecordingWrites::default();

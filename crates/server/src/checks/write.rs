@@ -5,6 +5,9 @@
 //! complete last ([`super::CheckStore::complete`]). When a part is refused or cannot be saved, what
 //! was written is taken back, the check itself last, so whatever cannot be taken back is still
 //! named by it: the row then says that a part is missing and offers to finish or to undo.
+//!
+//! An undo says on the check that it has begun, takes back the parts and stamps the check last. What
+//! stops it in between leaves a row that offers to undo the rest.
 
 // A refusal is the whole response, as in the routes of the decisions and the edits.
 #![allow(clippy::result_large_err)]
@@ -14,7 +17,9 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::response::Response;
-use camerata_api_types::checks::record::{AnswerGiven, CheckGroup, CheckParts, CheckRecord};
+use camerata_api_types::checks::record::{
+    AnswerGiven, CheckGroup, CheckParts, CheckRecord, CutShort,
+};
 use camerata_api_types::checks::wire::{
     AnswerCheckReq, AnswerRecorded, CheckRecorded, NewCheckReq, UseCheckAgainReq,
 };
@@ -30,7 +35,7 @@ use super::CheckStoreError;
 use crate::decisions::routes::{plan_node, write_node, write_site, NodePlan};
 use crate::decisions::{DecisionCtx, DecisionStoreError, Moves};
 use crate::edits::routes::{draft_for, rows_of};
-use crate::edits::{EditCtx, EditDraft, EditStoreError, DEFAULT_EDITOR};
+use crate::edits::{EditCtx, EditDraft, DEFAULT_EDITOR};
 use crate::inspections::NamedEntry;
 use crate::kept_review::KeptReview;
 use crate::release_gate::holds::hold_set_with;
@@ -178,6 +183,7 @@ impl Work<'_> {
                 parts: None,
                 answers_given: Vec::new(),
                 from_check: None,
+                undo_begun_at: None,
                 taken_back_at: None,
             })
             .collect();
@@ -375,13 +381,10 @@ impl Work<'_> {
                 Err(e) => return Err(e.to_string()),
             }
         }
-        for edit in written.edits.iter().rev() {
-            match self.state.edits.discard(self.id, edit, &self.now) {
-                Ok(_) | Err(EditStoreError::AlreadyDiscarded(_)) => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        Ok(())
+        self.state
+            .edits
+            .discard_all(self.id, &written.edits, &self.now)
+            .map_err(|e| e.to_string())
     }
 
     /// The decisions of `parts`, with a group's own record in place of its rows' when all of them
@@ -389,17 +392,19 @@ impl Work<'_> {
     fn written_of(&self, parts: &[CheckParts]) -> Written {
         let rows: BTreeSet<&str> = parts.iter().filter_map(|p| p.decision.as_deref()).collect();
         let active = self.state.decisions.active(self.id);
+        // The groups with a row that is not among them.
+        let split: BTreeSet<&str> = active
+            .iter()
+            .filter(|d| !rows.contains(d.id.as_str()))
+            .filter_map(|d| d.inherited_from.as_deref())
+            .collect();
+        let mut named: BTreeSet<&str> = BTreeSet::new();
         let mut decisions: Vec<String> = Vec::new();
         for d in active.iter().filter(|d| rows.contains(d.id.as_str())) {
-            let whole = d.inherited_from.as_deref().filter(|group| {
-                active
-                    .iter()
-                    .filter(|o| o.inherited_from.as_deref() == Some(*group))
-                    .all(|o| rows.contains(o.id.as_str()))
-            });
-            let id = whole.unwrap_or(&d.id).to_string();
-            if !decisions.contains(&id) {
-                decisions.push(id);
+            let whole = d.inherited_from.as_deref().filter(|g| !split.contains(g));
+            let id = whole.unwrap_or(&d.id);
+            if named.insert(id) {
+                decisions.push(id.to_string());
             }
         }
         Written {
@@ -445,9 +450,10 @@ impl Work<'_> {
     /// The checks `ids`, each as the project has it now.
     fn named(&self, ids: &[String]) -> Result<Vec<CheckRecord>, Response> {
         let all = self.state.checks.active(self.id);
+        let by_id: BTreeMap<&str, &CheckRecord> = all.iter().map(|c| (c.id.as_str(), c)).collect();
         let found: Vec<CheckRecord> = ids
             .iter()
-            .filter_map(|id| all.iter().find(|c| c.id == *id).cloned())
+            .filter_map(|id| by_id.get(id.as_str()).map(|c| (*c).clone()))
             .collect();
         if found.is_empty() || found.len() != ids.len() {
             return Err(changed());
@@ -455,8 +461,19 @@ impl Work<'_> {
         Ok(found)
     }
 
+    /// Undo the checks `ids`, or with `answer` the answers that stand on them. What was cut short says
+    /// itself which of the two it is.
+    pub(super) fn undo(&self, ids: &[String], answer: bool) -> Result<(), Response> {
+        let mut cut = self.named(ids)?.into_iter().map(|c| c.cut_short());
+        if answer || cut.all(|c| c.is_some_and(CutShort::is_of_answer)) {
+            self.undo_answer(ids)
+        } else {
+            self.undo_check(ids)
+        }
+    }
+
     /// Undo the checks `ids` with everything written with them.
-    pub(super) fn undo_check(&self, ids: &[String]) -> Result<(), Response> {
+    fn undo_check(&self, ids: &[String]) -> Result<(), Response> {
         let checks = self.named(ids)?;
         let review = self.review()?;
         let answered = |c: &CheckRecord| {
@@ -473,14 +490,22 @@ impl Work<'_> {
             ));
         }
         let parts: Vec<CheckParts> = checks.iter().map(|c| self.parts_of_check(c)).collect();
+        self.begin_undo(ids, false)?;
         self.take_back_parts(&self.written_of(&parts))
             .and_then(|()| self.checks_back(ids))
-            .map_err(|e| half_written(&e))
+            .map_err(|e| half_undone(&e))
+    }
+
+    fn begin_undo(&self, ids: &[String], of_answer: bool) -> Result<(), Response> {
+        self.state
+            .checks
+            .begin_undo(self.id, ids, of_answer, &self.now)
+            .map_err(|e| store_refusal(&e))
     }
 
     /// Undo the answer of the checks `ids`: they are open again. An answer that came with its check
     /// from an earlier inspection was one step with it, so both go and the old decision waits again.
-    pub(super) fn undo_answer(&self, ids: &[String]) -> Result<(), Response> {
+    fn undo_answer(&self, ids: &[String]) -> Result<(), Response> {
         let checks = self.named(ids)?;
         if checks
             .iter()
@@ -495,6 +520,7 @@ impl Work<'_> {
             };
             parts.push(self.parts_of_answer(check, answer));
         }
+        self.begin_undo(ids, true)?;
         self.take_back_parts(&self.written_of(&parts))
             .and_then(|()| {
                 self.state
@@ -502,7 +528,7 @@ impl Work<'_> {
                     .take_back_answer(self.id, ids, &self.now)
                     .map_err(|e| e.to_string())
             })
-            .map_err(|e| half_written(&e))
+            .map_err(|e| half_undone(&e))
     }
 
     // ── The answer ────────────────────────────────────────────────────────────────────────
@@ -543,6 +569,7 @@ impl Work<'_> {
             at: self.now.clone(),
             run_id: self.latest.id.clone(),
             parts: None,
+            undo_begun_at: None,
             taken_back_at: None,
         };
         self.state
@@ -685,16 +712,23 @@ impl Work<'_> {
             let row = review.reviewed().check_on(&c.key)?;
             (row.record.id == c.id).then(|| row.clone())
         };
-        let unfinished = camerata_api_types::checks::record::CheckStanding::Unfinished;
+        let first = &checks[0];
+        let Some(cut) = on(first).and_then(|r| r.cut_short()) else {
+            return Err(changed());
+        };
         if !checks
             .iter()
-            .all(|c| on(c).is_some_and(|r| r.standing == unfinished))
+            .all(|c| on(c).is_some_and(|r| r.cut_short() == Some(cut)))
         {
             return Err(changed());
         }
-        let first = &checks[0];
-        if first.parts.is_some() {
-            return self.finish_answer(&review, &checks, ids);
+        match cut {
+            CutShort::Check => {}
+            CutShort::Answer => return self.finish_answer(&review, &checks, ids),
+            // A part is gone already, so an undo is finished by undoing the rest.
+            CutShort::UndoOfCheck | CutShort::UndoOfAnswer => {
+                return self.undo(ids, cut.is_of_answer()).map(|()| ids.to_vec());
+            }
         }
         let parts: Vec<CheckParts> = checks.iter().map(|c| self.parts_of_check(c)).collect();
         let whole = checks
@@ -906,6 +940,7 @@ impl Work<'_> {
             // Given again below, once the check itself is whole.
             answers_given: Vec::new(),
             from_check: Some(old.id.clone()),
+            undo_begun_at: None,
             taken_back_at: None,
             question: old.question.clone(),
         };
@@ -995,6 +1030,18 @@ fn half_written(why: &str) -> Response {
         format!(
             "Only a part of this could be saved ({why}). The row says what is missing and offers \
              to finish it or to undo it. The export waits until then."
+        ),
+    )
+}
+
+/// An undo that took back a part and could not take back the rest.
+fn half_undone(why: &str) -> Response {
+    refusal(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "half_undone",
+        format!(
+            "Only a part of this could be undone ({why}). The row offers to undo the rest. The \
+             export waits until then."
         ),
     )
 }

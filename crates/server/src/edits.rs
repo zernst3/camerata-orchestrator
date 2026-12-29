@@ -418,6 +418,32 @@ impl EditStore {
         })
     }
 
+    /// [`Self::discard`] for every edit of `edit_ids`, in one write: all of them or none. One that is
+    /// discarded already stays as it is.
+    pub fn discard_all(
+        &self,
+        project_id: &str,
+        edit_ids: &[String],
+        now: &str,
+    ) -> Result<(), EditStoreError> {
+        if edit_ids.is_empty() {
+            return Ok(());
+        }
+        self.mutate(project_id, |pd| {
+            let mut left: std::collections::HashSet<&str> =
+                edit_ids.iter().map(String::as_str).collect();
+            for edit in &mut pd.edits {
+                if left.remove(edit.id.as_str()) && edit.discarded_at.is_none() {
+                    edit.discarded_at = Some(now.to_string());
+                }
+            }
+            match edit_ids.iter().find(|id| left.contains(id.as_str())) {
+                Some(missing) => Err(EditStoreError::NotFound(missing.clone())),
+                None => Ok(()),
+            }
+        })
+    }
+
     /// Reapply a stale edit as a new edit on the site it now belongs to: the same field, new
     /// value and reason, with the site's current key, value and fingerprint. The stale edit is
     /// stamped discarded (it is replaced, not deleted).

@@ -3,7 +3,7 @@ use crate::edits::{
     commit, reduce, DetailAction, DetailContext, DetailMode, DetailWrite, SEVERITIES,
 };
 use crate::test_support::review_fixtures::dataset_base;
-use camerata_api_types::checks::record::CheckStanding;
+use camerata_api_types::checks::record::{CheckStanding, CutShort};
 use camerata_api_types::checks::wire::{AnsweredView, RowCheckView};
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review::{EscalationState, PossibleFalsePositive, Stage2Disagreement};
@@ -386,6 +386,7 @@ fn checked(severity: &str, standing: CheckStanding, group: &[&str]) -> SiteRow {
         question: question(),
         group: group.iter().map(|id| id.to_string()).collect(),
         answered: None,
+        cut_short: None,
         problem: String::new(),
     });
     r
@@ -454,6 +455,19 @@ fn a_step_is_only_for_the_checks_that_stand_there() {
     let cut = checked("high", CheckStanding::Unfinished, &group);
     for step in [CheckStep::Finish, CheckStep::UndoUnfinished] {
         assert_eq!(step_request(step, &cut).unwrap().checks, group);
+    }
+    // What the undo of a cut short check says depends on what was cut short.
+    for (cut_short, says) in [
+        (CutShort::Check, "The check is taken back"),
+        (CutShort::UndoOfCheck, "The check is taken back"),
+        (CutShort::Answer, "The answer is taken back"),
+        (CutShort::UndoOfAnswer, "The answer is taken back"),
+    ] {
+        let mut row = cut.clone();
+        row.check.as_mut().unwrap().cut_short = Some(cut_short);
+        assert!(answer::step_done(CheckStep::UndoUnfinished, &row).starts_with(says));
+        let steps = answer::steps_of(row.check.as_ref().unwrap());
+        assert_eq!(steps.contains(&CheckStep::Finish), !cut_short.is_undo());
     }
 }
 

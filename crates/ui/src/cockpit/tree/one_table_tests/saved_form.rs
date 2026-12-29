@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::cockpit::site_detail::check_form::{CHECK_ADD, CHECK_BUTTON, CHECK_WHAT};
+use crate::cockpit::site_detail::undo_slot::DETAIL_UNDO;
 use crate::cockpit::site_detail::{EDIT_COMMIT, EDIT_REASON, EDIT_TEXT};
 use crate::cockpit::tree::TREE_REGION_ID;
 use crate::cockpit::viewer::FOCUS_LOG;
@@ -152,5 +153,52 @@ async fn the_keyboard_goes_to_the_next_answer_after_add_and_remove() {
         let focused = FOCUS_LOG.with(|l| l.borrow().clone());
         assert_eq!(focused, [field], "{button}");
         assert!(on.html().contains(&format!("id=\"{field}\"")), "{button}");
+    }
+}
+
+/// Review 4: an undo can stop half way, and then the row says what is left to undo. So it is read
+/// again after a refusal, for the undo bar and for the button beside the check.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_undo_of_a_check_has_the_row_read_again() {
+    let ds = dataset_base();
+    let [first, _] = two_rows(&ds);
+    let mut on = Page::on(Some(door_to(&first))).await;
+    on.type_a_check("Is the first row reached?").await;
+    on.page.click(EDIT_COMMIT);
+    on.page.pump(400).await;
+    on.refused_and_read_again(DETAIL_UNDO).await;
+
+    let with_a_check = ds.rows.iter().find(|r| r.check.is_some()).expect("a check");
+    let mut on = Page::on(Some(door_to(with_a_check))).await;
+    on.refused_and_read_again("check-undo").await;
+}
+
+/// Its button is gone with the check, so the keyboard would be on nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn the_table_has_the_keyboard_after_a_check_is_undone() {
+    let ds = dataset_base();
+    let with_a_check = ds.rows.iter().find(|r| r.check.is_some()).expect("a check");
+    let mut on = Page::on(Some(door_to(with_a_check))).await;
+    FOCUS_LOG.with(|l| l.borrow_mut().clear());
+    on.page.click("check-undo");
+    on.page.pump(400).await;
+    assert!(matches!(on.written()[..], [Written::UndoChecks(_)]));
+    let focused = FOCUS_LOG.with(|l| l.borrow().clone());
+    assert!(focused.contains(&TREE_REGION_ID.to_string()), "{focused:?}");
+}
+
+impl Page {
+    async fn refused_and_read_again(&mut self, control: &str) {
+        let read = self.kept(|k| *k.reads.peek());
+        *self.writes.refuse.borrow_mut() = Some("Only a part of this could be undone.".into());
+        self.page.click(control);
+        for _ in 0..100 {
+            if self.kept(|k| *k.reads.peek()) > read {
+                assert!(self.html().contains("Only a part of this could be undone."));
+                return;
+            }
+            self.page.pump(50).await;
+        }
+        panic!("the row was not read again");
     }
 }

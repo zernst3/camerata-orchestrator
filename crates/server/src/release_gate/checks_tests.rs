@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use camerata_api_types::checks::CheckResult;
+use camerata_api_types::checks::{CheckQuestion, CheckResult};
 use camerata_api_types::package_paths::TICKETS_CSV;
 use serde_json::Value;
 
@@ -260,4 +260,67 @@ async fn a_check_saved_in_part_holds_the_export() {
     let text = format!("{failure}");
     assert!(text.contains("cut short"), "{text}");
     assert!(text.contains("src/a.rs line 10"), "{text}");
+}
+
+/// A package with `questions` on the first two rows of one Fix, both high until checked.
+async fn on_one_fix(questions: [CheckQuestion; 2]) -> (Entries, AuditReportJson) {
+    let fx = Fixture::new();
+    for (path, question) in ["src/a.rs", "src/b.rs"].into_iter().zip(questions) {
+        fx.check(path, question, Some(CheckResult::High)).await;
+    }
+    entries_of(package(&fx))
+}
+
+#[tokio::test]
+async fn two_checks_of_one_fix_that_differ_a_little_are_two_paragraphs() {
+    let mut another_way = payload_question();
+    another_way.how = "Ask the team that owns the queue.".to_string();
+    let mut other_answers = payload_question();
+    other_answers.answers[1].result = CheckResult::Low;
+    let mut other_lines = payload_question();
+    other_lines.how = "Look at every place\nthat queues this job.".to_string();
+    for second in [another_way, other_answers, other_lines] {
+        let (entries, report) = on_one_fix([payload_question(), second.clone()]).await;
+        let found = counts_problems(&entries, &report);
+        assert!(found.is_empty(), "{second:?}: {}", messages(&found));
+    }
+}
+
+#[tokio::test]
+async fn a_ticket_that_swaps_what_differs_between_two_checks_is_refused() {
+    let mut second = payload_question();
+    second.how = "Ask the team that owns the queue.".to_string();
+    second.answers[1].result = CheckResult::Low;
+    for (was, is) in [
+        (
+            "Ask the team that owns the queue.",
+            "Look at every place that queues this job.",
+        ),
+        ("If no: low.", "If no: medium."),
+    ] {
+        let (mut entries, report) = on_one_fix([payload_question(), second.clone()]).await;
+        let text = String::from_utf8(entries[TICKETS_CSV].clone()).unwrap();
+        assert!(text.contains(was), "{text}");
+        entries.insert(TICKETS_CSV.to_string(), text.replace(was, is).into_bytes());
+        let found = messages(&counts_problems(&entries, &report));
+        assert!(found.contains("the ticket does not state it"), "{found}");
+    }
+}
+
+#[tokio::test]
+async fn code_marks_in_a_check_do_not_hold_the_export() {
+    let mut question = payload_question();
+    question.what = "The finder did not see `loadOrders`. Does `isOwner` check it?".to_string();
+    question.how = "Open `src/orders.rs` and look for `is_owner`.".to_string();
+    question.answers[0].text = "Yes, `is_owner` runs first".to_string();
+    let fx = Fixture::new();
+    fx.check("src/b.rs", question, None).await;
+    let (entries, report) = entries_of(package(&fx));
+    let found = counts_problems(&entries, &report);
+    assert!(found.is_empty(), "{}", messages(&found));
+    let listed = &report.methodology.checks.as_ref().expect("the list").items[0];
+    assert_eq!(
+        listed.question,
+        "The finder did not see loadOrders. Does isOwner check it?"
+    );
 }

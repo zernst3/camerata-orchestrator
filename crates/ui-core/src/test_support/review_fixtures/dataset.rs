@@ -755,6 +755,7 @@ fn open_check(i: usize) -> RowCheckView {
         },
         group: Vec::new(),
         answered: None,
+        cut_short: None,
         problem: String::new(),
     }
 }

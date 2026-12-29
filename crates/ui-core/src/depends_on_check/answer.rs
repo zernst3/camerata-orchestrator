@@ -1,7 +1,7 @@
 //! The answer that comes in: what the row says of its check, the form "Record the answer" and what
 //! the presses on a check write.
 
-use camerata_api_types::checks::record::CheckStanding;
+use camerata_api_types::checks::record::{CheckStanding, CutShort};
 use camerata_api_types::checks::wire::{AnswerCheckReq, ChecksReq, RowCheckView};
 use camerata_api_types::checks::{until_checked, CheckAnswer};
 use camerata_api_types::review_view::SiteRow;
@@ -123,6 +123,34 @@ pub enum CheckStep {
     /// Take back what there is of one that was cut short.
     UndoUnfinished,
 }
+
+/// The steps the check of a row offers, by where it stands. An undo that was cut short has only the
+/// rest of it left: finishing it is the same press.
+pub fn steps_of(check: &RowCheckView) -> &'static [CheckStep] {
+    match check.standing {
+        CheckStanding::Open => &[CheckStep::TakeBack],
+        CheckStanding::Answered => &[CheckStep::UndoAnswer],
+        CheckStanding::Unfinished if check.cut_short.is_some_and(CutShort::is_undo) => {
+            &[CheckStep::UndoUnfinished]
+        }
+        CheckStanding::Unfinished => &[CheckStep::Finish, CheckStep::UndoUnfinished],
+    }
+}
+
+/// What a step says when it is done on `row`.
+pub fn step_done(step: CheckStep, row: &SiteRow) -> &'static str {
+    let cut = row.check.as_ref().and_then(|c| c.cut_short);
+    match step {
+        CheckStep::Finish => "The check is complete.",
+        CheckStep::UndoUnfinished if !cut.is_some_and(CutShort::is_of_answer) => TAKEN_BACK,
+        CheckStep::TakeBack => TAKEN_BACK,
+        CheckStep::UndoAnswer | CheckStep::UndoUnfinished => {
+            "The answer is taken back. The check is open again."
+        }
+    }
+}
+
+const TAKEN_BACK: &str = "The check is taken back, with its severity and its Confirmed.";
 
 /// The checks `step` is about on `row`. `None` when the row's check does not stand there any more.
 pub fn step_request(step: CheckStep, row: &SiteRow) -> Option<ChecksReq> {
